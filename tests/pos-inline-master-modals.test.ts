@@ -37,8 +37,13 @@ test('removed Excel and OneDrive buttons do not open a separate screen', () => {
 });
 
 test('cashier shortcuts cannot clear or post invoices behind creation dialogs', () => {
-  assert.match(desktop, /if \(partyDialog \|\| isQuickAddOpen \|\| isDraftQueueOpen\)/);
-  assert.match(desktop, /e\.key\.toLowerCase\(\) === 's'/);
+  const shortcuts=desktop.slice(desktop.indexOf('// Keyboard Shortcuts (Ctrl+S'),desktop.indexOf("  const isPhone ="));
+  const guard=shortcuts.indexOf('if (newInvoiceConfirmation || partyDialog || isQuickAddOpen || isDraftQueueOpen');
+  const dispatch=shortcuts.indexOf('const action = isCashierSaveShortcut');
+  assert.ok(guard>=0 && dispatch>guard);
+  assert.match(shortcuts.slice(guard,dispatch),/document\.querySelector\('\[aria-modal="true"\]'\)\) return;/);
+  assert.match(shortcuts,/if \(!cashierEntryRef.current \|\| selectedInvoiceForPrint/);
+  assert.match(shortcuts,/if\(e.repeat \|\| posSaveUiInFlightRef.current \|\| heldOperationRef.current\)return;/);
 });
 
 test('cashier locks entity classification while creating a master record', () => {
