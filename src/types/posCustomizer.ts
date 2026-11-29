@@ -3,7 +3,7 @@ import { LucideIcon } from 'lucide-react';
 export type PosButtonActionType =
   | 'new_invoice'            // Ctrl+N فاتورة جديدة
   | 'save_invoice'           // F5 حفظ الفاتورة
-  | 'save_and_print'         // Alt+C حفظ وطباعة حراري
+  | 'save_and_print'         // Alt+C حفظ وطباعة
   | 'save_and_print_a4_custom'// حفظ وطباعة A4 تصميم 2
   | 'quick_pay_cash'         // دفع نقدي
   | 'pay_cash_and_print'     // دفع نقدي وطباعة
@@ -78,12 +78,12 @@ export const DEFAULT_POS_BUTTONS: PosCustomButton[] = [
   },
   {
     id: 'btn_f10_print',
-    label: 'حراري',
-    subLabel: 'حفظ وطباعة حراري',
+    label: 'حفظ وطباعة',
+    subLabel: 'حفظ وطباعة',
     iconName: 'Printer',
     actionType: 'save_and_print',
     colorScheme: 'blue',
-    shortcut: 'Alt+C',
+    shortcut: 'Ctrl+C',
     location: 'bottom_bar',
     order: 2,
     isVisible: true
@@ -95,7 +95,7 @@ export const DEFAULT_POS_BUTTONS: PosCustomButton[] = [
     iconName: 'Banknote',
     actionType: 'quick_pay_cash',
     colorScheme: 'blue',
-    shortcut: 'F5',
+    shortcut: 'Alt+S',
     location: 'bottom_bar',
     order: 3,
     isVisible: true
@@ -107,7 +107,7 @@ export const DEFAULT_POS_BUTTONS: PosCustomButton[] = [
     iconName: 'Printer',
     actionType: 'pay_cash_and_print',
     colorScheme: 'blue',
-    shortcut: 'Ctrl+↵',
+    shortcut: 'Alt+C',
     location: 'bottom_bar',
     order: 4,
     isVisible: true
@@ -295,6 +295,17 @@ export const DEFAULT_POS_BUTTONS: PosCustomButton[] = [
   }
 ];
 
+const CORE_POS_SHORTCUTS:Partial<Record<PosButtonActionType,string>>={
+  save_invoice:'Ctrl+S',save_and_print:'Ctrl+C',quick_pay_cash:'Alt+S',
+  pay_cash_and_print:'Alt+C',new_invoice:'Ctrl+N'
+};
+function normalizeCoreShortcut(btn:PosCustomButton):PosCustomButton{
+  const shortcut=CORE_POS_SHORTCUTS[btn.actionType];
+  if(shortcut)return {...btn,shortcut,...(btn.actionType==='save_and_print'?{label:'حفظ وطباعة',subLabel:'حفظ وطباعة'}:{})};
+  if(Object.values(CORE_POS_SHORTCUTS).some(key=>key.toLowerCase()===btn.shortcut?.replace(/\s/g,'').toLowerCase()))return {...btn,shortcut:undefined};
+  return btn;
+}
+
 const POS_BUTTONS_STORAGE_KEY = 'pos_custom_buttons_config_v2';
 
 export function getPosButtonsStorageKey(userId?: string): string {
@@ -333,21 +344,12 @@ export function loadPosCustomButtons(userId?: string, adminFallback?: PosCustomB
       buttons = DEFAULT_POS_BUTTONS;
     }
 
-    // Always enforce Alt+C for thermal print button (حراري)
+    // The five core actions have fixed shortcuts across existing profiles.
     let modified = false;
-    let migrated = buttons.map(btn => {
-      if (btn.id === 'btn_f10_print' || btn.label === 'حراري' || btn.actionType === 'save_and_print') {
-        if (btn.shortcut !== 'Alt+C' || btn.label !== 'حراري' || btn.subLabel !== 'حفظ وطباعة حراري') {
-          modified = true;
-        }
-        return {
-          ...btn,
-          label: 'حراري',
-          subLabel: 'حفظ وطباعة حراري',
-          shortcut: 'Alt+C',
-        };
-      }
-      return btn;
+    let migrated=buttons.map(btn=>{
+      const next=normalizeCoreShortcut(btn);
+      if(next.shortcut!==btn.shortcut||next.label!==btn.label||next.subLabel!==btn.subLabel)modified=true;
+      return next;
     });
 
     // Ensure 'btn_top_new' (جديد Ctrl+N) is present before 'btn_top_cancel'
@@ -380,23 +382,13 @@ export function loadPosCustomButtons(userId?: string, adminFallback?: PosCustomB
     return migrated;
   } catch (err) {
     console.warn('Failed to load POS custom buttons:', err);
-    return (adminFallback || DEFAULT_POS_BUTTONS).map(btn => {
-      if (btn.id === 'btn_f10_print' || btn.label === 'حراري' || btn.actionType === 'save_and_print') {
-        return {
-          ...btn,
-          label: 'حراري',
-          subLabel: 'حفظ وطباعة حراري',
-          shortcut: 'Alt+C',
-        };
-      }
-      return btn;
-    });
+    return (adminFallback || DEFAULT_POS_BUTTONS).map(normalizeCoreShortcut);
   }
 }
 
 export function savePosCustomButtons(buttons: PosCustomButton[], userId?: string): void {
   try {
-    const jsonStr = JSON.stringify(buttons);
+    const jsonStr = JSON.stringify(buttons.map(normalizeCoreShortcut));
     localStorage.setItem(POS_BUTTONS_STORAGE_KEY, jsonStr);
     localStorage.setItem(`${POS_BUTTONS_STORAGE_KEY}_user_usr-1`, jsonStr);
     localStorage.setItem(`${POS_BUTTONS_STORAGE_KEY}_user_user-1789170883526`, jsonStr);
@@ -410,11 +402,11 @@ export function savePosCustomButtons(buttons: PosCustomButton[], userId?: string
 
 export function resetPosCustomButtonsToDefault(userId?: string, adminFallback?: PosCustomButton[]): PosCustomButton[] {
   try {
-    const target = adminFallback || DEFAULT_POS_BUTTONS;
+    const target = (adminFallback || DEFAULT_POS_BUTTONS).map(normalizeCoreShortcut);
     savePosCustomButtons(target, userId);
     return target;
   } catch {
-    return adminFallback || DEFAULT_POS_BUTTONS;
+    return (adminFallback || DEFAULT_POS_BUTTONS).map(normalizeCoreShortcut);
   }
 }
 

@@ -338,6 +338,7 @@ const CashierSession: React.FC<{ownerId: string}> = ({ownerId}) => {
     unifiedRepository,
     deleteInvoice,
     deletedInvoices,
+    selectedInvoiceForPrint,
     setSelectedInvoiceForPrint,
     setDirectPrintOptions,
     setSelectedInvoiceForLifecycle,
@@ -1023,6 +1024,14 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   const wasDailyInvoicesOpenRef = useRef(false);
   const [dailyFocusRequest,setDailyFocusRequest] = useState(0);
   const [newInvoiceConfirmation,setNewInvoiceConfirmation] = useState(false);
+  const [newInvoiceBusy,setNewInvoiceBusy] = useState(false);
+  const pendingPrintFocusRef=useRef(false);
+  useEffect(()=>{
+    if(!selectedInvoiceForPrint && pendingPrintFocusRef.current){
+      pendingPrintFocusRef.current=false;
+      setDailyFocusRequest(value=>value+1);
+    }
+  },[selectedInvoiceForPrint]);
   const handledDailyFocusRef = useRef(0);
 
   // Restore keyboard focus only after the replacement invoice rows have committed.
@@ -1031,7 +1040,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     wasDailyInvoicesOpenRef.current = isDailyInvoicesOpen;
     const loaded = handledDailyFocusRef.current !== dailyFocusRequest;
     handledDailyFocusRef.current = dailyFocusRequest;
-    if (!closed && !loaded) return;
+    if ((!closed && !loaded) || selectedInvoiceForPrint) return;
     const root = cashierEntryRef.current;
     if (!root) return;
     const current = document.activeElement;
@@ -1049,7 +1058,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       : [...rowFields,firstEntry,barcodeInputRef.current,customerInputRef.current];
     const target = candidates.find(canFocus);
     if (target) target.focus({preventScroll:true});
-  }, [isDailyInvoicesOpen,dailyFocusRequest,activeRowId,tableLines,isBarcodeHandMode]);
+  }, [isDailyInvoicesOpen,dailyFocusRequest,activeRowId,tableLines,isBarcodeHandMode,selectedInvoiceForPrint]);
 
   // POS Buttons & UI Customization State (خاصة بكل مستخدم، مع التوريث من إعدادات مدير النظام كمرجعية أولى)
   const adminDefaultButtons = settings?.defaultPosButtons;
@@ -1381,7 +1390,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         handleQuickPayCash('none');
         break;
       case 'pay_cash_and_print':
-        handleQuickPayCash('thermal-direct');
+        handleQuickPayCash('prompt');
         break;
       case 'pay_cash_and_print_a4_custom':
         handleQuickPayCash('a4-custom-direct');
@@ -2924,6 +2933,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
     // POS Sale is a direct sales invoice - no duplicate print orders or deposits are created
     if (printMode !== 'none') {
+      pendingPrintFocusRef.current=true;
       if (printMode === 'thermal-direct') {
         setDirectPrintOptions({ format: 'thermal', autoPrint: true });
       } else if (printMode === 'a4-direct') {
@@ -2985,6 +2995,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     setTransactionType('cash');
     setDiscountType('amount');
     setActiveRowId(null);
+    setQuickBarcodeVal('');
+    setIsDailyInvoicesOpen(false);
+    if(printMode==='none')setDailyFocusRequest(value=>value+1);
     setCashTreasuryCode('CASH-1101');
     setSelectedTreasuryCode('CASH-1101');
     setBankTreasuryCode('');
@@ -3719,11 +3732,12 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       alert('عملية حفظ الفاتورة لم تكتمل بعد. لا يمكن فتح فاتورة جديدة حتى يؤكد الجهاز حفظ العملية محلياً.');
       return;
     }
-    if (heldOperationRef.current || newInvoiceConfirmation) return;
+    if (heldOperationRef.current || newInvoiceConfirmation || selectedInvoiceForPrint) return;
     const hasUnsentInput = !!currentEditingInvoiceIdRef.current || !!editingPosInvoiceId ||
       tableLines.some(line => !!line.itemName?.trim() || Number(line.unitPrice || 0) > 0) ||
       !!invoiceNotes.trim() || !!paymentNotes.trim() || !!subCustomerName.trim() ||
-      !!customCustomerText.trim() || Number(cashAmountInput||0)!==0 || Number(bankAmountInput||0)!==0;
+      !!customCustomerText.trim() || !!subCustomerId || Number(cashAmountInput||0)!==0 || Number(bankAmountInput||0)!==0 ||
+      (!!selectedCustomerId && !customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1')));
     if (hasUnsentInput) {
       setNewInvoiceConfirmation(true);
       return;
@@ -3736,12 +3750,27 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     if (posSaveUiInFlightRef.current || heldOperationRef.current) return;
     setNewInvoiceConfirmation(false);
     handleClearInvoiceDirect(true);
+    setPaymentMethod('cash');setTransactionType('cash');setDiscountType('amount');
+    setSelectedCurrencyCode(settings.baseCurrencyCode||'ILS');setCustomExchangeRate(1);
+    setCashCurrencyCode(settings.baseCurrencyCode||'ILS');setBankCurrencyCode(settings.baseCurrencyCode||'ILS');
+    setCashExchangeRate(1);setBankExchangeRate(1);setCashTreasuryCode('CASH-1101');setSelectedTreasuryCode('CASH-1101');setBankTreasuryCode('');
+    setRepresentative('');setShippingDetails({carrier:'',tracking:'',address:''});
     setIsDailyInvoicesOpen(false);
     setDailyFocusRequest(value => value + 1);
     posSound.beep();
     try {
       localStorage.removeItem('alnoor_last_focused_element');
     } catch {}
+  };
+  const resolveNewInvoice=async(action:'save'|'hold'|'discard')=>{
+    if(newInvoiceBusy||posSaveUiInFlightRef.current||heldOperationRef.current)return;
+    if(action==='discard'){completeNewInvoice();return;}
+    setNewInvoiceBusy(true);
+    try{
+      allowLocalHoldForLeaveRef.current=action==='hold';
+      const ok=action==='save'?await handleSaveInvoice('none',true):await handleHoldInvoice();
+      if(ok===true)completeNewInvoice();
+    }finally{allowLocalHoldForLeaveRef.current=false;setNewInvoiceBusy(false);}
   };
   const cancelNewInvoice = () => {
     setNewInvoiceConfirmation(false);
@@ -3782,94 +3811,52 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   // Keyboard Shortcuts (Ctrl+S, Alt+C, F2, F9, F10 and custom button shortcuts)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // The receipt dialog owns Ctrl+N/Ctrl+S while open. Never save or
-      // replace an invoice underneath it (this listener uses window capture).
-      if (document.querySelector('[data-receipt-voucher-modal="true"]')) return;
-      // index.html intentionally prevents the browser's Save Page action in
-      // capture phase. That must not cancel the cashier's own save shortcut.
+      if (!cashierEntryRef.current || selectedInvoiceForPrint || document.querySelector('[data-receipt-voucher-modal="true"], .account-transfer-overlay')) return;
       const isCashierSaveShortcut = matchKeyboardShortcut(e, 'Ctrl+S');
       if ((e.defaultPrevented && !isCashierSaveShortcut) || e.isComposing || e.keyCode === 229) return;
       const keyTarget = e.target instanceof HTMLElement ? e.target : null;
-      if (newInvoiceConfirmation) {
-        if ((e.ctrlKey || e.metaKey) && ['KeyN','KeyS'].includes(e.code)) e.preventDefault();
-        return;
-      }
+      if (newInvoiceConfirmation || partyDialog || isQuickAddOpen || isDraftQueueOpen || leaveTargetTab ||
+          isItemSearchOpen || isCameraScannerOpen || isHeldInvoicesOpen || isInvoicesReviewOpen ||
+          isPriceEditOpen || isCustomerLedgerOpen || isSpecialPricesModalOpen || isAddPartyModalOpen ||
+          isButtonCustomizerOpen || isLayoutDesignerOpen || isDeletedInvoicesOpen || isAuditLogModalOpen ||
+          isCalculatorOpen || isRequisitionOpen || isFavoritesOpen || activeLineForAttachments ||
+          document.querySelector('[aria-modal="true"]')) return;
       if (keyTarget?.closest('[data-pos-daily-invoices]') && !matchKeyboardShortcut(e,'Ctrl+N')) return;
-      // While editing master data in a POS dialog, shortcut keys must never
-      // save, clear, or replace the invoice running underneath the dialog.
-      if (partyDialog || isQuickAddOpen || isDraftQueueOpen) {
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') e.preventDefault();
+      if (e.key === 'F5' || e.code === 'F5') return;
+      // These five actions always take precedence over saved custom buttons.
+      const action = isCashierSaveShortcut ? 'save' :
+        matchKeyboardShortcut(e,'Ctrl+C') ? 'print' :
+        matchKeyboardShortcut(e,'Alt+S') ? 'pay' :
+        matchKeyboardShortcut(e,'Alt+C') ? 'pay-print' :
+        matchKeyboardShortcut(e,'Ctrl+N') ? 'new' : null;
+      if(action){
+        e.preventDefault();e.stopPropagation();
+        if(e.repeat || posSaveUiInFlightRef.current || heldOperationRef.current)return;
+        if(action==='save')void handleSaveInvoice('none',true);
+        else if(action==='print')void handleSaveInvoice('prompt',true);
+        else if(action==='pay')handleQuickPayCash('none');
+        else if(action==='pay-print')handleQuickPayCash('prompt');
+        else handleStartNewInvoice();
         return;
       }
-      // Allow F5 to refresh page naturally, do not block or hijack it
-      if (e.key === 'F5' || e.code === 'F5') {
-        return;
-      }
-
-      // Held keys must never repeat financial save commands.
-      if (e.repeat && (e.ctrlKey || e.metaKey || e.key === 'F10' || e.key === 'F5')) return;
-      // Ctrl+S always invokes the same guarded save as the Save button,
-      // even if a customized button has a conflicting shortcut.
-      if (isCashierSaveShortcut) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!e.repeat && !posSaveUiInFlightRef.current) void handleSaveInvoice('none', true);
-        return;
-      }
-      // 1. Dynamic button shortcut check
-      const matchingBtn = posButtons.find(
-        b => b.isVisible && b.shortcut && matchKeyboardShortcut(e, b.shortcut) &&
-          !(keyTarget?.closest('input,textarea,select,[contenteditable="true"]') &&
-            !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1)
-      );
-      if (matchingBtn) {
-        e.preventDefault();
-        e.stopPropagation();
-        handleExecuteButtonAction(matchingBtn);
-        return;
-      }
-
-      // 2. Fallback standard shortcuts
-      if ((e.ctrlKey || e.metaKey) && (e.key === 'n' || e.key === 'N' || e.code === 'KeyN' || matchKeyboardShortcut(e, 'Ctrl+N'))) {
-        e.preventDefault();
-        e.stopPropagation();
-        handleStartNewInvoice();
-        return;
-      } else if (matchKeyboardShortcut(e, 'Alt+C')) {
-        e.preventDefault();
-        e.stopPropagation();
-        const thermalBtn = posButtons.find(b => b.actionType === 'save_and_print' || b.label === 'حراري');
-        if (thermalBtn) {
-          handleExecuteButtonAction(thermalBtn);
-        } else {
-          handleSaveInvoice('prompt', true);
-        }
-      } else if (matchKeyboardShortcut(e, 'Ctrl+Enter')) {
-        e.preventDefault();
-        e.stopPropagation();
-        handleQuickPayCash('thermal-direct');
-      } else if (matchKeyboardShortcut(e, 'F2')) {
-        e.preventDefault();
-        e.stopPropagation();
-        handleAddNewRow();
-      } else if (matchKeyboardShortcut(e, 'F9')) {
-        e.preventDefault();
-        e.stopPropagation();
-        handleHoldInvoice();
-      } else if (matchKeyboardShortcut(e, 'F10')) {
-        e.preventDefault();
-        e.stopPropagation();
-        const thermalBtn = posButtons.find(b => b.actionType === 'save_and_print' || b.label === 'حراري');
-        if (thermalBtn) {
-          handleExecuteButtonAction(thermalBtn);
-        } else {
-          handleSaveInvoice('prompt', true);
-        }
+      // Retain unrelated custom shortcuts and add-row/hold, not obsolete payment aliases.
+      if (matchKeyboardShortcut(e,'Ctrl+Enter') || matchKeyboardShortcut(e,'F10')) return;
+      const matchingBtn = posButtons.find(b => b.isVisible && b.shortcut &&
+        !['save_invoice','save_and_print','quick_pay_cash','pay_cash_and_print','new_invoice'].includes(b.actionType) &&
+        matchKeyboardShortcut(e,b.shortcut) &&
+        !(keyTarget?.closest('input,textarea,select,[contenteditable="true"]') &&
+          !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length===1));
+      if(matchingBtn || matchKeyboardShortcut(e,'F2') || matchKeyboardShortcut(e,'F9')){
+        e.preventDefault();e.stopPropagation();
+        if(e.repeat || posSaveUiInFlightRef.current || heldOperationRef.current)return;
+        if(matchingBtn)handleExecuteButtonAction(matchingBtn);
+        else if(matchKeyboardShortcut(e,'F2'))handleAddNewRow();
+        else void handleHoldInvoice();
       }
     };
     window.addEventListener('keydown', handleKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
-  }, [posButtons, handleSaveInvoice, handleHoldInvoice, handleExecuteButtonAction, handleAddNewRow, handleQuickPayCash, customerName, selectedCustomerId, partyDialog, isQuickAddOpen, isDraftQueueOpen, newInvoiceConfirmation]);
+  }, [posButtons, handleSaveInvoice, handleHoldInvoice, handleExecuteButtonAction, handleAddNewRow, handleQuickPayCash, customerName, selectedCustomerId, partyDialog, isQuickAddOpen, isDraftQueueOpen,newInvoiceConfirmation,selectedInvoiceForPrint,leaveTargetTab,isItemSearchOpen,isCameraScannerOpen,isHeldInvoicesOpen,isInvoicesReviewOpen,isPriceEditOpen,isCustomerLedgerOpen,isSpecialPricesModalOpen,isAddPartyModalOpen,isButtonCustomizerOpen,isLayoutDesignerOpen,isDeletedInvoicesOpen,isAuditLogModalOpen,isCalculatorOpen,isRequisitionOpen,isFavoritesOpen,activeLineForAttachments]);
 
   const isPhone = useIsMobile(768);
   const [forceDesktopMode, setForceDesktopMode] = useState<boolean>(() => {
@@ -3969,32 +3956,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   return (
     <div className="flex flex-col h-full w-full bg-[#dbe4ef] text-slate-800 text-xs font-sans select-none relative overflow-hidden" dir="rtl">
-      {newInvoiceConfirmation && <div data-pos-new-invoice-confirmation className="fixed inset-0 z-[1000] bg-slate-900/40 flex items-center justify-center p-3"
-        role="alertdialog" aria-modal="true" aria-labelledby="pos-new-title" aria-describedby="pos-new-description"
-        onKeyDown={(e: React.KeyboardEvent<HTMLDivElement>)=>{
-          if(e.key==='Escape'){e.preventDefault();cancelNewInvoice();}
-          if(e.key==='Tab'){
-            const dialog = e.currentTarget as HTMLDivElement;
-            const buttons: HTMLButtonElement[] = Array.from(dialog.querySelectorAll('button:not([disabled])')).filter(
-              (element): element is HTMLButtonElement => element instanceof HTMLButtonElement
-            );
-            if (!buttons.length) return;
-            const index=buttons.indexOf(document.activeElement as HTMLButtonElement);
-            const nextIndex = index < 0 ? (e.shiftKey ? buttons.length - 1 : 0) :
-              (index+(e.shiftKey?-1:1)+buttons.length)%buttons.length;
-            e.preventDefault();
-            buttons[nextIndex].focus();
-          }
-        }}>
-        <div className="bg-white border border-slate-300 shadow-xl rounded-lg p-4 w-full max-w-sm space-y-3">
-          <h2 id="pos-new-title" className="font-bold text-sm text-slate-900">فتح فاتورة جديدة</h2>
-          <p id="pos-new-description" className="text-xs leading-relaxed">هل تريد تجاهل المدخلات أو التعديلات غير المحفوظة والبدء بفاتورة جديدة؟ لن تتغير الفواتير المحفوظة سابقاً.</p>
-          <div className="flex gap-2 justify-end">
-            <button type="button" autoFocus onClick={cancelNewInvoice} className="px-3 py-1.5 rounded border border-slate-300 bg-white">رجوع</button>
-            <button type="button" onClick={completeNewInvoice} className="px-3 py-1.5 rounded bg-blue-700 text-white font-bold">فتح فاتورة جديدة</button>
-          </div>
-        </div>
-      </div>}
+      {newInvoiceConfirmation && <div data-pos-new-invoice-confirmation><PosLeaveDialog mode="new" busy={newInvoiceBusy}
+        onCancel={cancelNewInvoice} onAction={action=>{void resolveNewInvoice(action);}}/></div>}
       {leaveTargetTab && <PosLeaveDialog busy={leaveBusy}
         onCancel={()=>setLeaveTargetTab(null)}
         onAction={action=>{void resolveCashierDeparture(action);}}/>}

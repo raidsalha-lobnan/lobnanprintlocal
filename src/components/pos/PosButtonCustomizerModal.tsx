@@ -77,11 +77,11 @@ const AVAILABLE_ICONS = [
 
 const ACTION_OPTIONS: { type: PosButtonActionType; label: string }[] = [
   { type: 'open_camera_scanner', label: 'تشغيل كاميرا الباركود المباشرة 📷' },
-  { type: 'save_invoice', label: 'حفظ الفاتورة (F5)' },
-  { type: 'save_and_print', label: 'حفظ وطباعة حراري (Alt+C)' },
+  { type: 'save_invoice', label: 'حفظ الفاتورة (Ctrl+S)' },
+  { type: 'save_and_print', label: 'حفظ وطباعة (Ctrl+C)' },
   { type: 'save_and_print_a4_custom', label: 'حفظ وطباعة A4 (تصميم 2)' },
-  { type: 'quick_pay_cash', label: 'سداد نقدي سريع' },
-  { type: 'pay_cash_and_print', label: 'سداد نقدي وطباعة الإيصال' },
+  { type: 'quick_pay_cash', label: 'دفع وحفظ (Alt+S)' },
+  { type: 'pay_cash_and_print', label: 'دفع وحفظ وطباعة (Alt+C)' },
   { type: 'pay_cash_and_print_a4_custom', label: 'سداد نقدي وطباعة A4 (تصميم 2)' },
   { type: 'quick_pay_card', label: 'سداد بالبطاقة / فيزا' },
   { type: 'hold_invoice', label: 'تعليق الفاتورة الحالية (F9)' },

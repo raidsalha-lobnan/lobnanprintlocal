@@ -9,11 +9,12 @@ test('cashier handles Ctrl+S even after the browser Save Page action was prevent
  assert.match(html,/code === 'KeyS' \|\| key === 's' \|\| key === 'س'/);
  assert.match(handler,/const isCashierSaveShortcut = matchKeyboardShortcut\(e, 'Ctrl\+S'\)/);
  assert.match(handler,/e\.defaultPrevented && !isCashierSaveShortcut/);
- const save=handler.indexOf('if (isCashierSaveShortcut) {');
- assert.ok(save>handler.indexOf('if (partyDialog || isQuickAddOpen || isDraftQueueOpen)'));
- assert.ok(save>handler.indexOf('if (newInvoiceConfirmation)'));
+ const save=handler.indexOf('const action = isCashierSaveShortcut');
+ assert.ok(save>handler.indexOf('if (newInvoiceConfirmation || partyDialog || isQuickAddOpen || isDraftQueueOpen'));
+ assert.ok(save>handler.indexOf('if (newInvoiceConfirmation ||'));
  assert.ok(save<handler.indexOf('const matchingBtn'));
- assert.match(handler,/if \(!e\.repeat && !posSaveUiInFlightRef\.current\) void handleSaveInvoice\('none', true\)/);
+ assert.match(handler,/if\(e.repeat \|\| posSaveUiInFlightRef.current \|\| heldOperationRef.current\)return;/);
+ assert.match(handler,/if\(action==='save'\)void handleSaveInvoice\('none',true\)/);
 });
 test('save shortcut recognizes English and Arabic keyboard layouts without accepting Alt or plain S',()=>{
  const key=(value:string,code:string,ctrlKey:boolean,altKey=false)=>({key:value,code,ctrlKey,altKey,shiftKey:false,metaKey:false,defaultPrevented:true}) as KeyboardEvent;
@@ -22,4 +23,15 @@ test('save shortcut recognizes English and Arabic keyboard layouts without accep
  assert.equal(matchKeyboardShortcut(key('س','',true),'Ctrl+S'),true);
  assert.equal(matchKeyboardShortcut(key('s','KeyS',false),'Ctrl+S'),false);
  assert.equal(matchKeyboardShortcut(key('s','KeyS',true,true),'Ctrl+S'),false);
+});
+
+test('five fixed cashier shortcuts dispatch exact save and print modes',()=>{
+ assert.match(source,/matchKeyboardShortcut\(e,'Ctrl\+C'\) \? 'print'/);
+ assert.match(source,/matchKeyboardShortcut\(e,'Alt\+S'\) \? 'pay'/);
+ assert.match(source,/matchKeyboardShortcut\(e,'Alt\+C'\) \? 'pay-print'/);
+ assert.match(source,/action==='print'\)void handleSaveInvoice\('prompt',true\)/);
+ assert.match(source,/action==='pay'\)handleQuickPayCash\('none'\)/);
+ assert.match(source,/action==='pay-print'\)handleQuickPayCash\('prompt'\)/);
+ assert.match(source,/if\(!selectedInvoiceForPrint && pendingPrintFocusRef.current\)/);
+ assert.match(source,/<PosLeaveDialog mode="new"/);
 });
