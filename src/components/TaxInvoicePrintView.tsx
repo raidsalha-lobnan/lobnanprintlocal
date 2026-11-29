@@ -40,6 +40,16 @@ const blank = (): Line => ({ item: '', qty: '', price: '' });
 const W = 1024, H = 1455, MAX = 15;
 const cents = (n: number) => Math.round((n + Number.EPSILON) * 100);
 const fmt = (n: number) => (n / 100).toFixed(2);
+const readSavedImage=(blob:Blob)=>new Promise<string>((resolve,reject)=>{
+ const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(reader.error||Error('IMAGE_READ_FAILED'));reader.readAsDataURL(blob);
+});
+async function downloadTaxPdf(record:TaxPrintRecord){
+ const dataUrl=await readSavedImage(record.renderedPng);
+ const pdf=new jsPDF({orientation:'portrait',unit:'mm',format:'a4',compress:true});
+ const w=Math.min(210,297*W/H),h=w*H/W;
+ pdf.addImage(dataUrl,'PNG',(210-w)/2,(297-h)/2,w,h);
+ pdf.save('tax-invoice-'+record.serial+'.pdf');
+}
 
 export const TaxInvoicePrintView: React.FC = () => {
   const template = templateUrl;
@@ -115,7 +125,7 @@ export const TaxInvoicePrintView: React.FC = () => {
   useEffect(()=>{
     let alive=true;
     void refreshArchive();
-    void getNextTaxSerial().then(next=>{if(alive){setNextSerial(next);setSerial(current=>current||next);setSequenceReady(true);}}).catch(()=>{if(alive)setArchiveError('تعذر قراءة تسلسل الفواتير.');});
+    void getNextTaxSerial().then(next=>{if(alive){setNextSerial(next);setSerial(current=>next||current);setSequenceReady(true);}}).catch(()=>{if(alive)setArchiveError('تعذر قراءة تسلسل الفواتير.');});
     return()=>{alive=false;};
   },[]);
   useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(dirty||archiveLock.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty]);
@@ -313,7 +323,7 @@ export const TaxInvoicePrintView: React.FC = () => {
     }
   },[image,fontReady,style,serial,date,customer,customerWanted,address,lines,vat,note,words,size,headerSizes,cancelEmpty,playpenWeight,stampImage,applyStamp]);
 
-  const saveInvoice=async()=>{
+  const saveInvoice=async(action:'save'|'pdf'='save')=>{
     if(!ready||!canvas.current||archiveLock.current)return;
     archiveLock.current=true;setArchiveBusy(true);setMessage('');
     try{
@@ -338,6 +348,15 @@ export const TaxInvoicePrintView: React.FC = () => {
         setMessage('تم حفظ الفاتورة '+record.serial+(next?' — الرقم التالي '+next:' — انتهى نطاق الأرقام.'));
       }
       await refreshArchive();
+      if(action==='pdf'){
+        try{
+          // Export the committed image, never the canvas after advancing to the next number.
+          await downloadTaxPdf(record);
+          setMessage('تم حفظ الفاتورة '+record.serial+' وطلب تنزيل PDF'+(!saved&&next?' — الرقم التالي '+next:''));
+        }catch{
+          setMessage('تم حفظ الفاتورة '+record.serial+' في السجل، لكن تعذر إنشاء PDF. استخدم PDF الأخيرة أو السجل دون إنشاء فاتورة مكررة.');
+        }
+      }
     }catch(e){
       if(String(e).includes('ARCHIVE_SEQUENCE_CHANGED')||String(e).includes('ARCHIVE_SERIAL_EXISTS')){
         try{const next=await getNextTaxSerial();setNextSerial(next);if(!saved&&next)setSerial(next);}catch{}
@@ -361,22 +380,12 @@ export const TaxInvoicePrintView: React.FC = () => {
     if(archiveLock.current)return;archiveLock.current=true;setArchiveBusy(true);
     try{
       const r=await readTaxPrintRecord(id);if(!r)throw Error('NOT_FOUND');
-      const dataUrl=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(reader.error);reader.readAsDataURL(r.renderedPng);});
-      if(action==='print'){printImage(dataUrl);return;}
-      const pdf=new jsPDF({orientation:'portrait',unit:'mm',format:'a4',compress:true});
-      const w=Math.min(210,297*W/H),h=w*H/W;pdf.addImage(dataUrl,'PNG',(210-w)/2,(297-h)/2,w,h);pdf.save('tax-invoice-'+r.serial+'.pdf');
+      if(action==='print'){printImage(await readSavedImage(r.renderedPng));return;}
+      await downloadTaxPdf(r);
     }catch{setArchiveError('تعذر إخراج النسخة المحفوظة.');}finally{archiveLock.current=false;setArchiveBusy(false);}
   };
   const update = (index: number,key: 'item' | 'qty' | 'price',value: string) => setLines(old => old.map((l,i) => i===index ? {...l,[key]:value} : l));
-  const exportPdf = () => {
-    if (!ready || !canvas.current) return;
-    try {
-      const pdf = new jsPDF({orientation:'portrait',unit:'mm',format:'a4',compress:true});
-      const w=Math.min(210,297*W/H), h=w*H/W;
-      pdf.addImage(canvas.current.toDataURL('image/png'),'PNG',(210-w)/2,(297-h)/2,w,h);
-      pdf.save('tax-invoice-'+serial+'.pdf');
-    } catch { setMessage('تعذر حفظ PDF.'); }
-  };
+  const exportPdf=()=>void saveInvoice('pdf');
   const printImage = (dataUrl:string) => {
     const frame = document.createElement('iframe');
     frame.style.cssText='position:fixed;width:1px;height:1px;left:-10000px;top:0;border:0';
@@ -392,7 +401,7 @@ export const TaxInvoicePrintView: React.FC = () => {
   const print=()=>{if(ready&&canvas.current)printImage(canvas.current.toDataURL('image/png'));};
   const field='w-full rounded border border-slate-300 px-2 py-1.5 text-sm bg-white text-slate-900';
   const clearForm=(next:string)=>{setSaved(null);setSavedStamp(null);setRowPage(0);setTab('edit');setSerial(next);setDate('');setCustomer('');setAddress('');setLines([blank()]);setVat('');setNote('');setWords('');setApplyStamp(false);};
-  const reset=async()=>{if(archiveLock.current||(dirty&&!window.confirm('توجد تعديلات غير محفوظة. هل تريد نموذجاً جديداً؟')))return;archiveLock.current=true;setArchiveBusy(true);try{const next=await getNextTaxSerial();setNextSerial(next);clearForm(next);setMessage('');}catch{setMessage('تعذر قراءة الرقم التالي؛ تم الاحتفاظ بالنموذج الحالي.');}finally{archiveLock.current=false;setArchiveBusy(false);}};
+  const reset=async()=>{if(archiveLock.current||(dirty&&!window.confirm('توجد تعديلات غير محفوظة. هل تريد نموذجاً جديداً؟')))return;archiveLock.current=true;setArchiveBusy(true);try{const next=await getNextTaxSerial();setNextSerial(next);setSequenceReady(true);clearForm(next);setMessage(next?'رقم الفاتورة التالية: '+next:'');}catch{setMessage('تعذر قراءة الرقم التالي؛ تم الاحتفاظ بالنموذج الحالي.');}finally{archiveLock.current=false;setArchiveBusy(false);}};
   return <section ref={host} dir="rtl" className="tax-print-workspace print:hidden">
     <div className="tax-print-grid">
       <div className="tax-print-editor bg-white border rounded-lg">
@@ -437,7 +446,7 @@ export const TaxInvoicePrintView: React.FC = () => {
         </fieldset>}
     <footer className="tax-editor-footer">
           <div className="tax-save-status" role="status">{message|| (saved?(dirty?'تعديلات غير محفوظة':'محفوظ في السجل المحلي'):ready?'جاهزة للحفظ والطباعة':'أكمل الرقم والتاريخ والعميل والبنود والضريبة وانتظر الخط.')}</div>
-          <div className="tax-footer-bar"><nav className="tax-print-tabs"><button type="button" onClick={()=>setTab('edit')} aria-pressed={tab==='edit'}>البيانات</button><button type="button" onClick={()=>setTab('style')} aria-pressed={tab==='style'}>الخط والختم</button><button type="button" onClick={()=>{setTab('archive');void refreshArchive();}} aria-pressed={tab==='archive'}>سجل الفواتير ({archive.length})</button><button type="button" onClick={reset} disabled={archiveBusy}>نموذج جديد</button></nav><div className="tax-output-actions"><button type="button" disabled={!ready||archiveBusy} onClick={()=>void saveInvoice()} className="bg-emerald-700 text-white rounded">{archiveBusy?'جارٍ الحفظ…':saved?'حفظ التعديلات':'حفظ الفاتورة'}</button><button type="button" disabled={!ready||archiveBusy} onClick={print} className="bg-blue-700 text-white rounded">طباعة</button><button type="button" disabled={!ready||archiveBusy} onClick={exportPdf} className="bg-slate-800 text-white rounded">حفظ PDF</button>{lastSavedId&&!saved&&<><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId,'print')} className="border rounded">طباعة آخر فاتورة ({lastSavedSerial})</button><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId)} className="border rounded">PDF الأخيرة</button></>}</div>
+          <div className="tax-footer-bar"><nav className="tax-print-tabs"><button type="button" onClick={()=>setTab('edit')} aria-pressed={tab==='edit'}>البيانات</button><button type="button" onClick={()=>setTab('style')} aria-pressed={tab==='style'}>الخط والختم</button><button type="button" onClick={()=>{if(tab==='archive'){setTab('edit');}else{setTab('archive');void refreshArchive();}}} aria-pressed={tab==='archive'}>سجل الفواتير ({archive.length})</button><button type="button" onClick={reset} disabled={archiveBusy}>نموذج جديد</button></nav><div className="tax-output-actions"><button type="button" disabled={!ready||archiveBusy} onClick={()=>void saveInvoice()} className="bg-emerald-700 text-white rounded">{archiveBusy?'جارٍ الحفظ…':saved?'حفظ التعديلات':'حفظ الفاتورة'}</button><button type="button" disabled={!ready||archiveBusy} onClick={print} className="bg-blue-700 text-white rounded">طباعة</button><button type="button" disabled={!ready||archiveBusy} onClick={exportPdf} className="bg-slate-800 text-white rounded">حفظ PDF</button>{lastSavedId&&!saved&&<><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId,'print')} className="border rounded">طباعة آخر فاتورة ({lastSavedSerial})</button><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId)} className="border rounded">PDF الأخيرة</button></>}</div>
           </div>
     </footer>
       </div>
