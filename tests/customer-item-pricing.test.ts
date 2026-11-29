@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {resolveCustomerItemPrice,customerSpecialPriceMap} from '../src/utils/customerItemPricing';
+import {resolveCustomerItemPrice,customerSpecialPriceMap,itemCustomerPriceRows,mirrorPartyPrices,mirrorItemPrices} from '../src/utils/customerItemPricing';
 import type {InventoryItem,Party} from '../src/types';
 const item={id:'item-1',code:'PRI-001',name:'حالة فسفوري أصفر',sellingPrice:100,customerSpecialPrices:[{customerId:'c1',price:59.97}]} as InventoryItem;
 const customer={id:'c1',code:'CUST-002',name:'عميل محدد',specialPrices:{'item-1':60}} as Party;
@@ -29,4 +29,16 @@ test('legacy profile code keys and explicit zero are preserved',()=>{
  assert.equal(resolveCustomerItemPrice(item,[c],c.id).price,60);
  assert.equal(customerSpecialPriceMap(c,[item])['item-1'],60);
  assert.equal(resolveCustomerItemPrice(item,[{...c,specialPrices:{'item-1':0}}],c.id).price,0);
+});
+
+test('both editors use the same price and both directions update or delete the same pair',()=>{
+ const other={id:'c2',name:'آخر',code:'CUST-003',specialPrices:{'item-1':80}} as Party;
+ const rows=itemCustomerPriceRows(item,[customer,other]);
+ assert.equal(rows.find(r=>r.customerId==='c1')?.price,60);
+ const changed=mirrorPartyPrices(customer,[item],'2026-11-30');
+ assert.equal(changed[0].customerSpecialPrices?.[0].price,60);
+ const edited={...item,customerSpecialPrices:[{customerId:'c1',price:70},{customerId:'c2',price:80}]};
+ assert.deepEqual(mirrorItemPrices(edited,[customer,other]).map(p=>p.specialPrices),[{'item-1':70}]);
+ assert.deepEqual(mirrorItemPrices({...item,customerSpecialPrices:[]},[customer])[0].specialPrices,{});
+ assert.deepEqual(mirrorPartyPrices({...customer,specialPrices:{}},[item],'2026-11-30')[0].customerSpecialPrices,[]);
 });

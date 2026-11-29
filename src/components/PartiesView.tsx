@@ -1215,7 +1215,6 @@ export const PartiesView: React.FC = () => {
           onClose={() => setSpecialPricesPartyForModal(null)}
           onSavePrices={prices => {
             if (specialPricesPartyForModal) {
-              updateParty(specialPricesPartyForModal.id, { specialPrices: prices });
               if (editingPartyId === specialPricesPartyForModal.id) {
                 setSpecialPrices(prices);
               }

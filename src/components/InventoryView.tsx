@@ -1,3 +1,4 @@
+import {itemCustomerPriceRows} from '../utils/customerItemPricing';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useAccounting } from '../context/AccountingContext';
@@ -526,28 +527,7 @@ export const InventoryView: React.FC = () => {
     setFormPurchasePrice(it.purchasePrice);
     setFormSellingPrice(it.sellingPrice);
     setFormSellingPrice2(it.sellingPrice2 !== undefined && it.sellingPrice2 > 0 ? it.sellingPrice2 : '');
-    const initialItemSpecials: CustomerSpecialPrice[] = it.customerSpecialPrices
-      ? it.customerSpecialPrices.filter(sp => !isCashCustomerParty(sp.customerId, sp.customerCode, sp.customerName))
-      : [];
-    customers.forEach(cust => {
-      if (isCashCustomerParty(cust)) return;
-      if (cust.specialPrices) {
-        const pPrice = cust.specialPrices[it.id] !== undefined
-          ? cust.specialPrices[it.id]
-          : (it.code && cust.specialPrices[it.code] !== undefined ? cust.specialPrices[it.code] : undefined);
-        if (pPrice !== undefined && pPrice >= 0 && !initialItemSpecials.some(sp => sp.customerId === cust.id)) {
-          initialItemSpecials.push({
-            customerId: cust.id,
-            customerName: cust.name,
-            customerCode: cust.code,
-            price: pPrice,
-            notes: 'مسجل بملف العميل',
-            updatedAt: new Date().toISOString()
-          });
-        }
-      }
-    });
-    setFormCustomerSpecialPrices(initialItemSpecials);
+    setFormCustomerSpecialPrices(itemCustomerPriceRows(it,customers));
     setNewSpecialCustomerId('');
     setNewSpecialPrice('');
     setNewSpecialNotes('');
@@ -666,7 +646,7 @@ export const InventoryView: React.FC = () => {
         sellingPrice: Number(formSellingPrice),
         sellingPrice2: p2,
         sellingPrice3: p3,
-        customerSpecialPrices: formCustomerSpecialPrices.length > 0 ? formCustomerSpecialPrices : undefined,
+        customerSpecialPrices: formCustomerSpecialPrices,
         stockQuantity: Number(formStock),
         minAlertQuantity: Number(formMinAlert),
         description: formDesc,
@@ -690,7 +670,7 @@ export const InventoryView: React.FC = () => {
         sellingPrice: Number(formSellingPrice),
         sellingPrice2: p2,
         sellingPrice3: p3,
-        customerSpecialPrices: formCustomerSpecialPrices.length > 0 ? formCustomerSpecialPrices : undefined,
+        customerSpecialPrices: formCustomerSpecialPrices,
         stockQuantity: Number(formStock),
         minAlertQuantity: Number(formMinAlert),
         description: formDesc,
@@ -1983,7 +1963,7 @@ export const InventoryView: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {viewingSpecialPricesItem.customerSpecialPrices?.map((sp, idx) => {
+                  {itemCustomerPriceRows(inventory.find(it=>it.id===viewingSpecialPricesItem.id)||viewingSpecialPricesItem,customers).map((sp, idx) => {
                     const spPrice = Number(sp?.price ?? 0);
                     const baseSelling = Number(viewingSpecialPricesItem?.sellingPrice ?? 0);
                     const diff = spPrice - baseSelling;

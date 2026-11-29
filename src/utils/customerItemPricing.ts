@@ -1,4 +1,4 @@
-import type {InventoryItem,Party} from '../types';
+import type {InventoryItem,Party,CustomerSpecialPrice} from '../types';
 import {isCashCustomerParty} from './partyUtils';
 
 export type CustomerPriceTier='price1'|'price2'|'price3'|'retail'|'wholesale'|'special';
@@ -53,4 +53,60 @@ export function customerSpecialPriceMap(party:Party,inventory:readonly Inventory
   if(price!==undefined)result[item.id]=price;
  }
  return result;
+}
+
+// Canonicalize the direct relationship, never inherited branch prices.
+const matchesParty=(row:CustomerSpecialPrice,party:Party)=>row.customerId===party.id||
+ (!row.customerId||row.customerId===party.code||normalized(row.customerId)===normalized(party.name))&&
+ ((!!party.code&&normalized(row.customerCode)===normalized(party.code))||normalized(row.customerName)===normalized(party.name))||
+ (!!party.code&&normalized(row.customerCode)===normalized(party.code)&&!row.customerId);
+const itemKeys=(item:InventoryItem)=>[item.id,item.code,item.barcode,item.name].filter(Boolean).map(normalized);
+function removeItemKeys(prices:Record<string,number>,item:InventoryItem){
+ const keys=itemKeys(item);
+ for(const key of Object.keys(prices))if(keys.includes(normalized(key)))delete prices[key];
+}
+export function itemCustomerPriceRows(item:InventoryItem,parties:readonly Party[]):CustomerSpecialPrice[]{
+ const rows:CustomerSpecialPrice[]=[];
+ for(const party of parties){
+  if(isCashCustomerParty(party))continue;
+  const legacy=itemSpecialPrice(item,party,party.id);
+  const price=profileSpecialPrice(item,party)??legacy?.price;
+  if(price===undefined)continue;
+  rows.push({...legacy,customerId:party.id,customerCode:party.code,customerName:party.name,price});
+ }
+ // Keep unmatched historic entries rather than silently deleting them.
+ for(const row of item.customerSpecialPrices||[]){
+  if(isCashCustomerParty(row.customerId,row.customerCode,row.customerName)||!valid(row.price))continue;
+  if(!parties.some(p=>matchesParty(row,p)||itemSpecialPrice({...item,customerSpecialPrices:[row]},p,p.id)))rows.push(row);
+ }
+ return rows;
+}
+export function mirrorPartyPrices(party:Party,inventory:readonly InventoryItem[],now:string):InventoryItem[]{
+ if(isCashCustomerParty(party))return [];
+ const changed:InventoryItem[]=[];
+ for(const item of inventory){
+  const rows=item.customerSpecialPrices||[];
+  const matches=rows.filter(row=>matchesParty(row,party)||!!itemSpecialPrice({...item,customerSpecialPrices:[row]},party,party.id));
+  const price=profileSpecialPrice(item,party);
+  if(price===undefined&&!matches.length)continue;
+  if(price!==undefined&&matches.length===1&&matches[0].price===price&&matches[0].customerId===party.id&&matches[0].customerCode===party.code&&matches[0].customerName===party.name)continue;
+  const next=rows.filter(row=>!matches.includes(row));
+  if(price!==undefined)next.push({...matches[0],customerId:party.id,customerCode:party.code,customerName:party.name,price,updatedAt:now});
+  changed.push({...item,customerSpecialPrices:next});
+ }
+ return changed;
+}
+export function mirrorItemPrices(item:InventoryItem,parties:readonly Party[]):Party[]{
+ const changed:Party[]=[];
+ for(const party of parties){
+  if(isCashCustomerParty(party))continue;
+  const price=itemSpecialPrice(item,party,party.id)?.price;
+  const before=party.specialPrices||{};
+  const next={...before};
+  removeItemKeys(next,item);
+  if(price!==undefined)next[item.id]=price;
+  if(Object.keys(before).length===Object.keys(next).length&&Object.keys(next).every(key=>before[key]===next[key]))continue;
+  changed.push({...party,specialPrices:next});
+ }
+ return changed;
 }

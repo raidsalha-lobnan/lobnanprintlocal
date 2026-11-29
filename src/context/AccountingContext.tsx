@@ -124,7 +124,7 @@ import { defaultCurrencies, fetchLiveExchangeRates } from '../utils/currencies';
 import { generateSqlDump, downloadSqlFile, syncWithWebServer } from '../utils/sqlExporter';
 import { generateSequentialSku } from '../utils/barcodeGenerator';
 import { generateSequentialPartyCode, formatInvoiceCustomerDisplay, isCashCustomerParty } from '../utils/partyUtils';
-import {resolveCustomerItemPrice} from '../utils/customerItemPricing';
+import {resolveCustomerItemPrice,mirrorPartyPrices,mirrorItemPrices} from '../utils/customerItemPricing';
 import { isInvoiceAccountingEligible, computeInvoicePaymentStatus } from '../utils/invoiceStatusUtils';
 import { calculatePartyTrueBalance } from '../utils/statementGenerator';
 import {
@@ -5558,6 +5558,27 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return newItem;
   };
 
+  // Both representations of a customer/item price are one durable outbox command.
+  // Never issue independent writes for the two sides of the same price change.
+  const commitCustomerPriceMirrors = (items:InventoryItem[],customers:Party[]) => {
+    const repository=unifiedRepoRef.current;
+    if(!repository)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    const changes=[
+      ...items.map(value=>({entity:'inventory',id:value.id,value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject})),
+      ...customers.map(value=>({entity:'parties',id:value.id,value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject}))
+    ];
+    if(!changes.length)return;
+    // Repository publishes its optimistic local projection after the atomic enqueue.
+    void repository.commit(changes).then(()=>{
+      if(items.length)setInventory(prev=>{const map=new Map(items.map(row=>[row.id,row]));return prev.map(row=>map.get(row.id)||row).concat(items.filter(row=>!prev.some(old=>old.id===row.id)));});
+      if(customers.length)setParties(prev=>{const map=new Map(customers.map(row=>[row.id,row]));return prev.map(row=>map.get(row.id)||row).concat(customers.filter(row=>!prev.some(old=>old.id===row.id)));});
+    }).catch(error=>{
+      console.error('ATOMIC_CUSTOMER_PRICE_SAVE_FAILED',error);
+      window.dispatchEvent(new CustomEvent('accounting_save_error',{detail:{entity:'customer-special-prices',error:String(error)}}));
+      alert('تعذّر حفظ السعر الخاص على هذا الجهاز. لم يتم تأكيد التعديل. أعد فتح الأسعار وحاول مرة أخرى.');
+    });
+  };
+
   const updateInventoryItem = (id: string, updated: Partial<InventoryItem>) => {
     const existing = inventory.find(it => it.id === id);
     let merged: InventoryItem;
@@ -5569,6 +5590,13 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       merged = { ...updated, id } as InventoryItem;
     }
 
+    const hasPriceEdit=Object.prototype.hasOwnProperty.call(updated,'customerSpecialPrices');
+    if(hasPriceEdit)merged={...merged,customerSpecialPrices:(updated.customerSpecialPrices||[]).filter(sp=>!isCashCustomerParty(sp.customerId,sp.customerCode,sp.customerName))};
+    if(hasPriceEdit){
+      const changedParties=mirrorItemPrices(merged,parties);
+      commitCustomerPriceMirrors([merged],changedParties);
+      return;
+    }
     setInventory(prev => {
       const next = prev.map(it => (it.id === id ? merged : it));
       if (!prev.some(it => it.id === id)) next.push(merged);
@@ -5581,39 +5609,6 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     pushToServerSync('inventory', merged);
     // Enqueue outside the React functional state updater.
 
-    // Bidirectional sync: sync item special prices to customer profiles
-    if (updated.customerSpecialPrices !== undefined) {
-      const itemSpecials = updated.customerSpecialPrices || [];
-      setParties(prevParties => {
-        let partiesChanged = false;
-        const nextParties = prevParties.map(p => {
-          const matchedSp = itemSpecials.find(sp => sp.customerId === p.id || (p.code && sp.customerCode === p.code));
-          if (matchedSp) {
-            if (!p.specialPrices || p.specialPrices[id] !== matchedSp.price) {
-              partiesChanged = true;
-              return {
-                ...p,
-                specialPrices: {
-                  ...(p.specialPrices || {}),
-                  [id]: matchedSp.price
-                }
-              };
-            }
-          } else if (p.specialPrices && p.specialPrices[id] !== undefined) {
-            partiesChanged = true;
-            const copy = { ...p.specialPrices };
-            delete copy[id];
-            return { ...p, specialPrices: copy };
-          }
-          return p;
-        });
-        if (partiesChanged) {
-          try { localStorage.setItem(`${STORAGE_KEY}_parties`, JSON.stringify(nextParties)); } catch {}
-          broadcastEntityChange('parties', nextParties);
-        }
-        return partiesChanged ? nextParties : prevParties;
-      });
-    }
   };
 
   const deleteInventoryItem = (id: string): { success: boolean; message: string } => {
@@ -5768,6 +5763,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       finalMergedParty.balance=Number(((existing.balance||0)+signed(finalMergedParty)-signed(existing)).toFixed(2));
     } else finalMergedParty.balance=existing.balance;
     if (isCashCustomerParty(finalMergedParty)) delete finalMergedParty.specialPrices;
+    if(Object.prototype.hasOwnProperty.call(updated,'specialPrices')){
+      finalMergedParty.specialPrices=updated.specialPrices||{};
+      const changedItems=mirrorPartyPrices(finalMergedParty,inventory,new Date().toISOString());
+      commitCustomerPriceMirrors(changedItems,[finalMergedParty]);
+      return finalMergedParty;
+    }
     // Keep React updater pure, and commit exactly once outside it (StrictMode-safe).
     setParties(prev => prev.map(p => p.id === targetId ? finalMergedParty : p));
     try {
@@ -5781,50 +5782,6 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     pushToServerSync('parties', merged);
     setHasUnsyncedChanges(true);
     setPendingSyncCount(prev => prev + 1);
-
-    // Bidirectional sync: sync customer special prices into inventory items (strictly NEVER for cash customers)
-    if (updated.specialPrices !== undefined && finalMergedParty && !isCashCustomerParty(finalMergedParty)) {
-      const partyObj: Party = finalMergedParty;
-      const specials = updated.specialPrices;
-      setInventory(prevInv => {
-        let invChanged = false;
-        const nextInv = prevInv.map(invItem => {
-          const spVal = specials[invItem.id] !== undefined
-            ? specials[invItem.id]
-            : (invItem.code && specials[invItem.code] !== undefined ? specials[invItem.code] : undefined);
-          let curList = invItem.customerSpecialPrices ? [...invItem.customerSpecialPrices] : [];
-          if (spVal !== undefined && typeof spVal === 'number' && spVal >= 0) {
-            const idx = curList.findIndex(sp => sp.customerId === targetId || (partyObj.code && sp.customerCode === partyObj.code));
-            const newEntry: CustomerSpecialPrice = {
-              customerId: targetId,
-              customerName: partyObj.name,
-              customerCode: partyObj.code,
-              price: spVal,
-              updatedAt: new Date().toISOString()
-            };
-            if (idx >= 0) {
-              curList[idx] = newEntry;
-            } else {
-              curList.push(newEntry);
-            }
-            invChanged = true;
-            return { ...invItem, customerSpecialPrices: curList };
-          } else {
-            const filtered = curList.filter(sp => sp.customerId !== targetId && (!partyObj.code || sp.customerCode !== partyObj.code));
-            if (filtered.length !== curList.length) {
-              invChanged = true;
-              return { ...invItem, customerSpecialPrices: filtered.length > 0 ? filtered : undefined };
-            }
-            return invItem;
-          }
-        });
-        if (invChanged) {
-          try { localStorage.setItem(`${STORAGE_KEY}_inventory`, JSON.stringify(nextInv)); } catch {}
-          broadcastEntityChange('inventory', nextInv);
-        }
-        return invChanged ? nextInv : prevInv;
-      });
-    }
 
     if (debouncedSyncRef.current) {
       clearTimeout(debouncedSyncRef.current);
