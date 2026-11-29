@@ -5,7 +5,7 @@ import templateUrl from '../assets/tax-invoice/original-clean.png?url';
 import { useAccounting } from '../context/AccountingContext';
 import {resizeAndCompressImage} from '../utils/imageCompress';
 import {type TaxPrintData,type TaxPrintRecord,type TaxPrintSummary} from '../services/taxPrintArchive';
-import {refreshSharedTaxArchive,queueTaxSave,flushTaxPending,getTaxPending,acknowledgeTaxPending,restoreTaxConflict,readSharedTaxRecord,resolveTaxDraftSerial,type TaxPending} from '../services/sharedTaxArchive';
+import {refreshSharedTaxArchive,queueTaxSave,flushTaxPending,getTaxPending,acknowledgeTaxPending,restoreTaxConflict,archiveRejectedTaxPending,readSharedTaxRecord,resolveTaxDraftSerial,type TaxPending} from '../services/sharedTaxArchive';
 import './TaxInvoicePrintView.css';
 
 type Line = { item: string; qty: string; price: string; fontSize?: number };
@@ -410,11 +410,42 @@ export const TaxInvoicePrintView: React.FC = () => {
     }catch{setMessage('تعذر استعادة الطلب؛ بقي محفوظًا محليًا.');}
     finally{archiveLock.current=false;setArchiveBusy(false);}
   };
+  const closeRejectedRequest=async()=>{
+    if(!pending||pending.status!=='conflict'||archiveLock.current)return;
+    const rejected=pending;
+    archiveLock.current=true;setArchiveBusy(true);
+    try{
+      const snapshot=await refreshArchive();
+      if(!snapshot?.online)throw Error('TAX_SEQUENCE_UNAVAILABLE');
+      const existing=snapshot.records.find(row=>row.shared&&Number(row.serial)===Number(rejected.record.serial));
+      const description=existing
+        ? 'السجل المركزي يحتوي على الفاتورة '+existing.serial+' — '+existing.customer+' — '+fmt(existing.totalCents)+' شيكل.\n'
+        : 'لم يُعثر على نفس الرقم في السجل المركزي؛ قد يكون الطلب المرفوض غير محفوظ مركزيًا.\n';
+      if(!window.confirm(description+'إغلاق الطلب المحلي المتعارض رقم '+rejected.record.serial+'؟\nلن تُحذف أو تُعدّل أي فاتورة مركزية. سيبقى الطلب المؤرشف محليًا ولن يعاد إرساله.'))return;
+      await archiveRejectedTaxPending(rejected);
+      setPending(undefined);clearForm(snapshot.next);
+      setMessage('تم إغلاق الطلب المتعارض '+rejected.record.serial+' دون المساس بالسجل المركزي.'+(snapshot.next?' — الرقم التالي '+snapshot.next:''));
+    }catch{setMessage('تعذر إغلاق الطلب بأمان؛ بقي محفوظًا دون تغيير.');}
+    finally{archiveLock.current=false;setArchiveBusy(false);}
+  };
+  const downloadRejectedCopy=async()=>{
+    if(!pending||pending.status!=='conflict'||archiveLock.current)return;
+    archiveLock.current=true;setArchiveBusy(true);
+    try{
+      // Recovery copy of rejected data, deliberately not an issued invoice/PDF.
+      const record=pending.record;
+      const blob=new Blob([JSON.stringify({...record,renderedPng:await readSavedImage(record.renderedPng),status:'rejected-recovery-only',requestId:pending.requestId,error:pending.error})],{type:'application/json'});
+      const url=URL.createObjectURL(blob);const link=document.createElement('a');
+      link.href=url;link.download='tax-rejected-recovery-'+record.serial+'.json';document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      setMessage('تم طلب تنزيل نسخة استرداد للطلب المرفوض (ليست فاتورة معتمدة).');
+    }catch{setMessage('تعذر تنزيل نسخة الاسترداد؛ الطلب المحلي محفوظ.');}
+    finally{archiveLock.current=false;setArchiveBusy(false);}
+  };
   const latestTaxPoll=useRef<()=>Promise<void>>(async()=>{});
   latestTaxPoll.current=async()=>{
     if(archiveLock.current)return;
     try{
-      const p=await getTaxPending();setPending(p);setPendingReady(true);
+      const p=await getTaxPending();if(archiveLock.current)return;setPending(p);setPendingReady(true);
       if(p?.status==='done'){await retryPending();return;}
       await refreshArchive();
     }catch{setArchiveError('تعذر قراءة الطلب المحلي؛ لا تحذف بيانات الموقع.');}
@@ -554,7 +585,7 @@ export const TaxInvoicePrintView: React.FC = () => {
         </fieldset>}
     <footer className="tax-editor-footer">
           <div className="tax-save-status" role="status">{sharedOnline?"متصل بالسجل المشترك — ":"غير متصل بالسجل المشترك — "}{message|| (saved?(dirty?'تعديلات غير محفوظة':'محفوظ في السجل المشترك'):ready?'جاهزة للحفظ والطباعة':'أكمل الرقم والتاريخ والعميل والبنود والضريبة وانتظر الخط.')}</div>
-          {pending&&<div className="tax-page-nav"><span>طلب رقم {pending.record.serial}: {pending.status==='done'?'مؤكد':pending.status==='conflict'?'تعارض يحتاج مراجعة':'محفوظ محليًا بانتظار المزامنة'}</span><button disabled={archiveBusy} onClick={()=>void retryPending()}>متابعة الطلب</button>{pending.status==='conflict'&&!pending.expectedUpdatedAt&&['TAX_SERIAL_EXISTS','TAX_SEQUENCE_CHANGED'].includes(pending.error||'')&&<button disabled={archiveBusy} onClick={()=>void reviewConflict()}>مراجعة الرقم الجديد</button>}</div>}
+          {pending&&<div className="tax-page-nav"><span>طلب رقم {pending.record.serial}: {pending.status==='done'?'مؤكد':pending.status==='conflict'?'تعارض يحتاج مراجعة':'محفوظ محليًا بانتظار المزامنة'}</span>{pending.status==='conflict'?<><span className="text-red-700" title={pending.error}>الطلب مرفوض من الخادم</span><button type="button" disabled={archiveBusy} onClick={()=>void closeRejectedRequest()} className="text-red-700">إغلاق الطلب المتعارض</button><button type="button" disabled={archiveBusy} onClick={()=>void downloadRejectedCopy()}>نسخة استرداد</button></>:<button type="button" disabled={archiveBusy} onClick={()=>void retryPending()}>متابعة الطلب</button>}{pending.status==='conflict'&&!pending.expectedUpdatedAt&&['TAX_SERIAL_EXISTS','TAX_SEQUENCE_CHANGED'].includes(pending.error||'')&&<button disabled={archiveBusy} onClick={()=>void reviewConflict()}>مراجعة الرقم الجديد</button>}</div>}
           <div className="tax-footer-bar"><nav className="tax-print-tabs"><button type="button" onClick={()=>setTab('edit')} aria-pressed={tab==='edit'}>البيانات</button><button type="button" onClick={()=>{if(tab==='archive'){setTab('edit');}else{setTab('archive');void refreshArchive();}}} aria-pressed={tab==='archive'}>سجل الفواتير ({centralCount})</button><button type="button" onClick={reset} disabled={archiveBusy||!!pending}>نموذج جديد</button></nav><div className="tax-output-actions"><button type="button" onClick={cancelEntry} disabled={tab==='archive'||!pendingReady||!!pending||archiveBusy||stampUploading} className="border border-red-300 text-red-700 bg-white rounded">إلغاء</button><button type="button" disabled={!ready||archiveBusy} onClick={()=>void saveInvoice()} className="bg-emerald-700 text-white rounded">{archiveBusy?'جارٍ الحفظ…':saved?'حفظ التعديلات':'حفظ الفاتورة'}</button><button type="button" disabled={!ready||archiveBusy} onClick={print} className="bg-blue-700 text-white rounded">طباعة</button><button type="button" disabled={!ready||archiveBusy} onClick={exportPdf} className="bg-slate-800 text-white rounded">حفظ PDF</button>{lastSavedId&&!saved&&<><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId,'print')} className="border rounded">طباعة آخر فاتورة ({lastSavedSerial})</button><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId)} className="border rounded">PDF الأخيرة</button></>}</div>
           </div>
     </footer>

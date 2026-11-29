@@ -50,9 +50,14 @@ export async function acknowledgeTaxPending(p:TaxPending){if(p.status!=='done')t
 const conflict=(e:unknown)=>/^(TAX_SEQUENCE_CHANGED|TAX_SERIAL_EXISTS|TAX_RECORD_CHANGED|TAX_SERIAL_IMMUTABLE|TAX_SEQUENCE_EXHAUSTED)$/.test((e as Error)?.message);
 export async function restoreTaxConflict(p:TaxPending){
  if(p.status!=='conflict'||!['TAX_SEQUENCE_CHANGED','TAX_SERIAL_EXISTS'].includes(p.error||'')||p.expectedUpdatedAt)throw Error('TAX_REVIEW_REQUIRED');
- // Keep original request in durable storage until replacement is confirmed by the operator.
+ await archiveRejectedTaxPending(p);
+}
+/** Retire only a definitively rejected request, never a pending/unconfirmed save. */
+export async function archiveRejectedTaxPending(p:TaxPending){
+ if(p.status!=='conflict'||!p.actor||p.actor!==getCurrentSessionActorId())throw Error('TAX_REVIEW_REQUIRED');
+ // Move the entire rejected request (including PNG and editable fields) into a durable local archive.
  const db=await openTaxArchive();try{const tx=durableWriteTransaction(db,state),finished=done(tx);const store=tx.objectStore(state);const old=await req(store.get(key(p.actor))) as TaxPending|undefined;
- if(old?.requestId!==p.requestId||old.status!=='conflict'){try{tx.abort();}catch{}await finished.catch(()=>{});throw Error('TAX_PENDING_CHANGED');}
+ if(old?.requestId!==p.requestId||old.actor!==p.actor||old.status!=='conflict'||p.actor!==getCurrentSessionActorId()){try{tx.abort();}catch{}await finished.catch(()=>{});throw Error('TAX_PENDING_CHANGED');}
  store.put(old,'rejected:'+old.requestId);store.delete(key(p.actor));await finished;
  }finally{db.close();}
 }
