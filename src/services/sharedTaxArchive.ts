@@ -1,0 +1,107 @@
+import {authHeaders,getCurrentSessionActorId,getCurrentSessionToken,publicSyncApiUrl} from './secureAuth';
+import {fetchWithSyncDeadline} from '../sync-next/requestDeadline';
+import {durableWriteTransaction} from '../sync-next/durableWriteTransaction';
+import {openTaxArchive,req,done,cacheSharedTaxRecord,listTaxPrintRecords,readTaxPrintRecord,nextTaxSerial,type TaxPrintRecord,type TaxPrintSummary} from './taxPrintArchive';
+type WireRecord=Omit<TaxPrintRecord,'renderedPng'|'shared'>&{renderedPng:string};
+export type TaxPending={requestId:string;actor:string;record:TaxPrintRecord;expectedUpdatedAt?:string;action:'save'|'pdf';status:'pending'|'done'|'conflict';error?:string;next?:string};
+type TaxSnapshot={records:TaxPrintSummary[];next:string};
+const key=(actor:string)=>'pending:'+actor;
+const state='sharedState';
+async function get<T>(k:string):Promise<T|undefined>{const db=await openTaxArchive();try{return await req(db.transaction(state,'readonly').objectStore(state).get(k));}finally{db.close();}}
+async function write(k:string,value:unknown){const db=await openTaxArchive();try{const tx=durableWriteTransaction(db,state),finished=done(tx);tx.objectStore(state).put(value,k);await finished;}finally{db.close();}}
+async function api<T>(suffix='',body?:unknown):Promise<T>{
+ const token=getCurrentSessionToken();if(!token)throw Error('TAX_LOGIN_REQUIRED');
+ const base=publicSyncApiUrl(),response=await fetchWithSyncDeadline(base+'/api/v1/tax-print-archive'+suffix,{method:body?'POST':'GET',cache:'no-store',headers:{...authHeaders(base,token),Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})},body?60000:15000);
+ if(!response.ok){const error=await response.json().catch(()=>null);throw Error(error?.code||'TAX_HTTP_'+response.status);}
+ return await response.json() as T;
+}
+async function encode(record:TaxPrintRecord):Promise<WireRecord>{
+ const renderedPng=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(reader.error);reader.readAsDataURL(record.renderedPng);});
+ const {shared,...data}=record;return {...data,renderedPng};
+}
+function decode(r:WireRecord):TaxPrintRecord{
+ if(!r||typeof r.renderedPng!=='string'||!r.renderedPng.startsWith('data:image/png;base64,'))throw Error('TAX_INVALID_REPLY');
+ const bytes=Uint8Array.from(atob(r.renderedPng.slice('data:image/png;base64,'.length)),c=>c.charCodeAt(0));
+ return {...r,renderedPng:new Blob([bytes],{type:'image/png'}),shared:true};
+}
+export async function getTaxPending(){const actor=getCurrentSessionActorId();return actor?get<TaxPending>(key(actor)):undefined;}
+/** Persist the request before transmission, using a strict local transaction. */
+export async function queueTaxSave(record:TaxPrintRecord,expectedUpdatedAt:string|undefined,action:TaxPending['action']){
+ const actor=getCurrentSessionActorId();if(!actor)throw Error('TAX_LOGIN_REQUIRED');
+ const pending:TaxPending={requestId:crypto.randomUUID(),actor,record,expectedUpdatedAt,action,status:'pending'};
+ const db=await openTaxArchive();try{
+ const tx=durableWriteTransaction(db,state),finished=done(tx);
+ try{const store=tx.objectStore(state);const existing=await req(store.get(key(actor))) as TaxPending|undefined;if(existing)throw Error('TAX_PENDING_EXISTS');store.put(pending,key(actor));await finished;}
+ catch(e){try{tx.abort();}catch{}await finished.catch(()=>{});throw e;}
+ }finally{db.close();}
+ return pending;
+}
+async function updatePending(p:TaxPending,remove=false){
+ const db=await openTaxArchive();try{const tx=durableWriteTransaction(db,state),finished=done(tx);const store=tx.objectStore(state);const old=await req(store.get(key(p.actor))) as TaxPending|undefined;
+ if(old?.requestId===p.requestId){if(remove)store.delete(key(p.actor));else store.put(p,key(p.actor));}await finished;}finally{db.close();}
+}
+export async function acknowledgeTaxPending(p:TaxPending){if(p.status!=='done')throw Error('TAX_NOT_CONFIRMED');await updatePending(p,true);}
+const conflict=(e:unknown)=>/^(TAX_SEQUENCE_CHANGED|TAX_SERIAL_EXISTS|TAX_RECORD_CHANGED|TAX_SERIAL_IMMUTABLE|TAX_SEQUENCE_EXHAUSTED)$/.test((e as Error)?.message);
+export async function restoreTaxConflict(p:TaxPending){
+ if(p.status!=='conflict'||!['TAX_SEQUENCE_CHANGED','TAX_SERIAL_EXISTS'].includes(p.error||'')||p.expectedUpdatedAt)throw Error('TAX_REVIEW_REQUIRED');
+ // Keep original request in durable storage until replacement is confirmed by the operator.
+ const db=await openTaxArchive();try{const tx=durableWriteTransaction(db,state),finished=done(tx);const store=tx.objectStore(state);const old=await req(store.get(key(p.actor))) as TaxPending|undefined;
+ if(old?.requestId!==p.requestId||old.status!=='conflict'){try{tx.abort();}catch{}await finished.catch(()=>{});throw Error('TAX_PENDING_CHANGED');}
+ store.put(old,'rejected:'+old.requestId);store.delete(key(p.actor));await finished;
+ }finally{db.close();}
+}
+let flushing:Promise<TaxPending|undefined>|undefined;
+export function flushTaxPending():Promise<TaxPending|undefined>{
+ if(flushing)return flushing;
+ flushing=(async()=>{
+ const p=await getTaxPending();if(!p||p.status!=='pending'||!getCurrentSessionToken())return p;
+ try{
+  const reply=await api<{record:WireRecord;next:string}>('',{requestId:p.requestId,record:await encode(p.record),expectedUpdatedAt:p.expectedUpdatedAt});
+  if(reply.record.id!==p.record.id||reply.record.serial!==p.record.serial||reply.record.updatedAt!==p.record.updatedAt)throw Error('TAX_RECEIPT_MISMATCH');
+  const record=decode(reply.record);
+  const complete:TaxPending={...p,record,status:'done',next:reply.next};
+  await updatePending(complete);
+  await cacheSharedTaxRecord(record).catch(()=>{});
+  return complete;
+ }catch(e){if(conflict(e)){const rejected:TaxPending={...p,status:'conflict',error:(e as Error).message};await updatePending(rejected);return rejected;}return p;}
+ })().finally(()=>{flushing=undefined;});
+ return flushing;
+}
+let refreshing:Promise<{records:TaxPrintSummary[];next:string;online:boolean;warning:string}>|undefined;
+export function refreshSharedTaxArchive(){
+ if(refreshing)return refreshing;
+ refreshing=(async()=>{
+ const actor=getCurrentSessionActorId();if(!actor)throw Error('TAX_LOGIN_REQUIRED');
+ let warning='';
+ const local=await listTaxPrintRecords();
+ try{
+  let snapshot=await api<TaxSnapshot>();
+  // Transfer legacy local records once, keeping their printed numbers unchanged.
+  for(const row of local.filter(r=>!r.shared)){
+   const record=await readTaxPrintRecord(row.id);if(!record)continue;
+   try{
+    const reply=await api<{record:WireRecord;next:string}>('',{requestId:crypto.randomUUID(),record:await encode(record),legacy:true});
+    if(reply.record.id!==record.id||reply.record.updatedAt!==record.updatedAt)throw Error('TAX_RECEIPT_MISMATCH');
+    await cacheSharedTaxRecord(decode(reply.record));
+   }catch{warning='توجد فواتير محلية لم يتم نقلها إلى السجل المشترك؛ بقيت محفوظة دون استبدال.';}
+  }
+  if(local.some(r=>!r.shared))snapshot=await api<TaxSnapshot>();
+  if(actor!==getCurrentSessionActorId())throw Error('TAX_ACTOR_CHANGED');
+  snapshot.records=snapshot.records.map(row=>({...row,shared:true}));
+  await write('snapshot:'+actor,snapshot);
+  const leftovers=(await listTaxPrintRecords()).filter(row=>!row.shared&&!snapshot.records.some(r=>r.id===row.id));
+  return {records:[...snapshot.records,...leftovers],next:snapshot.next,online:true,warning};
+ }catch(e){
+  if(/PERMISSION_DENIED|TAX_HTTP_403/.test(String(e)))throw e;
+  const cached=await get<TaxSnapshot>('snapshot:'+actor);
+  const records=cached?[...cached.records,...local.filter(row=>!cached.records.some(r=>r.id===row.id))]:local;
+  return {records,next:cached?cached.next:nextTaxSerial(local.map(r=>r.serial)),online:false,warning:'الاتصال بالسجل المشترك غير متاح؛ الأرقام غير مؤكدة حتى عودة الاتصال.'};
+ }
+ })().finally(()=>{refreshing=undefined;});
+ return refreshing;
+}
+export async function readSharedTaxRecord(id:string,shared:boolean){
+ if(!shared)return readTaxPrintRecord(id);
+ try{const r=decode(await api<WireRecord>('?id='+encodeURIComponent(id)));await cacheSharedTaxRecord(r).catch(()=>{});return r;}
+ catch(e){if(/PERMISSION_DENIED|TAX_HTTP_403|TAX_NOT_FOUND/.test(String(e)))throw e;const cached=await readTaxPrintRecord(id);if(cached?.shared)return cached;throw Error('TAX_DOCUMENT_NOT_CACHED');}
+}

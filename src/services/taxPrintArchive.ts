@@ -3,7 +3,7 @@ export type TaxInvoiceLine={item:string;qty:string;price:string;fontSize?:number
 export type TaxHandStyle='ruqaa'|'lemonada'|'katibeh'|'lateef'|'playpen'|'mikhak'|'marhey'|'ruwudu'|'rakkas'|'alkalami';
 export type TaxHeaderFontKey='customer'|'address'|'date'|'note'|'total'|'vat'|'grand'|'words';
 export type TaxPrintData={serial:string;date:string;customer:string;address:string;lines:TaxInvoiceLine[];vat:string;note:string;words:string;size:number;cancelEmpty:boolean;headerSizes:Partial<Record<TaxHeaderFontKey,number>>;style:TaxHandStyle;playpenWeight:number;contextual:boolean;alternate:'standard'|'ss01'|'ss02';applyStamp:boolean};
-export type TaxPrintRecord={id:string;createdAt:string;updatedAt:string;data:TaxPrintData;stampData:string;totalCents:number;renderedPng:Blob;serial:string};
+export type TaxPrintRecord={id:string;createdAt:string;updatedAt:string;data:TaxPrintData;stampData:string;totalCents:number;renderedPng:Blob;serial:string;shared?:boolean};
 const DB='lobnan-tax-print-archive-v1',STORE='documents';
 export function nextTaxSerial(serials:readonly string[]):string{
  let max=-1,width=0;
@@ -22,13 +22,17 @@ async function serialKeys(store:IDBObjectStore):Promise<string[]>{
  });
 }
 export async function getNextTaxSerial():Promise<string>{
- const db=await open();try{return nextTaxSerial(await serialKeys(db.transaction(STORE,'readonly').objectStore(STORE)));}finally{db.close();}
+ const db=await openTaxArchive();try{return nextTaxSerial(await serialKeys(db.transaction(STORE,'readonly').objectStore(STORE)));}finally{db.close();}
 }
-function req<T>(r:IDBRequest<T>):Promise<T>{return new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
-function done(tx:IDBTransaction):Promise<void>{return new Promise((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error||Error('ARCHIVE_ABORTED'));tx.onerror=()=>reject(tx.error||Error('ARCHIVE_WRITE_FAILED'));});}
-async function open(){
- const r=indexedDB.open(DB,1);
- r.onupgradeneeded=()=>{const store=r.result.createObjectStore(STORE,{keyPath:'id'});store.createIndex('serial','serial',{unique:true});};
+export function req<T>(r:IDBRequest<T>):Promise<T>{return new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
+export function done(tx:IDBTransaction):Promise<void>{return new Promise((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error||Error('ARCHIVE_ABORTED'));tx.onerror=()=>reject(tx.error||Error('ARCHIVE_WRITE_FAILED'));});}
+export async function openTaxArchive(){
+ const r=indexedDB.open(DB,2);
+ r.onupgradeneeded=()=>{
+  const db=r.result;
+  if(!db.objectStoreNames.contains(STORE)){const store=db.createObjectStore(STORE,{keyPath:'id'});store.createIndex('serial','serial',{unique:true});}
+  if(!db.objectStoreNames.contains('sharedState'))db.createObjectStore('sharedState');
+ };
  return new Promise<IDBDatabase>((resolve,reject)=>{
   let settled=false;const timeout=setTimeout(()=>{settled=true;reject(Error('ARCHIVE_OPEN_TIMEOUT'));},5000);
   r.onsuccess=()=>{clearTimeout(timeout);if(settled){r.result.close();return;}settled=true;resolve(r.result);};
@@ -39,7 +43,7 @@ async function open(){
 /** Local print-only archive; no repository, ledger, inventory, party or server writes. */
 export async function saveTaxPrintRecord(record:TaxPrintRecord,expectedUpdatedAt?:string){
  if(!record.id||record.serial!==record.data.serial||!/^\d{1,12}$/.test(record.serial)||!record.renderedPng.size)throw Error('INVALID_PRINT_RECORD');
- const db=await open();
+ const db=await openTaxArchive();
  try{
   const tx=durableWriteTransaction(db,STORE),finished=done(tx);
   try{
@@ -63,12 +67,23 @@ export async function saveTaxPrintRecord(record:TaxPrintRecord,expectedUpdatedAt
 }
 export type TaxPrintSummary=Omit<TaxPrintRecord,'renderedPng'|'stampData'|'data'>&{customer:string;date:string};
 export async function listTaxPrintRecords():Promise<TaxPrintSummary[]>{
- const db=await open();try{
+ const db=await openTaxArchive();try{
   const tx=db.transaction(STORE,'readonly'),finished=done(tx),out:TaxPrintSummary[]=[];
-  await new Promise<void>((resolve,reject)=>{const cursor=tx.objectStore(STORE).openCursor();cursor.onerror=()=>reject(cursor.error);cursor.onsuccess=()=>{const c=cursor.result;if(!c){resolve();return;}const r=c.value as TaxPrintRecord;out.push({id:r.id,serial:r.serial,createdAt:r.createdAt,updatedAt:r.updatedAt,totalCents:r.totalCents,customer:r.data.customer,date:r.data.date});c.continue();};});
+  await new Promise<void>((resolve,reject)=>{const cursor=tx.objectStore(STORE).openCursor();cursor.onerror=()=>reject(cursor.error);cursor.onsuccess=()=>{const c=cursor.result;if(!c){resolve();return;}const r=c.value as TaxPrintRecord;out.push({id:r.id,serial:r.serial,createdAt:r.createdAt,updatedAt:r.updatedAt,totalCents:r.totalCents,shared:r.shared,customer:r.data.customer,date:r.data.date});c.continue();};});
   await finished;return out.sort((a,b)=>b.date.localeCompare(a.date)||b.updatedAt.localeCompare(a.updatedAt));
  }finally{db.close();}
 }
 export async function readTaxPrintRecord(id:string):Promise<TaxPrintRecord|undefined>{
- const db=await open();try{const tx=db.transaction(STORE,'readonly');return await req(tx.objectStore(STORE).get(id));}finally{db.close();}
+ const db=await openTaxArchive();try{const tx=db.transaction(STORE,'readonly');return await req(tx.objectStore(STORE).get(id));}finally{db.close();}
+}
+
+/** Cache only centrally confirmed copies; never overwrite a different local invoice. */
+export async function cacheSharedTaxRecord(record:TaxPrintRecord){
+ const db=await openTaxArchive();try{
+ const tx=durableWriteTransaction(db,STORE),finished=done(tx);
+ try{const store=tx.objectStore(STORE);const duplicate=await req(store.index('serial').getKey(record.serial));
+ if(duplicate!==undefined&&duplicate!==record.id)throw Error('TAX_LOCAL_SERIAL_CONFLICT');
+ store.put({...record,shared:true});await finished;
+ }catch(e){try{tx.abort();}catch{}await finished.catch(()=>{});throw e;}
+ }finally{db.close();}
 }
