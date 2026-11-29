@@ -349,7 +349,8 @@ export const TaxInvoicePrintView: React.FC = () => {
     }
     return true;
   };
-  useEffect(()=>{if(canvas.current)renderInvoice(canvas.current,serial);},[image,fontReady,style,serial,date,customer,customerWanted,address,addressWanted,lines,vat,note,words,size,headerSizes,cancelEmpty,playpenWeight,stampImage,applyStamp]);
+  // Coalesce rapid edits; final print/save still renders immediately at full resolution.
+  useEffect(()=>{const timer=window.setTimeout(()=>{if(canvas.current)renderInvoice(canvas.current,serial);},250);return()=>window.clearTimeout(timer);},[image,fontReady,style,serial,date,customer,customerWanted,address,addressWanted,lines,vat,note,words,size,headerSizes,cancelEmpty,playpenWeight,stampImage,applyStamp]);
 
   const finishPending=async(p:TaxPending)=>{
     if(p.status!=='done')return;
@@ -384,9 +385,10 @@ export const TaxInvoicePrintView: React.FC = () => {
     archiveLock.current=true;setArchiveBusy(true);setMessage('');
     try{
       // Fresh server sequence immediately before rendering a new invoice. Never change an existing invoice's number.
-      const snapshot=await refreshArchive();
-      if(!snapshot)throw Error('TAX_SEQUENCE_UNAVAILABLE');
-      const documentSerial=saved?serial:resolveTaxDraftSerial(serial,snapshot.next,snapshot.records.filter(row=>row.shared).length,snapshot.online);
+      // Existing invoices keep their confirmed serial; the server checks their revision.
+      const snapshot=saved?undefined:await refreshArchive();
+      if(!saved&&!snapshot)throw Error('TAX_SEQUENCE_UNAVAILABLE');
+      const documentSerial=saved?serial:resolveTaxDraftSerial(serial,snapshot!.next,snapshot!.records.filter(row=>row.shared).length,snapshot!.online);
       if(!/^\d{1,12}$/.test(documentSerial))throw Error('TAX_SEQUENCE_UNAVAILABLE');
       if(!saved)setSerial(documentSerial);
       const output=document.createElement('canvas');if(!renderInvoice(output,documentSerial))throw Error('IMAGE_SAVE_FAILED');
