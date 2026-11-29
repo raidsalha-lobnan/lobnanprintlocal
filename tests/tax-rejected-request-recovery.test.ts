@@ -4,9 +4,11 @@ const c=readFileSync(new URL('../src/services/sharedTaxArchive.ts',import.meta.u
 test('rejected tax request can be retired without touching central invoices',()=>{
  const close=s.slice(s.indexOf('const closeRejectedRequest='),s.indexOf('const downloadRejectedCopy='));
  assert.match(close,/pending.status!==\x27conflict\x27/);
- assert.match(close,/await refreshArchive\(\)/);
- assert.match(close,/snapshot\?\.online/);
- assert.match(close,/window.confirm\(description/);
+ assert.match(close,/await readCentralTaxSnapshot\(\)/);
+ assert.match(close,/confirmRejectedId!==pending.requestId/);
+ assert.match(close,/setConfirmRejectedId\(pending.requestId\)/);
+ assert.doesNotMatch(close,/window\.confirm/);
+ assert.match(s,/تأكيد الإغلاق/);
  assert.match(close,/await archiveRejectedTaxPending\(rejected\)/);
  assert.match(close,/clearForm\(snapshot.next\)/);
  assert.doesNotMatch(close,/queueTaxSave|taxSave|flushTaxPending/);

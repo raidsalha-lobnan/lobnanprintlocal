@@ -21,6 +21,14 @@ async function api<T>(suffix='',body?:unknown):Promise<T>{
  if(!response.ok){const error=await response.json().catch(()=>null);throw Error(error?.code||'TAX_HTTP_'+response.status);}
  return await response.json() as T;
 }
+/** A read-only central check, independent of slow legacy uploads. */
+export async function readCentralTaxSnapshot():Promise<TaxSnapshot>{
+ const actor=getCurrentSessionActorId();if(!actor)throw Error('TAX_LOGIN_REQUIRED');
+ const snapshot=await api<TaxSnapshot>();
+ if(actor!==getCurrentSessionActorId())throw Error('TAX_ACTOR_CHANGED');
+ if(!Array.isArray(snapshot.records)||typeof snapshot.next!=='string')throw Error('TAX_INVALID_SNAPSHOT');
+ return {...snapshot,records:snapshot.records.map(row=>({...row,shared:true}))};
+}
 async function encode(record:TaxPrintRecord):Promise<WireRecord>{
  const renderedPng=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(reader.error);reader.readAsDataURL(record.renderedPng);});
  const {shared,...data}=record;return {...data,renderedPng};
