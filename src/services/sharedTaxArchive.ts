@@ -78,11 +78,15 @@ export function flushTaxPending():Promise<TaxPending|undefined>{
  flushing=(async()=>{
  const p=await getTaxPending();if(!p||p.status!=='pending'||!getCurrentSessionToken())return p;
  try{
-  const snapshot=await refreshSharedTaxArchive();if(!snapshot.online||p.actor!==getCurrentSessionActorId())return p;
+  // The atomic save already verifies the sequence, revision and permissions.
+  // Do not download the entire archive before every queued write.
+  if(p.actor!==getCurrentSessionActorId())return p;
   const wire=await encode(p.record);if(p.actor!==getCurrentSessionActorId())return p;
-  const reply=await api<{record:WireRecord;next:string}>('',{requestId:p.requestId,record:wire,expectedUpdatedAt:p.expectedUpdatedAt});
+  const reply=await api<{record:Pick<WireRecord,'id'|'serial'|'updatedAt'>;next:string}>('',{requestId:p.requestId,record:wire,expectedUpdatedAt:p.expectedUpdatedAt,compactReceipt:true});
   if(reply.record.id!==p.record.id||reply.record.serial!==p.record.serial||reply.record.updatedAt!==p.record.updatedAt)throw Error('TAX_RECEIPT_MISMATCH');
-  const record=decode(reply.record);
+  // An acknowledged request committed the exact local image. Keep it locally;
+  // this also supports older servers returning a full record.
+  const record:TaxPrintRecord={...p.record,shared:true};
   const complete:TaxPending={...p,record,status:'done',next:reply.next};
   await updatePending(complete);
   await cacheSharedTaxRecord(record).catch(()=>{});
