@@ -7,9 +7,9 @@ test('new tax invoice defaults to local calendar date and shared official stamp'
  assert.match(s,/await updateSettings\(\{stampUrl:url\}\)/);
  assert.match(s,/setSavedStamp\(d.applyStamp\?r.stampData:null\)/);
 });
-test('tax invoice inline controls and shared contact font sizes',()=>{
+test('tax invoice inline controls and independent contact placement',()=>{
  assert.match(s,/className="tax-top-fields"/);assert.match(s,/className="tax-contact-fields"/);
  assert.match(s,/className="tax-inline-style"/);assert.doesNotMatch(s,/setTab\('style'\)/);
- assert.match(s,/customer:clampSize\(customerWanted\+delta\),address:clampSize\(customerWanted\+delta\)/);
- assert.match(s,/hand\(address,855,361,649,true,addressWanted\)/);
+ assert.ok(s.includes("headerControl('اسم العميل','customer',customerWanted)"));assert.ok(s.includes("headerControl('العنوان','address',addressWanted)"));
+ assert.ok(s.includes("hand(address,855,361,649,true,addressWanted,34,positionOf(positions,'address'))"));
 });

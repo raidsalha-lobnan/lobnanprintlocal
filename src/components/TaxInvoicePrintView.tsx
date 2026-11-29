@@ -1,14 +1,55 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { buildTaxInvoiceTwoUpPdf, prepareTaxInvoiceTwoUpImages, taxTwoUpLayout, taxStampTemplateSize } from '../utils/taxInvoiceTwoUpPdf';
 import { tafqeet } from '../utils/tafqeet';
 import templateUrl from '../assets/tax-invoice/original-clean.png?url';
 import { useAccounting } from '../context/AccountingContext';
 import {resizeAndCompressImage} from '../utils/imageCompress';
-import {type TaxPrintData,type TaxPrintRecord,type TaxPrintSummary} from '../services/taxPrintArchive';
+import {type TaxPrintData as BaseTaxPrintData,type TaxPrintRecord,type TaxPrintSummary} from '../services/taxPrintArchive';
 import {refreshSharedTaxArchive,queueTaxSave,flushTaxPending,getTaxPending,acknowledgeTaxPending,restoreTaxConflict,archiveRejectedTaxPending,readCentralTaxSnapshot,readSharedTaxRecord,resolveTaxDraftSerial,type TaxPending} from '../services/sharedTaxArchive';
 import './TaxInvoicePrintView.css';
 
-type Line = { item: string; qty: string; price: string; fontSize?: number };
+type Placement={x?:number;y?:number;angle?:number;size?:number};
+type PlacementMap=Partial<Record<string,Placement>>;
+type Line = { item: string; qty: string; price: string; fontSize?: number; positions?:PlacementMap };
+type TaxPrintData=BaseTaxPrintData & {positions?:PlacementMap;lines:Line[]};
+const bounded=(v:number|undefined,limit:number)=>Number.isFinite(v)?Math.max(-limit,Math.min(limit,v!)):0;
+const positionOf=(map:PlacementMap|undefined,key:string)=>map?.[key]??{};
+const setPosition=(map:PlacementMap|undefined,key:string,value:Placement):PlacementMap=>{
+ const next={...map};if(Object.keys(value).length)next[key]=value;else delete next[key];return next;
+};
+function PlacementControl({label,parts}:{label:string;parts:{label:string;value:Placement;size:number;change:(value:Placement)=>void}[]}){
+ const panel=useRef<HTMLDivElement>(null);
+ const [part,setPart]=useState(0);
+ const selected=parts[part]??parts[0];
+ const p=selected.value;
+ const adjust=(key:'x'|'y'|'angle'|'size',delta:number)=>{
+  const value=key==='size'?clampSize((p.size??selected.size)+delta):bounded((p[key]??0)+delta,key==='angle'?15:80);
+  selected.change({...p,[key]:value});
+ };
+ const btn={border:'1px solid #b9c6d4',borderRadius:4,background:'#fff',padding:'2px 6px',color:'#1d4ed8',lineHeight:'18px',fontSize:11} as const;
+ return <span style={{display:'inline-flex',flexShrink:0,verticalAlign:'middle'}}>
+  <button type="button" style={{...btn,padding:'0 3px',fontSize:13}} title={'حجم وموضع وميل '+label} aria-label={'ضبط '+label} onClick={e=>{
+   const el=panel.current;if(!el)return;
+   if(el.matches(':popover-open')){el.hidePopover();return;}
+   const box=e.currentTarget.getBoundingClientRect();
+   el.style.left=Math.max(6,Math.min(box.left,window.innerWidth-248))+'px';
+   el.style.top=Math.max(6,Math.min(box.bottom+4,window.innerHeight-250))+'px';
+   el.showPopover();
+  }}>⚙</button>
+  <div ref={panel} popover="auto" dir="rtl" style={{position:'fixed',margin:0,inset:'auto',width:240,maxWidth:'calc(100vw - 12px)',padding:8,border:'1px solid #b9c6d4',borderRadius:6,boxShadow:'0 4px 14px #0003',background:'#fff',color:'#0f172a',fontSize:12}}>
+   <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:4}}><strong>{label}</strong><button type="button" style={btn} onClick={()=>panel.current?.hidePopover()}>×</button></div>
+   {parts.length>1&&<div style={{display:'flex',gap:3,flexWrap:'wrap',marginBottom:5}}>{parts.map((v,i)=><button type="button" key={i} style={{...btn,background:i===part?'#dbeafe':'#fff'}} aria-pressed={i===part} onClick={()=>setPart(i)}>{v.label}</button>)}</div>}
+   <div dir="ltr" style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:3,textAlign:'center'}}>
+    <span/><button type="button" style={btn} title="رفع النص" onClick={()=>adjust('y',-1)}>↑</button><span/>
+    <button type="button" style={btn} title="إزاحة لليسار" onClick={()=>adjust('x',-1)}>←</button><span style={{alignSelf:'center'}}>{p.x??0}, {p.y??0}</span><button type="button" style={btn} title="إزاحة لليمين" onClick={()=>adjust('x',1)}>→</button>
+    <span/><button type="button" style={btn} title="خفض النص" onClick={()=>adjust('y',1)}>↓</button><span/>
+    <button type="button" style={btn} title="إمالة عكس الساعة" onClick={()=>adjust('angle',-1)}>↶</button><span>{p.angle??0}°</span><button type="button" style={btn} title="إمالة مع الساعة" onClick={()=>adjust('angle',1)}>↷</button>
+    <button type="button" style={btn} title="تصغير الخط" onClick={()=>adjust('size',-1)}>−</button><span>{p.size??selected.size}</span><button type="button" style={btn} title="تكبير الخط" onClick={()=>adjust('size',1)}>+</button>
+   </div>
+   <button type="button" style={{...btn,width:'100%',marginTop:5}} title="إعادة موضع وميل وحجم هذه الخانة" onClick={()=>selected.change({})}>↺ استعادة الخانة</button>
+  </div>
+ </span>;
+}
 type HandStyle = 'ruqaa' | 'lemonada' | 'katibeh' | 'lateef' | 'playpen' | 'mikhak' | 'marhey' | 'ruwudu' | 'rakkas' | 'alkalami';
 const fontNames: Record<HandStyle,string> = {ruqaa:'TaxInvoiceHandwriting',lemonada:'TaxInvoiceCasual',katibeh:'TaxInvoiceKatibeh',lateef:'TaxInvoiceLateef',playpen:'TaxInvoicePlaypen',mikhak:'TaxInvoiceMikhak',marhey:'TaxInvoiceMarhey',ruwudu:'TaxInvoiceRuwudu',rakkas:'TaxInvoiceRakkas',alkalami:'TaxInvoiceAlkalami'};
 const fontFiles: Record<HandStyle,string> = {ruqaa:'ArefRuqaa-Regular.ttf',lemonada:'Lemonada.ttf',katibeh:'Katibeh-Regular.ttf',lateef:'Lateef-Regular.ttf',playpen:'PlaypenSansArabic.ttf',mikhak:'Mikhak-Light.ttf',marhey:'Marhey.ttf',ruwudu:'Ruwudu-Regular.ttf',rakkas:'Rakkas-Regular.ttf',alkalami:'Alkalami-Regular.ttf'};
@@ -32,12 +73,6 @@ function fitSize(ctx: CanvasRenderingContext2D, text: string, width: number, des
   return fitted;
 }
 type HeaderFontKey = 'customer' | 'address' | 'date' | 'note' | 'total' | 'vat' | 'grand' | 'words';
-const headerFontFields: { key: HeaderFontKey; label: string }[] = [
-  {key:'address',label:'العنوان'},
-  {key:'note',label:'الملاحظات'},
-  {key:'total',label:'المجموع'}, {key:'vat',label:'الضريبة'},
-  {key:'grand',label:'الإجمالي'}, {key:'words',label:'المبلغ بالكلمات'}
-];
 const todayTaxDate=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
 const blank = (): Line => ({ item: '', qty: '', price: '' });
 const W = 1024, H = 1455, MAX = 15;
@@ -47,7 +82,7 @@ const readSavedImage=(blob:Blob)=>new Promise<string>((resolve,reject)=>{
  const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(reader.error||Error('IMAGE_READ_FAILED'));reader.readAsDataURL(blob);
 });
 function renderTaxRecord(c:HTMLCanvasElement,documentSerial:string,data:TaxPrintData,image:HTMLImageElement|null,stampImage:HTMLImageElement|null,fontReady:boolean,family=fontNames[data.style]){
-    const {date,customer,address,lines,vat,note,words,size,cancelEmpty,headerSizes,style,playpenWeight,applyStamp}=data;
+    const {date,customer,address,lines,vat,note,words,size,cancelEmpty,headerSizes,style,playpenWeight,applyStamp,positions}=data;
     const effectiveVat=vat.trim()===''?'0':vat;
     const active=lines.filter(l=>l.item.trim()||l.qty!==''||l.price!=='');
     const customerWanted=headerSizes.customer??autoItemSize(customer,size);
@@ -68,41 +103,43 @@ function renderTaxRecord(c:HTMLCanvasElement,documentSerial:string,data:TaxPrint
     ctx.drawImage(image,409*image.width/W,271*image.height/H,28*image.width/W,35*image.height/H,416,275,22,28);
     // Draw the entered serial in red without altering its digits.
     ctx.fillStyle = '#d40000'; ctx.font = '34px Arial'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.direction = 'ltr';
-    ctx.fillText(documentSerial,454,289,210);
-    const hand = (value: string,x: number,y: number,width: number,rtl = true,sz = size,maxHeight = 34) => {
+    const serialPos=positionOf(positions,'serial');
+    ctx.save();ctx.translate(454+bounded(serialPos.x,80),289+bounded(serialPos.y,80));ctx.rotate(bounded(serialPos.angle,15)*Math.PI/180);
+    ctx.font=clampSize(serialPos.size??34)+'px Arial';ctx.fillText(documentSerial,0,0,210);ctx.restore();
+    const hand = (value: string,x: number,y: number,width: number,rtl = true,sz = size,maxHeight = 34,p:Placement={}) => {
       if (!value) return;
       ctx.save(); ctx.direction = rtl ? 'rtl' : 'ltr'; ctx.textAlign = rtl ? 'right' : 'center'; ctx.textBaseline = 'middle';
       ctx.fillStyle = '#153b9e';
       // Measure and fit complete Arabic phrases, preserving contextual shaping.
       ctx.textBaseline = 'alphabetic';
-      fitSize(ctx,value,width,sz,style,fontReady,maxHeight,playpenWeight,family);
+      fitSize(ctx,value,width,p.size??sz,style,fontReady,maxHeight,playpenWeight,family);
       const ink=ctx.measureText(value);
       const baseline=y+(ink.actualBoundingBoxAscent-ink.actualBoundingBoxDescent)/2;
-      ctx.fillText(value,x,baseline,width - 4);
+      ctx.translate(x+bounded(p.x,80),y+bounded(p.y,80));ctx.rotate(bounded(p.angle,15)*Math.PI/180);ctx.fillText(value,0,baseline-y,width - 4);
       ctx.restore();
     };
-    const split = (n: number, y: number, whole: number, frac: number, sz = size) => {
+    const split = (n: number, y: number, whole: number, frac: number, sz = size, map?:PlacementMap,key='') => {
       const abs = Math.abs(n);
-      hand(String(Math.floor(abs/100)),whole,y,whole===342 ? 92 : 127,false,sz);
-      hand(String(abs%100).padStart(2,'0'),frac,y,45,false,sz);
+      hand(String(Math.floor(abs/100)),whole,y,whole===342 ? 92 : 127,false,sz,34,positionOf(map,key+'Whole'));
+      hand(String(abs%100).padStart(2,'0'),frac,y,45,false,sz,34,positionOf(map,key+'Frac'));
     };
     const parts = date.split('-');
     if (parts.length === 3) {
-      hand(parts[0].slice(2),790,270,32,false,headerSizes.date ?? 23);
-      hand(parts[1],836,270,35,false,headerSizes.date ?? 23);
-      hand(parts[2],875,270,27,false,headerSizes.date ?? 23);
+      hand(parts[0].slice(2),790,270,32,false,headerSizes.date ?? 23,34,positionOf(positions,'dateYear'));
+      hand(parts[1],836,270,35,false,headerSizes.date ?? 23,34,positionOf(positions,'dateMonth'));
+      hand(parts[2],875,270,27,false,headerSizes.date ?? 23,34,positionOf(positions,'dateDay'));
     }
-    hand(customer,758,319,608,true,customerWanted,40);
-    hand(address,855,361,649,true,addressWanted);
+    hand(customer,758,319,608,true,customerWanted,40,positionOf(positions,'customer'));
+    hand(address,855,361,649,true,addressWanted,34,positionOf(positions,'address'));
     active.slice(0,MAX).forEach((l,i) => {
       const y = 534 + i * 42.5;
       const rowSize = l.fontSize ?? autoItemSize(l.item,size);
-      hand(l.item,939,y,373,true,rowSize);
-      hand(l.qty,500,y,98,false,rowSize);
-      if (l.price !== '') split(cents(Number(l.price)||0),y,342,419,rowSize);
-      if (l.qty !== '' && l.price !== '') split(lineAmount(l),y,154,258,rowSize);
+      hand(l.item,939,y,373,true,rowSize,34,positionOf(l.positions,'item'));
+      hand(l.qty,500,y,98,false,rowSize,34,positionOf(l.positions,'qty'));
+      if (l.price !== '') split(cents(Number(l.price)||0),y,342,419,rowSize,l.positions,'price');
+      if (l.qty !== '' && l.price !== '') split(lineAmount(l),y,154,258,rowSize,l.positions,'amount');
     });
-    if (note.trim() && active.length < MAX) hand(note,939,534 + active.length * 42.5,373,true,headerSizes.note ?? size);
+    if (note.trim() && active.length < MAX) hand(note,939,534 + active.length * 42.5,373,true,headerSizes.note ?? size,34,positionOf(positions,'note'));
     const occupied = Math.min(MAX,active.length+(note.trim()?1:0));
     if (cancelEmpty && active.length > 0 && occupied < MAX) {
       const top = 513 + occupied * (640/MAX) + 10;
@@ -140,7 +177,7 @@ function renderTaxRecord(c:HTMLCanvasElement,documentSerial:string,data:TaxPrint
         ctx.stroke(); ctx.restore();
       }
     }
-    split(total,1181,154,258,headerSizes.total ?? size);
+    split(total,1181,154,258,headerSizes.total ?? size,positions,'total');
     {
       if (tax === 0) {
         // One centered dash per VAT amount cell, scaled to its actual width.
@@ -148,22 +185,22 @@ function renderTaxRecord(c:HTMLCanvasElement,documentSerial:string,data:TaxPrint
         ctx.strokeStyle = '#153b9e';
         ctx.lineWidth = 2.4;
         ctx.lineCap = 'round';
-        for (const [left, right] of [[85,222],[222,293]]) {
+        for (const [left, right, key] of [[85,222,'vatWhole'],[222,293,'vatFrac']] as const) {
           const mid = (left + right) / 2;
-          const half = (right - left) * 0.32;
+          const p=positionOf(positions,key);const half = (right - left) * 0.32 * (p.size?clampSize(p.size)/(headerSizes.vat??size):1);ctx.save();ctx.translate(mid+bounded(p.x,80),1234+bounded(p.y,80));ctx.rotate(bounded(p.angle,15)*Math.PI/180);
           ctx.beginPath();
-          ctx.moveTo(mid - half, 1235);
-          ctx.lineTo(mid + half, 1233);
-          ctx.stroke();
+          ctx.moveTo(-half,1);
+          ctx.lineTo(half,-1);
+          ctx.stroke();ctx.restore();
         }
         ctx.restore();
       } else {
-        split(tax,1234,154,258,headerSizes.vat ?? size);
+        split(tax,1234,154,258,headerSizes.vat ?? size,positions,'vat');
       }
     }
-    split(grand,1288,154,258,headerSizes.grand ?? size);
-    if (Number(effectiveVat) > 0) hand(effectiveVat,416,1234,38,false,headerSizes.vat ?? 22);
-    hand(amountWords,793,1365,700,true,headerSizes.words ?? Math.min(size,26));
+    split(grand,1288,154,258,headerSizes.grand ?? size,positions,'grand');
+    if (Number(effectiveVat) > 0) hand(effectiveVat,416,1234,38,false,headerSizes.vat ?? 22,34,positionOf(positions,'vatRate'));
+    hand(amountWords,793,1365,700,true,headerSizes.words ?? Math.min(size,26),34,positionOf(positions,'words'));
     // Size the official stamp to 38 mm on each actual A5 print copy.
     // Preserve the uploaded artwork, aspect ratio and ink colors.
     if (applyStamp && stampImage) {
@@ -249,7 +286,7 @@ export const TaxInvoicePrintView: React.FC = () => {
   const [message, setMessage] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
   const [tab,setTab]=useState<'edit'|'archive'>('edit');
-  const [fontSizeTarget,setFontSizeTarget]=useState<HeaderFontKey>('total');
+  const [positions,setPositions]=useState<PlacementMap>({});
   const [rowPage,setRowPage]=useState(0);
   const [archivePage,setArchivePage]=useState(0);
   const [archiveQuery,setArchiveQuery]=useState('');
@@ -282,7 +319,7 @@ export const TaxInvoicePrintView: React.FC = () => {
   },[]);
   const perPage=Math.min(7,Math.max(1,Math.floor((availableHeight-320)/40)));
   const visiblePage=Math.min(rowPage,Math.max(0,Math.ceil(lines.length/perPage)-1));
-  const data:TaxPrintData={serial,date,customer,address,lines,vat:effectiveVat,note,words,size,cancelEmpty,headerSizes,style,playpenWeight,contextual,alternate,applyStamp};
+  const data:TaxPrintData={serial,date,customer,address,lines,vat:effectiveVat,note,words,size,cancelEmpty,headerSizes,style,playpenWeight,contextual,alternate,applyStamp,positions:Object.keys(positions).length?positions:undefined};
   const fingerprint=JSON.stringify(data);
   const hasInput=!!((date!==initialDate)||customer||address||effectiveVat!=='0'||note||words||lines.some(l=>l.item||l.qty||l.price)||(!nextSerial&&serial));
   const dirty=saved?saved.fingerprint!==fingerprint:hasInput;
@@ -302,18 +339,11 @@ export const TaxInvoicePrintView: React.FC = () => {
   const active = lines.filter(l => l.item.trim() || l.qty !== '' || l.price !== '');
   const customerWanted = headerSizes.customer ?? autoItemSize(customer,size);
   const addressWanted = headerSizes.address ?? headerSizes.customer ?? autoItemSize(address,size);
-  const changeContactSize=(delta:number)=>setHeaderSizes(old=>({...old,customer:clampSize(customerWanted+delta),address:clampSize(customerWanted+delta)}));
-  const customerSize = useMemo(() => {
-    const ctx = document.createElement('canvas').getContext('2d');
-    return ctx ? fitSize(ctx,customer,608,customerWanted,style,fontReady,40,playpenWeight) : customerWanted;
-  },[customer,customerWanted,style,fontReady,playpenWeight]);
-  const rowSizes = useMemo(() => {
-    const ctx=document.createElement('canvas').getContext('2d');
-    return lines.map(l=>{
-      const wanted=l.fontSize ?? autoItemSize(l.item,size);
-      return ctx ? fitSize(ctx,l.item,373,wanted,style,fontReady,34,playpenWeight) : wanted;
-    });
-  },[lines,size,style,fontReady,playpenWeight]);
+  const headerPart=(key:string,label:string,base:number)=>({label,value:positionOf(positions,key),size:base,change:(p:Placement)=>setPositions(old=>setPosition(old,key,p))});
+  const rowPart=(index:number,key:string,label:string,base:number)=>({label,value:positionOf(lines[index].positions,key),size:base,change:(p:Placement)=>setLines(old=>old.map((l,i)=>i===index?{...l,positions:setPosition(l.positions,key,p)}:l))});
+  const headerControl=(label:string,key:string,base:number)=><PlacementControl label={label} parts={[headerPart(key,label,base)]}/>;
+  const splitControl=(label:string,key:string,base:number)=><PlacementControl label={label} parts={[headerPart(key+'Whole','صحيح',base),headerPart(key+'Frac','كسور',base)]}/>;
+  const rowControl=(i:number,label:string,key:string,base:number,split=false)=><PlacementControl label={label+' '+(i+1)} parts={split?[rowPart(i,key+'Whole','صحيح',base),rowPart(i,key+'Frac','كسور',base)]:[rowPart(i,key,label,base)]}/>;
   const validLine = (l: Line) => !!l.item.trim() && l.qty !== '' && l.price !== '' && Number.isFinite(Number(l.qty)) && Number(l.qty) > 0 && Number.isFinite(Number(l.price)) && Number(l.price) >= 0 && Number(l.price) <= 999999 && Number(l.qty) <= 999999 && Math.abs(Number(l.price)*100 - Math.round(Number(l.price)*100)) < 0.000001;
   const lineAmount = (l: Line) => cents((Number(l.qty) || 0) * (Number(l.price) || 0));
   const total = active.reduce((sum,l) => sum + lineAmount(l),0);
@@ -385,7 +415,7 @@ export const TaxInvoicePrintView: React.FC = () => {
 
   const renderInvoice=(c:HTMLCanvasElement,documentSerial:string)=>renderTaxRecord(c,documentSerial,data,image,stampImage,fontReady);
   // Coalesce rapid edits; final print/save still renders immediately at full resolution.
-  useEffect(()=>{const timer=window.setTimeout(()=>{if(canvas.current)renderInvoice(canvas.current,serial);},250);return()=>window.clearTimeout(timer);},[image,fontReady,style,serial,date,customer,customerWanted,address,addressWanted,lines,vat,note,words,size,headerSizes,cancelEmpty,playpenWeight,stampImage,applyStamp]);
+  useEffect(()=>{const timer=window.setTimeout(()=>{if(canvas.current)renderInvoice(canvas.current,serial);},250);return()=>window.clearTimeout(timer);},[image,fontReady,style,serial,date,customer,customerWanted,address,addressWanted,lines,vat,note,words,size,headerSizes,cancelEmpty,playpenWeight,stampImage,applyStamp,positions]);
 
   const finishPending=async(p:TaxPending)=>{
     if(p.status!=='done')return;
@@ -461,7 +491,7 @@ export const TaxInvoicePrintView: React.FC = () => {
     setSavedStamp(d.applyStamp?r.stampData:null);loadData(d);
   };
   const loadData=(d:TaxPrintData)=>{
-    setSerial(d.serial);setDate(d.date);setCustomer(d.customer);setAddress(d.address);setLines(d.lines);setVat(d.vat);setNote(d.note);setWords(d.words);setSize(d.size);setCancelEmpty(d.cancelEmpty);setHeaderSizes(d.headerSizes);setStyle(d.style);setPlaypenWeight(d.playpenWeight);setContextual(d.contextual);setAlternate(d.alternate);setApplyStamp(d.applyStamp);
+    setSerial(d.serial);setDate(d.date);setCustomer(d.customer);setAddress(d.address);setLines(d.lines);setVat(d.vat);setNote(d.note);setWords(d.words);setSize(d.size);setCancelEmpty(d.cancelEmpty);setHeaderSizes(d.headerSizes);setPositions(d.positions??{});setStyle(d.style);setPlaypenWeight(d.playpenWeight);setContextual(d.contextual);setAlternate(d.alternate);setApplyStamp(d.applyStamp);
     setRowPage(0);setTab('edit');
   };
   const reviewConflict=async()=>{
@@ -568,7 +598,7 @@ export const TaxInvoicePrintView: React.FC = () => {
   };
   const print=()=>void saveInvoice('print');
   const field='w-full rounded border border-slate-300 px-2 py-1.5 text-sm bg-white text-slate-900';
-  const clearForm=(next:string)=>{setSaved(null);setSavedStamp(null);setRowPage(0);setTab('edit');setSerial(next);const today=todayTaxDate();setInitialDate(today);setDate(today);setCustomer('');setAddress('');setLines([blank()]);setVat('0');setNote('');setWords('');setApplyStamp(null);};
+  const clearForm=(next:string)=>{setSaved(null);setSavedStamp(null);setRowPage(0);setTab('edit');setSerial(next);const today=todayTaxDate();setInitialDate(today);setDate(today);setCustomer('');setAddress('');setLines([blank()]);setVat('0');setNote('');setWords('');setApplyStamp(null);setPositions({});};
   // Cancel only the current unsaved input, never a central document or an outbox request.
   const cancelEntry=()=>{
     if(!pendingReady||pending||archiveBusy||stampUploading||archiveLock.current)return;
@@ -610,28 +640,28 @@ export const TaxInvoicePrintView: React.FC = () => {
           <div className="tax-page-nav"><button disabled={currentArchivePage===0} onClick={()=>setArchivePage(currentArchivePage-1)}>السابق</button><span>{currentArchivePage+1} / {archivePages}</span><button disabled={currentArchivePage+1>=archivePages} onClick={()=>setArchivePage(currentArchivePage+1)}>التالي</button></div>
         </div>:<fieldset disabled={archiveBusy||stampUploading||!!pending||!pendingReady} className="tax-print-fields">
         <div className="tax-top-fields">
-          <label>رقم الفاتورة<input className={field} dir="ltr" inputMode="numeric" maxLength={12} value={serial} readOnly={!!saved||!!nextSerial||!sequenceReady||!sharedOnline||centralCount>0} onChange={e=>setSerial(e.target.value.replace(/[^0-9]/g,''))} placeholder={sharedOnline&&centralCount===0?"أدخل رقم البداية مرة واحدة":"بانتظار الرقم من السجل المركزي"}/></label>
-          <div className="tax-date-field"><label>التاريخ<input className={field} type="date" value={date} onChange={e=>setDate(e.target.value)}/></label><div className="tax-date-size" dir="ltr" role="group" aria-label="حجم خط التاريخ"><button type="button" title="تصغير خط التاريخ" aria-label="تصغير خط التاريخ" disabled={(headerSizes.date??23)<=12} onClick={()=>setHeaderSizes(old=>({...old,date:clampSize((old.date??23)-1)}))}>−</button><span title="حجم خط التاريخ">{headerSizes.date??23}</span><button type="button" title="تكبير خط التاريخ" aria-label="تكبير خط التاريخ" disabled={(headerSizes.date??23)>=MAX_FONT_SIZE} onClick={()=>setHeaderSizes(old=>({...old,date:clampSize((old.date??23)+1)}))}>+</button><button type="button" title="استعادة حجم التاريخ الافتراضي" aria-label="استعادة حجم التاريخ الافتراضي" onClick={()=>setHeaderSizes(old=>({...old,date:undefined}))}>↺</button></div></div>
-          <label>الضريبة %<input aria-label="نسبة الضريبة" className={field} type="number" min="0" max="100" step=".01" value={vat} onChange={e=>setVat(e.target.value)} onBlur={()=>{if(vat.trim()==='')setVat('0');}}/></label>
-          <label>الملاحظات<input className={field} value={note} onChange={e=>setNote(e.target.value)} placeholder="اختياري"/></label>
+          <label><span>رقم الفاتورة {headerControl('رقم الفاتورة','serial',34)}</span><input className={field} dir="ltr" inputMode="numeric" maxLength={12} value={serial} readOnly={!!saved||!!nextSerial||!sequenceReady||!sharedOnline||centralCount>0} onChange={e=>setSerial(e.target.value.replace(/[^0-9]/g,''))} placeholder={sharedOnline&&centralCount===0?"أدخل رقم البداية مرة واحدة":"بانتظار الرقم من السجل المركزي"}/></label>
+          <div className="tax-date-field"><label><span>التاريخ <PlacementControl label="التاريخ" parts={[headerPart('dateDay','اليوم',headerSizes.date??23),headerPart('dateMonth','الشهر',headerSizes.date??23),headerPart('dateYear','السنة',headerSizes.date??23)]}/></span><input className={field} type="date" value={date} onChange={e=>setDate(e.target.value)}/></label></div>
+          <label><span>الضريبة % {headerControl('نسبة الضريبة','vatRate',headerSizes.vat??22)}</span><input aria-label="نسبة الضريبة" className={field} type="number" min="0" max="100" step=".01" value={vat} onChange={e=>setVat(e.target.value)} onBlur={()=>{if(vat.trim()==='')setVat('0');}}/></label>
+          <label><span>الملاحظات {headerControl('الملاحظات','note',headerSizes.note??size)}</span><input className={field} value={note} onChange={e=>setNote(e.target.value)} placeholder="اختياري"/></label>
           <label>حجم الخط<select aria-label="حجم الخط العام" className={field} value={size} onChange={e=>setSize(Number(e.target.value))}>{Array.from({length:MAX_FONT_SIZE-11},(_,j)=>j+12).map(n=><option key={n} value={n}>{n}</option>)}</select></label>
         </div>
-        <div className="tax-contact-fields">
-          <label>اسم العميل<input id="tax-customer-name" className={field} value={customer} onChange={e=>setCustomer(e.target.value)}/></label>
-          <label>العنوان<input className={field} value={address} onChange={e=>setAddress(e.target.value)}/></label>
-          <div className="tax-contact-size" dir="ltr">
-            <button type="button" aria-label="تصغير خط الاسم والعنوان" disabled={customerWanted<=12} className="border rounded" onClick={()=>changeContactSize(-1)}>−</button>
-            <span className="tabular-nums">{customerWanted}</span>
-            <button type="button" aria-label="تكبير خط الاسم والعنوان" disabled={customerWanted>=MAX_FONT_SIZE} className="border rounded" onClick={()=>changeContactSize(1)}>+</button>
-            <button type="button" className="text-blue-700 border rounded" title="استعادة حجم الاسم والعنوان التلقائي" aria-label="استعادة حجم الاسم والعنوان التلقائي" onClick={()=>setHeaderSizes(old=>({...old,customer:undefined,address:undefined}))}>↺</button>
-          </div>
+        <div className="tax-contact-fields" style={{gridTemplateColumns:'minmax(0,1fr) minmax(0,1fr)'}}>
+          <label><span>اسم العميل {headerControl('اسم العميل','customer',customerWanted)}</span><input id="tax-customer-name" className={field} value={customer} onChange={e=>setCustomer(e.target.value)}/></label>
+          <label><span>العنوان {headerControl('العنوان','address',addressWanted)}</span><input className={field} value={address} onChange={e=>setAddress(e.target.value)}/></label>
         </div>
-        <div className="tax-lines"><table className="w-full text-sm"><thead><tr><th>الصنف</th><th>الكمية</th><th>سعر الوحدة</th><th>المبلغ</th><th title="حجم مستقل لكل بند؛ سماكة القلم موحدة">حجم الخط</th><th></th></tr></thead><tbody>
-          {lines.slice(visiblePage*perPage,(visiblePage+1)*perPage).map((l,j)=>{const i=visiblePage*perPage+j;return <tr key={i}><td><input aria-label={'الصنف '+(i+1)} className={field} value={l.item} onChange={e=>update(i,'item',e.target.value)}/></td><td><input aria-label="الكمية" className={field+' min-w-16'} type="number" min="0" step="any" value={l.qty} onChange={e=>update(i,'qty',e.target.value)}/></td><td><input aria-label="سعر الوحدة" className={field+' min-w-20'} type="number" min="0" step=".01" value={l.price} onChange={e=>update(i,'price',e.target.value)}/></td><td className="px-1 whitespace-nowrap">{fmt(lineAmount(l))}</td><td className="min-w-[115px]"><div className="tax-row-size-controls" dir="ltr"><button type="button" aria-label={'تصغير خط البند '+(i+1)} disabled={(l.fontSize ?? autoItemSize(l.item,size))<=12} className="border rounded px-2 py-1 disabled:opacity-40" onClick={()=>setLines(old=>old.map((row,j)=>j===i?{...row,fontSize:clampSize((row.fontSize ?? autoItemSize(row.item,size))-1)}:row))}>−</button><span className="tabular-nums min-w-[28px] text-center">{l.fontSize ?? autoItemSize(l.item,size)}</span><button type="button" aria-label={'تكبير خط البند '+(i+1)} disabled={(l.fontSize ?? autoItemSize(l.item,size))>=MAX_FONT_SIZE} className="border rounded px-2 py-1 disabled:opacity-40" onClick={()=>setLines(old=>old.map((row,j)=>j===i?{...row,fontSize:clampSize((row.fontSize ?? autoItemSize(row.item,size))+1)}:row))}>+</button><button type="button" className="border rounded text-blue-700" title="استعادة حجم البند التلقائي" aria-label={'استعادة حجم البند '+(i+1)+' التلقائي'} onClick={()=>setLines(old=>old.map((row,j)=>j===i?{...row,fontSize:undefined}:row))}>↺</button></div>{rowSizes[i]<(l.fontSize ?? autoItemSize(l.item,size))&&<span className="block text-center text-xs text-slate-500">فعلي: {rowSizes[i]}</span>}</td><td><button type="button" aria-label="حذف البند" onClick={()=>setLines(old=>old.length===1?[blank()]:old.filter((_,j)=>i!==j))}>×</button></td></tr>;})}
+        <div className="tax-lines"><table className="w-full text-sm"><thead><tr><th style={{width:'42%'}}>الصنف</th><th style={{width:'16%'}}>الكمية</th><th style={{width:'20%'}}>سعر الوحدة</th><th style={{width:'17%'}}>المبلغ</th><th style={{width:'5%'}}></th></tr></thead><tbody>
+          {lines.slice(visiblePage*perPage,(visiblePage+1)*perPage).map((l,j)=>{const i=visiblePage*perPage+j;const base=l.fontSize??autoItemSize(l.item,size);const inline={display:'flex',alignItems:'center',gap:2,minWidth:0};return <tr key={i}>
+           <td><div style={inline}><input aria-label={'الصنف '+(i+1)} className={field} value={l.item} onChange={e=>update(i,'item',e.target.value)}/>{rowControl(i,'الصنف','item',base)}</div></td>
+           <td><div style={inline}><input aria-label="الكمية" className={field} type="number" min="0" step="any" value={l.qty} onChange={e=>update(i,'qty',e.target.value)}/>{rowControl(i,'الكمية','qty',base)}</div></td>
+           <td><div style={inline}><input aria-label="سعر الوحدة" className={field} type="number" min="0" step=".01" value={l.price} onChange={e=>update(i,'price',e.target.value)}/>{rowControl(i,'سعر الوحدة','price',base,true)}</div></td>
+           <td><div style={inline}><span>{fmt(lineAmount(l))}</span>{rowControl(i,'المبلغ','amount',base,true)}</div></td>
+           <td><button type="button" aria-label="حذف البند" onClick={()=>setLines(old=>old.length===1?[blank()]:old.filter((_,j)=>i!==j))}>×</button></td>
+          </tr>;})}
         </tbody></table></div>
         <div className="tax-page-nav"><button type="button" disabled={lines.length>=MAX} onClick={()=>{setRowPage(Math.floor(lines.length/perPage));setLines(old=>[...old,blank()]);}}>+ إضافة بند</button><span>{lines.length} / 15 بنداً</span><button type="button" disabled={visiblePage===0} onClick={()=>setRowPage(visiblePage-1)}>السابق</button><span>{visiblePage+1} / {Math.ceil(lines.length/perPage)}</span><button type="button" disabled={(visiblePage+1)*perPage>=lines.length} onClick={()=>setRowPage(visiblePage+1)}>التالي</button></div>
-        <div className="tax-totals-compact"><span>المجموع: {fmt(total)} ₪</span><span>الضريبة: {fmt(tax)} ₪</span><strong>الإجمالي: {fmt(grand)} ₪</strong></div>
-        <label className="block">المبلغ بالكلمات (تلقائي وقابل للتعديل)<input className={field} value={words} placeholder={amountWords} onChange={e=>setWords(e.target.value)}/></label>
+        <div className="tax-totals-compact"><span>المجموع: {fmt(total)} ₪ {splitControl('المجموع','total',headerSizes.total??size)}</span><span>الضريبة: {fmt(tax)} ₪ {splitControl('الضريبة','vat',headerSizes.vat??size)}</span><strong>الإجمالي: {fmt(grand)} ₪ {splitControl('الإجمالي','grand',headerSizes.grand??size)}</strong></div>
+        <label className="block"><span>المبلغ بالكلمات {headerControl('المبلغ بالكلمات','words',headerSizes.words??Math.min(size,26))}</span><input className={field} value={words} placeholder={amountWords} onChange={e=>setWords(e.target.value)}/></label>
         <div className="tax-inline-style">
         <div className="tax-inline-font">
         <strong>إعدادات الخط والشطب</strong>
@@ -646,9 +676,7 @@ export const TaxInvoicePrintView: React.FC = () => {
             <label title="الأشكال السياقية للحروف (calt)"><input type="checkbox" checked={contextual} onChange={e=>setContextual(e.target.checked)}/> سياقي</label>
             <label>البدائل <select aria-label="أشكال الحروف الاختيارية" className={field} value={alternate} onChange={e=>setAlternate(e.target.value as typeof alternate)}><option value="standard">افتراضي</option><option value="ss01">بدائل 1</option><option value="ss02">بدائل 2</option></select></label>
           </>}
-          <label>حجم <select aria-label="الخانة المراد تغيير حجم خطها" className={field} value={fontSizeTarget} onChange={e=>setFontSizeTarget(e.target.value as HeaderFontKey)}>{headerFontFields.map(({key,label})=><option key={key} value={key}>{label}</option>)}</select></label>
-          <select aria-label="حجم خط الخانة المختارة" className={field+' tax-target-font-size'} value={headerSizes[fontSizeTarget]??''} onChange={e=>{const value=e.target.value;setHeaderSizes(old=>({...old,[fontSizeTarget]:value===''?undefined:Number(value)}));}}><option value="">تلقائي</option>{Array.from({length:MAX_FONT_SIZE-11},(_,j)=>j+12).map(n=><option key={n} value={n}>{n}</option>)}</select>
-          <button type="button" className="border rounded tax-reset-font" title="إعادة إعدادات الخط والأحجام الافتراضية" aria-label="إعادة إعدادات الخط والأحجام الافتراضية" onClick={()=>{setPlaypenWeight(300);setContextual(true);setAlternate('standard');setHeaderSizes({});setLines(old=>old.map(l=>({...l,fontSize:undefined})));setSize(27);}}>↺</button>
+          <button type="button" className="border rounded tax-reset-font" title="إعادة إعدادات الخط والأحجام الافتراضية" aria-label="إعادة إعدادات الخط والأحجام الافتراضية" onClick={()=>{setPlaypenWeight(300);setContextual(true);setAlternate('standard');setHeaderSizes({});setPositions({});setLines(old=>old.map(l=>({...l,fontSize:undefined,positions:undefined})));setSize(27);}}>↺</button>
         </div>
 
         </fieldset>}
