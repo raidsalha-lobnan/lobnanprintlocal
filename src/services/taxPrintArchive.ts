@@ -5,6 +5,19 @@ export type TaxHeaderFontKey='customer'|'address'|'date'|'note'|'total'|'vat'|'g
 export type TaxPrintData={serial:string;date:string;customer:string;address:string;lines:TaxInvoiceLine[];vat:string;note:string;words:string;size:number;cancelEmpty:boolean;headerSizes:Partial<Record<TaxHeaderFontKey,number>>;style:TaxHandStyle;playpenWeight:number;contextual:boolean;alternate:'standard'|'ss01'|'ss02';applyStamp:boolean};
 export type TaxPrintRecord={id:string;createdAt:string;updatedAt:string;data:TaxPrintData;stampData:string;totalCents:number;renderedPng:Blob;serial:string};
 const DB='lobnan-tax-print-archive-v1',STORE='documents';
+export function nextTaxSerial(serials:readonly string[]):string{
+ let max=-1,width=0;
+ for(const serial of serials){if(!/^\d{1,12}$/.test(serial))continue;const n=Number(serial);if(n>max){max=n;width=serial.length;}else if(n===max)width=Math.max(width,serial.length);}
+ if(max<0)return '';
+ if(max>=999999999999)return '';
+ return String(max+1).padStart(width,'0');
+}
+async function serialKeys(store:IDBObjectStore):Promise<string[]>{
+ return await req(store.index('serial').getAllKeys()) as string[];
+}
+export async function getNextTaxSerial():Promise<string>{
+ const db=await open();try{return nextTaxSerial(await serialKeys(db.transaction(STORE,'readonly').objectStore(STORE)));}finally{db.close();}
+}
 function req<T>(r:IDBRequest<T>):Promise<T>{return new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
 function done(tx:IDBTransaction):Promise<void>{return new Promise((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error||Error('ARCHIVE_ABORTED'));tx.onerror=()=>reject(tx.error||Error('ARCHIVE_WRITE_FAILED'));});}
 async function open(){
@@ -29,8 +42,16 @@ export async function saveTaxPrintRecord(record:TaxPrintRecord,expectedUpdatedAt
    if(prior?.updatedAt!==expectedUpdatedAt)throw Error('ARCHIVE_RECORD_CHANGED');
    const duplicate=await req(store.index('serial').getKey(record.serial));
    if(duplicate!==undefined&&duplicate!==record.id)throw Error('ARCHIVE_SERIAL_EXISTS');
+   const keys=await serialKeys(store);
+   if(!prior){
+    if(keys.some(key=>Number(key)===Number(record.serial)))throw Error('ARCHIVE_SERIAL_EXISTS');
+    const next=nextTaxSerial(keys);
+    if(keys.length&&(!next||record.serial!==next))throw Error('ARCHIVE_SEQUENCE_CHANGED');
+   }else if(prior.serial!==record.serial)throw Error('ARCHIVE_SERIAL_IMMUTABLE');
+   const next=nextTaxSerial([...keys,record.serial]);
    store.put(record);
    await finished;
+   return next;
   }catch(error){try{tx.abort();}catch{}await finished.catch(()=>{});throw error;}
  }finally{db.close();}
 }

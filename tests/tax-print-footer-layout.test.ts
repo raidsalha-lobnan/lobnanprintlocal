@@ -10,5 +10,6 @@ test('tax invoice tabs and output controls share a fixed bottom toolbar',()=>{
  assert.match(footer,/onClick=\{reset\}/);
  assert.match(footer,/onClick=\{print\}/);
  assert.match(footer,/onClick=\{exportPdf\}/);
- assert.ok(s.indexOf('<footer className="tax-editor-footer">')>s.indexOf('tax-print-preview border'));
+ assert.ok(s.indexOf('<footer className="tax-editor-footer">')<s.indexOf('tax-print-preview border'));
+ assert.match(s,/ref=\{previewArea\}/);
 });
