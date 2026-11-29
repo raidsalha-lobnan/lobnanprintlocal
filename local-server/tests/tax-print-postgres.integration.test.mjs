@@ -18,10 +18,16 @@ test('isolated PostgreSQL tax archive: concurrent serial conflict, idempotency, 
   assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
   const winner=results[0].status==='fulfilled'?first:second,actor=winner===first?'actor-a':'actor-b';
   const retry=await taxSave(pool,workspace,winner,actor,access);assert.equal(retry.next,'000552');
+  const compact=await taxSave(pool,workspace,{...winner,compactReceipt:true},actor,access);
+  assert.deepEqual(compact,{record:{id:winner.record.id,serial:winner.record.serial,updatedAt:winner.record.updatedAt},next:'000552'});
+  assert.equal(compact.record.renderedPng,undefined);
+  assert.deepEqual(retry.record,winner.record);
   const otherDeviceList=await taxList(pool,workspace,access);assert.equal(otherDeviceList.next,'000552');assert.equal(otherDeviceList.records[0].id,winner.record.id);
   assert.deepEqual(await taxGet(pool,workspace,winner.record.id,access),winner.record);
   const next={requestId:crypto.randomUUID(),record:make('000552')};
-  await taxSave(pool,workspace,next,'actor-b',access);
+  const compactNew=await taxSave(pool,workspace,{...next,compactReceipt:true},'actor-b',access);
+  assert.deepEqual(compactNew,{record:{id:next.record.id,serial:next.record.serial,updatedAt:next.record.updatedAt},next:'000553'});
+  assert.deepEqual(await taxGet(pool,workspace,next.record.id,access),next.record);
   const edit={requestId:crypto.randomUUID(),expectedUpdatedAt:winner.record.updatedAt,record:{...winner.record,updatedAt:'2026-11-29T12:00:00.000Z',data:{...winner.record.data,customer:'تعديل'}}};
   const otherActor=actor==='actor-a'?'actor-b':'actor-a';
   await taxSave(pool,workspace,edit,otherActor,access);
