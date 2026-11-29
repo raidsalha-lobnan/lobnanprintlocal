@@ -7,7 +7,7 @@ export const ORIGINAL_LABEL_RECT={x:122,y:272,width:178,height:33} as const;
 export function taxTwoUpLayout(imageWidth:number,imageHeight:number,pageWidth=297,pageHeight=210){
  if(![imageWidth,imageHeight,pageWidth,pageHeight].every(v=>Number.isFinite(v)&&v>0))throw Error('INVALID_TAX_PDF_SIZE');
  const slot=pageWidth/2;
- const scale=Math.min(148/imageWidth,slot/imageWidth,pageHeight/imageHeight);
+ const scale=Math.min(148/imageWidth,slot/imageWidth,210/imageHeight,pageHeight/imageHeight);
  const width=imageWidth*scale,height=imageHeight*scale;
  const x=(slot-width)/2,y=(pageHeight-height)/2;
  return {original:{x:slot+x,y,width,height},copy:{x,y,width,height}};

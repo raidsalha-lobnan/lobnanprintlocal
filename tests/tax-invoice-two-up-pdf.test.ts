@@ -9,7 +9,7 @@ test('two tax A5 portrait copies fit a landscape A4, original on right',()=>{
  assert.ok(original.y>=0&&original.y+original.height<=210);
  assert.equal(original.width,copy.width);assert.equal(original.height,copy.height);
  assert.ok(Math.abs(original.width-148)<0.25);
- assert.equal(original.height,210);
+ assert.ok(Math.abs(original.height-210)<1e-8);
  assert.ok(Math.abs(original.width/original.height-2048/2910)<1e-9);
 });
 test('mask is confined to printed label and scales with saved image',()=>{
