@@ -1390,7 +1390,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         handleQuickPayCash('none');
         break;
       case 'pay_cash_and_print':
-        handleQuickPayCash('prompt');
+        handleQuickPayCash('thermal-direct');
         break;
       case 'pay_cash_and_print_a4_custom':
         handleQuickPayCash('a4-custom-direct');
@@ -3835,7 +3835,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         if(action==='save')void handleSaveInvoice('none',true);
         else if(action==='print')void handleSaveInvoice('prompt',true);
         else if(action==='pay')handleQuickPayCash('none');
-        else if(action==='pay-print')handleQuickPayCash('prompt');
+        else if(action==='pay-print')handleQuickPayCash('thermal-direct');
         else handleStartNewInvoice();
         return;
       }

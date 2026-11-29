@@ -31,7 +31,7 @@ test('five fixed cashier shortcuts dispatch exact save and print modes',()=>{
  assert.match(source,/matchKeyboardShortcut\(e,'Alt\+C'\) \? 'pay-print'/);
  assert.match(source,/action==='print'\)void handleSaveInvoice\('prompt',true\)/);
  assert.match(source,/action==='pay'\)handleQuickPayCash\('none'\)/);
- assert.match(source,/action==='pay-print'\)handleQuickPayCash\('prompt'\)/);
+ assert.match(source,/action==='pay-print'\)handleQuickPayCash\('thermal-direct'\)/);
  assert.match(source,/if\(!selectedInvoiceForPrint && pendingPrintFocusRef.current\)/);
  assert.match(source,/<PosLeaveDialog mode="new"/);
 });

@@ -81,7 +81,7 @@ const ACTION_OPTIONS: { type: PosButtonActionType; label: string }[] = [
   { type: 'save_and_print', label: 'حفظ وطباعة (Ctrl+C)' },
   { type: 'save_and_print_a4_custom', label: 'حفظ وطباعة A4 (تصميم 2)' },
   { type: 'quick_pay_cash', label: 'دفع وحفظ (Alt+S)' },
-  { type: 'pay_cash_and_print', label: 'دفع وحفظ وطباعة (Alt+C)' },
+  { type: 'pay_cash_and_print', label: 'دفع وحفظ وطباعة حرارية مباشرة (Alt+C)' },
   { type: 'pay_cash_and_print_a4_custom', label: 'سداد نقدي وطباعة A4 (تصميم 2)' },
   { type: 'quick_pay_card', label: 'سداد بالبطاقة / فيزا' },
   { type: 'hold_invoice', label: 'تعليق الفاتورة الحالية (F9)' },
