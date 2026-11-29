@@ -4,7 +4,7 @@ import { tafqeet } from '../utils/tafqeet';
 import templateUrl from '../assets/tax-invoice/original-clean.png?url';
 import { useAccounting } from '../context/AccountingContext';
 import {type TaxPrintData,type TaxPrintRecord,type TaxPrintSummary} from '../services/taxPrintArchive';
-import {refreshSharedTaxArchive,queueTaxSave,flushTaxPending,getTaxPending,acknowledgeTaxPending,restoreTaxConflict,readSharedTaxRecord,type TaxPending} from '../services/sharedTaxArchive';
+import {refreshSharedTaxArchive,queueTaxSave,flushTaxPending,getTaxPending,acknowledgeTaxPending,restoreTaxConflict,readSharedTaxRecord,resolveTaxDraftSerial,type TaxPending} from '../services/sharedTaxArchive';
 import './TaxInvoicePrintView.css';
 
 type Line = { item: string; qty: string; price: string; fontSize?: number };
@@ -72,6 +72,7 @@ export const TaxInvoicePrintView: React.FC = () => {
   const [serial, setSerial] = useState('');
   const [nextSerial,setNextSerial]=useState('');
   const [sequenceReady,setSequenceReady]=useState(false);
+  const [centralCount,setCentralCount]=useState(0);
   const [date, setDate] = useState('');
   const [customer, setCustomer] = useState('');
   const [address, setAddress] = useState('');
@@ -123,11 +124,11 @@ export const TaxInvoicePrintView: React.FC = () => {
   const refreshArchive=async()=>{
     try{
       const snapshot=await refreshSharedTaxArchive();
-      setArchive(snapshot.records);setNextSerial(snapshot.next);setSharedOnline(snapshot.online);setArchiveError(snapshot.warning);setSequenceReady(true);
+      setArchive(snapshot.records);setNextSerial(snapshot.next);setCentralCount(snapshot.records.filter(row=>row.shared).length);setSharedOnline(snapshot.online);setArchiveError(snapshot.warning);setSequenceReady(snapshot.online||!!snapshot.next);
       return snapshot;
-    }catch{setSharedOnline(false);setArchiveError('تعذر قراءة السجل المشترك. تحقق من صلاحية الدخول والاتصال.');return undefined;}
+    }catch{setSharedOnline(false);setSequenceReady(false);setArchive([]);setNextSerial('');setCentralCount(0);setArchiveError('تعذر قراءة السجل المشترك. تحقق من صلاحية الدخول والاتصال.');return undefined;}
   };
-  useEffect(()=>{if(sequenceReady&&!saved&&!dirty&&!pending&&nextSerial)setSerial(nextSerial);},[sequenceReady,saved,dirty,pending,nextSerial]);
+  useEffect(()=>{if(sequenceReady&&!saved&&!pending&&!archiveBusy)setSerial(current=>resolveTaxDraftSerial(current,nextSerial,centralCount,sharedOnline));},[sequenceReady,saved,pending,nextSerial,centralCount,sharedOnline,archiveBusy]);
   useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(dirty||archiveLock.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty]);
   const filteredArchive=archive.filter(r=>[r.serial,r.customer,r.date].join(' ').toLowerCase().includes(archiveQuery.trim().toLowerCase()));
   const archivePageSize=availableHeight<460?3:compact?5:8;
@@ -199,12 +200,11 @@ export const TaxInvoicePrintView: React.FC = () => {
     return () => { stopped = true; if (face) document.fonts.delete(face); };
   }, [font,style,featureSettings,fontKey]);
 
-  useEffect(() => {
-    const c = canvas.current;
-    if (!c || !image) return;
+  const renderInvoice=(c:HTMLCanvasElement,documentSerial:string)=>{
+    if(!image)return false;
     c.width = 2048; c.height = 2910;
     const ctx = c.getContext('2d');
-    if (!ctx) return;
+    if (!ctx) return false;
     ctx.scale(2,2);
     ctx.fillStyle = '#fff'; ctx.fillRect(0,0,W,H);
     ctx.drawImage(image,0,0,W,H);
@@ -213,7 +213,7 @@ export const TaxInvoicePrintView: React.FC = () => {
     ctx.drawImage(image,409*image.width/W,271*image.height/H,28*image.width/W,35*image.height/H,416,275,22,28);
     // Draw the entered serial in red without altering its digits.
     ctx.fillStyle = '#d40000'; ctx.font = '34px Arial'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.direction = 'ltr';
-    ctx.fillText(serial,454,289,210);
+    ctx.fillText(documentSerial,454,289,210);
     const hand = (value: string,x: number,y: number,width: number,rtl = true,sz = size,maxHeight = 34) => {
       if (!value) return;
       ctx.save(); ctx.direction = rtl ? 'rtl' : 'ltr'; ctx.textAlign = rtl ? 'right' : 'center'; ctx.textBaseline = 'middle';
@@ -255,7 +255,7 @@ export const TaxInvoicePrintView: React.FC = () => {
       if (bottom > top) {
         // Stable variation per invoice: preview, PDF and print use the same cancellation mark.
         let seed = 2166136261;
-        for (const char of serial+'|'+date) seed = Math.imul(seed ^ char.charCodeAt(0), 16777619) >>> 0;
+        for (const char of documentSerial+'|'+date) seed = Math.imul(seed ^ char.charCodeAt(0), 16777619) >>> 0;
         const rand = () => {
           seed = (Math.imul(seed,1664525)+1013904223) >>> 0;
           return seed / 4294967296;
@@ -321,7 +321,9 @@ export const TaxInvoicePrintView: React.FC = () => {
       ctx.drawImage(stampImage,-sw/2,-sh/2,sw,sh);
       ctx.restore();
     }
-  },[image,fontReady,style,serial,date,customer,customerWanted,address,lines,vat,note,words,size,headerSizes,cancelEmpty,playpenWeight,stampImage,applyStamp]);
+    return true;
+  };
+  useEffect(()=>{if(canvas.current)renderInvoice(canvas.current,serial);},[image,fontReady,style,serial,date,customer,customerWanted,address,lines,vat,note,words,size,headerSizes,cancelEmpty,playpenWeight,stampImage,applyStamp]);
 
   const finishPending=async(p:TaxPending)=>{
     if(p.status!=='done')return;
@@ -355,6 +357,13 @@ export const TaxInvoicePrintView: React.FC = () => {
     if(!ready||!canvas.current||archiveLock.current)return;
     archiveLock.current=true;setArchiveBusy(true);setMessage('');
     try{
+      // Fresh server sequence immediately before rendering a new invoice. Never change an existing invoice's number.
+      const snapshot=await refreshArchive();
+      if(!snapshot)throw Error('TAX_SEQUENCE_UNAVAILABLE');
+      const documentSerial=saved?serial:resolveTaxDraftSerial(serial,snapshot.next,snapshot.records.filter(row=>row.shared).length,snapshot.online);
+      if(!/^\d{1,12}$/.test(documentSerial))throw Error('TAX_SEQUENCE_UNAVAILABLE');
+      if(!saved)setSerial(documentSerial);
+      const output=document.createElement('canvas');if(!renderInvoice(output,documentSerial))throw Error('IMAGE_SAVE_FAILED');
       let stampData='';
       if(applyStamp){
         if(!stampImage)throw Error('STAMP_NOT_READY');
@@ -362,15 +371,15 @@ export const TaxInvoicePrintView: React.FC = () => {
         const ctx=stamp.getContext('2d');if(!ctx)throw Error('STAMP_CONTEXT');
         ctx.drawImage(stampImage,0,0);stampData=stamp.toDataURL('image/png');
       }
-      const renderedPng=await new Promise<Blob>((resolve,reject)=>canvas.current!.toBlob(b=>b?resolve(b):reject(Error('IMAGE_SAVE_FAILED')),'image/png'));
+      const renderedPng=await new Promise<Blob>((resolve,reject)=>output.toBlob(b=>b?resolve(b):reject(Error('IMAGE_SAVE_FAILED')),'image/png'));
       const now=new Date().toISOString();
-      const record:TaxPrintRecord={id:saved?.id||crypto.randomUUID(),createdAt:saved?.createdAt||now,updatedAt:now,data,stampData,totalCents:grand,renderedPng,serial};
+      const record:TaxPrintRecord={id:saved?.id||crypto.randomUUID(),createdAt:saved?.createdAt||now,updatedAt:now,data:{...data,serial:documentSerial},stampData,totalCents:grand,renderedPng,serial:documentSerial};
       const p=await queueTaxSave(record,saved?.updatedAt,action);
       setPending(p);
       const result=await flushTaxPending();setPending(result||p);
       if(result?.status==='done')await finishPending(result);
       else setMessage(result?.status==='conflict'?'تعارض الرقم أو النسخة؛ الطلب محفوظ محليًا للمراجعة.':'تم حفظ الطلب محليًا؛ سيتم إرساله عند عودة الاتصال، ولن يطبع رقم غير مؤكد.');
-    }catch(e){setMessage(String(e).includes('TAX_PENDING_EXISTS')?'يوجد طلب محفوظ ينتظر المزامنة.':'تعذر تأكيد الحفظ؛ لم تُحذف المدخلات.');}
+    }catch(e){setMessage(String(e).includes('TAX_PENDING_EXISTS')?'يوجد طلب محفوظ ينتظر المزامنة.':String(e).includes('TAX_SEQUENCE_UNAVAILABLE')?'تعذر تأكيد الرقم من السجل المركزي؛ بقيت المدخلات دون حذف.':'تعذر تأكيد الحفظ؛ لم تُحذف المدخلات.');}
     finally{archiveLock.current=false;setArchiveBusy(false);}
   };
   const loadFields=(r:TaxPrintRecord)=>{
@@ -461,13 +470,13 @@ export const TaxInvoicePrintView: React.FC = () => {
           {archiveError&&<p role="alert" className="text-red-700">{archiveError}</p>}
           <table className="tax-archive-table"><thead><tr><th>الرقم</th><th>التاريخ</th><th>العميل</th><th>الإجمالي</th><th>الإجراء</th></tr></thead><tbody>
           {!filteredArchive.length&&<tr><td colSpan={5}>لا توجد فواتير محفوظة مطابقة.</td></tr>}
-          {filteredArchive.slice(currentArchivePage*archivePageSize,(currentArchivePage+1)*archivePageSize).map(r=><tr key={r.id}><td>{r.serial}{!r.shared&&<small className="block text-amber-700">محلي</small>}</td><td>{r.date}</td><td title={r.customer}>{r.customer}</td><td>{fmt(r.totalCents)}</td><td><button type="button" disabled={archiveBusy} onClick={()=>void openInvoice(r.id)}>تعديل</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id,'print')}>طباعة</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id)}>PDF</button></td></tr>)}
+          {filteredArchive.slice(currentArchivePage*archivePageSize,(currentArchivePage+1)*archivePageSize).map(r=><tr key={r.id}><td>{r.serial}{!r.shared&&<small className="block text-amber-700">محلي — غير معتمد مركزيًا</small>}</td><td>{r.date}</td><td title={r.customer}>{r.customer}</td><td>{fmt(r.totalCents)}</td><td><button type="button" disabled={archiveBusy||!r.shared} onClick={()=>void openInvoice(r.id)}>تعديل</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id,'print')}>طباعة</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id)}>PDF</button></td></tr>)}
           </tbody></table>
           <div className="tax-page-nav"><button disabled={currentArchivePage===0} onClick={()=>setArchivePage(currentArchivePage-1)}>السابق</button><span>{currentArchivePage+1} / {archivePages}</span><button disabled={currentArchivePage+1>=archivePages} onClick={()=>setArchivePage(currentArchivePage+1)}>التالي</button></div>
         </div>:<fieldset disabled={archiveBusy||!!pending||!pendingReady} className="tax-print-fields">
         {tab==='edit'?<>
         <div className="grid grid-cols-2 gap-2">
-          <label>رقم الفاتورة<input className={field} dir="ltr" inputMode="numeric" maxLength={12} value={serial} readOnly={!!saved||!!nextSerial||!sequenceReady||archive.length>0} onChange={e=>setSerial(e.target.value.replace(/[^0-9]/g,''))} placeholder="أدخل رقم البداية مرة واحدة"/></label>
+          <label>رقم الفاتورة<input className={field} dir="ltr" inputMode="numeric" maxLength={12} value={serial} readOnly={!!saved||!!nextSerial||!sequenceReady||!sharedOnline||centralCount>0} onChange={e=>setSerial(e.target.value.replace(/[^0-9]/g,''))} placeholder={sharedOnline&&centralCount===0?"أدخل رقم البداية مرة واحدة":"بانتظار الرقم من السجل المركزي"}/></label>
           <label>التاريخ<input className={field} type="date" value={date} onChange={e=>setDate(e.target.value)}/></label>
           <div className="col-span-2"><label htmlFor="tax-customer-name">اسم العميل</label><div className="flex flex-wrap items-center gap-2"><input id="tax-customer-name" className={field+' flex-1 min-w-[140px]'} value={customer} onChange={e=>setCustomer(e.target.value)}/><div className="flex items-center gap-1" dir="ltr"><button type="button" aria-label="تصغير خط اسم العميل" disabled={customerWanted<=12} className="border rounded px-3 py-1 disabled:opacity-40" onClick={()=>setHeaderSizes(old=>({...old,customer:clampSize(customerWanted-1)}))}>−</button><span className="tabular-nums min-w-[30px] text-center" aria-label="حجم خط اسم العميل">{customerWanted}</span><button type="button" aria-label="تكبير خط اسم العميل" disabled={customerWanted>=MAX_FONT_SIZE} className="border rounded px-3 py-1 disabled:opacity-40" onClick={()=>setHeaderSizes(old=>({...old,customer:clampSize(customerWanted+1)}))}>+</button></div><button type="button" className="text-sm text-blue-700 border rounded px-2 py-1" onClick={()=>setHeaderSizes(old=>({...old,customer:undefined}))}>{headerSizes.customer===undefined?'تلقائي ✓':'عودة للتلقائي'}</button></div>{customerSize<customerWanted&&<p className="text-xs text-slate-500">الحجم الفعلي داخل الخانة: {customerSize} (ملاءمة تلقائية لحدود النموذج)</p>}</div>
           <label className="col-span-2">العنوان<input className={field} value={address} onChange={e=>setAddress(e.target.value)}/></label>
@@ -497,7 +506,7 @@ export const TaxInvoicePrintView: React.FC = () => {
     <footer className="tax-editor-footer">
           <div className="tax-save-status" role="status">{sharedOnline?"متصل بالسجل المشترك — ":"غير متصل بالسجل المشترك — "}{message|| (saved?(dirty?'تعديلات غير محفوظة':'محفوظ في السجل المشترك'):ready?'جاهزة للحفظ والطباعة':'أكمل الرقم والتاريخ والعميل والبنود والضريبة وانتظر الخط.')}</div>
           {pending&&<div className="tax-page-nav"><span>طلب رقم {pending.record.serial}: {pending.status==='done'?'مؤكد':pending.status==='conflict'?'تعارض يحتاج مراجعة':'محفوظ محليًا بانتظار المزامنة'}</span><button disabled={archiveBusy} onClick={()=>void retryPending()}>متابعة الطلب</button>{pending.status==='conflict'&&!pending.expectedUpdatedAt&&['TAX_SERIAL_EXISTS','TAX_SEQUENCE_CHANGED'].includes(pending.error||'')&&<button disabled={archiveBusy} onClick={()=>void reviewConflict()}>مراجعة الرقم الجديد</button>}</div>}
-          <div className="tax-footer-bar"><nav className="tax-print-tabs"><button type="button" onClick={()=>setTab('edit')} aria-pressed={tab==='edit'}>البيانات</button><button type="button" onClick={()=>setTab('style')} aria-pressed={tab==='style'}>الخط والختم</button><button type="button" onClick={()=>{if(tab==='archive'){setTab('edit');}else{setTab('archive');void refreshArchive();}}} aria-pressed={tab==='archive'}>سجل الفواتير ({archive.length})</button><button type="button" onClick={reset} disabled={archiveBusy||!!pending}>نموذج جديد</button></nav><div className="tax-output-actions"><button type="button" disabled={!ready||archiveBusy} onClick={()=>void saveInvoice()} className="bg-emerald-700 text-white rounded">{archiveBusy?'جارٍ الحفظ…':saved?'حفظ التعديلات':'حفظ الفاتورة'}</button><button type="button" disabled={!ready||archiveBusy} onClick={print} className="bg-blue-700 text-white rounded">طباعة</button><button type="button" disabled={!ready||archiveBusy} onClick={exportPdf} className="bg-slate-800 text-white rounded">حفظ PDF</button>{lastSavedId&&!saved&&<><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId,'print')} className="border rounded">طباعة آخر فاتورة ({lastSavedSerial})</button><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId)} className="border rounded">PDF الأخيرة</button></>}</div>
+          <div className="tax-footer-bar"><nav className="tax-print-tabs"><button type="button" onClick={()=>setTab('edit')} aria-pressed={tab==='edit'}>البيانات</button><button type="button" onClick={()=>setTab('style')} aria-pressed={tab==='style'}>الخط والختم</button><button type="button" onClick={()=>{if(tab==='archive'){setTab('edit');}else{setTab('archive');void refreshArchive();}}} aria-pressed={tab==='archive'}>سجل الفواتير ({centralCount})</button><button type="button" onClick={reset} disabled={archiveBusy||!!pending}>نموذج جديد</button></nav><div className="tax-output-actions"><button type="button" disabled={!ready||archiveBusy} onClick={()=>void saveInvoice()} className="bg-emerald-700 text-white rounded">{archiveBusy?'جارٍ الحفظ…':saved?'حفظ التعديلات':'حفظ الفاتورة'}</button><button type="button" disabled={!ready||archiveBusy} onClick={print} className="bg-blue-700 text-white rounded">طباعة</button><button type="button" disabled={!ready||archiveBusy} onClick={exportPdf} className="bg-slate-800 text-white rounded">حفظ PDF</button>{lastSavedId&&!saved&&<><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId,'print')} className="border rounded">طباعة آخر فاتورة ({lastSavedSerial})</button><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId)} className="border rounded">PDF الأخيرة</button></>}</div>
           </div>
     </footer>
       </div>

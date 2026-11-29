@@ -1,10 +1,16 @@
 import {authHeaders,getCurrentSessionActorId,getCurrentSessionToken,publicSyncApiUrl} from './secureAuth';
 import {fetchWithSyncDeadline} from '../sync-next/requestDeadline';
 import {durableWriteTransaction} from '../sync-next/durableWriteTransaction';
-import {openTaxArchive,req,done,cacheSharedTaxRecord,listTaxPrintRecords,readTaxPrintRecord,nextTaxSerial,type TaxPrintRecord,type TaxPrintSummary} from './taxPrintArchive';
+import {openTaxArchive,req,done,cacheSharedTaxRecord,listTaxPrintRecords,readTaxPrintRecord,type TaxPrintRecord,type TaxPrintSummary} from './taxPrintArchive';
 type WireRecord=Omit<TaxPrintRecord,'renderedPng'|'shared'>&{renderedPng:string};
 export type TaxPending={requestId:string;actor:string;record:TaxPrintRecord;expectedUpdatedAt?:string;action:'save'|'pdf'|'print';status:'pending'|'done'|'conflict';error?:string;next?:string};
 type TaxSnapshot={records:TaxPrintSummary[];next:string};
+const accessFailure=(e:unknown)=>/^(TAX_LOGIN_REQUIRED|LOGIN_REQUIRED|UNAUTHORIZED|TAX_ARCHIVE_PERMISSION_DENIED|TAX_HTTP_401|TAX_HTTP_403|SESSION_LOGIN_REQUIRED|TAX_ACTOR_CHANGED)$/.test((e as Error)?.message);
+export function resolveTaxDraftSerial(current:string,next:string,sharedCount:number,online:boolean):string{
+ if(next)return next;
+ if(online&&sharedCount===0)return current;
+ return '';
+}
 const key=(actor:string)=>'pending:'+actor;
 const state='sharedState';
 async function get<T>(k:string):Promise<T|undefined>{const db=await openTaxArchive();try{return await req(db.transaction(state,'readonly').objectStore(state).get(k));}finally{db.close();}}
@@ -85,6 +91,7 @@ export function refreshSharedTaxArchive(){
  try{
   if(actor!==getCurrentSessionActorId())throw Error('TAX_ACTOR_CHANGED');
   let snapshot=await api<TaxSnapshot>();
+  if(!Array.isArray(snapshot.records)||typeof snapshot.next!=='string')throw Error('TAX_INVALID_SNAPSHOT');
   // Transfer legacy local records once, keeping their printed numbers unchanged.
   for(const row of local.filter(r=>!r.shared)){
    const record=await readTaxPrintRecord(row.id);if(!record)continue;
@@ -103,16 +110,20 @@ export function refreshSharedTaxArchive(){
   const leftovers=(await listTaxPrintRecords()).filter(row=>!row.shared&&!snapshot.records.some(r=>r.id===row.id)).map(row=>({...row,shared:false}));
   return {records:[...snapshot.records,...leftovers],next:snapshot.next,online:true,warning};
  }catch(e){
-  if(actor!==getCurrentSessionActorId()||/PERMISSION_DENIED|TAX_HTTP_403/.test(String(e)))throw e;
+  if(actor!==getCurrentSessionActorId()||accessFailure(e))throw e;
   const cached=await get<TaxSnapshot>('snapshot:'+actor);
-  const records=cached?[...cached.records,...local.filter(row=>!cached.records.some(r=>r.id===row.id))]:local;
-  return {records,next:cached?cached.next:nextTaxSerial(local.map(r=>r.serial)),online:false,warning:'الاتصال بالسجل المشترك غير متاح؛ الأرقام غير مؤكدة حتى عودة الاتصال.'};
+  const records=cached?[...cached.records,...local.filter(row=>!row.shared&&!cached.records.some(r=>r.id===row.id))]:local.filter(row=>!row.shared);
+  return {records,next:cached?.next||'',online:false,warning:'الاتصال بالسجل المشترك غير متاح؛ الأرقام غير مؤكدة حتى عودة الاتصال.'};
  }
  })().finally(()=>{refreshing=undefined;refreshingActor='';});
  return refreshing;
 }
 export async function readSharedTaxRecord(id:string,shared:boolean){
  if(!shared)return readTaxPrintRecord(id);
- try{const r=decode(await api<WireRecord>('?id='+encodeURIComponent(id)));await cacheSharedTaxRecord(r).catch(()=>{});return r;}
- catch(e){if(/PERMISSION_DENIED|TAX_HTTP_403|TAX_NOT_FOUND/.test(String(e)))throw e;const cached=await readTaxPrintRecord(id);if(cached?.shared)return cached;throw Error('TAX_DOCUMENT_NOT_CACHED');}
+ const actor=getCurrentSessionActorId();if(!actor)throw Error('TAX_LOGIN_REQUIRED');
+ try{const r=decode(await api<WireRecord>('?id='+encodeURIComponent(id)));if(actor!==getCurrentSessionActorId())throw Error('TAX_ACTOR_CHANGED');await cacheSharedTaxRecord(r).catch(()=>{});return r;}
+ catch(e){if(actor!==getCurrentSessionActorId()||accessFailure(e)||/TAX_NOT_FOUND/.test(String(e)))throw e;
+  const snapshot=await get<TaxSnapshot>('snapshot:'+actor),summary=snapshot?.records.find(row=>row.id===id);
+  const cached=await readTaxPrintRecord(id);if(summary&&cached?.shared&&cached.updatedAt===summary.updatedAt)return cached;
+  throw Error('TAX_DOCUMENT_NOT_CACHED');}
 }
