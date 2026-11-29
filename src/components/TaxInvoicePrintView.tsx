@@ -18,7 +18,7 @@ const setPosition=(map:PlacementMap|undefined,key:string,value:Placement):Placem
  const next={...map};if(Object.keys(value).length)next[key]=value;else delete next[key];return next;
 };
 function PlacementControl({label,parts}:{label:string;parts:{label:string;value:Placement;size:number;change:(value:Placement)=>void}[]}){
- const panel=useRef<HTMLDivElement>(null);
+ const panel=useRef<HTMLSpanElement>(null);
  const [part,setPart]=useState(0);
  const selected=parts[part]??parts[0];
  const p=selected.value;
@@ -26,28 +26,39 @@ function PlacementControl({label,parts}:{label:string;parts:{label:string;value:
   const value=key==='size'?clampSize((p.size??selected.size)+delta):bounded((p[key]??0)+delta,key==='angle'?15:80);
   selected.change({...p,[key]:value});
  };
- const btn={border:'1px solid #b9c6d4',borderRadius:4,background:'#fff',padding:'2px 6px',color:'#1d4ed8',lineHeight:'18px',fontSize:11} as const;
- return <span style={{display:'inline-flex',flexShrink:0,verticalAlign:'middle'}}>
-  <button type="button" style={{...btn,padding:'0 3px',fontSize:13}} title={'حجم وموضع وميل '+label} aria-label={'ضبط '+label} onClick={e=>{
+ const btn={border:'1px solid #cbd5e1',borderRadius:3,background:'#fff',padding:'0 2px',color:'#1d4ed8',width:20,height:20,minWidth:0,lineHeight:'16px',fontSize:12,boxSizing:'border-box'} as const;
+ const group={display:'flex',alignItems:'center',justifyContent:'center',gap:2} as const;
+ const num={minWidth:22,textAlign:'center',fontVariantNumeric:'tabular-nums',fontSize:10} as const;
+ return <span style={{display:'inline-flex',flexShrink:0,verticalAlign:'middle',lineHeight:1}}>
+  <button type="button" style={{...btn,width:16,height:17,padding:0,fontSize:11,lineHeight:'14px'}} title={'حجم وموضع وميل '+label} aria-label={'ضبط '+label} onClick={e=>{
    const el=panel.current;if(!el)return;
    if(el.matches(':popover-open')){el.hidePopover();return;}
    const box=e.currentTarget.getBoundingClientRect();
-   el.style.left=Math.max(6,Math.min(box.left,window.innerWidth-248))+'px';
-   el.style.top=Math.max(6,Math.min(box.bottom+4,window.innerHeight-250))+'px';
    el.showPopover();
+   const {width,height}=el.getBoundingClientRect();
+   el.style.left=Math.max(3,Math.min(box.left,window.innerWidth-width-3))+'px';
+   el.style.top=Math.max(3,box.bottom+height+5<=window.innerHeight?box.bottom+2:box.top-height-2)+'px';
   }}>⚙</button>
-  <div ref={panel} popover="auto" dir="rtl" style={{position:'fixed',margin:0,inset:'auto',width:240,maxWidth:'calc(100vw - 12px)',padding:8,border:'1px solid #b9c6d4',borderRadius:6,boxShadow:'0 4px 14px #0003',background:'#fff',color:'#0f172a',fontSize:12}}>
-   <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:4}}><strong>{label}</strong><button type="button" style={btn} onClick={()=>panel.current?.hidePopover()}>×</button></div>
-   {parts.length>1&&<div style={{display:'flex',gap:3,flexWrap:'wrap',marginBottom:5}}>{parts.map((v,i)=><button type="button" key={i} style={{...btn,background:i===part?'#dbeafe':'#fff'}} aria-pressed={i===part} onClick={()=>setPart(i)}>{v.label}</button>)}</div>}
-   <div dir="ltr" style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:3,textAlign:'center'}}>
-    <span/><button type="button" style={btn} title="رفع النص" onClick={()=>adjust('y',-1)}>↑</button><span/>
-    <button type="button" style={btn} title="إزاحة لليسار" onClick={()=>adjust('x',-1)}>←</button><span style={{alignSelf:'center'}}>{p.x??0}, {p.y??0}</span><button type="button" style={btn} title="إزاحة لليمين" onClick={()=>adjust('x',1)}>→</button>
-    <span/><button type="button" style={btn} title="خفض النص" onClick={()=>adjust('y',1)}>↓</button><span/>
-    <button type="button" style={btn} title="إمالة عكس الساعة" onClick={()=>adjust('angle',-1)}>↶</button><span>{p.angle??0}°</span><button type="button" style={btn} title="إمالة مع الساعة" onClick={()=>adjust('angle',1)}>↷</button>
-    <button type="button" style={btn} title="تصغير الخط" onClick={()=>adjust('size',-1)}>−</button><span>{p.size??selected.size}</span><button type="button" style={btn} title="تكبير الخط" onClick={()=>adjust('size',1)}>+</button>
-   </div>
-   <button type="button" style={{...btn,width:'100%',marginTop:5}} title="إعادة موضع وميل وحجم هذه الخانة" onClick={()=>selected.change({})}>↺ استعادة الخانة</button>
-  </div>
+  <span ref={panel} popover="auto" dir="rtl" style={{position:'fixed',margin:0,inset:'auto',width:132,maxWidth:'calc(100vw - 6px)',boxSizing:'border-box',padding:4,border:'1px solid #b9c6d4',borderRadius:4,boxShadow:'0 2px 8px #0002',background:'#fff',color:'#0f172a',fontSize:10,lineHeight:1.15}}>
+   {parts.length>1&&<span style={{...group,marginBottom:3,flexWrap:'wrap'}}>{parts.map((v,i)=><button type="button" key={i} style={{...btn,width:'auto',height:17,fontSize:10,padding:'0 3px',background:i===part?'#dbeafe':'#fff'}} aria-pressed={i===part} onClick={()=>setPart(i)}>{v.label}</button>)}</span>}
+   <span dir="ltr" style={{display:'flex',flexDirection:'column',gap:2}}>
+    <span style={group}>
+     <button type="button" style={btn} title="إزاحة لليسار" aria-label="إزاحة لليسار" onClick={()=>adjust('x',-1)}>←</button>
+     <button type="button" style={btn} title="إزاحة لليمين" aria-label="إزاحة لليمين" onClick={()=>adjust('x',1)}>→</button>
+     <button type="button" style={btn} title="رفع النص" aria-label="رفع النص" onClick={()=>adjust('y',-1)}>↑</button>
+     <button type="button" style={btn} title="خفض النص" aria-label="خفض النص" onClick={()=>adjust('y',1)}>↓</button>
+     <button type="button" style={btn} title="استعادة الخانة" aria-label="استعادة الخانة" onClick={()=>selected.change({})}>↺</button>
+    </span>
+    <span style={group}>
+     <button type="button" style={btn} title="تصغير الخط" aria-label="تصغير الخط" onClick={()=>adjust('size',-1)}>−</button><span style={num} title="حجم الخط">{p.size??selected.size}</span><button type="button" style={btn} title="تكبير الخط" aria-label="تكبير الخط" onClick={()=>adjust('size',1)}>+</button>
+     <span style={{...num,minWidth:32}} title="الإزاحة الأفقية والرأسية">{p.x??0},{p.y??0}</span>
+    </span>
+    <span style={group}>
+     <button type="button" style={btn} title="إمالة عكس الساعة" aria-label="إمالة عكس الساعة" onClick={()=>adjust('angle',-1)}>↶</button><span style={num}>{p.angle??0}°</span><button type="button" style={btn} title="إمالة مع الساعة" aria-label="إمالة مع الساعة" onClick={()=>adjust('angle',1)}>↷</button>
+     <button type="button" style={{...btn,marginLeft:2}} title="إغلاق" aria-label="إغلاق" onClick={()=>panel.current?.hidePopover()}>×</button>
+    </span>
+   </span>
+  </span>
  </span>;
 }
 type HandStyle = 'ruqaa' | 'lemonada' | 'katibeh' | 'lateef' | 'playpen' | 'mikhak' | 'marhey' | 'ruwudu' | 'rakkas' | 'alkalami';
