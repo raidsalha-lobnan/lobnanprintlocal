@@ -32,6 +32,11 @@ export async function taxGet(pool,workspace,id,access){
  const row=(await pool.query('SELECT payload FROM tax_print_archive WHERE workspace=$1 AND id=$2',[workspace,id])).rows[0];
  if(!row)fail('TAX_NOT_FOUND',404);return row.payload;
 }
+// Opt-in compact acknowledgement: old clients still receive the full archived image.
+function taxSaveReply(record,next,compact){
+ if(!compact)return {record,next};
+ return {record:{id:record.id,serial:record.serial,updatedAt:record.updatedAt},next};
+}
 export async function taxSave(pool,workspace,body,actor,access){
  taxAccess(access);if(!actor||!idOk(body?.requestId))fail('TAX_INVALID_REQUEST');
  const r=validateTaxRecord(body.record),expected=body.expectedUpdatedAt??null,legacy=body.legacy===true;
@@ -46,7 +51,7 @@ export async function taxSave(pool,workspace,body,actor,access){
    if(receipt.actor_id!==actor||receipt.fingerprint!==fingerprint)fail('TAX_REQUEST_REUSED',409);
    const prior=(await client.query('SELECT payload FROM tax_print_archive WHERE workspace=$1 AND id=$2',[workspace,r.id])).rows[0]?.payload;
    if(!prior||prior.updatedAt!==r.updatedAt)fail('TAX_RECORD_CHANGED',409);
-   const next=await currentNext(client,workspace);await client.query('COMMIT');return {record:prior,next};
+   const next=await currentNext(client,workspace);await client.query('COMMIT');return taxSaveReply(prior,next,body.compactReceipt===true);
   }
   const prior=(await client.query('SELECT payload FROM tax_print_archive WHERE workspace=$1 AND id=$2',[workspace,r.id])).rows[0]?.payload;
   if(legacy&&prior){
@@ -69,6 +74,6 @@ export async function taxSave(pool,workspace,body,actor,access){
   }
   await client.query('INSERT INTO tax_print_requests(workspace,request_id,actor_id,fingerprint) VALUES($1,$2,$3,$4)',[workspace,body.requestId,actor,fingerprint]);
   const next=await currentNext(client,workspace);
-  await client.query('COMMIT');return {record:r,next};
+  await client.query('COMMIT');return taxSaveReply(r,next,body.compactReceipt===true);
  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
