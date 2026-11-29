@@ -34,7 +34,7 @@ function fitSize(ctx: CanvasRenderingContext2D, text: string, width: number, des
 type HeaderFontKey = 'customer' | 'address' | 'date' | 'note' | 'total' | 'vat' | 'grand' | 'words';
 const headerFontFields: { key: HeaderFontKey; label: string }[] = [
   {key:'address',label:'العنوان'},
-  {key:'date',label:'التاريخ'}, {key:'note',label:'الملاحظات'},
+  {key:'note',label:'الملاحظات'},
   {key:'total',label:'المجموع'}, {key:'vat',label:'الضريبة'},
   {key:'grand',label:'الإجمالي'}, {key:'words',label:'المبلغ بالكلمات'}
 ];
@@ -93,7 +93,7 @@ export const TaxInvoicePrintView: React.FC = () => {
   const [message, setMessage] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
   const [tab,setTab]=useState<'edit'|'archive'>('edit');
-  const [fontSizeTarget,setFontSizeTarget]=useState<HeaderFontKey>('date');
+  const [fontSizeTarget,setFontSizeTarget]=useState<HeaderFontKey>('total');
   const [rowPage,setRowPage]=useState(0);
   const [archivePage,setArchivePage]=useState(0);
   const [archiveQuery,setArchiveQuery]=useState('');
@@ -565,7 +565,7 @@ export const TaxInvoicePrintView: React.FC = () => {
         </div>:<fieldset disabled={archiveBusy||stampUploading||!!pending||!pendingReady} className="tax-print-fields">
         <div className="tax-top-fields">
           <label>رقم الفاتورة<input className={field} dir="ltr" inputMode="numeric" maxLength={12} value={serial} readOnly={!!saved||!!nextSerial||!sequenceReady||!sharedOnline||centralCount>0} onChange={e=>setSerial(e.target.value.replace(/[^0-9]/g,''))} placeholder={sharedOnline&&centralCount===0?"أدخل رقم البداية مرة واحدة":"بانتظار الرقم من السجل المركزي"}/></label>
-          <label>التاريخ<input className={field} type="date" value={date} onChange={e=>setDate(e.target.value)}/></label>
+          <div className="tax-date-field"><label>التاريخ<input className={field} type="date" value={date} onChange={e=>setDate(e.target.value)}/></label><div className="tax-date-size" dir="ltr" role="group" aria-label="حجم خط التاريخ"><button type="button" title="تصغير خط التاريخ" aria-label="تصغير خط التاريخ" disabled={(headerSizes.date??23)<=12} onClick={()=>setHeaderSizes(old=>({...old,date:clampSize((old.date??23)-1)}))}>−</button><span title="حجم خط التاريخ">{headerSizes.date??23}</span><button type="button" title="تكبير خط التاريخ" aria-label="تكبير خط التاريخ" disabled={(headerSizes.date??23)>=MAX_FONT_SIZE} onClick={()=>setHeaderSizes(old=>({...old,date:clampSize((old.date??23)+1)}))}>+</button><button type="button" title="استعادة حجم التاريخ الافتراضي" aria-label="استعادة حجم التاريخ الافتراضي" onClick={()=>setHeaderSizes(old=>({...old,date:undefined}))}>↺</button></div></div>
           <label>الضريبة %<input aria-label="نسبة الضريبة" className={field} type="number" min="0" max="100" step=".01" value={vat} onChange={e=>setVat(e.target.value)} onBlur={()=>{if(vat.trim()==='')setVat('0');}}/></label>
           <label>الملاحظات<input className={field} value={note} onChange={e=>setNote(e.target.value)} placeholder="اختياري"/></label>
           <label>حجم الخط<select aria-label="حجم الخط العام" className={field} value={size} onChange={e=>setSize(Number(e.target.value))}>{Array.from({length:MAX_FONT_SIZE-11},(_,j)=>j+12).map(n=><option key={n} value={n}>{n}</option>)}</select></label>
@@ -602,7 +602,7 @@ export const TaxInvoicePrintView: React.FC = () => {
           </>}
           <label>حجم <select aria-label="الخانة المراد تغيير حجم خطها" className={field} value={fontSizeTarget} onChange={e=>setFontSizeTarget(e.target.value as HeaderFontKey)}>{headerFontFields.map(({key,label})=><option key={key} value={key}>{label}</option>)}</select></label>
           <select aria-label="حجم خط الخانة المختارة" className={field+' tax-target-font-size'} value={headerSizes[fontSizeTarget]??''} onChange={e=>{const value=e.target.value;setHeaderSizes(old=>({...old,[fontSizeTarget]:value===''?undefined:Number(value)}));}}><option value="">تلقائي</option>{Array.from({length:MAX_FONT_SIZE-11},(_,j)=>j+12).map(n=><option key={n} value={n}>{n}</option>)}</select>
-          <button type="button" className="border rounded tax-reset-font" title="إعادة إعدادات الخط والأحجام الافتراضية" onClick={()=>{setPlaypenWeight(300);setContextual(true);setAlternate('standard');setHeaderSizes({});setLines(old=>old.map(l=>({...l,fontSize:undefined})));setSize(27);}}>افتراضي</button>
+          <button type="button" className="border rounded tax-reset-font" title="إعادة إعدادات الخط والأحجام الافتراضية" aria-label="إعادة إعدادات الخط والأحجام الافتراضية" onClick={()=>{setPlaypenWeight(300);setContextual(true);setAlternate('standard');setHeaderSizes({});setLines(old=>old.map(l=>({...l,fontSize:undefined})));setSize(27);}}>↺</button>
         </div>
 
         </fieldset>}
