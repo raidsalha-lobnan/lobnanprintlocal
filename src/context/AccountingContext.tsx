@@ -7472,7 +7472,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       // Ensure customer preferred price is resolved
       let unitPrice = Number(it.unitPrice !== undefined ? it.unitPrice : it.price);
-      if (isNaN(unitPrice) || unitPrice <= 0) {
+      if (!Number.isFinite(unitPrice) || unitPrice < 0) {
         unitPrice = getItemPriceForCustomer(invItem, targetCustId).price;
       }
 
@@ -7529,7 +7529,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       };
 
       let unitPrice = Number(it.unitPrice !== undefined ? it.unitPrice : it.price);
-      if (isNaN(unitPrice) || unitPrice <= 0) {
+      if (!Number.isFinite(unitPrice) || unitPrice < 0) {
         unitPrice = getItemPriceForCustomer(invItem, targetCustId).price;
       }
 

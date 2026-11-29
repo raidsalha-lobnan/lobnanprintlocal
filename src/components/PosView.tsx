@@ -2084,6 +2084,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     return res.price;
   }, [isCashCustomer, getItemPriceForCustomer, effectivePricingCustomerId, selectedCustomerId, customerName, pricingTier, useLastCustomerPrice, getLastSalePriceForCustomer]);
 
+  // Historical invoice prices are snapshots, never linked to today's master price.
+  const preserveInvoicePrices=()=>Boolean(currentEditingInvoiceIdRef.current || editingPosInvoiceId || resumedHeldInvoiceIdRef.current);
+
   // Apply customer specific pricing to all lines currently in the table
   const applyCustomerPricingToLines = useCallback((
     customer: Party | null | undefined,
@@ -2091,6 +2094,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     tierOverride?: 'retail' | 'wholesale' | 'special',
     forceUseLastPrice?: boolean
   ): PosTableLine[] => {
+    if (preserveInvoicePrices()) return currentLines;
     const activeTier = tierOverride || pricingTier;
     const isCustomerCash = isCashCustomerParty(customer || selectedCustomerId, customerCode, customerName);
     const targetCustId = isCustomerCash ? undefined : (customer?.id || customer?.name || effectivePricingCustomerId || selectedCustomerId);
@@ -2139,7 +2143,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         total: calc.total
       };
     });
-  }, [inventory, pricingTier, calculateLineValues, getItemPriceForCustomer, effectivePricingCustomerId, selectedCustomerId, taxEnabled, taxRate, customerCode, customerName, useLastCustomerPrice, getLastSalePriceForCustomer]);
+  }, [inventory, pricingTier, calculateLineValues, getItemPriceForCustomer, effectivePricingCustomerId, selectedCustomerId, taxEnabled, taxRate, customerCode, customerName, useLastCustomerPrice, getLastSalePriceForCustomer, editingPosInvoiceId]);
 
   // Re-evaluate line prices automatically whenever customer changes across POS (only during new sales when customer is manually switched, never when editing/loading an existing invoice)
   const isInvoiceLoadingRef = useRef<boolean>(false);
@@ -2493,6 +2497,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     setTableLines(prev =>
       prev.map(row => {
         if (row.id !== lineId) return row;
+        // Re-selecting the same historical item cannot replace its saved price.
+        if (preserveInvoicePrices() && row.inventoryItemId === item.id) return row;
         const hasDims = isDimensionItem;
         const l = hasDims ? (row.length > 0 ? row.length : 1) : 0;
         const w = hasDims ? (row.width > 0 ? row.width : 1) : 0;
@@ -2528,7 +2534,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         };
       })
     );
-  }, [getItemEffectivePrice, calculateLineValues, taxEnabled, taxRate]);
+  }, [getItemEffectivePrice, calculateLineValues, taxEnabled, taxRate, editingPosInvoiceId]);
 
   // Handle direct item code input in row (بحث وتعيين الصنف عبر رقمه/كوده مباشرة)
   const handleItemCodeChangeInRow = (id: string, codeInput: string) => {
@@ -2557,6 +2563,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       setTableLines(prev =>
         prev.map(line => {
           if (line.id !== id) return line;
+          if (preserveInvoicePrices() && line.inventoryItemId === item.id) return line;
           const isDimensionItem = isSquareMeterUnit(item.unit, item.unitCalculationType);
           const hasDims = isDimensionItem;
           const length = hasDims ? (line.length > 0 ? line.length : 1) : 0;
@@ -5717,8 +5724,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                         const priceInfo = (matchedItem && !isCashCustomer)
                           ? getItemPriceForCustomer(matchedItem, effectivePricingCustomerId, pricingTier as any)
                           : { isSpecialPrice: false, price: line.unitPrice, specialPriceLabel: undefined };
-                        const isSpecialPrice = !isCashCustomer && Boolean(priceInfo.isSpecialPrice || pricingTier === 'special');
-                        const specialTooltip = isCashCustomer ? "سعر الصنف" : (priceInfo.specialPriceLabel || (isSpecialPrice ? "سعر خاص معتمد لهذا العميل" : "سعر الصنف"));
+                        const isSpecialPrice = !preserveInvoicePrices() && !isCashCustomer && Boolean(priceInfo.isSpecialPrice || pricingTier === 'special');
+                        const specialTooltip = preserveInvoicePrices() ? 'سعر محفوظ في الفاتورة؛ لا يتغير بتعديل أسعار الأصناف أو العميل' : isCashCustomer ? "سعر الصنف" : (priceInfo.specialPriceLabel || (isSpecialPrice ? "سعر خاص معتمد لهذا العميل" : "سعر الصنف"));
 
                         return (
                           <td className={`p-0 border-l border-b border-slate-300 ${isSpecialPrice ? 'bg-amber-100/70 font-bold' : ''}`} title={specialTooltip}>
@@ -6520,6 +6527,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         isOpen={isPriceEditOpen}
         onClose={() => setIsPriceEditOpen(false)}
         onPriceUpdated={(itemId, newPrice) => {
+          if (preserveInvoicePrices()) return;
           setTableLines(prev =>
             prev.map(line => {
               if (line.inventoryItemId === itemId) {
