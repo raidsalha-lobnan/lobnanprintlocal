@@ -227,6 +227,7 @@ export const TaxInvoicePrintView: React.FC = () => {
   const stampImage = loadedStamp?.url === stampUrl ? loadedStamp.image : null;
   const [stampChoice,setApplyStamp] = useState<boolean|null>(null);
   const applyStamp=stampChoice??!!stampUrl;
+  const stampPngCache=useRef<{source:string;png:string}|null>(null);
   const [stampUploading,setStampUploading]=useState(false);
   const [stampFailed,setStampFailed] = useState(false);
   const [serial, setSerial] = useState('');
@@ -401,7 +402,11 @@ export const TaxInvoicePrintView: React.FC = () => {
       catch{setMessage('تم حفظ الفاتورة '+record.serial+' مركزيًا، لكن تعذر إخراج المستند. أعد الإخراج من السجل.');}
     }
     await acknowledgeTaxPending(p);setPending(undefined);
-    await refreshArchive();
+    const summary:TaxPrintSummary={id:record.id,serial:record.serial,createdAt:record.createdAt,updatedAt:record.updatedAt,totalCents:record.totalCents,shared:true,customer:record.data.customer,date:record.data.date};
+    setArchive(old=>[summary,...old.filter(row=>row.id!==record.id)].sort((a,b)=>Number(b.serial)-Number(a.serial)));
+    if(!p.expectedUpdatedAt)setCentralCount(old=>old+1);
+    setSharedOnline(true);setSequenceReady(true);
+    // The periodic refresh reconciles other devices without blocking this save.
   };
   const retryPending=async()=>{
     if(archiveLock.current)return;
@@ -429,9 +434,14 @@ export const TaxInvoicePrintView: React.FC = () => {
       let stampData='';
       if(applyStamp){
         if(!stampImage)throw Error('STAMP_NOT_READY');
-        const stamp=document.createElement('canvas');stamp.width=stampImage.naturalWidth;stamp.height=stampImage.naturalHeight;
-        const ctx=stamp.getContext('2d');if(!ctx)throw Error('STAMP_CONTEXT');
-        ctx.drawImage(stampImage,0,0);stampData=stamp.toDataURL('image/png');
+        if(stampPngCache.current?.source===stampUrl)stampData=stampPngCache.current.png;
+        else if(stampUrl.startsWith('data:image/png;base64,'))stampData=stampUrl;
+        else{
+          const stamp=document.createElement('canvas');stamp.width=stampImage.naturalWidth;stamp.height=stampImage.naturalHeight;
+          const ctx=stamp.getContext('2d');if(!ctx)throw Error('STAMP_CONTEXT');
+          ctx.drawImage(stampImage,0,0);stampData=stamp.toDataURL('image/png');
+          stampPngCache.current={source:stampUrl,png:stampData};
+        }
       }
       let renderedPng=new Blob();
       // Legacy servers still require a raster. New servers receive only the versioned inputs.
