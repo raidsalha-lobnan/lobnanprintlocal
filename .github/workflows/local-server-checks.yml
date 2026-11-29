@@ -3,11 +3,15 @@ on:
   push:
     paths:
       - 'local-server/**'
+      - 'src/services/sharedTaxArchive.ts'
+      - 'src/components/TaxInvoicePrintView.tsx'
       - 'docker-compose.*.yml'
       - '.github/workflows/local-server-checks.yml'
   pull_request:
     paths:
       - 'local-server/**'
+      - 'src/services/sharedTaxArchive.ts'
+      - 'src/components/TaxInvoicePrintView.tsx'
       - 'docker-compose.*.yml'
       - '.github/workflows/local-server-checks.yml'
 jobs:
@@ -58,5 +62,5 @@ jobs:
           node-version: 22
       - run: npm install --omit=dev --no-audit --no-fund
         working-directory: local-server
-      - run: node --test tests/integration.postgres.test.mjs
+      - run: node --test tests/integration.postgres.test.mjs tests/tax-print-postgres.integration.test.mjs
         working-directory: local-server

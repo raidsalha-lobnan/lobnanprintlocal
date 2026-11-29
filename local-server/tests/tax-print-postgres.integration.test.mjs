@@ -18,11 +18,15 @@ test('isolated PostgreSQL tax archive: concurrent serial conflict, idempotency, 
   assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
   const winner=results[0].status==='fulfilled'?first:second,actor=winner===first?'actor-a':'actor-b';
   const retry=await taxSave(pool,workspace,winner,actor,access);assert.equal(retry.next,'000552');
+  const otherDeviceList=await taxList(pool,workspace,access);assert.equal(otherDeviceList.next,'000552');assert.equal(otherDeviceList.records[0].id,winner.record.id);
+  assert.deepEqual(await taxGet(pool,workspace,winner.record.id,access),winner.record);
   const next={requestId:crypto.randomUUID(),record:make('000552')};
   await taxSave(pool,workspace,next,'actor-b',access);
   const edit={requestId:crypto.randomUUID(),expectedUpdatedAt:winner.record.updatedAt,record:{...winner.record,updatedAt:'2026-11-29T12:00:00.000Z',data:{...winner.record.data,customer:'تعديل'}}};
-  await taxSave(pool,workspace,edit,actor,access);
-  assert.equal((await taxGet(pool,workspace,winner.record.id,access)).data.customer,'تعديل');
+  const otherActor=actor==='actor-a'?'actor-b':'actor-a';
+  await taxSave(pool,workspace,edit,otherActor,access);
+  assert.deepEqual(await taxGet(pool,workspace,winner.record.id,access),edit.record);
+  assert.equal((await taxList(pool,workspace,access)).records.find(x=>x.id===winner.record.id).customer,'تعديل');
   await assert.rejects(taxSave(pool,workspace,{...edit,requestId:crypto.randomUUID()},actor,access),/TAX_RECORD_CHANGED/);
   const list=await taxList(pool,workspace,access);assert.equal(list.records.length,2);assert.equal(list.next,'000553');
   for(const table of ['sync_records','sync_events','sync_commands','invoice_claims'])assert.equal(Number((await pool.query('SELECT count(*) FROM '+table+' WHERE workspace=$1',[workspace])).rows[0].count),0);
