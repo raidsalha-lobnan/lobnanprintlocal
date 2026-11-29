@@ -11,7 +11,8 @@ test('cancel clears unsaved entry without allocating a number or mutating shared
  assert.match(s,/onClick=\{cancelEntry\}[^>]*>إلغاء<\/button>/);
  const clear=s.slice(s.indexOf('const clearForm='),s.indexOf('const cancelEntry='));
  assert.match(clear,/setSerial\(next\)/);
- for(const field of ['Customer','Address','Vat','Note','Words'])assert.ok(clear.includes("set"+field+"('')"));
+ for(const field of ['Customer','Address','Note','Words'])assert.ok(clear.includes("set"+field+"('')"));
+ assert.match(clear,/setVat\('0'\)/);
  assert.match(clear,/setLines\(\[blank\(\)\]\)/);
  assert.match(clear,/setDate\(today\)/);
  assert.match(clear,/setApplyStamp\(null\)/);

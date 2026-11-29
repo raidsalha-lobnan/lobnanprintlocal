@@ -83,7 +83,8 @@ export const TaxInvoicePrintView: React.FC = () => {
   const [customer, setCustomer] = useState('');
   const [address, setAddress] = useState('');
   const [lines, setLines] = useState<Line[]>([blank()]);
-  const [vat, setVat] = useState('');
+  const [vat, setVat] = useState('0');
+  const effectiveVat=vat.trim()===''?'0':vat;
   const [note, setNote] = useState('');
   const [words, setWords] = useState('');
   const [size, setSize] = useState(27);
@@ -124,9 +125,9 @@ export const TaxInvoicePrintView: React.FC = () => {
   },[]);
   const perPage=Math.min(7,Math.max(1,Math.floor((availableHeight-320)/40)));
   const visiblePage=Math.min(rowPage,Math.max(0,Math.ceil(lines.length/perPage)-1));
-  const data:TaxPrintData={serial,date,customer,address,lines,vat,note,words,size,cancelEmpty,headerSizes,style,playpenWeight,contextual,alternate,applyStamp};
+  const data:TaxPrintData={serial,date,customer,address,lines,vat:effectiveVat,note,words,size,cancelEmpty,headerSizes,style,playpenWeight,contextual,alternate,applyStamp};
   const fingerprint=JSON.stringify(data);
-  const hasInput=!!((date!==initialDate)||customer||address||vat||note||words||lines.some(l=>l.item||l.qty||l.price)||(!nextSerial&&serial));
+  const hasInput=!!((date!==initialDate)||customer||address||effectiveVat!=='0'||note||words||lines.some(l=>l.item||l.qty||l.price)||(!nextSerial&&serial));
   const dirty=saved?saved.fingerprint!==fingerprint:hasInput;
   const refreshArchive=async()=>{
     try{
@@ -159,10 +160,26 @@ export const TaxInvoicePrintView: React.FC = () => {
   const validLine = (l: Line) => !!l.item.trim() && l.qty !== '' && l.price !== '' && Number.isFinite(Number(l.qty)) && Number(l.qty) > 0 && Number.isFinite(Number(l.price)) && Number(l.price) >= 0 && Number(l.price) <= 999999 && Number(l.qty) <= 999999 && Math.abs(Number(l.price)*100 - Math.round(Number(l.price)*100)) < 0.000001;
   const lineAmount = (l: Line) => cents((Number(l.qty) || 0) * (Number(l.price) || 0));
   const total = active.reduce((sum,l) => sum + lineAmount(l),0);
-  const tax = Math.round(total * (Number(vat) || 0) / 100);
+  const tax = Math.round(total * (Number(effectiveVat) || 0) / 100);
   const grand = total + tax;
   const amountWords = words.trim() || tafqeet(grand/100, 'شيكل', 'أغورة');
-  const ready = !stampUploading && pendingReady && !pending && sequenceReady && !!image && (!applyStamp || !!stampImage) && fontReady && /^\d{1,12}$/.test(serial) && !!date && date.startsWith('20') && !!customer.trim() && active.length > 0 && active.every(validLine) && active.length + (note.trim() ? 1 : 0) <= MAX && vat !== '' && Number.isFinite(Number(vat)) && Number(vat) >= 0 && Number(vat) <= 100 && grand <= 9999999999;
+  const saveBlockReason =
+    stampUploading ? 'انتظر اعتماد الختم.' :
+    !pendingReady ? 'انتظر قراءة الطلبات المحفوظة.' :
+    pending ? 'يوجد طلب سابق يحتاج إلى تأكيد أو مراجعة.' :
+    !sequenceReady ? 'انتظر قراءة الترقيم المركزي.' :
+    !image ? 'انتظر تحميل نموذج الفاتورة.' :
+    applyStamp&&!stampImage ? 'الختم غير جاهز؛ انتظر تحميله أو ألغِ علامة وضع الختم.' :
+    !fontReady ? 'انتظر تحميل الخط المختار.' :
+    !/^\d{1,12}$/.test(serial) ? 'رقم الفاتورة غير متاح أو غير صحيح.' :
+    !date||!date.startsWith('20') ? 'أدخل تاريخًا صحيحًا.' :
+    !customer.trim() ? 'أدخل اسم العميل.' :
+    active.length===0 ? 'أضف بندًا واحدًا على الأقل.' :
+    !active.every(validLine) ? 'راجع اسم الصنف والكمية وسعر الوحدة في كل بند مدخل.' :
+    active.length+(note.trim()?1:0)>MAX ? 'عدد البنود يتجاوز مساحة النموذج.' :
+    !Number.isFinite(Number(effectiveVat))||Number(effectiveVat)<0||Number(effectiveVat)>100 ? 'نسبة الضريبة يجب أن تكون بين 0 و100.' :
+    !Number.isFinite(grand)||grand>9999999999 ? 'إجمالي الفاتورة يتجاوز الحد المسموح.' : '';
+  const ready = !saveBlockReason;
 
   useEffect(() => {
     setImage(null);
@@ -295,7 +312,7 @@ export const TaxInvoicePrintView: React.FC = () => {
       }
     }
     split(total,1181,154,258,headerSizes.total ?? size);
-    if (vat !== '') {
+    {
       if (tax === 0) {
         // One centered dash per VAT amount cell, scaled to its actual width.
         ctx.save();
@@ -316,7 +333,7 @@ export const TaxInvoicePrintView: React.FC = () => {
       }
     }
     split(grand,1288,154,258,headerSizes.grand ?? size);
-    if (vat !== '' && Number(vat) > 0) hand(vat,416,1234,38,false,headerSizes.vat ?? 22);
+    if (Number(effectiveVat) > 0) hand(effectiveVat,416,1234,38,false,headerSizes.vat ?? 22);
     hand(amountWords,793,1365,700,true,headerSizes.words ?? Math.min(size,26));
     // Size the official stamp to 38 mm on each actual A5 print copy.
     // Preserve the uploaded artwork, aspect ratio and ink colors.
@@ -503,7 +520,7 @@ export const TaxInvoicePrintView: React.FC = () => {
   };
   const print=()=>void saveInvoice('print');
   const field='w-full rounded border border-slate-300 px-2 py-1.5 text-sm bg-white text-slate-900';
-  const clearForm=(next:string)=>{setSaved(null);setSavedStamp(null);setRowPage(0);setTab('edit');setSerial(next);const today=todayTaxDate();setInitialDate(today);setDate(today);setCustomer('');setAddress('');setLines([blank()]);setVat('');setNote('');setWords('');setApplyStamp(null);};
+  const clearForm=(next:string)=>{setSaved(null);setSavedStamp(null);setRowPage(0);setTab('edit');setSerial(next);const today=todayTaxDate();setInitialDate(today);setDate(today);setCustomer('');setAddress('');setLines([blank()]);setVat('0');setNote('');setWords('');setApplyStamp(null);};
   // Cancel only the current unsaved input, never a central document or an outbox request.
   const cancelEntry=()=>{
     if(!pendingReady||pending||archiveBusy||stampUploading||archiveLock.current)return;
@@ -563,7 +580,7 @@ export const TaxInvoicePrintView: React.FC = () => {
         </tbody></table></div>
         <div className="tax-page-nav"><button type="button" disabled={lines.length>=MAX} onClick={()=>{setRowPage(Math.floor(lines.length/perPage));setLines(old=>[...old,blank()]);}}>+ إضافة بند</button><span>{lines.length} / 15 بنداً</span><button type="button" disabled={visiblePage===0} onClick={()=>setRowPage(visiblePage-1)}>السابق</button><span>{visiblePage+1} / {Math.ceil(lines.length/perPage)}</span><button type="button" disabled={(visiblePage+1)*perPage>=lines.length} onClick={()=>setRowPage(visiblePage+1)}>التالي</button></div>
         {/* Existing archived notes are retained in data and output; new invoices have no note entry. */}
-        <div className="grid grid-cols-2 gap-2"><label>نسبة الضريبة % (أدخل 0 عند عدم وجودها)<input className={field} type="number" min="0" max="100" step=".01" value={vat} onChange={e=>setVat(e.target.value)}/></label><div className="text-sm space-y-1"><div>المجموع: {fmt(total)} ₪</div><div>الضريبة: {fmt(tax)} ₪</div><strong>الإجمالي: {fmt(grand)} ₪</strong></div></div>
+        <div className="grid grid-cols-2 gap-2"><label>نسبة الضريبة % (افتراضيًا 0)<input className={field} type="number" min="0" max="100" step=".01" value={vat} onChange={e=>setVat(e.target.value)} onBlur={()=>{if(vat.trim()==='')setVat('0');}}/></label><div className="text-sm space-y-1"><div>المجموع: {fmt(total)} ₪</div><div>الضريبة: {fmt(tax)} ₪</div><strong>الإجمالي: {fmt(grand)} ₪</strong></div></div>
         <label className="block">المبلغ بالكلمات (تلقائي وقابل للتعديل)<input className={field} value={words} placeholder={amountWords} onChange={e=>setWords(e.target.value)}/></label>
         <div className="tax-inline-style">
         <div className="tax-inline-font">
@@ -571,7 +588,7 @@ export const TaxInvoicePrintView: React.FC = () => {
         <label className="block text-sm">نمط الخط العربي<select className={field} value={style} onChange={e=>setStyle(e.target.value as HandStyle)}><option value="ruqaa">رقعة — Aref Ruqaa</option><option value="lemonada">خط عربي حر خفيف — Lemonada</option><option value="katibeh">خط عربي بقلم عريض — Katibeh</option><option value="lateef">خط عربي لين — Lateef</option><option value="playpen">كتابة يدوية عربية — Playpen Sans Arabic</option><option value="mikhak">Mikhak Light — شبه يدوي خفيف</option><option value="marhey">Marhey Light — حروف مرسومة يدويًا</option><option value="ruwudu">Ruwudu — كتابة عربية تقليدية</option><option value="rakkas">Rakkas — رقعة حرة</option><option value="alkalami">Alkalami — كتابة بالقلم</option></select></label>
         <div className="tax-font-row"><label>حجم الخط العام <input className="tax-font-size-range" type="range" min="12" max={MAX_FONT_SIZE} value={size} onChange={e=>setSize(Number(e.target.value))}/> {size}</label><label><input type="checkbox" checked={cancelEmpty} onChange={e=>setCancelEmpty(e.target.checked)}/> شطب Z</label></div>
         </div>
-        <div className="tax-inline-stamp"><strong>الختم الرسمي — 3.8 سم</strong><div className="tax-stamp-content">{stampImage&&applyStamp?<img src={stampUrl} alt="الختم الرسمي المعتمد"/>:<span className="text-xs text-slate-500">{stampUrl?'الختم غير ظاهر في هذه الفاتورة':'لا يوجد ختم معتمد'}</span>}<div><p>{applyStamp?'معتمد تلقائيًا':'بدون ختم'}</p>{canReplaceStamp&&<label className="tax-stamp-upload">{stampUploading?'جارٍ الاعتماد…':'إرفاق / تغيير الختم'}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={stampUploading||archiveBusy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void replaceOfficialStamp(file);}}/></label>}{saved&&<label><input type="checkbox" checked={applyStamp} disabled={!stampUrl} onChange={e=>setApplyStamp(e.target.checked)}/> ختم هذه الفاتورة</label>}</div></div>{stampFailed&&<p role="alert" className="text-red-700">تعذر تحميل الختم المعتمد؛ لم يُلغَ.</p>}</div>
+        <div className="tax-inline-stamp"><strong>الختم الرسمي — 3.8 سم</strong><div className="tax-stamp-content">{stampImage?<img src={stampUrl} alt="الختم الرسمي المعتمد"/>:<span className="text-xs text-slate-500">{stampUrl?'الختم قيد التحميل أو غير متاح':'لا يوجد ختم معتمد'}</span>}<div><p>{applyStamp?'سيظهر على هذه الفاتورة':'هذه الفاتورة بدون ختم'}</p>{canReplaceStamp&&<label className="tax-stamp-upload">{stampUploading?'جارٍ الاعتماد…':'إرفاق / تغيير الختم'}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={stampUploading||archiveBusy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void replaceOfficialStamp(file);}}/></label>}<label className="flex items-center gap-1"><input type="checkbox" checked={applyStamp} disabled={!stampUrl&&!applyStamp} onChange={e=>setApplyStamp(e.target.checked)}/> وضع الختم على الفاتورة</label></div></div>{stampFailed&&<p role="alert" className="text-red-700">تعذر تحميل الختم المعتمد؛ لم يُلغَ.</p>}</div>
         </div>
         <div className="tax-compact-font-settings" role="group" aria-label="إعدادات الخط المتقدمة">
           {style==='playpen'&&<>
@@ -586,7 +603,7 @@ export const TaxInvoicePrintView: React.FC = () => {
 
         </fieldset>}
     <footer className="tax-editor-footer">
-          <div className="tax-save-status" role="status">{sharedOnline?"متصل بالسجل المشترك — ":"غير متصل بالسجل المشترك — "}{message|| (saved?(dirty?'تعديلات غير محفوظة':'محفوظ في السجل المشترك'):ready?'جاهزة للحفظ والطباعة':'أكمل الرقم والتاريخ والعميل والبنود والضريبة وانتظر الخط.')}</div>
+          <div className="tax-save-status" role="status">{sharedOnline?"متصل بالسجل المشترك — ":"غير متصل بالسجل المشترك — "}{archiveBusy?'جارٍ المعالجة…':tab==='archive'?(message||'سجل الفواتير'):saveBlockReason|| (saved?(dirty?'جاهزة لحفظ التعديلات':'محفوظ في السجل المشترك'):'جاهزة للحفظ والطباعة')}{message&&tab!=='archive'&&<span className="block">{message}</span>}</div>
           {pending&&<div className="tax-page-nav"><span>طلب رقم {pending.record.serial}: {pending.status==='done'?'مؤكد':pending.status==='conflict'?'تعارض يحتاج مراجعة':'محفوظ محليًا بانتظار المزامنة'}</span>{pending.status==='conflict'?<><span className="text-red-700" title={pending.error}>الطلب مرفوض من الخادم</span><button type="button" disabled={archiveBusy} onClick={closeRejectedRequest} className="text-red-700">إغلاق الطلب المتعارض</button><button type="button" disabled={archiveBusy} onClick={()=>void downloadRejectedCopy()}>نسخة استرداد</button></>:<button type="button" disabled={archiveBusy} onClick={()=>void retryPending()}>متابعة الطلب</button>}{pending.status==='conflict'&&!pending.expectedUpdatedAt&&['TAX_SERIAL_EXISTS','TAX_SEQUENCE_CHANGED'].includes(pending.error||'')&&<button disabled={archiveBusy} onClick={()=>void reviewConflict()}>مراجعة الرقم الجديد</button>}</div>}
           {pending?.status==='conflict'&&confirmRejectedId===pending.requestId&&<div role="group" aria-label="تأكيد إغلاق الطلب" className="border border-amber-300 bg-amber-50 rounded p-2 text-xs">
             <p>إغلاق الطلب المرفوض رقم {pending.record.serial} فقط، دون حذف أو تعديل أي فاتورة مركزية. ستبقى نسخة استرداد محفوظة محليًا.</p>
