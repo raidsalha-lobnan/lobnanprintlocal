@@ -5496,6 +5496,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const automaticallySuggested = uniqueCode.toLowerCase() === proposedAutoCode.toLowerCase();
     const explicitlyAuto = (item as any)._serverAutoCode === true;
     const newItem: InventoryItem = { ...item, id, code: uniqueCode, lastMovementDate: today };
+    const priceParties=mirrorItemPrices(newItem,parties);
     // The transport strips this marker at the server after allocation.
     if (isAutoOrEmpty || isDuplicate || automaticallySuggested || explicitlyAuto) {
       (newItem as any)._serverAutoCode = true;
@@ -5539,8 +5540,11 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (repo) {
         void repo.commit([
           { entity: 'inventory', id, value: newItem as unknown as JsonObject },
-          { entity: 'stockMovements', id: openingMovement.id, value: openingMovement as unknown as JsonObject }
-        ]).catch(error => {
+          { entity: 'stockMovements', id: openingMovement.id, value: openingMovement as unknown as JsonObject },
+          ...priceParties.map(value=>({entity:'parties',id:value.id,value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject}))
+        ]).then(()=>{
+          if(priceParties.length)setParties(prev=>prev.map(row=>priceParties.find(p=>p.id===row.id)||row));
+        }).catch(error => {
           console.error('ATOMIC_ITEM_OPENING_SAVE_FAILED', error);
           try { window.dispatchEvent(new CustomEvent('accounting_save_error', {
             detail: { entity: 'inventory', error: String(error) }
@@ -5551,6 +5555,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           detail: { entity: 'inventory', error: 'LOCAL_REPOSITORY_NOT_INITIALIZED' }
         })); } catch {}
       }
+    } else if(priceParties.length){
+      commitCustomerPriceMirrors([newItem],priceParties);
     } else {
       pushToServerSync('inventory', newItem);
     }
@@ -5727,7 +5733,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     // If local storage fails, the form remains open with its original inputs.
     const repository=unifiedRepoRef.current;
     if(!repository)throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
-    await repository.put('parties',newParty.id,newParty as unknown as JsonObject);
+    const priceItems=mirrorPartyPrices(newParty,inventory,new Date().toISOString());
+    if(priceItems.length){
+      await repository.commit([{entity:'parties',id:newParty.id,value:newParty as unknown as JsonObject},
+        ...priceItems.map(value=>({entity:'inventory',id:value.id,value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject}))]);
+      setInventory(prev=>prev.map(row=>priceItems.find(item=>item.id===row.id)||row));
+    }else await repository.put('parties',newParty.id,newParty as unknown as JsonObject);
     setParties(prev => {
       if(prev.some(p=>p.id===newParty.id))return prev;
       const next=[...prev,newParty];
