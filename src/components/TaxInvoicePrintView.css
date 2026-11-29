@@ -101,3 +101,13 @@
 .tax-lines .tax-row-size-controls span{min-width:18px!important}
 @media(max-width:900px) and (min-width:651px){.tax-top-fields{grid-template-columns:minmax(62px,.8fr) minmax(98px,1fr) minmax(44px,.48fr) minmax(60px,1fr) minmax(49px,.55fr)}}
 @media(max-width:420px){.tax-top-fields{grid-template-columns:1fr 1.2fr .65fr}.tax-top-fields>label:nth-child(4){grid-column:1/3}}
+
+/* Date input and its own font controls stay adjacent without expanding other fields. */
+.tax-top-fields{grid-template-columns:minmax(60px,.75fr) minmax(175px,1.65fr) minmax(45px,.45fr) minmax(75px,1.2fr) minmax(49px,.5fr)}
+.tax-top-fields .tax-date-field{display:flex;align-items:flex-end;gap:3px;min-width:0}
+.tax-date-field>label{flex:1;min-width:0}
+.tax-date-field>label>input{width:100%;min-width:0!important}
+.tax-date-size{height:27px;display:flex;align-items:center;gap:2px;flex-shrink:0;font-size:10px}
+.tax-date-size button,.tax-reset-font{border:1px solid #b9c6d4;border-radius:3px;padding:0 3px!important;min-width:17px!important;height:21px;line-height:1;font-size:13px!important;background:#fff}
+.tax-date-size span{min-width:15px;text-align:center;font-variant-numeric:tabular-nums}
+@media(max-width:540px){.tax-top-fields{grid-template-columns:minmax(65px,1fr) minmax(175px,2.2fr) minmax(45px,.7fr)}.tax-top-fields>label:nth-child(4){grid-column:1/3}}
