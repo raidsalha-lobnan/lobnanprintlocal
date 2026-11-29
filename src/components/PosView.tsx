@@ -1019,6 +1019,36 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   const quantityInputRef = useRef<HTMLInputElement | null>(null);
   const customerInputRef = useRef<HTMLInputElement | null>(null);
   const inactivityTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const cashierEntryRef = useRef<HTMLDivElement | null>(null);
+  const wasDailyInvoicesOpenRef = useRef(false);
+  const [dailyFocusRequest,setDailyFocusRequest] = useState(0);
+  const handledDailyFocusRef = useRef(0);
+
+  // Restore keyboard focus only after the replacement invoice rows have committed.
+  React.useLayoutEffect(() => {
+    const closed = wasDailyInvoicesOpenRef.current && !isDailyInvoicesOpen;
+    wasDailyInvoicesOpenRef.current = isDailyInvoicesOpen;
+    const loaded = handledDailyFocusRef.current !== dailyFocusRequest;
+    handledDailyFocusRef.current = dailyFocusRequest;
+    if (!closed && !loaded) return;
+    const root = cashierEntryRef.current;
+    if (!root) return;
+    const current = document.activeElement;
+    if (!loaded && current instanceof HTMLElement && root.contains(current) &&
+      current.matches('input:not([disabled]):not([readonly]),textarea:not([disabled]):not([readonly])')) return;
+    const canFocus = (el: HTMLElement | null): el is HTMLElement =>
+      !!el && root.contains(el) && el.isConnected && el.getClientRects().length > 0 &&
+      !el.matches(':disabled,[readonly]') && !el.closest('[inert]');
+    const rowId = activeRowId || tableLines[0]?.id;
+    const rowFields = rowId ? ['item','notes','quantity','dim-quantity','price'].map(key =>
+      document.getElementById(key+'-input-'+rowId)) : [];
+    const firstEntry = root.querySelector<HTMLElement>('input[id^="item-input-"]:not([disabled]):not([readonly])');
+    const candidates = isBarcodeHandMode
+      ? [barcodeInputRef.current,...rowFields,firstEntry,customerInputRef.current]
+      : [...rowFields,firstEntry,barcodeInputRef.current,customerInputRef.current];
+    const target = candidates.find(canFocus);
+    if (target) target.focus({preventScroll:true});
+  }, [isDailyInvoicesOpen,dailyFocusRequest,activeRowId,tableLines,isBarcodeHandMode]);
 
   // POS Buttons & UI Customization State (خاصة بكل مستخدم، مع التوريث من إعدادات مدير النظام كمرجعية أولى)
   const adminDefaultButtons = settings?.defaultPosButtons;
@@ -2119,7 +2149,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // 10-second Inactivity timer: automatically returns focus to barcode input when in Barcode Hand Mode
   const resetInactivityTimer = useCallback(() => {
-    if (!isBarcodeHandMode) return;
+    if (!isBarcodeHandMode || isDailyInvoicesOpen) return;
     if (inactivityTimerRef.current) {
       clearTimeout(inactivityTimerRef.current);
     }
@@ -2129,11 +2159,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         barcodeInputRef.current.select();
       }
     }, 10000); // 10 seconds of no mouse or keyboard movement
-  }, [isBarcodeHandMode]);
+  }, [isBarcodeHandMode,isDailyInvoicesOpen]);
 
   // Track mouse and keyboard activity when Barcode Hand Mode is active
   useEffect(() => {
-    if (!isBarcodeHandMode) {
+    if (!isBarcodeHandMode || isDailyInvoicesOpen) {
       if (inactivityTimerRef.current) {
         clearTimeout(inactivityTimerRef.current);
       }
@@ -2156,7 +2186,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         clearTimeout(inactivityTimerRef.current);
       }
     };
-  }, [isBarcodeHandMode, resetInactivityTimer]);
+  }, [isBarcodeHandMode, isDailyInvoicesOpen, resetInactivityTimer]);
 
   // Toggle Barcode Hand Mode
   const toggleBarcodeHandMode = (val: boolean) => {
@@ -2569,6 +2599,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   // Hardware Scanner Integration for POS Cashier (USB / Bluetooth)
   useHardwareBarcodeScanner({
     enabled: !isCameraScannerOpen && !isItemSearchOpen,
+    ignoreWithin: '[data-pos-daily-invoices]',
     minChars: 3,
     playSound: false,
     onScan: (scannedCode) => {
@@ -3724,6 +3755,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       // The receipt dialog owns Ctrl+N/Ctrl+S while open. Never save or
       // replace an invoice underneath it (this listener uses window capture).
       if (document.querySelector('[data-receipt-voucher-modal="true"]')) return;
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      const keyTarget = e.target instanceof HTMLElement ? e.target : null;
+      if (keyTarget?.closest('[data-pos-daily-invoices]')) return;
       // While editing master data in a POS dialog, shortcut keys must never
       // save, clear, or replace the invoice running underneath the dialog.
       if (partyDialog || isQuickAddOpen || isDraftQueueOpen) {
@@ -3739,7 +3773,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       if (e.repeat && (e.ctrlKey || e.metaKey || e.key === 'F10' || e.key === 'F5')) return;
       // 1. Dynamic button shortcut check
       const matchingBtn = posButtons.find(
-        b => b.isVisible && b.shortcut && matchKeyboardShortcut(e, b.shortcut)
+        b => b.isVisible && b.shortcut && matchKeyboardShortcut(e, b.shortcut) &&
+          !(keyTarget?.closest('input,textarea,select,[contenteditable="true"]') &&
+            !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1)
       );
       if (matchingBtn) {
         e.preventDefault();
@@ -4260,7 +4296,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         <div className="flex flex-col lg:flex-row gap-2.5 items-stretch w-full lg:h-full min-h-0">
           
           {isDailyInvoicesOpen && (
-            <div className={`shrink-0 w-full ${isDailyInvoicesExpanded ? 'lg:w-[48%] xl:w-[42%] lg:min-w-[560px]' : 'lg:w-[32%] xl:w-[28%] lg:min-w-[400px]'} min-w-[320px] overflow-hidden order-first flex flex-col lg:h-full min-h-[500px] lg:min-h-0 border border-slate-300 rounded-xl shadow-2xs z-10 bg-white transition-all duration-200`}>
+            <div data-pos-daily-invoices className={`shrink-0 w-full ${isDailyInvoicesExpanded ? 'lg:w-[48%] xl:w-[42%] lg:min-w-[560px]' : 'lg:w-[32%] xl:w-[28%] lg:min-w-[400px]'} min-w-[320px] overflow-hidden order-first flex flex-col lg:h-full min-h-[500px] lg:min-h-0 border border-slate-300 rounded-xl shadow-2xs z-10 bg-white transition-all duration-200`}>
               <PosDailyInvoicesSidebar
                 isOpen={isDailyInvoicesOpen}
                 onClose={() => setIsDailyInvoicesOpen(false)}
@@ -4270,6 +4306,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                 currentCustomerName={customerName || customCustomerText || ''}
                 onSelectInvoiceToLoad={(inv) => {
                   loadInvoiceToScreen(inv);
+                  setDailyFocusRequest(value => value + 1);
                 }}
                 onPrintInvoice={(inv) => {
                   setSelectedInvoiceForPrint(inv);
@@ -4312,7 +4349,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
           )}
 
           {/* مساحة الفاتورة الرئيسية (يسار المفضلة في واجهة RTL): رأس الفاتورة في الأعلى وجدول الأصناف في الأسفل */}
-          <div className="flex-1 min-w-0 flex flex-col gap-1 lg:h-full lg:min-h-0">
+          <div ref={cashierEntryRef} className="flex-1 min-w-0 flex flex-col gap-1 lg:h-full lg:min-h-0">
             {/* 2A. INVOICE HEADER SECTION (رأس الفاتورة - تفاصيل العميل والفرع ورقم الفاتورة) */}
             {posLayoutConfig.showCustomerHeader && (
               <div className="bg-[#d3dfed] p-1 border border-slate-300 rounded-xl shadow-2xs w-full min-w-0">

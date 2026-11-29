@@ -381,7 +381,7 @@ const MainLayout: React.FC = () => {
         // Automatically select the entire contents of the field
         setTimeout(() => {
           try {
-            (target as HTMLInputElement | HTMLTextAreaElement).select();
+            if (target.isConnected && document.activeElement === target) (target as HTMLInputElement | HTMLTextAreaElement).select();
           } catch {
             // Ignore elements that do not support select()
           }
@@ -394,7 +394,7 @@ const MainLayout: React.FC = () => {
         const input = activeMouseDownTarget as HTMLInputElement | HTMLTextAreaElement;
         setTimeout(() => {
           try {
-            input.select();
+            if (input.isConnected && document.activeElement === input) input.select();
           } catch {}
         }, 15);
         activeMouseDownTarget = null;

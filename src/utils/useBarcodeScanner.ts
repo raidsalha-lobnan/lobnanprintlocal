@@ -7,6 +7,7 @@ interface HardwareScannerOptions {
   minChars?: number;
   maxIntervalMs?: number; // Maximum time between keystrokes to consider it a hardware scanner (default: 50ms)
   playSound?: boolean;
+  ignoreWithin?: string;
 }
 
 /**
@@ -18,7 +19,8 @@ export function useHardwareBarcodeScanner({
   enabled = true,
   minChars = 3,
   maxIntervalMs = 60,
-  playSound = true
+  playSound = true,
+  ignoreWithin
 }: HardwareScannerOptions) {
   const bufferRef = useRef<string>('');
   const lastKeyTimeRef = useRef<number>(0);
@@ -28,6 +30,12 @@ export function useHardwareBarcodeScanner({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!e || typeof e.key !== 'string') return;
+      if (ignoreWithin && (e.defaultPrevented || e.isComposing ||
+          (e.target instanceof Element && e.target.closest(ignoreWithin)))) {
+        bufferRef.current = '';
+        lastKeyTimeRef.current = 0;
+        return;
+      }
 
       // Don't intercept function keys or modifier keys
       if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') {
@@ -70,9 +78,18 @@ export function useHardwareBarcodeScanner({
       }
     };
 
+    const clearBuffer = () => {
+      bufferRef.current = '';
+      lastKeyTimeRef.current = 0;
+    };
+    if (ignoreWithin) document.addEventListener('focusin', clearBuffer);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
+      if (ignoreWithin) {
+        document.removeEventListener('focusin', clearBuffer);
+        clearBuffer();
+      }
     };
-  }, [enabled, onScan, minChars, maxIntervalMs, playSound]);
+  }, [enabled, onScan, minChars, maxIntervalMs, playSound, ignoreWithin]);
 }
