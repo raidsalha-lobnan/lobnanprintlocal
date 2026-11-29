@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { buildTaxInvoiceTwoUpPdf } from '../utils/taxInvoiceTwoUpPdf';
+import { buildTaxInvoiceTwoUpPdf, prepareTaxInvoiceTwoUpImages, taxTwoUpLayout, taxStampTemplateSize } from '../utils/taxInvoiceTwoUpPdf';
 import { tafqeet } from '../utils/tafqeet';
 import templateUrl from '../assets/tax-invoice/original-clean.png?url';
 import { useAccounting } from '../context/AccountingContext';
@@ -309,14 +309,14 @@ export const TaxInvoicePrintView: React.FC = () => {
     split(grand,1288,154,258,headerSizes.grand ?? size);
     if (vat !== '' && Number(vat) > 0) hand(vat,416,1234,38,false,headerSizes.vat ?? 22);
     hand(amountWords,793,1365,700,true,headerSizes.words ?? Math.min(size,26));
-    // Match the official 3.5 cm stamp used in sales printouts.
+    // Size the official stamp to 38 mm on each actual A5 print copy.
     // Preserve the uploaded artwork, aspect ratio and ink colors.
     if (applyStamp && stampImage) {
-      const maxSize=35*W/210;
+      const maxSize=taxStampTemplateSize();
       const ratio=Math.min(maxSize/stampImage.naturalWidth,maxSize/stampImage.naturalHeight);
       const sw=stampImage.naturalWidth*ratio, sh=stampImage.naturalHeight*ratio;
       ctx.save();
-      ctx.translate(717,1240);
+      ctx.translate(717,1218);
       ctx.globalCompositeOperation='multiply';
       ctx.drawImage(stampImage,-sw/2,-sh/2,sw,sh);
       ctx.restore();
@@ -334,7 +334,7 @@ export const TaxInvoicePrintView: React.FC = () => {
     setMessage('تم تأكيد حفظ الفاتورة '+record.serial+' في السجل المشترك.'+(!p.expectedUpdatedAt&&next?' — الرقم التالي '+next:''));
     // The committed record is kept locally until the user has a chance to export.
     if(p.action==='pdf'||p.action==='print'){
-      try{if(p.action==='pdf')await downloadTaxPdf(record);else printImage(await readSavedImage(record.renderedPng));}
+      try{if(p.action==='pdf')await downloadTaxPdf(record);else await printImage(await readSavedImage(record.renderedPng));}
       catch{setMessage('تم حفظ الفاتورة '+record.serial+' مركزيًا، لكن تعذر إخراج المستند. أعد الإخراج من السجل.');}
     }
     await acknowledgeTaxPending(p);setPending(undefined);
@@ -420,23 +420,33 @@ export const TaxInvoicePrintView: React.FC = () => {
     if(archiveLock.current)return;archiveLock.current=true;setArchiveBusy(true);
     try{
       const r=await readSharedTaxRecord(id,archive.find(row=>row.id===id)?.shared!==false);if(!r)throw Error('NOT_FOUND');
-      if(action==='print'){printImage(await readSavedImage(r.renderedPng));return;}
+      if(action==='print'){await printImage(await readSavedImage(r.renderedPng));return;}
       await downloadTaxPdf(r);
     }catch{setArchiveError('تعذر إخراج النسخة المحفوظة.');}finally{archiveLock.current=false;setArchiveBusy(false);}
   };
   const update = (index: number,key: 'item' | 'qty' | 'price',value: string) => setLines(old => old.map((l,i) => i===index ? {...l,[key]:value} : l));
   const exportPdf=()=>void saveInvoice('pdf');
-  const printImage = (dataUrl:string) => {
-    const frame = document.createElement('iframe');
+  const printImage = async(dataUrl:string) => {
+    // Use the same A5 positions and copy mask as the PDF exporter.
+    const {copy,width,height}=await prepareTaxInvoiceTwoUpImages(dataUrl);
+    const layout=taxTwoUpLayout(width,height);
+    const frame=document.createElement('iframe');
     frame.style.cssText='position:fixed;width:1px;height:1px;left:-10000px;top:0;border:0';
     document.body.appendChild(frame);
-    const doc=frame.contentDocument;
-    if (!doc || !frame.contentWindow) { frame.remove(); setMessage('تعذر فتح الطباعة. استخدم حفظ PDF.'); return; }
-    doc.open(); doc.write('<!doctype html><html><head><title>Tax invoice</title><style>@page{size:A4 portrait;margin:0}html,body{margin:0}img{display:block;width:210mm;height:auto;max-height:297mm;object-fit:contain}</style></head><body></body></html>'); doc.close();
-    const img=doc.createElement('img');
-    img.onload=()=>{const win=frame.contentWindow; if (!win) return; win.addEventListener('afterprint',()=>frame.remove(),{once:true}); try {win.focus();win.print();} catch {frame.remove();setMessage('تعذر فتح الطباعة. استخدم حفظ PDF.');}};
-    img.onerror=()=>{frame.remove();setMessage('تعذر تجهيز الصورة للطباعة.');};
-    doc.body.appendChild(img); img.src=dataUrl;
+    const doc=frame.contentDocument,win=frame.contentWindow;
+    if(!doc||!win){frame.remove();throw Error('TAX_PRINT_FRAME_FAILED');}
+    try{
+      doc.open();doc.write('<!doctype html><html><head><title>Tax invoice</title><style>@page{size:A4 landscape;margin:0}html,body{margin:0;padding:0;width:297mm;height:210mm;overflow:hidden}body{position:relative}img{position:absolute;display:block;max-width:none;max-height:none;print-color-adjust:exact;-webkit-print-color-adjust:exact}</style></head><body></body></html>');doc.close();
+      const add=(src:string,pos:typeof layout.original)=>new Promise<void>((resolve,reject)=>{
+        const img=doc.createElement('img');
+        img.style.cssText='left:'+pos.x+'mm;top:'+pos.y+'mm;width:'+pos.width+'mm;height:'+pos.height+'mm';
+        img.onload=()=>resolve();img.onerror=()=>reject(Error('TAX_PRINT_IMAGE_FAILED'));
+        doc.body.appendChild(img);img.src=src;
+      });
+      await Promise.all([add(dataUrl,layout.original),add(copy.toDataURL('image/png'),layout.copy)]);
+      win.addEventListener('afterprint',()=>frame.remove(),{once:true});
+      win.focus();win.print();
+    }catch(error){frame.remove();throw error;}
   };
   const print=()=>void saveInvoice('print');
   const field='w-full rounded border border-slate-300 px-2 py-1.5 text-sm bg-white text-slate-900';
@@ -477,7 +487,7 @@ export const TaxInvoicePrintView: React.FC = () => {
         {style==='playpen'&&<div className="border rounded p-2 space-y-2"><h3 className="text-sm font-medium">إعدادات Playpen للكتابة العربية</h3><label className="block text-sm">سماكة القلم: {playpenWeight}<input className="w-full" type="range" min="100" max="800" step="50" value={playpenWeight} onChange={e=>setPlaypenWeight(Number(e.target.value))}/></label><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={contextual} onChange={e=>setContextual(e.target.checked)}/> الأشكال السياقية للحروف (calt)</label><label className="block text-sm">أشكال الحروف الاختيارية<select className={field} value={alternate} onChange={e=>setAlternate(e.target.value as typeof alternate)}><option value="standard">الافتراضي</option><option value="ss01">مجموعة بدائل 1</option><option value="ss02">مجموعة بدائل 2</option></select></label><p className="text-xs text-slate-500">تتغير الأشكال حسب الحروف التي يدعمها الخط. تبقى بيانات الفاتورة كما هي.</p><button type="button" className="border rounded px-2 py-1 text-sm" onClick={()=>{setPlaypenWeight(300);setContextual(true);setAlternate('standard');}}>استعادة إعدادات الخط</button></div>}
         <p className="text-xs text-slate-500">الحجم التلقائي يتغير بحسب عدد الكلمات وعرضها الحقيقي. يمكن تعديل كل بند بعلامتي + و− ضمن مساحة الخانة.</p>
         <label className="block text-sm">حجم الخط العام: {size}<input className="w-full" type="range" min="12" max={MAX_FONT_SIZE} value={size} onChange={e=>setSize(Number(e.target.value))}/></label>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={applyStamp} disabled={!stampImage} onChange={e=>setApplyStamp(e.target.checked)}/> اعتماد وإضافة الختم الرسمي لهذه النسخة</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={applyStamp} disabled={!stampImage} onChange={e=>setApplyStamp(e.target.checked)}/> اعتماد وإضافة الختم الرسمي (3.8 سم عند الطباعة)</label>
         {!stampUrl&&<p className="text-xs text-slate-500">لا يوجد ختم محفوظ في إعدادات المنشأة.</p>}
         {stampFailed&&<p role="status" className="text-xs text-red-700">تعذر تحميل الختم الرسمي من الإعدادات؛ يمكن الطباعة دون الختم.</p>}
         </>:<>        <div className="tax-header-sizes"><strong>أحجام خطوط الخانات الأخرى</strong><div className="grid grid-cols-3 gap-1">{headerFontFields.map(({key,label})=><label key={key} className="text-sm">{label}<select className={field} value={headerSizes[key] ?? ''} onChange={e=>{const value=e.target.value;setHeaderSizes(old=>({...old,[key]:value===''?undefined:Number(value)}));}}><option value="">افتراضي</option>{Array.from({length:MAX_FONT_SIZE-11},(_,j)=>j+12).map(n=><option key={n} value={n}>{n}</option>)}</select></label>)}</div><button type="button" className="border rounded px-2 py-1 mt-2 text-sm" onClick={()=>{setHeaderSizes({});setLines(old=>old.map(l=>({...l,fontSize:undefined})));setSize(27);}}>إعادة الأحجام الافتراضية</button></div>

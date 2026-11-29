@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {taxTwoUpLayout,taxOriginalLabelMask} from '../src/utils/taxInvoiceTwoUpPdf';
+import {taxTwoUpLayout,taxOriginalLabelMask,taxStampTemplateSize,TAX_STAMP_MM} from '../src/utils/taxInvoiceTwoUpPdf';
 test('two tax A5 portrait copies fit a landscape A4, original on right',()=>{
  const {original,copy}=taxTwoUpLayout(2048,2910);
  assert.ok(copy.x>=0&&copy.x+copy.width<=148.5);
@@ -28,4 +28,17 @@ test('all tax PDF downloads use the centrally confirmed image and two-up builder
  assert.match(view,/await buildTaxInvoiceTwoUpPdf\(dataUrl\)/);
  assert.match(view,/await downloadTaxPdf\(record\)/);
  assert.match(view,/await downloadTaxPdf\(r\)/);
+});
+
+test('official stamp has a physical maximum dimension of 38mm in both A5 copies',()=>{
+ const {original,copy}=taxTwoUpLayout(1024,1455);
+ for(const slot of [original,copy]){
+  assert.ok(Math.abs(taxStampTemplateSize()*slot.width/1024-38)<1e-8);
+ }
+ assert.equal(TAX_STAMP_MM,38);
+ const view=readFileSync(new URL('../src/components/TaxInvoicePrintView.tsx',import.meta.url),'utf8');
+ assert.match(view,/const maxSize=taxStampTemplateSize\(\)/);
+ assert.match(view,/ctx\.translate\(717,1218\)/);
+ assert.match(view,/await prepareTaxInvoiceTwoUpImages\(dataUrl\)/);
+ assert.match(view,/@page\{size:A4 landscape/);
 });

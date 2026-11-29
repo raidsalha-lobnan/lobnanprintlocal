@@ -12,6 +12,12 @@ export function taxTwoUpLayout(imageWidth:number,imageHeight:number,pageWidth=29
  const x=(slot-width)/2,y=(pageHeight-height)/2;
  return {original:{x:slot+x,y,width,height},copy:{x,y,width,height}};
 }
+/** Maximum dimension of the stamp in template coordinates, at actual A5 size. */
+export const TAX_STAMP_MM=38;
+export function taxStampTemplateSize(){
+ const {original}=taxTwoUpLayout(TEMPLATE_WIDTH,TEMPLATE_HEIGHT);
+ return TAX_STAMP_MM*TEMPLATE_WIDTH/original.width;
+}
 export function taxOriginalLabelMask(width:number,height:number){
  const sx=width/TEMPLATE_WIDTH,sy=height/TEMPLATE_HEIGHT;
  return {x:Math.floor(ORIGINAL_LABEL_RECT.x*sx),y:Math.floor(ORIGINAL_LABEL_RECT.y*sy),
@@ -27,7 +33,7 @@ async function loadInvoiceImage(dataUrl:string):Promise<HTMLImageElement>{
 }
 /** Start with the exact committed raster for both copies. Only the left-hand
  * copy loses the printed Original/الأصل label. No rerender of fields or stamp. */
-export async function buildTaxInvoiceTwoUpPdf(original:string){
+export async function prepareTaxInvoiceTwoUpImages(original:string){
  const image=await loadInvoiceImage(original);
  const width=image.naturalWidth,height=image.naturalHeight;
  if(!width||!height||Math.abs(width/height-TEMPLATE_WIDTH/TEMPLATE_HEIGHT)>0.025)throw Error('INVALID_TAX_PDF_TEMPLATE');
@@ -36,6 +42,10 @@ export async function buildTaxInvoiceTwoUpPdf(original:string){
  ctx.drawImage(image,0,0);
  const mask=taxOriginalLabelMask(width,height);
  ctx.fillStyle='#ffffff';ctx.fillRect(mask.x,mask.y,mask.width,mask.height);
+ return {copy,width,height};
+}
+export async function buildTaxInvoiceTwoUpPdf(original:string){
+ const {copy,width,height}=await prepareTaxInvoiceTwoUpImages(original);
  const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4',compress:true});
  const layout=taxTwoUpLayout(width,height,pdf.internal.pageSize.getWidth(),pdf.internal.pageSize.getHeight());
  const a=layout.original,b=layout.copy;
