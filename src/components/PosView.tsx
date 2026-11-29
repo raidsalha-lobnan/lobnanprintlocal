@@ -3964,7 +3964,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     <div className="flex flex-col h-full w-full bg-[#dbe4ef] text-slate-800 text-xs font-sans select-none relative overflow-hidden" dir="rtl">
       {newInvoiceConfirmation && <div data-pos-new-invoice-confirmation className="fixed inset-0 z-[1000] bg-slate-900/40 flex items-center justify-center p-3"
         role="alertdialog" aria-modal="true" aria-labelledby="pos-new-title" aria-describedby="pos-new-description"
-        onKeyDown={e=>{
+        onKeyDown={(e: React.KeyboardEvent<HTMLDivElement>)=>{
           if(e.key==='Escape'){e.preventDefault();cancelNewInvoice();}
           if(e.key==='Tab'){
             const buttons=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([disabled])'));
