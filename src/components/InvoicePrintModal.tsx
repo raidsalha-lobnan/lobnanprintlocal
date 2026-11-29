@@ -1,6 +1,7 @@
 import {printReportSurface,requirePdfRoot,invoicePdfFilename} from '../utils/reportPdfEngine';
 import {ReportPdfButton} from './common/ReportPdfButton';
-﻿import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { fitInvoicePreview } from '../utils/fitInvoicePreview';
 import { useAccounting } from '../context/AccountingContext';
 import { Printer, X, FileText, QrCode, Download, FileDown, Settings2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight } from 'lucide-react';
 import { SalesInvoicePrintPage } from './SalesInvoicePrintPage';
@@ -26,11 +27,31 @@ export const InvoicePrintModal: React.FC = () => {
   const { selectedInvoiceForPrint, setSelectedInvoiceForPrint, directPrintOptions, setDirectPrintOptions, settings, parties, treasuries } = useAccounting();
   const [printFormat, setPrintFormat] = useState<'sales' | 'a4' | 'a4-custom' | 'thermal'>('sales');
   const [salesPageIndex, setSalesPageIndex] = useState(0);
-  const [salesZoom, setSalesZoom] = useState(100);
+  const [salesZoom, setSalesZoom] = useState(0); // 0 = fit entire page
+  const [fittedZoom, setFittedZoom] = useState(100);
+  const invoiceViewport = useRef<HTMLDivElement>(null);
   const [salesOrientation, setSalesOrientation] = useState<'portrait' | 'landscape'>('portrait');
   const [salesMargins, setSalesMargins] = useState<'normal' | 'compact'>('normal');
   const [salesSettingsOpen, setSalesSettingsOpen] = useState(false);
-  useEffect(() => { setSalesPageIndex(0); }, [selectedInvoiceForPrint?.id]);
+  useEffect(() => { setSalesPageIndex(0); setSalesZoom(0); }, [selectedInvoiceForPrint?.id]);
+  useLayoutEffect(() => {
+    if (!selectedInvoiceForPrint || printFormat !== 'sales') return;
+    const viewport = invoiceViewport.current;
+    const page = viewport?.querySelector<HTMLElement>('.sales-invoice-print-wrap:not(.sales-preview-page-hidden) .sales-invoice-page');
+    if (!viewport || !page) return;
+    let frame = 0;
+    const measure = () => {
+      if (!viewport.clientWidth || !viewport.clientHeight || !page.offsetWidth || !page.offsetHeight) return;
+      setFittedZoom(fitInvoicePreview(viewport.clientWidth, viewport.clientHeight, page.offsetWidth, page.offsetHeight));
+    };
+    const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure); };
+    measure();
+    const observer = new ResizeObserver(schedule);
+    observer.observe(viewport); observer.observe(page);
+    window.addEventListener('resize', schedule);
+    return () => { observer.disconnect(); window.removeEventListener('resize', schedule); cancelAnimationFrame(frame); };
+  }, [selectedInvoiceForPrint, printFormat, salesPageIndex, salesOrientation, salesMargins]);
+  const actualSalesZoom = salesZoom || fittedZoom;
 
   useEffect(() => {
     if (directPrintOptions) {
@@ -103,12 +124,12 @@ export const InvoicePrintModal: React.FC = () => {
   };
 
   return (
-    <div data-pdf-document data-invoice-pdf className="fixed inset-0 z-[100] bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto print:p-0 print:m-0 print:bg-white print:static print:overflow-visible print-modal-container">
-      <div className={`bg-white rounded-2xl w-full shadow-2xl border border-slate-200 overflow-hidden my-auto transition-all duration-300 print:border-none print:shadow-none print:max-w-none print:w-full print:rounded-none print:overflow-visible ${
+    <div data-pdf-document data-invoice-pdf className="invoice-fit-overlay fixed inset-0 z-[100] bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4 print:p-0 print:m-0 print:bg-white print:static print:overflow-visible print-modal-container">
+      <div data-no-modal-expand className={`invoice-fit-dialog bg-white rounded-2xl w-full shadow-2xl border border-slate-200 overflow-hidden print:border-none print:shadow-none print:max-w-none print:w-full print:rounded-none print:overflow-visible ${
         printFormat === 'thermal' ? 'max-w-[400px]' : printFormat === 'sales' ? 'max-w-[1160px]' : 'max-w-[950px]'
       }`}>
         {/* Header Controls (Hidden during print) */}
-        <div className="bg-slate-50 p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 print:hidden">
+        <div className="invoice-fit-header bg-slate-50 p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 print:hidden">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-semibold text-slate-600">طريقة العرض والطباعة:</span>
             <div className="bg-slate-200 p-0.5 rounded-lg flex text-xs">
@@ -192,12 +213,13 @@ export const InvoicePrintModal: React.FC = () => {
             <div className="sales-invoice-toolbar-view">
               <select aria-label="حجم المعاينة" value={salesZoom}
                 onChange={event => setSalesZoom(Number(event.target.value))}>
-                {[70, 80, 90, 100, 110, 125, 150].map(value => <option key={value} value={value}>{value}%</option>)}
+                <option value={0}>ملاءمة الشاشة ({fittedZoom}%)</option>
+                {Array.from(new Set([40, 50, 60, 70, 80, 90, 100, 110, 125, 150, ...(salesZoom ? [salesZoom] : [])])).sort((a,b)=>a-b).map(value => <option key={value} value={value}>{value}%</option>)}
               </select>
-              <button type="button" title="تصغير" onClick={() => setSalesZoom(z => Math.max(70, z - 10))}>
+              <button type="button" title="تصغير" onClick={() => setSalesZoom(Math.max(10, actualSalesZoom - 10))}>
                 <ZoomOut size={16} />
               </button>
-              <button type="button" title="تكبير" onClick={() => setSalesZoom(z => Math.min(150, z + 10))}>
+              <button type="button" title="تكبير" onClick={() => setSalesZoom(Math.min(150, actualSalesZoom + 10))}>
                 <ZoomIn size={16} />
               </button>
               <button type="button" title="الصفحة السابقة" disabled={salesPageIndex <= 0}
@@ -226,10 +248,11 @@ export const InvoicePrintModal: React.FC = () => {
           </div>
         )}
 
-        {/* Invoice Body: A4 Standard Format */}
+        {/* The viewport, not the modal, owns scrolling when manually zoomed. */}
+        <div ref={invoiceViewport} className={'invoice-fit-viewport'+(printFormat==='sales'?' invoice-fit-sales':'')}>
         {printFormat === 'sales' ? (
           <div className={'sales-invoice-print-root sales-invoice-' + salesOrientation}
-            style={{ zoom: salesZoom / 100 }} dir="rtl">
+            style={{ zoom: actualSalesZoom / 100 }} dir="rtl">
             {itemChunks.map((chunk, index) => (
               <div key={index}
                 className={'sales-invoice-print-wrap' + (index !== salesPageIndex ? ' sales-preview-page-hidden' : '')}>
@@ -736,6 +759,7 @@ export const InvoicePrintModal: React.FC = () => {
             </div>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

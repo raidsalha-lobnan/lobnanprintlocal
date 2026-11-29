@@ -3005,3 +3005,23 @@ td.empty-row-shaded {
  .reports-dashboard tr.print-allow-break,
  .reports-dashboard td.print-allow-break {break-inside:auto !important;page-break-inside:auto !important;}
 }
+
+/* Screen fit is independent of physical paper dimensions and print pagination. */
+@media screen {
+ .invoice-fit-overlay{padding:8px!important;overflow:hidden!important;align-items:center;justify-content:center;box-sizing:border-box}
+ .invoice-fit-dialog{display:flex;flex-direction:column;max-height:100%;height:100%;min-height:0;min-width:0;margin:0!important;overflow:hidden}
+ .invoice-fit-header{flex:none;padding:7px 10px!important;gap:5px!important}
+ .invoice-fit-header>div{min-width:0;flex-wrap:wrap}
+ .invoice-fit-header button{padding:4px 8px}
+ .invoice-fit-dialog .sales-invoice-toolbar{flex:none;padding:5px 9px;gap:5px}
+ .invoice-fit-dialog .sales-invoice-toolbar-actions,.invoice-fit-dialog .sales-invoice-toolbar-view{gap:4px}
+ .invoice-fit-dialog .sales-invoice-toolbar button,.invoice-fit-dialog .sales-invoice-toolbar select{padding:4px 6px}
+ .invoice-fit-viewport{flex:1;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;box-sizing:border-box}
+ .invoice-fit-sales{background:#e8eff7;padding:8px;display:flex;align-items:safe center;justify-content:safe center}
+ .invoice-fit-sales .sales-invoice-print-root{flex:none;padding:0;margin:0}
+}
+@media print{
+ .invoice-fit-overlay,.invoice-fit-dialog,.invoice-fit-viewport{display:block!important;position:static!important;height:auto!important;min-height:0!important;max-height:none!important;max-width:none!important;min-width:0!important;width:100%!important;overflow:visible!important;margin:0!important;padding:0!important;box-shadow:none!important;background:#fff!important;zoom:1!important}
+ .invoice-fit-header,.invoice-fit-dialog .sales-invoice-toolbar{display:none!important}
+ .invoice-fit-sales .sales-invoice-print-root{zoom:1!important}
+}
