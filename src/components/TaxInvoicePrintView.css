@@ -89,3 +89,15 @@
 .tax-compact-font-settings .tax-target-font-size{width:65px!important}
 .tax-compact-font-settings .tax-reset-font{white-space:nowrap}
 .tax-compact-font-settings .tax-pen-control span{min-width:23px;text-align:center;font-variant-numeric:tabular-nums}
+
+/* Compact top row: serial, date, VAT, optional note and global font size. */
+.tax-top-fields{display:grid;grid-template-columns:minmax(74px,.8fr) minmax(106px,1fr) minmax(48px,.48fr) minmax(90px,1.45fr) minmax(55px,.55fr);align-items:end;gap:4px}
+.tax-top-fields>label,.tax-top-fields>label:nth-child(2){display:flex;flex-direction:column;min-width:0;white-space:nowrap}
+.tax-top-fields>label>input,.tax-top-fields>label>select{width:100%}
+.tax-totals-compact{display:flex;align-items:center;justify-content:flex-start;gap:5px 12px;flex-wrap:wrap;font-size:11px;padding:3px 5px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:4px;flex:none}
+.tax-totals-compact>*{white-space:nowrap}
+.tax-lines .tax-row-size-controls{display:flex;align-items:center;justify-content:center;gap:2px;white-space:nowrap}
+.tax-lines .tax-row-size-controls button{min-width:16px!important}
+.tax-lines .tax-row-size-controls span{min-width:18px!important}
+@media(max-width:900px) and (min-width:651px){.tax-top-fields{grid-template-columns:minmax(62px,.8fr) minmax(98px,1fr) minmax(44px,.48fr) minmax(60px,1fr) minmax(49px,.55fr)}}
+@media(max-width:420px){.tax-top-fields{grid-template-columns:1fr 1.2fr .65fr}.tax-top-fields>label:nth-child(4){grid-column:1/3}}
