@@ -20,6 +20,7 @@ import {listHeldPosInvoices,storeHeldPosInvoice,deleteHeldPosInvoice} from './he
 import {UserAuth,stripUserSecrets} from './user-auth.mjs';
 import {resolveAccess,filterSnapshot,filterEvents,authorizeCommand} from './access-policy.mjs';
 import {postAccountTransfer} from './account-transfer-posting.mjs';
+import {taxList,taxGet,taxSave} from './tax-print-archive.mjs';
 import {stripPrivateFields} from './legacy-snapshot.mjs';
 import {classifyApprovedCatalogError} from './approved-settings-guard.mjs';
 import {settingsVisibleToUser} from './workspace-settings-public.mjs';
@@ -482,6 +483,17 @@ const srv=http.createServer(async(req,res)=>{
       const row={key:'invoices:'+id,entity:'invoices',id,
         version:Number(result.rows[0].version),value};
       return json(res,200,{record:safeSnapshot({records:[row]},access).records[0]},cors);
+    }
+    if(url.pathname==='/api/v1/tax-print-archive'){
+      if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
+      if(req.method==='GET'){
+        const id=url.searchParams.get('id');
+        return json(res,200,id?await taxGet(pool,workspace,id,access):await taxList(pool,workspace,access),cors);
+      }
+      if(req.method==='POST'){
+        if(!access?.can('view_invoices')||!access.can('view'))throw new InputError('TAX_ARCHIVE_PERMISSION_DENIED',403);
+        return json(res,200,await taxSave(pool,workspace,await parseBody(req,26_000_000),user.id,access),cors);
+      }
     }
     if(req.method==='POST' && url.pathname==='/api/v1/account-transfers'){
       if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);

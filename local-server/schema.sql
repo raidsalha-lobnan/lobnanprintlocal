@@ -244,3 +244,15 @@ CREATE TABLE IF NOT EXISTS sync_pos_held_invoices (
 );
 CREATE INDEX IF NOT EXISTS sync_pos_held_owner_idx
   ON sync_pos_held_invoices(workspace,owner_user_id,kind,updated_at DESC);
+
+-- Tax print archive only: no FK, trigger or writes to accounting records.
+CREATE TABLE IF NOT EXISTS tax_print_archive (
+ workspace text NOT NULL, id text NOT NULL, serial text NOT NULL,
+ serial_num bigint NOT NULL CHECK(serial_num BETWEEN 0 AND 999999999999),
+ payload jsonb NOT NULL, actor_id text NOT NULL,
+ PRIMARY KEY(workspace,id), UNIQUE(workspace,serial_num)
+);
+CREATE TABLE IF NOT EXISTS tax_print_requests (
+ workspace text NOT NULL, request_id text NOT NULL, actor_id text NOT NULL,
+ fingerprint text NOT NULL, PRIMARY KEY(workspace,request_id)
+);

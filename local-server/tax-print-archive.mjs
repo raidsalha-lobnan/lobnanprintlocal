@@ -1,0 +1,73 @@
+import {createHash} from 'node:crypto';
+import {InputError} from './sync-domain.mjs';
+const fail=(code,status=422)=>{throw new InputError(code,status);};
+const idOk=v=>typeof v==='string'&&/^[a-zA-Z0-9_-]{12,100}$/.test(v);
+const serialOk=v=>typeof v==='string'&&/^\d{1,12}$/.test(v);
+const png=v=>typeof v==='string'&&v.length<=12_000_000&&/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(v);
+export function nextSerial(serial){
+ if(!serial)return '';
+ return Number(serial)>=999999999999?'':String(Number(serial)+1).padStart(serial.length,'0');
+}
+export function validateTaxRecord(r){
+ if(!r||!idOk(r.id)||!serialOk(r.serial)||r.data?.serial!==r.serial||!png(r.renderedPng)||!Number.isSafeInteger(r.totalCents)||r.totalCents<0||r.totalCents>9999999999)fail('TAX_INVALID_RECORD');
+ if(typeof r.data.customer!=='string'||!r.data.customer.trim()||r.data.customer.length>1000||typeof r.data.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(r.data.date)||!Array.isArray(r.data.lines)||r.data.lines.length>15||JSON.stringify(r.data).length>100000)fail('TAX_INVALID_DATA');
+ if(r.data.applyStamp?!png(r.stampData):r.stampData!=='')fail('TAX_INVALID_STAMP');
+ for(const k of ['createdAt','updatedAt'])if(typeof r[k]!=='string'||!Number.isFinite(Date.parse(r[k]))||r[k].length>40)fail('TAX_INVALID_DATE');
+ return {id:r.id,serial:r.serial,data:r.data,stampData:r.stampData,totalCents:r.totalCents,renderedPng:r.renderedPng,createdAt:r.createdAt,updatedAt:r.updatedAt};
+}
+export function taxAccess(access,write){
+ if(!access?.can('view')||!access.can('view_invoices')||(write&&!access.can(write)))fail('TAX_ARCHIVE_PERMISSION_DENIED',403);
+}
+async function currentNext(client,workspace){
+ const row=(await client.query('SELECT serial FROM tax_print_archive WHERE workspace=$1 ORDER BY serial_num DESC LIMIT 1',[workspace])).rows[0];
+ return nextSerial(row?.serial);
+}
+export async function taxList(pool,workspace,access){
+ taxAccess(access);
+ const rows=(await pool.query("SELECT id,serial,payload->>'createdAt' AS \"createdAt\",payload->>'updatedAt' AS \"updatedAt\",payload->'data'->>'customer' AS customer,payload->'data'->>'date' AS date,(payload->>'totalCents')::bigint AS total FROM tax_print_archive WHERE workspace=$1 ORDER BY serial_num DESC",[workspace])).rows;
+ return {records:rows.map(({total,...r})=>({...r,totalCents:Number(total)})),next:nextSerial(rows[0]?.serial)};
+}
+export async function taxGet(pool,workspace,id,access){
+ taxAccess(access);if(!idOk(id))fail('TAX_INVALID_ID');
+ const row=(await pool.query('SELECT payload FROM tax_print_archive WHERE workspace=$1 AND id=$2',[workspace,id])).rows[0];
+ if(!row)fail('TAX_NOT_FOUND',404);return row.payload;
+}
+export async function taxSave(pool,workspace,body,actor,access){
+ taxAccess(access);if(!actor||!idOk(body?.requestId))fail('TAX_INVALID_REQUEST');
+ const r=validateTaxRecord(body.record),expected=body.expectedUpdatedAt??null,legacy=body.legacy===true;
+ if(expected!==null&&typeof expected!=='string')fail('TAX_INVALID_REQUEST');
+ const fingerprint=createHash('sha256').update(JSON.stringify({r,expected,legacy})).digest('hex');
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('tax-print:'||$1::text,0))",[workspace]);
+  const receipt=(await client.query('SELECT actor_id,fingerprint FROM tax_print_requests WHERE workspace=$1 AND request_id=$2',[workspace,body.requestId])).rows[0];
+  if(receipt){
+   if(receipt.actor_id!==actor||receipt.fingerprint!==fingerprint)fail('TAX_REQUEST_REUSED',409);
+   const prior=(await client.query('SELECT payload FROM tax_print_archive WHERE workspace=$1 AND id=$2',[workspace,r.id])).rows[0]?.payload;
+   if(!prior||prior.updatedAt!==r.updatedAt)fail('TAX_RECORD_CHANGED',409);
+   const next=await currentNext(client,workspace);await client.query('COMMIT');return {record:prior,next};
+  }
+  const prior=(await client.query('SELECT payload FROM tax_print_archive WHERE workspace=$1 AND id=$2',[workspace,r.id])).rows[0]?.payload;
+  if(legacy&&prior){
+   // Repeated migration after a lost response is safe only for exactly identical content.
+   const equal=(await client.query('SELECT payload=$3::jsonb AS same FROM tax_print_archive WHERE workspace=$1 AND id=$2',[workspace,r.id,JSON.stringify(r)])).rows[0]?.same;
+   if(!equal)fail('TAX_RECORD_CHANGED',409);
+  }else{
+   taxAccess(access,prior?'edit':'add');
+   if((prior?.updatedAt??null)!==expected)fail('TAX_RECORD_CHANGED',409);
+   if(prior&&prior.serial!==r.serial)fail('TAX_SERIAL_IMMUTABLE',409);
+   if(!prior){
+    const collision=(await client.query('SELECT id FROM tax_print_archive WHERE workspace=$1 AND serial_num=$2',[workspace,Number(r.serial)])).rows[0];
+    if(collision)fail('TAX_SERIAL_EXISTS',409);
+    const next=await currentNext(client,workspace);
+    if(!legacy&&next&&r.serial!==next)fail('TAX_SEQUENCE_CHANGED',409);
+    if(!legacy&&!next&&(await client.query('SELECT 1 FROM tax_print_archive WHERE workspace=$1 LIMIT 1',[workspace])).rowCount)fail('TAX_SEQUENCE_EXHAUSTED',409);
+   }
+   await client.query('INSERT INTO tax_print_archive(workspace,id,serial,serial_num,payload,actor_id) VALUES($1,$2,$3,$4,$5::jsonb,$6) ON CONFLICT(workspace,id) DO UPDATE SET payload=EXCLUDED.payload,actor_id=EXCLUDED.actor_id',[workspace,r.id,r.serial,Number(r.serial),JSON.stringify(r),actor]);
+  }
+  await client.query('INSERT INTO tax_print_requests(workspace,request_id,actor_id,fingerprint) VALUES($1,$2,$3,$4)',[workspace,body.requestId,actor,fingerprint]);
+  const next=await currentNext(client,workspace);
+  await client.query('COMMIT');return {record:r,next};
+ }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
