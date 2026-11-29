@@ -2109,7 +2109,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         const res = getItemPriceForCustomer(item, undefined, activeTier);
         effectivePrice = res.price;
       } else {
-        const res = getItemPriceForCustomer(item, targetCustId, activeTier);
+        const res = getItemPriceForCustomer(item, targetCustId, activeTier, customer??undefined);
         effectivePrice = res.price;
         if (!res.isSpecialPrice && shouldCheckLastPrice) {
           const lastPrice = getLastSalePriceForCustomer(item.id, targetCustId);
@@ -6641,9 +6641,6 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         onClose={() => setIsSpecialPricesModalOpen(false)}
         onSavePrices={(prices) => {
           if (effectivePricingCustomerObj) {
-            updateParty(effectivePricingCustomerObj.id, {
-              specialPrices: prices
-            });
             setTableLines(prev => applyCustomerPricingToLines({ ...effectivePricingCustomerObj, specialPrices: prices }, prev));
           }
         }}

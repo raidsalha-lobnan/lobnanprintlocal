@@ -4,6 +4,7 @@ import { Party, InventoryItem } from '../../types';
 import { X, Search, Tag, Check, Save, RotateCcw, DollarSign, Percent } from 'lucide-react';
 import { posSound } from '../../utils/audio';
 import { isCashCustomerParty } from '../../utils/partyUtils';
+import {customerSpecialPriceMap} from '../../utils/customerItemPricing';
 
 interface CustomerSpecialPricesModalProps {
   party: Party | null;
@@ -27,20 +28,7 @@ export const CustomerSpecialPricesModal: React.FC<CustomerSpecialPricesModalProp
   // Sync state when modal opens, loading special prices from both customer profile and item cards
   React.useEffect(() => {
     if (party && isOpen) {
-      const initial: Record<string, number> = { ...(party.specialPrices || {}) };
-      inventory.forEach(it => {
-        if (it.customerSpecialPrices && it.customerSpecialPrices.length > 0) {
-          const entry = it.customerSpecialPrices.find(sp =>
-            sp.customerId === party.id ||
-            (party.code && sp.customerCode && sp.customerCode.toLowerCase() === party.code.toLowerCase()) ||
-            (sp.customerName && sp.customerName.trim().toLowerCase() === party.name.trim().toLowerCase())
-          );
-          if (entry && typeof entry.price === 'number' && entry.price >= 0 && initial[it.id] === undefined) {
-            initial[it.id] = entry.price;
-          }
-        }
-      });
-      setTempPrices(initial);
+      setTempPrices(customerSpecialPriceMap(party,inventory));
       setIsSavedAlert(false);
     }
   }, [party, isOpen, inventory]);
