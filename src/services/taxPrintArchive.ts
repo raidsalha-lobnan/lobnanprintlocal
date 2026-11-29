@@ -3,7 +3,7 @@ export type TaxInvoiceLine={item:string;qty:string;price:string;fontSize?:number
 export type TaxHandStyle='ruqaa'|'lemonada'|'katibeh'|'lateef'|'playpen'|'mikhak'|'marhey'|'ruwudu'|'rakkas'|'alkalami';
 export type TaxHeaderFontKey='customer'|'address'|'date'|'note'|'total'|'vat'|'grand'|'words';
 export type TaxPrintData={serial:string;date:string;customer:string;address:string;lines:TaxInvoiceLine[];vat:string;note:string;words:string;size:number;cancelEmpty:boolean;headerSizes:Partial<Record<TaxHeaderFontKey,number>>;style:TaxHandStyle;playpenWeight:number;contextual:boolean;alternate:'standard'|'ss01'|'ss02';applyStamp:boolean};
-export type TaxPrintRecord={id:string;createdAt:string;updatedAt:string;data:TaxPrintData;stampData:string;totalCents:number;renderedPng:Blob;serial:string;shared?:boolean};
+export type TaxPrintRecord={id:string;createdAt:string;updatedAt:string;data:TaxPrintData;stampData:string;totalCents:number;renderedPng:Blob;serial:string;shared?:boolean;templateVersion?:'tax-v1';fieldsOnly?:boolean};
 const DB='lobnan-tax-print-archive-v1',STORE='documents';
 export function nextTaxSerial(serials:readonly string[]):string{
  let max=-1,width=0;
@@ -42,7 +42,7 @@ export async function openTaxArchive(){
 }
 /** Local print-only archive; no repository, ledger, inventory, party or server writes. */
 export async function saveTaxPrintRecord(record:TaxPrintRecord,expectedUpdatedAt?:string){
- if(!record.id||record.serial!==record.data.serial||!/^\d{1,12}$/.test(record.serial)||!record.renderedPng.size)throw Error('INVALID_PRINT_RECORD');
+ if(!record.id||record.serial!==record.data.serial||!/^\d{1,12}$/.test(record.serial)||(!record.renderedPng.size&&record.templateVersion!=='tax-v1'))throw Error('INVALID_PRINT_RECORD');
  const db=await openTaxArchive();
  try{
   const tx=durableWriteTransaction(db,STORE),finished=done(tx);
