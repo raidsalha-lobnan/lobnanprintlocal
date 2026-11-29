@@ -3785,7 +3785,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       // The receipt dialog owns Ctrl+N/Ctrl+S while open. Never save or
       // replace an invoice underneath it (this listener uses window capture).
       if (document.querySelector('[data-receipt-voucher-modal="true"]')) return;
-      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      // index.html intentionally prevents the browser's Save Page action in
+      // capture phase. That must not cancel the cashier's own save shortcut.
+      const isCashierSaveShortcut = matchKeyboardShortcut(e, 'Ctrl+S');
+      if ((e.defaultPrevented && !isCashierSaveShortcut) || e.isComposing || e.keyCode === 229) return;
       const keyTarget = e.target instanceof HTMLElement ? e.target : null;
       if (newInvoiceConfirmation) {
         if ((e.ctrlKey || e.metaKey) && ['KeyN','KeyS'].includes(e.code)) e.preventDefault();
@@ -3805,6 +3808,14 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
       // Held keys must never repeat financial save commands.
       if (e.repeat && (e.ctrlKey || e.metaKey || e.key === 'F10' || e.key === 'F5')) return;
+      // Ctrl+S always invokes the same guarded save as the Save button,
+      // even if a customized button has a conflicting shortcut.
+      if (isCashierSaveShortcut) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat && !posSaveUiInFlightRef.current) void handleSaveInvoice('none', true);
+        return;
+      }
       // 1. Dynamic button shortcut check
       const matchingBtn = posButtons.find(
         b => b.isVisible && b.shortcut && matchKeyboardShortcut(e, b.shortcut) &&
@@ -3824,10 +3835,6 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         e.stopPropagation();
         handleStartNewInvoice();
         return;
-      } else if (matchKeyboardShortcut(e, 'Ctrl+S')) {
-        e.preventDefault();
-        e.stopPropagation();
-        handleSaveInvoice('none', true);
       } else if (matchKeyboardShortcut(e, 'Alt+C')) {
         e.preventDefault();
         e.stopPropagation();
