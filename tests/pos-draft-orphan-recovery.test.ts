@@ -42,9 +42,12 @@ test('starting a new invoice cannot abandon the active form during a local save'
   const action = source.slice(source.indexOf('  const handleStartNewInvoice = () => {'),
     source.indexOf('  // Clear / Void Invoice'));
   const lock = action.indexOf('if (posSaveUiInFlightRef.current)');
-  const confirm = action.indexOf('window.confirm');
-  const reset = action.indexOf('handleClearInvoiceDirect(true)');
-  assert.ok(lock >= 0 && confirm > lock && reset > confirm);
+  const confirm = action.indexOf('setNewInvoiceConfirmation(true)');
+  const complete = action.indexOf('const completeNewInvoice =');
+  const recheck = action.indexOf('if (posSaveUiInFlightRef.current || heldOperationRef.current)',complete);
+  const reset = action.indexOf('handleClearInvoiceDirect(true)',complete);
+  assert.ok(lock >= 0 && confirm > lock && complete > confirm && recheck > complete && reset > recheck);
+  assert.doesNotMatch(action,/window\.confirm/);
 });
 
 test('new offline sale confirms a durable outbox or acknowledged record before returning success', () => {

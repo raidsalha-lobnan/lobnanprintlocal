@@ -16,3 +16,15 @@ test('daily log typing is isolated from cashier shortcuts and barcode scanning',
  assert.ok(pos.includes('!isBarcodeHandMode || isDailyInvoicesOpen'));
  assert.ok(app.includes('target.isConnected && document.activeElement === target'));
 });
+
+test('Ctrl+N after opening a saved invoice uses an in-app confirmation and refocuses a fresh row',()=>{
+ const action=pos.slice(pos.indexOf('const handleStartNewInvoice ='),pos.indexOf('// Clear / Void Invoice'));
+ assert.ok(action.includes('setNewInvoiceConfirmation(true)'));
+ assert.doesNotMatch(action,/window\.confirm/);
+ assert.ok(action.includes('setIsDailyInvoicesOpen(false)'));
+ assert.ok(action.includes('setDailyFocusRequest(value => value + 1)'));
+ const reset=pos.slice(pos.indexOf('const handleClearInvoiceDirect ='),pos.indexOf('// The active draft has already'));
+ assert.ok(reset.includes('setActiveRowId(newLineId)'));
+ assert.ok(reset.includes('currentEditingInvoiceIdRef.current = null'));
+ assert.ok(pos.includes('data-pos-new-invoice-confirmation'));
+});

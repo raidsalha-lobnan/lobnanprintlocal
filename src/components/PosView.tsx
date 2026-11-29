@@ -1022,6 +1022,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   const cashierEntryRef = useRef<HTMLDivElement | null>(null);
   const wasDailyInvoicesOpenRef = useRef(false);
   const [dailyFocusRequest,setDailyFocusRequest] = useState(0);
+  const [newInvoiceConfirmation,setNewInvoiceConfirmation] = useState(false);
   const handledDailyFocusRef = useRef(0);
 
   // Restore keyboard focus only after the replacement invoice rows have committed.
@@ -1039,7 +1040,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const canFocus = (el: HTMLElement | null): el is HTMLElement =>
       !!el && root.contains(el) && el.isConnected && el.getClientRects().length > 0 &&
       !el.matches(':disabled,[readonly]') && !el.closest('[inert]');
-    const rowId = activeRowId || tableLines[0]?.id;
+    const rowId = tableLines.some(line=>line.id===activeRowId) ? activeRowId : tableLines[0]?.id;
     const rowFields = rowId ? ['item','notes','quantity','dim-quantity','price'].map(key =>
       document.getElementById(key+'-input-'+rowId)) : [];
     const firstEntry = root.querySelector<HTMLElement>('input[id^="item-input-"]:not([disabled]):not([readonly])');
@@ -2149,7 +2150,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // 10-second Inactivity timer: automatically returns focus to barcode input when in Barcode Hand Mode
   const resetInactivityTimer = useCallback(() => {
-    if (!isBarcodeHandMode || isDailyInvoicesOpen) return;
+    if (!isBarcodeHandMode || isDailyInvoicesOpen || newInvoiceConfirmation) return;
     if (inactivityTimerRef.current) {
       clearTimeout(inactivityTimerRef.current);
     }
@@ -2159,11 +2160,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         barcodeInputRef.current.select();
       }
     }, 10000); // 10 seconds of no mouse or keyboard movement
-  }, [isBarcodeHandMode,isDailyInvoicesOpen]);
+  }, [isBarcodeHandMode,isDailyInvoicesOpen,newInvoiceConfirmation]);
 
   // Track mouse and keyboard activity when Barcode Hand Mode is active
   useEffect(() => {
-    if (!isBarcodeHandMode || isDailyInvoicesOpen) {
+    if (!isBarcodeHandMode || isDailyInvoicesOpen || newInvoiceConfirmation) {
       if (inactivityTimerRef.current) {
         clearTimeout(inactivityTimerRef.current);
       }
@@ -2186,7 +2187,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         clearTimeout(inactivityTimerRef.current);
       }
     };
-  }, [isBarcodeHandMode, isDailyInvoicesOpen, resetInactivityTimer]);
+  }, [isBarcodeHandMode, isDailyInvoicesOpen, newInvoiceConfirmation, resetInactivityTimer]);
 
   // Toggle Barcode Hand Mode
   const toggleBarcodeHandMode = (val: boolean) => {
@@ -2598,7 +2599,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Hardware Scanner Integration for POS Cashier (USB / Bluetooth)
   useHardwareBarcodeScanner({
-    enabled: !isCameraScannerOpen && !isItemSearchOpen,
+    enabled: !isCameraScannerOpen && !isItemSearchOpen && !newInvoiceConfirmation,
     ignoreWithin: '[data-pos-daily-invoices]',
     minChars: 3,
     playSound: false,
@@ -3650,12 +3651,23 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     currentEditingInvoiceIdRef.current = null;
     lastLoadedInvoiceIdRef.current = null;
     openedInvoiceSignatureRef.current = null;
+    isInvoiceLoadingRef.current = false;
+    const newLineId=generateUniqueLineId();
+    setActiveRowId(newLineId);
     setTableLines([
       {
-        id: generateUniqueLineId(),
+        id: newLineId,
+        itemCode: '',
         barcode: '',
         itemName: '',
         description: '',
+        notes: '',
+        hasDimensions: false,
+        unit: 'حبة',
+        count: 1,
+        discount: 0,
+        tax: 0,
+        attachments: [],
         length: 1,
         width: 1,
         quantity: 1,
@@ -3666,6 +3678,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     setAdditionalCharges(0);
     setOverallDiscount(0);
     setInvoiceNotes('');
+    setPaymentNotes('');
+    setQuickBarcodeVal('');
+    setInvoiceWorkflowStatus('new');
     setCashAmountInput('0');
     setBankAmountInput('0');
 
@@ -3704,19 +3719,34 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       alert('عملية حفظ الفاتورة لم تكتمل بعد. لا يمكن فتح فاتورة جديدة حتى يؤكد الجهاز حفظ العملية محلياً.');
       return;
     }
-    const hasUnsentInput = !!editingPosInvoiceId ||
+    if (heldOperationRef.current || newInvoiceConfirmation) return;
+    const hasUnsentInput = !!currentEditingInvoiceIdRef.current || !!editingPosInvoiceId ||
       tableLines.some(line => !!line.itemName?.trim() || Number(line.unitPrice || 0) > 0) ||
-      !!invoiceNotes.trim() || !!paymentNotes.trim() || !!subCustomerName.trim();
-    if (hasUnsentInput && !window.confirm('توجد بيانات فاتورة على الشاشة لم تؤكد عملية حفظها بعد. هل تريد تركها وفتح فاتورة جديدة؟')) return;
+      !!invoiceNotes.trim() || !!paymentNotes.trim() || !!subCustomerName.trim() ||
+      !!customCustomerText.trim() || Number(cashAmountInput||0)!==0 || Number(bankAmountInput||0)!==0;
+    if (hasUnsentInput) {
+      setNewInvoiceConfirmation(true);
+      return;
+    }
+    completeNewInvoice();
+  };
+
+  const completeNewInvoice = () => {
+    // Check again after the in-app confirmation; never reset an in-flight write.
+    if (posSaveUiInFlightRef.current || heldOperationRef.current) return;
+    setNewInvoiceConfirmation(false);
     handleClearInvoiceDirect(true);
+    setIsDailyInvoicesOpen(false);
+    setDailyFocusRequest(value => value + 1);
     posSound.beep();
     try {
-      activeDraftStorage.removeItem(POS_FULL_DRAFT_KEY);
       localStorage.removeItem('alnoor_last_focused_element');
     } catch {}
   };
-
-
+  const cancelNewInvoice = () => {
+    setNewInvoiceConfirmation(false);
+    setDailyFocusRequest(value => value + 1);
+  };
 
   // Clear / Void Invoice (إلغاء)
   const handleClearInvoice = () => {
@@ -3757,7 +3787,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       if (document.querySelector('[data-receipt-voucher-modal="true"]')) return;
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       const keyTarget = e.target instanceof HTMLElement ? e.target : null;
-      if (keyTarget?.closest('[data-pos-daily-invoices]')) return;
+      if (newInvoiceConfirmation) {
+        if ((e.ctrlKey || e.metaKey) && ['KeyN','KeyS'].includes(e.code)) e.preventDefault();
+        return;
+      }
+      if (keyTarget?.closest('[data-pos-daily-invoices]') && !matchKeyboardShortcut(e,'Ctrl+N')) return;
       // While editing master data in a POS dialog, shortcut keys must never
       // save, clear, or replace the invoice running underneath the dialog.
       if (partyDialog || isQuickAddOpen || isDraftQueueOpen) {
@@ -3828,7 +3862,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     };
     window.addEventListener('keydown', handleKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
-  }, [posButtons, handleSaveInvoice, handleHoldInvoice, handleExecuteButtonAction, handleAddNewRow, handleQuickPayCash, customerName, selectedCustomerId, partyDialog, isQuickAddOpen, isDraftQueueOpen]);
+  }, [posButtons, handleSaveInvoice, handleHoldInvoice, handleExecuteButtonAction, handleAddNewRow, handleQuickPayCash, customerName, selectedCustomerId, partyDialog, isQuickAddOpen, isDraftQueueOpen, newInvoiceConfirmation]);
 
   const isPhone = useIsMobile(768);
   const [forceDesktopMode, setForceDesktopMode] = useState<boolean>(() => {
@@ -3928,6 +3962,25 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   return (
     <div className="flex flex-col h-full w-full bg-[#dbe4ef] text-slate-800 text-xs font-sans select-none relative overflow-hidden" dir="rtl">
+      {newInvoiceConfirmation && <div data-pos-new-invoice-confirmation className="fixed inset-0 z-[1000] bg-slate-900/40 flex items-center justify-center p-3"
+        role="alertdialog" aria-modal="true" aria-labelledby="pos-new-title" aria-describedby="pos-new-description"
+        onKeyDown={e=>{
+          if(e.key==='Escape'){e.preventDefault();cancelNewInvoice();}
+          if(e.key==='Tab'){
+            const buttons=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([disabled])'));
+            const index=buttons.indexOf(document.activeElement as HTMLButtonElement);
+            e.preventDefault();buttons[(index+(e.shiftKey?-1:1)+buttons.length)%buttons.length]?.focus();
+          }
+        }}>
+        <div className="bg-white border border-slate-300 shadow-xl rounded-lg p-4 w-full max-w-sm space-y-3">
+          <h2 id="pos-new-title" className="font-bold text-sm text-slate-900">فتح فاتورة جديدة</h2>
+          <p id="pos-new-description" className="text-xs leading-relaxed">هل تريد تجاهل المدخلات أو التعديلات غير المحفوظة والبدء بفاتورة جديدة؟ لن تتغير الفواتير المحفوظة سابقاً.</p>
+          <div className="flex gap-2 justify-end">
+            <button type="button" autoFocus onClick={cancelNewInvoice} className="px-3 py-1.5 rounded border border-slate-300 bg-white">رجوع</button>
+            <button type="button" onClick={completeNewInvoice} className="px-3 py-1.5 rounded bg-blue-700 text-white font-bold">فتح فاتورة جديدة</button>
+          </div>
+        </div>
+      </div>}
       {leaveTargetTab && <PosLeaveDialog busy={leaveBusy}
         onCancel={()=>setLeaveTargetTab(null)}
         onAction={action=>{void resolveCashierDeparture(action);}}/>}
