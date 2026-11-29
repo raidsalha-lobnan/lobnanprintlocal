@@ -1,8 +1,10 @@
 import {durableWriteTransaction} from '../sync-next/durableWriteTransaction';
-export type TaxInvoiceLine={item:string;qty:string;price:string;fontSize?:number};
+export type TaxTextPlacement={x?:number;y?:number;angle?:number;size?:number};
+export type TaxTextPlacementMap=Partial<Record<string,TaxTextPlacement>>;
+export type TaxInvoiceLine={item:string;qty:string;price:string;fontSize?:number;positions?:TaxTextPlacementMap};
 export type TaxHandStyle='ruqaa'|'lemonada'|'katibeh'|'lateef'|'playpen'|'mikhak'|'marhey'|'ruwudu'|'rakkas'|'alkalami';
 export type TaxHeaderFontKey='customer'|'address'|'date'|'note'|'total'|'vat'|'grand'|'words';
-export type TaxPrintData={serial:string;date:string;customer:string;address:string;lines:TaxInvoiceLine[];vat:string;note:string;words:string;size:number;cancelEmpty:boolean;headerSizes:Partial<Record<TaxHeaderFontKey,number>>;style:TaxHandStyle;playpenWeight:number;contextual:boolean;alternate:'standard'|'ss01'|'ss02';applyStamp:boolean};
+export type TaxPrintData={serial:string;date:string;customer:string;address:string;lines:TaxInvoiceLine[];vat:string;note:string;words:string;size:number;cancelEmpty:boolean;headerSizes:Partial<Record<TaxHeaderFontKey,number>>;style:TaxHandStyle;playpenWeight:number;contextual:boolean;alternate:'standard'|'ss01'|'ss02';applyStamp:boolean;positions?:TaxTextPlacementMap};
 export type TaxPrintRecord={id:string;createdAt:string;updatedAt:string;data:TaxPrintData;stampData:string;totalCents:number;renderedPng:Blob;serial:string;shared?:boolean;templateVersion?:'tax-v1';fieldsOnly?:boolean};
 const DB='lobnan-tax-print-archive-v1',STORE='documents';
 export function nextTaxSerial(serials:readonly string[]):string{

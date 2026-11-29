@@ -24,7 +24,9 @@ test('mask is confined to printed label and scales with saved image',()=>{
 });
 test('all tax PDF downloads use the centrally confirmed image and two-up builder',()=>{
  const view=readFileSync(new URL('../src/components/TaxInvoicePrintView.tsx',import.meta.url),'utf8');
- assert.match(view,/const dataUrl=await readSavedImage\(record\.renderedPng\)/);
+ assert.match(view,/if\(record\.renderedPng\.size\)return readSavedImage\(record\.renderedPng\)/);
+ assert.match(view,/const dataUrl=await taxRecordImage\(record\)/);
+ assert.match(view,/renderTaxRecord\(canvas,record\.serial,d,image,stamp,true,family\)/);
  assert.match(view,/await buildTaxInvoiceTwoUpPdf\(dataUrl\)/);
  assert.match(view,/await downloadTaxPdf\(record\)/);
  assert.match(view,/await downloadTaxPdf\(r\)/);

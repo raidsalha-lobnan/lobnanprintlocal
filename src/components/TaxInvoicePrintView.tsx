@@ -4,14 +4,10 @@ import { tafqeet } from '../utils/tafqeet';
 import templateUrl from '../assets/tax-invoice/original-clean.png?url';
 import { useAccounting } from '../context/AccountingContext';
 import {resizeAndCompressImage} from '../utils/imageCompress';
-import {type TaxPrintData as BaseTaxPrintData,type TaxPrintRecord,type TaxPrintSummary} from '../services/taxPrintArchive';
+import {type TaxPrintData,type TaxInvoiceLine as Line,type TaxTextPlacement as Placement,type TaxTextPlacementMap as PlacementMap,type TaxPrintRecord,type TaxPrintSummary} from '../services/taxPrintArchive';
 import {refreshSharedTaxArchive,queueTaxSave,flushTaxPending,getTaxPending,acknowledgeTaxPending,restoreTaxConflict,archiveRejectedTaxPending,readCentralTaxSnapshot,readSharedTaxRecord,resolveTaxDraftSerial,type TaxPending} from '../services/sharedTaxArchive';
 import './TaxInvoicePrintView.css';
 
-type Placement={x?:number;y?:number;angle?:number;size?:number};
-type PlacementMap=Partial<Record<string,Placement>>;
-type Line = { item: string; qty: string; price: string; fontSize?: number; positions?:PlacementMap };
-type TaxPrintData=BaseTaxPrintData & {positions?:PlacementMap;lines:Line[]};
 const bounded=(v:number|undefined,limit:number)=>Number.isFinite(v)?Math.max(-limit,Math.min(limit,v!)):0;
 const positionOf=(map:PlacementMap|undefined,key:string)=>map?.[key]??{};
 const setPosition=(map:PlacementMap|undefined,key:string,value:Placement):PlacementMap=>{
