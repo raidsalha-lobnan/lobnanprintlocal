@@ -3,7 +3,7 @@ import {fetchWithSyncDeadline} from '../sync-next/requestDeadline';
 import {durableWriteTransaction} from '../sync-next/durableWriteTransaction';
 import {openTaxArchive,req,done,cacheSharedTaxRecord,listTaxPrintRecords,readTaxPrintRecord,nextTaxSerial,type TaxPrintRecord,type TaxPrintSummary} from './taxPrintArchive';
 type WireRecord=Omit<TaxPrintRecord,'renderedPng'|'shared'>&{renderedPng:string};
-export type TaxPending={requestId:string;actor:string;record:TaxPrintRecord;expectedUpdatedAt?:string;action:'save'|'pdf';status:'pending'|'done'|'conflict';error?:string;next?:string};
+export type TaxPending={requestId:string;actor:string;record:TaxPrintRecord;expectedUpdatedAt?:string;action:'save'|'pdf'|'print';status:'pending'|'done'|'conflict';error?:string;next?:string};
 type TaxSnapshot={records:TaxPrintSummary[];next:string};
 const key=(actor:string)=>'pending:'+actor;
 const state='sharedState';
@@ -56,6 +56,7 @@ export function flushTaxPending():Promise<TaxPending|undefined>{
  flushing=(async()=>{
  const p=await getTaxPending();if(!p||p.status!=='pending'||!getCurrentSessionToken())return p;
  try{
+  const snapshot=await refreshSharedTaxArchive();if(!snapshot.online||p.actor!==getCurrentSessionActorId())return p;
   const reply=await api<{record:WireRecord;next:string}>('',{requestId:p.requestId,record:await encode(p.record),expectedUpdatedAt:p.expectedUpdatedAt});
   if(reply.record.id!==p.record.id||reply.record.serial!==p.record.serial||reply.record.updatedAt!==p.record.updatedAt)throw Error('TAX_RECEIPT_MISMATCH');
   const record=decode(reply.record);

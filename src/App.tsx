@@ -21,6 +21,7 @@ import { ExcelOneDriveDraftsView } from './components/ExcelOneDriveDraftsView';
 import { DailyEntrySheetView } from './components/DailyEntrySheetView';
 import { SpecialInvoiceView } from './components/SpecialInvoiceView';
 import { TaxInvoicePrintView } from './components/TaxInvoicePrintView';
+import {flushTaxPending} from './services/sharedTaxArchive';
 import { InventoryView } from './components/InventoryView';
 import { PurchasesView } from './components/PurchasesView';
 import { AccountingView } from './components/AccountingView';
@@ -71,6 +72,14 @@ const MainLayout: React.FC = () => {
     selectedReturnForPrint,
     selectedSalesReturnForPrint,
   } = useAccounting();
+
+  // Independent tax-print outbox: retry after reconnection, even outside its screen.
+  React.useEffect(()=>{
+    if(!currentUser?.id)return;
+    const retry=()=>void flushTaxPending().catch(()=>{});
+    retry();const timer=window.setInterval(retry,15000);window.addEventListener('online',retry);
+    return()=>{window.clearInterval(timer);window.removeEventListener('online',retry);};
+  },[currentUser?.id]);
 
   // All Create buttons reach the ONE master-data form of their entity.
   React.useEffect(() => {

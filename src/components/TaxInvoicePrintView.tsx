@@ -3,7 +3,8 @@ import { jsPDF } from 'jspdf';
 import { tafqeet } from '../utils/tafqeet';
 import templateUrl from '../assets/tax-invoice/original-clean.png?url';
 import { useAccounting } from '../context/AccountingContext';
-import {saveTaxPrintRecord,listTaxPrintRecords,readTaxPrintRecord,getNextTaxSerial,type TaxPrintData,type TaxPrintRecord,type TaxPrintSummary} from '../services/taxPrintArchive';
+import {type TaxPrintData,type TaxPrintRecord,type TaxPrintSummary} from '../services/taxPrintArchive';
+import {refreshSharedTaxArchive,queueTaxSave,flushTaxPending,getTaxPending,acknowledgeTaxPending,restoreTaxConflict,readSharedTaxRecord,type TaxPending} from '../services/sharedTaxArchive';
 import './TaxInvoicePrintView.css';
 
 type Line = { item: string; qty: string; price: string; fontSize?: number };
@@ -92,6 +93,9 @@ export const TaxInvoicePrintView: React.FC = () => {
   const [archiveQuery,setArchiveQuery]=useState('');
   const [archive,setArchive]=useState<TaxPrintSummary[]>([]);
   const [archiveBusy,setArchiveBusy]=useState(false);
+  const [pending,setPending]=useState<TaxPending|undefined>();
+  const [sharedOnline,setSharedOnline]=useState(false);
+  const [pendingReady,setPendingReady]=useState(false);
   const [saved,setSaved]=useState<{id:string;createdAt:string;updatedAt:string;fingerprint:string}|null>(null);
   const [archiveError,setArchiveError]=useState('');
   const [lastSavedId,setLastSavedId]=useState<string|null>(null);
@@ -119,15 +123,13 @@ export const TaxInvoicePrintView: React.FC = () => {
   const hasInput=!!(date||customer||address||vat||note||words||lines.some(l=>l.item||l.qty||l.price)||(!nextSerial&&serial));
   const dirty=saved?saved.fingerprint!==fingerprint:hasInput;
   const refreshArchive=async()=>{
-    try{setArchive(await listTaxPrintRecords());setArchiveError('');}
-    catch{setArchiveError('تعذر قراءة سجل الفواتير المحلي. لا تحذف بيانات الموقع.');}
+    try{
+      const snapshot=await refreshSharedTaxArchive();
+      setArchive(snapshot.records);setNextSerial(snapshot.next);setSharedOnline(snapshot.online);setArchiveError(snapshot.warning);setSequenceReady(true);
+      return snapshot;
+    }catch{setSharedOnline(false);setArchiveError('تعذر قراءة السجل المشترك. تحقق من صلاحية الدخول والاتصال.');return undefined;}
   };
-  useEffect(()=>{
-    let alive=true;
-    void refreshArchive();
-    void getNextTaxSerial().then(next=>{if(alive){setNextSerial(next);setSerial(current=>next||current);setSequenceReady(true);}}).catch(()=>{if(alive)setArchiveError('تعذر قراءة تسلسل الفواتير.');});
-    return()=>{alive=false;};
-  },[]);
+  useEffect(()=>{if(sequenceReady&&!saved&&!dirty&&!pending&&nextSerial)setSerial(nextSerial);},[sequenceReady,saved,dirty,pending,nextSerial]);
   useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(dirty||archiveLock.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty]);
   const filteredArchive=archive.filter(r=>[r.serial,r.customer,r.date].join(' ').toLowerCase().includes(archiveQuery.trim().toLowerCase()));
   const archivePageSize=availableHeight<460?3:compact?5:8;
@@ -152,7 +154,7 @@ export const TaxInvoicePrintView: React.FC = () => {
   const tax = Math.round(total * (Number(vat) || 0) / 100);
   const grand = total + tax;
   const amountWords = words.trim() || tafqeet(grand/100, 'شيكل', 'أغورة');
-  const ready = sequenceReady && !!image && (!applyStamp || !!stampImage) && fontReady && /^\d{1,12}$/.test(serial) && !!date && date.startsWith('20') && !!customer.trim() && active.length > 0 && active.every(validLine) && active.length + (note.trim() ? 1 : 0) <= MAX && vat !== '' && Number.isFinite(Number(vat)) && Number(vat) >= 0 && Number(vat) <= 100 && grand <= 9999999999;
+  const ready = pendingReady && !pending && sequenceReady && !!image && (!applyStamp || !!stampImage) && fontReady && /^\d{1,12}$/.test(serial) && !!date && date.startsWith('20') && !!customer.trim() && active.length > 0 && active.every(validLine) && active.length + (note.trim() ? 1 : 0) <= MAX && vat !== '' && Number.isFinite(Number(vat)) && Number(vat) >= 0 && Number(vat) <= 100 && grand <= 9999999999;
 
   useEffect(() => {
     setImage(null);
@@ -323,7 +325,35 @@ export const TaxInvoicePrintView: React.FC = () => {
     }
   },[image,fontReady,style,serial,date,customer,customerWanted,address,lines,vat,note,words,size,headerSizes,cancelEmpty,playpenWeight,stampImage,applyStamp]);
 
-  const saveInvoice=async(action:'save'|'pdf'='save')=>{
+  const finishPending=async(p:TaxPending)=>{
+    if(p.status!=='done')return;
+    const record=p.record,next=p.next||'';
+    setNextSerial(next);setLastSavedId(record.id);setLastSavedSerial(record.serial);
+    if(p.expectedUpdatedAt){
+      loadFields(record);
+      setSaved({id:record.id,createdAt:record.createdAt,updatedAt:record.updatedAt,fingerprint:JSON.stringify(record.data)});
+    }else clearForm(next);
+    setMessage('تم تأكيد حفظ الفاتورة '+record.serial+' في السجل المشترك.'+(!p.expectedUpdatedAt&&next?' — الرقم التالي '+next:''));
+    // The committed record is kept locally until the user has a chance to export.
+    if(p.action==='pdf'||p.action==='print'){
+      try{if(p.action==='pdf')await downloadTaxPdf(record);else printImage(await readSavedImage(record.renderedPng));}
+      catch{setMessage('تم حفظ الفاتورة '+record.serial+' مركزيًا، لكن تعذر إخراج المستند. أعد الإخراج من السجل.');}
+    }
+    await acknowledgeTaxPending(p);setPending(undefined);
+    await refreshArchive();
+  };
+  const retryPending=async()=>{
+    if(archiveLock.current)return;
+    archiveLock.current=true;setArchiveBusy(true);
+    try{
+      const p=await flushTaxPending();setPending(p);
+      if(p?.status==='done')await finishPending(p);
+      else if(p?.status==='conflict')setMessage('تعارض في الرقم أو نسخة الفاتورة. الطلب محفوظ محليًا ولم يستبدل بيانات أي جهاز.');
+      else if(p)setMessage('تم حفظ الطلب محليًا؛ ينتظر تأكيد الخادم قبل اعتماد الرقم أو إخراج المستند.');
+    }catch{setMessage('تعذر تأكيد المزامنة؛ الطلب المحلي محفوظ.');}
+    finally{setPendingReady(true);archiveLock.current=false;setArchiveBusy(false);}
+  };
+  const saveInvoice=async(action:TaxPending['action']='save')=>{
     if(!ready||!canvas.current||archiveLock.current)return;
     archiveLock.current=true;setArchiveBusy(true);setMessage('');
     try{
@@ -337,49 +367,61 @@ export const TaxInvoicePrintView: React.FC = () => {
       const renderedPng=await new Promise<Blob>((resolve,reject)=>canvas.current!.toBlob(b=>b?resolve(b):reject(Error('IMAGE_SAVE_FAILED')),'image/png'));
       const now=new Date().toISOString();
       const record:TaxPrintRecord={id:saved?.id||crypto.randomUUID(),createdAt:saved?.createdAt||now,updatedAt:now,data,stampData,totalCents:grand,renderedPng,serial};
-      const next=await saveTaxPrintRecord(record,saved?.updatedAt);
-      setNextSerial(next);
-      setLastSavedId(record.id);setLastSavedSerial(record.serial);
-      if(saved){
-        setSaved({id:record.id,createdAt:record.createdAt,updatedAt:record.updatedAt,fingerprint});
-        setMessage('تم حفظ تعديل الفاتورة '+record.serial+' بنفس رقمها.');
-      }else{
-        clearForm(next);
-        setMessage('تم حفظ الفاتورة '+record.serial+(next?' — الرقم التالي '+next:' — انتهى نطاق الأرقام.'));
-      }
-      await refreshArchive();
-      if(action==='pdf'){
-        try{
-          // Export the committed image, never the canvas after advancing to the next number.
-          await downloadTaxPdf(record);
-          setMessage('تم حفظ الفاتورة '+record.serial+' وطلب تنزيل PDF'+(!saved&&next?' — الرقم التالي '+next:''));
-        }catch{
-          setMessage('تم حفظ الفاتورة '+record.serial+' في السجل، لكن تعذر إنشاء PDF. استخدم PDF الأخيرة أو السجل دون إنشاء فاتورة مكررة.');
-        }
-      }
-    }catch(e){
-      if(String(e).includes('ARCHIVE_SEQUENCE_CHANGED')||String(e).includes('ARCHIVE_SERIAL_EXISTS')){
-        try{const next=await getNextTaxSerial();setNextSerial(next);if(!saved&&next)setSerial(next);}catch{}
-        setMessage('تغيّر الرقم المتاح في السجل. راجع الرقم الجديد ثم احفظ مجدداً؛ لم تُحذف المدخلات.');
-      }else setMessage(String(e).includes('ARCHIVE_SERIAL_EXISTS')?'رقم الفاتورة موجود في السجل. افتحها من السجل لتعديلها.':String(e).includes('ARCHIVE_RECORD_CHANGED')?'تم تغيير السند في نافذة أخرى. افتح النسخة المحفوظة مجدداً.':'تعذر تأكيد الحفظ المحلي. لم تُحذف المدخلات.');}
+      const p=await queueTaxSave(record,saved?.updatedAt,action);
+      setPending(p);
+      const result=await flushTaxPending();setPending(result||p);
+      if(result?.status==='done')await finishPending(result);
+      else setMessage(result?.status==='conflict'?'تعارض الرقم أو النسخة؛ الطلب محفوظ محليًا للمراجعة.':'تم حفظ الطلب محليًا؛ سيتم إرساله عند عودة الاتصال، ولن يطبع رقم غير مؤكد.');
+    }catch(e){setMessage(String(e).includes('TAX_PENDING_EXISTS')?'يوجد طلب محفوظ ينتظر المزامنة.':'تعذر تأكيد الحفظ؛ لم تُحذف المدخلات.');}
     finally{archiveLock.current=false;setArchiveBusy(false);}
   };
-  const openInvoice=async(id:string)=>{
-    if(archiveLock.current||(dirty&&!window.confirm('توجد تعديلات غير محفوظة. هل تريد فتح فاتورة أخرى؟')))return;
+  const loadFields=(r:TaxPrintRecord)=>{
+    const d=r.data;
+    setSavedStamp(d.applyStamp?r.stampData:null);setSerial(d.serial);setDate(d.date);setCustomer(d.customer);setAddress(d.address);setLines(d.lines);setVat(d.vat);setNote(d.note);setWords(d.words);setSize(d.size);setCancelEmpty(d.cancelEmpty);setHeaderSizes(d.headerSizes);setStyle(d.style);setPlaypenWeight(d.playpenWeight);setContextual(d.contextual);setAlternate(d.alternate);setApplyStamp(d.applyStamp);
+    setRowPage(0);setTab('edit');
+  };
+  const reviewConflict=async()=>{
+    if(!pending||archiveLock.current)return;
+    if(!window.confirm('استعادة بيانات الطلب المحفوظ ومراجعة الرقم الجديد قبل الحفظ؟'))return;
     archiveLock.current=true;setArchiveBusy(true);
     try{
-      const r=await readTaxPrintRecord(id);if(!r)throw Error('NOT_FOUND');
-      const d=r.data;
-      setSavedStamp(d.applyStamp?r.stampData:null);setSerial(d.serial);setDate(d.date);setCustomer(d.customer);setAddress(d.address);setLines(d.lines);setVat(d.vat);setNote(d.note);setWords(d.words);setSize(d.size);setCancelEmpty(d.cancelEmpty);setHeaderSizes(d.headerSizes);setStyle(d.style);setPlaypenWeight(d.playpenWeight);setContextual(d.contextual);setAlternate(d.alternate);setApplyStamp(d.applyStamp);
-      setSaved({id:r.id,createdAt:r.createdAt,updatedAt:r.updatedAt,fingerprint:JSON.stringify(d)});
+      const snapshot=await refreshArchive();if(!snapshot?.online||!snapshot.next)throw Error('TAX_SEQUENCE_UNAVAILABLE');
+      await restoreTaxConflict(pending);
+      loadFields(pending.record);setSaved(null);setSerial(snapshot.next);setPending(undefined);
+      setMessage('تم استعادة البيانات. راجع الرقم الجديد ثم احفظ الفاتورة.');
+    }catch{setMessage('تعذر استعادة الطلب؛ بقي محفوظًا محليًا.');}
+    finally{archiveLock.current=false;setArchiveBusy(false);}
+  };
+  const latestTaxPoll=useRef<()=>Promise<void>>(async()=>{});
+  latestTaxPoll.current=async()=>{
+    if(archiveLock.current)return;
+    try{
+      const p=await getTaxPending();setPending(p);setPendingReady(true);
+      if(p?.status==='done'){await retryPending();return;}
+      await refreshArchive();
+    }catch{setArchiveError('تعذر قراءة الطلب المحلي؛ لا تحذف بيانات الموقع.');}
+  };
+  useEffect(()=>{
+    const poll=()=>void latestTaxPoll.current();
+    poll();const timer=window.setInterval(poll,10000);window.addEventListener('online',poll);window.addEventListener('focus',poll);
+    return()=>{window.clearInterval(timer);window.removeEventListener('online',poll);window.removeEventListener('focus',poll);};
+  },[]);
+  const openInvoice=async(id:string)=>{
+    if(pending||archiveLock.current||(dirty&&!window.confirm('توجد تعديلات غير محفوظة. هل تريد فتح فاتورة أخرى؟')))return;
+    archiveLock.current=true;setArchiveBusy(true);
+    try{
+      const r=await readSharedTaxRecord(id,archive.find(row=>row.id===id)?.shared!==false);if(!r)throw Error('NOT_FOUND');
+      if(!r.shared)throw Error('TAX_LEGACY_NOT_SYNCED');
+      loadFields(r);
+      setSaved({id:r.id,createdAt:r.createdAt,updatedAt:r.updatedAt,fingerprint:JSON.stringify(r.data)});
       setRowPage(0);setTab('edit');setMessage('تم فتح الفاتورة المحفوظة.');
-    }catch{setArchiveError('تعذر فتح الفاتورة المحفوظة.');}
+    }catch{setArchiveError('تعذر فتح الفاتورة المشتركة. تحقق من الاتصال أو نقل النسخة المحلية.');}
     finally{archiveLock.current=false;setArchiveBusy(false);}
   };
   const archivedPdf=async(id:string,action:'pdf'|'print'='pdf')=>{
     if(archiveLock.current)return;archiveLock.current=true;setArchiveBusy(true);
     try{
-      const r=await readTaxPrintRecord(id);if(!r)throw Error('NOT_FOUND');
+      const r=await readSharedTaxRecord(id,archive.find(row=>row.id===id)?.shared!==false);if(!r)throw Error('NOT_FOUND');
       if(action==='print'){printImage(await readSavedImage(r.renderedPng));return;}
       await downloadTaxPdf(r);
     }catch{setArchiveError('تعذر إخراج النسخة المحفوظة.');}finally{archiveLock.current=false;setArchiveBusy(false);}
@@ -398,23 +440,23 @@ export const TaxInvoicePrintView: React.FC = () => {
     img.onerror=()=>{frame.remove();setMessage('تعذر تجهيز الصورة للطباعة.');};
     doc.body.appendChild(img); img.src=dataUrl;
   };
-  const print=()=>{if(ready&&canvas.current)printImage(canvas.current.toDataURL('image/png'));};
+  const print=()=>void saveInvoice('print');
   const field='w-full rounded border border-slate-300 px-2 py-1.5 text-sm bg-white text-slate-900';
   const clearForm=(next:string)=>{setSaved(null);setSavedStamp(null);setRowPage(0);setTab('edit');setSerial(next);setDate('');setCustomer('');setAddress('');setLines([blank()]);setVat('');setNote('');setWords('');setApplyStamp(false);};
-  const reset=async()=>{if(archiveLock.current||(dirty&&!window.confirm('توجد تعديلات غير محفوظة. هل تريد نموذجاً جديداً؟')))return;archiveLock.current=true;setArchiveBusy(true);try{const next=await getNextTaxSerial();setNextSerial(next);setSequenceReady(true);clearForm(next);setMessage(next?'رقم الفاتورة التالية: '+next:'');}catch{setMessage('تعذر قراءة الرقم التالي؛ تم الاحتفاظ بالنموذج الحالي.');}finally{archiveLock.current=false;setArchiveBusy(false);}};
+  const reset=async()=>{if(pending||archiveLock.current||(dirty&&!window.confirm('توجد تعديلات غير محفوظة. هل تريد نموذجاً جديداً؟')))return;archiveLock.current=true;setArchiveBusy(true);try{const snapshot=await refreshArchive();if(!snapshot)throw Error('TAX_SEQUENCE_UNAVAILABLE');clearForm(snapshot.next);setMessage(snapshot.next?'رقم الفاتورة التالية: '+snapshot.next:'');}catch{setMessage('تعذر قراءة الرقم التالي؛ تم الاحتفاظ بالنموذج الحالي.');}finally{archiveLock.current=false;setArchiveBusy(false);}};
   return <section ref={host} dir="rtl" className="tax-print-workspace print:hidden">
     <div className="tax-print-grid">
       <div className="tax-print-editor bg-white border rounded-lg">
         {tab==='archive'?<div className="tax-archive">
           <div className="tax-archive-heading"><strong>سجل الفواتير الضريبية المستقل</strong><input className={field} placeholder="بحث بالرقم أو العميل أو التاريخ" value={archiveQuery} onChange={e=>{setArchiveQuery(e.target.value);setArchivePage(0);}}/></div>
-          <p className="text-xs text-slate-500">محفوظ على هذا الجهاز فقط؛ لا تحذف بيانات الموقع. لا يدخل في النسخ الاحتياطية المحاسبية أو المزامنة.</p>
+          <p className="text-xs text-slate-500">{sharedOnline?'متصل بالسجل المشترك لجميع الأجهزة — دون قيود محاسبية.':'عرض النسخ المتوفرة محليًا؛ بعض المستندات تحتاج الاتصال لفتحها.'}</p>
           {archiveError&&<p role="alert" className="text-red-700">{archiveError}</p>}
           <table className="tax-archive-table"><thead><tr><th>الرقم</th><th>التاريخ</th><th>العميل</th><th>الإجمالي</th><th>الإجراء</th></tr></thead><tbody>
           {!filteredArchive.length&&<tr><td colSpan={5}>لا توجد فواتير محفوظة مطابقة.</td></tr>}
-          {filteredArchive.slice(currentArchivePage*archivePageSize,(currentArchivePage+1)*archivePageSize).map(r=><tr key={r.id}><td>{r.serial}</td><td>{r.date}</td><td title={r.customer}>{r.customer}</td><td>{fmt(r.totalCents)}</td><td><button type="button" disabled={archiveBusy} onClick={()=>void openInvoice(r.id)}>تعديل</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id,'print')}>طباعة</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id)}>PDF</button></td></tr>)}
+          {filteredArchive.slice(currentArchivePage*archivePageSize,(currentArchivePage+1)*archivePageSize).map(r=><tr key={r.id}><td>{r.serial}{!r.shared&&<small className="block text-amber-700">محلي</small>}</td><td>{r.date}</td><td title={r.customer}>{r.customer}</td><td>{fmt(r.totalCents)}</td><td><button type="button" disabled={archiveBusy} onClick={()=>void openInvoice(r.id)}>تعديل</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id,'print')}>طباعة</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id)}>PDF</button></td></tr>)}
           </tbody></table>
           <div className="tax-page-nav"><button disabled={currentArchivePage===0} onClick={()=>setArchivePage(currentArchivePage-1)}>السابق</button><span>{currentArchivePage+1} / {archivePages}</span><button disabled={currentArchivePage+1>=archivePages} onClick={()=>setArchivePage(currentArchivePage+1)}>التالي</button></div>
-        </div>:<fieldset disabled={archiveBusy} className="tax-print-fields">
+        </div>:<fieldset disabled={archiveBusy||!!pending||!pendingReady} className="tax-print-fields">
         {tab==='edit'?<>
         <div className="grid grid-cols-2 gap-2">
           <label>رقم الفاتورة<input className={field} dir="ltr" inputMode="numeric" maxLength={12} value={serial} readOnly={!!saved||!!nextSerial||!sequenceReady||archive.length>0} onChange={e=>setSerial(e.target.value.replace(/[^0-9]/g,''))} placeholder="أدخل رقم البداية مرة واحدة"/></label>
@@ -445,8 +487,9 @@ export const TaxInvoicePrintView: React.FC = () => {
         </div>}
         </fieldset>}
     <footer className="tax-editor-footer">
-          <div className="tax-save-status" role="status">{message|| (saved?(dirty?'تعديلات غير محفوظة':'محفوظ في السجل المحلي'):ready?'جاهزة للحفظ والطباعة':'أكمل الرقم والتاريخ والعميل والبنود والضريبة وانتظر الخط.')}</div>
-          <div className="tax-footer-bar"><nav className="tax-print-tabs"><button type="button" onClick={()=>setTab('edit')} aria-pressed={tab==='edit'}>البيانات</button><button type="button" onClick={()=>setTab('style')} aria-pressed={tab==='style'}>الخط والختم</button><button type="button" onClick={()=>{if(tab==='archive'){setTab('edit');}else{setTab('archive');void refreshArchive();}}} aria-pressed={tab==='archive'}>سجل الفواتير ({archive.length})</button><button type="button" onClick={reset} disabled={archiveBusy}>نموذج جديد</button></nav><div className="tax-output-actions"><button type="button" disabled={!ready||archiveBusy} onClick={()=>void saveInvoice()} className="bg-emerald-700 text-white rounded">{archiveBusy?'جارٍ الحفظ…':saved?'حفظ التعديلات':'حفظ الفاتورة'}</button><button type="button" disabled={!ready||archiveBusy} onClick={print} className="bg-blue-700 text-white rounded">طباعة</button><button type="button" disabled={!ready||archiveBusy} onClick={exportPdf} className="bg-slate-800 text-white rounded">حفظ PDF</button>{lastSavedId&&!saved&&<><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId,'print')} className="border rounded">طباعة آخر فاتورة ({lastSavedSerial})</button><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId)} className="border rounded">PDF الأخيرة</button></>}</div>
+          <div className="tax-save-status" role="status">{sharedOnline?"متصل بالسجل المشترك — ":"غير متصل بالسجل المشترك — "}{message|| (saved?(dirty?'تعديلات غير محفوظة':'محفوظ في السجل المشترك'):ready?'جاهزة للحفظ والطباعة':'أكمل الرقم والتاريخ والعميل والبنود والضريبة وانتظر الخط.')}</div>
+          {pending&&<div className="tax-page-nav"><span>طلب رقم {pending.record.serial}: {pending.status==='done'?'مؤكد':pending.status==='conflict'?'تعارض يحتاج مراجعة':'محفوظ محليًا بانتظار المزامنة'}</span><button disabled={archiveBusy} onClick={()=>void retryPending()}>متابعة الطلب</button>{pending.status==='conflict'&&!pending.expectedUpdatedAt&&['TAX_SERIAL_EXISTS','TAX_SEQUENCE_CHANGED'].includes(pending.error||'')&&<button disabled={archiveBusy} onClick={()=>void reviewConflict()}>مراجعة الرقم الجديد</button>}</div>}
+          <div className="tax-footer-bar"><nav className="tax-print-tabs"><button type="button" onClick={()=>setTab('edit')} aria-pressed={tab==='edit'}>البيانات</button><button type="button" onClick={()=>setTab('style')} aria-pressed={tab==='style'}>الخط والختم</button><button type="button" onClick={()=>{if(tab==='archive'){setTab('edit');}else{setTab('archive');void refreshArchive();}}} aria-pressed={tab==='archive'}>سجل الفواتير ({archive.length})</button><button type="button" onClick={reset} disabled={archiveBusy||!!pending}>نموذج جديد</button></nav><div className="tax-output-actions"><button type="button" disabled={!ready||archiveBusy} onClick={()=>void saveInvoice()} className="bg-emerald-700 text-white rounded">{archiveBusy?'جارٍ الحفظ…':saved?'حفظ التعديلات':'حفظ الفاتورة'}</button><button type="button" disabled={!ready||archiveBusy} onClick={print} className="bg-blue-700 text-white rounded">طباعة</button><button type="button" disabled={!ready||archiveBusy} onClick={exportPdf} className="bg-slate-800 text-white rounded">حفظ PDF</button>{lastSavedId&&!saved&&<><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId,'print')} className="border rounded">طباعة آخر فاتورة ({lastSavedSerial})</button><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId)} className="border rounded">PDF الأخيرة</button></>}</div>
           </div>
     </footer>
       </div>
