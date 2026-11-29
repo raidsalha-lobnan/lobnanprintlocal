@@ -3967,9 +3967,16 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         onKeyDown={(e: React.KeyboardEvent<HTMLDivElement>)=>{
           if(e.key==='Escape'){e.preventDefault();cancelNewInvoice();}
           if(e.key==='Tab'){
-            const buttons=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([disabled])'));
+            const dialog = e.currentTarget as HTMLDivElement;
+            const buttons: HTMLButtonElement[] = Array.from(dialog.querySelectorAll('button:not([disabled])')).filter(
+              (element): element is HTMLButtonElement => element instanceof HTMLButtonElement
+            );
+            if (!buttons.length) return;
             const index=buttons.indexOf(document.activeElement as HTMLButtonElement);
-            e.preventDefault();buttons[(index+(e.shiftKey?-1:1)+buttons.length)%buttons.length]?.focus();
+            const nextIndex = index < 0 ? (e.shiftKey ? buttons.length - 1 : 0) :
+              (index+(e.shiftKey?-1:1)+buttons.length)%buttons.length;
+            e.preventDefault();
+            buttons[nextIndex].focus();
           }
         }}>
         <div className="bg-white border border-slate-300 shadow-xl rounded-lg p-4 w-full max-w-sm space-y-3">
