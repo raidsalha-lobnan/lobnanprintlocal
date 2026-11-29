@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { jsPDF } from 'jspdf';
+import { buildTaxInvoiceTwoUpPdf } from '../utils/taxInvoiceTwoUpPdf';
 import { tafqeet } from '../utils/tafqeet';
 import templateUrl from '../assets/tax-invoice/original-clean.png?url';
 import { useAccounting } from '../context/AccountingContext';
@@ -46,9 +46,7 @@ const readSavedImage=(blob:Blob)=>new Promise<string>((resolve,reject)=>{
 });
 async function downloadTaxPdf(record:TaxPrintRecord){
  const dataUrl=await readSavedImage(record.renderedPng);
- const pdf=new jsPDF({orientation:'portrait',unit:'mm',format:'a4',compress:true});
- const w=Math.min(210,297*W/H),h=w*H/W;
- pdf.addImage(dataUrl,'PNG',(210-w)/2,(297-h)/2,w,h);
+ const pdf=await buildTaxInvoiceTwoUpPdf(dataUrl);
  pdf.save('tax-invoice-'+record.serial+'.pdf');
 }
 

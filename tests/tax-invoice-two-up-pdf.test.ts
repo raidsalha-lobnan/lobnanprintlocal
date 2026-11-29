@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {taxTwoUpLayout,taxOriginalLabelMask} from '../src/utils/taxInvoiceTwoUpPdf';
+test('two tax A5 portrait copies fit a landscape A4, original on right',()=>{
+ const {original,copy}=taxTwoUpLayout(2048,2910);
+ assert.ok(copy.x>=0&&copy.x+copy.width<=148.5);
+ assert.ok(original.x>=148.5&&original.x+original.width<=297);
+ assert.ok(original.y>=0&&original.y+original.height<=210);
+ assert.equal(original.width,copy.width);assert.equal(original.height,copy.height);
+ assert.ok(Math.abs(original.width-148)<0.25);
+ assert.equal(original.height,210);
+ assert.ok(Math.abs(original.width/original.height-2048/2910)<1e-9);
+});
+test('mask is confined to printed label and scales with saved image',()=>{
+ assert.deepEqual(taxOriginalLabelMask(1024,1455),{x:122,y:272,width:178,height:33});
+ assert.deepEqual(taxOriginalLabelMask(2048,2910),{x:244,y:544,width:356,height:66});
+ const helper=readFileSync(new URL('../src/utils/taxInvoiceTwoUpPdf.ts',import.meta.url),'utf8');
+ assert.match(helper,/ctx\.drawImage\(image,0,0\)/);
+ assert.match(helper,/ctx\.fillRect\(mask\.x,mask\.y,mask\.width,mask\.height\)/);
+ assert.match(helper,/orientation:'landscape'/);
+ assert.match(helper,/pdf\.addImage\(original,'PNG'/);
+ assert.match(helper,/pdf\.addImage\(copy\.toDataURL\('image\/png'\)/);
+});
+test('all tax PDF downloads use the centrally confirmed image and two-up builder',()=>{
+ const view=readFileSync(new URL('../src/components/TaxInvoicePrintView.tsx',import.meta.url),'utf8');
+ assert.match(view,/const dataUrl=await readSavedImage\(record\.renderedPng\)/);
+ assert.match(view,/await buildTaxInvoiceTwoUpPdf\(dataUrl\)/);
+ assert.match(view,/await downloadTaxPdf\(record\)/);
+ assert.match(view,/await downloadTaxPdf\(r\)/);
+});
