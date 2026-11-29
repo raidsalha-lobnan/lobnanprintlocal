@@ -24,7 +24,10 @@ test('isolated PostgreSQL tax archive: concurrent serial conflict, idempotency, 
   assert.deepEqual(retry.record,winner.record);
   const otherDeviceList=await taxList(pool,workspace,access);assert.equal(otherDeviceList.next,'000552');assert.equal(otherDeviceList.records[0].id,winner.record.id);
   assert.deepEqual(await taxGet(pool,workspace,winner.record.id,access),winner.record);
-  const next={requestId:crypto.randomUUID(),record:make('000552')};
+  const legacyEdit=await taxGet(pool,workspace,winner.record.id,access,true);
+  assert.equal(legacyEdit.renderedPng,'');assert.equal(legacyEdit.fieldsOnly,true);assert.deepEqual(legacyEdit.data,winner.record.data);
+  assert.deepEqual(await taxGet(pool,workspace,winner.record.id,access),winner.record);
+  const next={requestId:crypto.randomUUID(),record:{...make('000552'),renderedPng:'',templateVersion:'tax-v1'}};
   const compactNew=await taxSave(pool,workspace,{...next,compactReceipt:true},'actor-b',access);
   assert.deepEqual(compactNew,{record:{id:next.record.id,serial:next.record.serial,updatedAt:next.record.updatedAt},next:'000553'});
   assert.deepEqual(await taxGet(pool,workspace,next.record.id,access),next.record);
