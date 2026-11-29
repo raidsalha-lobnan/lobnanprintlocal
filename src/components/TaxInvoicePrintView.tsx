@@ -13,16 +13,16 @@ type HandStyle = 'ruqaa' | 'lemonada' | 'katibeh' | 'lateef' | 'playpen' | 'mikh
 const fontNames: Record<HandStyle,string> = {ruqaa:'TaxInvoiceHandwriting',lemonada:'TaxInvoiceCasual',katibeh:'TaxInvoiceKatibeh',lateef:'TaxInvoiceLateef',playpen:'TaxInvoicePlaypen',mikhak:'TaxInvoiceMikhak',marhey:'TaxInvoiceMarhey',ruwudu:'TaxInvoiceRuwudu',rakkas:'TaxInvoiceRakkas',alkalami:'TaxInvoiceAlkalami'};
 const fontFiles: Record<HandStyle,string> = {ruqaa:'ArefRuqaa-Regular.ttf',lemonada:'Lemonada.ttf',katibeh:'Katibeh-Regular.ttf',lateef:'Lateef-Regular.ttf',playpen:'PlaypenSansArabic.ttf',mikhak:'Mikhak-Light.ttf',marhey:'Marhey.ttf',ruwudu:'Ruwudu-Regular.ttf',rakkas:'Rakkas-Regular.ttf',alkalami:'Alkalami-Regular.ttf'};
 const MAX_FONT_SIZE = 60;
-const fontSpec = (style: HandStyle, size: number, playpenWeight = 300) => (style === 'playpen' ? playpenWeight : style === 'lemonada' || style === 'marhey' ? 300 : 400) + ' ' + size + 'px "' + fontNames[style] + '"';
+const fontSpec = (style: HandStyle, size: number, playpenWeight = 300, family=fontNames[style]) => (style === 'playpen' ? playpenWeight : style === 'lemonada' || style === 'marhey' ? 300 : 400) + ' ' + size + 'px "' + family + '"';
 const clampSize = (n: number) => Math.max(12,Math.min(MAX_FONT_SIZE,n));
 const autoItemSize = (text: string, base: number) => {
   const words = text.trim().split(/\s+/).filter(Boolean).length;
   return clampSize(base + (words <= 2 ? 5 : words <= 4 ? 2 : words <= 7 ? 0 : -Math.min(9,words-7)));
 };
-function fitSize(ctx: CanvasRenderingContext2D, text: string, width: number, desired: number, style: HandStyle, ready: boolean, maxHeight = 34, playpenWeight = 300) {
+function fitSize(ctx: CanvasRenderingContext2D, text: string, width: number, desired: number, style: HandStyle, ready: boolean, maxHeight = 34, playpenWeight = 300, family=fontNames[style]) {
   let fitted = clampSize(desired);
   const measure = () => {
-    ctx.font = ready ? fontSpec(style,fitted,playpenWeight) : fitted + 'px Arial';
+    ctx.font = ready ? fontSpec(style,fitted,playpenWeight,family) : fitted + 'px Arial';
     return ctx.measureText(text);
   };
   let m = measure();
@@ -46,187 +46,16 @@ const fmt = (n: number) => (n / 100).toFixed(2);
 const readSavedImage=(blob:Blob)=>new Promise<string>((resolve,reject)=>{
  const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(reader.error||Error('IMAGE_READ_FAILED'));reader.readAsDataURL(blob);
 });
-async function downloadTaxPdf(record:TaxPrintRecord){
- const dataUrl=await readSavedImage(record.renderedPng);
- const pdf=await buildTaxInvoiceTwoUpPdf(dataUrl);
- pdf.save('tax-invoice-'+record.serial+'.pdf');
-}
-
-export const TaxInvoicePrintView: React.FC = () => {
-  const template = templateUrl;
-  const { settings,updateSettings,hasPermission } = useAccounting();
-  const canReplaceStamp=hasPermission('view_settings')&&hasPermission('edit');
-  const [savedStamp,setSavedStamp]=useState<string|null>(null);
-  const stampUrl = savedStamp ?? (settings.stampUrl?.trim() || '');
-  const [style,setStyle] = useState<HandStyle>('playpen');
-  const [playpenWeight,setPlaypenWeight] = useState(300);
-  const [contextual,setContextual] = useState(true);
-  const [alternate,setAlternate] = useState<'standard'|'ss01'|'ss02'>('standard');
-  const featureSettings = style==='playpen' ? '"calt" '+(contextual?'1':'0')+', "ss01" '+(alternate==='ss01'?'1':'0')+', "ss02" '+(alternate==='ss02'?'1':'0') : 'normal';
-  const fontKey = style+':'+featureSettings;
-  const [loadedStyle,setLoadedStyle] = useState<string | null>(null);
-  const fontReady = loadedStyle === fontKey;
-  const font = new URL(import.meta.env.BASE_URL + 'fonts/tax-invoice/' + fontFiles[style], document.baseURI).href;
-  const [image, setImage] = useState<HTMLImageElement | null>(null);
-  const [loadedStamp,setLoadedStamp] = useState<{url:string;image:HTMLImageElement} | null>(null);
-  const stampImage = loadedStamp?.url === stampUrl ? loadedStamp.image : null;
-  const [stampChoice,setApplyStamp] = useState<boolean|null>(null);
-  const applyStamp=stampChoice??!!stampUrl;
-  const [stampUploading,setStampUploading]=useState(false);
-  const [stampFailed,setStampFailed] = useState(false);
-  const [serial, setSerial] = useState('');
-  const [nextSerial,setNextSerial]=useState('');
-  const [sequenceReady,setSequenceReady]=useState(false);
-  const [centralCount,setCentralCount]=useState(0);
-  const [initialDate,setInitialDate]=useState(todayTaxDate);
-  const [date, setDate] = useState(initialDate);
-  const [customer, setCustomer] = useState('');
-  const [address, setAddress] = useState('');
-  const [lines, setLines] = useState<Line[]>([blank()]);
-  const [vat, setVat] = useState('0');
-  const effectiveVat=vat.trim()===''?'0':vat;
-  const [note, setNote] = useState('');
-  const [words, setWords] = useState('');
-  const [size, setSize] = useState(27);
-  const [cancelEmpty, setCancelEmpty] = useState(true);
-  const [headerSizes, setHeaderSizes] = useState<Partial<Record<HeaderFontKey, number>>>({});
-  const [message, setMessage] = useState('');
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [tab,setTab]=useState<'edit'|'archive'>('edit');
-  const [fontSizeTarget,setFontSizeTarget]=useState<HeaderFontKey>('total');
-  const [rowPage,setRowPage]=useState(0);
-  const [archivePage,setArchivePage]=useState(0);
-  const [archiveQuery,setArchiveQuery]=useState('');
-  const [archive,setArchive]=useState<TaxPrintSummary[]>([]);
-  const [archiveBusy,setArchiveBusy]=useState(false);
-  const [pending,setPending]=useState<TaxPending|undefined>();
-  const [confirmRejectedId,setConfirmRejectedId]=useState<string|null>(null);
-  const [sharedOnline,setSharedOnline]=useState(false);
-  const [pendingReady,setPendingReady]=useState(false);
-  const [saved,setSaved]=useState<{id:string;createdAt:string;updatedAt:string;fingerprint:string}|null>(null);
-  const [archiveError,setArchiveError]=useState('');
-  const [lastSavedId,setLastSavedId]=useState<string|null>(null);
-  const [lastSavedSerial,setLastSavedSerial]=useState('');
-  const previewArea=useRef<HTMLDivElement>(null);
-  const [previewWidth,setPreviewWidth]=useState(0);
-  const archiveLock=useRef(false);
-  const [availableHeight,setAvailableHeight]=useState(650);
-  const compact=availableHeight<590;
-  const host=useRef<HTMLElement>(null);
-  useEffect(()=>{
-    const el=host.current;if(!el)return;
-    const resize=()=>setAvailableHeight(el.clientHeight);
-    resize();const ob=new ResizeObserver(resize);ob.observe(el);return()=>ob.disconnect();
-  },[]);
-  useEffect(()=>{
-    const area=previewArea.current;if(!area)return;
-    const measure=()=>setPreviewWidth(Math.floor(Math.min(area.clientWidth,area.clientHeight*W/H)));
-    measure();const ob=new ResizeObserver(measure);ob.observe(area);return()=>ob.disconnect();
-  },[]);
-  const perPage=Math.min(7,Math.max(1,Math.floor((availableHeight-320)/40)));
-  const visiblePage=Math.min(rowPage,Math.max(0,Math.ceil(lines.length/perPage)-1));
-  const data:TaxPrintData={serial,date,customer,address,lines,vat:effectiveVat,note,words,size,cancelEmpty,headerSizes,style,playpenWeight,contextual,alternate,applyStamp};
-  const fingerprint=JSON.stringify(data);
-  const hasInput=!!((date!==initialDate)||customer||address||effectiveVat!=='0'||note||words||lines.some(l=>l.item||l.qty||l.price)||(!nextSerial&&serial));
-  const dirty=saved?saved.fingerprint!==fingerprint:hasInput;
-  const refreshArchive=async()=>{
-    try{
-      const snapshot=await refreshSharedTaxArchive();
-      setArchive(snapshot.records);setNextSerial(snapshot.next);setCentralCount(snapshot.records.filter(row=>row.shared).length);setSharedOnline(snapshot.online);setArchiveError(snapshot.warning);setSequenceReady(snapshot.online||!!snapshot.next);
-      return snapshot;
-    }catch{setSharedOnline(false);setSequenceReady(false);setArchive([]);setNextSerial('');setCentralCount(0);setArchiveError('تعذر قراءة السجل المشترك. تحقق من صلاحية الدخول والاتصال.');return undefined;}
-  };
-  useEffect(()=>{if(sequenceReady&&!saved&&!pending&&!archiveBusy)setSerial(current=>resolveTaxDraftSerial(current,nextSerial,centralCount,sharedOnline));},[sequenceReady,saved,pending,nextSerial,centralCount,sharedOnline,archiveBusy]);
-  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(dirty||archiveLock.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty]);
-  const filteredArchive=archive.filter(r=>[r.serial,r.customer,r.date].join(' ').toLowerCase().includes(archiveQuery.trim().toLowerCase()));
-  const archivePageSize=availableHeight<460?3:compact?5:8;
-  const archivePages=Math.max(1,Math.ceil(filteredArchive.length/archivePageSize));
-  const currentArchivePage=Math.min(archivePage,archivePages-1);
-  const active = lines.filter(l => l.item.trim() || l.qty !== '' || l.price !== '');
-  const customerWanted = headerSizes.customer ?? autoItemSize(customer,size);
-  const addressWanted = headerSizes.address ?? headerSizes.customer ?? autoItemSize(address,size);
-  const changeContactSize=(delta:number)=>setHeaderSizes(old=>({...old,customer:clampSize(customerWanted+delta),address:clampSize(customerWanted+delta)}));
-  const customerSize = useMemo(() => {
-    const ctx = document.createElement('canvas').getContext('2d');
-    return ctx ? fitSize(ctx,customer,608,customerWanted,style,fontReady,40,playpenWeight) : customerWanted;
-  },[customer,customerWanted,style,fontReady,playpenWeight]);
-  const rowSizes = useMemo(() => {
-    const ctx=document.createElement('canvas').getContext('2d');
-    return lines.map(l=>{
-      const wanted=l.fontSize ?? autoItemSize(l.item,size);
-      return ctx ? fitSize(ctx,l.item,373,wanted,style,fontReady,34,playpenWeight) : wanted;
-    });
-  },[lines,size,style,fontReady,playpenWeight]);
-  const validLine = (l: Line) => !!l.item.trim() && l.qty !== '' && l.price !== '' && Number.isFinite(Number(l.qty)) && Number(l.qty) > 0 && Number.isFinite(Number(l.price)) && Number(l.price) >= 0 && Number(l.price) <= 999999 && Number(l.qty) <= 999999 && Math.abs(Number(l.price)*100 - Math.round(Number(l.price)*100)) < 0.000001;
-  const lineAmount = (l: Line) => cents((Number(l.qty) || 0) * (Number(l.price) || 0));
-  const total = active.reduce((sum,l) => sum + lineAmount(l),0);
-  const tax = Math.round(total * (Number(effectiveVat) || 0) / 100);
-  const grand = total + tax;
-  const amountWords = words.trim() || tafqeet(grand/100, 'شيكل', 'أغورة');
-  const saveBlockReason =
-    stampUploading ? 'انتظر اعتماد الختم.' :
-    !pendingReady ? 'انتظر قراءة الطلبات المحفوظة.' :
-    pending ? 'يوجد طلب سابق يحتاج إلى تأكيد أو مراجعة.' :
-    !sequenceReady ? 'انتظر قراءة الترقيم المركزي.' :
-    !image ? 'انتظر تحميل نموذج الفاتورة.' :
-    applyStamp&&!stampImage ? 'الختم غير جاهز؛ انتظر تحميله أو ألغِ علامة وضع الختم.' :
-    !fontReady ? 'انتظر تحميل الخط المختار.' :
-    !/^\d{1,12}$/.test(serial) ? 'رقم الفاتورة غير متاح أو غير صحيح.' :
-    !date||!date.startsWith('20') ? 'أدخل تاريخًا صحيحًا.' :
-    !customer.trim() ? 'أدخل اسم العميل.' :
-    active.length===0 ? 'أضف بندًا واحدًا على الأقل.' :
-    !active.every(validLine) ? 'راجع اسم الصنف والكمية وسعر الوحدة في كل بند مدخل.' :
-    active.length+(note.trim()?1:0)>MAX ? 'عدد البنود يتجاوز مساحة النموذج.' :
-    !Number.isFinite(Number(effectiveVat))||Number(effectiveVat)<0||Number(effectiveVat)>100 ? 'نسبة الضريبة يجب أن تكون بين 0 و100.' :
-    !Number.isFinite(grand)||grand>9999999999 ? 'إجمالي الفاتورة يتجاوز الحد المسموح.' : '';
-  const ready = !saveBlockReason;
-
-  useEffect(() => {
-    setImage(null);
-    if (!template) return;
-    let stopped = false;
-    const img = new Image();
-    img.onload = () => {
-      if (stopped) return;
-      if (Math.abs(img.width / img.height - W / H) > 0.025) { setMessage('أبعاد النموذج الأصلي المدمج غير صحيحة.'); return; }
-      setImage(img);
-    };
-    img.onerror = () => { if (!stopped) setMessage('تعذر فتح النموذج الأصلي المدمج. أعد فتح الشاشة.'); };
-    img.src = template;
-    return () => { stopped = true; };
-  }, [template]);
-
-  useEffect(() => {
-    setLoadedStamp(null);
-    setStampFailed(false);
-    if (!stampUrl) return;
-    let stopped=false;
-    const img=new Image();
-    if (!/^(data:|blob:)/i.test(stampUrl)) img.crossOrigin='anonymous';
-    img.onload=()=>{if(!stopped)setLoadedStamp({url:stampUrl,image:img});};
-    img.onerror=()=>{if(!stopped)setStampFailed(true);};
-    img.src=stampUrl;
-    return ()=>{stopped=true;};
-  },[stampUrl]);
-
-  useEffect(() => {
-    setLoadedStyle(null);
-    if (!font) return;
-    let stopped = false;
-    let face: FontFace | undefined;
-    (async () => {
-      try {
-        face = new FontFace(fontNames[style], 'url(' + font + ')', {weight:style==='lemonada'||style==='marhey'?'300 700':style==='playpen'?'100 800':'400',featureSettings});
-        await face.load();
-        if (stopped) return;
-        document.fonts.add(face);
-        setLoadedStyle(fontKey);
-      } catch { if (!stopped) setMessage('تعذر تحميل الخط المدمج. أعد فتح الشاشة قبل الطباعة.'); }
-    })();
-    return () => { stopped = true; if (face) document.fonts.delete(face); };
-  }, [font,style,featureSettings,fontKey]);
-
-  const renderInvoice=(c:HTMLCanvasElement,documentSerial:string)=>{
+function renderTaxRecord(c:HTMLCanvasElement,documentSerial:string,data:TaxPrintData,image:HTMLImageElement|null,stampImage:HTMLImageElement|null,fontReady:boolean,family=fontNames[data.style]){
+    const {date,customer,address,lines,vat,note,words,size,cancelEmpty,headerSizes,style,playpenWeight,applyStamp}=data;
+    const effectiveVat=vat.trim()===''?'0':vat;
+    const active=lines.filter(l=>l.item.trim()||l.qty!==''||l.price!=='');
+    const customerWanted=headerSizes.customer??autoItemSize(customer,size);
+    const addressWanted=headerSizes.address??headerSizes.customer??autoItemSize(address,size);
+    const lineAmount=(l:Line)=>cents((Number(l.qty)||0)*(Number(l.price)||0));
+    const total=active.reduce((sum,l)=>sum+lineAmount(l),0);
+    const tax=Math.round(total*(Number(effectiveVat)||0)/100),grand=total+tax;
+    const amountWords=words.trim()||tafqeet(grand/100,'شيكل','أغورة');
     if(!image)return false;
     c.width = 2048; c.height = 2910;
     const ctx = c.getContext('2d');
@@ -246,7 +75,7 @@ export const TaxInvoicePrintView: React.FC = () => {
       ctx.fillStyle = '#153b9e';
       // Measure and fit complete Arabic phrases, preserving contextual shaping.
       ctx.textBaseline = 'alphabetic';
-      fitSize(ctx,value,width,sz,style,fontReady,maxHeight,playpenWeight);
+      fitSize(ctx,value,width,sz,style,fontReady,maxHeight,playpenWeight,family);
       const ink=ctx.measureText(value);
       const baseline=y+(ink.actualBoundingBoxAscent-ink.actualBoundingBoxDescent)/2;
       ctx.fillText(value,x,baseline,width - 4);
@@ -349,6 +178,211 @@ export const TaxInvoicePrintView: React.FC = () => {
     }
     return true;
   };
+
+
+const loadTaxImage=(src:string)=>new Promise<HTMLImageElement>((resolve,reject)=>{
+ const image=new Image();image.onload=()=>resolve(image);image.onerror=()=>reject(Error('TAX_ASSET_LOAD_FAILED'));image.src=src;
+});
+const taxCanvasBlob=(canvas:HTMLCanvasElement)=>new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('IMAGE_SAVE_FAILED')),'image/png'));
+async function taxRecordImage(record:TaxPrintRecord):Promise<string>{
+ if(record.renderedPng.size)return readSavedImage(record.renderedPng);
+ if(record.templateVersion!=='tax-v1')throw Error('TAX_LEGACY_IMAGE_REQUIRED');
+ const d=record.data;
+ const family='TaxArchivePrint_'+crypto.randomUUID().replace(/-/g,'');
+ const font=new URL(import.meta.env.BASE_URL+'fonts/tax-invoice/'+fontFiles[d.style],document.baseURI).href;
+ const featureSettings=d.style==='playpen'?'"calt" '+(d.contextual?'1':'0')+', "ss01" '+(d.alternate==='ss01'?'1':'0')+', "ss02" '+(d.alternate==='ss02'?'1':'0'):'normal';
+ const face=new FontFace(family,'url('+font+')',{weight:d.style==='lemonada'||d.style==='marhey'?'300 700':d.style==='playpen'?'100 800':'400',featureSettings});
+ const [image,stamp]=await Promise.all([loadTaxImage(templateUrl),d.applyStamp?loadTaxImage(record.stampData):Promise.resolve(null),face.load()]);
+ document.fonts.add(face);
+ try{
+  const canvas=document.createElement('canvas');
+  if(!renderTaxRecord(canvas,record.serial,d,image,stamp,true,family))throw Error('IMAGE_SAVE_FAILED');
+  return await readSavedImage(await taxCanvasBlob(canvas));
+ }finally{document.fonts.delete(face);}
+}
+
+async function downloadTaxPdf(record:TaxPrintRecord){
+ const dataUrl=await taxRecordImage(record);
+ const pdf=await buildTaxInvoiceTwoUpPdf(dataUrl);
+ pdf.save('tax-invoice-'+record.serial+'.pdf');
+}
+
+export const TaxInvoicePrintView: React.FC = () => {
+  const template = templateUrl;
+  const { settings,updateSettings,hasPermission } = useAccounting();
+  const canReplaceStamp=hasPermission('view_settings')&&hasPermission('edit');
+  const [savedStamp,setSavedStamp]=useState<string|null>(null);
+  const stampUrl = savedStamp ?? (settings.stampUrl?.trim() || '');
+  const [style,setStyle] = useState<HandStyle>('playpen');
+  const [playpenWeight,setPlaypenWeight] = useState(300);
+  const [contextual,setContextual] = useState(true);
+  const [alternate,setAlternate] = useState<'standard'|'ss01'|'ss02'>('standard');
+  const featureSettings = style==='playpen' ? '"calt" '+(contextual?'1':'0')+', "ss01" '+(alternate==='ss01'?'1':'0')+', "ss02" '+(alternate==='ss02'?'1':'0') : 'normal';
+  const fontKey = style+':'+featureSettings;
+  const [loadedStyle,setLoadedStyle] = useState<string | null>(null);
+  const fontReady = loadedStyle === fontKey;
+  const font = new URL(import.meta.env.BASE_URL + 'fonts/tax-invoice/' + fontFiles[style], document.baseURI).href;
+  const [image, setImage] = useState<HTMLImageElement | null>(null);
+  const [loadedStamp,setLoadedStamp] = useState<{url:string;image:HTMLImageElement} | null>(null);
+  const stampImage = loadedStamp?.url === stampUrl ? loadedStamp.image : null;
+  const [stampChoice,setApplyStamp] = useState<boolean|null>(null);
+  const applyStamp=stampChoice??!!stampUrl;
+  const [stampUploading,setStampUploading]=useState(false);
+  const [stampFailed,setStampFailed] = useState(false);
+  const [serial, setSerial] = useState('');
+  const [nextSerial,setNextSerial]=useState('');
+  const [sequenceReady,setSequenceReady]=useState(false);
+  const [centralCount,setCentralCount]=useState(0);
+  const [initialDate,setInitialDate]=useState(todayTaxDate);
+  const [date, setDate] = useState(initialDate);
+  const [customer, setCustomer] = useState('');
+  const [address, setAddress] = useState('');
+  const [lines, setLines] = useState<Line[]>([blank()]);
+  const [vat, setVat] = useState('0');
+  const effectiveVat=vat.trim()===''?'0':vat;
+  const [note, setNote] = useState('');
+  const [words, setWords] = useState('');
+  const [size, setSize] = useState(27);
+  const [cancelEmpty, setCancelEmpty] = useState(true);
+  const [headerSizes, setHeaderSizes] = useState<Partial<Record<HeaderFontKey, number>>>({});
+  const [message, setMessage] = useState('');
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [tab,setTab]=useState<'edit'|'archive'>('edit');
+  const [fontSizeTarget,setFontSizeTarget]=useState<HeaderFontKey>('total');
+  const [rowPage,setRowPage]=useState(0);
+  const [archivePage,setArchivePage]=useState(0);
+  const [archiveQuery,setArchiveQuery]=useState('');
+  const [archive,setArchive]=useState<TaxPrintSummary[]>([]);
+  const [archiveBusy,setArchiveBusy]=useState(false);
+  const [pending,setPending]=useState<TaxPending|undefined>();
+  const [confirmRejectedId,setConfirmRejectedId]=useState<string|null>(null);
+  const [sharedOnline,setSharedOnline]=useState(false);
+  const [dataOnlyVersion,setDataOnlyVersion]=useState<'tax-v1'|undefined>();
+  const [pendingReady,setPendingReady]=useState(false);
+  const [saved,setSaved]=useState<{id:string;createdAt:string;updatedAt:string;fingerprint:string}|null>(null);
+  const [archiveError,setArchiveError]=useState('');
+  const [lastSavedId,setLastSavedId]=useState<string|null>(null);
+  const [lastSavedSerial,setLastSavedSerial]=useState('');
+  const previewArea=useRef<HTMLDivElement>(null);
+  const [previewWidth,setPreviewWidth]=useState(0);
+  const archiveLock=useRef(false);
+  const [availableHeight,setAvailableHeight]=useState(650);
+  const compact=availableHeight<590;
+  const host=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    const el=host.current;if(!el)return;
+    const resize=()=>setAvailableHeight(el.clientHeight);
+    resize();const ob=new ResizeObserver(resize);ob.observe(el);return()=>ob.disconnect();
+  },[]);
+  useEffect(()=>{
+    const area=previewArea.current;if(!area)return;
+    const measure=()=>setPreviewWidth(Math.floor(Math.min(area.clientWidth,area.clientHeight*W/H)));
+    measure();const ob=new ResizeObserver(measure);ob.observe(area);return()=>ob.disconnect();
+  },[]);
+  const perPage=Math.min(7,Math.max(1,Math.floor((availableHeight-320)/40)));
+  const visiblePage=Math.min(rowPage,Math.max(0,Math.ceil(lines.length/perPage)-1));
+  const data:TaxPrintData={serial,date,customer,address,lines,vat:effectiveVat,note,words,size,cancelEmpty,headerSizes,style,playpenWeight,contextual,alternate,applyStamp};
+  const fingerprint=JSON.stringify(data);
+  const hasInput=!!((date!==initialDate)||customer||address||effectiveVat!=='0'||note||words||lines.some(l=>l.item||l.qty||l.price)||(!nextSerial&&serial));
+  const dirty=saved?saved.fingerprint!==fingerprint:hasInput;
+  const refreshArchive=async()=>{
+    try{
+      const snapshot=await refreshSharedTaxArchive();
+      setDataOnlyVersion(snapshot.dataOnlyVersion);setArchive(snapshot.records);setNextSerial(snapshot.next);setCentralCount(snapshot.records.filter(row=>row.shared).length);setSharedOnline(snapshot.online);setArchiveError(snapshot.warning);setSequenceReady(snapshot.online||!!snapshot.next);
+      return snapshot;
+    }catch{setSharedOnline(false);setSequenceReady(false);setArchive([]);setNextSerial('');setCentralCount(0);setArchiveError('تعذر قراءة السجل المشترك. تحقق من صلاحية الدخول والاتصال.');return undefined;}
+  };
+  useEffect(()=>{if(sequenceReady&&!saved&&!pending&&!archiveBusy)setSerial(current=>resolveTaxDraftSerial(current,nextSerial,centralCount,sharedOnline));},[sequenceReady,saved,pending,nextSerial,centralCount,sharedOnline,archiveBusy]);
+  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(dirty||archiveLock.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty]);
+  const filteredArchive=archive.filter(r=>[r.serial,r.customer,r.date].join(' ').toLowerCase().includes(archiveQuery.trim().toLowerCase()));
+  const archivePageSize=availableHeight<460?3:compact?5:8;
+  const archivePages=Math.max(1,Math.ceil(filteredArchive.length/archivePageSize));
+  const currentArchivePage=Math.min(archivePage,archivePages-1);
+  const active = lines.filter(l => l.item.trim() || l.qty !== '' || l.price !== '');
+  const customerWanted = headerSizes.customer ?? autoItemSize(customer,size);
+  const addressWanted = headerSizes.address ?? headerSizes.customer ?? autoItemSize(address,size);
+  const changeContactSize=(delta:number)=>setHeaderSizes(old=>({...old,customer:clampSize(customerWanted+delta),address:clampSize(customerWanted+delta)}));
+  const customerSize = useMemo(() => {
+    const ctx = document.createElement('canvas').getContext('2d');
+    return ctx ? fitSize(ctx,customer,608,customerWanted,style,fontReady,40,playpenWeight) : customerWanted;
+  },[customer,customerWanted,style,fontReady,playpenWeight]);
+  const rowSizes = useMemo(() => {
+    const ctx=document.createElement('canvas').getContext('2d');
+    return lines.map(l=>{
+      const wanted=l.fontSize ?? autoItemSize(l.item,size);
+      return ctx ? fitSize(ctx,l.item,373,wanted,style,fontReady,34,playpenWeight) : wanted;
+    });
+  },[lines,size,style,fontReady,playpenWeight]);
+  const validLine = (l: Line) => !!l.item.trim() && l.qty !== '' && l.price !== '' && Number.isFinite(Number(l.qty)) && Number(l.qty) > 0 && Number.isFinite(Number(l.price)) && Number(l.price) >= 0 && Number(l.price) <= 999999 && Number(l.qty) <= 999999 && Math.abs(Number(l.price)*100 - Math.round(Number(l.price)*100)) < 0.000001;
+  const lineAmount = (l: Line) => cents((Number(l.qty) || 0) * (Number(l.price) || 0));
+  const total = active.reduce((sum,l) => sum + lineAmount(l),0);
+  const tax = Math.round(total * (Number(effectiveVat) || 0) / 100);
+  const grand = total + tax;
+  const amountWords = words.trim() || tafqeet(grand/100, 'شيكل', 'أغورة');
+  const saveBlockReason =
+    stampUploading ? 'انتظر اعتماد الختم.' :
+    !pendingReady ? 'انتظر قراءة الطلبات المحفوظة.' :
+    pending ? 'يوجد طلب سابق يحتاج إلى تأكيد أو مراجعة.' :
+    !sequenceReady ? 'انتظر قراءة الترقيم المركزي.' :
+    !image ? 'انتظر تحميل نموذج الفاتورة.' :
+    applyStamp&&!stampImage ? 'الختم غير جاهز؛ انتظر تحميله أو ألغِ علامة وضع الختم.' :
+    !fontReady ? 'انتظر تحميل الخط المختار.' :
+    !/^\d{1,12}$/.test(serial) ? 'رقم الفاتورة غير متاح أو غير صحيح.' :
+    !date||!date.startsWith('20') ? 'أدخل تاريخًا صحيحًا.' :
+    !customer.trim() ? 'أدخل اسم العميل.' :
+    active.length===0 ? 'أضف بندًا واحدًا على الأقل.' :
+    !active.every(validLine) ? 'راجع اسم الصنف والكمية وسعر الوحدة في كل بند مدخل.' :
+    active.length+(note.trim()?1:0)>MAX ? 'عدد البنود يتجاوز مساحة النموذج.' :
+    !Number.isFinite(Number(effectiveVat))||Number(effectiveVat)<0||Number(effectiveVat)>100 ? 'نسبة الضريبة يجب أن تكون بين 0 و100.' :
+    !Number.isFinite(grand)||grand>9999999999 ? 'إجمالي الفاتورة يتجاوز الحد المسموح.' : '';
+  const ready = !saveBlockReason;
+
+  useEffect(() => {
+    setImage(null);
+    if (!template) return;
+    let stopped = false;
+    const img = new Image();
+    img.onload = () => {
+      if (stopped) return;
+      if (Math.abs(img.width / img.height - W / H) > 0.025) { setMessage('أبعاد النموذج الأصلي المدمج غير صحيحة.'); return; }
+      setImage(img);
+    };
+    img.onerror = () => { if (!stopped) setMessage('تعذر فتح النموذج الأصلي المدمج. أعد فتح الشاشة.'); };
+    img.src = template;
+    return () => { stopped = true; };
+  }, [template]);
+
+  useEffect(() => {
+    setLoadedStamp(null);
+    setStampFailed(false);
+    if (!stampUrl) return;
+    let stopped=false;
+    const img=new Image();
+    if (!/^(data:|blob:)/i.test(stampUrl)) img.crossOrigin='anonymous';
+    img.onload=()=>{if(!stopped)setLoadedStamp({url:stampUrl,image:img});};
+    img.onerror=()=>{if(!stopped)setStampFailed(true);};
+    img.src=stampUrl;
+    return ()=>{stopped=true;};
+  },[stampUrl]);
+
+  useEffect(() => {
+    setLoadedStyle(null);
+    if (!font) return;
+    let stopped = false;
+    let face: FontFace | undefined;
+    (async () => {
+      try {
+        face = new FontFace(fontNames[style], 'url(' + font + ')', {weight:style==='lemonada'||style==='marhey'?'300 700':style==='playpen'?'100 800':'400',featureSettings});
+        await face.load();
+        if (stopped) return;
+        document.fonts.add(face);
+        setLoadedStyle(fontKey);
+      } catch { if (!stopped) setMessage('تعذر تحميل الخط المدمج. أعد فتح الشاشة قبل الطباعة.'); }
+    })();
+    return () => { stopped = true; if (face) document.fonts.delete(face); };
+  }, [font,style,featureSettings,fontKey]);
+
+  const renderInvoice=(c:HTMLCanvasElement,documentSerial:string)=>renderTaxRecord(c,documentSerial,data,image,stampImage,fontReady);
   // Coalesce rapid edits; final print/save still renders immediately at full resolution.
   useEffect(()=>{const timer=window.setTimeout(()=>{if(canvas.current)renderInvoice(canvas.current,serial);},250);return()=>window.clearTimeout(timer);},[image,fontReady,style,serial,date,customer,customerWanted,address,addressWanted,lines,vat,note,words,size,headerSizes,cancelEmpty,playpenWeight,stampImage,applyStamp]);
 
@@ -363,7 +397,7 @@ export const TaxInvoicePrintView: React.FC = () => {
     setMessage('تم تأكيد حفظ الفاتورة '+record.serial+' في السجل المشترك.'+(!p.expectedUpdatedAt&&next?' — الرقم التالي '+next:''));
     // The committed record is kept locally until the user has a chance to export.
     if(p.action==='pdf'||p.action==='print'){
-      try{if(p.action==='pdf')await downloadTaxPdf(record);else await printImage(await readSavedImage(record.renderedPng));}
+      try{if(p.action==='pdf')await downloadTaxPdf(record);else await printImage(await taxRecordImage(record));}
       catch{setMessage('تم حفظ الفاتورة '+record.serial+' مركزيًا، لكن تعذر إخراج المستند. أعد الإخراج من السجل.');}
     }
     await acknowledgeTaxPending(p);setPending(undefined);
@@ -386,12 +420,12 @@ export const TaxInvoicePrintView: React.FC = () => {
     try{
       // Fresh server sequence immediately before rendering a new invoice. Never change an existing invoice's number.
       // Existing invoices keep their confirmed serial; the server checks their revision.
-      const snapshot=saved?undefined:await refreshArchive();
-      if(!saved&&!snapshot)throw Error('TAX_SEQUENCE_UNAVAILABLE');
-      const documentSerial=saved?serial:resolveTaxDraftSerial(serial,snapshot!.next,snapshot!.records.filter(row=>row.shared).length,snapshot!.online);
+      const snapshot=saved||dataOnlyVersion?undefined:await refreshArchive();
+      if(!saved&&!dataOnlyVersion&&!snapshot)throw Error('TAX_SEQUENCE_UNAVAILABLE');
+      const documentSerial=saved||dataOnlyVersion?serial:resolveTaxDraftSerial(serial,snapshot!.next,snapshot!.records.filter(row=>row.shared).length,snapshot!.online);
       if(!/^\d{1,12}$/.test(documentSerial))throw Error('TAX_SEQUENCE_UNAVAILABLE');
       if(!saved)setSerial(documentSerial);
-      const output=document.createElement('canvas');if(!renderInvoice(output,documentSerial))throw Error('IMAGE_SAVE_FAILED');
+      const format=dataOnlyVersion??snapshot?.dataOnlyVersion;
       let stampData='';
       if(applyStamp){
         if(!stampImage)throw Error('STAMP_NOT_READY');
@@ -399,9 +433,11 @@ export const TaxInvoicePrintView: React.FC = () => {
         const ctx=stamp.getContext('2d');if(!ctx)throw Error('STAMP_CONTEXT');
         ctx.drawImage(stampImage,0,0);stampData=stamp.toDataURL('image/png');
       }
-      const renderedPng=await new Promise<Blob>((resolve,reject)=>output.toBlob(b=>b?resolve(b):reject(Error('IMAGE_SAVE_FAILED')),'image/png'));
+      let renderedPng=new Blob();
+      // Legacy servers still require a raster. New servers receive only the versioned inputs.
+      if(!format){const output=document.createElement('canvas');if(!renderInvoice(output,documentSerial))throw Error('IMAGE_SAVE_FAILED');renderedPng=await taxCanvasBlob(output);}
       const now=new Date().toISOString();
-      const record:TaxPrintRecord={id:saved?.id||crypto.randomUUID(),createdAt:saved?.createdAt||now,updatedAt:now,data:{...data,serial:documentSerial},stampData,totalCents:grand,renderedPng,serial:documentSerial};
+      const record:TaxPrintRecord={id:saved?.id||crypto.randomUUID(),createdAt:saved?.createdAt||now,updatedAt:now,data:{...data,serial:documentSerial},stampData,totalCents:grand,renderedPng,serial:documentSerial,...(format?{templateVersion:format}:{})};
       const p=await queueTaxSave(record,saved?.updatedAt,action);
       setPending(p);
       const result=await flushTaxPending();setPending(result||p);
@@ -455,7 +491,7 @@ export const TaxInvoicePrintView: React.FC = () => {
     try{
       // Recovery copy of rejected data, deliberately not an issued invoice/PDF.
       const record=pending.record;
-      const blob=new Blob([JSON.stringify({...record,renderedPng:await readSavedImage(record.renderedPng),status:'rejected-recovery-only',requestId:pending.requestId,error:pending.error})],{type:'application/json'});
+      const blob=new Blob([JSON.stringify({...record,renderedPng:record.renderedPng.size?await readSavedImage(record.renderedPng):'',status:'rejected-recovery-only',requestId:pending.requestId,error:pending.error})],{type:'application/json'});
       const url=URL.createObjectURL(blob);const link=document.createElement('a');
       link.href=url;link.download='tax-rejected-recovery-'+record.serial+'.json';document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
       setMessage('تم طلب تنزيل نسخة استرداد للطلب المرفوض (ليست فاتورة معتمدة).');
@@ -467,7 +503,7 @@ export const TaxInvoicePrintView: React.FC = () => {
     if(archiveLock.current)return;
     try{
       const p=await getTaxPending();if(archiveLock.current)return;setPending(p);setPendingReady(true);
-      if(p?.status==='done'){await retryPending();return;}
+      if(p?.status==='done'||p?.status==='pending'){await retryPending();return;}
       await refreshArchive();
     }catch{setArchiveError('تعذر قراءة الطلب المحلي؛ لا تحذف بيانات الموقع.');}
   };
@@ -480,7 +516,7 @@ export const TaxInvoicePrintView: React.FC = () => {
     if(pending||archiveLock.current||(dirty&&!window.confirm('توجد تعديلات غير محفوظة. هل تريد فتح فاتورة أخرى؟')))return;
     archiveLock.current=true;setArchiveBusy(true);
     try{
-      const r=await readSharedTaxRecord(id,archive.find(row=>row.id===id)?.shared!==false);if(!r)throw Error('NOT_FOUND');
+      const r=await readSharedTaxRecord(id,archive.find(row=>row.id===id)?.shared!==false,true);if(!r)throw Error('NOT_FOUND');
       if(!r.shared)throw Error('TAX_LEGACY_NOT_SYNCED');
       loadFields(r);
       setSaved({id:r.id,createdAt:r.createdAt,updatedAt:r.updatedAt,fingerprint:JSON.stringify(r.data)});
@@ -492,7 +528,7 @@ export const TaxInvoicePrintView: React.FC = () => {
     if(archiveLock.current)return;archiveLock.current=true;setArchiveBusy(true);
     try{
       const r=await readSharedTaxRecord(id,archive.find(row=>row.id===id)?.shared!==false);if(!r)throw Error('NOT_FOUND');
-      if(action==='print'){await printImage(await readSavedImage(r.renderedPng));return;}
+      if(action==='print'){await printImage(await taxRecordImage(r));return;}
       await downloadTaxPdf(r);
     }catch{setArchiveError('تعذر إخراج النسخة المحفوظة.');}finally{archiveLock.current=false;setArchiveBusy(false);}
   };
