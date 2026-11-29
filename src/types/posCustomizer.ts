@@ -297,7 +297,7 @@ export const DEFAULT_POS_BUTTONS: PosCustomButton[] = [
 
 const CORE_POS_SHORTCUTS:Partial<Record<PosButtonActionType,string>>={
   save_invoice:'Ctrl+S',save_and_print:'Ctrl+C',quick_pay_cash:'Alt+S',
-  pay_cash_and_print:'Alt+C',new_invoice:'Ctrl+N'
+  pay_cash_and_print:'Alt+C',new_invoice:'Ctrl+N',hold_invoice:'F9'
 };
 function normalizeCoreShortcut(btn:PosCustomButton):PosCustomButton{
   const shortcut=CORE_POS_SHORTCUTS[btn.actionType];

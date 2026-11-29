@@ -3195,7 +3195,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Hold (F9): never clear current POS values before verified PostgreSQL save.
   const handleHoldInvoice = async () => {
-    if(heldOperationRef.current||heldBusy)return;
+    if(heldOperationRef.current||heldBusy||posSaveUiInFlightRef.current)return;
     if(!currentUser?.id){alert('يرجى تسجيل الدخول أولاً لحفظ المعلّق باسم مستخدمه.');return;}
     if(heldLoading){alert('جاري تحميل الفواتير المعلقة من قاعدة البيانات.');return;}
     if(currentEditingInvoiceIdRef.current||editingPosInvoiceId){
@@ -3248,6 +3248,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       resumedHeldInvoiceIdRef.current=null;
       // This reset is deliberately AFTER the server receipt.
       handleClearInvoiceDirect(true);
+      setIsDailyInvoicesOpen(false);
+      setDailyFocusRequest(value=>value+1);
       setPaymentNotes('');setPaymentMethod('cash');setTransactionType('cash');
       setDiscountType('amount');setInvoiceWorkflowStatus('new');
       setCashTreasuryCode('CASH-1101');setBankTreasuryCode('');
@@ -3259,6 +3261,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       if(localBackupSaved && (allowLocalHoldForLeaveRef.current||isHeldTransportUnavailable(error))){
         resumedHeldInvoiceIdRef.current=null;
         handleClearInvoiceDirect(true);
+      setIsDailyInvoicesOpen(false);
+      setDailyFocusRequest(value=>value+1);
         setPaymentNotes('');setPaymentMethod('cash');setTransactionType('cash');
         alert('تم تعليق الفاتورة محلياً على هذا الجهاز، لكن PostgreSQL لم يؤكد حفظها بعد. راجع قائمة المعلّقات بعد عودة الاتصال.');
         return true;
@@ -3839,19 +3843,25 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         else handleStartNewInvoice();
         return;
       }
-      // Retain unrelated custom shortcuts and add-row/hold, not obsolete payment aliases.
+      // F9 is reserved for hold, even when an old profile assigns it elsewhere.
+      if(matchKeyboardShortcut(e,'F9')){
+        e.preventDefault();e.stopPropagation();
+        if(e.repeat || posSaveUiInFlightRef.current || heldOperationRef.current)return;
+        void handleHoldInvoice();
+        return;
+      }
+      // Retain unrelated custom shortcuts and add-row, not obsolete payment aliases.
       if (matchKeyboardShortcut(e,'Ctrl+Enter') || matchKeyboardShortcut(e,'F10')) return;
       const matchingBtn = posButtons.find(b => b.isVisible && b.shortcut &&
-        !['save_invoice','save_and_print','quick_pay_cash','pay_cash_and_print','new_invoice'].includes(b.actionType) &&
+        !['save_invoice','save_and_print','quick_pay_cash','pay_cash_and_print','new_invoice','hold_invoice'].includes(b.actionType) &&
         matchKeyboardShortcut(e,b.shortcut) &&
         !(keyTarget?.closest('input,textarea,select,[contenteditable="true"]') &&
           !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length===1));
-      if(matchingBtn || matchKeyboardShortcut(e,'F2') || matchKeyboardShortcut(e,'F9')){
+      if(matchingBtn || matchKeyboardShortcut(e,'F2')){
         e.preventDefault();e.stopPropagation();
         if(e.repeat || posSaveUiInFlightRef.current || heldOperationRef.current)return;
         if(matchingBtn)handleExecuteButtonAction(matchingBtn);
-        else if(matchKeyboardShortcut(e,'F2'))handleAddNewRow();
-        else void handleHoldInvoice();
+        else handleAddNewRow();
       }
     };
     window.addEventListener('keydown', handleKeyDown, { capture: true });

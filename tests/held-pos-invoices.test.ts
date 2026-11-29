@@ -76,3 +76,16 @@ test('hold save checks the entire persisted JSON body, not only the id',()=>{
  assert.match(service,/heldSnapshotsMatch\(snapshot,stored\)/);
  assert.match(service,/HELD_INVOICE_SNAPSHOT_MISMATCH/);
 });
+
+test('F9 is reserved for hold, never a customized financial action, and restores focus after a durable hold',()=>{
+ const pos=src('src/components/PosView.tsx');
+ const keys=pos.slice(pos.indexOf('// Keyboard Shortcuts (Ctrl+S'),pos.indexOf('  const isPhone ='));
+ const hold=keys.indexOf("if(matchKeyboardShortcut(e,'F9'))");
+ assert.ok(hold>=0 && hold<keys.indexOf('const matchingBtn'));
+ assert.match(keys.slice(hold),/e.repeat \|\| posSaveUiInFlightRef.current \|\| heldOperationRef.current/);
+ assert.match(keys.slice(hold),/void handleHoldInvoice\(\)/);
+ const action=pos.slice(pos.indexOf('const handleHoldInvoice = async'),pos.indexOf('// Resuming leaves the PostgreSQL snapshot intact'));
+ assert.match(action,/heldOperationRef.current\|\|heldBusy\|\|posSaveUiInFlightRef.current/);
+ assert.ok(action.indexOf('setDailyFocusRequest(value=>value+1)')>action.indexOf("await saveCentralHeldInvoice('desktop',confirmedHeld)"));
+ assert.match(src('src/types/posCustomizer.ts'),/hold_invoice:'F9'/);
+});
