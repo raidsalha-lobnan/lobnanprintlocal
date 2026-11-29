@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import 'fake-indexeddb/auto';
 import {saveTaxPrintRecord,readTaxPrintRecord,listTaxPrintRecords,type TaxPrintRecord} from '../src/services/taxPrintArchive';
 test('print archive preserves full document without using accounting storage, rejects duplicate serials and stale edits',async()=>{
- const id=crypto.randomUUID();const serial=String(Date.now());
+ const id=crypto.randomUUID();const serial='0000316';
  const r={id,serial,createdAt:'2026-11-28',updatedAt:'2026-11-28',data:{serial,date:'2026-11-28',customer:'عميل',lines:[{item:'طباعة',qty:'2',price:'5',fontSize:30}],style:'playpen',applyStamp:true},stampData:'data:image/png;base64,AAA',totalCents:1000,renderedPng:new Blob(['test'],{type:'image/png'})} as TaxPrintRecord;
  await saveTaxPrintRecord(r);
  const saved=await readTaxPrintRecord(id);assert.deepEqual(saved?.data,r.data);assert.equal(saved?.stampData,r.stampData);assert.equal(saved?.renderedPng.size,4);
