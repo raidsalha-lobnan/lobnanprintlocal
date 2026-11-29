@@ -49,6 +49,9 @@ export const OfficialStamp: React.FC<OfficialStampProps> = ({
         <img
           src={stampUrl}
           alt="Official Stamp"
+          loading="eager"
+          decoding="sync"
+          data-official-stamp-image="true"
           className="w-full h-full object-contain rounded-full filter contrast-125 saturate-110 opacity-95 mix-blend-multiply"
           style={{
             maxWidth: '100%',

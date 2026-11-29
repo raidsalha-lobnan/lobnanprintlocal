@@ -533,7 +533,7 @@ textarea::selection {
     overflow: visible !important;
   }
 
-  /* 6. Official Stamp 3.5cm Circular Print & Stamp Effect */
+  /* 6. Official stamp: render the actual uploaded image without PDF compositing effects. */
   .official-stamp,
   .stamp-cm,
   [data-stamp-cm="true"] {
@@ -544,7 +544,10 @@ textarea::selection {
     max-width: 3.5cm !important;
     max-height: 3.5cm !important;
     border-radius: 50% !important;
-    mix-blend-mode: multiply !important;
+    mix-blend-mode: normal !important;
+    filter: none !important;
+    opacity: 1 !important;
+    visibility: visible !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
     display: inline-flex !important;
@@ -561,7 +564,10 @@ textarea::selection {
     max-height: 3.5cm !important;
     object-fit: contain !important;
     border-radius: 50% !important;
-    mix-blend-mode: multiply !important;
+    mix-blend-mode: normal !important;
+    filter: none !important;
+    opacity: 1 !important;
+    visibility: visible !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
@@ -2868,14 +2874,25 @@ td.empty-row-shaded {
   font-size:16px; font-weight:800; text-align:center;
 }
 .sales-invoice-signature-receiver { padding-top:24px; }
-.sales-invoice-stamp { position:relative; height:125px; isolation:isolate; }
-.sales-invoice-stamp > span {
-  position:absolute; top:38px; left:50%; transform:translateX(-50%);
-  z-index:1; white-space:nowrap;
+.sales-invoice-stamp {
+  display:flex; flex-direction:column; align-items:center; justify-content:flex-start;
+  gap:3px; min-height:125px; min-width:0;
 }
+.sales-invoice-stamp > span { white-space:nowrap; order:1; }
 .sales-invoice-stamp-image {
-  position:absolute; top:0; left:50%; transform:translateX(-45%);
-  z-index:2; opacity:.86; mix-blend-mode:multiply; pointer-events:none;
+  display:flex; justify-content:center; align-items:center; flex:none;
+  pointer-events:none;
+}
+@media print {
+  .sales-invoice-stamp, .sales-invoice-stamp-image {
+    visibility:visible!important; opacity:1!important; filter:none!important;
+    mix-blend-mode:normal!important; isolation:auto!important;
+    overflow:visible!important; break-inside:avoid!important;
+  }
+  .sales-invoice-stamp-image .official-stamp img {
+    display:block!important; visibility:visible!important; opacity:1!important;
+    mix-blend-mode:normal!important; filter:none!important;
+  }
 }
 .sales-invoice-page-number {
   margin-top:auto; padding-top:10px; text-align:center;
