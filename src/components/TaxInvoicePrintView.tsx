@@ -34,7 +34,7 @@ function fitSize(ctx: CanvasRenderingContext2D, text: string, width: number, des
 type HeaderFontKey = 'customer' | 'address' | 'date' | 'note' | 'total' | 'vat' | 'grand' | 'words';
 const headerFontFields: { key: HeaderFontKey; label: string }[] = [
   {key:'address',label:'العنوان'},
-  {key:'date',label:'التاريخ'}, {key:'note',label:'الملاحظات'},
+  {key:'date',label:'التاريخ'},
   {key:'total',label:'المجموع'}, {key:'vat',label:'الضريبة'},
   {key:'grand',label:'الإجمالي'}, {key:'words',label:'المبلغ بالكلمات'}
 ];
@@ -92,7 +92,7 @@ export const TaxInvoicePrintView: React.FC = () => {
   const [message, setMessage] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
   const [tab,setTab]=useState<'edit'|'archive'>('edit');
-  const [advancedStyle,setAdvancedStyle]=useState(false);
+  const [fontSizeTarget,setFontSizeTarget]=useState<HeaderFontKey>('date');
   const [rowPage,setRowPage]=useState(0);
   const [archivePage,setArchivePage]=useState(0);
   const [archiveQuery,setArchiveQuery]=useState('');
@@ -121,7 +121,7 @@ export const TaxInvoicePrintView: React.FC = () => {
     const measure=()=>setPreviewWidth(Math.floor(Math.min(area.clientWidth,area.clientHeight*W/H)));
     measure();const ob=new ResizeObserver(measure);ob.observe(area);return()=>ob.disconnect();
   },[]);
-  const perPage=Math.min(6,Math.max(1,Math.floor((availableHeight-(advancedStyle?465:320))/40)));
+  const perPage=Math.min(7,Math.max(1,Math.floor((availableHeight-320)/40)));
   const visiblePage=Math.min(rowPage,Math.max(0,Math.ceil(lines.length/perPage)-1));
   const data:TaxPrintData={serial,date,customer,address,lines,vat,note,words,size,cancelEmpty,headerSizes,style,playpenWeight,contextual,alternate,applyStamp};
   const fingerprint=JSON.stringify(data);
@@ -529,7 +529,7 @@ export const TaxInvoicePrintView: React.FC = () => {
           {lines.slice(visiblePage*perPage,(visiblePage+1)*perPage).map((l,j)=>{const i=visiblePage*perPage+j;return <tr key={i}><td><input aria-label={'الصنف '+(i+1)} className={field} value={l.item} onChange={e=>update(i,'item',e.target.value)}/></td><td><input aria-label="الكمية" className={field+' min-w-16'} type="number" min="0" step="any" value={l.qty} onChange={e=>update(i,'qty',e.target.value)}/></td><td><input aria-label="سعر الوحدة" className={field+' min-w-20'} type="number" min="0" step=".01" value={l.price} onChange={e=>update(i,'price',e.target.value)}/></td><td className="px-1 whitespace-nowrap">{fmt(lineAmount(l))}</td><td className="min-w-[115px]"><div className="flex items-center justify-center gap-1" dir="ltr"><button type="button" aria-label={'تصغير خط البند '+(i+1)} disabled={(l.fontSize ?? autoItemSize(l.item,size))<=12} className="border rounded px-2 py-1 disabled:opacity-40" onClick={()=>setLines(old=>old.map((row,j)=>j===i?{...row,fontSize:clampSize((row.fontSize ?? autoItemSize(row.item,size))-1)}:row))}>−</button><span className="tabular-nums min-w-[28px] text-center">{l.fontSize ?? autoItemSize(l.item,size)}</span><button type="button" aria-label={'تكبير خط البند '+(i+1)} disabled={(l.fontSize ?? autoItemSize(l.item,size))>=MAX_FONT_SIZE} className="border rounded px-2 py-1 disabled:opacity-40" onClick={()=>setLines(old=>old.map((row,j)=>j===i?{...row,fontSize:clampSize((row.fontSize ?? autoItemSize(row.item,size))+1)}:row))}>+</button></div><button type="button" className="block mx-auto text-xs text-blue-700" onClick={()=>setLines(old=>old.map((row,j)=>j===i?{...row,fontSize:undefined}:row))}>{l.fontSize===undefined?'تلقائي ✓':'عودة للتلقائي'}</button>{rowSizes[i]<(l.fontSize ?? autoItemSize(l.item,size))&&<span className="block text-center text-xs text-slate-500">فعلي: {rowSizes[i]}</span>}</td><td><button type="button" aria-label="حذف البند" onClick={()=>setLines(old=>old.length===1?[blank()]:old.filter((_,j)=>i!==j))}>×</button></td></tr>;})}
         </tbody></table></div>
         <div className="tax-page-nav"><button type="button" disabled={lines.length>=MAX} onClick={()=>{setRowPage(Math.floor(lines.length/perPage));setLines(old=>[...old,blank()]);}}>+ إضافة بند</button><span>{lines.length} / 15 بنداً</span><button type="button" disabled={visiblePage===0} onClick={()=>setRowPage(visiblePage-1)}>السابق</button><span>{visiblePage+1} / {Math.ceil(lines.length/perPage)}</span><button type="button" disabled={(visiblePage+1)*perPage>=lines.length} onClick={()=>setRowPage(visiblePage+1)}>التالي</button></div>
-        <label className="block">الملاحظات<input className={field} value={note} onChange={e=>setNote(e.target.value)}/></label>
+        {/* Existing archived notes are retained in data and output; new invoices have no note entry. */}
         <div className="grid grid-cols-2 gap-2"><label>نسبة الضريبة % (أدخل 0 عند عدم وجودها)<input className={field} type="number" min="0" max="100" step=".01" value={vat} onChange={e=>setVat(e.target.value)}/></label><div className="text-sm space-y-1"><div>المجموع: {fmt(total)} ₪</div><div>الضريبة: {fmt(tax)} ₪</div><strong>الإجمالي: {fmt(grand)} ₪</strong></div></div>
         <label className="block">المبلغ بالكلمات (تلقائي وقابل للتعديل)<input className={field} value={words} placeholder={amountWords} onChange={e=>setWords(e.target.value)}/></label>
         <div className="tax-inline-style">
@@ -540,10 +540,17 @@ export const TaxInvoicePrintView: React.FC = () => {
         </div>
         <div className="tax-inline-stamp"><strong>الختم الرسمي — 3.8 سم</strong><div className="tax-stamp-content">{stampImage&&applyStamp?<img src={stampUrl} alt="الختم الرسمي المعتمد"/>:<span className="text-xs text-slate-500">{stampUrl?'الختم غير ظاهر في هذه الفاتورة':'لا يوجد ختم معتمد'}</span>}<div><p>{applyStamp?'معتمد تلقائيًا':'بدون ختم'}</p>{canReplaceStamp&&<label className="tax-stamp-upload">{stampUploading?'جارٍ الاعتماد…':'إرفاق / تغيير الختم'}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={stampUploading||archiveBusy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void replaceOfficialStamp(file);}}/></label>}{saved&&<label><input type="checkbox" checked={applyStamp} disabled={!stampUrl} onChange={e=>setApplyStamp(e.target.checked)}/> ختم هذه الفاتورة</label>}</div></div>{stampFailed&&<p role="alert" className="text-red-700">تعذر تحميل الختم المعتمد؛ لم يُلغَ.</p>}</div>
         </div>
-        <details className="tax-advanced-style" open={advancedStyle} onToggle={e=>setAdvancedStyle(e.currentTarget.open)}><summary>إعدادات الخط المتقدمة وأحجام الخانات</summary>
-        {style==='playpen'&&<div className="border rounded p-2 space-y-2"><h3 className="text-sm font-medium">إعدادات Playpen للكتابة العربية</h3><label className="block text-sm">سماكة القلم: {playpenWeight}<input className="w-full" type="range" min="100" max="800" step="50" value={playpenWeight} onChange={e=>setPlaypenWeight(Number(e.target.value))}/></label><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={contextual} onChange={e=>setContextual(e.target.checked)}/> الأشكال السياقية للحروف (calt)</label><label className="block text-sm">أشكال الحروف الاختيارية<select className={field} value={alternate} onChange={e=>setAlternate(e.target.value as typeof alternate)}><option value="standard">الافتراضي</option><option value="ss01">مجموعة بدائل 1</option><option value="ss02">مجموعة بدائل 2</option></select></label><p className="text-xs text-slate-500">تتغير الأشكال حسب الحروف التي يدعمها الخط. تبقى بيانات الفاتورة كما هي.</p><button type="button" className="border rounded px-2 py-1 text-sm" onClick={()=>{setPlaypenWeight(300);setContextual(true);setAlternate('standard');}}>استعادة إعدادات الخط</button></div>}
-        <div className="tax-header-sizes"><strong>أحجام خطوط الخانات الأخرى</strong><div className="grid grid-cols-3 gap-1">{headerFontFields.map(({key,label})=><label key={key} className="text-sm">{label}<select className={field} value={headerSizes[key] ?? ''} onChange={e=>{const value=e.target.value;setHeaderSizes(old=>({...old,[key]:value===''?undefined:Number(value)}));}}><option value="">افتراضي</option>{Array.from({length:MAX_FONT_SIZE-11},(_,j)=>j+12).map(n=><option key={n} value={n}>{n}</option>)}</select></label>)}</div><button type="button" className="border rounded px-2 py-1 mt-2 text-sm" onClick={()=>{setHeaderSizes({});setLines(old=>old.map(l=>({...l,fontSize:undefined})));setSize(27);}}>إعادة الأحجام الافتراضية</button></div>
-        </details>
+        <div className="tax-compact-font-settings" role="group" aria-label="إعدادات الخط المتقدمة">
+          {style==='playpen'&&<>
+            <label className="tax-pen-control" title="سماكة قلم Playpen">السماكة <input type="range" min="100" max="800" step="50" value={playpenWeight} onChange={e=>setPlaypenWeight(Number(e.target.value))}/><span>{playpenWeight}</span></label>
+            <label title="الأشكال السياقية للحروف (calt)"><input type="checkbox" checked={contextual} onChange={e=>setContextual(e.target.checked)}/> سياقي</label>
+            <label>البدائل <select aria-label="أشكال الحروف الاختيارية" className={field} value={alternate} onChange={e=>setAlternate(e.target.value as typeof alternate)}><option value="standard">افتراضي</option><option value="ss01">بدائل 1</option><option value="ss02">بدائل 2</option></select></label>
+          </>}
+          <label>حجم <select aria-label="الخانة المراد تغيير حجم خطها" className={field} value={fontSizeTarget} onChange={e=>setFontSizeTarget(e.target.value as HeaderFontKey)}>{headerFontFields.map(({key,label})=><option key={key} value={key}>{label}</option>)}</select></label>
+          <select aria-label="حجم خط الخانة المختارة" className={field+' tax-target-font-size'} value={headerSizes[fontSizeTarget]??''} onChange={e=>{const value=e.target.value;setHeaderSizes(old=>({...old,[fontSizeTarget]:value===''?undefined:Number(value)}));}}><option value="">تلقائي</option>{Array.from({length:MAX_FONT_SIZE-11},(_,j)=>j+12).map(n=><option key={n} value={n}>{n}</option>)}</select>
+          <button type="button" className="border rounded tax-reset-font" title="إعادة إعدادات الخط والأحجام الافتراضية" onClick={()=>{setPlaypenWeight(300);setContextual(true);setAlternate('standard');setHeaderSizes({});setLines(old=>old.map(l=>({...l,fontSize:undefined})));setSize(27);}}>افتراضي</button>
+        </div>
+
         </fieldset>}
     <footer className="tax-editor-footer">
           <div className="tax-save-status" role="status">{sharedOnline?"متصل بالسجل المشترك — ":"غير متصل بالسجل المشترك — "}{message|| (saved?(dirty?'تعديلات غير محفوظة':'محفوظ في السجل المشترك'):ready?'جاهزة للحفظ والطباعة':'أكمل الرقم والتاريخ والعميل والبنود والضريبة وانتظر الخط.')}</div>
