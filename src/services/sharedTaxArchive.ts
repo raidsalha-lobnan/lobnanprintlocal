@@ -91,6 +91,14 @@ export function flushTaxPending():Promise<TaxPending|undefined>{
   const complete:TaxPending={...p,record,status:'done',next:reply.next};
   await updatePending(complete);
   await cacheSharedTaxRecord(record).catch(()=>{});
+  // Keep the authenticated offline index current without a second network request.
+  try{
+   const snapshot=await get<TaxSnapshot>('snapshot:'+p.actor);
+   if(snapshot){
+    const summary:TaxPrintSummary={id:record.id,serial:record.serial,createdAt:record.createdAt,updatedAt:record.updatedAt,totalCents:record.totalCents,shared:true,customer:record.data.customer,date:record.data.date};
+    await write('snapshot:'+p.actor,{...snapshot,next:reply.next,records:[summary,...snapshot.records.filter(row=>row.id!==record.id)]});
+   }
+  }catch{}
   return complete;
  }catch(e){if(conflict(e)){const rejected:TaxPending={...p,status:'conflict',error:(e as Error).message};await updatePending(rejected);return rejected;}return p;}
  })().finally(()=>{flushing=undefined;flushingActor='';});
