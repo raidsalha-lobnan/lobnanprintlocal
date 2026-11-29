@@ -13,7 +13,13 @@ export function nextTaxSerial(serials:readonly string[]):string{
  return String(max+1).padStart(width,'0');
 }
 async function serialKeys(store:IDBObjectStore):Promise<string[]>{
- return await req(store.index('serial').getAllKeys()) as string[];
+ // IDBIndex.getAllKeys() returns primary IDs, not indexed serials.
+ return new Promise<string[]>((resolve,reject)=>{
+  const keys:string[]=[];
+  const request=store.index('serial').openKeyCursor();
+  request.onerror=()=>reject(request.error);
+  request.onsuccess=()=>{const cursor=request.result;if(!cursor){resolve(keys);return;}if(typeof cursor.key==='string')keys.push(cursor.key);cursor.continue();};
+ });
 }
 export async function getNextTaxSerial():Promise<string>{
  const db=await open();try{return nextTaxSerial(await serialKeys(db.transaction(STORE,'readonly').objectStore(STORE)));}finally{db.close();}
