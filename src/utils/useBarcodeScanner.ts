@@ -22,6 +22,8 @@ export function useHardwareBarcodeScanner({
   playSound = true,
   ignoreWithin
 }: HardwareScannerOptions) {
+  const onScanRef = useRef(onScan);
+  useEffect(() => { onScanRef.current = onScan; }, [onScan]);
   const bufferRef = useRef<string>('');
   const lastKeyTimeRef = useRef<number>(0);
 
@@ -62,7 +64,7 @@ export function useHardwareBarcodeScanner({
           if (playSound) {
             posSound.playSuccessBeep();
           }
-          onScan(barcode);
+          onScanRef.current(barcode);
         }
         return;
       }
@@ -91,5 +93,5 @@ export function useHardwareBarcodeScanner({
         clearBuffer();
       }
     };
-  }, [enabled, onScan, minChars, maxIntervalMs, playSound, ignoreWithin]);
+  }, [enabled, minChars, maxIntervalMs, playSound, ignoreWithin]);
 }
