@@ -488,7 +488,7 @@ const srv=http.createServer(async(req,res)=>{
       if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
       if(req.method==='GET'){
         const id=url.searchParams.get('id');
-        return json(res,200,id?await taxGet(pool,workspace,id,access):await taxList(pool,workspace,access),cors);
+        return json(res,200,id?await taxGet(pool,workspace,id,access,url.searchParams.get('fieldsOnly')==='1'):await taxList(pool,workspace,access),cors);
       }
       if(req.method==='POST'){
         if(!access?.can('view_invoices')||!access.can('view'))throw new InputError('TAX_ARCHIVE_PERMISSION_DENIED',403);
