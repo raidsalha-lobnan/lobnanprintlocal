@@ -57,6 +57,7 @@ export async function taxSave(pool,workspace,body,actor,access){
    taxAccess(access,prior?'edit':'add');
    if((prior?.updatedAt??null)!==expected)fail('TAX_RECORD_CHANGED',409);
    if(prior&&prior.serial!==r.serial)fail('TAX_SERIAL_IMMUTABLE',409);
+   if(prior&&(prior.createdAt!==r.createdAt||prior.updatedAt===r.updatedAt))fail('TAX_RECORD_CHANGED',409);
    if(!prior){
     const collision=(await client.query('SELECT id FROM tax_print_archive WHERE workspace=$1 AND serial_num=$2',[workspace,Number(r.serial)])).rows[0];
     if(collision)fail('TAX_SERIAL_EXISTS',409);

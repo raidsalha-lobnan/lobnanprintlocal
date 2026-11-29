@@ -38,7 +38,7 @@ export async function queueTaxSave(record:TaxPrintRecord,expectedUpdatedAt:strin
 }
 async function updatePending(p:TaxPending,remove=false){
  const db=await openTaxArchive();try{const tx=durableWriteTransaction(db,state),finished=done(tx);const store=tx.objectStore(state);const old=await req(store.get(key(p.actor))) as TaxPending|undefined;
- if(old?.requestId===p.requestId){if(remove)store.delete(key(p.actor));else store.put(p,key(p.actor));}await finished;}finally{db.close();}
+ if(old?.requestId===p.requestId){if(remove&&old.status==='done')store.delete(key(p.actor));else if(!remove&&old.status!=='done')store.put(p,key(p.actor));}await finished;}finally{db.close();}
 }
 export async function acknowledgeTaxPending(p:TaxPending){if(p.status!=='done')throw Error('TAX_NOT_CONFIRMED');await updatePending(p,true);}
 const conflict=(e:unknown)=>/^(TAX_SEQUENCE_CHANGED|TAX_SERIAL_EXISTS|TAX_RECORD_CHANGED|TAX_SERIAL_IMMUTABLE|TAX_SEQUENCE_EXHAUSTED)$/.test((e as Error)?.message);
@@ -51,13 +51,17 @@ export async function restoreTaxConflict(p:TaxPending){
  }finally{db.close();}
 }
 let flushing:Promise<TaxPending|undefined>|undefined;
+let flushingActor='';
 export function flushTaxPending():Promise<TaxPending|undefined>{
- if(flushing)return flushing;
+ const actor=getCurrentSessionActorId();
+ if(flushing)return flushingActor===actor?flushing:flushing.then(()=>flushTaxPending(),()=>flushTaxPending());
+ flushingActor=actor;
  flushing=(async()=>{
  const p=await getTaxPending();if(!p||p.status!=='pending'||!getCurrentSessionToken())return p;
  try{
   const snapshot=await refreshSharedTaxArchive();if(!snapshot.online||p.actor!==getCurrentSessionActorId())return p;
-  const reply=await api<{record:WireRecord;next:string}>('',{requestId:p.requestId,record:await encode(p.record),expectedUpdatedAt:p.expectedUpdatedAt});
+  const wire=await encode(p.record);if(p.actor!==getCurrentSessionActorId())return p;
+  const reply=await api<{record:WireRecord;next:string}>('',{requestId:p.requestId,record:wire,expectedUpdatedAt:p.expectedUpdatedAt});
   if(reply.record.id!==p.record.id||reply.record.serial!==p.record.serial||reply.record.updatedAt!==p.record.updatedAt)throw Error('TAX_RECEIPT_MISMATCH');
   const record=decode(reply.record);
   const complete:TaxPending={...p,record,status:'done',next:reply.next};
@@ -65,40 +69,46 @@ export function flushTaxPending():Promise<TaxPending|undefined>{
   await cacheSharedTaxRecord(record).catch(()=>{});
   return complete;
  }catch(e){if(conflict(e)){const rejected:TaxPending={...p,status:'conflict',error:(e as Error).message};await updatePending(rejected);return rejected;}return p;}
- })().finally(()=>{flushing=undefined;});
+ })().finally(()=>{flushing=undefined;flushingActor='';});
  return flushing;
 }
 let refreshing:Promise<{records:TaxPrintSummary[];next:string;online:boolean;warning:string}>|undefined;
+let refreshingActor='';
 export function refreshSharedTaxArchive(){
- if(refreshing)return refreshing;
+ const actor=getCurrentSessionActorId();
+ if(refreshing)return refreshingActor===actor?refreshing:refreshing.then(()=>refreshSharedTaxArchive(),()=>refreshSharedTaxArchive());
+ refreshingActor=actor;
  refreshing=(async()=>{
- const actor=getCurrentSessionActorId();if(!actor)throw Error('TAX_LOGIN_REQUIRED');
+ if(!actor)throw Error('TAX_LOGIN_REQUIRED');
  let warning='';
- const local=await listTaxPrintRecords();
+ const local=(await listTaxPrintRecords()).map(row=>({...row,shared:!!row.shared}));
  try{
+  if(actor!==getCurrentSessionActorId())throw Error('TAX_ACTOR_CHANGED');
   let snapshot=await api<TaxSnapshot>();
   // Transfer legacy local records once, keeping their printed numbers unchanged.
   for(const row of local.filter(r=>!r.shared)){
    const record=await readTaxPrintRecord(row.id);if(!record)continue;
    try{
-    const reply=await api<{record:WireRecord;next:string}>('',{requestId:crypto.randomUUID(),record:await encode(record),legacy:true});
+    const wire=await encode(record);if(actor!==getCurrentSessionActorId())throw Error('TAX_ACTOR_CHANGED');
+    const reply=await api<{record:WireRecord;next:string}>('',{requestId:crypto.randomUUID(),record:wire,legacy:true});
     if(reply.record.id!==record.id||reply.record.updatedAt!==record.updatedAt)throw Error('TAX_RECEIPT_MISMATCH');
     await cacheSharedTaxRecord(decode(reply.record));
    }catch{warning='توجد فواتير محلية لم يتم نقلها إلى السجل المشترك؛ بقيت محفوظة دون استبدال.';}
   }
+  if(actor!==getCurrentSessionActorId())throw Error('TAX_ACTOR_CHANGED');
   if(local.some(r=>!r.shared))snapshot=await api<TaxSnapshot>();
   if(actor!==getCurrentSessionActorId())throw Error('TAX_ACTOR_CHANGED');
   snapshot.records=snapshot.records.map(row=>({...row,shared:true}));
   await write('snapshot:'+actor,snapshot);
-  const leftovers=(await listTaxPrintRecords()).filter(row=>!row.shared&&!snapshot.records.some(r=>r.id===row.id));
+  const leftovers=(await listTaxPrintRecords()).filter(row=>!row.shared&&!snapshot.records.some(r=>r.id===row.id)).map(row=>({...row,shared:false}));
   return {records:[...snapshot.records,...leftovers],next:snapshot.next,online:true,warning};
  }catch(e){
-  if(/PERMISSION_DENIED|TAX_HTTP_403/.test(String(e)))throw e;
+  if(actor!==getCurrentSessionActorId()||/PERMISSION_DENIED|TAX_HTTP_403/.test(String(e)))throw e;
   const cached=await get<TaxSnapshot>('snapshot:'+actor);
   const records=cached?[...cached.records,...local.filter(row=>!cached.records.some(r=>r.id===row.id))]:local;
   return {records,next:cached?cached.next:nextTaxSerial(local.map(r=>r.serial)),online:false,warning:'الاتصال بالسجل المشترك غير متاح؛ الأرقام غير مؤكدة حتى عودة الاتصال.'};
  }
- })().finally(()=>{refreshing=undefined;});
+ })().finally(()=>{refreshing=undefined;refreshingActor='';});
  return refreshing;
 }
 export async function readSharedTaxRecord(id:string,shared:boolean){

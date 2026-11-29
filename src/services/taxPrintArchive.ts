@@ -83,6 +83,8 @@ export async function cacheSharedTaxRecord(record:TaxPrintRecord){
  const tx=durableWriteTransaction(db,STORE),finished=done(tx);
  try{const store=tx.objectStore(STORE);const duplicate=await req(store.index('serial').getKey(record.serial));
  if(duplicate!==undefined&&duplicate!==record.id)throw Error('TAX_LOCAL_SERIAL_CONFLICT');
+ const prior=await req(store.get(record.id)) as TaxPrintRecord|undefined;
+ if(prior&&!prior.shared&&prior.updatedAt!==record.updatedAt)throw Error('TAX_LOCAL_RECORD_CONFLICT');
  store.put({...record,shared:true});await finished;
  }catch(e){try{tx.abort();}catch{}await finished.catch(()=>{});throw e;}
  }finally{db.close();}
