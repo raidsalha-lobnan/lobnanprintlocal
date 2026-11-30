@@ -299,9 +299,9 @@ const CORE_POS_SHORTCUTS:Partial<Record<PosButtonActionType,string>>={
   save_invoice:'Ctrl+S',save_and_print:'Ctrl+D',quick_pay_cash:'Alt+S',
   pay_cash_and_print:'Alt+D',new_invoice:'Ctrl+N',hold_invoice:'F9'
 };
-function normalizeCoreShortcut(btn:PosCustomButton):PosCustomButton{
+export function normalizeCoreShortcut(btn:PosCustomButton):PosCustomButton{
   const shortcut=CORE_POS_SHORTCUTS[btn.actionType];
-  if(shortcut)return {...btn,shortcut,...(btn.actionType==='save_and_print'?{label:'حفظ وطباعة',subLabel:'حفظ وطباعة'}:{})};
+  if(shortcut)return {...btn,shortcut,...(btn.actionType==='save_and_print'?{label:'حفظ وطباعة',subLabel:'حفظ وطباعة'}:btn.actionType==='pay_cash_and_print'?{label:'دفع وطباعة',subLabel:'سداد وإيصال'}:{})};
   if(Object.values(CORE_POS_SHORTCUTS).some(key=>key.toLowerCase()===btn.shortcut?.replace(/\s/g,'').toLowerCase()))return {...btn,shortcut:undefined};
   return btn;
 }
