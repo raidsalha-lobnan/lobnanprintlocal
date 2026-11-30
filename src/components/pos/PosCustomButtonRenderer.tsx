@@ -34,7 +34,7 @@ import {
   Scan,
   Zap
 } from 'lucide-react';
-import { PosCustomButton, PosButtonColorScheme } from '../../types/posCustomizer';
+import { PosCustomButton, PosButtonColorScheme, normalizeCoreShortcut } from '../../types/posCustomizer';
 
 interface PosCustomButtonRendererProps {
   button: PosCustomButton;
@@ -144,7 +144,7 @@ export function getButtonColorClasses(color: PosButtonColorScheme, location: str
 }
 
 export const PosCustomButtonRenderer: React.FC<PosCustomButtonRendererProps> = ({
-  button,
+  button: savedButton,
   isEditMode = false,
   onExecuteAction,
   onMoveLeft,
@@ -154,6 +154,8 @@ export const PosCustomButtonRenderer: React.FC<PosCustomButtonRendererProps> = (
   canMoveLeft = true,
   canMoveRight = true
 }) => {
+  // Never display a stale shortcut from stored user/admin layouts.
+  const button = normalizeCoreShortcut(savedButton);
   const isTopToolbar = button.location === 'top_toolbar';
   const isQuickGrid = button.location === 'quick_grid';
 
