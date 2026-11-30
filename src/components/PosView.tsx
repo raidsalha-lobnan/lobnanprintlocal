@@ -4120,7 +4120,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
       {/* تنبيه: الصنف غير موجود */}
       {barcodeNotFoundAlert && (
-        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[200] bg-rose-600 text-white px-5 py-2.5 rounded-xl shadow-2xl flex items-center gap-3 border-2 border-rose-300 animate-bounce">
+        <div role="alert" className="fixed bottom-10 left-2 right-2 sm:right-auto sm:max-w-[calc(100vw-1rem)] z-[45] print:hidden bg-rose-600 text-white px-3 py-1.5 rounded-md shadow-lg flex items-center gap-2 border border-rose-300">
           <AlertCircle className="w-6 h-6 text-white shrink-0" />
           <div className="text-right">
             <div className="font-black text-sm">الصنف غير موجود</div>
