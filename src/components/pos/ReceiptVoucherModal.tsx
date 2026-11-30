@@ -16,6 +16,7 @@ interface ReceiptVoucherModalProps {
  isOpen:boolean;onClose:()=>void;defaultParty?:Party|null;
  defaultSubCustomerName?:string;defaultAmount?:number;
  editingVoucher?:PaymentVoucher|null;
+ onSwitchVoucherType?:()=>void;
 }
 const m=(value:number)=>Number(value.toFixed(2));
 const today=()=>new Date().toISOString().slice(0,10);
@@ -24,7 +25,7 @@ const box='bg-white border border-slate-300 rounded-md px-2.5 py-2 w-full text-x
 const field='block text-[11px] text-slate-600 font-semibold mb-1';
 
 export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
- isOpen,onClose,defaultParty,defaultSubCustomerName='',defaultAmount=0,editingVoucher=null
+ isOpen,onClose,defaultParty,defaultSubCustomerName='',defaultAmount=0,editingVoucher=null,onSwitchVoucherType
 })=>{
  const {parties,employees,treasuries,currencies,settings,createReceiptVoucherAtomic,
   amendReceiptVoucher,setSelectedVoucherForPrint,
@@ -273,7 +274,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
  saveShortcutRef.current=()=>{void submit(false);};
  return (
  <div data-receipt-voucher-modal="true" className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/55 p-3 text-xs text-slate-800" dir="rtl">
-  <section className="w-full max-w-6xl bg-white border border-slate-300 rounded-2xl shadow-2xl overflow-hidden">
+  <section className={`w-full max-w-6xl bg-white border border-slate-300 rounded-2xl shadow-2xl ${onSwitchVoucherType?'max-h-[94dvh] overflow-y-auto':'overflow-hidden'}`}>
    <header className="flex items-center justify-between gap-3 px-5 py-3 bg-[#163e6a] text-white">
     <div className="flex items-center gap-2"><Receipt size={20}/>
      <div><h2 className="font-bold text-base">{currentVoucher?'تعديل سند القبض':'إضافة سند قبض جديد'}</h2>
@@ -299,6 +300,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
       {currentVoucher?.voucherNumber||'سند جديد'}
      </span>
     </div>
+    {onSwitchVoucherType&&<button type="button" disabled={saving} onClick={onSwitchVoucherType} className="rounded bg-rose-700 px-2 py-2 font-bold text-white shrink-0">سند صرف</button>}
     <button onClick={onClose} type="button" aria-label="إغلاق" className="p-1.5 rounded-lg hover:bg-blue-900/40"><X size={20}/></button>
    </header>
    <div className="p-4 space-y-3 bg-slate-50/70">
