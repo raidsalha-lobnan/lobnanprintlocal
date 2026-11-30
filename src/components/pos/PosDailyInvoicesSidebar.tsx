@@ -67,6 +67,8 @@ interface PosDailyInvoicesSidebarProps {
   isOpen?: boolean;
   onClose?: () => void;
   className?: string;
+  markedInvoiceId?: string | null;
+  editingInvoiceId?: string | null;
   currentCustomerId?: string;
   currentCustomerName?: string;
   isExpanded?: boolean;
@@ -91,6 +93,8 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
   isOpen = true,
   onClose,
   className = '',
+  markedInvoiceId,
+  editingInvoiceId,
   currentCustomerId,
   currentCustomerName,
   isExpanded = false,
@@ -336,7 +340,9 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
   // on the complete filtered result; no invoice is excluded from searching.
   const pageSize=75;
   useEffect(()=>setInvoicePage(1),[
-    startDate,endDate,activeFilterTab,searchQuery,currentCustomerId,currentCustomerName
+    startDate,endDate,activeFilterTab,searchQuery,
+    activeFilterTab==='customer_only'?currentCustomerId:undefined,
+    activeFilterTab==='customer_only'?currentCustomerName:undefined
   ]);
   const totalPages=Math.max(1,Math.ceil(filteredInvoices.length/pageSize));
   const currentPage=Math.min(invoicePage,totalPages);
@@ -655,6 +661,8 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
                     return (
                       <tr
                         key={`sidebar-table-${inv.id || idx}-${idx}`}
+                        data-daily-invoice-marker={inv.id===markedInvoiceId ? (inv.id===editingInvoiceId?"editing":"marked") : undefined}
+                        aria-current={inv.id===markedInvoiceId?"true":undefined}
                         className="hover:bg-blue-50/70 transition-colors group cursor-pointer odd:bg-white even:bg-slate-50/60"
                         onClick={() => onSelectInvoiceToLoad(inv)}
                         title="انقر لتحميل الفاتورة مباشرة إلى شاشة الكاشير"
@@ -672,6 +680,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
                           >
                             {inv.invoiceNumber}
                           </button>
+                          {inv.id===markedInvoiceId&&<span className="daily-invoice-marker-label">{inv.id===editingInvoiceId?'مفتوحة':'آخر تحديد'}</span>}
                           {inv.time && (
                             <div className="text-[9px] text-slate-400 font-mono mt-0.5">
                               {inv.time.slice(0, 5)}
@@ -867,8 +876,11 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
               return (
                 <div
                   key={`sidebar-card-${inv.id || idx}-${idx}`}
+                  data-daily-invoice-marker={inv.id===markedInvoiceId ? (inv.id===editingInvoiceId?"editing":"marked") : undefined}
+                  aria-current={inv.id===markedInvoiceId?"true":undefined}
                   className="bg-white border border-slate-200 hover:border-blue-400 transition-colors rounded-lg p-2 shadow-xs flex flex-col gap-1.5 group"
                 >
+                  {inv.id===markedInvoiceId&&<span className="daily-invoice-marker-label self-start">{inv.invoiceNumber} — {inv.id===editingInvoiceId?'مفتوحة':'آخر تحديد'}</span>}
                   <div className="flex items-center justify-between gap-2">
                     <div className="font-bold text-slate-800 text-[13px] truncate flex-1 leading-none pt-0.5" title={formatInvoiceCustomerDisplay(inv, parties)}>
                       {formatInvoiceCustomerDisplay(inv, parties)}
