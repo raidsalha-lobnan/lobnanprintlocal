@@ -1,4 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
+import {QuickVoucherField as Q,QuickVoucherFrame} from '../TelegramVoucherFields';
 import {DateInput} from '../common/DateInput';
 import {AutocompleteCombobox} from '../common/AutocompleteCombobox';
 import {useAccounting} from '../../context/AccountingContext';
@@ -17,6 +18,7 @@ interface ReceiptVoucherModalProps {
  defaultSubCustomerName?:string;defaultAmount?:number;
  editingVoucher?:PaymentVoucher|null;
  onSwitchVoucherType?:()=>void;
+ quickTelegram?:boolean;
 }
 const m=(value:number)=>Number(value.toFixed(2));
 const today=()=>new Date().toISOString().slice(0,10);
@@ -25,7 +27,7 @@ const box='bg-white border border-slate-300 rounded-md px-2.5 py-2 w-full text-x
 const field='block text-[11px] text-slate-600 font-semibold mb-1';
 
 export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
- isOpen,onClose,defaultParty,defaultSubCustomerName='',defaultAmount=0,editingVoucher=null,onSwitchVoucherType
+ isOpen,onClose,defaultParty,defaultSubCustomerName='',defaultAmount=0,editingVoucher=null,onSwitchVoucherType,quickTelegram=false
 })=>{
  const {parties,employees,treasuries,currencies,settings,createReceiptVoucherAtomic,
   amendReceiptVoucher,setSelectedVoucherForPrint,
@@ -44,6 +46,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
  const [bankCode,setBankCode]=useState('');
  const [paymentNote,setPaymentNote]=useState('');
  const [saving,setSaving]=useState(false);
+ const quickInFlight=useRef(false);
  const [error,setError]=useState('');
  const [savedVoucher,setSavedVoucher]=useState<PaymentVoucher|null>(null);
  // The voucher shown in this dialog may differ from the one that originally
@@ -176,7 +179,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
  };
 
  const submit=async(print=false)=>{
-  if(saving)return;
+  if(saving||quickInFlight.current)return;
   setError('');
   // Printing an existing receipt is a READ-ONLY action. Re-running the
   // amendment transaction just to test the print layout can alter ledgers
@@ -234,6 +237,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
    paymentNotes:paymentNote.trim()||undefined,
    transferReference:paymentRoute==='bank'?paymentNote.trim()||undefined:undefined
   };
+  quickInFlight.current=true;
   setSaving(true);
   let confirmed:PaymentVoucher|null=null;
   try {
@@ -254,6 +258,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
    setError(cause instanceof Error?cause.message:'تعذّر حفظ السند، لم يُؤكَّد ترحيله.');
    return;
   }finally{
+   quickInFlight.current=false;
    setSaving(false);
   }
   // A successful atomic return proves the voucher and its linked records
@@ -272,6 +277,24 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
  };
  newShortcutRef.current=openFreshVoucher;
  saveShortcutRef.current=()=>{void submit(false);};
+ if(quickTelegram)return <QuickVoucherFrame kind="receipt" onClose={saving?()=>{}:onClose} onSwitch={saving?undefined:onSwitchVoucherType} footer={<>
+  <button type="button" disabled={saving} onClick={()=>void submit(false)} className="qv-save">{saving?'جارٍ الحفظ…':'حفظ'}</button>
+  <button type="button" disabled={saving} onClick={()=>void submit(true)} className="qv-pdf">حفظ ومعاينة PDF</button>
+ </>}>
+  <Q label="التاريخ"><DateInput aria-label="تاريخ السند" value={date} onChange={e=>setDate(e.target.value)}/></Q>
+  <Q label="العملة"><select aria-label="العملة" value={currency} onChange={e=>{setCurrency(e.target.value);setRate(String(currencies.find(c=>c.code===e.target.value)?.rateAgainstBase||1));setBankCode('')}}>{currencies.map(c=><option key={c.code} value={c.code}>{c.code}</option>)}</select></Q>
+  <Q wide label="العميل"><AutocompleteCombobox items={partyChoices} selectedId={partyId} value={selected?.name||''} entityType="customer" placeholder="اسم العميل أو الكود" onSelect={item=>{setPartyId(item.id);setSubName('')}} className="w-full"/></Q>
+  {subCustomers.length>0&&<Q wide label="الفرعي"><AutocompleteCombobox items={subCustomers.map(p=>({id:p.id,name:p.name,code:p.code}))} value={subName} onChangeText={setSubName} onSelect={item=>setSubName(item.name)} entityType="general" showCode={false} placeholder="اختياري"/></Q>}
+  <Q label="المبلغ"><input aria-label="المبلغ" type="number" inputMode="decimal" min="0" step=".01" placeholder="0.00" value={amount} onChange={e=>setAmount(e.target.value)}/></Q>
+  <Q label="الخصم"><input aria-label="الخصم" type="number" inputMode="decimal" min="0" step=".01" value={discount} onChange={e=>setDiscount(e.target.value)}/></Q>
+  {currency!==(settings.baseCurrencyCode||'ILS')&&<Q wide label="الصرف"><input aria-label="سعر الصرف" type="number" inputMode="decimal" min=".0001" step="any" value={rate} onChange={e=>setRate(e.target.value)}/></Q>}
+  <Q wide label="الدفع"><div className="qv-choice"><button type="button" aria-pressed={paymentRoute==='cash'} onClick={()=>setPaymentRoute('cash')}>نقدي</button><button type="button" aria-pressed={paymentRoute==='bank'} onClick={()=>{setPaymentRoute('bank');setBankCode('')}}>بنكي / محفظة</button></div></Q>
+  {paymentRoute==='bank'&&<><Q wide label="الصندوق"><select aria-label="الصندوق" value={bankCode} onChange={e=>setBankCode(e.target.value)}><option value="">اختر الصندوق</option>{noncash.map(t=><option key={t.id} value={t.accountCode}>{t.name}</option>)}</select></Q><Q wide label="المرجع"><input aria-label="مرجع الدفع" value={paymentNote} onChange={e=>setPaymentNote(e.target.value)} placeholder="اختياري"/></Q></>}
+  <Q wide label="البيان"><input aria-label="البيان" value={note} onChange={e=>setNote(e.target.value)} placeholder="دفعة على الحساب"/></Q>
+  <div className="qv-summary qv-wide">قبل: <b>{settlement?.before.toFixed(2)??'—'} ₪</b>　بعد: <b>{remaining?.toFixed(2)??'—'} ₪</b><br/>تسوية: <b>{(Number.isFinite(entered+rebate)?entered+rebate:0).toFixed(2)} {symbol}</b>{paymentRoute==='cash'&&' · الصندوق النقدي الرئيسي'}</div>
+  {hasCachedBalanceMismatch&&<div role="status" className="qv-wide qv-warning">اختلاف الرصيد المسجل؛ المعتمد هو الرصيد المثبت.</div>}
+  {error&&<div role="alert" className="qv-wide qv-error">{error}</div>}
+ </QuickVoucherFrame>;
  return (
  <div data-receipt-voucher-modal="true" className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/55 p-3 text-xs text-slate-800" dir="rtl">
   <section className={`w-full max-w-6xl bg-white border border-slate-300 rounded-2xl shadow-2xl ${onSwitchVoucherType?'max-h-[94dvh] overflow-y-auto':'overflow-hidden'}`}>
