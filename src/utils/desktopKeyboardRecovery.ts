@@ -11,8 +11,19 @@ export function installDesktopKeyboardRecovery(){
  let generation=0;
  const canFocus=(el:HTMLElement|null):el is HTMLElement=>!!el&&el.isConnected&&el.getClientRects().length>0&&!el.matches(':disabled,[readonly]')&&!el.closest('[inert],[aria-hidden="true"]');
  document.addEventListener('focusin',event=>{
+  generation++; // Cancel any pending recovery when the user focuses another control.
   if(event.target instanceof HTMLElement&&event.target.matches(editable)&&canFocus(event.target))lastField=event.target;
  });
+ // Native Chromium keyboard ownership can be lost after a Windows modal.
+ // Recover on an actual user gesture, not a timer that steals the DOM caret.
+ document.addEventListener('pointerdown',event=>{
+  generation++;
+  const target=event.target;
+  if(!(target instanceof HTMLElement))return;
+  const field=target.closest<HTMLElement>(editable);
+  if(!canFocus(field))return;
+  void bridge.restoreKeyboardFocus?.().catch(()=>{});
+ },true);
  const recover=(previous:HTMLElement|null,trigger:HTMLElement|null)=>{
   const attempt=++generation;
   requestAnimationFrame(()=>{
