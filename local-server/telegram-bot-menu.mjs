@@ -1,6 +1,8 @@
 export const TELEGRAM_MINI_POS_URL='https://lobnanprintlocal.vercel.app/telegram-pos';
 export const TELEGRAM_MAIN_MENU_LABEL = '📋 القائمة الرئيسية';
 export const TELEGRAM_PROGRAM_URL='https://lobnanprintlocal.vercel.app/?telegram=home';
+export const TELEGRAM_LAUNCHER_URL=TELEGRAM_MINI_POS_URL+'?mode=menu';
+export const TELEGRAM_LAUNCHER_REVISION='telegram-launcher-v1';
 export const TELEGRAM_VOUCHERS_URL='https://lobnanprintlocal.vercel.app/telegram-pos?mode=voucher';
 
 export const TELEGRAM_REPORT_COMMANDS = Object.freeze([

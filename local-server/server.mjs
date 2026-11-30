@@ -207,7 +207,11 @@ const srv=http.createServer(async(req,res)=>{
       const data=await parseBody(req,100000);
       const method=url.pathname.slice('/api/v1/telegram/mini/'.length);
       if(method==='pair')return json(res,200,await telegramMiniPos.pairFinish(data?.initData,data?.code),cors);
-      if(method==='bootstrap')return json(res,200,await telegramMiniPos.bootstrap(data?.initData),cors);
+      if(method==='menu/navigate'){
+        const identity=await telegramMiniPos.identity(data?.initData);
+        return json(res,200,await telegramHub.navigateFromLauncher(identity.telegramUserId,data?.action),cors);
+       }
+       if(method==='bootstrap')return json(res,200,await telegramMiniPos.bootstrap(data?.initData),cors);
       if(method==='search')return json(res,200,await telegramMiniPos.search(data?.initData,data?.query),cors);
       if(method==='catalog')return json(res,200,await telegramMiniPos.offlineCatalog(data?.initData,data?.cursor,data?.expectedOwner),cors);
       if(method==='customer/create')return json(res,200,await telegramMiniPos.createCustomer(data?.initData,data?.customer),cors);

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import {TELEGRAM_REPORT_COMMANDS,telegramMainInlineMenu,telegramReportsText,isTelegramReportsMessage,isTelegramVoucherMessage,TELEGRAM_VOUCHERS_URL,TELEGRAM_PROGRAM_URL,telegramReportsInlineMenu,telegramPersistentMainMenuKeyboard,telegramMenuText,isTelegramMenuMessage,isTelegramStartMessage,isTelegramMainMenuCallback,isTelegramQuickInvoiceMessage,telegramQuickInvoiceUrl} from './telegram-bot-menu.mjs';
+import {TELEGRAM_REPORT_COMMANDS,telegramMainInlineMenu,telegramReportsText,isTelegramReportsMessage,isTelegramVoucherMessage,TELEGRAM_VOUCHERS_URL,TELEGRAM_LAUNCHER_URL,TELEGRAM_LAUNCHER_REVISION,telegramReportsInlineMenu,telegramPersistentMainMenuKeyboard,telegramMenuText,isTelegramMenuMessage,isTelegramStartMessage,isTelegramMainMenuCallback,isTelegramQuickInvoiceMessage,telegramQuickInvoiceUrl} from './telegram-bot-menu.mjs';
 
 // A single server-side poller handles public Telegram /start and /stop even
 // when no sales dashboard is open. Interactive report commands are queued for
@@ -58,13 +58,24 @@ export class TelegramHub {
    await this.callBotApi(token,'setMyCommands',{
     commands:TELEGRAM_REPORT_COMMANDS,scope:{type:'default'}
    });
-   await this.callBotApi(token,'setChatMenuButton',{menu_button:{type:'commands'}});
+   // Keep the command fallback until the deployed page actually contains the launcher.
+   let launcherReady=false;
+   try{const response=await this.fetch(TELEGRAM_LAUNCHER_URL+'&revision='+TELEGRAM_LAUNCHER_REVISION,{cache:'no-store',signal:AbortSignal.timeout(5000)});launcherReady=response.ok&&(await response.text()).includes('data-telegram-launcher="'+TELEGRAM_LAUNCHER_REVISION+'"');}catch{}
+   await this.callBotApi(token,'setChatMenuButton',{menu_button:launcherReady?{type:'web_app',text:'المنيو',web_app:{url:TELEGRAM_LAUNCHER_URL}}:{type:'commands'}});
    this.botMenuConfiguredToken=token;
-   this.botMenuNextCheck=Date.now()+6*60*60*1000;
+   this.botMenuNextCheck=Date.now()+(launcherReady?6*60*60*1000:60000);
   }catch(error){
    this.botMenuNextCheck=Date.now()+60000;
    throw error;
   }
+ }
+ async navigateFromLauncher(telegramId,action){
+  if(!/^\d{1,20}$/.test(String(telegramId))||!['main','reports'].includes(action))throw Error('TELEGRAM_MENU_INVALID');
+  const config=await this.configuration();if(!config?.enabled||!config.botToken)throw Error('TELEGRAM_MENU_NOT_CONFIGURED');
+  const token=String(config.botToken);
+  if(action==='main')await this.sendMainMenu(token,String(telegramId));
+  else await this.sendReply(token,String(telegramId),telegramReportsText,telegramReportsInlineMenu());
+  return {ok:true};
  }
  async ingest(update,botId,token){
   if(!Number.isSafeInteger(Number(update?.update_id)))return;
@@ -168,9 +179,7 @@ export class TelegramHub {
   }else if(action==='invoice'){
    await this.sendReply(token,chatId,
     'فاتورة مبيعات - مشتريات - مصروفات',
-    {inline_keyboard:[[{text:'فتح كاشير Telegram',web_app:{
-      url:telegramQuickInvoiceUrl(text)
-    }}],[{text:'📋 القائمة الرئيسية',callback_data:'menu_main'}]]});
+    {inline_keyboard:[[{text:'فتح كاشير Telegram',web_app:{url:telegramQuickInvoiceUrl(text)}}]]});
   }else if(action==='stop'){
    await this.sendReply(token,chatId,
     'تم إيقاف الاشتراك. لإعادة تفعيل إشعارات الإدخالات أرسل /start.');

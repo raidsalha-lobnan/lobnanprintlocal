@@ -60,7 +60,7 @@ test('compact notes, accurate financial body, existing totals and actions are pr
  assert.match(js,/notes:el\('notes'\)\.value,paymentNotes:el\('paymentNotes'\)\.value/);
  assert.match(js,/notes:l\.notes/);
  assert.match(html,/telegram-pos-v2\.css\?v=accounting-modes-20261114/);
- assert.match(html,/telegram-pos\.js\?v=outbox-20261130/);
+ assert.match(html,/telegram-pos\.js\?v=launcher-20261130/);
  assert.match(html,/telegram-outbox\.js\?v=1/);
- assert.ok(html.indexOf('telegram-outbox.js?v=1')<html.indexOf('telegram-pos.js?v=outbox-20261130'));
+ assert.ok(html.indexOf('telegram-outbox.js?v=1')<html.indexOf('telegram-pos.js?v=launcher-20261130'));
 });

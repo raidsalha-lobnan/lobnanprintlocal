@@ -28,6 +28,7 @@ function makeMockHub() {
   }
  };
  const hub=new TelegramHub(pool,'lobnan_main',async(url,options)=>{
+  if(url.includes('lobnanprintlocal.vercel.app'))return {ok:true,text:async()=>'<section data-telegram-launcher="telegram-launcher-v1">'};
   replies.push(JSON.parse(options.body));
   return {ok:true,json:async()=>({ok:true})};
  });
@@ -84,7 +85,7 @@ test('bot report commands and Telegram menu button are set once per token',async
  // The same mocked fetch is used for all Bot API methods.
  const commands=f.replies[0].commands;
  assert.deepEqual(commands.map(x=>x.command),['menu','invoice','voucher','reports']);
- assert.deepEqual(f.replies[1].menu_button,{type:'commands'});
+ assert.deepEqual(f.replies[1].menu_button,{type:'web_app',text:'المنيو',web_app:{url:'https://lobnanprintlocal.vercel.app/telegram-pos?mode=menu'}});
 });
 
 test('stopping disables only the requesting chat and cancels its pending broadcasts',async()=>{
@@ -132,4 +133,10 @@ test('reports shortcut opens only the report selection and vouchers opens the or
  await f.hub.ingest(message(11,'/voucher'),'100','100:dummy');
  assert.match(f.replies[1].reply_markup.inline_keyboard[0][0].web_app.url,/mode=voucher/);
  assert.equal(f.queries.some(x=>x.sql.includes('INSERT INTO sync_telegram_inbox')),false);
+});
+
+test('launcher falls back to commands before the new page is deployed',async()=>{
+ const f=makeMockHub(),original=f.hub.fetch;
+ f.hub.fetch=async(url,options)=>url.includes('lobnanprintlocal.vercel.app')?{ok:true,text:async()=>'<html>old cashier</html>'}:original(url,options);
+ await f.hub.configureTelegramMenu('100:dummy');assert.deepEqual(f.replies[1].menu_button,{type:'commands'});
 });

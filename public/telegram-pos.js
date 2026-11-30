@@ -4,7 +4,8 @@
 'use strict';
 const telegram=window.Telegram?.WebApp;
 const initData=telegram?.initData||'';
-const voucherMode=new URLSearchParams(location.search).get('mode')==='voucher';
+const launchMode=new URLSearchParams(location.search).get('mode');
+let voucherMode=launchMode==='voucher';
 if(voucherMode)document.body.classList.add('voucher-mode');
 const API='https://lobnan-api.shares.zrok.io/api/v1/telegram/mini/';
 const el=id=>document.getElementById(id);
@@ -24,7 +25,7 @@ const msg=(text,kind='')=>{
  const x=el('status');x.textContent=text;x.className='status '+kind;
 };
 const show=(name)=>{
- for(const id of ['notTelegram','pairPanel','sessionExpired','cashier','success','voucherPanel'])
+ for(const id of ['notTelegram','pairPanel','sessionExpired','cashier','success','voucherPanel','launcherPanel'])
   el(id).classList.toggle('hidden',name!==id);
 };
 const api=async(path,payload={})=>{
@@ -781,9 +782,32 @@ for(const id of ['vAmount','vDiscount'])el(id).oninput=vSummary;
 el('vSave').onclick=vSave;el('vNew').onclick=()=>{if(vBusy)return;el('vSave').textContent='اعتماد السند';openVoucher(vData);};
 el('vClose').onclick=()=>telegram?.close?.();
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.vparty'))el('vMatches').classList.add('hidden');});
+let launchBusy=false;
+for(const button of el('launcherPanel').querySelectorAll('[data-launch]'))button.onclick=async()=>{
+ if(launchBusy)return;
+ launchBusy=true;
+ for(const b of el('launcherPanel').querySelectorAll('button'))b.disabled=true;
+ try{
+  const action=button.dataset.launch;
+  if(action==='invoice'||action==='voucher'){
+   voucherMode=action==='voucher';
+   document.body.classList.toggle('voucher-mode',voucherMode);
+   msg('جارٍ فتح الشاشة...');
+   telegram?.expand?.();
+   await bootstrap();
+  }else{
+   const result=await api('menu/navigate',{action});
+   if(result?.ok!==true)throw Error('TELEGRAM_MENU_NOT_CONFIRMED');
+   telegram?.close?.();
+  }
+ }catch(error){msg('تعذر فتح القائمة: '+String(error.message||error),'error');}
+ finally{launchBusy=false;for(const b of el('launcherPanel').querySelectorAll('button'))b.disabled=false;}
+};
 if(!initData){
  show('notTelegram');msg('يجب فتح الكاشير من داخل بوت تلجرام.','error');
 }else{
- telegram?.ready?.();telegram?.expand?.();void bootstrap();
+ telegram?.ready?.();
+ if(launchMode==='menu'){show('launcherPanel');msg('اختر العملية');}
+ else{telegram?.expand?.();void bootstrap();}
 }
 })();

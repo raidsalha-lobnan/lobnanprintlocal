@@ -35,6 +35,14 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
 </div>
 <div id="queueList" class="panel hidden" style="padding:5px;margin:0 0 5px;font-size:12px"><strong>عمليات محفوظة محليًا</strong><div id="queueRows"></div><button id="queueHide" type="button" class="secondary" style="min-height:26px;padding:2px 6px">إخفاء</button></div>
 
+<section id="launcherPanel" data-telegram-launcher="telegram-launcher-v1" class="panel hidden" style="padding:8px">
+ <div style="display:grid;gap:6px">
+  <button type="button" class="secondary" data-launch="main">القائمة الرئيسية</button>
+  <button type="button" class="primary" data-launch="invoice">فاتورة مبيعات - مشتريات - مصروفات</button>
+  <button type="button" class="primary" data-launch="voucher">سند قبض - صرف</button>
+  <button type="button" class="secondary" data-launch="reports">الكشوفات والتقارير</button>
+ </div>
+</section>
 <section id="notTelegram" class="panel hidden">
  <h2>افتح الكاشير من البوت</h2>
  <p>للحفاظ على صلاحيات المستخدم، يجب فتح هذه الصفحة من زر «➕ فاتورة جديدة» داخل بوت تلجرام، وليس من رابط خارجي.</p>
@@ -205,6 +213,6 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
 </section>
 </main>
 <script src="/telegram-outbox.js?v=1"></script>
-<script src="/telegram-pos.js?v=outbox-20261130"></script>
+<script src="/telegram-pos.js?v=launcher-20261130"></script>
 </body>
 </html>
