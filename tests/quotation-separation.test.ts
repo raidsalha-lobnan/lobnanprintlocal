@@ -24,3 +24,11 @@ test('full quotation register includes confirmed quotations only, keeps local qu
  assert.deepEqual(separateQuotationConfirmation([sale,quote,pending]),{confirmed:[quote],awaitingConfirmation:[pending]});
  assert.deepEqual(separateInvoiceConfirmation([sale,quote,pending]),{confirmed:[sale],awaitingConfirmation:[]});
 });
+
+test('new QUO numbers and historic INV quotations remain visible only in quotation register',()=>{
+ const current={id:'new-quote',invoiceNumber:'QUO-0001',workflowStatus:'quotation',isOfficial:true} as Invoice;
+ const historic={...current,id:'old-quote',invoiceNumber:'INV-0042'};
+ const sale={...current,id:'sale',invoiceNumber:'INV-0043',workflowStatus:'new'} as Invoice;
+ assert.deepEqual(separateQuotationConfirmation([current,historic,sale]),{confirmed:[current,historic],awaitingConfirmation:[]});
+ assert.deepEqual(separateInvoiceConfirmation([current,historic,sale]),{confirmed:[sale],awaitingConfirmation:[]});
+});
