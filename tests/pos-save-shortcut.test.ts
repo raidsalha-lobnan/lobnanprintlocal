@@ -26,12 +26,26 @@ test('save shortcut recognizes English and Arabic keyboard layouts without accep
 });
 
 test('five fixed cashier shortcuts dispatch exact save and print modes',()=>{
- assert.match(source,/matchKeyboardShortcut\(e,'Ctrl\+C'\) \? 'print'/);
+ assert.match(source,/matchKeyboardShortcut\(e,'Ctrl\+D'\) \? 'print'/);
  assert.match(source,/matchKeyboardShortcut\(e,'Alt\+S'\) \? 'pay'/);
- assert.match(source,/matchKeyboardShortcut\(e,'Alt\+C'\) \? 'pay-print'/);
+ assert.match(source,/matchKeyboardShortcut\(e,'Alt\+D'\) \? 'pay-print'/);
  assert.match(source,/action==='print'\)void handleSaveInvoice\('prompt',true\)/);
  assert.match(source,/action==='pay'\)handleQuickPayCash\('none'\)/);
  assert.match(source,/action==='pay-print'\)handleQuickPayCash\('thermal-direct'\)/);
  assert.match(source,/if\(!selectedInvoiceForPrint && pendingPrintFocusRef.current\)/);
  assert.match(source,/<PosLeaveDialog mode="new"/);
+});
+
+test('D printing shortcuts recognize both keyboard layouts and leave C available for copy',()=>{
+ const key=(value:string,code:string,ctrlKey:boolean,altKey=false)=>({key:value,code,ctrlKey,altKey,shiftKey:false,metaKey:false,defaultPrevented:false}) as KeyboardEvent;
+ for(const [value,code] of [['d','KeyD'],['ي','KeyD'],['ي','']]){
+  assert.equal(matchKeyboardShortcut(key(value,code,true),'Ctrl+D'),true);
+  assert.equal(matchKeyboardShortcut(key(value,code,false,true),'Alt+D'),true);
+ }
+ assert.equal(matchKeyboardShortcut(key('c','KeyC',true),'Ctrl+D'),false);
+ assert.equal(matchKeyboardShortcut(key('c','KeyC',false,true),'Alt+D'),false);
+ assert.equal(matchKeyboardShortcut(key('d','KeyD',true,true),'Ctrl+D'),false);
+ const defaults=readFileSync(new URL('../src/types/posCustomizer.ts',import.meta.url),'utf8');
+ assert.match(defaults,/save_and_print:'Ctrl\+D'/);
+ assert.match(defaults,/pay_cash_and_print:'Alt\+D'/);
 });
