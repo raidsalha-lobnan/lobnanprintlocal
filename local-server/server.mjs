@@ -91,7 +91,7 @@ const telegramDelivery=new TelegramDelivery(pool,WORKSPACE);
 const telegramHub=new TelegramHub(pool,WORKSPACE);
 const telegramMiniPos=new TelegramMiniPos(pool,WORKSPACE,service,ADMIN_USER_ID);
 const telegramReportGateway=new TelegramReportGateway(pool,WORKSPACE);
-const telegramServerReportWorker=new TelegramServerReportWorker(pool,WORKSPACE,telegramReportGateway,ADMIN_USER_ID);
+const telegramServerReportWorker=new TelegramServerReportWorker(pool,WORKSPACE,telegramReportGateway,ADMIN_USER_ID,driveStorage);
 // New interactive report requests use the centrally authorised PostgreSQL report worker.
 telegramHub.serverReportQueue=true;
 const telegramServerReportTimer=setInterval(()=>{
