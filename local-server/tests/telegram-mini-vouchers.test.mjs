@@ -30,3 +30,13 @@ test('payment has balanced journal and consistent supplier and treasury balances
 test('unprivileged voucher requests never start a transaction',async()=>{
  await assert.rejects(commitMiniVoucher({}, {access:{can:()=>false}},'1a36c2f0-e744-4fe1-8114-0a7dd204cc0b',body),/MINI_VOUCHER_PERMISSION_DENIED/);
 });
+
+test('voucher description and payment notes remain independent for cash and bank',()=>{
+ const note='دفعة على الحساب',payment='رقم الإيصال 25';
+ for(const method of ['cash','bank_transfer']){
+  const result=normalizeMiniVoucher({...body,method,treasuryCode:'CASH-1103',description:note,paymentNotes:payment});
+  assert.equal(result.description,note);
+  assert.equal(result.paymentNotes,payment);
+ }
+ assert.equal(normalizeMiniVoucher({...body,reference:'legacy bank reference'}).paymentNotes,'legacy bank reference');
+});
