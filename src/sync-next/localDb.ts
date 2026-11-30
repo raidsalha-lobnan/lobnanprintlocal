@@ -343,6 +343,30 @@ export class LocalSyncDb {
     }
   }
 
+  /** Retry the exact rejected quotation request after the server fix.
+   * No rebasing, no deletion and no change to any financial record. */
+  async retryRejectedQuotationRevision(commandId:string){
+    const db=await this.getDb();
+    const tx=durableWriteTransaction(db,[RECORDS,OUTBOX]);
+    const done=completed(tx);
+    try{
+      const outbox=tx.objectStore(OUTBOX);
+      const cmd=await request(outbox.get(commandId)) as SyncCommand|undefined;
+      const change=cmd?.changes[0];
+      if(!cmd?.invoiceRevision || cmd.status!=='rejected'||cmd.changes.length!==1||
+         !cmd.actorId||cmd.actorId!==getCurrentSessionActorId()||
+         change?.entity!=='invoices'||change.value?.workflowStatus!=='quotation'||
+         !/INVOICE_REVISION_BASELINE_NEEDS_RECONCILIATION|تحتاج مطابقة محاسبية قبل السماح بتعديل مالي/.test(String(cmd.error||'')))
+        throw new Error('هذا الطلب ليس تعديل عرض سعر مرفوضًا بسبب المطابقة.');
+      const row=await request(tx.objectStore(RECORDS).get(recordKey('invoices',change.id))) as StoredRecord|undefined;
+      if(!row?.value||row.version!==change.expectedVersion||row.value.workflowStatus!=='quotation'||row.value.isAccountingPosted!==false)
+        throw new Error('تغيرت النسخة المركزية أو أن المستند ليس عرض سعر غير مرحّل. يلزم المراجعة.');
+      outbox.put({...cmd,status:'pending',retryAt:0,attempts:0,error:undefined});
+      await done;
+      this.changed(true,cmd.changes);
+    }catch(error){try{tx.abort();}catch{}await done.catch(()=>{});throw error;}
+  }
+
   async resolveReviewedRevision(commandId: string, reviewedVersion: number, useLocal: boolean) {
     const db = await this.getDb();
     const tx = durableWriteTransaction(db,[RECORDS, OUTBOX, RECEIPTS]);

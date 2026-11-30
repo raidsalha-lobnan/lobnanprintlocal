@@ -411,6 +411,7 @@ export const InvoicesView: React.FC = () => {
         return <details key={cmd.id} className="rounded border border-amber-300 bg-amber-50 p-2 text-xs print:hidden">
           <summary className="cursor-pointer">{cmd.invoiceRevision ? 'تعديل فاتورة' : 'فاتورة جديدة'} {String(change.value?.invoiceNumber)} — {cmd.status === 'pending' ? 'محفوظ على هذا الجهاز بانتظار المزامنة' : 'يحتاج مراجعة'}</summary>
           {cmd.error && <p>{cmd.error}</p>}
+          {cmd.invoiceRevision && cmd.status==='rejected' && change.value?.workflowStatus==='quotation' && /INVOICE_REVISION_BASELINE_NEEDS_RECONCILIATION|تحتاج مطابقة محاسبية قبل السماح بتعديل مالي/.test(String(cmd.error||'')) && <button type="button" className="rounded bg-teal-700 text-white px-2 py-1 font-bold" onClick={async()=>{if(!unifiedRepository)return;try{await unifiedRepository.getLocalDb().retryRejectedQuotationRevision(cmd.id);unifiedRepository.requestSync();}catch(error){window.alert(String(error));}}}>إعادة إرسال تعديل عرض السعر المحفوظ</button>}
           <p>التعديل المحفوظ على الجهاز</p>
           <pre dir="ltr" className="max-h-48 overflow-auto">{JSON.stringify(change.value,null,2)}</pre>
           {server?.value && server.version > change.expectedVersion && <>

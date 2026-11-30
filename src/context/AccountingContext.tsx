@@ -7293,7 +7293,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             cashBaseAmount:(original as any).cashBaseAmount,
             bankBaseAmount:(original as any).bankBaseAmount
           }:{}),
-          isAccountingPosted:original.workflowStatus==='quotation'?false:original.isAccountingPosted,
+          isAccountingPosted:original.workflowStatus==='quotation'?false:true,
           statusHistory:original.statusHistory,
           postedAt:original.postedAt,
           createdAt:original.createdAt,
