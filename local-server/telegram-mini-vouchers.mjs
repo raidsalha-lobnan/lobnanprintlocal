@@ -46,7 +46,7 @@ export async function commitMiniVoucher(service,auth,draftId,input){
   if(old.rows.length){
    const v=old.rows[0].value;
    if(!v||v.miniVoucherActor!==auth.user.id||v.miniVoucherRequestHash!==requestHash)fail('MINI_VOUCHER_RETRY_MISMATCH',409);
-   return {ok:true,voucherNumber:v.voucherNumber,partyName:v.partyName,amount:v.amount,discount:v.discountAmount||0,alreadyPosted:true};
+   return {ok:true,voucherId:id,voucherNumber:v.voucherNumber,partyName:v.partyName,amount:v.amount,discount:v.discountAmount||0,alreadyPosted:true};
   }
   const rs=await client.query("SELECT entity,record_id,version,value FROM sync_records WHERE workspace=$1 AND ((entity='parties' AND record_id=$2) OR (entity='treasuries' AND value->>'accountCode'=$3) OR (entity='accounts' AND value->>'code'=ANY($4::text[])))",[workspace,body.partyId,body.treasuryCode,[body.method==='cash'?'1101':'1102',body.type==='receipt'?'1201':'2101']]);
   const one=(entity,predicate=()=>true)=>{const rows=rs.rows.filter(r=>r.entity===entity&&r.value&&predicate(r.value));if(rows.length!==1)fail('MINI_VOUCHER_RECORD_NOT_UNIQUE',409);const row=rows[0];if(!auth.access.canRead(entity,row.value,row.record_id))fail('MINI_VOUCHER_RECORD_FORBIDDEN',403);return row;};
@@ -71,6 +71,6 @@ export async function commitMiniVoucher(service,auth,draftId,input){
   const result=await service.syncService.pushInTx(workspace,command,auth.user.id,client);
   const official=result.changes.find(c=>c.entity==='vouchers'&&c.id===id)?.value;
   if(!official||official.voucherNumber==='AUTO-RECEIPT')fail('MINI_VOUCHER_COMMIT_MISSING',503);
-  return {ok:true,voucherNumber:official.voucherNumber,partyName:official.partyName,amount:official.amount,discount:official.discountAmount||0};
+  return {ok:true,voucherId:id,voucherNumber:official.voucherNumber,partyName:official.partyName,amount:official.amount,discount:official.discountAmount||0};
  });
 }
