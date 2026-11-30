@@ -24,6 +24,7 @@ interface PaymentVoucherModalProps {
   voucherToEdit?: PaymentVoucher | null;
   defaultSupplier?: Party | null;
   defaultAmount?: number;
+  onSwitchVoucherType?:()=>void;
 }
 
 export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
@@ -31,7 +32,8 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
   onClose,
   voucherToEdit,
   defaultSupplier,
-  defaultAmount
+  defaultAmount,
+  onSwitchVoucherType
 }) => {
   const {
     parties,
@@ -220,6 +222,7 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
             </div>
           </div>
 
+          {onSwitchVoucherType&&<button type="button" onClick={onSwitchVoucherType} className="rounded bg-emerald-700 px-3 py-2 text-xs font-bold text-white shrink-0">سند قبض</button>}
           <button
             onClick={onClose}
             className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-100 transition-colors"
