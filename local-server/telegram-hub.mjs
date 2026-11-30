@@ -170,7 +170,7 @@ export class TelegramHub {
      if(!String(error.message).includes('HTTP_400'))console.warn('telegram menu callback acknowledgement',error.message);
     }
    }
-   await this.sendMainMenu(token,chatId,{persistent:isStart});
+   await this.sendMainMenu(token,chatId,{persistent:true});
   }else if(action==='reports'){
    if(callback?.id)await this.callBotApi(token,'answerCallbackQuery',{callback_query_id:String(callback.id)}).catch(()=>{});
    await this.sendReply(token,chatId,telegramReportsText,telegramReportsInlineMenu());
