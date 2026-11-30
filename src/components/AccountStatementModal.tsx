@@ -41,6 +41,7 @@ import { OfficialStamp } from './common/OfficialStamp';
 import { Party, Employee } from '../types';
 import { PrintHeader } from './common/PrintHeader';
 import { UnifiedPartyStatementDocument } from './UnifiedPartyStatementDocument';
+import { ReportsLivePreview } from './ReportsLivePreview';
 import { UnifiedEmployeeStatementDocument } from './UnifiedEmployeeStatementDocument';
 import { formatDateDisplay } from '../utils/dateUtils';
 import { AutocompleteCombobox, ComboboxOption } from './common/AutocompleteCombobox';
@@ -330,15 +331,13 @@ export const AccountStatementModal: React.FC = () => {
   const empTafqeet = employeeStatement ? tafqeet(employeeStatement.closingBalance, 'شيكل', 'أغورة') : '';
 
   return (
-    <div className="fixed inset-0 z-[100] bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto print:p-0 print:bg-white print:static print:overflow-visible print-area">
-      <div className="bg-white rounded-xl max-w-5xl w-full shadow-2xl border border-slate-200 overflow-hidden my-auto flex flex-col max-h-[94vh] print:max-h-none print:max-w-none print:border-none print:shadow-none print:w-full print:rounded-none">
+    <div className="statement-fit-overlay fixed inset-0 z-[100] bg-slate-900/75 flex items-center justify-center p-1 overflow-hidden print:p-0 print:bg-white print:static print:overflow-visible print-area" dir="rtl">
+      <div className="statement-fit-dialog bg-white rounded-lg w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col print:max-h-none print:max-w-none print:border-none print:shadow-none print:w-full print:rounded-none">
         
         {/* Top Control Bar (Hidden in Print) */}
-        <div className="bg-slate-900 text-white p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3 print:hidden border-b border-slate-800">
+        <div className="statement-fit-header bg-slate-900 text-white flex flex-wrap items-center justify-between print:hidden border-b border-slate-800">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-lg bg-blue-600/30 text-blue-400 flex items-center justify-center border border-blue-500/20">
-              <FileText className="w-5 h-5" />
-            </div>
+            <FileText className="w-4 h-4 text-blue-300 shrink-0" />
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-sm sm:text-base font-bold text-white">
@@ -354,9 +353,6 @@ export const AccountStatementModal: React.FC = () => {
                   {statementMode === 'employee' ? 'موظف' : isCustomer ? 'عميل' : 'مورد خامات'}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400">
-                نظام الرصيد التراكمي المستمر (Continuous Running Balance) معتمد لترويسة المنشأة والطباعة A4
-              </p>
             </div>
           </div>
 
@@ -401,10 +397,10 @@ export const AccountStatementModal: React.FC = () => {
         </div>
 
         {/* Entity Switcher & Date Filters (Hidden in Print) */}
-        <div className="bg-slate-50 p-3 border-b border-slate-200 space-y-2.5 text-xs print:hidden">
+        <div className="statement-fit-filters bg-slate-50 border-b border-slate-200 text-xs print:hidden">
           
           {/* Switcher Bar between Customer/Supplier and Employee */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2 border-b border-slate-200/80">
+          <div className="statement-filter-row flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-2">
               <span className="font-bold text-slate-700">نوع الكشف:</span>
               <div className="flex rounded-lg bg-slate-200/80 p-0.5 border border-slate-300">
@@ -436,20 +432,20 @@ export const AccountStatementModal: React.FC = () => {
                   }`}
                 >
                   <UserCheck className="w-3.5 h-3.5" />
-                  <span>موظف وكادر العمل</span>
+                  <span>موظف</span>
                 </button>
               </div>
             </div>
 
             {/* Quick Entity Selector with Top Bar Toggles & Counts */}
-            <div className="flex items-center gap-2 flex-wrap flex-1 justify-end">
+            <div className="statement-entity-controls flex items-center gap-2 flex-wrap flex-1">
               <div className="flex items-center gap-1.5 font-bold text-slate-700 whitespace-nowrap text-xs">
                 <div className={`p-1.5 rounded-lg ${statementMode === 'party' ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'}`}>
                   {statementMode === 'party' ? <Users className="w-3.5 h-3.5" /> : <UserCheck className="w-3.5 h-3.5" />}
                 </div>
                 <span>{statementMode === 'party' ? 'العميل:' : 'الموظف:'}</span>
               </div>
-              <div className="w-56 sm:w-64">
+              <div className="statement-entity-picker">
                 {statementMode === 'party' ? (
                   <AutocompleteCombobox
                     items={partyOptions}
@@ -496,7 +492,7 @@ export const AccountStatementModal: React.FC = () => {
                       onChange={e => setShowItemDetails(e.target.checked)}
                       className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500"
                     />
-                    <span>تفاصيل بنود الفواتير والمقاسات</span>
+                    <span>تفاصيل البنود</span>
                   </label>
 
                   <button
@@ -530,7 +526,7 @@ export const AccountStatementModal: React.FC = () => {
                       onChange={e => setShowItemDetails(e.target.checked)}
                       className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500"
                     />
-                    <span>تفاصيل العمليات والأصناف</span>
+                    <span>التفاصيل</span>
                   </label>
 
                   <div className="text-[10px] text-slate-500 font-bold bg-slate-100 border border-slate-200 rounded px-2 py-0.5">
@@ -542,11 +538,11 @@ export const AccountStatementModal: React.FC = () => {
           </div>
 
           {/* Date Filter & Options Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="statement-filter-row flex flex-wrap items-center gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold text-slate-600 flex items-center gap-1">
                 <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                <span>الفترة المحددة:</span>
+                <span>الفترة:</span>
               </span>
 
               <DateInput
@@ -607,7 +603,7 @@ export const AccountStatementModal: React.FC = () => {
                   onChange={e => setFilterType(e.target.value as any)}
                   className="bg-white border border-slate-300 rounded-md px-2 py-1 text-xs text-slate-700 focus:ring-1 focus:ring-blue-500"
                 >
-                  <option value="all">كافة الحركات (الكل)</option>
+                  <option value="all">كل الحركات</option>
                   <option value="debit">{statementMode === 'employee' ? 'سلف ومنصرفات (مدين -)' : 'الحركات المدينة فقط (مدين / سحوبات)'}</option>
                   <option value="credit">{statementMode === 'employee' ? 'رواتب واستحقاقات (دائن +)' : 'الحركات الدائنة فقط (دائن / مقبوضات)'}</option>
                 </select>
@@ -616,8 +612,11 @@ export const AccountStatementModal: React.FC = () => {
           </div>
         </div>
 
-        {/* Scrollable Printable Statement Body */}
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-4 print:p-0 print:overflow-visible report-a4-container">
+        <div id="statement-pager-toolbar" className="statement-pager-toolbar reports-pager-toolbar print:hidden" aria-label="التحكم بصفحات كشف الحساب"/>
+        {/* Keep one live report tree for preview, PDF and printing. */}
+        <div className="statement-preview-viewport">
+          <ReportsLivePreview toolbarId="statement-pager-toolbar" reportKey={JSON.stringify([statementMode,currentParty?.id,currentEmployee?.id,fromDate,toDate,filterType,showItemDetails,showImageThumbnailsInStatement])}>
+          <div className="space-y-4 print:p-0 print:overflow-visible report-a4-container">
           
           {/* ========================================================= */}
           {/* SECTION 1: PARTY FINANCIAL STATEMENT (CUSTOMER / SUPPLIER)*/}
@@ -655,6 +654,9 @@ export const AccountStatementModal: React.FC = () => {
           <div className="text-center text-[10px] text-slate-400 pt-3 border-t border-slate-100">
             تم استخراج كشف الحساب المالي آلياً عبر نظام إدارة الحسابات والمطابع - يرجى مراجعة الإدارة المالية في حال وجود أي استفسار أو تدقيق.
           </div>
+        </div>
+
+          </ReportsLivePreview>
         </div>
 
         {/* Image Preview Lightbox Modal */}
