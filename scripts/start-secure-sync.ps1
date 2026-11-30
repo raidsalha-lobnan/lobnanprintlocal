@@ -33,6 +33,9 @@ $pwd=$credential.GetNetworkCredential().Password
 try{
   $env:DATABASE_URL='postgres://lobnan_pg_admin:'+([Uri]::EscapeDataString($pwd))+'@127.0.0.1:5432/lobnan_main'
   $env:SYNC_WORKSPACE='lobnan_main'
+  # Do not silently render reports using templates from a different revision.
+  $revision=(& git.exe -C $root rev-parse HEAD 2>$null)
+  if($LASTEXITCODE -eq 0 -and $revision){$env:LOBNAN_REPORT_RUNTIME_REVISION=$revision.Trim()}
   $env:SYNC_AUTH_MODE='users'
   # Enable the authenticated, server-validated invoice revision transaction.
   # Unsupported payment/tax/legacy ledger states still fail closed.
@@ -68,6 +71,7 @@ try{
 }finally{
   $pwd=$null
   $env:DATABASE_URL=$null
+  Remove-Item Env:LOBNAN_REPORT_RUNTIME_REVISION -ErrorAction SilentlyContinue
 }
 Write-Host 'API is private and has not yet been published through zrok.'
 Write-Host 'Do not point the public tunnel at API until role tests, snapshot import and browser CORS tests are complete.'
