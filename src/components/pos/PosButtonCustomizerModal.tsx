@@ -78,10 +78,10 @@ const AVAILABLE_ICONS = [
 const ACTION_OPTIONS: { type: PosButtonActionType; label: string }[] = [
   { type: 'open_camera_scanner', label: 'تشغيل كاميرا الباركود المباشرة 📷' },
   { type: 'save_invoice', label: 'حفظ الفاتورة (Ctrl+S)' },
-  { type: 'save_and_print', label: 'حفظ وطباعة (Ctrl+C)' },
+  { type: 'save_and_print', label: 'حفظ وطباعة (Ctrl+D)' },
   { type: 'save_and_print_a4_custom', label: 'حفظ وطباعة A4 (تصميم 2)' },
   { type: 'quick_pay_cash', label: 'دفع وحفظ (Alt+S)' },
-  { type: 'pay_cash_and_print', label: 'دفع وحفظ وطباعة حرارية مباشرة (Alt+C)' },
+  { type: 'pay_cash_and_print', label: 'دفع وحفظ وطباعة حرارية مباشرة (Alt+D)' },
   { type: 'pay_cash_and_print_a4_custom', label: 'سداد نقدي وطباعة A4 (تصميم 2)' },
   { type: 'quick_pay_card', label: 'سداد بالبطاقة / فيزا' },
   { type: 'hold_invoice', label: 'تعليق الفاتورة الحالية (F9)' },
@@ -549,7 +549,7 @@ export const PosButtonCustomizerModal: React.FC<PosButtonCustomizerModalProps> =
                     type="text"
                     value={formShortcut}
                     onChange={e => setFormShortcut(e.target.value)}
-                    placeholder="مثال: Alt+C, Ctrl+S, F9..."
+                    placeholder="مثال: Alt+D, Ctrl+S, F9..."
                     className="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white font-mono font-bold"
                   />
                 </div>
