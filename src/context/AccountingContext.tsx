@@ -7232,8 +7232,13 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         if(extraOptions.editingInvoiceSnapshot &&
            invoiceEditSignature(original)!==extraOptions.editingInvoiceSnapshot)
           throw new Error('INVOICE_CONCURRENT_MODIFICATION_REOPEN');
-        const draft=preparePosInvoiceDraft(items,customerName,paymentMethod,
-          customerId,notes,extraOptions);
+        const isQuote=original.workflowStatus==='quotation';
+        if(isQuote && extraOptions.workflowStatus!=='quotation')
+          throw new Error('عرض السعر يحتاج مسار اعتماد مستقل للتحويل إلى فاتورة بيع.');
+        if(isQuote && (Number(extraOptions.cashPaidAmount||0)!==0||Number(extraOptions.bankPaidAmount||0)!==0))
+          throw new Error('عرض السعر غير محاسبي ولا يقبل دفعات.');
+        const draft=preparePosInvoiceDraft(items,customerName,isQuote?'credit':paymentMethod,
+          customerId,notes,isQuote?{...extraOptions,paidAmount:0,cashPaidAmount:0,bankPaidAmount:0}:extraOptions);
         const currencyRate=Number(extraOptions.exchangeRate||1);
         const previousRate=Number(original.exchangeRate||1);
         const historicalBasePaid=Number(original.basePaidAmount??(
@@ -7288,7 +7293,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             cashBaseAmount:(original as any).cashBaseAmount,
             bankBaseAmount:(original as any).bankBaseAmount
           }:{}),
-          isAccountingPosted:true,
+          isAccountingPosted:original.workflowStatus==='quotation'?false:original.isAccountingPosted,
           statusHistory:original.statusHistory,
           postedAt:original.postedAt,
           createdAt:original.createdAt,

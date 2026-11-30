@@ -4180,6 +4180,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         {posLayoutConfig.showTopToolbar && (
           <div className="bg-[#eef4fb] text-slate-800 px-2.5 py-1.5 flex items-center justify-between border-b border-slate-300 shadow-2xs flex-nowrap overflow-x-auto gap-1.5 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
             <div className="flex items-center gap-1.5 flex-nowrap">
+              <button type="button" aria-pressed={isDailyInvoicesOpen&&dailyListMode==='quotes'}
+                onClick={()=>{setDailyListMode('quotes');setIsDailyInvoicesOpen(open=>dailyListMode==='quotes'?!open:true);}}
+                data-testid="pos-quotations-button" className="shrink-0 h-8 px-2.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg font-bold text-xs flex items-center gap-1 whitespace-nowrap" title="قائمة مستقلة لعروض الأسعار">
+                <FileText className="w-3.5 h-3.5"/> عروض الأسعار
+              </button>
               {/* مجموعة أزرار شريط الأدوات العلوي مع أداة التنقل والتعداد التسلسلي المصغرة لفواتير اليوم المحدد */}
               {(() => {
                 let toolbarButtons = posButtons
@@ -4297,11 +4302,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                 <FileText className="w-3.5 h-3.5 text-blue-200" />
                 <span>سجل فواتير اليوم</span>
               </button>
-              <button type="button" aria-pressed={isDailyInvoicesOpen&&dailyListMode==='quotes'}
-                onClick={()=>{setDailyListMode('quotes');setIsDailyInvoicesOpen(open=>dailyListMode==='quotes'?!open:true);}}
-                className="h-8 px-2.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg font-bold text-xs flex items-center gap-1 whitespace-nowrap" title="قائمة مستقلة لعروض الأسعار">
-                <FileText className="w-3.5 h-3.5"/> عروض الأسعار
-              </button>
+
 
               <button
                 type="button"
@@ -4563,6 +4564,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
               {/* 5. حالة الفاتورة (قائمة منسدلة معتمدة وموحدة) */}
               <div className="flex items-center gap-1 bg-slate-50 border border-slate-300 rounded-lg px-1.5 py-0.5 shrink-0 whitespace-nowrap">
+                {!posLayoutConfig.showTopToolbar&&<button type="button" onClick={()=>{setDailyListMode('quotes');setIsDailyInvoicesOpen(open=>dailyListMode==='quotes'?!open:true);}} className="shrink-0 bg-teal-700 text-white rounded px-2 py-1 text-xs font-bold">عروض الأسعار</button>}
                 <span className="font-bold text-slate-700 text-xs shrink-0">حالة الفاتورة:</span>
                 <select
                   value={invoiceWorkflowStatus}

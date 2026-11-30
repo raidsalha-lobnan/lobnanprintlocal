@@ -52,6 +52,50 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
   // Require a separate verified posting/reversal workflow, never hide a posted sale.
   if((invoice.workflowStatus==='quotation')!==(proposed.workflowStatus==='quotation'))
    throw new InputError('QUOTATION_REQUIRES_SEPARATE_POSTING_WORKFLOW',422);
+  // Quotes have no posted baseline. Permit edits only after proving absence
+  // of linked financial/stock documents; never reclassify a posted sale.
+  if(invoice.workflowStatus==='quotation'){
+   const paymentKeys=['paidAmount','basePaidAmount','cashPaidAmount','bankPaidAmount','cashBaseAmount','bankBaseAmount'];
+   if(invoice.isAccountingPosted!==false || invoice.postedAt ||
+      paymentKeys.some(key=>Number(invoice[key]??0)!==0||Number(proposed[key]??0)!==0))
+    throw new InputError('QUOTATION_FINANCIAL_HISTORY_NEEDS_REVIEW',409);
+   const evidence=(await client.query(
+    "SELECT entity,record_id FROM sync_records WHERE workspace=$1 AND entity IN ('journalEntries','stockMovements','vouchers','treasuryTransactions') AND (value->>'referenceId'=$2 OR value->>'sourceInvoiceId'=$2 OR value->>'referenceInvoiceId'=$2 OR value->>'invoiceId'=$2 OR value->>'referenceNumber'=ANY($3::text[])) LIMIT 1",
+    [workspace,invoice.id,[invoice.invoiceNumber,invoice.tempInvoiceNumber,'TEMP-'+invoice.id].filter(Boolean)])).rows;
+   if(evidence.length)throw new InputError('QUOTATION_FINANCIAL_HISTORY_NEEDS_REVIEW',409);
+   const now=new Date().toISOString();
+   // Allow only form-editable quotation fields. Preserve server identity and
+   // historical metadata; never accept a client's posted flag or payment.
+   const amended={...invoice};
+   for(const key of ['date','customerId','counterpartyType','counterpartyId','employeeId',
+    'customerName','customerPhone','customerTaxNumber','subCustomerId','subCustomerName','subCustomerPhone',
+    'customCustomerText','items','subtotal','discountTotal','taxRate','taxAmount','additionalCharges',
+    'totalAmount','baseTotalAmount','currency','currencySymbol','exchangeRate','warehouse','branch','branchId',
+    'representative','notes','paymentNotes','deliveryDate']){
+    if(Object.prototype.hasOwnProperty.call(proposed,key))amended[key]=proposed[key];
+   }
+   Object.assign(amended,{isAccountingPosted:false,workflowStatus:'quotation',paymentMethod:'credit',
+    paymentStatus:'unpaid',status:'unpaid',paidAmount:0,basePaidAmount:0,cashPaidAmount:0,bankPaidAmount:0,
+    cashBaseAmount:0,bankBaseAmount:0,remainingAmount:amended.totalAmount,updatedAt:now});
+   if(typeof amended.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(amended.date)||
+      !Number.isFinite(Date.parse(amended.date+'T00:00:00Z'))||
+      new Date(amended.date+'T00:00:00Z').toISOString().slice(0,10)!==amended.date||
+      (['ILS','₪',undefined].includes(amended.currency)&&Number(amended.exchangeRate||1)!==1))
+    throw new InputError('QUOTATION_INVALID_DATE_OR_RATE',422);
+   try{validateProposedInvoice(amended,{original:invoice});}
+   catch(error){throw new InputError('INVOICE_REVISION_INVALID_ARITHMETIC',422,{reason:String(error.message)});}
+   if(amended.subCustomerId){
+    const sub=(await client.query("SELECT value FROM sync_records WHERE workspace=$1 AND entity='parties' AND record_id=$2",[workspace,amended.subCustomerId])).rows[0]?.value;
+    if(!sub||sub.isSubCustomer!==true||sub.parentPartyId!==amended.customerId)
+     throw new InputError('INVOICE_REVISION_SUBCUSTOMER_PARENT_MISMATCH',409);
+   }
+   if(!access.canReviseInvoice(invoice,amended))throw new InputError('INVOICE_REVISION_PERMISSION_DENIED',403);
+   const command={id:request.commandId,workspaceId:workspace,changes:[{entity:'invoices',id:invoice.id,expectedVersion:actual,value:amended}]};
+   const receipt=await service.pushInTx(workspace,command,actorId,client,invoice.id);
+   await client.query('INSERT INTO sync_invoice_revision_requests(workspace,request_id,invoice_id,request_fingerprint,actor_id,receipt) VALUES($1,$2,$3,$4,$5,$6)',
+    [workspace,request.commandId,invoice.id,hash,actorId,JSON.stringify(receipt)]);
+   return receipt;
+  }
   // A review/save without business changes must never re-post or repair accounting.
   // Confirm the authoritative invoice version and permissions first; return its
   // existing row as an acknowledgement without touching journals, balances or stock.
