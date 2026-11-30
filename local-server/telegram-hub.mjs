@@ -49,7 +49,7 @@ export class TelegramHub {
  async sendMainMenu(token,chatId,{persistent=false}={}){
   // Telegram commands are the only four-option menu. Clear previously installed reply keyboards.
   if(persistent)await this.sendReply(token,chatId,'استخدم زر المنيو بجانب خانة الكتابة.',telegramPersistentMainMenuKeyboard());
-  return this.sendReply(token,chatId,telegramMenuText,{inline_keyboard:[[{text:'فتح البرنامج',web_app:{url:TELEGRAM_PROGRAM_URL}}]]},true);
+  return this.sendReply(token,chatId,telegramMenuText,telegramMainInlineMenu(),true);
  }
  async configureTelegramMenu(token){
   if(this.botMenuAttemptedToken===token&&Date.now()<this.botMenuNextCheck)return;
@@ -167,8 +167,8 @@ export class TelegramHub {
    await this.sendReply(token,chatId,'سند قبض - صرف',{inline_keyboard:[[{text:'فتح شاشة إدخال السند',web_app:{url:TELEGRAM_VOUCHERS_URL}}]]});
   }else if(action==='invoice'){
    await this.sendReply(token,chatId,
-    '➕ افتح الكاشير من الزر التالي. بعد ربط حسابك مرة واحدة يمكنك إنشاء الفاتورة واعتمادها مباشرة.',
-    {inline_keyboard:[[{text:'🧾 فتح كاشير الفواتير',web_app:{
+    'فاتورة مبيعات - مشتريات - مصروفات',
+    {inline_keyboard:[[{text:'فتح كاشير Telegram',web_app:{
       url:telegramQuickInvoiceUrl(text)
     }}],[{text:'📋 القائمة الرئيسية',callback_data:'menu_main'}]]});
   }else if(action==='stop'){
