@@ -45,6 +45,10 @@ class FakePostgres {
       const k=key(p[0],p[1],p[2]);if(s.records.has(k))throw new Error('UNIQUE_RECORD');s.records.set(k,{workspace:p[0],entity:p[1],record_id:p[2],version:p[3],value:p[4]});
     } else if(sql.startsWith('UPDATE sync_records SET')) {
       const v=s.records.get(key(p[0],p[1],p[2]));v.version=p[3];v.value=p[4];
+    } else if(sql.startsWith('SELECT COALESCE(MAX(substring(invoice_number')) {
+      const prefix=key(p[0],'QUO-');
+      const values=[...s.claims.keys()].filter(k=>k.startsWith(prefix)).map(k=>Number(k.slice(prefix.length)));
+      rows.push({last_quotation:Math.max(0,...values)});
     } else if(sql.startsWith('INSERT INTO invoice_claims')) {
       const k=key(p[0],p[1]);if(s.claims.has(k))throw new Error('DUPLICATE_NUMBER');s.claims.set(k,p[2]);
     } else if(sql.startsWith('UPDATE sync_workspaces SET')) {
@@ -161,4 +165,22 @@ test('historical stock movement is immutable; replacement requires a separate ad
  ])),e=>e instanceof InputError&&e.message==='POSTED_ACCOUNTING_EVIDENCE_IMMUTABLE');
  assert.equal((await svc.bootstrap('lobnan_main')).records[0].value.quantity,3);
  assert.equal(await svc.head('lobnan_main'),1);
+});
+
+test('quotations allocate their own durable sequence without advancing sales, and retries keep the same number',async()=>{
+ const pool=new FakePostgres(),svc=new SyncService(pool);
+ const ws='lobnan_main';
+ const doc=(id,quotation=false)=>make('cmd-'+id,[record('invoices',id,{
+   id,invoiceNumber:'TEMP-'+id,...(quotation?{workflowStatus:'quotation',isAccountingPosted:false}:{})
+ })]);
+ const sale1=await svc.push(ws,doc('sale-first'));
+ const quote1=await svc.push(ws,doc('quotation-first',true));
+ const sale2=await svc.push(ws,doc('sale-second'));
+ const quote2=await svc.push(ws,doc('quotation-second',true));
+ assert.equal(sale1.changes[0].value.invoiceNumber,'INV-0001');
+ assert.equal(quote1.changes[0].value.invoiceNumber,'QUO-0001');
+ assert.equal(sale2.changes[0].value.invoiceNumber,'INV-0002');
+ assert.equal(quote2.changes[0].value.invoiceNumber,'QUO-0002');
+ assert.equal(pool.state.workspaces.get(ws).next_invoice,2);
+ assert.deepEqual(await svc.push(ws,doc('quotation-first',true)),quote1);
 });
