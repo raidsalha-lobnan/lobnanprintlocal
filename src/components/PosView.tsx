@@ -99,7 +99,7 @@ import {
   Paperclip,
   RefreshCw
 } from 'lucide-react';
-import { PosCustomButton, loadPosCustomButtons, savePosCustomButtons, DEFAULT_POS_BUTTONS } from '../types/posCustomizer';
+import { PosCustomButton, loadPosCustomButtons, savePosCustomButtons, DEFAULT_POS_BUTTONS, normalizeCoreShortcut } from '../types/posCustomizer';
 import {
   PosLayoutConfig,
   DEFAULT_POS_LAYOUT_CONFIG,
@@ -1282,7 +1282,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   const handleResetToAdminDefaults = () => {
     const adminLayout = settings?.defaultPosLayout || DEFAULT_POS_LAYOUT_CONFIG;
-    const adminButtons = settings?.defaultPosButtons || DEFAULT_POS_BUTTONS;
+    const adminButtons = (settings?.defaultPosButtons || DEFAULT_POS_BUTTONS).map(normalizeCoreShortcut);
     const adminWidths = settings?.defaultPosColumnWidths || DEFAULT_POS_COLUMN_WIDTHS;
 
     setPosLayoutConfig(adminLayout);
@@ -1320,7 +1320,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     });
   };
 
-  const handleSavePosButtons = (newButtons: PosCustomButton[]) => {
+  const handleSavePosButtons = (inputButtons: PosCustomButton[]) => {
+    const newButtons = inputButtons.map(normalizeCoreShortcut);
     setPosButtons(newButtons);
     savePosCustomButtons(newButtons, currentUser?.id);
     if (isCurrentUserAdmin) {
