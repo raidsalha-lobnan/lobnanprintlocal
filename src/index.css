@@ -3137,3 +3137,13 @@ td.empty-row-shaded {
  .statement-controls-sidebar,.reports-page-scroll-rail{display:none!important}
  .reports-paged-shell{display:block!important;width:100%!important;height:auto!important;overflow:visible!important;direction:rtl!important}
 }
+
+/* Daily invoice selection is persistent and separate from editor state. */
+@media screen {
+ [data-pos-daily-invoices] tr[data-daily-invoice-marker="editing"]>td{background:#dbeafe!important}
+ [data-pos-daily-invoices] tr[data-daily-invoice-marker="marked"]>td{background:#fef3c7!important}
+ [data-pos-daily-invoices] div[data-daily-invoice-marker="editing"]{border-color:#2563eb!important;background:#eff6ff!important}
+ [data-pos-daily-invoices] div[data-daily-invoice-marker="marked"]{border-color:#d97706!important;background:#fffbeb!important}
+ [data-pos-daily-invoices] .daily-invoice-marker-label{display:block;width:max-content;max-width:100%;font-size:9px;font-weight:800;line-height:1.15;color:#92400e;margin-inline:auto}
+ [data-pos-daily-invoices] [data-daily-invoice-marker="editing"] .daily-invoice-marker-label{color:#1d4ed8}
+}
