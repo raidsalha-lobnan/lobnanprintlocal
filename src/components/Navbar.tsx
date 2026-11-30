@@ -276,6 +276,12 @@ export const Navbar: React.FC = () => {
           icon: FileText
         },
         {
+          id: 'quotations',
+          label: 'عروض الأسعار',
+          sublabel: 'سجل مستقل لعروض الأسعار غير المحاسبية',
+          icon: FileText
+        },
+        {
           id: 'excel_drafts',
           label: '5. مسودات فواتير Excel و OneDrive',
           sublabel: 'استيراد الجداول وإضافة وتعديل البنود للزبون واعتماد الفواتير بالتتابع',
@@ -623,6 +629,7 @@ export const Navbar: React.FC = () => {
             reqPerm = 'view_print_orders';
             break;
           case 'invoices':
+          case 'quotations':
           case 'tax_invoice_print':
           case 'sales_returns':
             reqPerm = 'view_invoices';
@@ -685,7 +692,7 @@ export const Navbar: React.FC = () => {
 
   const isSectionActive = (section: TopMenuSection) => {
     if (section.id === 'control_panel_menu' && ['home', 'dashboard'].includes(activeTab)) return true;
-    if (section.id === 'sales_menu' && ['pos', 'print_orders', 'parties', 'invoices', 'sales_returns', 'receipt_vouchers', 'tax_invoice_print'].includes(activeTab)) return true;
+    if (section.id === 'sales_menu' && ['pos', 'print_orders', 'parties', 'invoices', 'quotations', 'sales_returns', 'receipt_vouchers', 'tax_invoice_print'].includes(activeTab)) return true;
     if (section.id === 'purchases_expenses_menu' && ['purchases', 'purchases_suppliers', 'purchases_invoices', 'purchases_returns', 'payment_vouchers', 'expenses'].includes(activeTab)) return true;
     if (section.id === 'items_menu' && ['inventory', 'warehouses'].includes(activeTab)) return true;
     if (section.id === 'hr_menu' && ['employees', 'employees_adjustments', 'employees_payroll'].includes(activeTab)) return true;
