@@ -4,13 +4,14 @@ export interface DateInputProps extends Omit<React.InputHTMLAttributes<HTMLInput
   value: string;
   onChange: (e: { target: { value: string } }) => void;
   className?: string;
+  allowEmpty?: boolean;
 }
 
-export const DateInput: React.FC<DateInputProps> = ({ value, onChange, className, ...rest }) => {
+export const DateInput: React.FC<DateInputProps> = ({ value, onChange, className, allowEmpty=false, ...rest }) => {
   const getTodayIso = () => new Date().toISOString().split('T')[0];
 
   useEffect(() => {
-    if (!value) {
+    if (!value && !allowEmpty) {
       onChange({ target: { value: getTodayIso() } });
     }
   }, []);
