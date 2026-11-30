@@ -11,6 +11,7 @@ interface Props {reportKey:string;children:React.ReactNode;toolbarId?:string}
 /** Local HTML pagination. The original React tree remains mounted for
  * interaction and print; no request, PDF creation or duplicate report DOM. */
 export const ReportsLivePreview:React.FC<Props>=({reportKey,children,toolbarId='reports-pager-toolbar'})=>{
+ const shellRef=useRef<HTMLDivElement>(null);
  const stageRef=useRef<HTMLDivElement>(null);
  const viewportRef=useRef<HTMLDivElement>(null);
  const contentRef=useRef<HTMLDivElement>(null);
@@ -38,8 +39,8 @@ export const ReportsLivePreview:React.FC<Props>=({reportKey,children,toolbarId='
 
  useLayoutEffect(()=>{setToolbar(document.getElementById(toolbarId));},[toolbarId]);
  useLayoutEffect(()=>{
-  const stage=stageRef.current,viewport=viewportRef.current,content=contentRef.current;
-  if(!stage||!viewport||!content)return;
+  const shell=shellRef.current,stage=stageRef.current,viewport=viewportRef.current,content=contentRef.current;
+  if(!shell||!stage||!viewport||!content)return;
   latest.current={page:1,count:1,overflow:false};
   setPage(1);setCount(1);setOverflow(false);
   viewport.scrollLeft=0;viewport.scrollTop=0;
@@ -81,13 +82,18 @@ export const ReportsLivePreview:React.FC<Props>=({reportKey,children,toolbarId='
    const next=Math.min(latest.current.count,Math.max(1,Math.round(viewport.scrollLeft/(viewport.clientWidth||PAGE_WIDTH))+1));
    if(next!==latest.current.page){latest.current.page=next;setPage(next);}
   };
-  // Wheel turns pages; keep Shift+wheel for reading/panning enlarged paper.
+  // Wheel turns pages; Alt+wheel pans enlarged paper vertically.
   // Accumulate high-resolution trackpad events, and suppress inertial bursts.
   let wheelTotal=0,lastTurn=-Infinity,lastWheel=-Infinity;
   const wheel=(event:WheelEvent)=>{
    if(event.ctrlKey||event.metaKey||event.shiftKey||!event.deltaY)return;
-   if((event.target as Element|null)?.closest('input[type=range]'))return;
    event.preventDefault();
+   if(event.altKey){
+    const delta=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?stage.clientHeight:1);
+    if(stage.scrollHeight>stage.clientHeight+2)stage.scrollTop+=delta;
+    else if(latest.current.overflow)viewport.scrollTop+=delta;
+    return;
+   }
    const now=performance.now();
    if(now-lastWheel>220)wheelTotal=0;
    lastWheel=now;
@@ -106,7 +112,7 @@ export const ReportsLivePreview:React.FC<Props>=({reportKey,children,toolbarId='
    event.preventDefault();
    goTo(event.key==='Home'?1:event.key==='End'?latest.current.count:latest.current.page+(event.key==='PageDown'?1:-1));
   };
-  stage.addEventListener('wheel',wheel,{passive:false});
+  shell.addEventListener('wheel',wheel,{passive:false});
   stage.addEventListener('keydown',key);
   viewport.addEventListener('scroll',scroll,{passive:true});
   schedule();
@@ -114,14 +120,14 @@ export const ReportsLivePreview:React.FC<Props>=({reportKey,children,toolbarId='
    active=false;if(frame)cancelAnimationFrame(frame);
    resize?.disconnect();mutation?.disconnect();
    content.removeEventListener('load',schedule,true);
-   stage.removeEventListener('wheel',wheel);
+   shell.removeEventListener('wheel',wheel);
    stage.removeEventListener('keydown',key);
    viewport.removeEventListener('scroll',scroll);
    window.removeEventListener('resize',schedule);
   };
  },[reportKey,goTo]);
 
- return <div className="reports-paged-shell">
+ return <div ref={shellRef} className="reports-paged-shell" title="عجلة الماوس للتنقل بين الصفحات، Alt مع العجلة للتمرير داخل الورقة">
   <div ref={stageRef} className="reports-live-stage reports-live-a4-stage print:block" data-report-source="live-react" aria-label="معاينة مباشرة لصفحات A4">
   {toolbar&&createPortal(<div className="report-pager-controls print:hidden" dir="rtl" aria-label="التنقل بين صفحات A4">
    <button type="button" title="الصفحة الأولى" aria-label="الصفحة الأولى" disabled={page<=1} onClick={()=>goTo(1)}><ChevronsRight className="h-4 w-4"/></button>
@@ -134,7 +140,7 @@ export const ReportsLivePreview:React.FC<Props>=({reportKey,children,toolbarId='
    <button type="button" title="تكبير المعاينة" aria-label="تكبير المعاينة" disabled={zoom>=4} onClick={()=>setZoom(x=>Math.min(4,+(x+.2).toFixed(2)))}><ZoomIn className="h-4 w-4"/></button>
    <button type="button" title="تصغير المعاينة" aria-label="تصغير المعاينة" disabled={zoom<=.6} onClick={()=>setZoom(x=>Math.max(.6,+(x-.2).toFixed(2)))}><ZoomOut className="h-4 w-4"/></button>
   </div>,toolbar)}
-  {overflow&&<div className="reports-a4-overflow-notice print:hidden" role="status">يوجد عنصر أطول من مساحة A4؛ يمكن التمرير داخل الورقة لعرضه بالكامل.</div>}
+  {overflow&&<div className="reports-a4-overflow-notice print:hidden" role="status">يوجد عنصر أطول من مساحة A4؛ استخدم Alt مع عجلة الماوس للتمرير داخل الورقة.</div>}
   <div className="reports-live-paper-frame" style={{width:PAGE_WIDTH*scale,height:PAGE_HEIGHT*scale}}>
    <div className="reports-live-viewport reports-live-a4-viewport" ref={viewportRef} style={{transform:'scale('+scale+')',overflowY:overflow?'auto':'hidden'}} tabIndex={0} aria-label="ورقة التقرير">
     <div className="reports-live-content reports-live-a4-flow" ref={contentRef} dir="ltr">
