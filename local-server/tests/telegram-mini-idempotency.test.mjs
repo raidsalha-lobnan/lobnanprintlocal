@@ -51,7 +51,7 @@ test('posted draft save retry does not overwrite an official invoice or financia
    if(sql.startsWith('INSERT INTO sync_telegram_pos_drafts')){
     updates++;return {rows:[]};
    }
-   if(sql.includes('SELECT status FROM sync_telegram_pos_drafts'))
+   if(sql.includes('AS same_body FROM sync_telegram_pos_drafts'))
     return {rows:[{status:'posted'}]};
    throw Error('SQL_UNEXPECTED_'+sql);
   }
@@ -63,4 +63,14 @@ test('posted draft save retry does not overwrite an official invoice or financia
  });
  assert.deepEqual(result,{ok:true,draftId:draft,status:'posted'});
  assert.equal(updates,1);
+});
+
+test('sealed queue retry rejects a different body even for the same posted draft',async()=>{
+ const mini=new TelegramMiniPos({query:async sql=>{
+  if(sql.startsWith('INSERT INTO sync_telegram_pos_drafts'))return {rows:[]};
+  if(sql.includes('AS same_body FROM sync_telegram_pos_drafts'))return {rows:[{status:'posted',same_body:false}]};
+  throw Error('UNEXPECTED_QUERY_'+sql);
+ }},'lobnan_main',{});
+ mini.session=async()=>({telegramUserId:'151515',user:{id:'usr1'},access:{}});
+ await assert.rejects(mini.saveDraft('SIGNED',draft,{customerId:'customer-1',items:[{itemId:'item-1',quantity:1,unitPrice:5}],paymentMethod:'cash'},true,'151515:usr1'),/MINI_POS_DRAFT_POSTED_OR_NOT_OWNED/);
 });
