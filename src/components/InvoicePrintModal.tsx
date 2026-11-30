@@ -10,6 +10,7 @@ import { ReportSignatures } from './common/ReportSignatures';
 import { formatDateDisplay } from '../utils/dateUtils';
 import { displayDimension, hasVisibleInvoiceDimensions } from '../utils/invoiceDimensions';
 import { formatInvoiceCustomerDisplay } from '../utils/partyUtils';
+import {getInvoicePrintTitle,getInvoiceWorkflowStatusMeta} from '../utils/invoiceStatusUtils';
 
 const parseThumbnails = (val?: string): string[] => {
   if (!val) return [];
@@ -71,6 +72,10 @@ export const InvoicePrintModal: React.FC = () => {
 
   const inv = selectedInvoiceForPrint;
   const isDraftPreview = inv.id === 'draft-pos-preview' || inv.invoiceNumber?.includes('مسودة');
+  const documentTitle=getInvoicePrintTitle(inv.workflowStatus,!!isDraftPreview);
+  const workflow=getInvoiceWorkflowStatusMeta(inv.workflowStatus);
+  const hasWorkflowTitle=workflow.id!=='new';
+  const taxStyleTitle=getInvoicePrintTitle(inv.workflowStatus,!!isDraftPreview,isDraftPreview?'فاتورة مبيعات':'فاتورة ضريبية مبسطة');
 
   const handlePrint = () => {
     void (async()=>{
@@ -113,7 +118,7 @@ export const InvoicePrintModal: React.FC = () => {
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = 'فاتورة-مبيعات-' + String(inv.invoiceNumber).replace(/[\/:*?"<>|]/g, '-') + '.csv';
+    anchor.download = documentTitle + '-' + String(inv.invoiceNumber).replace(/[\/:*?"<>|]/g, '-') + '.csv';
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
@@ -137,7 +142,7 @@ export const InvoicePrintModal: React.FC = () => {
                 onClick={() => setPrintFormat('sales')}
                 className={['px-3 py-1 rounded-md font-semibold cursor-pointer',
                   printFormat === 'sales' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'].join(' ')}>
-                فاتورة مبيعات
+                {documentTitle}
               </button>
               <button
                 onClick={() => setPrintFormat('a4')}
@@ -198,7 +203,7 @@ export const InvoicePrintModal: React.FC = () => {
         {printFormat === 'sales' && (
           <div className="sales-invoice-toolbar print:hidden" dir="rtl">
             <div className="sales-invoice-toolbar-actions">
-              <span className="font-bold text-slate-800">معاينة فاتورة مبيعات</span>
+              <span className="font-bold text-slate-800">معاينة {documentTitle}</span>
               <button type="button" onClick={handlePrint} className="sales-tool-primary" title="طباعة جميع الصفحات">
                 <Printer size={15} /> طباعة الآن
               </button>
@@ -276,11 +281,11 @@ export const InvoicePrintModal: React.FC = () => {
                 >
                   {/* Standard or Full Header Banner with Page Specific Invoice Number */}
                   <PrintHeader
-                    title={isDraftPreview ? "فاتورة مبيعات (مسودة مراجعة)" : "فاتورة ضريبية مبسطة"}
-                    subtitle={isDraftPreview ? "معاينة الفاتورة ومراجعة البنود قبل السداد والاعتماد" : "Simplified Tax Invoice - ZATCA & Official Tax Compliant"}
+                    title={taxStyleTitle}
+                    subtitle={hasWorkflowTitle ? undefined : isDraftPreview ? "معاينة الفاتورة ومراجعة البنود قبل السداد والاعتماد" : "Simplified Tax Invoice - ZATCA & Official Tax Compliant"}
                     docNumber={printInvoiceNumber}
                     docDate={inv.date}
-                    badge={isDraftPreview ? "مسودة مراجعة للعميل" : isMultiPage ? `صفحة ${pageNumber} من ${totalPages}` : "فاتورة مبيعات معتمدة"}
+                    badge={isDraftPreview ? "مسودة مراجعة للعميل" : isMultiPage ? `صفحة ${pageNumber} من ${totalPages}` : hasWorkflowTitle ? undefined : "فاتورة مبيعات معتمدة"}
                     qrCode={
                       <div className="w-18 h-18 bg-slate-50 border border-slate-300 rounded-lg flex flex-col items-center justify-center text-slate-600 p-1">
                         <QrCode className="w-12 h-12 text-slate-800" />
@@ -466,7 +471,7 @@ export const InvoicePrintModal: React.FC = () => {
                     
                     {/* Header Banner & Sub-bar */}
                     <PrintHeader
-                      title={isDraftPreview ? "مسودة فاتورة مبيعات" : "فاتورة مبيعات"}
+                      title={documentTitle}
                       docNumber={printInvoiceNumber}
                       docDate={inv.date}
                       badge={isMultiPage ? `صفحة ${pageNumber} من ${totalPages}` : undefined}
@@ -652,7 +657,7 @@ export const InvoicePrintModal: React.FC = () => {
         ) : (
           /* Thermal 80mm Receipt Format */
           <div className="p-6 max-w-xs mx-auto space-y-4 text-slate-900 font-mono text-xs text-center print:p-0">
-            <ThermalReceiptHeader receiptTitle={isDraftPreview ? "مسودة مراجعة الفاتورة" : "فاتورة ضريبية مبسطة"} />
+            <ThermalReceiptHeader receiptTitle={hasWorkflowTitle ? documentTitle : isDraftPreview ? "مسودة مراجعة الفاتورة" : "فاتورة ضريبية مبسطة"} />
 
             {isDraftPreview && (
               <div className="border border-dashed border-amber-600 bg-amber-50 text-amber-950 font-bold p-1 rounded text-[11px]">

@@ -3483,7 +3483,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     // A previous screen selection is NOT an intentional invoice amendment.
     setBranch(inv.branch || '');
     setWarehouse(inv.warehouse || '');
-    if (inv.workflowStatus) setInvoiceWorkflowStatus(inv.workflowStatus);
+    setInvoiceWorkflowStatus(inv.workflowStatus || 'new');
 
     try {
       localStorage.removeItem('alnoor_last_focused_element');

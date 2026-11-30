@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Invoice, InvoiceItem } from '../types';
 import { PrintHeader } from './common/PrintHeader';
+import {getInvoicePrintTitle} from '../utils/invoiceStatusUtils';
 import { OfficialStamp } from './common/OfficialStamp';
 import { formatDateDisplay } from '../utils/dateUtils';
 import { displayDimension, hasVisibleInvoiceDimensions } from '../utils/invoiceDimensions';
@@ -52,7 +53,7 @@ export const SalesInvoicePrintPage: React.FC<SalesInvoicePrintPageProps> = ({
       <PrintHeader showBorder={false} />
       <div className="sales-invoice-title">
         <span className="sales-invoice-number" dir="ltr">{invoice.invoiceNumber}{pageCount > 1 ? `-${pageIndex + 1}` : ''}</span>
-        <span className="sales-invoice-title-text">{isDraft ? 'فاتورة مبيعات (مسودة)' : 'فاتورة مبيعات'}</span>
+        <span className="sales-invoice-title-text">{getInvoicePrintTitle(invoice.workflowStatus,isDraft)}</span>
         <span className="sales-invoice-date" dir="ltr">{formatDateDisplay(invoice.date)}</span>
       </div>
 

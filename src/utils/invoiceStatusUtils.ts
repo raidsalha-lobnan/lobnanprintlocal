@@ -515,3 +515,13 @@ export const WORKFLOW_STATUS_OPTIONS: Array<{
   { id: 'editing', label: 'تعديل', description: 'توقف العمل بها للتعديل', isAccounting: false },
   { id: 'cancelled', label: 'إلغاء', description: 'ملغاة نهائياً', isAccounting: false }
 ];
+
+/** Document title comes from the invoice's own workflow, not payment status.
+ * Missing/legacy unknown workflow defaults to the ordinary sale title.
+ * Draft review retains its marker; a stored non-sale status keeps its exact label.
+ */
+export function getInvoicePrintTitle(status?:PosInvoiceWorkflowStatus,isDraft=false,saleTitle='فاتورة مبيعات'):string{
+ const meta=getInvoiceWorkflowStatusMeta(status);
+ const title=meta.id==='new'?saleTitle:meta.id==='draft' as PosInvoiceWorkflowStatus?'مسودة':meta.label;
+ return isDraft&&meta.id==='new'?title+' (مسودة)':title;
+}
