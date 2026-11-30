@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {commitMiniVoucher} from './telegram-mini-vouchers.mjs';
 import {InputError} from './sync-domain.mjs';
 import {resolveAccess,authorizeCommand} from './access-policy.mjs';
 import {validateAtomicInvoicePosting} from './atomic-invoice-posting.mjs';
@@ -266,6 +267,8 @@ export class TelegramMiniPos {
    parties,subCustomers,suppliers,employees,expenseAccounts,treasuries,warehouses,
    canPurchases:auth.access.can('view_inventory')&&auth.access.can('view_accounting')&&auth.access.can('add')&&warehouses.length===1,
    canExpenses:auth.access.can('view_accounting')&&auth.access.can('add'),
+   canReceipts:auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('create_receipt'),
+   canPayments:auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('create_payment'),
    defaultSupplierId:suppliers[0]?.id||'',
    canPrintOrders:typeof auth.access.can==='function'&&
     auth.access.can('view_print_orders')&&auth.access.can('add'),
@@ -273,6 +276,10 @@ export class TelegramMiniPos {
    currency:'ILS',currencySymbol:'₪',vatRate:Number(settings.vatRate||0),
    drafts:draftRows.rows.map(r=>({draftId:r.draft_id,status:r.status,invoiceId:r.invoice_id,
      updatedAt:r.updated_at,body:r.body}))};
+ }
+ async commitVoucher(initData,draftId,body){
+  const auth=await this.session(initData);
+  return commitMiniVoucher(this,auth,draftId,body);
  }
  async search(initData,query){
   const auth=await this.session(initData);
