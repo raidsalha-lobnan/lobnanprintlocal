@@ -6,11 +6,11 @@ import {ChevronLeft,ChevronRight,ChevronsLeft,ChevronsRight,ZoomIn,ZoomOut} from
 const PAGE_WIDTH=210*96/25.4;
 const PAGE_HEIGHT=297*96/25.4;
 
-interface Props {reportKey:string;children:React.ReactNode}
+interface Props {reportKey:string;children:React.ReactNode;toolbarId?:string}
 
 /** Local HTML pagination. The original React tree remains mounted for
  * interaction and print; no request, PDF creation or duplicate report DOM. */
-export const ReportsLivePreview:React.FC<Props>=({reportKey,children})=>{
+export const ReportsLivePreview:React.FC<Props>=({reportKey,children,toolbarId='reports-pager-toolbar'})=>{
  const stageRef=useRef<HTMLDivElement>(null);
  const viewportRef=useRef<HTMLDivElement>(null);
  const contentRef=useRef<HTMLDivElement>(null);
@@ -33,7 +33,7 @@ export const ReportsLivePreview:React.FC<Props>=({reportKey,children})=>{
   viewport.scrollTop=0;
  },[]);
 
- useLayoutEffect(()=>{setToolbar(document.getElementById('reports-pager-toolbar'));},[]);
+ useLayoutEffect(()=>{setToolbar(document.getElementById(toolbarId));},[toolbarId]);
  useLayoutEffect(()=>{
   const stage=stageRef.current,viewport=viewportRef.current,content=contentRef.current;
   if(!stage||!viewport||!content)return;
@@ -94,8 +94,9 @@ export const ReportsLivePreview:React.FC<Props>=({reportKey,children})=>{
    <span className="reports-page-label tabular-nums" title="صفحات A4 محسوبة من المحتوى مباشرة">صفحة {page} من {count}</span>
    <button type="button" title="الصفحة التالية" aria-label="الصفحة التالية" disabled={page>=count} onClick={()=>goTo(page+1)}><ChevronLeft className="h-4 w-4"/></button>
    <button type="button" title="الصفحة الأخيرة" aria-label="الصفحة الأخيرة" disabled={page>=count} onClick={()=>goTo(count)}><ChevronsLeft className="h-4 w-4"/></button>
-   <button type="button" title="تكبير المعاينة" aria-label="تكبير المعاينة" disabled={zoom>=2} onClick={()=>setZoom(x=>Math.min(2,+(x+.1).toFixed(2)))}><ZoomIn className="h-4 w-4"/></button>
-   <button type="button" title="تصغير المعاينة" aria-label="تصغير المعاينة" disabled={zoom<=.8} onClick={()=>setZoom(x=>Math.max(.8,+(x-.1).toFixed(2)))}><ZoomOut className="h-4 w-4"/></button>
+   <button type="button" title="ملاءمة الصفحة" aria-label="ملاءمة الصفحة" onClick={()=>setZoom(1)} className="reports-fit-button">{Math.round(scale*100)}%</button>
+   <button type="button" title="تكبير المعاينة" aria-label="تكبير المعاينة" disabled={zoom>=4} onClick={()=>setZoom(x=>Math.min(4,+(x+.2).toFixed(2)))}><ZoomIn className="h-4 w-4"/></button>
+   <button type="button" title="تصغير المعاينة" aria-label="تصغير المعاينة" disabled={zoom<=.6} onClick={()=>setZoom(x=>Math.max(.6,+(x-.2).toFixed(2)))}><ZoomOut className="h-4 w-4"/></button>
   </div>,toolbar)}
   {overflow&&<div className="reports-a4-overflow-notice print:hidden" role="status">يوجد عنصر أطول من مساحة A4؛ يمكن التمرير داخل الورقة لعرضه بالكامل.</div>}
   <div className="reports-live-paper-frame" style={{width:PAGE_WIDTH*scale,height:PAGE_HEIGHT*scale}}>
