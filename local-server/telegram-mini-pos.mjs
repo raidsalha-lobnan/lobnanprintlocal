@@ -289,6 +289,15 @@ export class TelegramMiniPos {
   const auth=await this.session(initData);
   return commitMiniVoucher(this,auth,draftId,body);
  }
+ async offlineCatalog(initData,cursor,expectedOwner){
+  const auth=await this.session(initData);
+  if(expectedOwner!==auth.telegramUserId+':'+auth.user.id)fail('MINI_QUEUE_OWNER_CHANGED',403);
+  if(typeof cursor!=='string'||cursor.length>180)fail('MINI_CATALOG_CURSOR_INVALID');
+  const result=await this.pool.query("SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='inventory' AND record_id>$2 ORDER BY record_id LIMIT 201",[this.workspace,cursor]);
+  const page=result.rows.slice(0,200);
+  const items=page.filter(x=>x.value&&x.value._deleted!==true&&auth.access.canRead('inventory',x.value,x.record_id)).map(x=>({id:x.record_id,name:x.value.name,code:x.value.code,barcode:x.value.barcode||'',sellingPrice:Number(x.value.sellingPrice||0),purchasePrice:Number(x.value.purchasePrice||0),stockQuantity:Number(x.value.stockQuantity||0),category:x.value.category,unit:x.value.unit||'',unitCalculationType:x.value.unitCalculationType||'unit'}));
+  return {ok:true,items,nextCursor:result.rows.length>200?page.at(-1).record_id:null};
+ }
  async search(initData,query){
   const auth=await this.session(initData);
   const q=text(query,60);
