@@ -427,6 +427,9 @@ const MainLayout: React.FC = () => {
     const tryRestoreFocus = (): boolean => {
       attempts++;
       try {
+        if(document.querySelector('[aria-modal="true"]'))return true;
+        const focused=document.activeElement;
+        if(focused instanceof HTMLElement && focused.matches('input:not([disabled]),textarea:not([disabled]),select:not([disabled]),[contenteditable="true"]') && focused.getClientRects().length)return true;
         const raw = localStorage.getItem('alnoor_last_focused_element');
         if (!raw) return true;
         const info = JSON.parse(raw);
@@ -463,7 +466,7 @@ const MainLayout: React.FC = () => {
           }
         }
 
-        if (target && typeof target.focus === 'function' && document.contains(target)) {
+        if (target && typeof target.focus === 'function' && target.isConnected && target.getClientRects().length && !target.matches(':disabled,[readonly]') && !target.closest('[inert]')) {
           target.focus();
           if (
             info.selectionStart !== null &&

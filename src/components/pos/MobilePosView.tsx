@@ -1194,10 +1194,11 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop 
     setLeaveTargetTab(null);
   };
   const resolveMobileDeparture=async(action:'save'|'hold'|'discard')=>{
-    if(!leaveTargetTab||leaveBusy)return;
+    if(!leaveTargetTab||leaveBusy||onlineInvoicePostingService.isPostingBusy()||heldOperationRef.current)return;
     const destination=leaveTargetTab;
+    setLeaveBusy(true);
+    try{
     if(action==='discard'){
-      if(!window.confirm('تجاهل الفاتورة الحالية والانتقال؟ لن تُحذف الفواتير المعتمدة أو المعلّقة.'))return;
       draftId.current=crypto.randomUUID();
       resumedMobileHeldIdRef.current=null;
       setCart([]);setGlobalDiscount('');setPaidAmountInput('');setInvoiceNotes('');
@@ -1207,8 +1208,6 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop 
       await completeMobileDeparture(destination);
       return;
     }
-    setLeaveBusy(true);
-    try{
       allowLocalHoldForLeaveRef.current=action==='hold';
       const saved=action==='save'?await handleCheckout(false):await handleHoldInvoice();
       if(saved===true)await completeMobileDeparture(destination);
@@ -1226,7 +1225,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop 
       {draftStorageFailed&&<div role="alert" className="bg-amber-100 text-red-800 p-2 text-xs">تعذّر تأكيد حفظ المسودة محلياً. لا تغلق الكاشير قبل حفظها أو تعليقها بنجاح.</div>}
       {!cart.length&&recoverableMobileDrafts.length>0&&<div className="bg-amber-50 p-2 text-xs">مسودات من جلسات سابقة (راجع سجل الفواتير قبل الاستعادة): {recoverableMobileDrafts.map(d=><button key={d.key} className="border rounded px-2 py-1" onClick={async()=>{if(!window.confirm('استعادة المسودة؟ تأكد أنها غير مفتوحة في تبويب آخر وغير معتمدة مسبقاً.'))return;try{activeDraftStorage.setItem(MOBILE_POS_DRAFT_KEY,d.raw);await flushActiveDraft(MOBILE_POS_DRAFT_KEY);window.location.reload();}catch{alert('تعذّر تأكيد حفظ نسخة الاسترداد.');}}}>{d.customer}</button>)}</div>}
       {leaveTargetTab && <PosLeaveDialog busy={leaveBusy}
-        onCancel={()=>setLeaveTargetTab(null)}
+        onCancel={()=>{if(!leaveBusy)setLeaveTargetTab(null);}}
         onAction={action=>{void resolveMobileDeparture(action);}}/>}
       {/* ========================================================================= */}
       {/* TOP HEADER: Shortcuts Toolbar (تعليق، المعلقة، توصيل، تجميع، إلغاء، حذف، العملة) */}

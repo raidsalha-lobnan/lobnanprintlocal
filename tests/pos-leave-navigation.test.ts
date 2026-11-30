@@ -39,3 +39,17 @@ test('desktop and mobile intercept departure until a deliberate resolution',()=>
     assert.match(source,/complete(Mobile|Cashier)Departure/);
   }
 });
+
+test('cashier cancellation restores live field focus and pauses scanner while confirmation is open',()=>{
+ const pos=readFileSync(new URL('../src/components/PosView.tsx',import.meta.url),'utf8');
+ const dialog=readFileSync(new URL('../src/components/pos/PosLeaveDialog.tsx',import.meta.url),'utf8');
+ const app=readFileSync(new URL('../src/App.tsx',import.meta.url),'utf8');
+ assert.match(pos,/setLeaveTargetTab\(null\);restoreCashierAfterDialog\(\)/);
+ assert.match(pos,/field\?\.isConnected && cashierEntryRef.current\?\.contains\(field\)/);
+ assert.match(pos,/!newInvoiceConfirmation && !leaveTargetTab && !selectedInvoiceForPrint/);
+ assert.match(pos,/selectedInvoiceForPrint \|\| leaveTargetTab \|\| newInvoiceConfirmation/);
+ assert.match(dialog,/event.key==='Escape'/);
+ assert.match(dialog,/setConfirmDiscard\(true\)/);
+ assert.doesNotMatch(pos.slice(pos.indexOf('const resolveCashierDeparture='),pos.indexOf('if (isPhone && !forceDesktopMode) {\n    return (',pos.indexOf('const resolveCashierDeparture='))),/window\.confirm/);
+ assert.match(app,/document.querySelector\('\[aria-modal="true"\]'\)\)return true/);
+});
