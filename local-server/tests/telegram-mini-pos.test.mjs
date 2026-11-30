@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import {verifyTelegramMiniInitData,normalizeMiniSaleBody,TelegramMiniPos} from '../telegram-mini-pos.mjs';
 import {buildNewAtomicPosSale} from '../atomic-pos-builder.compiled.mjs';
 import {validateAtomicInvoicePosting} from '../atomic-invoice-posting.mjs';
-import {telegramReportsInlineMenu,telegramPersistentMainMenuKeyboard,isTelegramQuickInvoiceMessage,telegramQuickInvoiceUrl} from '../telegram-bot-menu.mjs';
+import {telegramMainInlineMenu,telegramReportsInlineMenu,telegramPersistentMainMenuKeyboard,TELEGRAM_REPORT_COMMANDS,isTelegramReportsMessage,isTelegramVoucherMessage,isTelegramQuickInvoiceMessage,telegramQuickInvoiceUrl} from '../telegram-bot-menu.mjs';
 
 const token='123456789:XYZABCDEFGHIJKLMNOPQRSTUVabcdefghijklmnopqrst';
 function signedData(userId=12345,when=Date.now(),extra={}){
@@ -90,9 +90,16 @@ test('pairing code is random, short-lived and stored only as SHA-256 hash',async
  assert.equal(write.args[1].length,64);
 });
 test('bot has Mini App entry and quick-message opener but not public financial privileges',()=>{
- const menu=telegramReportsInlineMenu();
- assert.equal(menu.inline_keyboard[0][0].web_app.url,'https://lobnanprintlocal.vercel.app/telegram-pos');
- assert.equal(telegramPersistentMainMenuKeyboard().keyboard[1][0].text,'➕ فاتورة جديدة');
+ const menu=telegramMainInlineMenu();
+ assert.deepEqual(menu.inline_keyboard.map(r=>r[0].text),['القائمة الرئيسية','إنشاء فاتورة كاشير','سند قبض - صرف','عرض الكشوفات والتقارير']);
+ assert.equal(menu.inline_keyboard[1][0].web_app.url,'https://lobnanprintlocal.vercel.app/telegram-pos');
+ assert.match(menu.inline_keyboard[2][0].web_app.url,/telegram=voucher/);
+ assert.equal(menu.inline_keyboard[3][0].callback_data,'menu_reports');
+ assert.equal(telegramPersistentMainMenuKeyboard().keyboard[1][0].text,'إنشاء فاتورة كاشير');
+ assert.equal(TELEGRAM_REPORT_COMMANDS.length,4);
+ assert.ok(isTelegramReportsMessage('/reports'));
+ assert.ok(isTelegramVoucherMessage('/voucher'));
+ assert.ok(telegramReportsInlineMenu().inline_keyboard.flat().some(b=>b.callback_data==='menu_customer_statement'));
  assert.equal(isTelegramQuickInvoiceMessage('/invoice'),true);
  assert.equal(isTelegramQuickInvoiceMessage('➕ فاتورة جديدة'),true);
  assert.equal(isTelegramQuickInvoiceMessage('بيع مقوى A4 عدد 2 سعر 5 نقدي'),true);
