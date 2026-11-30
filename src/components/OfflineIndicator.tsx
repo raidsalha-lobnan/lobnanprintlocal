@@ -62,12 +62,12 @@ export const OfflineIndicator: React.FC = () => {
     <>
       <SyncConflictModal isOpen={isConflictModalOpen} onClose={closeConflictModal} />
 
-      {storageHealth&&(!storageHealth.idbAvailable||storageLow)&&<div dir="rtl" role="status" className="fixed top-16 left-4 z-[90] max-w-[90vw] rounded-lg border border-amber-500 bg-amber-50 px-3 py-2 text-xs text-amber-950 shadow">{!storageHealth.idbAvailable?'التخزين المحلي غير متاح؛ لا تعتمد عملية غير مؤكدة.':'مساحة التخزين المحلي منخفضة؛ زامن العمليات وأفرغ مساحة القرص بأمان.'}</div>}
+      {storageHealth&&(!storageHealth.idbAvailable||storageLow)&&<div dir="rtl" role="status" className="shrink-0 print:hidden border-t border-amber-500 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-950">{!storageHealth.idbAvailable?'التخزين المحلي غير متاح؛ لا تعتمد عملية غير مؤكدة.':'مساحة التخزين المحلي منخفضة؛ زامن العمليات وأفرغ مساحة القرص بأمان.'}</div>}
       {/* Restored connection alert */}
       {showRestoredNotice && (
         <div 
           dir="rtl"
-          className="fixed bottom-4 left-4 z-[200] flex items-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-bold text-white shadow-xl animate-fade-in border border-emerald-400/40"
+          className="shrink-0 print:hidden flex flex-wrap items-center gap-2 bg-emerald-700 px-2 py-1 text-xs font-bold text-white border-t border-emerald-400/40"
         >
           <Wifi className="w-4 h-4 text-emerald-100 shrink-0" />
           <span>{syncCoordinatorState.pending===0 && syncCoordinatorState.conflict===0 && !syncCoordinatorState.archived && syncCoordinatorState.lastSuccessAt
@@ -81,7 +81,7 @@ export const OfflineIndicator: React.FC = () => {
       {hasConflicts && !showRestoredNotice && (
         <div
           dir="rtl"
-          className="fixed bottom-4 left-4 z-[200] flex items-center gap-2.5 rounded-xl bg-slate-900/95 border border-rose-500/60 px-3.5 py-2.5 text-xs font-medium text-white shadow-2xl backdrop-blur-md animate-fade-in"
+          className="shrink-0 print:hidden flex flex-wrap items-center gap-2 bg-slate-900 border-t border-rose-500/60 px-2 py-1 text-xs font-medium text-white"
         >
           <div className="flex items-center gap-1.5 text-rose-400 font-bold shrink-0">
             <ShieldAlert className="w-4 h-4 text-rose-400 animate-pulse shrink-0" />
@@ -105,7 +105,7 @@ export const OfflineIndicator: React.FC = () => {
       {!isOnline && !hasConflicts && !showRestoredNotice && (
         <div 
           dir="rtl"
-          className="fixed bottom-4 left-4 z-[200] flex flex-wrap items-center gap-2.5 rounded-xl bg-slate-900/95 border border-amber-500/50 px-3.5 py-2.5 text-xs font-medium text-white shadow-2xl backdrop-blur-md animate-fade-in"
+          className="shrink-0 print:hidden flex flex-wrap items-center gap-2 bg-slate-900 border-t border-amber-500/50 px-2 py-1 text-xs font-medium text-white"
         >
           <div className="flex items-center gap-2 text-amber-400 font-bold shrink-0">
             <WifiOff className="w-4 h-4 shrink-0" />
