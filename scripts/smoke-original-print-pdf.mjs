@@ -6,10 +6,16 @@ import {build} from 'vite';
 const require=createRequire(import.meta.url);
 const dir=fs.mkdtempSync(path.join(process.cwd(),'.print-pdf-smoke-'));
 try{
- fs.writeFileSync(path.join(dir,'index.html'),'<!doctype html><html dir="rtl" lang="ar"><meta charset="utf-8"><body><main><aside>NOT PART OF REPORT</aside><section id="report"><h1>كشف حساب عربي</h1><p>125.50</p></section></main><script type="module" src="./fixture.ts"></script></body></html>');
+ const sourceCss=fs.readFileSync(new URL('../src/index.css',import.meta.url),'utf8');
+ const tableRules=sourceCss.slice(sourceCss.indexOf('table thead th {'),sourceCss.indexOf('table tbody td {',sourceCss.indexOf('table thead th {')));
+ if(!tableRules.includes('#DCE8F2')||!tableRules.includes('@media screen'))throw Error('FLAT_PRINT_RULE_MISSING');
+ fs.writeFileSync(path.join(dir,'index.html'),'<!doctype html><html dir="rtl" lang="ar"><meta charset="utf-8"><body><main><aside>NOT PART OF REPORT</aside><section id="report"><h1>كشف حساب عربي</h1><p>125.50</p><table><thead><tr><th>الصنف</th><th>السعر</th></tr></thead><tbody><tr><td>ورق</td><td>125.50</td></tr></tbody></table></section></main><script type="module" src="./fixture.ts"></script></body></html>');
  fs.writeFileSync(path.join(dir,'fixture.ts'),[
   "import {scopeOriginalPrint} from '../src/utils/reportPdfEngine';",
   "const report=document.getElementById('report')!;",
+  "const headingStyle=document.createElement('style');headingStyle.textContent="+JSON.stringify(tableRules)+";document.head.appendChild(headingStyle);",
+  "(window as any).headingBackground=()=>getComputedStyle(report.querySelector('th')!).backgroundImage;",
+  "(window as any).flatCapture=()=>{document.documentElement.setAttribute('data-lobnan-flat-print','true');const bg=getComputedStyle(report.querySelector('th')!);const result=[bg.backgroundImage,bg.backgroundColor];document.documentElement.removeAttribute('data-lobnan-flat-print');return result;};",
   "let active:ReturnType<typeof scopeOriginalPrint>|undefined;",
   "(window as any).prepare=(landscape:boolean)=>{",
   " active?.restore();document.getElementById('fixture-css')?.remove();",
@@ -29,11 +35,15 @@ try{
  " const w=new BrowserWindow({show:false,webPreferences:{contextIsolation:true,sandbox:true,nodeIntegration:false}});",
  " try{",
  "  await w.loadFile(require('node:path').join(__dirname,'out','index.html'));",
+ "  assert.match(await w.webContents.executeJavaScript('window.headingBackground()'),/linear-gradient/);",
+ "  assert.deepEqual(await w.webContents.executeJavaScript('window.flatCapture()'),['none','rgb(220, 232, 242)']);",
  "  for(const landscape of [false,true]){",
  "   const result=await w.webContents.executeJavaScript('window.prepare('+landscape+')');",
  "   assert.equal(result.excluded,'true');assert.equal(result.title,'كشف حساب عربي');",
  "   const pdf=await w.webContents.printToPDF({pageSize:'A4',preferCSSPageSize:true,printBackground:true,displayHeaderFooter:false,scale:1});",
  "   assert.equal(pdf.subarray(0,5).toString(),'%PDF-');",
+ "   assert.doesNotMatch(pdf.toString('latin1'),/\\/Subtype\\s*\\/Image\\b/,'text-only table must not contain rasterized heading backgrounds');",
+ "   assert.ok(pdf.length<250000,'text-only fixture exceeds PDF size budget');",
  "   const sizes=[...pdf.toString('latin1').matchAll(/\\/MediaBox\\s*\\[\\s*0\\s+0\\s+([\\d.]+)\\s+([\\d.]+)\\s*\\]/g)];",
  "   assert.ok(sizes.length,'PDF page size missing');",
  "   for(const [,width,height] of sizes){assert.ok(Math.abs(Number(width)-(landscape?842:595))<3);assert.ok(Math.abs(Number(height)-(landscape?595:842))<3);}",

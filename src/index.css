@@ -1145,13 +1145,22 @@ table {
 }
 
 table thead th {
-  background: linear-gradient(180deg, #edf3f9 0%, #cbdceb 100%) !important;
+  /* PDF/print: paint a solid vector fill, not repeated gradient image objects. */
+  background: #DCE8F2 !important;
   border: 1px solid #94a3b8 !important;
   color: #0f172a !important;
   font-weight: 700 !important;
   text-align: center !important;
   font-size: 12px !important;
   padding: 5px 6px !important;
+}
+
+/* Preserve the desktop/web appearance. Screen-based export clones opt out.
+   Keep the same specificity and cascade order as the original table rule. */
+@media screen {
+  :where(html:not([data-lobnan-flat-print])) table thead th {
+    background: linear-gradient(180deg, #edf3f9 0%, #cbdceb 100%) !important;
+  }
 }
 
 table tbody td {

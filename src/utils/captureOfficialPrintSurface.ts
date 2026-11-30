@@ -79,6 +79,8 @@ export async function captureOfficialPrintSurface(root: HTMLElement,signal?:Abor
       logging:false,scale:1.8,width,height:chunkHeight,
       x:0,y:start,scrollX:0,scrollY:0,
       windowWidth:width,windowHeight:Math.max(1200,chunkHeight),
+      // Only the export clone changes; keep the live screen and images intact.
+      onclone:clonedDocument=>{clonedDocument.documentElement.setAttribute('data-lobnan-flat-print','true');},
     });
     ensureActive();
     if(pageIndex>0)pdf.addPage();
