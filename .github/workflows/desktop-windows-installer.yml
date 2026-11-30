@@ -4,34 +4,6 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - 'src/**'
-      - 'public/**'
-      - 'index.html'
-      - 'vite.config.ts'
-      - 'package-lock.json'
-      - 'electron/**'
-      - 'tests/desktop-auto-update.test.cjs'
-      - 'src/sync-next/desktopSqliteMirror.ts'
-      - 'src/sync-next/installDesktopNetworkBridge.ts'
-      - 'src/sync-next/posAttemptStore.ts'
-      - 'src/components/DesktopDownloadButton.tsx'
-      - 'src/components/DesktopStorageStatus.tsx'
-      - 'src/components/PWAInstallButton.tsx'
-      - 'src/components/Navbar.tsx'
-      - 'src/components/LoginView.tsx'
-      - 'src/main.tsx'
-      - 'src/sync-next/localDb.ts'
-      - 'tests/desktop-storage.test.cjs'
-      - 'tests/desktop-sqlite-mirror.test.ts'
-      - 'tests/desktop-install-ui.test.mjs'
-      - 'scripts/assert-desktop-build-env.cjs'
-      - 'scripts/check-packaged-sqlite.cjs'
-      - 'scripts/smoke-original-print-pdf.mjs'
-      - 'scripts/smoke-windows-update-handoff.cjs'
-      - 'scripts/build-native-update-helper.cjs'
-      - 'package.json'
-      - '.github/workflows/desktop-windows-installer.yml'
 
 permissions:
   contents: write
@@ -56,6 +28,8 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: TypeScript safety check
         run: npm run lint
+      - name: Verify quotation and invoice pagination before packaging
+        run: node --import tsx --test tests/sales-invoice-pagination.test.ts tests/quotation-separation.test.ts
       - name: Test pinned database identity and Windows local storage
         run: node --test tests/desktop-storage.test.cjs
       - name: Test desktop mirror and existing browser financial storage
