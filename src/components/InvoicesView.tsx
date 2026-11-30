@@ -34,7 +34,7 @@ import { printDetailedSalesInvoiceRegister } from '../utils/printDetailedSalesIn
 import { approvedCatalogCategories } from '../utils/approvedCatalogOptions';
 import { salesReportPeriod } from '../utils/salesReportPeriod';
 import { salesReportCustomerName } from '../utils/salesReportCustomer';
-import { separateInvoiceConfirmation } from '../utils/invoiceConfirmation';
+import { separateInvoiceConfirmation, separateQuotationConfirmation } from '../utils/invoiceConfirmation';
 
 type InvoiceDateFilterMode = 'all' | 'single' | 'range';
 const DEFAULT_INVOICES_PAGE_SIZE = 12;
@@ -57,7 +57,8 @@ const currentLocalDate = (): string => {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 };
 
-export const InvoicesView: React.FC = () => {
+export const InvoicesView: React.FC<{ mode?: 'sales' | 'quotations' }> = ({mode='sales'}) => {
+  const isQuote = mode === 'quotations';
   const {
     invoices,
     deletedInvoices,
@@ -151,9 +152,17 @@ export const InvoicesView: React.FC = () => {
   // Never count a locally queued TEMP document as an officially numbered sale.
   // It remains visible below in a separate, non-printable recovery section.
   const {confirmed: confirmedInvoices, awaitingConfirmation} = React.useMemo(
-    ()=>separateInvoiceConfirmation(invoices),[invoices]);
-  const localPendingInvoices=localInvoiceQueue.filter(cmd=>cmd.status==='pending'&&!cmd.invoiceRevision).length;
-  const localBlockedInvoices=localInvoiceQueue.filter(cmd=>cmd.status!=='pending').length;
+    ()=>isQuote ? separateQuotationConfirmation(invoices) : separateInvoiceConfirmation(invoices),[invoices,isQuote]);
+  const scopedDeleted = (deletedInvoices || []).filter(inv => (inv.workflowStatus === 'quotation') === isQuote);
+  const belongsToRegister = (cmd: SyncCommand) => {
+    const change = cmd.changes.find(entry => entry.entity === 'invoices');
+    if (!change) return false;
+    const status = change.value?.workflowStatus ?? invoices.find(inv=>inv.id===change.id)?.workflowStatus;
+    return (status === 'quotation') === isQuote;
+  };
+  const scopedQueue = localInvoiceQueue.filter(belongsToRegister);
+  const localPendingInvoices=scopedQueue.filter(cmd=>cmd.status==='pending'&&!cmd.invoiceRevision).length;
+  const localBlockedInvoices=scopedQueue.filter(cmd=>cmd.status!=='pending').length;
   const filteredInvoices = React.useMemo(() => confirmedInvoices
     .filter(inv => {
       const matchType = filterType === 'all' || inv.type === filterType;
@@ -216,7 +225,8 @@ export const InvoicesView: React.FC = () => {
       companyName: settings.businessName || settings.name || 'المنشأة',
       settings,
       periodLabel,
-      invoiceTypeLabel,
+      invoiceTypeLabel: isQuote ? 'عروض الأسعار' : invoiceTypeLabel,
+      quotationRegister: isQuote,
       searchLabel: searchQuery.trim(),
       customerName: invoice => salesReportCustomerName(invoice, parties),
       categoryName: invoice => {
@@ -231,12 +241,12 @@ export const InvoicesView: React.FC = () => {
 
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col gap-1.5 overflow-hidden" data-testid="sales-invoices-fixed-screen">
+    <div className="flex h-full min-h-0 w-full flex-col gap-1.5 overflow-hidden" data-testid={isQuote ? "quotations-fixed-screen" : "sales-invoices-fixed-screen"}>
       {/* One compact, responsive sales register command bar. */}
       <section
         className="flex shrink-0 flex-nowrap items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 shadow-xs"
         dir="rtl"
-        aria-label="سجل فواتير المبيعات وأدواته"
+        aria-label={isQuote ? "سجل عروض الأسعار وأدواته" : "سجل فواتير المبيعات وأدواته"}
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overflow-y-hidden whitespace-nowrap">
         <div className="flex shrink-0 items-center gap-2 border-l border-slate-200 pl-3">
@@ -244,16 +254,17 @@ export const InvoicesView: React.FC = () => {
             <FileText className="h-4 w-4" />
           </span>
           <h2 className="whitespace-nowrap text-sm font-bold text-slate-900">
-            سجل فواتير المبيعات
+            {isQuote ? 'سجل عروض الأسعار' : 'سجل فواتير المبيعات'}
           </h2>
         </div>
 
+        <button type="button" onClick={()=>setActiveTab(isQuote ? "invoices" : "quotations")} className="shrink-0 h-9 rounded-lg border border-teal-300 bg-teal-50 px-2 text-xs font-bold text-teal-900 hover:bg-teal-100">{isQuote ? "فواتير المبيعات" : "عروض الأسعار"}</button>
         <div className="relative min-w-[175px] max-w-[280px] flex-[1_1_190px]">
           <Search className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="search"
-            aria-label="بحث في فواتير المبيعات"
-            placeholder="رقم الفاتورة أو اسم العميل..."
+            aria-label={isQuote ? "بحث في عروض الأسعار" : "بحث في فواتير المبيعات"}
+            placeholder={isQuote ? "رقم العرض أو اسم العميل..." : "رقم الفاتورة أو اسم العميل..."}
             value={searchQuery}
             onChange={event => setSearchQuery(event.target.value)}
             className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-9 pl-2 text-xs text-slate-800 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
@@ -266,7 +277,7 @@ export const InvoicesView: React.FC = () => {
           aria-label="تصفية فواتير المبيعات حسب النوع"
           className="h-9 min-w-[125px] rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs font-medium text-slate-700"
         >
-          <option value="all">كل أنواع الفواتير</option>
+          <option value="all">{isQuote ? "كل أنواع العروض" : "كل أنواع الفواتير"}</option>
           <option value="pos">نقطة بيع</option>
           <option value="print_order">أوامر طباعة</option>
         </select>
@@ -349,8 +360,8 @@ export const InvoicesView: React.FC = () => {
           >
             <Trash2 className="h-3.5 w-3.5" />
             المحذوفة
-            {(deletedInvoices?.length || 0) > 0 && (
-              <span className="rounded-full bg-amber-200 px-1.5 text-[10px] font-bold">{deletedInvoices.length}</span>
+            {scopedDeleted.length > 0 && (
+              <span className="rounded-full bg-amber-200 px-1.5 text-[10px] font-bold">{scopedDeleted.length}</span>
             )}
           </button>
 
@@ -376,7 +387,7 @@ export const InvoicesView: React.FC = () => {
           dir="rtl" aria-label="التنقل بين صفحات فواتير المبيعات" data-testid="sales-invoices-pagination">
           <span className="whitespace-nowrap rounded bg-slate-50 px-2 py-1 font-bold tabular-nums text-slate-700"
             title="إجمالي عدد فواتير المبيعات المعتمدة في قاعدة البيانات" data-testid="sales-invoices-total-count">
-            إجمالي الفواتير: {confirmedInvoices.length}
+            {isQuote ? "إجمالي العروض:" : "إجمالي الفواتير:"} {confirmedInvoices.length}
           </span>
           {(localPendingInvoices>0||localBlockedInvoices>0)&&
             <button type="button" onClick={openConflictModal}
@@ -405,11 +416,11 @@ export const InvoicesView: React.FC = () => {
 
       {/* Warnings remain accessible without pushing the invoice pager below the viewport. */}
       <div className="max-h-24 shrink-0 space-y-1 overflow-y-auto empty:hidden">
-      {revisions.filter(({cmd}) => cmd.actorId === currentUser?.id).map(({cmd,server}) => {
+      {revisions.filter(({cmd}) => cmd.actorId === currentUser?.id && belongsToRegister(cmd)).map(({cmd,server}) => {
         const change = cmd.changes.find(entry => entry.entity === 'invoices');
         if (!change) return null;
         return <details key={cmd.id} className="rounded border border-amber-300 bg-amber-50 p-2 text-xs print:hidden">
-          <summary className="cursor-pointer">{cmd.invoiceRevision ? 'تعديل فاتورة' : 'فاتورة جديدة'} {String(change.value?.invoiceNumber)} — {cmd.status === 'pending' ? 'محفوظ على هذا الجهاز بانتظار المزامنة' : 'يحتاج مراجعة'}</summary>
+          <summary className="cursor-pointer">{cmd.invoiceRevision ? (isQuote ? 'تعديل عرض سعر' : 'تعديل فاتورة') : isQuote ? 'عرض سعر جديد' : 'فاتورة جديدة'} {String(change.value?.invoiceNumber)} — {cmd.status === 'pending' ? 'محفوظ على هذا الجهاز بانتظار المزامنة' : 'يحتاج مراجعة'}</summary>
           {cmd.error && <p>{cmd.error}</p>}
           {cmd.invoiceRevision && cmd.status==='rejected' && change.value?.workflowStatus==='quotation' && /INVOICE_REVISION_BASELINE_NEEDS_RECONCILIATION|تحتاج مطابقة محاسبية قبل السماح بتعديل مالي/.test(String(cmd.error||'')) && <button type="button" className="rounded bg-teal-700 text-white px-2 py-1 font-bold" onClick={async()=>{if(!unifiedRepository)return;try{await unifiedRepository.getLocalDb().retryRejectedQuotationRevision(cmd.id);unifiedRepository.requestSync();}catch(error){window.alert(String(error));}}}>إعادة إرسال تعديل عرض السعر المحفوظ</button>}
           <p>التعديل المحفوظ على الجهاز</p>
@@ -436,7 +447,7 @@ export const InvoicesView: React.FC = () => {
             <div className="flex items-center gap-2">
               <ShieldAlert className="h-4 w-4 text-amber-700 shrink-0" />
               <strong className="text-xs text-amber-950">
-                {awaitingConfirmation.length} فاتورة محفوظة محليًا ولم تتسلم رقمًا رسميًا بعد
+                {awaitingConfirmation.length} {isQuote ? "عرض سعر" : "فاتورة"} محفوظة محليًا ولم تتسلم رقمًا رسميًا بعد
               </strong>
             </div>
             <button
@@ -448,7 +459,7 @@ export const InvoicesView: React.FC = () => {
             </button>
           </div>
           <p className="text-xs text-amber-900">
-            يحاول البرنامج مزامنتها تلقائيًا. هذه الفواتير غير مدرجة في الإجمالي أو كشف الفواتير الرسمي؛ لا تُعد إدخالها ولا تحذف بيانات المتصفح.
+            يحاول البرنامج مزامنتها تلقائيًا. هذه المستندات غير مدرجة في الإجمالي أو الكشف الرسمي؛ لا تُعد إدخالها ولا تحذف بيانات المتصفح.
           </p>
           <div className="flex flex-wrap gap-2">
             {awaitingConfirmation.map(invoice => (
@@ -476,12 +487,12 @@ export const InvoicesView: React.FC = () => {
           <table className={`w-full text-right text-xs ${filteredInvoices.length >= pageSize ? 'h-full' : ''}`}>
             <thead className="sticky top-0 z-10 bg-slate-50 text-slate-700 font-bold border-b border-slate-200">
               <tr className="whitespace-nowrap">
-                <th className="py-1 px-3">رقم الفاتورة</th>
+                <th className="py-1 px-3">{isQuote ? "رقم العرض" : "رقم الفاتورة"}</th>
                 <th className="py-1 px-3">التاريخ</th>
                 <th className="py-1 px-3 min-w-[220px] max-w-[340px]">العميل</th>
                 <th className="py-1 px-3">النوع</th>
-                <th className="py-1 px-3">طريقة الدفع</th>
-                <th className="py-1 px-2 text-center">الصندوق / الخزينة</th>
+                {!isQuote && <><th className="py-1 px-3">طريقة الدفع</th>
+                <th className="py-1 px-2 text-center">الصندوق / الخزينة</th></>}
                 <th className="py-1 px-2 text-center w-28 min-w-[105px] max-w-[110px]">قبل الضريبة</th>
                 <th className="py-1 px-2 text-center w-28 min-w-[105px] max-w-[110px]">الضريبة ({settings.vatRate}%)</th>
                 <th className="py-1 px-2 text-center w-28 min-w-[105px] max-w-[110px]">الإجمالي</th>
@@ -492,8 +503,8 @@ export const InvoicesView: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {filteredInvoices.length === 0 && (
                 <tr>
-                  <td colSpan={11} className="py-10 px-4 text-center text-sm text-slate-500">
-                    لا توجد فواتير تطابق التاريخ أو خيارات البحث المحددة.
+                  <td colSpan={isQuote ? 9 : 11} className="py-10 px-4 text-center text-sm text-slate-500">
+                    {isQuote ? "لا توجد عروض أسعار تطابق البحث." : "لا توجد فواتير تطابق التاريخ أو خيارات البحث المحددة."}
                   </td>
                 </tr>
               )}
@@ -524,7 +535,7 @@ export const InvoicesView: React.FC = () => {
                       {inv.type === 'pos' ? 'نقطة بيع' : 'أمر مطبعة'}
                     </span>
                   </td>
-                  <td className="py-0.5 px-3 whitespace-nowrap align-middle">
+                  {!isQuote && <><td className="py-0.5 px-3 whitespace-nowrap align-middle">
                     <span className="text-[11px] bg-slate-100 text-slate-700 px-2 py-0.5 rounded inline-flex items-center gap-1 w-max">
                       {inv.paymentMethod === 'cash' ? (
                         <>
@@ -560,7 +571,7 @@ export const InvoicesView: React.FC = () => {
                         </span>
                       );
                     })()}
-                  </td>
+                  </td></>}
                   <td className="py-0.5 px-2 text-center font-mono font-semibold text-slate-600 whitespace-nowrap align-middle w-28 min-w-[105px] max-w-[110px]">
                     {((inv.subtotal || 0) - (inv.discountTotal || 0)).toLocaleString('ar-SA')} {inv.currencySymbol || settings.currency}
                   </td>
@@ -592,12 +603,12 @@ export const InvoicesView: React.FC = () => {
                             <span>{wfMeta.label}</span>
                           </span>
 
-                          <span
+                          {!isQuote && <span
                             className={`text-[10px] px-1.5 py-0.5 rounded border font-semibold ${payMeta.bgColor} ${payMeta.color} ${payMeta.borderColor} inline-flex items-center`}
                             title={payMeta.description}
                           >
                             {payMeta.label}
-                          </span>
+                          </span>}
                         </div>
                       );
                     })()}
@@ -623,18 +634,18 @@ export const InvoicesView: React.FC = () => {
                         <History className="w-3 h-3 text-blue-600" />
                         <span>سجل الحالة</span>
                       </button>
-                      <button
+                      {!isQuote && <button
                         onClick={() => setSelectedInvoiceForLifecycle(inv)}
                         className="flex items-center gap-0.5 px-1.5 py-0.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded text-[10.5px] font-semibold cursor-pointer transition-colors border border-emerald-200"
                         title="عرض مسار الحركة الآلية للعملية (7 مراحل)"
                       >
                         <GitBranch className="w-3 h-3 text-emerald-600" />
                         <span>مسار الحركة</span>
-                      </button>
+                      </button>}
                       <button
                         onClick={() => setSelectedInvoiceForPrint(inv)}
                         className="flex items-center gap-0.5 px-1.5 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded text-[10.5px] font-semibold cursor-pointer transition-colors border border-indigo-200"
-                        title="طباعة الفاتورة"
+                        title={isQuote ? "طباعة عرض السعر" : "طباعة الفاتورة"}
                       >
                         <Printer className="w-3 h-3 text-indigo-600" />
                         <span>طباعة</span>
@@ -682,6 +693,7 @@ export const InvoicesView: React.FC = () => {
 
       {/* Deleted Invoices Modal (Recycle Bin / Restore & Edit) */}
       <DeletedInvoicesModal
+        scope={mode}
         isOpen={isDeletedInvoicesOpen}
         onClose={() => setIsDeletedInvoicesOpen(false)}
         onLoadInvoiceToScreen={(inv) => {
