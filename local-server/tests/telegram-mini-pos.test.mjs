@@ -95,7 +95,7 @@ test('bot has Mini App entry and quick-message opener but not public financial p
  assert.equal(menu.inline_keyboard[1][0].web_app.url,'https://lobnanprintlocal.vercel.app/telegram-pos');
  assert.match(menu.inline_keyboard[2][0].web_app.url,/telegram=voucher/);
  assert.equal(menu.inline_keyboard[3][0].callback_data,'menu_reports');
- assert.equal(telegramPersistentMainMenuKeyboard().keyboard[1][0].text,'إنشاء فاتورة كاشير');
+ assert.deepEqual(telegramPersistentMainMenuKeyboard(),{remove_keyboard:true});
  assert.equal(TELEGRAM_REPORT_COMMANDS.length,4);
  assert.ok(isTelegramReportsMessage('/reports'));
  assert.ok(isTelegramVoucherMessage('/voucher'));
