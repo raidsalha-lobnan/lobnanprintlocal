@@ -358,6 +358,7 @@ export class TelegramServerReportWorker {
     employeeId:CATEGORIES[category].entity==='employees'?partyId:'',
     fromDate:opts.fromDate,toDate:opts.toDate,showItemDetails,showImages
    });
+   if(pdf.length>49_000_000)throw Error('REPORT_TELEGRAM_FILE_TOO_LARGE');
    const form=new FormData();
    form.append('chat_id',chatId);
    form.append('caption',CATEGORIES[category].name+' - '+opts.label+(statementKind(category)?' — '+modeLabel:''));
