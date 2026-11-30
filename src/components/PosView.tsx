@@ -3870,7 +3870,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     }
   };
 
-  // Keyboard Shortcuts (Ctrl+S, Alt+C, F2, F9, F10 and custom button shortcuts)
+  // Keyboard Shortcuts (Ctrl+S, Alt+D, F2, F9, F10 and custom button shortcuts)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!cashierEntryRef.current || selectedInvoiceForPrint || document.querySelector('[data-receipt-voucher-modal="true"], .account-transfer-overlay')) return;
@@ -3887,9 +3887,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       if (e.key === 'F5' || e.code === 'F5') return;
       // These five actions always take precedence over saved custom buttons.
       const action = isCashierSaveShortcut ? 'save' :
-        matchKeyboardShortcut(e,'Ctrl+C') ? 'print' :
+        matchKeyboardShortcut(e,'Ctrl+D') ? 'print' :
         matchKeyboardShortcut(e,'Alt+S') ? 'pay' :
-        matchKeyboardShortcut(e,'Alt+C') ? 'pay-print' :
+        matchKeyboardShortcut(e,'Alt+D') ? 'pay-print' :
         matchKeyboardShortcut(e,'Ctrl+N') ? 'new' : null;
       if(action){
         e.preventDefault();e.stopPropagation();
