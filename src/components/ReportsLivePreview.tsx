@@ -19,9 +19,11 @@ export const ReportsLivePreview:React.FC<Props>=({reportKey,children,toolbarId='
  const [count,setCount]=useState(1);
  const [fit,setFit]=useState(.6);
  const [zoom,setZoom]=useState(1);
+ const [fitWidth,setFitWidth]=useState(0);
+ const [widthMode,setWidthMode]=useState(false);
  const [overflow,setOverflow]=useState(false);
  const [toolbar,setToolbar]=useState<HTMLElement|null>(null);
- const scale=fit*zoom;
+ const scale=(widthMode&&fitWidth>0?fitWidth:fit)*zoom;
 
  const goTo=useCallback((requested:number)=>{
   const viewport=viewportRef.current;
@@ -31,6 +33,7 @@ export const ReportsLivePreview:React.FC<Props>=({reportKey,children,toolbarId='
   setPage(next);
   viewport.scrollLeft=(next-1)*viewport.clientWidth;
   viewport.scrollTop=0;
+  const stage=stageRef.current;if(stage)stage.scrollTop=0;
  },[]);
 
  useLayoutEffect(()=>{setToolbar(document.getElementById(toolbarId));},[toolbarId]);
@@ -44,10 +47,12 @@ export const ReportsLivePreview:React.FC<Props>=({reportKey,children,toolbarId='
   const measure=()=>{
    frame=0;
    if(!active)return;
-   const availableWidth=Math.max(1,stage.clientWidth-16);
+   const availableWidth=Math.max(1,stage.clientWidth-38);
    const availableHeight=Math.max(1,stage.clientHeight-16);
    const nextFit=Math.min(1,availableWidth/PAGE_WIDTH,availableHeight/PAGE_HEIGHT);
    setFit(old=>Math.abs(old-nextFit)>.002?nextFit:old);
+   const nextWidth=Math.min(1.6,availableWidth/PAGE_WIDTH);
+   setFitWidth(old=>Math.abs(old-nextWidth)>.002?nextWidth:old);
    // One fragment is an A4 content column plus its margins. Read the
    // unscaled flow itself (not the spacer used for the last page).
    const width=viewport.clientWidth||PAGE_WIDTH;
@@ -76,25 +81,56 @@ export const ReportsLivePreview:React.FC<Props>=({reportKey,children,toolbarId='
    const next=Math.min(latest.current.count,Math.max(1,Math.round(viewport.scrollLeft/(viewport.clientWidth||PAGE_WIDTH))+1));
    if(next!==latest.current.page){latest.current.page=next;setPage(next);}
   };
+  // Wheel turns pages; keep Shift+wheel for reading/panning enlarged paper.
+  // Accumulate high-resolution trackpad events, and suppress inertial bursts.
+  let wheelTotal=0,lastTurn=-Infinity,lastWheel=-Infinity;
+  const wheel=(event:WheelEvent)=>{
+   if(event.ctrlKey||event.metaKey||event.shiftKey||!event.deltaY)return;
+   if((event.target as Element|null)?.closest('input[type=range]'))return;
+   event.preventDefault();
+   const now=performance.now();
+   if(now-lastWheel>220)wheelTotal=0;
+   lastWheel=now;
+   if(now-lastTurn<160)return;
+   const delta=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?PAGE_HEIGHT:1);
+   if(Math.sign(wheelTotal)!==Math.sign(delta))wheelTotal=0;
+   wheelTotal+=delta;
+   if(Math.abs(wheelTotal)<35)return;
+   const direction=wheelTotal>0?1:-1;
+   wheelTotal=0;lastTurn=now;
+   goTo(latest.current.page+direction);
+  };
+  const key=(event:KeyboardEvent)=>{
+   if(event.target!==viewport&&event.target!==stage)return;
+   if(!['PageDown','PageUp','Home','End'].includes(event.key))return;
+   event.preventDefault();
+   goTo(event.key==='Home'?1:event.key==='End'?latest.current.count:latest.current.page+(event.key==='PageDown'?1:-1));
+  };
+  stage.addEventListener('wheel',wheel,{passive:false});
+  stage.addEventListener('keydown',key);
   viewport.addEventListener('scroll',scroll,{passive:true});
   schedule();
   return()=>{
    active=false;if(frame)cancelAnimationFrame(frame);
    resize?.disconnect();mutation?.disconnect();
    content.removeEventListener('load',schedule,true);
+   stage.removeEventListener('wheel',wheel);
+   stage.removeEventListener('keydown',key);
    viewport.removeEventListener('scroll',scroll);
    window.removeEventListener('resize',schedule);
   };
- },[reportKey]);
+ },[reportKey,goTo]);
 
- return <div ref={stageRef} className="reports-live-stage reports-live-a4-stage print:block" data-report-source="live-react" aria-label="معاينة مباشرة لصفحات A4">
+ return <div className="reports-paged-shell">
+  <div ref={stageRef} className="reports-live-stage reports-live-a4-stage print:block" data-report-source="live-react" aria-label="معاينة مباشرة لصفحات A4">
   {toolbar&&createPortal(<div className="report-pager-controls print:hidden" dir="rtl" aria-label="التنقل بين صفحات A4">
    <button type="button" title="الصفحة الأولى" aria-label="الصفحة الأولى" disabled={page<=1} onClick={()=>goTo(1)}><ChevronsRight className="h-4 w-4"/></button>
    <button type="button" title="الصفحة السابقة" aria-label="الصفحة السابقة" disabled={page<=1} onClick={()=>goTo(page-1)}><ChevronRight className="h-4 w-4"/></button>
    <span className="reports-page-label tabular-nums" title="صفحات A4 محسوبة من المحتوى مباشرة">صفحة {page} من {count}</span>
    <button type="button" title="الصفحة التالية" aria-label="الصفحة التالية" disabled={page>=count} onClick={()=>goTo(page+1)}><ChevronLeft className="h-4 w-4"/></button>
    <button type="button" title="الصفحة الأخيرة" aria-label="الصفحة الأخيرة" disabled={page>=count} onClick={()=>goTo(count)}><ChevronsLeft className="h-4 w-4"/></button>
-   <button type="button" title="ملاءمة الصفحة" aria-label="ملاءمة الصفحة" onClick={()=>setZoom(1)} className="reports-fit-button">{Math.round(scale*100)}%</button>
+   <button type="button" title="ملاءمة الصفحة" aria-label="ملاءمة الصفحة" onClick={()=>{setWidthMode(false);setZoom(1)}} className="reports-fit-button">{Math.round(scale*100)}%</button>
+   <button type="button" title="ملاءمة عرض الورقة" aria-label="ملاءمة عرض الورقة" onClick={()=>{setWidthMode(true);setZoom(1)}} className="reports-width-button">عرض</button>
    <button type="button" title="تكبير المعاينة" aria-label="تكبير المعاينة" disabled={zoom>=4} onClick={()=>setZoom(x=>Math.min(4,+(x+.2).toFixed(2)))}><ZoomIn className="h-4 w-4"/></button>
    <button type="button" title="تصغير المعاينة" aria-label="تصغير المعاينة" disabled={zoom<=.6} onClick={()=>setZoom(x=>Math.max(.6,+(x-.2).toFixed(2)))}><ZoomOut className="h-4 w-4"/></button>
   </div>,toolbar)}
@@ -107,5 +143,9 @@ export const ReportsLivePreview:React.FC<Props>=({reportKey,children,toolbarId='
     <span aria-hidden="true" className="reports-live-page-spacer print:hidden" style={{left:count*PAGE_WIDTH-1}}/>
    </div>
   </div>
+ </div>
+ {count>1&&<div className="reports-page-scroll-rail print:hidden" dir="ltr">
+  <input type="range" min={1} max={count} step={1} value={page} onChange={e=>goTo(Number(e.target.value))} aria-label="شريط التمرير بين صفحات A4" aria-valuetext={'صفحة '+page+' من '+count} title={'صفحة '+page+' من '+count}/>
+ </div>}
  </div>;
 };
