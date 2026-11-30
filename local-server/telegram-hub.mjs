@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import {TELEGRAM_REPORT_COMMANDS,telegramMainInlineMenu,telegramReportsText,isTelegramReportsMessage,isTelegramVoucherMessage,TELEGRAM_VOUCHERS_URL,telegramReportsInlineMenu,telegramPersistentMainMenuKeyboard,telegramMenuText,isTelegramMenuMessage,isTelegramStartMessage,isTelegramMainMenuCallback,isTelegramQuickInvoiceMessage,telegramQuickInvoiceUrl} from './telegram-bot-menu.mjs';
+import {TELEGRAM_REPORT_COMMANDS,telegramMainInlineMenu,telegramReportsText,isTelegramReportsMessage,isTelegramVoucherMessage,TELEGRAM_VOUCHERS_URL,TELEGRAM_PROGRAM_URL,telegramReportsInlineMenu,telegramPersistentMainMenuKeyboard,telegramMenuText,isTelegramMenuMessage,isTelegramStartMessage,isTelegramMainMenuCallback,isTelegramQuickInvoiceMessage,telegramQuickInvoiceUrl} from './telegram-bot-menu.mjs';
 
 // A single server-side poller handles public Telegram /start and /stop even
 // when no sales dashboard is open. Interactive report commands are queued for
@@ -47,20 +47,9 @@ export class TelegramHub {
   });
  }
  async sendMainMenu(token,chatId,{persistent=false}={}){
-  if(persistent){
-   // Always-visible one-tap reply keyboard inside the Telegram chat.
-   try{
-    await this.sendReply(token,chatId,
-     'اختر العملية المطلوبة من القائمة أسفل المحادثة.',
-     telegramPersistentMainMenuKeyboard());
-   }catch(error){
-    // A keyboard-setup problem must not prevent sending the actual report menu.
-    console.warn('telegram persistent menu keyboard setup failed',error.message);
-   }
-  }
-  // The entire report selection is shown directly by the server, without
-  // waiting for an open accounting dashboard or a browser worker.
-  return this.sendReply(token,chatId,telegramMenuText,telegramMainInlineMenu(),true);
+  // Telegram commands are the only four-option menu. Clear previously installed reply keyboards.
+  if(persistent)await this.sendReply(token,chatId,'استخدم زر المنيو بجانب خانة الكتابة.',telegramPersistentMainMenuKeyboard());
+  return this.sendReply(token,chatId,telegramMenuText,{inline_keyboard:[[{text:'فتح البرنامج',web_app:{url:TELEGRAM_PROGRAM_URL}}]]]},true);
  }
  async configureTelegramMenu(token){
   if(this.botMenuAttemptedToken===token&&Date.now()<this.botMenuNextCheck)return;
