@@ -43,7 +43,7 @@ export function auditInvoices(
 
     const number = (row.invoiceNumber || '').trim();
 
-    if (/^INV-\d+$/.test(number)) {
+    if (/^(?:INV|QUO)-\d+$/.test(number)) {
       byNumber.set(number, [
         ...(byNumber.get(number) || []),
         row
