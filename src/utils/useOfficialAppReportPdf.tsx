@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {ReportsView,type ReportType} from '../components/ReportsView';
-import {captureOfficialPrintSurface} from './captureOfficialPrintSurface';
+import {renderReportSurfacePdf} from './reportPdfEngine';
 
 export interface AppReportPdfRequest {
   reportType:ReportType;
@@ -10,6 +10,8 @@ export interface AppReportPdfRequest {
   partyId?:string;
   employeeId?:string;
   filename:string;
+  showItemDetails?:boolean;
+  showImages?:boolean;
 }
 type Pending=AppReportPdfRequest&{id:number};
 type Resolver={
@@ -61,7 +63,7 @@ export function useOfficialAppReportPdf(){
           if(controller.signal.aborted)return;
           const report=nodeRef.current?.querySelector<HTMLElement>('.report-a4-container');
           if(!report)continue;
-          const blob=await captureOfficialPrintSurface(report,controller.signal);
+          const blob=await renderReportSurfacePdf(report);
           if(controller.signal.aborted)return;
           if(!blob.size||blob.size>20_000_000)throw new Error('OFFICIAL_REPORT_PDF_SIZE_INVALID');
           finish(pending.id,{blob,filename:pending.filename});
@@ -90,7 +92,8 @@ export function useOfficialAppReportPdf(){
       <ReportsView key={pending.id} initialReport={pending.reportType}
         exportSelection={{
           fromDate:pending.fromDate,toDate:pending.toDate,
-          partyId:pending.partyId,employeeId:pending.employeeId
+          partyId:pending.partyId,employeeId:pending.employeeId,
+          showItemDetails:pending.showItemDetails??true,showImages:pending.showImages??false
         }}
       />
     </div>,document.body
