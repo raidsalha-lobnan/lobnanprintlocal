@@ -46,3 +46,17 @@ test('automatic item focus does not open suggestions, but user typing or clickin
  assert.match(input,/onClick=\{\(\) => \{[\s\S]*?setIsOpen\(true\)/);
  assert.match(pos,/target\.dispatchEvent\(new Event\('pos:close-item-suggestions'\)\)/);
 });
+
+test('daily log keeps keyboard ownership and native filter selection',()=>{
+ assert.match(pos,/sidebarInteractionRef\.current=true/);
+ assert.match(pos,/if \(!closed && sidebarInteractionRef\.current\) return/);
+ assert.match(pos,/document\.activeElement\?\.closest\('\[data-pos-daily-invoices\]'\)/);
+ assert.match(app,/if\(target\.closest\('\[data-pos-daily-invoices\]'\)\)return/);
+ assert.match(scanner,/document\.activeElement\?\.closest\(ignoreWithin\)/);
+ const sidebar=readFileSync(new URL('../src/components/pos/PosDailyInvoicesSidebar.tsx',import.meta.url),'utf8');
+ assert.equal((sidebar.match(/allowEmpty/g)||[]).length,2);
+ const nav=readFileSync(new URL('../src/components/pos/DayInvoicesNavigator.tsx',import.meta.url),'utf8');
+ assert.doesNotMatch(nav,/onBlur=\{handleCommitJump\}/);
+ const native=readFileSync(new URL('../src/utils/desktopKeyboardRecovery.ts',import.meta.url),'utf8');
+ assert.match(native,/document\.addEventListener\('pointerdown'/);
+});
