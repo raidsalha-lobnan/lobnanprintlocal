@@ -7570,6 +7570,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     statusMeta?: { notes?: string; userName?: string; userId?: string }
   ) => {
     const oldInv = invoices.find(inv => inv.id === id);
+    if(oldInv&&updates.workflowStatus&&((oldInv.workflowStatus==='quotation')!==(updates.workflowStatus==='quotation'))){
+      alert('تغيير عرض السعر إلى فاتورة أو العكس يحتاج عملية اعتماد مستقلة.');return;
+    }
     if (oldInv) {
       const updatedInv = { ...oldInv, ...updates };
       purgeAndTransferInvoiceTreasury(oldInv, updatedInv);

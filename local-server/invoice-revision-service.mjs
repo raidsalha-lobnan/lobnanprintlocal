@@ -48,6 +48,10 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
   if(invoice.id!==request.invoiceId||proposed.id!==invoice.id||
      proposed.invoiceNumber!==invoice.invoiceNumber)
    throw new InputError('INVOICE_REVISION_IDENTITY_IMMUTABLE',422);
+  // Crossing the quotation/sale boundary is not a descriptive amendment.
+  // Require a separate verified posting/reversal workflow, never hide a posted sale.
+  if((invoice.workflowStatus==='quotation')!==(proposed.workflowStatus==='quotation'))
+   throw new InputError('QUOTATION_REQUIRES_SEPARATE_POSTING_WORKFLOW',422);
   // A review/save without business changes must never re-post or repair accounting.
   // Confirm the authoritative invoice version and permissions first; return its
   // existing row as an acknowledgement without touching journals, balances or stock.

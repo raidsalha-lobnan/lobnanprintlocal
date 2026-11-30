@@ -346,6 +346,9 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
 
   // Handle Changing Workflow Status
   const handleChangeStatus = (inv: Invoice, newStatus: PosInvoiceWorkflowStatus) => {
+    if(newStatus==='quotation'){
+      alert('لا يمكن تحويل فاتورة محفوظة إلى عرض سعر من قائمة الحالات. أنشئ عرض سعر مستقلًا.');return;
+    }
     updateInvoice(inv.id, {
       workflowStatus: newStatus
     });

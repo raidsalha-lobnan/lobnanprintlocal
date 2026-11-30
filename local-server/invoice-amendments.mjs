@@ -41,6 +41,8 @@ export function officialInvoiceAmendment(previous,proposed){
   if(!previous||(previous.isOfficial!==true&&previous.isAccountingPosted!==true))return {allowed:true};
   if(!proposed||typeof proposed!=='object'||Array.isArray(proposed))
     return {allowed:false,reason:'POSTED_INVOICE_CORRECTION_REQUIRED'};
+  if((previous.workflowStatus==='quotation')!==(proposed.workflowStatus==='quotation'))
+    return {allowed:false,reason:'QUOTATION_REQUIRES_SEPARATE_POSTING_WORKFLOW'};
   if(proposed.id!==previous.id||proposed.invoiceNumber!==previous.invoiceNumber)
     return {allowed:false,reason:'OFFICIAL_NUMBER_IMMUTABLE'};
   const keys=new Set([...Object.keys(previous),...Object.keys(proposed)]);
