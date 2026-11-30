@@ -109,7 +109,12 @@ test('live report display defers original photos but print explicitly requests t
  const readiness=read('src/utils/statementPrintReadiness.ts');
  assert.match(preview,/DeferredStatementPhotos\.Provider value=\{true\}/);
  assert.match(preview,/addEventListener\('scroll',scroll,\{passive:true\}\)/);
- assert.doesNotMatch(preview,/addEventListener\('wheel'/);
+ // The requested page-by-page wheel behavior is intentionally scoped to the paper shell.
+ assert.match(preview,/shell\.addEventListener\('wheel',wheel,\{passive:false\}\)/);
+ assert.match(preview,/shell\.removeEventListener\('wheel',wheel\)/);
+ assert.match(preview,/goTo\(latest\.current\.page\+direction\)/);
+ assert.match(preview,/if\(event\.altKey\)/);
+ assert.doesNotMatch(preview,/(?:window|document)\.addEventListener\('wheel'/);
  assert.match(photo,/new IntersectionObserver/);
  assert.match(photo,/addEventListener\(STATEMENT_PRINT_PREPARE_EVENT,start\)/);
  assert.match(readiness,/dispatchEvent\(new Event\(STATEMENT_PRINT_PREPARE_EVENT\)\)/);
