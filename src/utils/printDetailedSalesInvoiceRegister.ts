@@ -3,10 +3,11 @@ import { REPORT_TYPOGRAPHY_CSS } from './reportTypography';
 import { renderBusinessReportHeader } from './reportBusinessHeader';
 import type { BusinessSettings, Invoice, Treasury } from '../types';
 import { formatDateDisplay } from './dateUtils';
-import { isConfirmedSalesInvoice } from './invoiceConfirmation';
+import { isConfirmedSalesInvoice, isConfirmedQuotation } from './invoiceConfirmation';
 import { displayDimension, hasVisibleInvoiceDimensions } from './invoiceDimensions';
 
 export interface DetailedSalesReportOptions {
+  quotationRegister?: boolean;
   companyName: string;
   settings: BusinessSettings;
   periodLabel: string;
@@ -137,24 +138,24 @@ function invoiceMarkup(invoice:Invoice,index:number,options:DetailedSalesReportO
     ['قبل الخصم',invoice.subtotal],['الخصم',invoice.discountTotal],
     ['الضريبة',invoice.taxAmount],
     ...(number(invoice.additionalCharges)!==0?[['إضافات',invoice.additionalCharges] as [string,number]]:[]),
-    ['الإجمالي',invoice.totalAmount],['المدفوع',invoice.paidAmount],
-    ['المتبقي',invoice.remainingAmount??(number(invoice.totalAmount)-number(invoice.paidAmount))],
+    ['الإجمالي',invoice.totalAmount],
+    ...(options.quotationRegister ? [] : [['المدفوع',invoice.paidAmount], ['المتبقي',invoice.remainingAmount??(number(invoice.totalAmount)-number(invoice.paidAmount))]]),
   ].map(([label,value])=>'<span>'+escapeHtml(label)+': <b dir="ltr">'+money(value)+' '+escapeHtml(symbol)+'</b></span>').join('');
   const otherMeta=joinPieces('النوع: '+invoiceKind(invoice),
     invoice.warehouse?'المخزن: '+invoice.warehouse:null,
     options.categoryName?.(invoice)?'التصنيف: '+options.categoryName(invoice):null);
-  const payment=invoicePaymentRows(invoice,options.treasuries);
+  const payment=options.quotationRegister ? [] : invoicePaymentRows(invoice,options.treasuries);
   const split=payment.length>1;
   const note=String(invoice.notes||'').trim();
   return [
     '<article class="invoice">',
-    '<div class="invoice-heading"><strong>فاتورة '+escapeHtml(index+1)+' / <bdi>'+escapeHtml(invoice.invoiceNumber)+'</bdi></strong>',
+    '<div class="invoice-heading"><strong>'+(options.quotationRegister?'عرض سعر ':'فاتورة ')+escapeHtml(index+1)+' / <bdi>'+escapeHtml(invoice.invoiceNumber)+'</bdi></strong>',
     '<span>التاريخ: '+escapeHtml(formatDateDisplay(invoice.date))+'</span>',
     '<span class="customer">العميل: '+escapeHtml(options.customerName(invoice))+'</span></div>',
     '<table class="lines">'+linesTableHeader+'<tbody>'+rows+'</tbody></table>',
     '<div class="invoice-tail">',
     '<div class="invoice-totals">'+totals+'</div>',
-    note?'<div class="document-note">ملاحظة الفاتورة: '+escapeHtml(note)+'</div>':'',
+    note?'<div class="document-note">'+(options.quotationRegister?'ملاحظة العرض: ':'ملاحظة الفاتورة: ')+escapeHtml(note)+'</div>':'',
     '<div class="invoice-meta">'+otherMeta+
        (!split && payment.length?
          '<span class="separator">|</span>'+paymentRowHtml(payment[0]):'')+
@@ -339,15 +340,14 @@ export function buildDetailedSalesReportHtml(invoices: Invoice[], options: Detai
   const summaryRows=[...grouped.values()].map(row=>
     '<tr><td>'+escapeHtml(row.code)+'</td><td>'+row.count+'</td><td>'+
     money(row.total)+' '+escapeHtml(row.symbol)+'</td><td>'+
-    money(row.paid)+' '+escapeHtml(row.symbol)+'</td><td>'+
-    money(row.balance)+' '+escapeHtml(row.symbol)+'</td><td>'+
+    (options.quotationRegister ? '' : money(row.paid)+' '+escapeHtml(row.symbol)+'</td><td>'+money(row.balance)+' '+escapeHtml(row.symbol)+'</td><td>')+
     money(row.discount)+' '+escapeHtml(row.symbol)+'</td><td>'+
     money(row.tax)+' '+escapeHtml(row.symbol)+'</td></tr>'
   ).join('');
   const intro=[
     '<div class="report-intro">',
     renderBusinessReportHeader(options.settings),
-    '<h1>كشف تفصيلي لفواتير المبيعات</h1>',
+    '<h1>'+(options.quotationRegister?'كشف تفصيلي لعروض الأسعار — غير محاسبي':'كشف تفصيلي لفواتير المبيعات')+'</h1>',
     '<div class="criteria">',
     '<span><b>الفترة:</b> '+escapeHtml(options.periodLabel)+'</span>',
     '<span><b>نوع الفواتير:</b> '+escapeHtml(options.invoiceTypeLabel)+'</span>',
@@ -355,8 +355,8 @@ export function buildDetailedSalesReportHtml(invoices: Invoice[], options: Detai
     '<span><b>العدد:</b> '+invoices.length+'</span>',
     '<span><b>تاريخ طباعة الكشف:</b> '+escapeHtml(new Date().toLocaleString('ar-EG'))+'</span>',
     '</div><h2>إجماليات حسب العملة</h2>',
-    '<table class="summary"><thead><tr><th>العملة</th><th>عدد الفواتير</th>',
-    '<th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th>الخصومات</th><th>الضرائب</th></tr></thead>',
+    '<table class="summary"><thead><tr><th>العملة</th><th>'+(options.quotationRegister?'عدد العروض':'عدد الفواتير')+'</th>',
+    '<th>الإجمالي</th>'+(options.quotationRegister?'':'<th>المدفوع</th><th>المتبقي</th>')+'<th>الخصومات</th><th>الضرائب</th></tr></thead>',
     '<tbody>'+summaryRows+'</tbody></table>',
     '</div>'
   ].join('');
@@ -364,7 +364,7 @@ export function buildDetailedSalesReportHtml(invoices: Invoice[], options: Detai
   return [
     '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
-    '<title>كشف تفصيلي لفواتير المبيعات</title>',
+    '<title>'+(options.quotationRegister?'كشف تفصيلي لعروض الأسعار':'كشف تفصيلي لفواتير المبيعات')+'</title>',
     '<style>',REPORT_TYPOGRAPHY_CSS,css,'</style></head><body>',
     '<div class="print-controls"><button type="button" onclick="window.print()">طباعة الكشف / حفظ PDF</button>',
     '<span>معاينة A4 عمودي — <b id="pages-count">جارٍ تجهيز الصفحات</b></span></div>',
@@ -372,9 +372,9 @@ export function buildDetailedSalesReportHtml(invoices: Invoice[], options: Detai
     '<template id="report-intro">',intro,'</template>',
     '<template id="invoice-sources">',reports,'</template>',
     '<script>',options.autoPrint===false
-      ?pagerJs.replace('}).then(()=>setTimeout(()=>window.print(),180));',
+      ?(options.quotationRegister ? pagerJs.replace('كشف تفصيلي لفواتير المبيعات','كشف تفصيلي لعروض الأسعار') : pagerJs).replace('}).then(()=>setTimeout(()=>window.print(),180));',
         '}).then(()=>{document.documentElement.dataset.printReady="true";});')
-      :pagerJs,'</script>',
+      :(options.quotationRegister ? pagerJs.replace('كشف تفصيلي لفواتير المبيعات','كشف تفصيلي لعروض الأسعار') : pagerJs),'</script>',
     '</body></html>',
   ].join('');
 }
@@ -384,7 +384,7 @@ export function printDetailedSalesInvoiceRegister(
   invoices:Invoice[],options:DetailedSalesReportOptions,
 ):boolean {
   // Printing must use official PostgreSQL-approved documents, never TEMP drafts.
-  const confirmedInvoices=invoices.filter(isConfirmedSalesInvoice);
+  const confirmedInvoices=invoices.filter(options.quotationRegister ? isConfirmedQuotation : isConfirmedSalesInvoice);
   if(!confirmedInvoices.length)return false;
   const popup=openReportPrintWindow();
   if(!popup){
