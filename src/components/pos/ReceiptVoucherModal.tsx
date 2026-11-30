@@ -159,8 +159,8 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
 
  useEffect(()=>{
   setBankCode(previous=>noncash.some(t=>t.accountCode===previous)?previous:
-   (noncash[0]?.accountCode||''));
- },[noncash]);
+   (quickTelegram?'':noncash[0]?.accountCode||''));
+ },[noncash,quickTelegram]);
 
  if(!isOpen)return null;
  const openFreshVoucher=()=>{
