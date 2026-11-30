@@ -49,6 +49,7 @@ import { VoucherPrintModal } from './components/VoucherPrintModal';
 import { TransactionLifecycleModal } from './components/TransactionLifecycleModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginView } from './components/LoginView';
+import { TelegramVoucherEntry } from './components/TelegramVoucherEntry';
 
 const MainLayout: React.FC = () => {
   const {
@@ -733,7 +734,7 @@ export default function App() {
 
   return (
     <AccountingProvider>
-      <MainLayout />
+      {new URLSearchParams(window.location.search).get('telegram')==='voucher' ? <TelegramVoucherEntry /> : <MainLayout />}
     </AccountingProvider>
   );
 }
