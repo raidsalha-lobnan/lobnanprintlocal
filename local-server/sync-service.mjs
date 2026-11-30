@@ -131,7 +131,7 @@ export class SyncService {
           (authorizedAccountTransferId!==change.value?.referenceId||actual!==0))
           throw new InputError('ACCOUNT_TRANSFER_JOURNAL_REQUIRES_ATOMIC_ENDPOINT',403);
         if(['journalEntries','printOrders','debtClearings'].includes(change.entity))
-          await forbidRetiredLegacyPrintResurrection(client,workspace,change);
+          await forbidRetiredLegacyPrintResurrection(client,workspace,change,authorizedAccountTransferId);
         if(change.entity==='journalEntries'&&actual===0&&change.value?.referenceType==='receipt')
           throw new InputError('RECEIPT_JOURNAL_IS_SERVER_MANAGED',409);
         const isFieldPatch=change.entity==='settings'&&isSettingsFieldPatch(change.value);
