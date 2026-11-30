@@ -297,8 +297,78 @@ export class SyncService {
           // Historical invoices with no explicit target type remain intact.
           await validateInvoiceCounterparty(client,workspace,val);
           if(actual===0) {
-            nextInvoice++;
-            const invoiceNumber=makeNumber(nextInvoice);
+            // The workspace row is already locked, so quotations share the same
+            // transactional serialization but NEVER consume the sales counter.
+            // Claims survive deletion and are restored during snapshot imports.
+            let invoiceNumber;
+            if(val.workflowStatus==='quotation'){
+              const seq=await client.query(
+                "SELECT COALESCE(MAX(substring(invoice_number from 5)::bigint),0) AS last_quotation FROM invoice_claims WHERE workspace=$1 AND invoice_number ~ '^QUO-[0-9]{1,12}
+            val={...val,invoiceNumber,tempInvoiceNumber:val.invoiceNumber||('TEMP-'+change.id),isOfficial:true};
+            await client.query('INSERT INTO invoice_claims(workspace,invoice_number,invoice_id) VALUES($1,$2,$3)',[workspace,invoiceNumber,change.id]);
+          } else {
+            const official=old?.value?.invoiceNumber;
+            if(official && val.invoiceNumber!==official) throw new InputError('OFFICIAL_NUMBER_IMMUTABLE');
+            // Enforce immutable posted fields in the commit transaction too:
+            // even trusted/internal writers cannot bypass the access-policy check.
+            if(authorizedRevisionInvoiceId===change.id && old?.value?.id===change.id &&
+              val?.invoiceNumber===old.value.invoiceNumber) {
+              val={...val,id:old.value.id,invoiceNumber:old.value.invoiceNumber,
+                isOfficial:old.value.isOfficial===true,postedAt:old.value.postedAt};
+            } else val=preserveOfficialInvoiceFields(old?.value,val);
+          }
+        }
+        if(change.entity==='vouchers' && old?.value?.type==='receipt' &&
+          ['amount','baseAmount','currency','exchangeRate','partyId','treasuryAccountCode','accountCode'].some(key=>
+            JSON.stringify(old.value[key]??null)!==JSON.stringify(val?.[key]??null))){
+          const posted=await client.query(
+            "SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=$2 LIMIT 1",
+            [workspace,change.id]);
+          if(posted.rows.length)throw new InputError('RECEIPT_FINANCIAL_AMEND_REQUIRES_SERVER_LEDGER_REVISION',409);
+        }
+        // Enforce selected CASH-#### on every newly posted financial document,
+        // regardless of device/browser version. Cash is always CASH-1101;
+        // noncash must identify an existing noncash treasury explicitly.
+        if(actual===0&&val)
+          val=await validateNewFinancialTreasuries(client,workspace,change.entity,val);
+        if(actual===0) await client.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,$4,$5)',[workspace,change.entity,change.id,1,val]);
+        else await client.query('UPDATE sync_records SET version=$4,value=$5,updated_at=now() WHERE workspace=$1 AND entity=$2 AND record_id=$3',[workspace,change.entity,change.id,actual+1,val]);
+        applied.push({entity:change.entity,id:change.id,value:val,version:actual+1});
+        if(change.entity==='vouchers'&&actual===0&&val?.type==='receipt')
+          await postNewCustomerReceipt(client,workspace,val,applied);
+      }
+      // Project the four (or more) GL account cards from authoritative posted
+      // journal lines before recording the one atomic sync event.
+      // This also repairs proven cached-account lag from earlier POS saves.
+      await synchronizeAtomicSaleAccountCards(client,workspace,command,applied,authorizedRevisionInvoiceId);
+      // A POS journal that already debits 1101/1102 must also have matching
+      // cash/bank treasury movement(s). No second revenue/receipt journal.
+      await settleAtomicPosPaymentTreasuries(client,workspace,command,applied);
+      const nextSequence=Number(ws.rows[0].next_sequence)+1;
+      const receipt={commandId:command.id,changes:applied};
+      await client.query('UPDATE sync_workspaces SET next_sequence=$2,next_invoice=$3 WHERE id=$1',[workspace,nextSequence,nextInvoice]);
+      await client.query('INSERT INTO sync_commands(workspace,command_id,fingerprint,receipt,actor_id) VALUES($1,$2,$3,$4,$5)',[workspace,command.id,hash,JSON.stringify(receipt),actorId]);
+      await client.query('INSERT INTO sync_events(workspace,sequence,command_id,changes) VALUES($1,$2,$3,$4)',[workspace,nextSequence,command.id,JSON.stringify(applied)]);
+      // Durable notification is committed atomically with the accounting record.
+      // No Telegram send takes place until PostgreSQL has committed.
+      if (telegramRelevantChanges(applied).length) {
+        const telegramChanges=await receiptTelegramOutboxChanges(client,workspace,applied);
+        await client.query('INSERT INTO sync_telegram_outbox(workspace,command_id,changes) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+          [workspace,command.id,JSON.stringify(telegramChanges)]);
+      }
+      return receipt;
+  }
+}
+",
+                [workspace]);
+              const nextQuotation=Number(seq.rows[0].last_quotation)+1;
+              if(!Number.isSafeInteger(nextQuotation)||nextQuotation<1||nextQuotation>999999999999)
+                throw new InputError('QUOTATION_SERIAL_EXHAUSTED',409);
+              invoiceNumber='QUO-'+String(nextQuotation).padStart(4,'0');
+            }else{
+              nextInvoice++;
+              invoiceNumber=makeNumber(nextInvoice);
+            }
             val={...val,invoiceNumber,tempInvoiceNumber:val.invoiceNumber||('TEMP-'+change.id),isOfficial:true};
             await client.query('INSERT INTO invoice_claims(workspace,invoice_number,invoice_id) VALUES($1,$2,$3)',[workspace,invoiceNumber,change.id]);
           } else {
