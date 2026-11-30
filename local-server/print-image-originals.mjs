@@ -30,7 +30,7 @@ function reportInvoices(snapshot,{type,partyId,fromDate,toDate}){
  */
 export async function hydrateOriginalPrintPhotos(snapshot,{
   type,partyId,fromDate,toDate,workspace,dir,
-  findAttachment,downloadAttachment
+  findAttachment,downloadAttachment,inlineData=false
 }){
   if(!findAttachment||!downloadAttachment)return {count:0};
   const target=reportInvoices(snapshot,{type,partyId,fromDate,toDate});
@@ -71,6 +71,10 @@ export async function hydrateOriginalPrintPhotos(snapshot,{
       const bytes=await downloadAttachment(fileId,MAX_IMAGE_BYTES);
       if(!Buffer.isBuffer(bytes)||bytes.length<10||bytes.length>MAX_IMAGE_BYTES)
         throw new Error('OFFICIAL_REPORT_ORIGINAL_PHOTO_INVALID');
+      if(inlineData){
+        fileUris.set(fileId,'data:'+mime+';base64,'+bytes.toString('base64'));
+        continue;
+      }
       const safeId=crypto.createHash('sha256').update(fileId).digest('hex');
       const output=path.join(dir,'source-'+safeId+'.'+ext);
       await fs.writeFile(output,bytes);
