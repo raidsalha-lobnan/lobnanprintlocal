@@ -48,20 +48,8 @@ export function telegramReportsInlineMenu(){
   };
 }
 
-export function telegramPersistentMainMenuKeyboard(){
-  return {
-    keyboard:[
-      [{text:'القائمة الرئيسية',web_app:{url:TELEGRAM_PROGRAM_URL}}],
-      [{text:'إنشاء فاتورة كاشير',web_app:{url:TELEGRAM_MINI_POS_URL}}],
-      [{text:'سند قبض - صرف',web_app:{url:TELEGRAM_VOUCHERS_URL}}],
-      [{text:'عرض الكشوفات والتقارير'}]
-    ],
-    resize_keyboard:true,
-    is_persistent:true,
-    one_time_keyboard:false,
-    input_field_placeholder:'اختر العملية المطلوبة'
-  };
-}
+// Remove the old reply keyboard from previously registered chats.
+export function telegramPersistentMainMenuKeyboard(){return {remove_keyboard:true};}
 
 export const telegramMenuText='القائمة الرئيسية';
 export const telegramReportsText='اختر الكشف أو التقرير المطلوب:';
