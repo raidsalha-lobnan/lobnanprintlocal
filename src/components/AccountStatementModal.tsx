@@ -332,8 +332,9 @@ export const AccountStatementModal: React.FC = () => {
 
   return (
     <div className="statement-fit-overlay fixed inset-0 z-[100] bg-slate-900/75 flex items-center justify-center p-1 overflow-hidden print:p-0 print:bg-white print:static print:overflow-visible print-area" dir="rtl">
-      <div className="statement-fit-dialog bg-white rounded-lg w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col print:max-h-none print:max-w-none print:border-none print:shadow-none print:w-full print:rounded-none">
+      <div className="statement-fit-dialog statement-side-layout bg-white rounded-lg w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col print:max-h-none print:max-w-none print:border-none print:shadow-none print:w-full print:rounded-none">
         
+        <aside className="statement-controls-sidebar print:hidden" aria-label="إعدادات كشف الحساب">
         {/* Top Control Bar (Hidden in Print) */}
         <div className="statement-fit-header bg-slate-900 text-white flex flex-wrap items-center justify-between print:hidden border-b border-slate-800">
           <div className="flex items-center gap-2.5">
@@ -613,6 +614,7 @@ export const AccountStatementModal: React.FC = () => {
         </div>
 
         <div id="statement-pager-toolbar" className="statement-pager-toolbar reports-pager-toolbar print:hidden" aria-label="التحكم بصفحات كشف الحساب"/>
+        </aside>
         {/* Keep one live report tree for preview, PDF and printing. */}
         <div className="statement-preview-viewport">
           <ReportsLivePreview toolbarId="statement-pager-toolbar" reportKey={JSON.stringify([statementMode,currentParty?.id,currentEmployee?.id,fromDate,toDate,filterType,showItemDetails,showImageThumbnailsInStatement])}>
