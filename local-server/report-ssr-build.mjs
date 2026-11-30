@@ -4,7 +4,7 @@ const root=path.resolve(import.meta.dirname,'..');
 const original=path.join(root,'src','context','AccountingContext.tsx').toLowerCase().replaceAll('\\','/');
 await build({
  entryPoints:[path.join(root,'local-server','report-ssr-entry.tsx')],
- outfile:path.join(root,'local-server','report-ssr.compiled.mjs'),
+ outfile:process.argv.includes('--runtime') ? path.join(root,'local-server','node_modules','.lobnan-report-runtime','report-ssr.compiled.mjs') : path.join(root,'local-server','report-ssr.compiled.mjs'),
  bundle:true,platform:'node',format:'esm',target:'node20',
  packages:'external',
  plugins:[{
