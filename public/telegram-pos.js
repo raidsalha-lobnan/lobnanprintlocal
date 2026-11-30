@@ -73,20 +73,24 @@ async function refreshCatalog(data){
  }catch{/* Existing local catalog stays intact on interruption. */}
  finally{catalogRunning=false;}
 }
-function useQueue(data){
+async function useQueue(data){
  if(String(data.telegramUserId)!==telegramUserId||!data.appUserId)throw Error('OUTBOX_OWNER_UNVERIFIED');
  queueOwner=telegramUserId+':'+data.appUserId;
- outbox=window.TelegramOutbox.createOutbox(localStorage,queueOwner);
+ const store=await window.TelegramOutbox.openIndexedStore(window.indexedDB);
+ outbox=window.TelegramOutbox.createOutbox(store,queueOwner);
  // Fail closed if existing data cannot be read. Never reset corrupt storage.
- outbox.list();
+ await outbox.list();
  navigator.storage?.persist?.().catch(()=>{});
  refreshQueue();
 }
-function refreshQueue(){
+let queueRenderVersion=0;
+async function refreshQueue(){
  if(!outbox)return;
  el('queueBar').classList.remove('hidden');
  try{
-  const records=outbox.list().filter(x=>x.status!=='confirmed');
+  const version=++queueRenderVersion;
+  const records=(await outbox.list()).filter(x=>x.status!=='confirmed');
+  if(version!==queueRenderVersion)return;
   const pending=records.filter(x=>x.status==='pending');
   el('queueConnection').textContent=serverConnected?'● السيرفر متصل':'● غير متصل / لم يؤكد السيرفر';
   el('queueListButton').textContent='معلقة: '+pending.length+' | مسودات: '+(records.length-pending.length);
@@ -108,12 +112,11 @@ async function flushQueue(){
  if(!outbox||queueRunning)return;
  queueRunning=true;
  try{
-  for(const r of outbox.list().filter(x=>x.status==='pending')){
+  for(const r of (await outbox.list()).filter(x=>x.status==='pending')){
    try{
     const receipt=await api('queued/commit',{draftId:r.id,kind:r.kind,body:Object.fromEntries(Object.entries(r.body).filter(([key])=>key!=='_localItems')),expectedOwner:queueOwner});
     // No success message and no removal without exact positive server receipt.
-    const latest=outbox.read(r.id);
-    if(latest?.status!=='confirmed')outbox.confirm(r.id,receipt);
+    await outbox.confirm(r.id,receipt);
     serverConnected=true;
     if(r.kind==='invoice'&&state.draftId===r.id&&state.saved){
      state.lastReceipt=receipt;el('receiptNumber').textContent=receipt.invoiceNumber;
@@ -131,9 +134,9 @@ async function flushQueue(){
  }catch(error){msg('تعذر قراءة طابور المزامنة؛ لا تمسح بيانات التطبيق: '+error.message,'error');}
  finally{queueRunning=false;refreshQueue();}
 }
-function enqueue(id,kind,body,approved=true){
+async function enqueue(id,kind,body,approved=true){
  if(!outbox)throw Error('الحفظ المحلي غير جاهز؛ لا تغلق الشاشة.');
- const record=outbox.put(id,kind,body,approved);
+ const record=await outbox.put(id,kind,body,approved);
  refreshQueue();return record;
 }
 el('queueListButton').onclick=()=>el('queueList').classList.toggle('hidden');
@@ -352,7 +355,7 @@ const draft=async commit=>{
   const id=state.draftId;
   // Include presentation-only line metadata in the local draft so it can
   // be restored even if the separate catalog cache is unavailable.
-  enqueue(id,'invoice',{...body,_localItems:state.lines.map(l=>({id:l.itemId,name:l.name,code:l.code,unit:l.unit,unitCalculationType:l.unitCalculationType}))},commit);
+  await enqueue(id,'invoice',{...body,_localItems:state.lines.map(l=>({id:l.itemId,name:l.name,code:l.code,unit:l.unit,unitCalculationType:l.unitCalculationType}))},commit);
   if(!commit){msg('المسودة محفوظة على هذا الجهاز، ولم تُرحّل ماليًا.','success');return;}
   // A verified local write is sufficient to allow the next document, but
   // never call this a centrally saved invoice before the official receipt.
@@ -406,7 +409,7 @@ const bootstrap=async()=>{
   let result;const cached=readCache();
   try{result=await api('bootstrap');serverConnected=true;localCatalog=cached?.data?.appUserId===result.appUserId?cached.items||[]:[];saveCache(result);}
   catch(error){if(error.httpStatus&&error.httpStatus<500)throw error;if(!cached)throw error;serverConnected=false;result=cached.data;localCatalog=cached.items||[];}
-  useQueue(result);
+  await useQueue(result);
   if(voucherMode){openVoucher(result);if(!serverConnected)msg('غير متصل: البيانات المخزنة مؤقتًا، والحفظ محلي حتى المزامنة.');void flushQueue();return;}
   if(serverConnected)void refreshCatalog(result);
   el('invoiceDate').value=todayLocal();
@@ -453,7 +456,8 @@ const bootstrap=async()=>{
   bankBox.disabled=nonCashOptions.length===0;
   el('userBadge').textContent='🔒 '+(result.displayName||'مستخدم معتمد')+' • مرتبط دائمًا';
   show('cashier');msg('حساب تلجرام مرتبط بحساب البرنامج. لا يلزم إعادة الربط عند انتهاء الرمز المؤقت.','success');
-  const draftToResume=(result.drafts||[]).find(x=>x.status==='draft'&&!x.body?._queueSealed&&!outbox.read(x.draftId));
+  const localIds=new Set((await outbox.list()).map(x=>x.id));
+  const draftToResume=(result.drafts||[]).find(x=>x.status==='draft'&&!x.body?._queueSealed&&!localIds.has(x.draftId));
   if(draftToResume&&window.confirm('توجد مسودة سابقة. هل تريد استكمالها؟')){
    state.draftId=draftToResume.draftId;const b=draftToResume.body;
    if(['print','purchase','expense'].includes(b.documentType))
@@ -760,7 +764,7 @@ async function vSave(){
  msg('جارٍ الاعتماد المركزي...');
  try{
   const id=vId;
-  enqueue(id,'voucher',vPending,true);
+  await enqueue(id,'voucher',vPending,true);
   msg('السند محفوظ محليًا — بانتظار الترحيل.');
   el('vSave').classList.add('hidden');el('vNew').classList.remove('hidden');
   void flushQueue();
