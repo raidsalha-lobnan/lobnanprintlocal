@@ -3057,3 +3057,8 @@ td.empty-row-shaded {
  .invoice-fit-header,.invoice-fit-dialog .sales-invoice-toolbar{display:none!important}
  .invoice-fit-sales .sales-invoice-print-root{zoom:1!important}
 }
+
+/* Legacy queued Telegram browser reports use the same native print surface. */
+@media print {
+  [data-telegram-shared-report] {position:static!important;inset:auto!important;width:100%!important;height:auto!important;z-index:auto!important;overflow:visible!important;}
+}
