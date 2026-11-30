@@ -74,7 +74,7 @@ export async function renderTrustedPrintHtml(html,{trustedScripts=false,waitForR
    if(failure)return Promise.reject(failure);
    return new Promise((resolve,reject)=>{
     const key=++id;
-    const timer=setTimeout(()=>{pending.delete(key);reject(Error('PRINT_CDP_TIMEOUT_'+method));},method==='Page.printToPDF'?60000:15000);
+    const timer=setTimeout(()=>{pending.delete(key);reject(Error('PRINT_CDP_TIMEOUT_'+method));},method==='Page.printToPDF'?60000:method==='Runtime.evaluate'?25000:15000);
     pending.set(key,{resolve,reject,timer,method});
     child.stdio[3].write(JSON.stringify({id:key,method,params,...(sessionId?{sessionId}:{})})+'\0');
    });
