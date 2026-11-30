@@ -46,6 +46,8 @@ export const DayInvoicesNavigator: React.FC<DayInvoicesNavigatorProps> = ({
   const handleCommitJump = () => {
     setIsEditing(false);
     const num = parseInt(inputValue, 10);
+    // Clicking a search field must not re-open an unchanged invoice on blur.
+    if (num===displayCurrentNum) return;
     if (!isNaN(num)) {
       if (num >= 1 && num <= totalCount) {
         onJumpToIndex?.(num);
@@ -102,7 +104,7 @@ export const DayInvoicesNavigator: React.FC<DayInvoicesNavigatorProps> = ({
               autoFocus
               value={inputValue}
               onChange={e => setInputValue(e.target.value)}
-              onBlur={handleCommitJump}
+              onBlur={()=>{setIsEditing(false);setInputValue(String(displayCurrentNum));}}
               onKeyDown={handleKeyDown}
               className="h-7 w-9 rounded-md bg-white border-2 border-sky-500 text-sky-900 font-mono font-black text-center text-xs outline-none shadow-sm"
             />
