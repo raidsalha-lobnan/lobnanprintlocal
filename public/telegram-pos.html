@@ -71,7 +71,7 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
   <div class="vrow"><button id="vReceipt" type="button" aria-pressed="true">قبض</button><button id="vPayment" type="button" aria-pressed="false">صرف</button><button id="vClearing" type="button" aria-pressed="false">مقاصة</button></div>
   <div class="vbody" id="vStandard">
   <div class="vrow"><div class="vfield"><label for="vDate">التاريخ</label><input id="vDate" type="date"/></div><span>₪ شيكل</span></div>
-  <div class="vrow"><label id="vPartyLabel" for="vParty">العميل</label><div class="vparty"><input id="vParty" autocomplete="off" placeholder="ابحث بالاسم أو الكود"/><div id="vMatches" class="hidden"></div></div></div>
+  <div class="vrow"><select id="vPartyType" aria-label="نوع الجهة" style="flex:0 0 72px"><option value="customer">عميل</option><option value="supplier">مورد</option><option value="employee">موظف</option></select><label id="vPartyLabel" for="vParty" style="display:none">العميل</label><div class="vparty"><input id="vParty" autocomplete="off" placeholder="ابحث بالاسم أو الكود"/><div id="vMatches" class="hidden"></div></div></div>
   <div class="vrow hidden" id="vSubRow"><label for="vSub">الفرعي</label><select id="vSub"></select></div>
   <div class="vrow"><div class="vfield"><label for="vAmount">المبلغ</label><input id="vAmount" type="number" min="0.01" step=".01" inputmode="decimal" placeholder="0.00"/></div><div class="vfield" id="vDiscountField"><label for="vDiscount">الخصم</label><input id="vDiscount" type="number" min="0" step=".01" inputmode="decimal" value="0"/></div></div>
   <div class="vrow"><label>الدفع</label><button type="button" id="vCash" aria-pressed="true">نقدي</button><button type="button" id="vBank" aria-pressed="false">بنكي / محفظة</button></div>
@@ -230,6 +230,6 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
 </section>
 </main>
 <script src="/telegram-outbox.js?v=2"></script>
-<script src="/telegram-pos.js?v=documents-20261130"></script>
+<script src="/telegram-pos.js?v=party-documents-20261130"></script>
 </body>
 </html>

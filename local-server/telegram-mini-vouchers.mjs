@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import {InputError,validateJournal} from './sync-domain.mjs';
 import {authorizeCommand} from './access-policy.mjs';
+import {TRANSFER_ACCOUNTS} from './account-transfer-plan.mjs';
 const fail=(code,status=422)=>{throw new InputError(code,status);};
 const round=n=>Math.round(n*100)/100;
 const finite=n=>typeof n==='number'&&Number.isFinite(n);
@@ -17,24 +18,28 @@ export function normalizeMiniVoucher(input){
  if(typeof treasuryCode!=='string'||!/^CASH-\d{4,}$/.test(treasuryCode)||(method!=='cash'&&treasuryCode==='CASH-1101'))fail('MINI_VOUCHER_TREASURY_REQUIRED');
  // This mini entry initially shares the existing Telegram cashier's ILS-only currency.
  if(input.currency&&input.currency!=='ILS')fail('MINI_VOUCHER_CURRENCY_NOT_SUPPORTED');
+ const defaultPartyType=type==='receipt'?'customer':'supplier',partyType=input.partyType||defaultPartyType;
+ if(!Object.hasOwn(TRANSFER_ACCOUNTS,partyType)||(type==='receipt'&&partyType!=='customer'))fail('MINI_VOUCHER_PARTY_TYPE_NOT_SUPPORTED');
  const subCustomerId=input.subCustomerId;
- if(subCustomerId&&(type!=='receipt'||typeof subCustomerId!=='string'||!/^[-a-zA-Z0-9_]{1,180}$/.test(subCustomerId)))fail('MINI_VOUCHER_SUBCUSTOMER_INVALID');
- return {type,date,partyId,amount,discount,method,treasuryCode,description:str(input.description,1200),paymentNotes:str(input.paymentNotes??input.reference,1000),...(subCustomerId?{subCustomerId}:{})};
+ if(subCustomerId&&(partyType!=='customer'||typeof subCustomerId!=='string'||!/^[-a-zA-Z0-9_]{1,180}$/.test(subCustomerId)))fail('MINI_VOUCHER_SUBCUSTOMER_INVALID');
+ return {type,date,partyId,amount,discount,method,treasuryCode,description:str(input.description,1200),paymentNotes:str(input.paymentNotes??input.reference,1000),...(subCustomerId?{subCustomerId}:{}),...(partyType!==defaultPartyType?{partyType}:{})};
 }
 export function miniPaymentChanges({voucher,party,treasury,liquid,payable,now}){
  const amount=voucher.amount,base=voucher.baseAmount,t=treasury.value;
- for(const n of [party.value.balance,t.balance,t.currencyBalances?.ILS??t.balance,liquid.value.balance,payable.value.balance])if(!finite(n))fail('MINI_VOUCHER_INVALID_BALANCE',409);
- if(liquid.value.type!=='asset'||payable.value.type!=='liability')fail('MINI_VOUCHER_ACCOUNT_INVALID',409);
+ const partyType=voucher.partyType||'supplier',account=TRANSFER_ACCOUNTS[partyType],employee=partyType==='employee';
+ if(!account)fail('MINI_VOUCHER_ACCOUNT_INVALID',409);
+ for(const n of [...(employee?[]:[party.value.balance]),t.balance,t.currencyBalances?.ILS??t.balance,liquid.value.balance,payable.value.balance])if(!finite(n))fail('MINI_VOUCHER_INVALID_BALANCE',409);
+ if(liquid.value.type!=='asset'||payable.value.code!==account.code||payable.value.type!==(partyType==='supplier'?'liability':'asset'))fail('MINI_VOUCHER_ACCOUNT_INVALID',409);
  const cashBalance=round(t.balance-base),local=round((t.currencyBalances?.ILS??t.balance)-amount);
  const tx={id:'tx-payment-'+voucher.id,treasuryId:treasury.record_id,treasuryName:t.name,date:voucher.date,type:'withdrawal',amount,actualAmount:amount,currency:'ILS',currencySymbol:'₪',exchangeRate:1,baseCurrency:'ILS',baseAmount:-base,balanceAfter:cashBalance,balanceAfterCurrency:local,referenceType:'payment',referenceId:voucher.id,voucherNumber:voucher.voucherNumber,partyName:voucher.partyName,description:voucher.description,paymentMethod:voucher.paymentMethod};
- const journal={id:'je-payment-'+voucher.id,entryNumber:'JE-'+voucher.voucherNumber,date:voucher.date,createdAt:now,referenceType:'payment',referenceId:voucher.id,treasuryAccountCode:voucher.treasuryAccountCode,description:voucher.description,lines:[{accountCode:'2101',accountName:payable.value.name,debit:base,credit:0,description:voucher.description},{accountCode:liquid.value.code,accountName:liquid.value.name,debit:0,credit:base,description:voucher.description}]};
+ const journal={id:'je-payment-'+voucher.id,entryNumber:'JE-'+voucher.voucherNumber,date:voucher.date,createdAt:now,referenceType:'payment',referenceId:voucher.id,treasuryAccountCode:voucher.treasuryAccountCode,description:voucher.description,lines:[{accountCode:account.code,accountName:payable.value.name,debit:base,credit:0,counterpartyType:partyType,counterpartyId:party.record_id,...(voucher.subCustomerId?{subCustomerId:voucher.subCustomerId,subCustomerName:voucher.subCustomerName}:{}),description:voucher.description},{accountCode:liquid.value.code,accountName:liquid.value.name,debit:0,credit:base,description:voucher.description}]};
  validateJournal(journal);
  const change=(entity,row,value)=>({entity,id:row.record_id,expectedVersion:Number(row.version),value});
  return [{entity:'vouchers',id:voucher.id,expectedVersion:0,value:voucher},{entity:'journalEntries',id:journal.id,expectedVersion:0,value:journal},
-  change('parties',party,{...party.value,balance:round(party.value.balance+base)}),
+  ...(employee?[]:[change('parties',party,{...party.value,balance:round(party.value.balance+base)})]),
   change('treasuries',treasury,{...t,balance:cashBalance,currencyBalances:{...t.currencyBalances,ILS:local},transactions:[tx,...(Array.isArray(t.transactions)?t.transactions:[])]}),
   change('accounts',liquid,{...liquid.value,balance:round(liquid.value.balance-base)}),
-  change('accounts',payable,{...payable.value,balance:round(payable.value.balance-base)})];
+  change('accounts',payable,{...payable.value,balance:round(payable.value.balance+(partyType==='supplier'?-base:base))})];
 }
 export async function commitMiniVoucher(service,auth,draftId,input){
  if(typeof draftId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(draftId))fail('MINI_VOUCHER_ID_INVALID');
@@ -50,13 +55,14 @@ export async function commitMiniVoucher(service,auth,draftId,input){
    if(!v||v.miniVoucherActor!==auth.user.id||v.miniVoucherRequestHash!==requestHash)fail('MINI_VOUCHER_RETRY_MISMATCH',409);
    return {ok:true,voucherId:id,voucherNumber:v.voucherNumber,partyName:v.partyName,amount:v.amount,discount:v.discountAmount||0,alreadyPosted:true};
   }
-  const rs=await client.query("SELECT entity,record_id,version,value FROM sync_records WHERE workspace=$1 AND ((entity='parties' AND record_id=$2) OR (entity='treasuries' AND value->>'accountCode'=$3) OR (entity='accounts' AND value->>'code'=ANY($4::text[])))",[workspace,body.partyId,body.treasuryCode,[body.method==='cash'?'1101':'1102',body.type==='receipt'?'1201':'2101']]);
+  const partyType=body.partyType||(body.type==='receipt'?'customer':'supplier'),partyEntity=partyType==='employee'?'employees':'parties',partyAccountCode=TRANSFER_ACCOUNTS[partyType].code;
+  const rs=await client.query("SELECT entity,record_id,version,value FROM sync_records WHERE workspace=$1 AND ((entity=$5 AND record_id=$2) OR (entity='treasuries' AND value->>'accountCode'=$3) OR (entity='accounts' AND value->>'code'=ANY($4::text[])))",[workspace,body.partyId,body.treasuryCode,[body.method==='cash'?'1101':'1102',partyAccountCode],partyEntity]);
   const one=(entity,predicate=()=>true)=>{const rows=rs.rows.filter(r=>r.entity===entity&&r.value&&predicate(r.value));if(rows.length!==1)fail('MINI_VOUCHER_RECORD_NOT_UNIQUE',409);const row=rows[0];if(!auth.access.canRead(entity,row.value,row.record_id))fail('MINI_VOUCHER_RECORD_FORBIDDEN',403);return row;};
-  const party=one('parties'),treasury=one('treasuries');
-  if(party.value.isSubCustomer||party.value.code==='CUST-0001'||![body.type==='receipt'?'customer':'supplier','both'].includes(party.value.type))fail('MINI_VOUCHER_PARTY_INVALID',409);
+  const party=one(partyEntity),treasury=one('treasuries');
+  if(party.value._deleted||party.value.isSubCustomer||party.value.code==='CUST-0001'||(partyEntity==='parties'&&![partyType,'both'].includes(party.value.type))||(partyEntity==='employees'&&party.value.status==='inactive'))fail('MINI_VOUCHER_PARTY_INVALID',409);
   if(treasury.value.status!=='active'||(body.method==='cash'?treasury.value.type!=='cash_box':treasury.value.type==='cash_box'))fail('MINI_VOUCHER_TREASURY_INVALID',409);
   const liquid=one('accounts',v=>v.code===(body.method==='cash'?'1101':'1102'));
-  const partyAccount=one('accounts',v=>v.code===(body.type==='receipt'?'1201':'2101'));
+  const partyAccount=one('accounts',v=>v.code===partyAccountCode);
   let subCustomer;
   if(body.subCustomerId){
    subCustomer=(await client.query("SELECT value FROM sync_records WHERE workspace=$1 AND entity='parties' AND record_id=$2",[workspace,body.subCustomerId])).rows[0]?.value;
@@ -71,7 +77,7 @@ export async function commitMiniVoucher(service,auth,draftId,input){
    if(!Number.isSafeInteger(next)||next<1||next>999999999)fail('MINI_VOUCHER_SERIAL_EXHAUSTED',409);
    voucherNumber=prefix+String(next).padStart(4,'0');
   }
-  const voucher={id,voucherNumber,type:body.type,date:body.date,partyId:party.record_id,partyName:party.value.name,partyType:body.type==='receipt'?'customer':'supplier',amount:body.amount,baseAmount:body.amount,discountAmount:body.discount,baseDiscountAmount:body.discount,currency:'ILS',currencySymbol:'₪',exchangeRate:1,paymentMethod:body.method==='cash'?'cash':treasury.value.type==='digital_wallet'?'e_wallet':'bank_transfer',treasuryAccountCode:body.treasuryCode,accountCode:body.type==='receipt'?'1201':'2101',description:body.description||(body.type==='receipt'?'دفعة على الحساب':'سداد دفعة للمورد'),transferReference:body.method==='bank_transfer'?body.paymentNotes||undefined:undefined,paymentNotes:body.paymentNotes||undefined,...(subCustomer?{subCustomerId:body.subCustomerId,subCustomerName:subCustomer.name}:{}),source:'telegram-mini-voucher',miniVoucherActor:auth.user.id,miniVoucherRequestHash:requestHash};
+  const voucher={id,voucherNumber,type:body.type,date:body.date,partyId:party.record_id,partyName:party.value.name,partyType,...(partyType==='employee'?{employeeId:party.record_id}:{}),amount:body.amount,baseAmount:body.amount,discountAmount:body.discount,baseDiscountAmount:body.discount,currency:'ILS',currencySymbol:'₪',exchangeRate:1,paymentMethod:body.method==='cash'?'cash':treasury.value.type==='digital_wallet'?'e_wallet':'bank_transfer',treasuryAccountCode:body.treasuryCode,accountCode:partyAccountCode,description:body.description||(body.type==='receipt'?'دفعة على الحساب':partyType==='employee'?'سند صرف للموظف':partyType==='customer'?'سند صرف للعميل':'سداد دفعة للمورد'),transferReference:body.method==='bank_transfer'?body.paymentNotes||undefined:undefined,paymentNotes:body.paymentNotes||undefined,...(subCustomer?{subCustomerId:body.subCustomerId,subCustomerName:subCustomer.name}:{}),source:'telegram-mini-voucher',miniVoucherActor:auth.user.id,miniVoucherRequestHash:requestHash};
   const changes=body.type==='receipt'?[{entity:'vouchers',id,expectedVersion:0,value:voucher}]:miniPaymentChanges({voucher,party,treasury,liquid,payable:partyAccount,now});
   const command={id:'mini-voucher-'+draftId,workspaceId:workspace,actorId:auth.user.id,createdAt:Date.parse(now),attempts:0,retryAt:0,status:'pending',changes};
   await authorizeCommand(client,workspace,auth.access,command);
