@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import {TELEGRAM_REPORT_COMMANDS,telegramReportsInlineMenu,telegramPersistentMainMenuKeyboard,telegramMenuText,isTelegramMenuMessage,isTelegramStartMessage,isTelegramMainMenuCallback,isTelegramQuickInvoiceMessage,telegramQuickInvoiceUrl} from './telegram-bot-menu.mjs';
+import {TELEGRAM_REPORT_COMMANDS,telegramMainInlineMenu,telegramReportsText,isTelegramReportsMessage,isTelegramVoucherMessage,TELEGRAM_VOUCHERS_URL,telegramReportsInlineMenu,telegramPersistentMainMenuKeyboard,telegramMenuText,isTelegramMenuMessage,isTelegramStartMessage,isTelegramMainMenuCallback,isTelegramQuickInvoiceMessage,telegramQuickInvoiceUrl} from './telegram-bot-menu.mjs';
 
 // A single server-side poller handles public Telegram /start and /stop even
 // when no sales dashboard is open. Interactive report commands are queued for
@@ -51,7 +51,7 @@ export class TelegramHub {
    // Always-visible one-tap reply keyboard inside the Telegram chat.
    try{
     await this.sendReply(token,chatId,
-     'يمكنك فتح الكشوفات في أي وقت بزر 📋 القائمة الرئيسية أسفل المحادثة.',
+     'اختر العملية المطلوبة من القائمة أسفل المحادثة.',
      telegramPersistentMainMenuKeyboard());
    }catch(error){
     // A keyboard-setup problem must not prevent sending the actual report menu.
@@ -60,7 +60,7 @@ export class TelegramHub {
   }
   // The entire report selection is shown directly by the server, without
   // waiting for an open accounting dashboard or a browser worker.
-  return this.sendReply(token,chatId,telegramMenuText,telegramReportsInlineMenu(),true);
+  return this.sendReply(token,chatId,telegramMenuText,telegramMainInlineMenu(),true);
  }
  async configureTelegramMenu(token){
   if(this.botMenuAttemptedToken===token&&Date.now()<this.botMenuNextCheck)return;
@@ -91,7 +91,9 @@ export class TelegramHub {
   const isStart=isTelegramStartMessage(text)||text==='اشتراك'||text==='مرحبا';
   const showMenu=(isTelegramMenuMessage(text)||isStart||
     isTelegramMainMenuCallback(callback?.data));
-  const showInvoice=!showMenu&&isTelegramQuickInvoiceMessage(text);
+  const showReports=!showMenu&&(isTelegramReportsMessage(text)||callback?.data==='menu_reports');
+  const showVoucher=!showMenu&&!showReports&&isTelegramVoucherMessage(text);
+  const showInvoice=!showMenu&&!showReports&&!showVoucher&&isTelegramQuickInvoiceMessage(text);
   const sender=message?.from||callback?.from;
   const payload={
    processor:this.serverReportQueue?'server':'browser',
@@ -136,6 +138,10 @@ export class TelegramHub {
       // The public navigation menu must work even when the accounting browser
       // is closed. Do NOT enqueue another copy for the browser to repeat.
       action='menu';
+     }else if(showReports){
+      action='reports';
+     }else if(showVoucher){
+      action='voucher';
      }else if(showInvoice){
       action='invoice';
      }else{
@@ -165,6 +171,11 @@ export class TelegramHub {
     }
    }
    await this.sendMainMenu(token,chatId,{persistent:isStart});
+  }else if(action==='reports'){
+   if(callback?.id)await this.callBotApi(token,'answerCallbackQuery',{callback_query_id:String(callback.id)}).catch(()=>{});
+   await this.sendReply(token,chatId,telegramReportsText,telegramReportsInlineMenu());
+  }else if(action==='voucher'){
+   await this.sendReply(token,chatId,'سند قبض - صرف',{inline_keyboard:[[{text:'فتح شاشة إدخال السند',web_app:{url:TELEGRAM_VOUCHERS_URL}}]]});
   }else if(action==='invoice'){
    await this.sendReply(token,chatId,
     '➕ افتح الكاشير من الزر التالي. بعد ربط حسابك مرة واحدة يمكنك إنشاء الفاتورة واعتمادها مباشرة.',
