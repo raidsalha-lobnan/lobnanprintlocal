@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reportPeriod,TelegramServerReportWorker,safeReportErrorCode} from '../telegram-report-worker.mjs';
+import {reportPeriod,TelegramServerReportWorker,safeReportErrorCode,telegramStatementOptions} from '../telegram-report-worker.mjs';
 
 test('Report periods use calendar boundaries and no stale user setting',()=>{
  const date=new Date(2026,10,14,16);
@@ -85,7 +85,7 @@ test('Authenticated Telegram report command renders original PDF and sends it on
  const worker=new TelegramServerReportWorker(pool,'lobnan_main',gateway,'admin-1');
  await worker.handle({
   type:'callback',chatId:'1234',telegramUserId:'1234',
-  data:'period_this_month_customer_statement_customer-1'
+  data:telegramStatementOptions('customer_statement','customer-1','this_month')[0][0].callback_data
  },{update_id:121,progress_message_id:null,document_delivered_at:null});
  assert.equal(calls.documents.length,1);
  assert.ok(calls.documents[0]>2000);

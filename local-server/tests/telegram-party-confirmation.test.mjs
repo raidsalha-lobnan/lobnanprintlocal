@@ -17,9 +17,9 @@ function harness(){
  const sent=[],state={category:'',party_id:''};
  const pool={query:async(sql,args=[])=>{
   if(sql.includes('INSERT INTO sync_telegram_report_sessions')){
-   state.category=args[3];state.party_id=args[4];return {rows:[]};
+   state.category=args[3];state.party_id=args[4];state.stage=args[5];return {rows:[]};
   }
-  if(sql.startsWith('SELECT category,party_id FROM sync_telegram_report_sessions'))
+  if(sql.startsWith('SELECT category,party_id,stage FROM sync_telegram_report_sessions'))
    return {rows:state.category?[{...state}]:[]};
   if(sql.includes('WITH candidates AS'))return {rows:[]};
   if(sql.includes('ORDER BY record_id LIMIT 5000'))
@@ -57,48 +57,23 @@ test('Arabic search tolerates spelling differences but does not return unrelated
  assert.ok(!rows.some(x=>x.record_id==='supplier-2'));
  assert.ok(!rows.some(x=>x.record_id==='cust-private'));
 });
-test('Telegram fuzzy result requires a separate yes/no confirmation before periods',async()=>{
+test('fuzzy result is the confirmation and proceeds directly to period',async()=>{
  const {sent,state,callback,message}=harness();
- await callback('menu_customer_statement');
- assert.equal(state.party_id,'');
- await message('مواخاه الكحلوط');
- let last=sent.at(-1);
- assert.match(last.text,/أقرب الأسماء/);
- const choices=last.reply_markup.inline_keyboard.flat();
+ await callback('menu_customer_statement');await message('مواخاه الكحلوط');
+ const choices=sent.at(-1).reply_markup.inline_keyboard.flat();
  const customer=choices.find(b=>b.callback_data==='candidate_party_cust-21');
- assert.ok(customer,'Expected misspelled customer as suggestion');
- assert.ok(!choices.some(b=>b.callback_data?.includes('cust-private')));
- assert.ok(!choices.some(b=>b.callback_data?.includes('supplier-2')));
- assert.equal(state.party_id,'');
+ assert.ok(customer);assert.ok(!choices.some(b=>b.callback_data?.includes('cust-private')));
  await callback(customer.callback_data);
- last=sent.at(-1);
- assert.match(last.text,/هل هذا العميل المقصود/);
- assert.match(last.text,/مؤسسة مؤاخاة/);
- assert.match(last.text,/CUST-0021/);
- assert.equal(state.party_id,'pending:cust-21');
- assert.equal(last.reply_markup.inline_keyboard[0][0].callback_data,'confirm_party_cust-21');
- await callback('period_all');
- assert.match(sent.at(-1).text,/أكّد العميل/);
- assert.equal(state.party_id,'pending:cust-21');
- await callback('confirm_party_cust-24');
- assert.match(sent.at(-1).text,/لم يعد نشطًا/);
- assert.equal(state.party_id,'pending:cust-21');
- await callback('confirm_party_cust-21');
  assert.equal(state.party_id,'cust-21');
  assert.match(sent.at(-1).text,/اختر فترة كشف حساب عميل/);
- assert.equal(sent.at(-1).reply_markup.inline_keyboard.some(row=>row.some(x=>x.callback_data==='period_all')),true);
-});
-test('No means search again; old confirmation is not accepted after cancellation',async()=>{
- const {sent,state,callback,message}=harness();
- await callback('menu_customer_statement');
- await message('مواخاه الكحلوط');
- await callback('candidate_party_cust-21');
- await callback('retry_party');
- assert.equal(state.party_id,'');
- assert.match(sent.at(-1).text,/أرسل جزءًا من اسم/);
- await callback('confirm_party_cust-21');
- assert.equal(state.party_id,'');
- assert.match(sent.at(-1).text,/لم يعد نشطًا/);
+ await callback('period_custom');
+ assert.equal(state.stage,'custom_dates');
+ await message('31/11/2026 إلى 30/11/2026');assert.match(sent.at(-1).text,/غير صحيحة/);
+ await message('01/11/2026 إلى 30/11/2026');
+ assert.equal(state.stage,'');
+ assert.deepEqual(sent.at(-1).reply_markup.inline_keyboard.flat().slice(0,3).map(b=>b.text),['تفصيلي','مجمل','تفصيلي بصور']);
+ await callback('report_same');assert.match(sent.at(-1).text,/اختر فترة/);assert.equal(state.party_id,'cust-21');
+ await callback('retry_party');assert.equal(state.party_id,'');assert.match(sent.at(-1).text,/أرسل جزءًا من اسم/);
 });
 test('Party-selection callback verifies permission/type again even when fabricated',async()=>{
  const {callback,state}=harness();
