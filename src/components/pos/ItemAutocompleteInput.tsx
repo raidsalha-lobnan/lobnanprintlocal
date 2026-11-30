@@ -187,6 +187,13 @@ export const ItemAutocompleteInput: React.FC<ItemAutocompleteInputProps> = ({
   }, [isOpen]);
 
   const justSelectedRef = useRef(false);
+  useEffect(()=>{
+    const input=inputRef.current;
+    if(!input)return;
+    const close=()=>{setIsOpen(false);setHighlightedIndex(-1);};
+    input.addEventListener('pos:close-item-suggestions',close);
+    return()=>input.removeEventListener('pos:close-item-suggestions',close);
+  },[]);
 
   // Select an item from the suggestions
   const handleSelect = (item: InventoryItem) => {
@@ -266,10 +273,15 @@ export const ItemAutocompleteInput: React.FC<ItemAutocompleteInputProps> = ({
             }
             setHighlightedIndex(0);
           }}
-          onFocus={() => {
+          // Programmatic focus is intentionally quiet. Open only on user input.
+          onClick={() => {
             if (justSelectedRef.current) return;
             setIsOpen(true);
             updatePosition();
+          }}
+          onBlur={e=>{
+            if(e.relatedTarget instanceof Node&&dropdownRef.current?.contains(e.relatedTarget))return;
+            setIsOpen(false);setHighlightedIndex(-1);
           }}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
@@ -317,6 +329,7 @@ export const ItemAutocompleteInput: React.FC<ItemAutocompleteInputProps> = ({
         createPortal(
           <div
             ref={dropdownRef}
+            onMouseDown={e=>e.preventDefault()}
             dir="rtl"
             style={{
               position: 'fixed',
