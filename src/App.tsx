@@ -244,6 +244,7 @@ const MainLayout: React.FC = () => {
           return hasPermission('view_print_orders');
         case 'manual_invoices':
         case 'invoices':
+        case 'quotations':
         case 'excel_drafts':
         case 'daily_entry_sheet':
         case 'special_invoice':
@@ -516,7 +517,9 @@ const MainLayout: React.FC = () => {
       case 'new_print_order':
         return <NewPrintOrderView onBack={() => setActiveTab('print_orders')} />;
       case 'invoices':
-        return <InvoicesView />;
+        return <InvoicesView key="sales" />;
+      case 'quotations':
+        return <InvoicesView key="quotations" mode="quotations" />;
       case 'excel_drafts':
         return <ExcelOneDriveDraftsView />;
       case 'daily_entry_sheet':
@@ -607,7 +610,7 @@ const MainLayout: React.FC = () => {
       </div>
 
       {/* Main Content Area - Only this container scrolls internally when content is long */}
-      <main className={`flex-1 min-h-0 w-full flex flex-col ${(activeTab === 'pos' || activeTab === 'new_print_order' || activeTab === 'manual_invoices' || activeTab === 'special_invoice' || activeTab === 'daily_entry' || activeTab === 'parties' || activeTab === 'inventory' || activeTab === 'invoices' || activeTab === 'purchases_suppliers' || activeTab === 'employees' || activeTab === 'tax_invoice_print') ? "p-1 sm:p-2 overflow-hidden" : "p-2.5 sm:p-3.5 overflow-y-auto"} ${isPrintModalActive ? "print:hidden" : "print:p-0 print:m-0 print:overflow-visible print:h-auto print:max-h-none"}`}>
+      <main className={`flex-1 min-h-0 w-full flex flex-col ${(activeTab === 'pos' || activeTab === 'new_print_order' || activeTab === 'manual_invoices' || activeTab === 'special_invoice' || activeTab === 'daily_entry' || activeTab === 'parties' || activeTab === 'inventory' || activeTab === 'invoices' || activeTab === 'quotations' || activeTab === 'purchases_suppliers' || activeTab === 'employees' || activeTab === 'tax_invoice_print') ? "p-1 sm:p-2 overflow-hidden" : "p-2.5 sm:p-3.5 overflow-y-auto"} ${isPrintModalActive ? "print:hidden" : "print:p-0 print:m-0 print:overflow-visible print:h-auto print:max-h-none"}`}>
         <ErrorBoundary fallbackTitle="حدث تنبيه في عرض هذه الشاشة">
           {renderContent()}
         </ErrorBoundary>
