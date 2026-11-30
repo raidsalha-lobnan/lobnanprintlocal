@@ -19,6 +19,15 @@ const PERIODS={
  last_30_days:'آخر 30 يومًا',this_year:'هذه السنة',all:'كامل الفترة'
 };
 const isPartyKind=(category)=>!!CATEGORIES[category]?.entity;
+const statementKind=category=>['customer_statement','supplier_statement','employee_statement'].includes(category);
+const photoKind=category=>['customer_statement','supplier_statement'].includes(category);
+const selectionKey=(category,partyId,period)=>crypto.createHash('sha256').update(JSON.stringify([category,partyId||'',period])).digest('hex').slice(0,12);
+export function telegramStatementOptions(category,partyId,period){
+ if(!statementKind(category))return [];
+ const key=selectionKey(category,partyId,period);
+ const button=(details,images)=>({text:(details?'تفصيلي':'مختصر')+' — '+(images?'بالصور':'بدون صور'),callback_data:'reportopt_'+period+'_'+Number(details)+Number(images)+'_'+key});
+ return photoKind(category)?[[button(true,false),button(true,true)],[button(false,false),button(false,true)]]:[[button(true,false),button(false,false)]];
+}
 const safeText=v=>String(v??'').trim().slice(0,90);
 export function safeReportErrorCode(error){
  const message=String(error?.message||error||'ERROR');
@@ -43,9 +52,9 @@ export function reportPeriod(key,now=new Date()){
  return {fromDate:iso(start),toDate:iso(date),label:PERIODS[key]};
 }
 export class TelegramServerReportWorker {
- constructor(pool,workspace,gateway,adminUserId=''){
+ constructor(pool,workspace,gateway,adminUserId='',driveStorage=null){
   this.pool=pool;this.workspace=workspace;this.gateway=gateway;
-  this.adminUserId=adminUserId;this.busy=false;this.nextTry=0;
+  this.adminUserId=adminUserId;this.driveStorage=driveStorage;this.busy=false;this.nextTry=0;
  }
  async pollOnce(){
   if(this.busy||Date.now()<this.nextTry)return 0;
@@ -313,8 +322,9 @@ export class TelegramServerReportWorker {
   }
   const legacy=command.match(/^period_(today|this_month|last_month|last_30_days|this_year|all)_(customer_statement|supplier_statement|customer_items|employee_statement|sales_report|purchases_report|treasury_report|inventory_report|expenses_report)_(.+)$/);
   const simple=command.match(/^period_(today|this_month|last_month|last_30_days|this_year|all)$/);
-  if(legacy||simple){
-   const period=legacy?legacy[1]:simple[1];
+  const variation=command.match(/^reportopt_(today|this_month|last_month|last_30_days|this_year|all)_([01])([01])_([a-f0-9]{12})$/);
+  if(legacy||simple||variation){
+   const period=variation?variation[1]:legacy?legacy[1]:simple[1];
    const category=legacy?legacy[2]:selected?.category;
    const partyId=legacy?(legacy[3]==='all'?'':legacy[3]):selected?.party_id;
    if(!CATEGORIES[category])throw Error('REPORT_SELECTION_REQUIRED');
@@ -323,6 +333,13 @@ export class TelegramServerReportWorker {
     await this.send(token,chatId,'أكّد العميل من نتائج البحث أولًا قبل إصدار الكشف.');
     return;
    }
+   if(variation&&(!statementKind(category)||variation[4]!==selectionKey(category,partyId,period)||(variation[3]==='1'&&!photoKind(category)))){
+    await this.send(token,chatId,'هذا الاختيار لم يعد مطابقًا للكشف الحالي. اختر الحساب والفترة من جديد.');
+    return;
+   }
+   const showItemDetails=variation?variation[2]==='1':true;
+   const showImages=variation?variation[3]==='1':false;
+   const modeLabel=(showItemDetails?'تفصيلي':'مختصر')+' — '+(showImages?'بالصور':'بدون صور');
    const opts=reportPeriod(period);
    if(!item.progress_message_id&&!item.document_delivered_at){
     const progress=await this.send(token,chatId,
@@ -336,14 +353,14 @@ export class TelegramServerReportWorker {
    }
    if(item.document_delivered_at)return;
    const {pdf,filename}=await generateOfficialReportPdf({
-    pool:this.pool,workspace:this.workspace,access:auth.access,
+    pool:this.pool,workspace:this.workspace,access:auth.access,driveStorage:this.driveStorage,
     type:CATEGORIES[category].render,partyId:CATEGORIES[category].entity==='parties'?partyId:'',
     employeeId:CATEGORIES[category].entity==='employees'?partyId:'',
-    fromDate:opts.fromDate,toDate:opts.toDate
+    fromDate:opts.fromDate,toDate:opts.toDate,showItemDetails,showImages
    });
    const form=new FormData();
    form.append('chat_id',chatId);
-   form.append('caption',CATEGORIES[category].name+' - '+opts.label);
+   form.append('caption',CATEGORIES[category].name+' - '+opts.label+(statementKind(category)?' — '+modeLabel:''));
    form.append('document',new Blob([pdf],{type:'application/pdf'}),filename);
    const result=await this.gateway.telegramRequest(token,'sendDocument',form,75000);
    // Confirm delivery BEFORE acknowledging the bot update.
@@ -353,7 +370,9 @@ export class TelegramServerReportWorker {
    if(item.progress_message_id){
     await this.gateway.progressStatus(chatId,item.progress_message_id,'تم إرسال الكشف بنجاح.',token).catch(()=>{});
    }
-   await this.send(token,chatId,'تم إرسال الكشف بنجاح.',[[{text:'القائمة الرئيسية',callback_data:'menu_main'}]]).catch(()=>{});
+   const choices=telegramStatementOptions(category,partyId,period);
+   await this.send(token,chatId,choices.length?'تم إرسال الكشف. يمكنك إعادة إصدار نفس الفترة بخيارات أخرى:':'تم إرسال الكشف بنجاح.',
+    [...choices,[{text:'القائمة الرئيسية',callback_data:'menu_main'}]]).catch(()=>{});
    return;
   }
   if(command==='/reports'||command==='/report'||command==='كشف'||command==='الكشوفات'){
