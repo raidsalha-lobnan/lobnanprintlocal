@@ -454,7 +454,7 @@ interface AccountingContextType {
   setSelectedSalesReturnForPrint: (ret: SalesReturn | null) => void;
   
   vouchers: PaymentVoucher[];
-  createPaymentVoucher: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => void;
+  createPaymentVoucher: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => PaymentVoucher;
   createReceiptVoucherAtomic: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => Promise<PaymentVoucher>;
   updatePaymentVoucher: (id: string, updates: Partial<PaymentVoucher>) => void;
   amendReceiptVoucher: (id: string, baseline: PaymentVoucher, updates: EditableReceipt) => Promise<{success:boolean;message?:string}>;
@@ -9559,6 +9559,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         }));
       }
     }
+    return newVoucher;
   };
 
   const updatePaymentVoucher = (id: string, updates: Partial<PaymentVoucher>) => {
