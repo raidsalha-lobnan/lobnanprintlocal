@@ -18,3 +18,9 @@ test('raster report capture opts out of table gradients only in its detached clo
  assert.match(capture,/onclone:clonedDocument=>\{clonedDocument.documentElement.setAttribute\('data-lobnan-flat-print','true'\);\}/);
  assert.match(capture,/canvas.toDataURL\('image\/jpeg',\.94\)/);
 });
+
+test('checked-in server report stylesheet uses the same lightweight solid table fill',()=>{
+ const css=read('local-server/report-styles.css');
+ assert.match(css,/table thead th\{[^}]*background:#dce8f2!important/);
+ assert.doesNotMatch(css,/linear-gradient\(#edf3f9,#cbdceb\)/);
+});
