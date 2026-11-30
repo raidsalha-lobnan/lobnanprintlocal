@@ -49,7 +49,7 @@ export class TelegramHub {
  async sendMainMenu(token,chatId,{persistent=false}={}){
   // Telegram commands are the only four-option menu. Clear previously installed reply keyboards.
   if(persistent)await this.sendReply(token,chatId,'استخدم زر المنيو بجانب خانة الكتابة.',telegramPersistentMainMenuKeyboard());
-  return this.sendReply(token,chatId,telegramMenuText,{inline_keyboard:[[{text:'فتح البرنامج',web_app:{url:TELEGRAM_PROGRAM_URL}}]]]},true);
+  return this.sendReply(token,chatId,telegramMenuText,{inline_keyboard:[[{text:'فتح البرنامج',web_app:{url:TELEGRAM_PROGRAM_URL}}]]},true);
  }
  async configureTelegramMenu(token){
   if(this.botMenuAttemptedToken===token&&Date.now()<this.botMenuNextCheck)return;
