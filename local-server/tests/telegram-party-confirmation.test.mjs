@@ -4,6 +4,7 @@ import {normalizePartySearch,rankApproximateParties} from '../telegram-party-mat
 import {TelegramServerReportWorker} from '../telegram-report-worker.mjs';
 
 const CLIENTS=[
+ {record_id:'sub-21',value:{id:'sub-21',name:'فرعي خاص',code:'SUB-21',type:'customer',isSubCustomer:true,parentPartyId:'cust-21'}},
  {record_id:'cust-21',value:{
   id:'cust-21',code:'CUST-0021',name:'مؤسسة مؤاخاة - محمد الكحلوت',type:'customer'}},
  {record_id:'cust-24',value:{
@@ -17,9 +18,9 @@ function harness(){
  const sent=[],state={category:'',party_id:''};
  const pool={query:async(sql,args=[])=>{
   if(sql.includes('INSERT INTO sync_telegram_report_sessions')){
-   state.category=args[3];state.party_id=args[4];state.stage=args[5];return {rows:[]};
+   state.category=args[3];state.party_id=args[4];state.stage=args[5];state.sub_party_id=args[6];return {rows:[]};
   }
-  if(sql.startsWith('SELECT category,party_id,stage FROM sync_telegram_report_sessions'))
+  if(sql.startsWith('SELECT category,party_id,stage,sub_party_id FROM sync_telegram_report_sessions'))
    return {rows:state.category?[{...state}]:[]};
   if(sql.includes('WITH candidates AS'))return {rows:[]};
   if(sql.includes('ORDER BY record_id LIMIT 5000'))
@@ -81,4 +82,12 @@ test('Party-selection callback verifies permission/type again even when fabricat
  await assert.rejects(callback('candidate_party_supplier-2'),/REPORT_PARTY_NOT_AUTHORIZED/);
  await assert.rejects(callback('candidate_party_cust-private'),/REPORT_PARTY_NOT_AUTHORIZED/);
  assert.equal(state.party_id,'');
+});
+
+test('subcustomer search confirms parent and subledger, retaining them when choosing another period',async()=>{
+ const {state,sent,callback,message}=harness();await callback('menu_customer_statement');await message('فرعي خاص');
+ assert.ok(sent.at(-1).reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='candidate_party_sub-21'));
+ await callback('candidate_party_sub-21');assert.equal(state.party_id,'cust-21');assert.equal(state.sub_party_id,'sub-21');
+ await callback('period_custom');await message('01/11/2026 إلى 30/11/2026');assert.equal(state.sub_party_id,'sub-21');
+ await callback('report_same');assert.equal(state.sub_party_id,'sub-21');
 });

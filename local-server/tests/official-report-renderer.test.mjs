@@ -28,7 +28,7 @@ test('Official customer statement uses original React report template and create
  });
  assert.equal(report.pdf.toString('ascii',0,5),'%PDF-');
  assert.ok(report.pdf.length>2000);
- assert.match(report.filename,/customer_statement/);
+ assert.match(report.filename,/كشف حساب تفصيلي/);
 });
 test('Official sales register HTML is exported without opening browser accounting dashboard',
  {skip:process.platform!=='win32'||!fs.existsSync(chrome)},async()=>{
