@@ -30,6 +30,10 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
 </header>
 <main>
 <div id="status" class="status" role="status" aria-live="polite">جارٍ التحقق من جلسة تلجرام...</div>
+<div id="queueBar" class="hidden" style="display:flex;gap:4px;align-items:center;margin:0 0 5px;padding:3px 5px;background:#edf3f7;border-radius:5px;font-size:11px">
+ <span id="queueConnection" role="status"></span><button id="queueListButton" type="button" style="min-height:26px;padding:2px 6px;margin-inline-start:auto">المعلقة: 0</button><button id="queueRetry" type="button" style="min-height:26px;padding:2px 6px">مزامنة</button>
+</div>
+<div id="queueList" class="panel hidden" style="padding:5px;margin:0 0 5px;font-size:12px"><strong>عمليات محفوظة محليًا</strong><div id="queueRows"></div><button id="queueHide" type="button" class="secondary" style="min-height:26px;padding:2px 6px">إخفاء</button></div>
 
 <section id="notTelegram" class="panel hidden">
  <h2>افتح الكاشير من البوت</h2>
@@ -200,6 +204,7 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
  <div class="actions"><button id="newButton" class="primary">➕ فاتورة أخرى</button><button id="closeButton" class="secondary">إغلاق</button></div>
 </section>
 </main>
-<script src="/telegram-pos.js?v=native-voucher-notes-20261130"></script>
+<script src="/telegram-outbox.js?v=1"></script>
+<script src="/telegram-pos.js?v=outbox-20261130"></script>
 </body>
 </html>
