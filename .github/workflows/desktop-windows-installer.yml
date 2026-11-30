@@ -28,8 +28,8 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: TypeScript safety check
         run: npm run lint
-      - name: Verify quotation and invoice pagination before packaging
-        run: node --import tsx --test tests/sales-invoice-pagination.test.ts tests/quotation-separation.test.ts
+      - name: Verify latest shared cashier, quotation and A4 report behavior before packaging
+        run: node --import tsx --test tests/sales-invoice-pagination.test.ts tests/quotation-separation.test.ts tests/statement-compact-preview.test.ts tests/pos-save-shortcut.test.ts tests/pos-daily-log-focus.test.ts
       - name: Test pinned database identity and Windows local storage
         run: node --test tests/desktop-storage.test.cjs
       - name: Test desktop mirror and existing browser financial storage
@@ -80,6 +80,8 @@ jobs:
           }
           if (!(Test-Path 'dist-electron/win-unpacked/resources/LobnanUpdateHelper.exe')) { throw 'NATIVE_UPDATE_HELPER_NOT_PACKAGED' }
           Write-Host 'SQLITE_TESTED_APPLICATION_PACKAGE_PRESENT'
+      - name: Verify exact built frontend inside Windows application archive
+        run: node scripts/verify-packaged-frontend.cjs
       - name: Validate installer before publication
         shell: pwsh
         run: |
@@ -119,7 +121,7 @@ jobs:
             Write-Host 'An official release already exists. Leaving the immutable installer unchanged.'
             exit 0
           }
-          gh release create $tag $installer "$installer.blockmap" 'dist-electron/latest.yml' --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "مطبعة ومكتبة لبنان - Windows v$version" --notes 'Windows installer and differential blockmap. Pinned SQLite database and unchanged browser storage.'
+          gh release create $tag $installer "$installer.blockmap" 'dist-electron/latest.yml' --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "مطبعة ومكتبة لبنان - Windows v$version" --notes "Verified Windows installer from revision $env:GITHUB_SHA, with differential blockmap and unchanged SQLite storage."
           if ($LASTEXITCODE -ne 0) { throw 'OFFICIAL_DESKTOP_RELEASE_FAILED' }
       - name: Record desktop release outcome on exact commit
         if: always()
