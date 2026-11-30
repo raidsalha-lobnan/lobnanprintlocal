@@ -43,7 +43,10 @@ export function buildInertPrintHtml(payload){
  return '<!doctype html><html'+htmlAttributes+'><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+csp+'"><style>'+payload.css+'</style></head>'+render(tree)+'</html>';
 }
 export async function renderPrintSurfacePdf(payload){
- const html=buildInertPrintHtml(payload);
+ return renderTrustedPrintHtml(buildInertPrintHtml(payload));
+}
+/** Shared CDP PDF backend. Only internally generated HTML may enable scripts. */
+export async function renderTrustedPrintHtml(html,{trustedScripts=false,waitForReady=false}={}){
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'lobnan-print-surface-'));
  let child;
  try{
@@ -84,10 +87,17 @@ export async function renderPrintSurfacePdf(payload){
   await call('Page.enable',{});
   await call('Network.enable',{});
   await call('Network.setBlockedURLs',{urls:['http://*','https://*','file://*','ftp://*','ws://*','wss://*']});
-  await call('Emulation.setScriptExecutionDisabled',{value:true});
+  await call('Emulation.setScriptExecutionDisabled',{value:!trustedScripts});
   await call('Emulation.setEmulatedMedia',{media:'print'});
   const {frameTree}=await call('Page.getFrameTree',{});
   await call('Page.setDocumentContent',{frameId:frameTree.frame.id,html});
+  if(trustedScripts){
+   const readiness=await call('Runtime.evaluate',{
+    expression:"(async()=>{const deadline=Date.now()+12000;while("+JSON.stringify(waitForReady)+"&&document.documentElement.dataset.printReady!=='true'&&Date.now()<deadline)await new Promise(r=>setTimeout(r,60));if("+JSON.stringify(waitForReady)+"&&document.documentElement.dataset.printReady!=='true')return false;await Promise.race([document.fonts.ready,new Promise(r=>setTimeout(r,3000))]);const images=[...document.images].filter(i=>i.getClientRects().length);await Promise.race([Promise.all(images.map(i=>i.decode().catch(()=>{}))),new Promise(r=>setTimeout(r,5000))]);return images.every(i=>i.complete&&i.naturalWidth>0)})()",
+    awaitPromise:true,returnByValue:true
+   });
+   if(readiness.exceptionDetails||readiness.result?.value!==true)throw Error('PRINT_REPORT_RESOURCES_NOT_READY');
+  }
   const result=await call('Page.printToPDF',{preferCSSPageSize:true,printBackground:true,displayHeaderFooter:false,scale:1,paperWidth:210/25.4,paperHeight:297/25.4,marginTop:0,marginBottom:0,marginLeft:0,marginRight:0});
   const pdf=Buffer.from(result.data||'','base64');
   if(pdf.length<100||pdf.length>150_000_000||pdf.subarray(0,5).toString()!=='%PDF-')throw Error('PRINT_PDF_INVALID');
