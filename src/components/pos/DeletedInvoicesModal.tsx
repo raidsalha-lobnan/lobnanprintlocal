@@ -22,12 +22,14 @@ import { posSound } from '../../utils/audio';
 import { formatInvoiceCustomerDisplay } from '../../utils/partyUtils';
 
 interface DeletedInvoicesModalProps {
+  scope?: "sales" | "quotations";
   isOpen: boolean;
   onClose: () => void;
   onLoadInvoiceToScreen?: (invoice: Invoice) => void;
 }
 
 export const DeletedInvoicesModal: React.FC<DeletedInvoicesModalProps> = ({
+  scope,
   isOpen,
   onClose,
   onLoadInvoiceToScreen
@@ -39,7 +41,7 @@ export const DeletedInvoicesModal: React.FC<DeletedInvoicesModalProps> = ({
 
   const filtered = useMemo(() => {
     return (deletedInvoices || []).filter(inv => {
-      if (!inv) return false;
+      if (!inv || (scope && (inv.workflowStatus === "quotation") !== (scope === "quotations"))) return false;
       const term = searchTerm.toLowerCase().trim();
       if (!term) return true;
 
@@ -55,13 +57,13 @@ export const DeletedInvoicesModal: React.FC<DeletedInvoicesModalProps> = ({
         (inv.notes && inv.notes.toLowerCase().includes(term))
       );
     });
-  }, [deletedInvoices, searchTerm, parties]);
+  }, [deletedInvoices, searchTerm, parties, scope]);
 
   if (!isOpen) return null;
 
   // استعادة الفاتورة وإبقائها كنشطة
   const handleRestoreOnly = async (inv: Invoice) => {
-    if (!confirm(`هل ترغب في استعادة فاتورة المبيعات رقم (${inv.invoiceNumber}) وإعادتها لقائمة الفواتير النشطة؟`)) {
+    if (!confirm(`هل ترغب في استعادة ${inv.workflowStatus === "quotation" ? "عرض السعر" : "فاتورة المبيعات"} رقم (${inv.invoiceNumber}) وإعادتها لقائمة الفواتير النشطة؟`)) {
       return;
     }
 
