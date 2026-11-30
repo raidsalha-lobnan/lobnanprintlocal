@@ -62,8 +62,8 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
   <div class="vrow"><div class="vfield"><label for="vAmount">المبلغ</label><input id="vAmount" type="number" min="0.01" step=".01" inputmode="decimal" placeholder="0.00"/></div><div class="vfield" id="vDiscountField"><label for="vDiscount">الخصم</label><input id="vDiscount" type="number" min="0" step=".01" inputmode="decimal" value="0"/></div></div>
   <div class="vrow"><label>الدفع</label><button type="button" id="vCash" aria-pressed="true">نقدي</button><button type="button" id="vBank" aria-pressed="false">بنكي / محفظة</button></div>
   <div class="vrow hidden" id="vTreasuryRow"><label for="vTreasury">الصندوق</label><select id="vTreasury"></select></div>
-  <div class="vrow hidden" id="vReferenceRow"><label for="vReference">المرجع</label><input id="vReference" placeholder="اختياري"/></div>
-  <div class="vrow"><label for="vNote">البيان</label><input id="vNote" placeholder="دفعة على الحساب"/></div>
+  <div class="vrow"><label id="vNoteLabel" for="vNote">ملاحظة القبض</label><input id="vNote" maxlength="1200" placeholder="دفعة على الحساب"/></div>
+  <div class="vrow" id="vReferenceRow"><label for="vReference">ملاحظة الدفع</label><input id="vReference" maxlength="1000" placeholder="رقم الإيصال أو تفاصيل الدفع (اختياري)"/></div>
   <div class="vsum" id="vSummary" aria-live="polite"></div>
   <div class="vfoot"><button type="button" class="secondary" id="vClose">إغلاق</button><button type="button" class="primary" id="vSave">اعتماد السند</button><button type="button" class="primary hidden" id="vNew">سند جديد</button></div>
  </div>
@@ -200,6 +200,6 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
  <div class="actions"><button id="newButton" class="primary">➕ فاتورة أخرى</button><button id="closeButton" class="secondary">إغلاق</button></div>
 </section>
 </main>
-<script src="/telegram-pos.js?v=native-voucher-20261130"></script>
+<script src="/telegram-pos.js?v=native-voucher-notes-20261130"></script>
 </body>
 </html>
