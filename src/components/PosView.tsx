@@ -1038,6 +1038,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     }
   },[selectedInvoiceForPrint]);
   const handledDailyFocusRef = useRef(-1);
+  const sidebarInteractionRef=useRef(false);
+  // A user click or keyboard entry in the log owns focus until an explicit editor action.
+  const requestEditorFocus=()=>{sidebarInteractionRef.current=false;setDailyFocusRequest(value=>value+1);};
   const lastCashierFieldRef=useRef<HTMLElement|null>(null);
   useEffect(()=>{
     const remember=(event:FocusEvent)=>{
@@ -1057,6 +1060,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     if (selectedInvoiceForPrint || leaveTargetTab || newInvoiceConfirmation || document.querySelector('[aria-modal="true"], [data-receipt-voucher-modal="true"], .account-transfer-overlay')) return;
     handledDailyFocusRef.current = dailyFocusRequest;
     if (!closed && !loaded) return;
+    if (!closed && sidebarInteractionRef.current) return;
     const root = cashierEntryRef.current;
     if (!root) return;
     const current = document.activeElement;
@@ -2196,6 +2200,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const frame=requestAnimationFrame(()=>{
       if(document.querySelector('[aria-modal="true"], [data-receipt-voucher-modal="true"], .account-transfer-overlay'))return;
       const active=document.activeElement;
+      if(sidebarInteractionRef.current|| (active instanceof HTMLElement&&active.closest('[data-pos-daily-invoices]')))return;
       if(active instanceof HTMLElement&&cashierEntryRef.current?.contains(active)&&active.matches('input:not([disabled]),textarea:not([disabled])'))return;
       setDailyFocusRequest(value=>value+1);
     });
@@ -3048,7 +3053,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     // Preserve the daily log, its filters, and the last successfully saved row.
     setDailyMarkedInvoiceId(savedInvoice.id);
     setDailySavedCustomer({id:savedInvoice.counterpartyId||savedInvoice.customerId||'',name:savedInvoice.customerName||''});
-    if(printMode==='none')setDailyFocusRequest(value=>value+1);
+    if(printMode==='none')requestEditorFocus();
     setCashTreasuryCode('CASH-1101');
     setSelectedTreasuryCode('CASH-1101');
     setBankTreasuryCode('');
@@ -3467,6 +3472,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   const loadInvoiceToScreen = (inv: Invoice) => {
     resumedHeldInvoiceIdRef.current=null;
     if (!inv) return;
+    sidebarInteractionRef.current=false;
     setDailyMarkedInvoiceId(inv.id);
     setDailySavedCustomer(null);
     isInvoiceLoadingRef.current = true;
@@ -3728,6 +3734,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     isInvoiceLoadingRef.current = false;
     const newLineId=generateUniqueLineId();
     setActiveRowId(newLineId);
+    sidebarInteractionRef.current=false;
     setDailyFocusRequest(value=>value+1);
     setTableLines([
       {
@@ -3894,7 +3901,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
           isButtonCustomizerOpen || isLayoutDesignerOpen || isDeletedInvoicesOpen || isAuditLogModalOpen ||
           isCalculatorOpen || isRequisitionOpen || isFavoritesOpen || activeLineForAttachments ||
           document.querySelector('[aria-modal="true"]')) return;
-      if (keyTarget?.closest('[data-pos-daily-invoices]') && !matchKeyboardShortcut(e,'Ctrl+N')) return;
+      if (keyTarget?.closest('[data-pos-daily-invoices]') || document.activeElement?.closest('[data-pos-daily-invoices]')) return;
       if (e.key === 'F5' || e.code === 'F5') return;
       // These five actions always take precedence over saved custom buttons.
       const action = isCashierSaveShortcut ? 'save' :
@@ -4411,7 +4418,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         <div className="flex flex-col lg:flex-row gap-2.5 items-stretch w-full lg:h-full min-h-0">
           
           {isDailyInvoicesOpen && (
-            <div data-pos-daily-invoices className={`shrink-0 w-full ${isDailyInvoicesExpanded ? 'lg:w-[48%] xl:w-[42%] lg:min-w-[560px]' : 'lg:w-[32%] xl:w-[28%] lg:min-w-[400px]'} min-w-[320px] overflow-hidden order-first flex flex-col lg:h-full min-h-[500px] lg:min-h-0 border border-slate-300 rounded-xl shadow-2xs z-10 bg-white transition-all duration-200`}>
+            <div data-pos-daily-invoices onPointerDownCapture={()=>{sidebarInteractionRef.current=true;}} onFocusCapture={()=>{sidebarInteractionRef.current=true;}} className={`shrink-0 w-full ${isDailyInvoicesExpanded ? 'lg:w-[48%] xl:w-[42%] lg:min-w-[560px]' : 'lg:w-[32%] xl:w-[28%] lg:min-w-[400px]'} min-w-[320px] overflow-hidden order-first flex flex-col lg:h-full min-h-[500px] lg:min-h-0 border border-slate-300 rounded-xl shadow-2xs z-10 bg-white transition-all duration-200`}>
               {dailyListMode==='quotes'?<PosQuotationsSidebar
                 onClose={()=>setIsDailyInvoicesOpen(false)}
                 onOpen={inv=>{loadInvoiceToScreen(inv);setIsDailyInvoicesOpen(false);setDailyFocusRequest(value=>value+1);}}
@@ -4470,7 +4477,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
           )}
 
           {/* مساحة الفاتورة الرئيسية (يسار المفضلة في واجهة RTL): رأس الفاتورة في الأعلى وجدول الأصناف في الأسفل */}
-          <div ref={cashierEntryRef} className="flex-1 min-w-0 flex flex-col gap-1 lg:h-full lg:min-h-0">
+          <div ref={cashierEntryRef} onPointerDownCapture={()=>{sidebarInteractionRef.current=false;}} className="flex-1 min-w-0 flex flex-col gap-1 lg:h-full lg:min-h-0">
             {/* 2A. INVOICE HEADER SECTION (رأس الفاتورة - تفاصيل العميل والفرع ورقم الفاتورة) */}
             {posLayoutConfig.showCustomerHeader && (
               <div className="bg-[#d3dfed] p-1 border border-slate-300 rounded-xl shadow-2xs w-full min-w-0">
