@@ -1538,52 +1538,12 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         </div>
       </div>
 
-      {/* 2. Feedback Message (Inline & Floating Banner) */}
+      {/* 2. Inline feedback only — never overlay the navigation */}
       {statusMessage && (
         <>
-          {/* Floating Toast Notification across Viewport */}
-          <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[9999] max-w-xl w-[92%] animate-in fade-in slide-in-from-top-4 duration-300 pointer-events-auto">
-            <div
-              className={`p-3.5 rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-between shadow-2xl border ${
-                statusMessage.type === 'success'
-                  ? 'bg-emerald-700 border-emerald-500 text-white shadow-emerald-900/30'
-                  : statusMessage.type === 'error'
-                  ? 'bg-rose-700 border-rose-500 text-white shadow-rose-900/30'
-                  : 'bg-blue-700 border-blue-500 text-white shadow-blue-900/30'
-              }`}
-            >
-              <div className="flex items-center gap-2.5 font-bold flex-wrap">
-                {statusMessage.type === 'success' && <CheckCircle2 className="w-5 h-5 text-emerald-200 shrink-0" />}
-                {statusMessage.type === 'error' && <AlertCircle className="w-5 h-5 text-rose-200 shrink-0" />}
-                {statusMessage.type === 'info' && <RefreshCw className="w-5 h-5 animate-spin text-blue-200 shrink-0" />}
-                <span>{statusMessage.text}</span>
-
-                {statusMessage.action && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      statusMessage.action?.onClick();
-                      setStatusMessage(null);
-                    }}
-                    className="mr-2 px-3 py-1 bg-white text-emerald-900 hover:bg-emerald-50 rounded-xl text-xs font-black shadow-md transition cursor-pointer flex items-center gap-1 active:scale-95"
-                  >
-                    <Edit3 className="w-3.5 h-3.5 text-emerald-700" />
-                    <span>{statusMessage.action.label}</span>
-                  </button>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setStatusMessage(null)}
-                className="text-white/80 hover:text-white p-1 hover:bg-black/20 rounded-lg transition cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
           {/* Inline Feedback Banner */}
           <div
+            role={statusMessage.type === "error" ? "alert" : "status"}
             className={`p-3 rounded-xl text-xs flex items-center justify-between shadow-2xs ${
               statusMessage.type === 'success'
                 ? 'bg-emerald-600 text-white'
