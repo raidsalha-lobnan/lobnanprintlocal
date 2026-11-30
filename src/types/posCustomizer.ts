@@ -3,7 +3,7 @@ import { LucideIcon } from 'lucide-react';
 export type PosButtonActionType =
   | 'new_invoice'            // Ctrl+N فاتورة جديدة
   | 'save_invoice'           // F5 حفظ الفاتورة
-  | 'save_and_print'         // Alt+C حفظ وطباعة
+  | 'save_and_print'         // Ctrl+D حفظ وطباعة
   | 'save_and_print_a4_custom'// حفظ وطباعة A4 تصميم 2
   | 'quick_pay_cash'         // دفع نقدي
   | 'pay_cash_and_print'     // دفع نقدي وطباعة
@@ -83,7 +83,7 @@ export const DEFAULT_POS_BUTTONS: PosCustomButton[] = [
     iconName: 'Printer',
     actionType: 'save_and_print',
     colorScheme: 'blue',
-    shortcut: 'Ctrl+C',
+    shortcut: 'Ctrl+D',
     location: 'bottom_bar',
     order: 2,
     isVisible: true
@@ -107,7 +107,7 @@ export const DEFAULT_POS_BUTTONS: PosCustomButton[] = [
     iconName: 'Printer',
     actionType: 'pay_cash_and_print',
     colorScheme: 'blue',
-    shortcut: 'Alt+C',
+    shortcut: 'Alt+D',
     location: 'bottom_bar',
     order: 4,
     isVisible: true
@@ -296,8 +296,8 @@ export const DEFAULT_POS_BUTTONS: PosCustomButton[] = [
 ];
 
 const CORE_POS_SHORTCUTS:Partial<Record<PosButtonActionType,string>>={
-  save_invoice:'Ctrl+S',save_and_print:'Ctrl+C',quick_pay_cash:'Alt+S',
-  pay_cash_and_print:'Alt+C',new_invoice:'Ctrl+N',hold_invoice:'F9'
+  save_invoice:'Ctrl+S',save_and_print:'Ctrl+D',quick_pay_cash:'Alt+S',
+  pay_cash_and_print:'Alt+D',new_invoice:'Ctrl+N',hold_invoice:'F9'
 };
 function normalizeCoreShortcut(btn:PosCustomButton):PosCustomButton{
   const shortcut=CORE_POS_SHORTCUTS[btn.actionType];
