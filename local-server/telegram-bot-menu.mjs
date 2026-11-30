@@ -1,21 +1,29 @@
 export const TELEGRAM_MINI_POS_URL='https://lobnanprintlocal.vercel.app/telegram-pos';
 export const TELEGRAM_MAIN_MENU_LABEL = '📋 القائمة الرئيسية';
+export const TELEGRAM_PROGRAM_URL='https://lobnanprintlocal.vercel.app/?telegram=home';
+export const TELEGRAM_VOUCHERS_URL='https://lobnanprintlocal.vercel.app/?telegram=voucher';
 
 export const TELEGRAM_REPORT_COMMANDS = Object.freeze([
-  {command:'invoice',description:'فتح الكاشير وإنشاء فاتورة بيع'},
-  {command:'menu',description:'عرض القائمة الرئيسية للتقارير'},
-  {command:'reports',description:'عرض الكشوفات والتقارير'},
-  {command:'start',description:'فتح البوت وإظهار قائمة التقارير'},
-  {command:'help',description:'مساعدة وقائمة الأوامر'}
+  {command:'menu',description:'القائمة الرئيسية'},
+  {command:'invoice',description:'إنشاء فاتورة كاشير'},
+  {command:'voucher',description:'سند قبض - صرف'},
+  {command:'reports',description:'عرض الكشوفات والتقارير'}
 ]);
 
+export function telegramMainInlineMenu(){
+ return {inline_keyboard:[
+  [{text:'القائمة الرئيسية',web_app:{url:TELEGRAM_PROGRAM_URL}}],
+  [{text:'إنشاء فاتورة كاشير',web_app:{url:TELEGRAM_MINI_POS_URL}}],
+  [{text:'سند قبض - صرف',web_app:{url:TELEGRAM_VOUCHERS_URL}}],
+  [{text:'عرض الكشوفات والتقارير',callback_data:'menu_reports'}]
+ ]};
+}
 /** The public list is navigation only. Financial data remains protected by the
  * authenticated, permission-checked reporting service.
  */
 export function telegramReportsInlineMenu(){
   return {
     inline_keyboard: [
-      [{text:'➕ إنشاء فاتورة بيع',web_app:{url:TELEGRAM_MINI_POS_URL}}],
       [
         {text:'📑 كشف حساب عميل',callback_data:'menu_customer_statement'},
         {text:'📑 كشف حساب مورد',callback_data:'menu_supplier_statement'}
@@ -42,27 +50,33 @@ export function telegramReportsInlineMenu(){
 
 export function telegramPersistentMainMenuKeyboard(){
   return {
-    keyboard:[[{text:TELEGRAM_MAIN_MENU_LABEL}],[{text:'➕ فاتورة جديدة'}]],
+    keyboard:[
+      [{text:'القائمة الرئيسية',web_app:{url:TELEGRAM_PROGRAM_URL}}],
+      [{text:'إنشاء فاتورة كاشير',web_app:{url:TELEGRAM_MINI_POS_URL}}],
+      [{text:'سند قبض - صرف',web_app:{url:TELEGRAM_VOUCHERS_URL}}],
+      [{text:'عرض الكشوفات والتقارير'}]
+    ],
     resize_keyboard:true,
     is_persistent:true,
     one_time_keyboard:false,
-    input_field_placeholder:'اضغط القائمة الرئيسية لعرض الكشوفات'
+    input_field_placeholder:'اختر العملية المطلوبة'
   };
 }
 
-export const telegramMenuText = [
-  '📋 <b>القائمة الرئيسية — الكشوفات والتقارير</b>',
-  '',
-  'اختر نوع الكشف من الأزرار التالية.',
-  'بعد اختيار كشف عميل أو مورد سيطلب البوت الاسم والفترة.',
-  '',
-  '🔒 لا يتم إرسال بيانات مالية إلا عبر جلسة برنامج مخوّلة.'
-].join('\n');
-
+export const telegramMenuText='القائمة الرئيسية';
+export const telegramReportsText='اختر الكشف أو التقرير المطلوب:';
+export function isTelegramReportsMessage(text){
+ const n=String(text||'').trim().replace(/\s+/g,' ');
+ return /^\/(?:reports|report)(?:@\w+)?(?:\s.*)?$/i.test(n)||['عرض الكشوفات والتقارير','تقارير','التقارير','الكشوفات','قائمة الكشوفات'].includes(n);
+}
+export function isTelegramVoucherMessage(text){
+ const n=String(text||'').trim().replace(/\s+/g,' ');
+ return /^\/voucher(?:@\w+)?(?:\s.*)?$/i.test(n)||n==='سند قبض - صرف';
+}
 export function isTelegramMenuMessage(text){
-  const normalized=String(text||'').trim().replace(/\s+/g,' ');
-  return /^\/(?:start|menu|reports|help)(?:@\w+)?(?:\s.*)?$/i.test(normalized)||
-    ['📋 القائمة الرئيسية','القائمة الرئيسية','القائمة','تقارير','التقارير','الكشوفات','قائمة الكشوفات','ابدأ','بدء'].includes(normalized);
+ const normalized=String(text||'').trim().replace(/\s+/g,' ');
+ return /^\/(?:start|menu|help)(?:@\w+)?(?:\s.*)?$/i.test(normalized)||
+ ['📋 القائمة الرئيسية','القائمة الرئيسية','القائمة','ابدأ','بدء'].includes(normalized);
 }
 
 export function isTelegramStartMessage(text){
@@ -74,7 +88,7 @@ export function isTelegramStartMessage(text){
 export function isTelegramQuickInvoiceMessage(value){
  const text=String(value||'').trim();
  return /^\/(?:invoice|sale)(?:@\w+)?(?:\s.*)?$/i.test(text)||
-   /^(?:➕\s*)?فاتورة جديدة$/u.test(text)||/^(?:بيع\s+|فاتورة\s+)/u.test(text);
+   text==='إنشاء فاتورة كاشير'||/^(?:➕\s*)?فاتورة جديدة$/u.test(text)||/^(?:بيع\s+|فاتورة\s+)/u.test(text);
 }
 export function telegramQuickInvoiceUrl(value){
  const text=String(value||'').trim();
