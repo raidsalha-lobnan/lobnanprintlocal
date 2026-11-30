@@ -9,9 +9,15 @@ import {InputError} from './sync-domain.mjs';
  */
 const legacyPrintJournalTypes=new Set(['print_order','print_order_void_reversal']);
 
-export async function forbidRetiredLegacyPrintResurrection(client,workspace,change){
+export async function forbidRetiredLegacyPrintResurrection(client,workspace,change,authorizedAccountTransferId=null){
  if(!['printOrders','journalEntries','debtClearings','employeeAdvances','employeeDeductions','employeeIncentives'].includes(change.entity))return;
- if(change.entity==='debtClearings'&&change.value?.clearingNumber==='CLR-2026-001')
+ // Only the internal atomic transfer endpoint can reclaim the old serial.
+ // Keep all retired record/source IDs permanently blocked.
+ if(change.entity==='debtClearings'&&change.value?.clearingNumber==='CLR-2026-001'&&
+    !(authorizedAccountTransferId===change.id&&change.id.startsWith('clr-transfer-')&&change.value.transferVersion===2&&change.value.id===change.id))
+  throw new InputError('RETIRED_FAKE_CLEARING_NUMBER_RESERVED',409);
+ if(change.entity==='journalEntries'&&['CLR-2026-001','JV-CLR-2026-001'].includes(change.value?.entryNumber)&&
+    !(authorizedAccountTransferId&&authorizedAccountTransferId===change.value.referenceId&&change.value.accountTransferVersion===2&&change.id==='entry-'+authorizedAccountTransferId))
   throw new InputError('RETIRED_FAKE_CLEARING_NUMBER_RESERVED',409);
  if(change.entity==='journalEntries'&&
     legacyPrintJournalTypes.has(change.value?.referenceType)){

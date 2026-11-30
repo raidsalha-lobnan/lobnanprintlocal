@@ -4749,7 +4749,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     const currentYear = new Date().getFullYear();
-    // 2026-001 belonged to the retired fictional record; never reuse its number.
+    // Legacy local creation must never claim 2026-001. Only the locked central transfer endpoint may reclaim it.
     const lastClearingSequence = debtClearings.reduce((max, row) => {
       const match = /^CLR-(\d{4})-(\d+)$/.exec(row.clearingNumber || '');
       return match && Number(match[1]) === currentYear

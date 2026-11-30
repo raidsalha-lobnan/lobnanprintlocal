@@ -33,6 +33,33 @@ export function normalizeAccountTransferRequest(input){
  if(input.replacesId!==undefined&&!validId(input.replacesId))fail('ACCOUNT_TRANSFER_INVALID_REPLACEMENT');
  return {requestId,date,source,target,amount,balanceSide,reason:clean(input.reason,500),notes:clean(input.notes||'',2000),...(input.replacesId?{replacesId:input.replacesId}:{})};
 }
+/** Reclaim only the explicitly retired 2026-001; no other gaps are reused. */
+export function nextClearingNumber(year,serials){
+ const used=new Set();
+ let sequence=0;
+ for(const row of serials){
+  const m=/^CLR-(\d{4})-(\d+)$/.exec(row.number||'');
+  if(m&&m[1]===year){const n=Number(m[2]);if(!Number.isSafeInteger(n))fail('ACCOUNT_TRANSFER_SERIAL_INVALID',409);used.add(n);sequence=Math.max(sequence,n);}
+ }
+ if(year==='2026'&&!used.has(1))return 'CLR-2026-001';
+ return 'CLR-'+year+'-'+String(sequence+1).padStart(3,'0');
+}
+export async function allocateClearingNumber(client,workspace,year){
+ // Called under the workspace lock, so no two approvals can claim 001.
+ const serials=(await client.query(
+  "SELECT value->>'clearingNumber' AS number FROM sync_records WHERE workspace=$1 AND entity='debtClearings' AND value IS NOT NULL",
+  [workspace])).rows;
+ const number=nextClearingNumber(year,serials);
+ if(number==='CLR-2026-001'){
+  // The old demo was hard-purged, including its journals. Do not delete or
+  // overwrite unidentified financial history if an unexpected remnant exists.
+  const old=(await client.query(
+   "SELECT entity,record_id FROM sync_records WHERE workspace=$1 AND value IS NOT NULL AND ((entity='debtClearings' AND (record_id='clr-1' OR value->>'clearingNumber'=$2)) OR (entity='journalEntries' AND (record_id='entry-clr-sample-1' OR value->>'entryNumber' IN ($2,'JV-'||$2) OR value->>'referenceId' IN ('clr-1',$2)))) LIMIT 1",
+   [workspace,number])).rows;
+  if(old.length)fail('CLEARING_001_LEGACY_REMAINS_REVIEW_REQUIRED',409);
+ }
+ return number;
+}
 const hash=r=>createHash('sha256').update(JSON.stringify(r)).digest('hex');
 const rowChange=(entity,row,value)=>({entity,id:row.record_id,expectedVersion:Number(row.version),value});
 const create=(entity,id,value)=>({entity,id,expectedVersion:0,value});
@@ -111,15 +138,7 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
   const a=await resolve(source),b=await resolve(target);
   const plan=buildAccountTransferPlan({source:a.party,target:b.party,amount,balanceSide});
   const now=new Date().toISOString(),year=now.slice(0,4);
-  const serials=(await client.query(
-   "SELECT value->>'clearingNumber' AS number FROM sync_records WHERE workspace=$1 AND entity='debtClearings' AND value IS NOT NULL",
-   [workspace])).rows;
-  let sequence=year==='2026'?1:0;
-  for(const row of serials){
-   const m=/^CLR-(\d{4})-(\d+)$/.exec(row.number||'');
-   if(m&&m[1]===year)sequence=Math.max(sequence,Number(m[2]));
-  }
-  const clearingNumber='CLR-'+year+'-'+String(sequence+1).padStart(3,'0');
+  const clearingNumber=await allocateClearingNumber(client,workspace,year);
   const journalId='entry-'+id,changes=[],balances=new Map();
   // Aggregate by actual ledger owner. A transfer between two subcustomers of
   // one parent changes the allocations but leaves its total unchanged.

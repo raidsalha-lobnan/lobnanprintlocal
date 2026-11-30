@@ -57,11 +57,22 @@ test('old fictional clearing number cannot be reused under a fresh document ID',
   entity:'debtClearings',id:'clr-fake-new',value:{id:'clr-fake-new',clearingNumber:'CLR-2026-001'}
  }),/RETIRED_FAKE_CLEARING_NUMBER_RESERVED/);
 });
-test('frontend never seeds or reloads the fake clearing and reserves its old number',()=>{
+test('legacy frontend never seeds or reloads the fake clearing or independently claims its number',()=>{
  const src=readFileSync(new URL('../../src/context/AccountingContext.tsx',import.meta.url),'utf8');
  assert.doesNotMatch(src,/entry-clr-sample-1/);
  assert.doesNotMatch(src,/customerId: 'p-cust-1'/);
  assert.ok(src.includes("const clean = stored.filter(record => record.id !== 'clr-1');"));
  assert.ok(src.includes('currentYear === 2026 ? 1 : 0'));
  assert.ok(src.includes('lastClearingSequence + 1'));
+});
+
+test('only central atomic transfer can use the retired serial on a new genuine ID',async()=>{
+ const id='clr-transfer-new-123456';const change={entity:'debtClearings',id,value:{id,clearingNumber:'CLR-2026-001',transferVersion:2}};
+ await assert.rejects(()=>check(client,'lobnan_main',change),/RESERVED/);
+ await assert.rejects(()=>check(client,'lobnan_main',change,'different-id'),/RESERVED/);
+ await assert.doesNotReject(()=>check(client,'lobnan_main',change,id));
+ const journal={entity:'journalEntries',id:'entry-'+id,value:{entryNumber:'JV-CLR-2026-001',referenceId:id,accountTransferVersion:2}};
+ await assert.rejects(()=>check(client,'lobnan_main',journal),/RESERVED/);
+ await assert.doesNotReject(()=>check(client,'lobnan_main',journal,id));
+ await assert.rejects(()=>check(client,'lobnan_main',{entity:'debtClearings',id:'clr-1',value:{id:'clr-1',clearingNumber:'CLR-2026-001',transferVersion:2}},'clr-1'),/RESERVED|CANNOT_RESURRECT/);
 });
