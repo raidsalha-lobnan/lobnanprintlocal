@@ -90,6 +90,32 @@ export async function printReportSurface(root:HTMLElement):Promise<void>{
   await openOriginalBrowserPrint(scoped.doc);
  }finally{scoped?.restore();savingPrintDocument=false;}
 }
+async function renderScopedPdf(doc:Document):Promise<Uint8Array>{
+ const api=nativePrintApi();
+ if(api?.renderPrintPdf){
+  const other=doc!==document;
+  const windowName=other?doc.defaultView?.name:undefined;
+  if(other&&!windowName)throw Error('PRINT_WINDOW_UNAVAILABLE');
+  return api.renderPrintPdf({windowName});
+ }
+ if(api?.isElectron)throw Error('يرجى تحديث نسخة Windows لتفعيل الحفظ المطابق للطباعة.');
+ const {renderBrowserPrintPdf}=await import('./browserPrintSurfacePdf');
+ return renderBrowserPrintPdf(doc);
+}
+/** Same original-print PDF bytes for non-download consumers such as Telegram. */
+export async function renderReportSurfacePdf(root:HTMLElement):Promise<Blob>{
+ if(savingPrintDocument)throw Error('هناك مستند قيد الحفظ حاليًا.');
+ if(!root.isConnected)throw Error('لا يوجد مستند مفتوح للحفظ.');
+ savingPrintDocument=true;
+ let scoped:ReturnType<typeof scopeOriginalPrint>|undefined;
+ try{
+  scoped=scopeOriginalPrint(root);
+  await waitOriginalPrintResources(scoped.surface);
+  const bytes=await renderScopedPdf(scoped.doc);
+  if(bytes.length<100||new TextDecoder().decode(bytes.subarray(0,5))!=='%PDF-')throw Error('PRINT_PDF_INVALID');
+  return new Blob([new Uint8Array(bytes)],{type:'application/pdf'});
+ }finally{scoped?.restore();savingPrintDocument=false;}
+}
 export async function saveReportPdf(root:HTMLElement,options:ReportPdfOptions):Promise<void>{
  if(savingPrintDocument)throw Error('هناك مستند قيد الحفظ حاليًا.');
  if(!root.isConnected)throw Error('لا يوجد مستند مفتوح للحفظ.');
@@ -100,20 +126,8 @@ export async function saveReportPdf(root:HTMLElement,options:ReportPdfOptions):P
   scoped=scopeOriginalPrint(root);
   await waitOriginalPrintResources(scoped.surface);
   scoped.doc.title=name.replace(/\.pdf$/i,'');
-  const api=nativePrintApi();
-  if(api?.renderPrintPdf){
-   const other=scoped.doc!==document;
-   const windowName=other?scoped.doc.defaultView?.name:undefined;
-   if(other&&!windowName)throw Error('PRINT_WINDOW_UNAVAILABLE');
-   const bytes=await api.renderPrintPdf({windowName});
-   downloadOriginalPdf(bytes,name);
-  }else if(api?.isElectron){
-   throw Error('يرجى تحديث نسخة Windows لتفعيل الحفظ المطابق للطباعة.');
-  }else{
-   const {renderBrowserPrintPdf}=await import('./browserPrintSurfacePdf');
-   const bytes=await renderBrowserPrintPdf(scoped.doc);
-   downloadOriginalPdf(bytes,name);
-  }
+  const bytes=await renderScopedPdf(scoped.doc);
+  downloadOriginalPdf(bytes,name);
  }finally{scoped?.restore();savingPrintDocument=false;}
 }
 export function requirePdfRoot(selector:string,scope:ParentNode=document):HTMLElement{
