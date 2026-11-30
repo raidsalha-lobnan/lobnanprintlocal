@@ -8,8 +8,9 @@ import type { Invoice } from '../types';
  * This is a display/report guard only; it never assigns a number or posts money.
  */
 export const isConfirmedSalesInvoice = (
-  invoice: Pick<Invoice,'invoiceNumber'> & {isOfficial?:boolean;isAccountingPosted?:boolean}
+  invoice: Pick<Invoice,'invoiceNumber'|'workflowStatus'> & {isOfficial?:boolean;isAccountingPosted?:boolean}
 ): boolean => {
+  if(invoice.workflowStatus==='quotation')return false;
   const number = String(invoice.invoiceNumber || '').trim();
   // Official serials are server-issued. Legacy posted records can carry the
   // obsolete false flag; unposted records with a false flag remain excluded.
@@ -23,6 +24,7 @@ export const separateInvoiceConfirmation = (
   const confirmed:Invoice[]=[];
   const awaitingConfirmation:Invoice[]=[];
   for(const invoice of invoices) {
+    if(invoice.workflowStatus==='quotation')continue;
     (isConfirmedSalesInvoice(invoice)?confirmed:awaitingConfirmation).push(invoice);
   }
   return {confirmed,awaitingConfirmation};

@@ -75,7 +75,7 @@ export const SalesReturnsView: React.FC = () => {
   // Invoices for selected customer
   const customerInvoices = useMemo(() => {
     if (!selectedCustomerId) return [];
-    return invoices.filter(inv => inv.customerPartyId === selectedCustomerId || inv.customerId === selectedCustomerId);
+    return invoices.filter(inv => inv.workflowStatus!=='quotation' && (inv.customerPartyId === selectedCustomerId || inv.customerId === selectedCustomerId));
   }, [invoices, selectedCustomerId]);
 
   // Handle selecting an invoice: auto-populate return items
@@ -86,7 +86,7 @@ export const SalesReturnsView: React.FC = () => {
       return;
     }
     const inv = invoices.find(i => i.id === invId);
-    if (!inv || !inv.items) return;
+    if (!inv || inv.workflowStatus==='quotation' || !inv.items) return;
 
     const initialItems: SalesReturnItem[] = inv.items.map(item => ({
       itemId: item.itemId || item.id,

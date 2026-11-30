@@ -66,6 +66,8 @@ export async function generateOfficialReportPdf({pool,workspace,access,driveStor
     (fromDate&&toDate&&fromDate>toDate))
   throw new Error('OFFICIAL_REPORT_INVALID_PERIOD');
  const snapshot=await settingsAndRecords(pool,workspace,access);
+ // Quotations are operational documents, never sales or statement entries.
+ snapshot.invoices=snapshot.invoices.filter(invoice=>invoice.workflowStatus!=='quotation');
  if(['customer_statement','supplier_statement','customer_items'].includes(type)){
   const party=snapshot.parties.find(p=>p.id===partyId);
   if(!party)throw new Error('OFFICIAL_REPORT_PARTY_NOT_AUTHORIZED');

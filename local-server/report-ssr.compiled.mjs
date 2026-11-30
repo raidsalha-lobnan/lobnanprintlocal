@@ -403,6 +403,7 @@ function subCustomerParentId(party) {
 
 // src/utils/invoiceConfirmation.ts
 var isConfirmedSalesInvoice = (invoice) => {
+  if (invoice.workflowStatus === "quotation") return false;
   const number2 = String(invoice.invoiceNumber || "").trim();
   return /^INV-\d+$/.test(number2) && (invoice.isOfficial !== false || invoice.isAccountingPosted === true);
 };

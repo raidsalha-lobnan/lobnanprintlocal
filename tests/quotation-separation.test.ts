@@ -1,0 +1,18 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import type {Invoice} from '../src/types';
+import {isConfirmedSalesInvoice,separateInvoiceConfirmation} from '../src/utils/invoiceConfirmation';
+test('numbered quotations and offline quotations never enter sales or awaiting sales',()=>{
+ const sale={id:'sale',invoiceNumber:'INV-001',workflowStatus:'new',totalAmount:60} as Invoice;
+ const quote={...sale,id:'quote',invoiceNumber:'INV-002',workflowStatus:'quotation'} as Invoice;
+ const pending={...quote,id:'pending',invoiceNumber:'TEMP-1'};
+ assert.equal(isConfirmedSalesInvoice(quote),false);
+ assert.deepEqual(separateInvoiceConfirmation([sale,quote,pending]),{confirmed:[sale],awaitingConfirmation:[]});
+});
+test('quotation list and financial reports use disjoint sources',()=>{
+ const src=(p:string)=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ assert.match(src('src/components/pos/PosQuotationsSidebar.tsx'),/inv.workflowStatus==='quotation'/);
+ for(const p of ['src/components/pos/PosDailyInvoicesSidebar.tsx','src/components/ReportsView.tsx','src/components/SalesReturnsView.tsx','src/context/AccountingContext.tsx','local-server/official-report-renderer.mjs'])assert.match(src(p),/workflowStatus!=='quotation'/);
+ assert.match(src('local-server/report-ssr.compiled.mjs'),/invoice.workflowStatus === "quotation"\) return false/);
+});

@@ -1,3 +1,4 @@
+import {PosQuotationsSidebar} from './pos/PosQuotationsSidebar';
 import {activeDraftStorage,flushActiveDraft,activeDraftFailed} from '../services/localActiveDrafts';
 import {readLocalHeldCache,checkpointLocalHeld,reconcileLocalHeld,confirmLocalHeld,removeLocalHeld,isHeldTransportUnavailable} from '../services/localHeldCache';
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'; // Trigger Sync
@@ -1013,6 +1014,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Daily Invoices & Statuses Sidebar
   const [isDailyInvoicesOpen, setIsDailyInvoicesOpen] = useState(false);
+  const [dailyListMode,setDailyListMode]=useState<'sales'|'quotes'>('sales');
   const [isDailyInvoicesExpanded, setIsDailyInvoicesExpanded] = useState(false);
 
   // Refs for auto-focusing inputs and 5-second inactivity timer
@@ -1511,7 +1513,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         handleOpenInvoiceDetailsPreview();
         break;
       case 'open_daily_invoices':
-        setIsDailyInvoicesOpen(open => !open);
+        setDailyListMode('sales');
+        setIsDailyInvoicesOpen(open => dailyListMode==='sales'?!open:true);
         break;
       case 'add_delivery_service':
         handleAddDeliveryServiceLine();
@@ -3641,7 +3644,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   const invoicesForDate = useMemo(() => {
     return (invoices || [])
-      .filter(inv => inv.date === invoiceDate || (inv.createdAt && inv.createdAt.split('T')[0] === invoiceDate))
+      .filter(inv => inv.workflowStatus!=='quotation' && (inv.date === invoiceDate || (inv.createdAt && inv.createdAt.split('T')[0] === invoiceDate)))
       .sort((a, b) => {
         const numA = parseInt((a.invoiceNumber || '').replace(/\D/g, ''), 10) || 0;
         const numB = parseInt((b.invoiceNumber || '').replace(/\D/g, ''), 10) || 0;
@@ -4286,13 +4289,18 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
               {/* زر سجل فواتير اليوم (مرفوع لشريط الأزرار العلوي) */}
               <button
                 type="button"
-                aria-pressed={isDailyInvoicesOpen}
-                onClick={() => setIsDailyInvoicesOpen(open => !open)}
+                aria-pressed={isDailyInvoicesOpen&&dailyListMode==='sales'}
+                onClick={() => {setDailyListMode('sales');setIsDailyInvoicesOpen(open=>dailyListMode==='sales'?!open:true);}}
                 className="h-8 px-2.5 py-1 bg-[#1f4a7c] hover:bg-[#183a62] text-white rounded-lg font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-2xs transition-all whitespace-nowrap active:scale-95"
                 title="سجل فواتير اليوم وحالاتها (جديدة، قيد التصميم، تنفيذ، جاهزة، مسلمة)"
               >
                 <FileText className="w-3.5 h-3.5 text-blue-200" />
                 <span>سجل فواتير اليوم</span>
+              </button>
+              <button type="button" aria-pressed={isDailyInvoicesOpen&&dailyListMode==='quotes'}
+                onClick={()=>{setDailyListMode('quotes');setIsDailyInvoicesOpen(open=>dailyListMode==='quotes'?!open:true);}}
+                className="h-8 px-2.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg font-bold text-xs flex items-center gap-1 whitespace-nowrap" title="قائمة مستقلة لعروض الأسعار">
+                <FileText className="w-3.5 h-3.5"/> عروض الأسعار
               </button>
 
               <button
@@ -4392,7 +4400,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
           
           {isDailyInvoicesOpen && (
             <div data-pos-daily-invoices className={`shrink-0 w-full ${isDailyInvoicesExpanded ? 'lg:w-[48%] xl:w-[42%] lg:min-w-[560px]' : 'lg:w-[32%] xl:w-[28%] lg:min-w-[400px]'} min-w-[320px] overflow-hidden order-first flex flex-col lg:h-full min-h-[500px] lg:min-h-0 border border-slate-300 rounded-xl shadow-2xs z-10 bg-white transition-all duration-200`}>
-              <PosDailyInvoicesSidebar
+              {dailyListMode==='quotes'?<PosQuotationsSidebar
+                onClose={()=>setIsDailyInvoicesOpen(false)}
+                onOpen={inv=>{loadInvoiceToScreen(inv);setIsDailyInvoicesOpen(false);setDailyFocusRequest(value=>value+1);}}
+                onPrint={inv=>{setDirectPrintOptions(null);setSelectedInvoiceForPrint(inv);}}/>
+              :<PosDailyInvoicesSidebar
                 isOpen={isDailyInvoicesOpen}
                 onClose={() => setIsDailyInvoicesOpen(false)}
                 isExpanded={isDailyInvoicesExpanded}
@@ -4407,7 +4419,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                   setSelectedInvoiceForPrint(inv);
                 }}
                 className="w-full h-full"
-              />
+              />}
             </div>
           )}
 

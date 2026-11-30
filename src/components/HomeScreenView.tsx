@@ -305,7 +305,7 @@ export const HomeScreenView: React.FC = () => {
 
   const todayStr = new Date().toISOString().split('T')[0];
   const calculatedTodaySales = (invoices || [])
-    .filter(inv => inv?.date && inv.date.startsWith(todayStr))
+    .filter(inv => inv.workflowStatus!=='quotation' && inv?.date && inv.date.startsWith(todayStr))
     .reduce((sum, inv) => sum + (inv.totalAmount || (inv as any).total || 0), 0);
 
   const todaySales = stats?.todaySales !== undefined ? stats.todaySales : calculatedTodaySales;

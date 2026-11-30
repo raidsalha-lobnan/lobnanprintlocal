@@ -11071,7 +11071,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const todayIsoDate = new Date().toISOString().split('T')[0];
   const todaySales = invoices
-    .filter(inv => inv?.date && inv.date.startsWith(todayIsoDate))
+    .filter(inv => inv.workflowStatus!=='quotation' && inv?.date && inv.date.startsWith(todayIsoDate))
     .reduce((sum, inv) => sum + (inv.totalAmount || (inv as any).total || 0), 0);
 
   const stats = {

@@ -98,7 +98,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
   const {
     accounts,
     settings,
-    invoices,
+    invoices: allInvoices,
     salesReturns,
     purchases,
     purchaseReturns,
@@ -117,6 +117,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     debtClearings
   } = useAccounting();
 
+  const invoices=React.useMemo(()=>allInvoices.filter(inv=>inv.workflowStatus!=='quotation'),[allInvoices]);
   const [activeReport, setActiveReport] = useState<ReportType>(initialReport || 'customer_statement');
   const reportsConsoleRef = useRef<HTMLDivElement>(null);
   const { sidebarRef, sidebarContentRef } = useReportsSidebarFit();

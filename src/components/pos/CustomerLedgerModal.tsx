@@ -32,7 +32,7 @@ export const CustomerLedgerModal: React.FC<CustomerLedgerModalProps> = ({
 
   // Invoices for this customer or sub-customer
   const customerInvoices = invoices.filter(inv => {
-    if (!customer) return false;
+    if (!customer || inv.workflowStatus==='quotation') return false;
     if (customer.isSubCustomer) {
       return (
         inv.subCustomerId === customer.id

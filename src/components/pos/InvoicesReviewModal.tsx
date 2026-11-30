@@ -45,9 +45,9 @@ export const InvoicesReviewModal: React.FC<InvoicesReviewModalProps> = ({
   const allInvoicesAndDrafts = useMemo(() => {
     if (filterPayment === 'draft') {
       const drafts = getAllStoredDraftsAsInvoices();
-      return drafts;
+      return drafts.filter(inv=>inv.workflowStatus!=='quotation');
     }
-    return invoices;
+    return invoices.filter(inv=>inv.workflowStatus!=='quotation');
   }, [invoices, isOpen, draftsVersion, filterPayment]);
 
   if (!isOpen) return null;

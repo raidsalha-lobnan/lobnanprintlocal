@@ -146,7 +146,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
 
   const rangeInvoices = useMemo(() => {
     const drafts = getAllStoredDraftsAsInvoices();
-    const combined = [...drafts, ...invoices];
+    const combined = [...drafts, ...invoices].filter(inv=>inv.workflowStatus!=='quotation');
 
     return combined
       .filter(inv => {
@@ -448,7 +448,6 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
                 <option value="unpaid_or_credit" className="bg-white text-black">ذمم وآجل ({counts.unpaid_or_credit})</option>
                 <option value="paid" className="bg-white text-black">مسددة ({counts.paid})</option>
                 <option value="new" className="bg-white text-black">جديدة ({counts.new})</option>
-                <option value="quotation" className="bg-white text-black">عروض ({counts.quotation})</option>
                 <option value="design" className="bg-white text-black">تصميم ({counts.design})</option>
                 <option value="print_internal" className="bg-white text-black">طباعة داخلي ({counts.print_internal})</option>
                 <option value="print_external" className="bg-white text-black">طباعة خارجي ({counts.print_external})</option>
