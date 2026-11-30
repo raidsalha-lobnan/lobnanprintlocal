@@ -30,17 +30,97 @@ const show=(name)=>{
 const api=async(path,payload={})=>{
  if(!initData)throw Error('TELEGRAM_MINI_AUTH_REQUIRED');
  const controller=new AbortController();
- const abort=setTimeout(()=>controller.abort(),(path==='commit'||path==='voucher/commit')?90000:22000);
+ const abort=setTimeout(()=>controller.abort(),(['commit','voucher/commit','queued/commit'].includes(path))?90000:22000);
  try{
   const response=await fetch(API+path,{
    method:'POST',headers:{'Content-Type':'application/json','skip_zrok_interstitial':'1'},
    body:JSON.stringify({initData,...payload}),signal:controller.signal,cache:'no-store'
   });
   const result=await response.json().catch(()=>null);
-  if(!response.ok)throw Error(result?.code||'SERVER_HTTP_'+response.status);
+  if(!response.ok){const error=Error(result?.code||'SERVER_HTTP_'+response.status);error.httpStatus=response.status;throw error;}
   return result;
  }finally{clearTimeout(abort);}
 };
+
+let outbox=null,queueOwner='',queueRunning=false,serverConnected=false,localCatalog=[];
+const telegramUserId=(()=>{
+ try{return String(JSON.parse(new URLSearchParams(initData).get('user')||'null')?.id||'');}catch{return '';}
+})();
+const cacheKey='lobnan:tg:cache:v1:'+telegramUserId;
+function readCache(){
+ if(!/^\d+$/.test(telegramUserId))return null;
+ try{const c=JSON.parse(localStorage.getItem(cacheKey)||'null');
+ return c?.data?.telegramUserId===telegramUserId&&c.data.appUserId&&Date.now()-c.savedAt<12*3600000?c:null;}catch{return null;}
+}
+function saveCache(data,items=localCatalog){
+ // Cache only authorized lookup data; never store signed Telegram credentials.
+ const safe={...data,drafts:[],parties:(data.parties||[]).map(({phone,...p})=>p),suppliers:(data.suppliers||[]).map(({phone,...p})=>p)};
+ try{localStorage.setItem(cacheKey,JSON.stringify({data:safe,items,savedAt:Date.now()}));}catch{ /* Cache failure must not touch the outbox. */ }
+}
+function useQueue(data){
+ if(String(data.telegramUserId)!==telegramUserId||!data.appUserId)throw Error('OUTBOX_OWNER_UNVERIFIED');
+ queueOwner=telegramUserId+':'+data.appUserId;
+ outbox=window.TelegramOutbox.createOutbox(localStorage,queueOwner);
+ // Fail closed if existing data cannot be read. Never reset corrupt storage.
+ outbox.list();
+ navigator.storage?.persist?.().catch(()=>{});
+ refreshQueue();
+}
+function refreshQueue(){
+ if(!outbox)return;
+ el('queueBar').classList.remove('hidden');
+ try{
+  const records=outbox.list().filter(x=>x.status!=='confirmed');
+  const pending=records.filter(x=>x.status==='pending');
+  el('queueConnection').textContent=serverConnected?'● السيرفر متصل':'● غير متصل / لم يؤكد السيرفر';
+  el('queueListButton').textContent='معلقة: '+pending.length+' | مسودات: '+(records.length-pending.length);
+  const rows=el('queueRows');rows.replaceChildren();
+  for(const r of records){
+   const row=document.createElement('div');row.style.cssText='border-top:1px solid #dce5e8;padding:4px;overflow-wrap:anywhere';
+   const b=r.body;row.textContent=(r.kind==='voucher'?(b.type==='receipt'?'قبض':'صرف'):({sale:'مبيعات',purchase:'مشتريات',expense:'مصروفات',print:'أمر طباعة'}[b.documentType]||'فاتورة'))+' | '+(b.date||'')+' | '+(b.customerName||b.partyId||'')+' | '+(r.status==='draft'?'مسودة غير معتمدة':'بانتظار الترحيل');
+   if(r.status==='draft'&&r.kind==='invoice'&&!voucherMode){
+    const button=document.createElement('button');button.type='button';button.textContent='استكمال';button.style.cssText='min-height:26px;padding:2px 5px';
+    button.onclick=()=>{if(state.busy)return;if(state.lines.length&&!confirm('استكمال المسودة بدل المدخلات الحالية غير المحفوظة؟'))return;void restoreInvoiceDraft(r.id,b);el('queueList').classList.add('hidden');};
+    row.append(button);
+   }
+   rows.append(row);
+  }
+  if(!records.length)rows.textContent='لا توجد عمليات معلقة.';
+ }catch(error){msg('تعذر قراءة الحفظ المحلي. لا تمسح بيانات التطبيق: '+error.message,'error');}
+}
+async function flushQueue(){
+ if(!outbox||queueRunning)return;
+ queueRunning=true;
+ try{
+  for(const r of outbox.list().filter(x=>x.status==='pending')){
+   try{
+    const receipt=await api('queued/commit',{draftId:r.id,kind:r.kind,body:r.body,expectedOwner:queueOwner});
+    // No success message and no removal without exact positive server receipt.
+    const latest=outbox.read(r.id);
+    if(latest?.status!=='confirmed')outbox.confirm(r.id,receipt);
+    serverConnected=true;
+   }catch(error){
+    serverConnected=Boolean(error.httpStatus&&error.httpStatus<500);
+    msg('العملية محفوظة محليًا ولم يُؤكد ترحيلها: '+String(error.message||error),'error');
+    break; // Preserve original order; do not bypass a rejected financial operation.
+   }
+  }
+ }catch(error){msg('تعذر قراءة طابور المزامنة؛ لا تمسح بيانات التطبيق: '+error.message,'error');}
+ finally{queueRunning=false;refreshQueue();}
+}
+function enqueue(id,kind,body,approved=true){
+ if(!outbox)throw Error('الحفظ المحلي غير جاهز؛ لا تغلق الشاشة.');
+ const record=outbox.put(id,kind,body,approved);
+ refreshQueue();return record;
+}
+el('queueListButton').onclick=()=>el('queueList').classList.toggle('hidden');
+el('queueHide').onclick=()=>el('queueList').classList.add('hidden');
+el('queueRetry').onclick=()=>void flushQueue();
+window.addEventListener('online',()=>void flushQueue());
+window.addEventListener('offline',()=>{serverConnected=false;refreshQueue();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void flushQueue();});
+setInterval(()=>{if(!document.hidden)void flushQueue();},15000);
+
 const persistUi=()=>{
  try{localStorage.setItem('telegram_pos_last_customer',el('customer').value);
  localStorage.setItem('telegram_pos_last_cash',el('cashTreasury').value);
@@ -169,7 +249,10 @@ const searchItems=async query=>{
  const current=++searchEpoch;
  if(query.trim().length<1){el('results').replaceChildren();return;}
  try{
-  const result=await api('search',{query:query.trim()});
+  let result;
+  try{result=await api('search',{query:query.trim()});serverConnected=true;const map=new Map(localCatalog.map(x=>[x.id,x]));for(const x of result.items||[])map.set(x.id,x);localCatalog=[...map.values()];const c=readCache();if(c)saveCache(c.data);}
+  catch(error){if(error.httpStatus&&error.httpStatus<500)throw error;serverConnected=false;const q=query.trim().toLowerCase();result={items:localCatalog.filter(x=>[x.name,x.code,x.barcode,x.id].some(v=>String(v||'').toLowerCase().includes(q))).slice(0,35)};}
+  refreshQueue();
   if(current!==searchEpoch)return;
   const list=el('results');list.replaceChildren();
   const items=result.items||[];
@@ -241,28 +324,34 @@ const draft=async commit=>{
  if(state.busy)return;
  try{
   const body=formBody();
-  if(commit&&!window.confirm(state.kind==='print'
-   ?'حفظ أمر الطباعة دون ترحيل مالي للعميل '+customer().name+'؟'
-   :'اعتماد فاتورة بيع بقيمة '+format(totals().total)+' للعميل '+customer().name+'؟'))return;
-  setBusy(true);msg(commit?'جارٍ الحفظ في PostgreSQL...':'جارٍ حفظ المسودة...');
-  await api('draft',{draftId:state.draftId,body});
-  if(!commit){msg('تم حفظ المسودة ويمكن استكمالها لاحقًا.','success');return;}
-  const response=await api('commit',{draftId:state.draftId});
-  state.saved=true;state.lastReceipt=response;
-  el('receiptNumber').textContent=response.invoiceNumber;
-  el('receiptDetails').textContent=response.documentType==='print'
-   ?response.customerName+' — أمر طباعة غير مالي'
-   :response.customerName+' • '+format(response.totalAmount);
-  show('success');
-  msg(response.alreadyPosted?'الفاتورة كانت معتمدة مسبقًا؛ لم يُنشأ قيد مكرر.':'تم الحفظ المركزي بنجاح.','success');
-  telegram?.HapticFeedback?.notificationOccurred('success');
- }catch(error){
-  const e=String(error?.message||error);
-  msg('لم يتم تأكيد الحفظ: '+e+'. لا تنشئ فاتورة جديدة قبل إعادة المحاولة بنفس المسودة.','error');
-  telegram?.HapticFeedback?.notificationOccurred('error');
- }finally{setBusy(false);}
+  if(commit&&!window.confirm('اعتماد المستند بقيمة '+format(totals().total)+' للجهة '+customer().name+'؟'))return;
+  setBusy(true);
+  const id=state.draftId;
+  enqueue(id,'invoice',body,commit);
+  if(!commit){msg('المسودة محفوظة على هذا الجهاز، ولم تُرحّل ماليًا.','success');return;}
+  // A verified local write is sufficient to allow the next document, but
+  // never call this a centrally saved invoice before the official receipt.
+  state.saved=true;
+  el('receiptNumber').textContent='محفوظ محليًا';
+  el('receiptDetails').textContent=body.customerName+' — بانتظار الترحيل';
+  el('success').querySelector('h2').textContent='حفظ محلي آمن';
+  el('success').querySelector('.hint').textContent='الرقم الرسمي يصدر بعد تأكيد السيرفر. لا تمسح بيانات Telegram قبل المزامنة.';
+  show('success');msg('حُفظت العملية على الجهاز وستُرسل عند الاتصال.');
+  await flushQueue();
+  const done=outbox.read(id);
+  if(done?.status==='confirmed'&&state.draftId===id){
+   const response=done.receipt;state.lastReceipt=response;
+   el('receiptNumber').textContent=response.invoiceNumber;
+   el('receiptDetails').textContent=response.customerName+' • '+format(response.totalAmount);
+   el('success').querySelector('h2').textContent='تم الحفظ في PostgreSQL';
+   el('success').querySelector('.hint').textContent='تم استلام الرقم الرسمي من السيرفر.';
+   msg('تم الحفظ المركزي بنجاح.','success');
+  }
+ }catch(error){msg('لم يتم تأكيد الحفظ المحلي: '+String(error.message||error)+'؛ لا تغلق الشاشة.','error');}
+ finally{setBusy(false);}
 };
 const startNew=()=>{
+ if(state.busy)return;
  state.lines=[];state.draftId=crypto.randomUUID();state.saved=false;state.lastReceipt=null;
  el('discount').value='0';el('paid').value='';el('notes').value='';
  el('cashPaid').value='';el('bankPaid').value='';el('paymentNotes').value='';
@@ -298,8 +387,11 @@ const initQuick=async()=>{
 };
 const bootstrap=async()=>{
  try{
-  const result=await api('bootstrap');
-  if(voucherMode){openVoucher(result);return;}
+  let result;const cached=readCache();
+  try{result=await api('bootstrap');serverConnected=true;localCatalog=cached?.data?.appUserId===result.appUserId?cached.items||[]:[];saveCache(result);}
+  catch(error){if(error.httpStatus&&error.httpStatus<500)throw error;if(!cached)throw error;serverConnected=false;result=cached.data;localCatalog=cached.items||[];}
+  useQueue(result);
+  if(voucherMode){openVoucher(result);if(!serverConnected)msg('غير متصل: البيانات المخزنة مؤقتًا، والحفظ محلي حتى المزامنة.');void flushQueue();return;}
   el('invoiceDate').value=todayLocal();
   state.customers=result.parties||[];
   state.suppliers=result.suppliers||[];
@@ -344,7 +436,7 @@ const bootstrap=async()=>{
   bankBox.disabled=nonCashOptions.length===0;
   el('userBadge').textContent='🔒 '+(result.displayName||'مستخدم معتمد')+' • مرتبط دائمًا';
   show('cashier');msg('حساب تلجرام مرتبط بحساب البرنامج. لا يلزم إعادة الربط عند انتهاء الرمز المؤقت.','success');
-  const draftToResume=(result.drafts||[]).find(x=>x.status==='draft');
+  const draftToResume=(result.drafts||[]).find(x=>x.status==='draft'&&!x.body?._queueSealed&&!outbox.read(x.draftId));
   if(draftToResume&&window.confirm('توجد مسودة سابقة. هل تريد استكمالها؟')){
    state.draftId=draftToResume.draftId;const b=draftToResume.body;
    if(['print','purchase','expense'].includes(b.documentType))
@@ -383,7 +475,9 @@ const bootstrap=async()=>{
    }
    renderLines();
   }
-  await initQuick();
+  if(!serverConnected)msg('غير متصل: البيانات المخزنة مؤقتًا، والحفظ محلي حتى المزامنة.');
+  if(serverConnected)await initQuick();
+  void flushQueue();
  }catch(error){
   const code=String(error.message||error);
   if(code.includes('TELEGRAM_MINI_PAIR_REQUIRED')){
@@ -606,6 +700,17 @@ function vSetKind(kind){
  el('vNote').placeholder=kind==='receipt'?'دفعة على الحساب':'سداد دفعة للمورد';
  el('vDiscountField').classList.toggle('hidden',kind==='payment');el('vDiscount').value='0';vSummary();
 }
+async function restoreInvoiceDraft(id,b){
+ try{
+  state.lines=[];selectKind(b.documentType||'sale');applyPartyType(b.counterpartyKind||'customer');state.draftId=id;
+  el('customer').value=b.customerId;syncPartyText();state.subOpen=!!(b.subCustomerId||b.subCustomerName);updateSubVisibility();renderSubCustomers(b.subCustomerId||(b.subCustomerName?'__new__':''),b.subCustomerName||'');
+  el('invoiceDate').value=b.date;el('discount').value=b.overallDiscount||0;el('notes').value=b.notes||'';el('paymentNotes').value=b.paymentNotes||'';
+  el('cashPaid').value=b.cashPaidAmount||'';el('bankPaid').value=b.bankPaidAmount||'';el('bankTreasury').value=b.bankTreasuryCode||'';
+  el('supplierInvoiceNumber').value=b.supplierInvoiceNumber||'';el('expenseAccount').value=b.expenseAccountCode||'';el('expenseCategory').value=b.expenseCategory||'other';
+  for(const line of b.items||[]){const item=localCatalog.find(x=>x.id===line.itemId);if(!item)throw Error('الصنف غير متاح في الذاكرة المحلية: '+line.itemId);state.lines.push({...item,...line,name:item.name,code:item.code,unit:item.unit,unitCalculationType:item.unitCalculationType});}
+  renderLines();show('cashier');msg('تم استكمال المسودة المحلية.');
+ }catch(error){msg('المسودة ما زالت محفوظة؛ تعذر استكمال العرض: '+error.message,'error');}
+}
 function vSearch(){
  if(vPending)return;
  const q=el('vParty').value.trim().toLowerCase();
@@ -636,12 +741,16 @@ async function vSave(){
  vBusy=true;for(const id of vfields)el(id).disabled=true;el('vSave').disabled=true;
  msg('جارٍ الاعتماد المركزي...');
  try{
-  const r=await api('voucher/commit',{draftId:vId,body:vPending});
-  msg('تم اعتماد '+r.voucherNumber+' — '+r.partyName+' — '+format(r.amount),'success');
+  const id=vId;
+  enqueue(id,'voucher',vPending,true);
+  msg('السند محفوظ محليًا — بانتظار الترحيل.');
   el('vSave').classList.add('hidden');el('vNew').classList.remove('hidden');
+  await flushQueue();
+  const done=outbox.read(id);
+  if(done?.status==='confirmed'&&vId===id){const r=done.receipt;msg('تم اعتماد '+r.voucherNumber+' — '+r.partyName+' — '+format(r.amount),'success');}
  }catch(error){
   // An interrupted acknowledgement must retry exactly the same UUID and values.
-  msg('لم يصل تأكيد الحفظ. أعد محاولة نفس السند: '+String(error.message||error),'error');
+  msg('لم يتم تأكيد الحفظ المحلي. أعد محاولة نفس السند ولا تغلق الشاشة: '+String(error.message||error),'error');
   el('vSave').textContent='إعادة محاولة التأكيد';
  }finally{vBusy=false;el('vSave').disabled=false;}
 }
@@ -649,7 +758,7 @@ el('vReceipt').onclick=()=>vSetKind('receipt');el('vPayment').onclick=()=>vSetKi
 el('vCash').onclick=()=>vSetMethod('cash');el('vBank').onclick=()=>vSetMethod('bank_transfer');
 el('vParty').onfocus=vSearch;el('vParty').oninput=()=>{vPartyId='';vSearch();vSummary();};
 for(const id of ['vAmount','vDiscount'])el(id).oninput=vSummary;
-el('vSave').onclick=vSave;el('vNew').onclick=()=>{el('vSave').textContent='اعتماد السند';void bootstrap();};
+el('vSave').onclick=vSave;el('vNew').onclick=()=>{if(vBusy)return;el('vSave').textContent='اعتماد السند';openVoucher(vData);};
 el('vClose').onclick=()=>telegram?.close?.();
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.vparty'))el('vMatches').classList.add('hidden');});
 if(!initData){
