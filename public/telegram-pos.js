@@ -42,7 +42,7 @@ const api=async(path,payload={})=>{
  }finally{clearTimeout(abort);}
 };
 
-let outbox=null,queueOwner='',queueRunning=false,serverConnected=false,localCatalog=[];
+let outbox=null,queueOwner='',queueRunning=false,serverConnected=false,localCatalog=[],catalogRunning=false;
 const telegramUserId=(()=>{
  try{return String(JSON.parse(new URLSearchParams(initData).get('user')||'null')?.id||'');}catch{return '';}
 })();
@@ -56,6 +56,22 @@ function saveCache(data,items=localCatalog){
  // Cache only authorized lookup data; never store signed Telegram credentials.
  const safe={...data,drafts:[],parties:(data.parties||[]).map(({phone,...p})=>p),suppliers:(data.suppliers||[]).map(({phone,...p})=>p)};
  try{localStorage.setItem(cacheKey,JSON.stringify({data:safe,items,savedAt:Date.now()}));}catch{ /* Cache failure must not touch the outbox. */ }
+}
+async function refreshCatalog(data){
+ if(catalogRunning||!serverConnected||!outbox)return;
+ catalogRunning=true;const owner=queueOwner;
+ try{
+  let cursor='';const items=[];
+  do{
+   const page=await api('catalog',{cursor,expectedOwner:owner});
+   if(queueOwner!==owner||page?.ok!==true||!Array.isArray(page.items))return;
+   items.push(...page.items);
+   if(page.nextCursor!==null&&(typeof page.nextCursor!=='string'||page.nextCursor===cursor))throw Error('CATALOG_CURSOR_INVALID');
+   cursor=page.nextCursor;
+  }while(cursor!==null);
+  localCatalog=items;saveCache(data);
+ }catch{/* Existing local catalog stays intact on interruption. */}
+ finally{catalogRunning=false;}
 }
 function useQueue(data){
  if(String(data.telegramUserId)!==telegramUserId||!data.appUserId)throw Error('OUTBOX_OWNER_UNVERIFIED');
@@ -94,11 +110,18 @@ async function flushQueue(){
  try{
   for(const r of outbox.list().filter(x=>x.status==='pending')){
    try{
-    const receipt=await api('queued/commit',{draftId:r.id,kind:r.kind,body:r.body,expectedOwner:queueOwner});
+    const receipt=await api('queued/commit',{draftId:r.id,kind:r.kind,body:Object.fromEntries(Object.entries(r.body).filter(([key])=>key!=='_localItems')),expectedOwner:queueOwner});
     // No success message and no removal without exact positive server receipt.
     const latest=outbox.read(r.id);
     if(latest?.status!=='confirmed')outbox.confirm(r.id,receipt);
     serverConnected=true;
+    if(r.kind==='invoice'&&state.draftId===r.id&&state.saved){
+     state.lastReceipt=receipt;el('receiptNumber').textContent=receipt.invoiceNumber;
+     el('receiptDetails').textContent=receipt.customerName+' • '+format(receipt.totalAmount);
+     el('success').querySelector('h2').textContent='تم الحفظ في PostgreSQL';
+     el('success').querySelector('.hint').textContent='تم استلام الرقم الرسمي من السيرفر.';
+    }
+    if(r.kind==='voucher'&&vId===r.id)msg('تم اعتماد '+receipt.voucherNumber+' — '+receipt.partyName,'success');
    }catch(error){
     serverConnected=Boolean(error.httpStatus&&error.httpStatus<500);
     msg('العملية محفوظة محليًا ولم يُؤكد ترحيلها: '+String(error.message||error),'error');
@@ -327,7 +350,9 @@ const draft=async commit=>{
   if(commit&&!window.confirm('اعتماد المستند بقيمة '+format(totals().total)+' للجهة '+customer().name+'؟'))return;
   setBusy(true);
   const id=state.draftId;
-  enqueue(id,'invoice',body,commit);
+  // Include presentation-only line metadata in the local draft so it can
+  // be restored even if the separate catalog cache is unavailable.
+  enqueue(id,'invoice',{...body,_localItems:state.lines.map(l=>({id:l.itemId,name:l.name,code:l.code,unit:l.unit,unitCalculationType:l.unitCalculationType}))},commit);
   if(!commit){msg('المسودة محفوظة على هذا الجهاز، ولم تُرحّل ماليًا.','success');return;}
   // A verified local write is sufficient to allow the next document, but
   // never call this a centrally saved invoice before the official receipt.
@@ -337,16 +362,7 @@ const draft=async commit=>{
   el('success').querySelector('h2').textContent='حفظ محلي آمن';
   el('success').querySelector('.hint').textContent='الرقم الرسمي يصدر بعد تأكيد السيرفر. لا تمسح بيانات Telegram قبل المزامنة.';
   show('success');msg('حُفظت العملية على الجهاز وستُرسل عند الاتصال.');
-  await flushQueue();
-  const done=outbox.read(id);
-  if(done?.status==='confirmed'&&state.draftId===id){
-   const response=done.receipt;state.lastReceipt=response;
-   el('receiptNumber').textContent=response.invoiceNumber;
-   el('receiptDetails').textContent=response.customerName+' • '+format(response.totalAmount);
-   el('success').querySelector('h2').textContent='تم الحفظ في PostgreSQL';
-   el('success').querySelector('.hint').textContent='تم استلام الرقم الرسمي من السيرفر.';
-   msg('تم الحفظ المركزي بنجاح.','success');
-  }
+  void flushQueue();
  }catch(error){msg('لم يتم تأكيد الحفظ المحلي: '+String(error.message||error)+'؛ لا تغلق الشاشة.','error');}
  finally{setBusy(false);}
 };
@@ -392,6 +408,7 @@ const bootstrap=async()=>{
   catch(error){if(error.httpStatus&&error.httpStatus<500)throw error;if(!cached)throw error;serverConnected=false;result=cached.data;localCatalog=cached.items||[];}
   useQueue(result);
   if(voucherMode){openVoucher(result);if(!serverConnected)msg('غير متصل: البيانات المخزنة مؤقتًا، والحفظ محلي حتى المزامنة.');void flushQueue();return;}
+  if(serverConnected)void refreshCatalog(result);
   el('invoiceDate').value=todayLocal();
   state.customers=result.parties||[];
   state.suppliers=result.suppliers||[];
@@ -702,12 +719,13 @@ function vSetKind(kind){
 }
 async function restoreInvoiceDraft(id,b){
  try{
+  const items=(b.items||[]).map(line=>{const item=localCatalog.find(x=>x.id===line.itemId)||(b._localItems||[]).find(x=>x.id===line.itemId);if(!item)throw Error('الصنف غير متاح في الذاكرة المحلية: '+line.itemId);return {...item,...line,name:item.name,code:item.code,unit:item.unit,unitCalculationType:item.unitCalculationType};});
   state.lines=[];selectKind(b.documentType||'sale');applyPartyType(b.counterpartyKind||'customer');state.draftId=id;
   el('customer').value=b.customerId;syncPartyText();state.subOpen=!!(b.subCustomerId||b.subCustomerName);updateSubVisibility();renderSubCustomers(b.subCustomerId||(b.subCustomerName?'__new__':''),b.subCustomerName||'');
   el('invoiceDate').value=b.date;el('discount').value=b.overallDiscount||0;el('notes').value=b.notes||'';el('paymentNotes').value=b.paymentNotes||'';
   el('cashPaid').value=b.cashPaidAmount||'';el('bankPaid').value=b.bankPaidAmount||'';el('bankTreasury').value=b.bankTreasuryCode||'';
   el('supplierInvoiceNumber').value=b.supplierInvoiceNumber||'';el('expenseAccount').value=b.expenseAccountCode||'';el('expenseCategory').value=b.expenseCategory||'other';
-  for(const line of b.items||[]){const item=localCatalog.find(x=>x.id===line.itemId);if(!item)throw Error('الصنف غير متاح في الذاكرة المحلية: '+line.itemId);state.lines.push({...item,...line,name:item.name,code:item.code,unit:item.unit,unitCalculationType:item.unitCalculationType});}
+  state.lines=items;
   renderLines();show('cashier');msg('تم استكمال المسودة المحلية.');
  }catch(error){msg('المسودة ما زالت محفوظة؛ تعذر استكمال العرض: '+error.message,'error');}
 }
@@ -745,9 +763,7 @@ async function vSave(){
   enqueue(id,'voucher',vPending,true);
   msg('السند محفوظ محليًا — بانتظار الترحيل.');
   el('vSave').classList.add('hidden');el('vNew').classList.remove('hidden');
-  await flushQueue();
-  const done=outbox.read(id);
-  if(done?.status==='confirmed'&&vId===id){const r=done.receipt;msg('تم اعتماد '+r.voucherNumber+' — '+r.partyName+' — '+format(r.amount),'success');}
+  void flushQueue();
  }catch(error){
   // An interrupted acknowledgement must retry exactly the same UUID and values.
   msg('لم يتم تأكيد الحفظ المحلي. أعد محاولة نفس السند ولا تغلق الشاشة: '+String(error.message||error),'error');
