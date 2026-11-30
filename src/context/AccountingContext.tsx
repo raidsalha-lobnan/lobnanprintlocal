@@ -2124,6 +2124,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   });
   const [activeTab, setActiveTabState] = useState<string>(() => {
+    if(typeof window!=='undefined' && new URLSearchParams(window.location.search).get('telegram')==='home')return 'home';
     return localStorage.getItem(`${STORAGE_KEY}_active_tab`) || 'home';
   });
 
