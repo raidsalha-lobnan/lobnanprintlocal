@@ -606,22 +606,46 @@ const MainLayout: React.FC = () => {
         <Navbar />
       </div>
 
+      {/* Main Content Area - Only this container scrolls internally when content is long */}
+      <main className={`flex-1 min-h-0 w-full flex flex-col ${(activeTab === 'pos' || activeTab === 'new_print_order' || activeTab === 'manual_invoices' || activeTab === 'special_invoice' || activeTab === 'daily_entry' || activeTab === 'parties' || activeTab === 'inventory' || activeTab === 'invoices' || activeTab === 'purchases_suppliers' || activeTab === 'employees' || activeTab === 'tax_invoice_print') ? "p-1 sm:p-2 overflow-hidden" : "p-2.5 sm:p-3.5 overflow-y-auto"} ${isPrintModalActive ? "print:hidden" : "print:p-0 print:m-0 print:overflow-visible print:h-auto print:max-h-none"}`}>
+        <ErrorBoundary fallbackTitle="حدث تنبيه في عرض هذه الشاشة">
+          {renderContent()}
+        </ErrorBoundary>
+      </main>
+
+      {/* System notifications live below the workspace, never over navigation. */}
+      {!isPrintModalActive && (localWriteCount>0 || syncCoordinatorState.pending>0 ||
+        syncCoordinatorState.conflict>0 || (syncCoordinatorState.archived||0)>0 ||
+        localSaveFailure || !unifiedRepository || availableBuildVersion) && (
+        <details className="shrink-0 print:hidden border-t border-amber-300 bg-amber-50 text-xs text-slate-900">
+          <summary className="cursor-pointer px-2 py-1 font-semibold leading-tight break-words">
+            <span role="status">
+              {localSaveFailure && <span className="text-rose-800">تعذر الحفظ المحلي — راجع التنبيه. </span>}
+              {!unifiedRepository && <span className="text-rose-800">الحفظ غير متاح حتى تجهيز المستودع. </span>}
+              {localWriteCount>0 && <span>جارٍ تأكيد الحفظ المحلي ({localWriteCount}). </span>}
+              {(syncCoordinatorState.pending>0 || syncCoordinatorState.conflict>0 || (syncCoordinatorState.archived||0)>0) &&
+                <span>المزامنة: {syncCoordinatorState.pending} معلقة، {syncCoordinatorState.conflict} متعارضة، {syncCoordinatorState.archived||0} مؤرشفة. </span>}
+              {availableBuildVersion && <span>تحديث متاح. </span>}
+              <span className="underline">التفاصيل والإجراءات</span>
+            </span>
+          </summary>
+          <div className="max-h-[24vh] overflow-y-auto overscroll-contain">
       {localWriteCount>0 && !isPrintModalActive && (
-        <div role="status" className="shrink-0 print:hidden z-40 border-b border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-950">
+        <div role="status" className="shrink-0 print:hidden border-b border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-950">
           جارٍ تأكيد حفظ {localWriteCount} عملية في قاعدة الجهاز المحلية (IndexedDB). لا تعتبرها محفوظة حتى يكتمل الحفظ؛ الاعتماد في PostgreSQL خطوة مستقلة.
         </div>
       )}
       {(syncCoordinatorState.pending>0||syncCoordinatorState.conflict>0||
         (syncCoordinatorState.archived||0)>0) && !isPrintModalActive && (
         <button type="button" onClick={openConflictModal}
-          className="shrink-0 print:hidden z-30 w-full border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-right text-xs font-semibold text-amber-950">
+          className="shrink-0 print:hidden w-full border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-right text-xs font-semibold text-amber-950">
           طابور المزامنة للكيانات المدعومة (28 نوعًا): {syncCoordinatorState.pending} عملية محلية تنتظر PostgreSQL،
           {syncCoordinatorState.conflict} متعارضة أو مرفوضة،
           {syncCoordinatorState.archived||0} مؤرشفة للمراجعة. اضغط لعرض تفاصيلها.
         </button>
       )}
       {localSaveFailure && !isPrintModalActive && (
-        <div role="alert" className="shrink-0 print:hidden z-40 border-b border-amber-300 bg-amber-50 px-3 py-2 text-xs text-slate-900">
+        <div role="alert" className="shrink-0 print:hidden border-b border-amber-300 bg-amber-50 px-3 py-2 text-xs text-slate-900">
           <div className="flex gap-3 items-start justify-between">
             <div>
               <div className="font-bold">تعذر حفظ تغيير محليًا — {localSaveFailure.title}</div>
@@ -650,7 +674,7 @@ const MainLayout: React.FC = () => {
         </div>
       )}
       {availableBuildVersion && !isPrintModalActive && (
-        <div role="status" className="shrink-0 print:hidden z-30 border-b border-sky-200 bg-sky-50 px-3 py-1.5 text-xs text-slate-800">
+        <div role="status" className="shrink-0 print:hidden border-b border-sky-200 bg-sky-50 px-3 py-1.5 text-xs text-slate-800">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span>يوجد تحديث للبرنامج. لن تُعاد تحميل الفواتير أو الصفحة تلقائياً.</span>
             <button type="button" disabled={!mayApplyBuildUpdate}
@@ -662,13 +686,10 @@ const MainLayout: React.FC = () => {
           </div>
         </div>
       )}
-      {/* Main Content Area - Only this container scrolls internally when content is long */}
-      <main className={`flex-1 min-h-0 w-full flex flex-col ${(activeTab === 'pos' || activeTab === 'new_print_order' || activeTab === 'manual_invoices' || activeTab === 'special_invoice' || activeTab === 'daily_entry' || activeTab === 'parties' || activeTab === 'inventory' || activeTab === 'invoices' || activeTab === 'purchases_suppliers' || activeTab === 'employees' || activeTab === 'tax_invoice_print') ? "p-1 sm:p-2 overflow-hidden" : "p-2.5 sm:p-3.5 overflow-y-auto"} ${isPrintModalActive ? "print:hidden" : "print:p-0 print:m-0 print:overflow-visible print:h-auto print:max-h-none"}`}>
-        <ErrorBoundary fallbackTitle="حدث تنبيه في عرض هذه الشاشة">
-          {renderContent()}
-        </ErrorBoundary>
-      </main>
-
+          </div>
+        </details>
+      )}
+      <OfflineIndicator />
       {/* Classic Visual Basic / Windows Desktop Status Bar - ALWAYS pinned and visible at bottom across ALL screens */}
       <div className="shrink-0 print:hidden z-40 w-full">
         <DesktopStatusBar />
@@ -682,7 +703,6 @@ const MainLayout: React.FC = () => {
       <PurchasePrintModal />
       <VoucherPrintModal />
       <TransactionLifecycleModal />
-      <OfflineIndicator />
       <TelegramBotIntegration />
       {/* Legacy cloud backup worker is disabled in PostgreSQL-only edition. */}
     </div>
