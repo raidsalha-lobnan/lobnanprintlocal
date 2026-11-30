@@ -24,3 +24,11 @@ test('hardware scanner cannot claim a delayed Enter or modified key',()=>{
  assert.match(scanner,/barcode.length >= minChars && elapsed <= maxIntervalMs/);
  assert.match(scanner,/window.addEventListener\('blur',clearBuffer\)/);
 });
+
+test('all invoice load and clear paths request keyboard focus without changing invoice values',()=>{
+ const pos=src('src/components/PosView.tsx');
+ assert.match(pos,/setTableLines\(loadedLines\);\s*setDailyFocusRequest/);
+ assert.match(pos,/setTableLines\(structuredClone\(held.lines\)\);\s*setDailyFocusRequest/);
+ assert.match(pos,/setTableLines\(\[draftLine\]\);\s*setDailyFocusRequest/);
+ assert.match(pos,/setActiveRowId\(newLineId\);\s*setDailyFocusRequest/);
+});

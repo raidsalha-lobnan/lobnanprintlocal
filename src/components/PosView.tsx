@@ -1049,7 +1049,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const closed = wasDailyInvoicesOpenRef.current && !isDailyInvoicesOpen;
     wasDailyInvoicesOpenRef.current = isDailyInvoicesOpen;
     const loaded = handledDailyFocusRef.current !== dailyFocusRequest;
-    if (selectedInvoiceForPrint || leaveTargetTab || newInvoiceConfirmation) return;
+    if (selectedInvoiceForPrint || leaveTargetTab || newInvoiceConfirmation || document.querySelector('[aria-modal="true"], [data-receipt-voucher-modal="true"], .account-transfer-overlay')) return;
     handledDailyFocusRef.current = dailyFocusRequest;
     if (!closed && !loaded) return;
     const root = cashierEntryRef.current;
@@ -2199,7 +2199,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       clearTimeout(inactivityTimerRef.current);
     }
     inactivityTimerRef.current = setTimeout(() => {
-      if (barcodeInputRef.current) {
+      if(document.querySelector('[aria-modal="true"], [data-receipt-voucher-modal="true"], .account-transfer-overlay'))return;
+      if (barcodeInputRef.current?.isConnected && document.hasFocus()) {
         barcodeInputRef.current.focus();
         barcodeInputRef.current.select();
       }
@@ -3325,6 +3326,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     draftIdRef.current=d.draftId||crypto.randomUUID();
     prevPricingCustIdRef.current=targetId;
     setTableLines(structuredClone(held.lines));
+    setDailyFocusRequest(value=>value+1);
     setPosTargetType(d.posTargetType||'customer');
     setSelectedCustomerId(targetId);
     setCustomerCode(d.customerCode||'');
@@ -3431,6 +3433,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     };
 
     setTableLines([draftLine]);
+    setDailyFocusRequest(value=>value+1);
     if (draft.notes) setInvoiceNotes(draft.notes);
     if (draft.date) setInvoiceDate(draft.date);
 
@@ -3564,6 +3567,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         }
       ]);
       setEditingPosInvoiceId(inv.id);
+      setDailyFocusRequest(value=>value+1);
       setTimeout(() => {
         isInvoiceLoadingRef.current = false;
       }, 100);
@@ -3611,6 +3615,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     });
 
     setTableLines(loadedLines);
+    setDailyFocusRequest(value=>value+1);
     if (loadedLines.length > 0) {
       setActiveRowId(loadedLines[0].id);
     }
@@ -3709,6 +3714,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     isInvoiceLoadingRef.current = false;
     const newLineId=generateUniqueLineId();
     setActiveRowId(newLineId);
+    setDailyFocusRequest(value=>value+1);
     setTableLines([
       {
         id: newLineId,
@@ -3856,6 +3862,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       setSubCustomerPhone('');
       setCustomCustomerText('');
       posSound.beep();
+    } else {
+      restoreCashierAfterDialog();
     }
   };
 
