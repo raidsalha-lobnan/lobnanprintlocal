@@ -29,3 +29,16 @@ export const separateInvoiceConfirmation = (
   }
   return {confirmed,awaitingConfirmation};
 };
+
+/** Quotations are separate non-accounting documents. */
+export const isConfirmedQuotation = (invoice: Invoice): boolean =>
+  invoice.workflowStatus === 'quotation' && /^INV-\d+$/.test(String(invoice.invoiceNumber || '').trim()) && invoice.isOfficial !== false;
+
+export const separateQuotationConfirmation = (invoices: readonly Invoice[]) => {
+  const confirmed: Invoice[] = [], awaitingConfirmation: Invoice[] = [];
+  for (const invoice of invoices) {
+    if (invoice.workflowStatus !== 'quotation') continue;
+    (isConfirmedQuotation(invoice) ? confirmed : awaitingConfirmation).push(invoice);
+  }
+  return {confirmed, awaitingConfirmation};
+};
