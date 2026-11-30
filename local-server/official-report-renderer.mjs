@@ -18,11 +18,17 @@ const outputCss=path.join(import.meta.dirname,'report-styles.css');
 const runtimeDir=path.join(import.meta.dirname,'node_modules','.lobnan-report-runtime');
 async function currentReportRuntime(){
  try{
+  const expected=process.env.LOBNAN_REPORT_RUNTIME_REVISION;
+  if(expected){
+   const revision=(await fs.readFile(path.join(runtimeDir,'revision.txt'),'utf8')).trim();
+   if(revision!==expected)throw Error('REPORT_RUNTIME_REVISION_MISMATCH');
+  }
   const css=await fs.readFile(path.join(runtimeDir,'report-styles.css'),'utf8');
   const {pathToFileURL}=await import('node:url');
   const template=await import(pathToFileURL(path.join(runtimeDir,'report-ssr.compiled.mjs')).href);
   return {css,renderReport:template.renderReport,renderSalesReport:template.renderSalesReport};
  }catch(error){
+  if(process.env.LOBNAN_REPORT_RUNTIME_REVISION)throw Error('REPORT_RUNTIME_REBUILD_REQUIRED');
   if(error.code!=='ENOENT'&&error.code!=='ERR_MODULE_NOT_FOUND')throw error;
   // Older installations retain the bundled template until the operator
   // builds the synchronized report runtime during the next server update.
