@@ -1014,6 +1014,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Daily Invoices & Statuses Sidebar
   const [isDailyInvoicesOpen, setIsDailyInvoicesOpen] = useState(false);
+  // Visual selection is independent of the actual editor identity.
+  const [dailyMarkedInvoiceId,setDailyMarkedInvoiceId]=useState<string|null>(savedPosDraft.editingInvoiceId||null);
+  const [dailySavedCustomer,setDailySavedCustomer]=useState<{id:string;name:string}|null>(null);
   const [dailyListMode,setDailyListMode]=useState<'sales'|'quotes'>('sales');
   const [isDailyInvoicesExpanded, setIsDailyInvoicesExpanded] = useState(false);
 
@@ -1066,11 +1069,14 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const rowFields = rowId ? ['item','notes','quantity','dim-quantity','price'].map(key =>
       document.getElementById(key+'-input-'+rowId)) : [];
     const firstEntry = root.querySelector<HTMLElement>('input[id^="item-input-"]:not([disabled]):not([readonly])');
-    const candidates = isBarcodeHandMode
+    const candidates = isBarcodeHandMode && !loaded
       ? [barcodeInputRef.current,...rowFields,firstEntry,customerInputRef.current]
       : [...rowFields,firstEntry,barcodeInputRef.current,customerInputRef.current];
     const target = candidates.find(canFocus);
-    if (target) target.focus({preventScroll:true});
+    if (target) {
+      target.dispatchEvent(new Event('pos:close-item-suggestions'));
+      target.focus({preventScroll:true});
+    }
   }, [isDailyInvoicesOpen,dailyFocusRequest,activeRowId,tableLines,isBarcodeHandMode,selectedInvoiceForPrint,leaveTargetTab,newInvoiceConfirmation]);
 
   // POS Buttons & UI Customization State (خاصة بكل مستخدم، مع التوريث من إعدادات مدير النظام كمرجعية أولى)
@@ -3039,7 +3045,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     setDiscountType('amount');
     setActiveRowId(null);
     setQuickBarcodeVal('');
-    setIsDailyInvoicesOpen(false);
+    // Preserve the daily log, its filters, and the last successfully saved row.
+    setDailyMarkedInvoiceId(savedInvoice.id);
+    setDailySavedCustomer({id:savedInvoice.counterpartyId||savedInvoice.customerId||'',name:savedInvoice.customerName||''});
     if(printMode==='none')setDailyFocusRequest(value=>value+1);
     setCashTreasuryCode('CASH-1101');
     setSelectedTreasuryCode('CASH-1101');
@@ -3459,6 +3467,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   const loadInvoiceToScreen = (inv: Invoice) => {
     resumedHeldInvoiceIdRef.current=null;
     if (!inv) return;
+    setDailyMarkedInvoiceId(inv.id);
+    setDailySavedCustomer(null);
     isInvoiceLoadingRef.current = true;
     currentEditingInvoiceIdRef.current = inv.id;
     lastLoadedInvoiceIdRef.current = inv.id;
@@ -3807,7 +3817,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     setCashCurrencyCode(settings.baseCurrencyCode||'ILS');setBankCurrencyCode(settings.baseCurrencyCode||'ILS');
     setCashExchangeRate(1);setBankExchangeRate(1);setCashTreasuryCode('CASH-1101');setSelectedTreasuryCode('CASH-1101');setBankTreasuryCode('');
     setRepresentative('');setShippingDetails({carrier:'',tracking:'',address:''});
-    setIsDailyInvoicesOpen(false);
+    // A fresh editor does not dismiss the daily log or reopen the marked row.
     setDailyFocusRequest(value => value + 1);
     posSound.beep();
     try {
@@ -4411,8 +4421,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                 onClose={() => setIsDailyInvoicesOpen(false)}
                 isExpanded={isDailyInvoicesExpanded}
                 onToggleExpand={() => setIsDailyInvoicesExpanded(!isDailyInvoicesExpanded)}
-                currentCustomerId={selectedCustomerId}
-                currentCustomerName={customerName || customCustomerText || ''}
+                markedInvoiceId={dailyMarkedInvoiceId}
+                editingInvoiceId={editingPosInvoiceId}
+                currentCustomerId={!editingPosInvoiceId&&dailySavedCustomer&&customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1'))?dailySavedCustomer.id:selectedCustomerId}
+                currentCustomerName={!editingPosInvoiceId&&dailySavedCustomer&&customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1'))?dailySavedCustomer.name:customerName || customCustomerText || ''}
                 onSelectInvoiceToLoad={(inv) => {
                   loadInvoiceToScreen(inv);
                   setDailyFocusRequest(value => value + 1);
