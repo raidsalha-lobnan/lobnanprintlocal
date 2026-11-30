@@ -115,6 +115,14 @@ export async function loginOnline(identifier:string,password:string):Promise<Sys
   catch(err){console.warn('Secure offline sign-in unavailable on this device',err);}
   return user;
 }
+/** A tunnel may remain reachable while the actual PostgreSQL host is offline.
+ * Only transport failures permit a previously enrolled local unlock.
+ * Never treat authentication denial, rate limiting or unexpected replies as offline.
+ */
+export function isOfflineLoginTransportFailure(error:unknown):boolean{
+  return error instanceof TypeError ||
+    (error instanceof Error && /^(LOCAL_SYNC_HTTP_TIMEOUT|AUTH_HTTP_(502|503|504))$/.test(error.message));
+}
 export async function loginOffline(identifier:string,password:string):Promise<SystemUser>{
   const serialized=localStorage.getItem(STORED_LOGIN_KEY);
   if(!serialized)throw Error('OFFLINE_LOGIN_NOT_ENROLLED');
