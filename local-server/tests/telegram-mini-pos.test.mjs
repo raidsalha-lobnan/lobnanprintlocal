@@ -91,10 +91,10 @@ test('pairing code is random, short-lived and stored only as SHA-256 hash',async
 });
 test('bot has Mini App entry and quick-message opener but not public financial privileges',()=>{
  const menu=telegramMainInlineMenu();
- assert.deepEqual(menu.inline_keyboard.map(r=>r[0].text),['القائمة الرئيسية','إنشاء فاتورة كاشير','سند قبض - صرف','عرض الكشوفات والتقارير']);
- assert.equal(menu.inline_keyboard[1][0].web_app.url,'https://lobnanprintlocal.vercel.app/telegram-pos');
- assert.match(menu.inline_keyboard[2][0].web_app.url,/telegram=voucher/);
- assert.equal(menu.inline_keyboard[3][0].callback_data,'menu_reports');
+ assert.deepEqual(menu.inline_keyboard.slice(0,2).map(r=>r[0].text),['فاتورة مبيعات - مشتريات - مصروفات','سند قبض - صرف']);
+ assert.equal(menu.inline_keyboard[0][0].web_app.url,'https://lobnanprintlocal.vercel.app/telegram-pos');
+ assert.match(menu.inline_keyboard[1][0].web_app.url,/mode=voucher/);
+ assert.ok(menu.inline_keyboard.flat().some(b=>b.callback_data==='menu_customer_statement'));
  assert.deepEqual(telegramPersistentMainMenuKeyboard(),{remove_keyboard:true});
  assert.equal(TELEGRAM_REPORT_COMMANDS.length,4);
  assert.ok(isTelegramReportsMessage('/reports'));
