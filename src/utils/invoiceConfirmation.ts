@@ -31,7 +31,7 @@ export const separateInvoiceConfirmation = (
 };
 
 /** Quotations are separate non-accounting documents. */
-export const isConfirmedQuotation = (invoice: Invoice): boolean =>
+export const isConfirmedQuotation = (invoice: Pick<Invoice,'invoiceNumber'|'workflowStatus'> & {isOfficial?:boolean}): boolean =>
   invoice.workflowStatus === 'quotation' && /^INV-\d+$/.test(String(invoice.invoiceNumber || '').trim()) && invoice.isOfficial !== false;
 
 export const separateQuotationConfirmation = (invoices: readonly Invoice[]) => {
