@@ -30,5 +30,13 @@ test('all invoice load and clear paths request keyboard focus without changing i
  assert.match(pos,/setTableLines\(loadedLines\);\s*setDailyFocusRequest/);
  assert.match(pos,/setTableLines\(structuredClone\(held.lines\)\);\s*setDailyFocusRequest/);
  assert.match(pos,/setTableLines\(\[draftLine\]\);\s*setDailyFocusRequest/);
- assert.match(pos,/setActiveRowId\(newLineId\);\s*setDailyFocusRequest/);
+ assert.match(pos,/setActiveRowId\(newLineId\);\s*sidebarInteractionRef\.current=false;\s*setDailyFocusRequest/);
+});
+
+test('a new user gesture invalidates delayed native keyboard recovery',()=>{
+ const helper=src('src/utils/desktopKeyboardRecovery.ts');
+ assert.match(helper,/document\.addEventListener\('focusin',event=>\{\s*generation\+\+/);
+ assert.match(helper,/document\.addEventListener\('pointerdown',event=>\{\s*generation\+\+/);
+ assert.match(helper,/if\(!ok\|\|attempt!==generation\|\|!document\.hasFocus\(\)\)return/);
+ assert.match(helper,/if\(!canFocus\(field\)\)return/);
 });
