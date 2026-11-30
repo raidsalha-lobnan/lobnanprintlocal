@@ -3147,3 +3147,25 @@ td.empty-row-shaded {
  [data-pos-daily-invoices] .daily-invoice-marker-label{display:block;width:max-content;max-width:100%;font-size:9px;font-weight:800;line-height:1.15;color:#92400e;margin-inline:auto}
  [data-pos-daily-invoices] [data-daily-invoice-marker="editing"] .daily-invoice-marker-label{color:#1d4ed8}
 }
+
+/* Compact Telegram entry: labels alongside fields; no nested modal chrome. */
+.qv-frame{width:100%;max-width:560px;margin:0 auto;background:#fff;border:1px solid #cbd5e1;border-radius:9px;padding:6px;display:flex;flex-direction:column;gap:5px;font-size:12px;color:#172b44}
+.qv-header,.qv-tabs,.qv-footer,.qv-choice{display:flex;align-items:center;gap:5px}
+.qv-header{justify-content:space-between;padding:3px 5px}
+.qv-header button{padding:2px 9px;font-size:19px}
+.qv-tabs button,.qv-choice button,.qv-footer button{flex:1;min-width:0;border:1px solid #cbd5e1;border-radius:5px;padding:6px 3px;font-weight:700;white-space:nowrap}
+.qv-tabs button[aria-pressed=true],.qv-choice button[aria-pressed=true]{background:#17466d;color:white;border-color:#17466d}
+.qv-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:5px;align-items:center}
+.qv-field{display:flex;gap:4px;align-items:center;min-width:0}
+.qv-wide{grid-column:1/-1}
+.qv-label{flex:0 0 auto;min-width:35px;font-weight:700;font-size:11px;white-space:nowrap}
+.qv-wide.qv-field .qv-label{width:47px}
+.qv-input{flex:1;min-width:0}
+.qv-input input:not([type=checkbox]),.qv-input select{width:100%;min-width:0;height:32px;padding:3px 5px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;background:#fff}
+.qv-input input[placeholder*="الكود"]{padding-inline:28px!important}
+.qv-choice button{padding:5px 2px}
+.qv-summary,.qv-warning,.qv-error{padding:5px 6px;border-radius:4px;background:#eef5fa;line-height:1.4;font-size:11px}
+.qv-warning{background:#fff3cd;color:#92400e}.qv-error{background:#fee2e2;color:#991b1b}
+.qv-footer{position:sticky;bottom:0;background:#fff;padding:3px 0}
+.qv-footer .qv-save{background:#047857;color:#fff}.qv-frame[data-telegram-quick-voucher=payment] .qv-save{background:#be123c}.qv-footer .qv-pdf{background:#1d4ed8;color:white}
+@media(max-width:350px){.qv-label{font-size:10px;min-width:28px}.qv-body{gap:3px}.qv-input input:not([type=checkbox]),.qv-input select{font-size:11px;padding:2px}.qv-frame{padding:4px}}
