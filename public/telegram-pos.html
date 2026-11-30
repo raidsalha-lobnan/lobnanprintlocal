@@ -51,6 +51,23 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
 </section>
 
 
+<section id="voucherPanel" class="panel hidden">
+ <style>
+ #voucherPanel{padding:8px;margin:0}#voucherPanel .vrow{display:flex;align-items:center;gap:5px;min-width:0}#voucherPanel .vfield{display:flex;align-items:center;flex:1;gap:4px;min-width:0}#voucherPanel label{margin:0;min-width:40px;white-space:nowrap;font-size:12px}#voucherPanel input,#voucherPanel select{min-height:34px;height:34px;padding:4px 6px;min-width:0;flex:1}#voucherPanel button{min-height:34px;padding:4px 8px}#voucherPanel .vbody{display:grid;gap:6px}#voucherPanel .vrow>button{flex:1}#voucherPanel [aria-pressed=true]{background:#15384a;color:#fff}#voucherPanel .vparty{position:relative;flex:1;min-width:0}#voucherPanel #vMatches{max-height:145px;overflow:auto;position:absolute;top:100%;inset-inline:0;background:white;border:1px solid #c9d8df;z-index:12}#voucherPanel #vMatches button{display:block;text-align:right;width:100%;background:white;border-bottom:1px solid #e4ecee;border-radius:0}#voucherPanel .vfoot{display:flex;gap:5px}#voucherPanel .vfoot button{flex:1}#voucherPanel .vsum{background:#e9eff2;padding:5px;font-size:12px;border-radius:5px}body.voucher-mode main{padding:6px}body.voucher-mode .top{padding:6px 10px}body.voucher-mode .brand small{display:none}body.voucher-mode .logo{width:26px;height:26px;font-size:15px}body.voucher-mode .status{padding:5px;margin-bottom:5px}
+ </style>
+ <div class="vbody">
+  <div class="vrow"><button id="vReceipt" type="button" aria-pressed="true">سند قبض</button><button id="vPayment" type="button" aria-pressed="false">سند صرف</button></div>
+  <div class="vrow"><div class="vfield"><label for="vDate">التاريخ</label><input id="vDate" type="date"/></div><span>₪ شيكل</span></div>
+  <div class="vrow"><label id="vPartyLabel" for="vParty">العميل</label><div class="vparty"><input id="vParty" autocomplete="off" placeholder="ابحث بالاسم أو الكود"/><div id="vMatches" class="hidden"></div></div></div>
+  <div class="vrow"><div class="vfield"><label for="vAmount">المبلغ</label><input id="vAmount" type="number" min="0.01" step=".01" inputmode="decimal" placeholder="0.00"/></div><div class="vfield" id="vDiscountField"><label for="vDiscount">الخصم</label><input id="vDiscount" type="number" min="0" step=".01" inputmode="decimal" value="0"/></div></div>
+  <div class="vrow"><label>الدفع</label><button type="button" id="vCash" aria-pressed="true">نقدي</button><button type="button" id="vBank" aria-pressed="false">بنكي / محفظة</button></div>
+  <div class="vrow hidden" id="vTreasuryRow"><label for="vTreasury">الصندوق</label><select id="vTreasury"></select></div>
+  <div class="vrow hidden" id="vReferenceRow"><label for="vReference">المرجع</label><input id="vReference" placeholder="اختياري"/></div>
+  <div class="vrow"><label for="vNote">البيان</label><input id="vNote" placeholder="دفعة على الحساب"/></div>
+  <div class="vsum" id="vSummary" aria-live="polite"></div>
+  <div class="vfoot"><button type="button" class="secondary" id="vClose">إغلاق</button><button type="button" class="primary" id="vSave">اعتماد السند</button><button type="button" class="primary hidden" id="vNew">سند جديد</button></div>
+ </div>
+</section>
 <section id="cashier" class="hidden">
  <div class="panel">
   <div class="invoice-top">
@@ -183,6 +200,6 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
  <div class="actions"><button id="newButton" class="primary">➕ فاتورة أخرى</button><button id="closeButton" class="secondary">إغلاق</button></div>
 </section>
 </main>
-<script src="/telegram-pos.js?v=accounting-modes-20261114"></script>
+<script src="/telegram-pos.js?v=native-voucher-20261130"></script>
 </body>
 </html>
