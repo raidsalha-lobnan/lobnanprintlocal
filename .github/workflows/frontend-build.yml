@@ -32,3 +32,5 @@ jobs:
         run: npm run build
         env:
           VITE_SYNC_BACKEND: local-postgres
+      - name: Build shared Telegram report runtime from the same frontend
+        run: node local-server/build-report-runtime.mjs
