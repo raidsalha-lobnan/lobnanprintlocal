@@ -248,6 +248,10 @@ export const InvoicesView: React.FC<{ mode?: 'sales' | 'quotations' }> = ({mode=
         dir="rtl"
         aria-label={isQuote ? "سجل عروض الأسعار وأدواته" : "سجل فواتير المبيعات وأدواته"}
       >
+        <button type="button" data-testid="invoice-register-switch" onClick={()=>setActiveTab(isQuote ? "invoices" : "quotations")} title={isQuote ? "العودة لسجل فواتير المبيعات" : "فتح سجل عروض الأسعار المستقل"} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap h-8 rounded-md border border-teal-700 bg-teal-700 px-2 text-xs font-bold text-white hover:bg-teal-800 print:hidden">
+          <FileText className="h-3.5 w-3.5 shrink-0" />
+          {isQuote ? "فواتير المبيعات" : "عروض الأسعار"}
+        </button>
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overflow-y-hidden whitespace-nowrap">
         <div className="flex shrink-0 items-center gap-2 border-l border-slate-200 pl-3">
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-700">
@@ -258,7 +262,6 @@ export const InvoicesView: React.FC<{ mode?: 'sales' | 'quotations' }> = ({mode=
           </h2>
         </div>
 
-        <button type="button" onClick={()=>setActiveTab(isQuote ? "invoices" : "quotations")} className="shrink-0 h-9 rounded-lg border border-teal-300 bg-teal-50 px-2 text-xs font-bold text-teal-900 hover:bg-teal-100">{isQuote ? "فواتير المبيعات" : "عروض الأسعار"}</button>
         <div className="relative min-w-[175px] max-w-[280px] flex-[1_1_190px]">
           <Search className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
@@ -387,7 +390,7 @@ export const InvoicesView: React.FC<{ mode?: 'sales' | 'quotations' }> = ({mode=
           dir="rtl" aria-label="التنقل بين صفحات فواتير المبيعات" data-testid="sales-invoices-pagination">
           <span className="whitespace-nowrap rounded bg-slate-50 px-2 py-1 font-bold tabular-nums text-slate-700"
             title="إجمالي عدد فواتير المبيعات المعتمدة في قاعدة البيانات" data-testid="sales-invoices-total-count">
-            {isQuote ? "إجمالي العروض:" : "إجمالي الفواتير:"} {confirmedInvoices.length}
+            {isQuote ? <>إجمالي العروض: {confirmedInvoices.length}</> : <>إجمالي الفواتير: {confirmedInvoices.length}</>}
           </span>
           {(localPendingInvoices>0||localBlockedInvoices>0)&&
             <button type="button" onClick={openConflictModal}
