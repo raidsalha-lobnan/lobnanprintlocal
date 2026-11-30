@@ -62,3 +62,9 @@ test('UI awaits durable enqueue before sending; server rejects changed owner and
  assert.match(ui,/await outbox\.confirm\(r\.id,receipt\)/);
  assert.match(server,/MINI_QUEUE_OWNER_CHANGED/);assert.match(server,/body=EXCLUDED\.body/);assert.match(server,/same_body===true/);
 });
+
+test('clearing stays pending until its official clearing record acknowledgement',async()=>{
+ const q=createOutbox(await openIndexedStore(new IDBFactory()),owner);await q.put(id,'clearing',{source:{type:'customer',id:'c1'},target:{type:'employee',id:'e1'},amount:100});
+ await assert.rejects(q.confirm(id,{ok:true,draftId:id,voucherId:'vch-tg-'+id,voucherNumber:'CLR-2026-001'}),/OFFICIAL_CONFIRMATION_REQUIRED/);
+ assert.equal((await q.read(id)).status,'pending');await q.confirm(id,{ok:true,draftId:id,voucherId:'clr-transfer-'+id,voucherNumber:'CLR-2026-001'});assert.equal((await q.read(id)).status,'confirmed');
+});

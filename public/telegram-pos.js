@@ -98,7 +98,7 @@ async function refreshQueue(){
   const rows=el('queueRows');rows.replaceChildren();
   for(const r of records){
    const row=document.createElement('div');row.style.cssText='border-top:1px solid #dce5e8;padding:4px;overflow-wrap:anywhere';
-   const b=r.body;row.textContent=(r.kind==='voucher'?(b.type==='receipt'?'قبض':'صرف'):({sale:'مبيعات',purchase:'مشتريات',expense:'مصروفات',print:'أمر طباعة'}[b.documentType]||'فاتورة'))+' | '+(b.date||'')+' | '+(b.customerName||b.partyId||'')+' | '+(r.status==='draft'?'مسودة غير معتمدة':'بانتظار الترحيل');
+   const b=r.body;row.textContent=(r.kind==='clearing'?'مقاصة':r.kind==='voucher'?(b.type==='receipt'?'قبض':'صرف'):({sale:'مبيعات',purchase:'مشتريات',expense:'مصروفات',print:'أمر طباعة'}[b.documentType]||'فاتورة'))+' | '+(b.date||'')+' | '+(b.customerName||b.partyId||'')+' | '+(r.status==='draft'?'مسودة غير معتمدة':'بانتظار الترحيل');
    if(r.status==='draft'&&r.kind==='invoice'&&!voucherMode){
     const button=document.createElement('button');button.type='button';button.textContent='استكمال';button.style.cssText='min-height:26px;padding:2px 5px';
     button.onclick=()=>{if(state.busy)return;if(state.lines.length&&!confirm('استكمال المسودة بدل المدخلات الحالية غير المحفوظة؟'))return;void restoreInvoiceDraft(r.id,b);el('queueList').classList.add('hidden');};
@@ -125,6 +125,7 @@ async function flushQueue(){
      el('success').querySelector('h2').textContent='تم الحفظ في PostgreSQL';
      el('success').querySelector('.hint').textContent='تم استلام الرقم الرسمي من السيرفر.';
     }
+    if(r.kind==='clearing'&&cId===r.id)msg('تم اعتماد المقاصة '+receipt.voucherNumber,'success');
     if(r.kind==='voucher'&&vId===r.id)msg('تم اعتماد '+receipt.voucherNumber+' — '+receipt.partyName,'success');
    }catch(error){
     serverConnected=Boolean(error.httpStatus&&error.httpStatus<500);
@@ -699,7 +700,7 @@ el('newButton').addEventListener('click',startNew);
 el('closeButton').addEventListener('click',()=>telegram?.close?.());
 // Voucher mode shares the exact existing signed Telegram session and pairing.
 let vData=null,vKind='receipt',vMethod='cash',vPartyId='',vId='',vBusy=false,vPending=null;
-const vfields=['vReceipt','vPayment','vDate','vParty','vAmount','vDiscount','vCash','vBank','vTreasury','vReference','vNote'];
+const vfields=['vReceipt','vPayment','vClearing','vDate','vParty','vSub','vAmount','vDiscount','vCash','vBank','vTreasury','vReference','vNote'];
 function vSummary(){
  const party=(vKind==='receipt'?vData?.parties:vData?.suppliers)?.find(p=>p.id===vPartyId);
  const amount=Number(el('vAmount').value)||0,discount=vKind==='receipt'?(Number(el('vDiscount').value)||0):0;
@@ -714,13 +715,14 @@ function vSetMethod(method){
  el('vTreasury').value='';vSummary();
 }
 function vSetKind(kind){
+ el('vStandard').classList.remove('hidden');el('cForm').classList.add('hidden');el('vClearing').setAttribute('aria-pressed','false');
  vKind=kind;vPartyId='';el('vParty').value='';el('vMatches').classList.add('hidden');
  el('vReceipt').setAttribute('aria-pressed',String(kind==='receipt'));
  el('vPayment').setAttribute('aria-pressed',String(kind==='payment'));
  el('vPartyLabel').textContent=kind==='receipt'?'العميل':'المورد';
  el('vNoteLabel').textContent=kind==='receipt'?'ملاحظة القبض':'ملاحظة الصرف';
  el('vNote').placeholder=kind==='receipt'?'دفعة على الحساب':'سداد دفعة للمورد';
- el('vDiscountField').classList.toggle('hidden',kind==='payment');el('vDiscount').value='0';vSummary();
+ el('vDiscountField').classList.toggle('hidden',kind==='payment');el('vDiscount').value='0';vSubOptions();vSummary();
 }
 async function restoreInvoiceDraft(id,b){
  try{
@@ -734,24 +736,30 @@ async function restoreInvoiceDraft(id,b){
   renderLines();show('cashier');msg('تم استكمال المسودة المحلية.');
  }catch(error){msg('المسودة ما زالت محفوظة؛ تعذر استكمال العرض: '+error.message,'error');}
 }
+function vSubOptions(){
+ const children=vKind==='receipt'?(vData?.subCustomers||[]).filter(p=>p.parentPartyId===vPartyId):[];
+ el('vSub').replaceChildren(new Option('بدون فرعي',''),...children.map(p=>new Option(p.name,p.id)));
+ el('vSubRow').classList.toggle('hidden',!children.length);
+}
 function vSearch(){
  if(vPending)return;
  const q=el('vParty').value.trim().toLowerCase();
  const list=(vKind==='receipt'?vData.parties:vData.suppliers)||[];
  const matches=list.filter(p=>p.code!=='CUST-0001'&&(!q||String(p.name).toLowerCase().includes(q)||String(p.code).toLowerCase().includes(q))).slice(0,15);
  const root=el('vMatches');root.replaceChildren();
- for(const p of matches){const b=document.createElement('button');b.type='button';b.textContent=p.name+' — '+p.code;b.onclick=()=>{vPartyId=p.id;el('vParty').value=p.name;root.classList.add('hidden');vSummary();};root.append(b);}
+ for(const p of matches){const b=document.createElement('button');b.type='button';b.textContent=p.name+' — '+p.code;b.onclick=()=>{vPartyId=p.id;el('vParty').value=p.name;root.classList.add('hidden');vSubOptions();vSummary();};root.append(b);}
  root.classList.toggle('hidden',!matches.length);
 }
 function openVoucher(result){
  vData=result;vId=crypto.randomUUID();vPending=null;vBusy=false;
- if(!result.canReceipts&&!result.canPayments){show('notTelegram');msg('لا توجد صلاحية لإدخال السندات.','error');return;}
+ if(!result.canReceipts&&!result.canPayments&&!result.canClearings){show('notTelegram');msg('لا توجد صلاحية لإدخال السندات.','error');return;}
  show('voucherPanel');msg('السندات المالية');
  for(const id of vfields)el(id).disabled=false;
- el('vReceipt').disabled=!result.canReceipts;el('vPayment').disabled=!result.canPayments;
+ el('vReceipt').disabled=!result.canReceipts;el('vPayment').disabled=!result.canPayments;el('vClearing').disabled=!result.canClearings;
  el('vDate').value=todayLocal();el('vAmount').value='';el('vNote').value='';el('vReference').value='';
  el('vTreasury').replaceChildren(new Option('اختر الصندوق',''),...(result.treasuries||[]).filter(t=>t.type!=='cash_box'&&t.accountCode!=='CASH-1101').map(t=>new Option(t.name,t.accountCode)));
  vSetKind(result.canReceipts?'receipt':'payment');vSetMethod('cash');
+ if(!result.canReceipts&&!result.canPayments&&result.canClearings)openClearing();
  el('vNew').classList.add('hidden');el('vSave').classList.remove('hidden');el('vSave').disabled=false;
 }
 async function vSave(){
@@ -759,7 +767,7 @@ async function vSave(){
  if(!vPending){
   const amount=Number(el('vAmount').value),discount=vKind==='receipt'?Number(el('vDiscount').value||0):0;
   if(!vPartyId||!el('vDate').value||!Number.isFinite(amount)||amount<=0||!Number.isFinite(discount)||discount<0||(vMethod!=='cash'&&!el('vTreasury').value)){msg('أكمل بيانات السند واختر الجهة والصندوق.','error');return;}
-  vPending={type:vKind,date:el('vDate').value,partyId:vPartyId,amount,discount,method:vMethod,treasuryCode:el('vTreasury').value,description:el('vNote').value,paymentNotes:el('vReference').value};
+  vPending={type:vKind,date:el('vDate').value,partyId:vPartyId,...(vKind==='receipt'&&el('vSub').value?{subCustomerId:el('vSub').value}:{}),amount,discount,method:vMethod,treasuryCode:el('vTreasury').value,description:el('vNote').value,paymentNotes:el('vReference').value};
  }
  vBusy=true;for(const id of vfields)el(id).disabled=true;el('vSave').disabled=true;
  msg('جارٍ الاعتماد المركزي...');
@@ -777,11 +785,77 @@ async function vSave(){
 }
 el('vReceipt').onclick=()=>vSetKind('receipt');el('vPayment').onclick=()=>vSetKind('payment');
 el('vCash').onclick=()=>vSetMethod('cash');el('vBank').onclick=()=>vSetMethod('bank_transfer');
-el('vParty').onfocus=vSearch;el('vParty').oninput=()=>{vPartyId='';vSearch();vSummary();};
+el('vParty').onfocus=vSearch;el('vParty').oninput=()=>{vPartyId='';vSubOptions();vSearch();vSummary();};
 for(const id of ['vAmount','vDiscount'])el(id).oninput=vSummary;
 el('vSave').onclick=vSave;el('vNew').onclick=()=>{if(vBusy)return;el('vSave').textContent='اعتماد السند';openVoucher(vData);};
 el('vClose').onclick=()=>telegram?.close?.();
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.vparty'))el('vMatches').classList.add('hidden');});
+let cId='',cPending=null,cBusy=false;
+const cFields=['cSourceType','cSourceQuery','cSource','cSourceSub','cTargetType','cTargetQuery','cTarget','cTargetSub','cSide','cSwap','cAmount','cDate','cReason','cNotes'];
+function cList(kind){return kind==='customer'?vData?.parties||[]:kind==='supplier'?vData?.suppliers||[]:vData?.employees||[];}
+function cOptions(side,selected='',sub=''){
+ const type=el('c'+side+'Type').value,query=el('c'+side+'Query').value.trim().toLowerCase(),list=cList(type);
+ const matches=list.filter(p=>p.code!=='CUST-0001'&&(!query||String(p.name).toLowerCase().includes(query)||String(p.code).toLowerCase().includes(query)||p.id===selected));
+ el('c'+side).replaceChildren(new Option('اختر الحساب',''),...matches.map(p=>new Option(p.name+' — '+p.code,p.id)));
+ if(matches.some(p=>p.id===selected))el('c'+side).value=selected;
+ cSubs(side,sub);
+}
+function cSubs(side,selected=''){
+ const type=el('c'+side+'Type').value,id=el('c'+side).value;
+ const children=type==='customer'?(vData?.subCustomers||[]).filter(p=>p.parentPartyId===id):[];
+ el('c'+side+'Sub').replaceChildren(new Option('بدون فرعي',''),...children.map(p=>new Option(p.name,p.id)));
+ if(children.some(p=>p.id===selected))el('c'+side+'Sub').value=selected;
+ el('c'+side+'SubRow').classList.toggle('hidden',!children.length);cSummary();
+}
+function cEndpoint(side){const type=el('c'+side+'Type').value,id=el('c'+side).value,subCustomerId=el('c'+side+'Sub').value;return {type,id,...(subCustomerId?{subCustomerId}:{})};}
+function cSummary(){
+ const a=cEndpoint('Source'),b=cEndpoint('Target'),credit=el('cSide').value==='credit',amount=Number(el('cAmount').value)||0;
+ const describe=p=>{const row=cList(p.type).find(r=>r.id===p.id);return row?.name||'—';};
+ el('cSummary').textContent='مدين: '+describe(credit?a:b)+' | دائن: '+describe(credit?b:a)+' | '+format(amount)+' · دون حركة نقدية';
+}
+function openClearing(){
+ if(!vData?.canClearings||vBusy||cBusy)return;
+ cId=crypto.randomUUID();cPending=null;el('vStandard').classList.add('hidden');el('cForm').classList.remove('hidden');
+ for(const id of ['vReceipt','vPayment'])el(id).setAttribute('aria-pressed','false');
+ el('vClearing').setAttribute('aria-pressed','true');
+ for(const id of cFields)el(id).disabled=false;
+ el('cSourceType').value='customer';el('cTargetType').value='supplier';
+ el('cSourceQuery').value='';el('cTargetQuery').value='';el('cSide').value='debit';
+ el('cAmount').value='';el('cDate').value=todayLocal();el('cReason').value='';el('cNotes').value='';
+ cOptions('Source');cOptions('Target');cSummary();
+ el('cSave').textContent='اعتماد المقاصة';el('cSave').classList.remove('hidden');el('cNew').classList.add('hidden');msg('سند مقاصة وتحويل حسابات');
+}
+for(const side of ['Source','Target']){
+ el('c'+side+'Type').onchange=()=>{el('c'+side+'Query').value='';cOptions(side);};
+ el('c'+side+'Query').oninput=()=>cOptions(side,el('c'+side).value,el('c'+side+'Sub').value);
+ el('c'+side).onchange=()=>cSubs(side);
+}
+el('cSide').onchange=cSummary;el('cAmount').oninput=cSummary;
+el('cSwap').onclick=()=>{
+ const a=cEndpoint('Source'),b=cEndpoint('Target');
+ for(const [side,p] of [['Source',b],['Target',a]]){el('c'+side+'Type').value=p.type;el('c'+side+'Query').value='';cOptions(side,p.id,p.subCustomerId);}
+ cSummary();
+};
+async function cSave(){
+ if(cBusy)return;
+ if(!cPending){
+  const source=cEndpoint('Source'),target=cEndpoint('Target'),amount=Number(el('cAmount').value),reason=el('cReason').value.trim();
+  if(!source.id||!target.id||!Number.isFinite(amount)||amount<=0||!reason||!el('cDate').value){msg('اختر الطرفين وأدخل المبلغ والتاريخ والبيان.','error');return;}
+  if(source.id===target.id&&String(source.subCustomerId||'')===String(target.subCustomerId||'')){msg('لا يمكن المقاصة مع نفس الحساب.','error');return;}
+  if(!confirm('تأكيد اتجاه التحويل والمبلغ؟ سيُحفظ قيد متوازن دون حركة نقدية.'))return;
+  cPending={source,target,amount,date:el('cDate').value,balanceSide:el('cSide').value,reason,notes:el('cNotes').value};
+ }
+ cBusy=true;for(const id of cFields)el(id).disabled=true;el('cSave').disabled=true;
+ for(const id of ['vReceipt','vPayment','vClearing'])el(id).disabled=true;
+ try{
+  await enqueue(cId,'clearing',cPending,true);
+  msg('المقاصة محفوظة محليًا — بانتظار الترحيل.');el('cSave').classList.add('hidden');el('cNew').classList.remove('hidden');void flushQueue();
+  el('vReceipt').disabled=!vData.canReceipts;el('vPayment').disabled=!vData.canPayments;el('vClearing').disabled=!vData.canClearings;
+ }catch(error){msg('تعذر تأكيد الحفظ المحلي؛ أعد المحاولة ولا تغلق الشاشة: '+error.message,'error');}
+ finally{cBusy=false;el('cSave').disabled=false;}
+}
+el('vClearing').onclick=()=>{if(!vBusy&&(!vPending||!el('vNew').classList.contains('hidden')))openClearing();};
+el('cSave').onclick=cSave;el('cNew').onclick=openClearing;el('cClose').onclick=()=>{if(!cBusy)telegram?.close?.();};
 let launchBusy=false;
 for(const button of el('launcherPanel').querySelectorAll('[data-launch]'))button.onclick=async()=>{
  if(launchBusy)return;

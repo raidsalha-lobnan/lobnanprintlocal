@@ -17,7 +17,9 @@ export function normalizeMiniVoucher(input){
  if(typeof treasuryCode!=='string'||!/^CASH-\d{4,}$/.test(treasuryCode)||(method!=='cash'&&treasuryCode==='CASH-1101'))fail('MINI_VOUCHER_TREASURY_REQUIRED');
  // This mini entry initially shares the existing Telegram cashier's ILS-only currency.
  if(input.currency&&input.currency!=='ILS')fail('MINI_VOUCHER_CURRENCY_NOT_SUPPORTED');
- return {type,date,partyId,amount,discount,method,treasuryCode,description:str(input.description,1200),paymentNotes:str(input.paymentNotes??input.reference,1000)};
+ const subCustomerId=input.subCustomerId;
+ if(subCustomerId&&(type!=='receipt'||typeof subCustomerId!=='string'||!/^[-a-zA-Z0-9_]{1,180}$/.test(subCustomerId)))fail('MINI_VOUCHER_SUBCUSTOMER_INVALID');
+ return {type,date,partyId,amount,discount,method,treasuryCode,description:str(input.description,1200),paymentNotes:str(input.paymentNotes??input.reference,1000),...(subCustomerId?{subCustomerId}:{})};
 }
 export function miniPaymentChanges({voucher,party,treasury,liquid,payable,now}){
  const amount=voucher.amount,base=voucher.baseAmount,t=treasury.value;
@@ -55,6 +57,11 @@ export async function commitMiniVoucher(service,auth,draftId,input){
   if(treasury.value.status!=='active'||(body.method==='cash'?treasury.value.type!=='cash_box':treasury.value.type==='cash_box'))fail('MINI_VOUCHER_TREASURY_INVALID',409);
   const liquid=one('accounts',v=>v.code===(body.method==='cash'?'1101':'1102'));
   const partyAccount=one('accounts',v=>v.code===(body.type==='receipt'?'1201':'2101'));
+  let subCustomer;
+  if(body.subCustomerId){
+   subCustomer=(await client.query("SELECT value FROM sync_records WHERE workspace=$1 AND entity='parties' AND record_id=$2",[workspace,body.subCustomerId])).rows[0]?.value;
+   if(!subCustomer||subCustomer.isSubCustomer!==true||(subCustomer.parentPartyId||subCustomer.parentCustomerId)!==body.partyId||!auth.access.canRead('parties',subCustomer,body.subCustomerId))fail('MINI_VOUCHER_SUBCUSTOMER_NOT_AUTHORIZED',409);
+  }
   const now=new Date().toISOString();
   let voucherNumber='AUTO-RECEIPT';
   if(body.type==='payment'){
@@ -64,7 +71,7 @@ export async function commitMiniVoucher(service,auth,draftId,input){
    if(!Number.isSafeInteger(next)||next<1||next>999999999)fail('MINI_VOUCHER_SERIAL_EXHAUSTED',409);
    voucherNumber=prefix+String(next).padStart(4,'0');
   }
-  const voucher={id,voucherNumber,type:body.type,date:body.date,partyId:party.record_id,partyName:party.value.name,partyType:body.type==='receipt'?'customer':'supplier',amount:body.amount,baseAmount:body.amount,discountAmount:body.discount,baseDiscountAmount:body.discount,currency:'ILS',currencySymbol:'₪',exchangeRate:1,paymentMethod:body.method==='cash'?'cash':treasury.value.type==='digital_wallet'?'e_wallet':'bank_transfer',treasuryAccountCode:body.treasuryCode,accountCode:body.type==='receipt'?'1201':'2101',description:body.description||(body.type==='receipt'?'دفعة على الحساب':'سداد دفعة للمورد'),transferReference:body.method==='bank_transfer'?body.paymentNotes||undefined:undefined,paymentNotes:body.paymentNotes||undefined,source:'telegram-mini-voucher',miniVoucherActor:auth.user.id,miniVoucherRequestHash:requestHash};
+  const voucher={id,voucherNumber,type:body.type,date:body.date,partyId:party.record_id,partyName:party.value.name,partyType:body.type==='receipt'?'customer':'supplier',amount:body.amount,baseAmount:body.amount,discountAmount:body.discount,baseDiscountAmount:body.discount,currency:'ILS',currencySymbol:'₪',exchangeRate:1,paymentMethod:body.method==='cash'?'cash':treasury.value.type==='digital_wallet'?'e_wallet':'bank_transfer',treasuryAccountCode:body.treasuryCode,accountCode:body.type==='receipt'?'1201':'2101',description:body.description||(body.type==='receipt'?'دفعة على الحساب':'سداد دفعة للمورد'),transferReference:body.method==='bank_transfer'?body.paymentNotes||undefined:undefined,paymentNotes:body.paymentNotes||undefined,...(subCustomer?{subCustomerId:body.subCustomerId,subCustomerName:subCustomer.name}:{}),source:'telegram-mini-voucher',miniVoucherActor:auth.user.id,miniVoucherRequestHash:requestHash};
   const changes=body.type==='receipt'?[{entity:'vouchers',id,expectedVersion:0,value:voucher}]:miniPaymentChanges({voucher,party,treasury,liquid,payable:partyAccount,now});
   const command={id:'mini-voucher-'+draftId,workspaceId:workspace,actorId:auth.user.id,createdAt:Date.parse(now),attempts:0,retryAt:0,status:'pending',changes};
   await authorizeCommand(client,workspace,auth.access,command);
