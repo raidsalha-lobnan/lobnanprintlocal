@@ -1753,7 +1753,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
               settings={settings}
               fromDate={fromDate}
               toDate={toDate}
-              showItemDetails={true}
+              showItemDetails={showStatementItemDetails}
             />
           ) : (
             <div className="text-center text-slate-500 p-8">اختر موظفًا لعرض كشف حسابه التفصيلي.</div>
