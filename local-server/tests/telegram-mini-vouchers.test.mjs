@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {normalizeMiniVoucher,miniPaymentChanges,commitMiniVoucher} from '../telegram-mini-vouchers.mjs';
+import {TELEGRAM_REPORT_COMMANDS,telegramMainInlineMenu,telegramReportsInlineMenu,telegramPersistentMainMenuKeyboard} from '../telegram-bot-menu.mjs';
+const body={type:'receipt',date:'2026-11-30',partyId:'customer-1',amount:100,discount:10,method:'cash'};
+test('native command menu has exact four choices, main menu expands report list, no reply keyboard',()=>{
+ assert.deepEqual(TELEGRAM_REPORT_COMMANDS.map(x=>x.description),['القائمة الرئيسية','فاتورة مبيعات - مشتريات - مصروفات','سند قبض - صرف','الكشوفات والتقارير']);
+ const main=telegramMainInlineMenu().inline_keyboard.flat();
+ assert.match(main[0].web_app.url,/\/telegram-pos$/);
+ assert.match(main[1].web_app.url,/\/telegram-pos\?mode=voucher$/);
+ for(const b of telegramReportsInlineMenu().inline_keyboard.flat().filter(b=>b.callback_data!=='menu_main'))assert.ok(main.some(x=>x.callback_data===b.callback_data));
+ assert.deepEqual(telegramPersistentMainMenuKeyboard(),{remove_keyboard:true});
+});
+test('voucher amounts, discount, date and treasury route are validated server side',()=>{
+ assert.equal(normalizeMiniVoucher(body).treasuryCode,'CASH-1101');
+ assert.equal(normalizeMiniVoucher({...body,method:'bank_transfer',treasuryCode:'CASH-1103'}).treasuryCode,'CASH-1103');
+ for(const invalid of [{amount:0},{amount:1.001},{date:'2026-11-31'},{type:'payment'},{method:'bank_transfer'},{method:'bank_transfer',treasuryCode:'CASH-1101'},{currency:'USD'}])assert.throws(()=>normalizeMiniVoucher({...body,...invalid}));
+});
+test('payment has balanced journal and consistent supplier and treasury balances',()=>{
+ const row=(id,value)=>({record_id:id,version:4,value});
+ const voucher={id:'voucher-1',voucherNumber:'PAY-2026-0001',date:body.date,partyName:'Supplier',amount:100,baseAmount:100,treasuryAccountCode:'CASH-1101',paymentMethod:'cash',description:'payment'};
+ const changes=miniPaymentChanges({voucher,party:row('supplier',{balance:-300}),treasury:row('treasury',{name:'Cash',balance:500,currencyBalances:{ILS:500}}),liquid:row('cash-gl',{code:'1101',name:'cash',type:'asset',balance:500}),payable:row('payable',{code:'2101',name:'payable',type:'liability',balance:300}),now:'2026-11-30T10:00:00.000Z'});
+ assert.equal(changes.length,6);
+ assert.equal(changes.find(c=>c.entity==='parties').value.balance,-200);
+ assert.equal(changes.find(c=>c.entity==='treasuries').value.balance,400);
+ const journal=changes.find(c=>c.entity==='journalEntries').value;
+ assert.equal(journal.lines.reduce((n,x)=>n+x.debit-x.credit,0),0);
+ assert.equal(changes.find(c=>c.id==='payable').value.balance,200);
+});
+test('unprivileged voucher requests never start a transaction',async()=>{
+ await assert.rejects(commitMiniVoucher({}, {access:{can:()=>false}},'1a36c2f0-e744-4fe1-8114-0a7dd204cc0b',body),/MINI_VOUCHER_PERMISSION_DENIED/);
+});
