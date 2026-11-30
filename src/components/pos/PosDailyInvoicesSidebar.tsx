@@ -525,6 +525,8 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
           <div className="flex items-center gap-1 flex-1 min-w-0">
             <span className="text-[10px] text-blue-200 font-bold shrink-0">من:</span>
             <DateInput
+              allowEmpty
+              aria-label="من تاريخ سجل الفواتير"
               value={startDate}
               onChange={e => setStartDate(e.target.value)}
               className="bg-white text-black text-[10.5px] font-mono px-1 py-0.5 rounded border border-blue-400/30 focus:outline-none cursor-pointer w-full text-center"
@@ -533,6 +535,8 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
           <div className="flex items-center gap-1 flex-1 min-w-0">
             <span className="text-[10px] text-blue-200 font-bold shrink-0">إلى:</span>
             <DateInput
+              allowEmpty
+              aria-label="إلى تاريخ سجل الفواتير"
               value={endDate}
               onChange={e => setEndDate(e.target.value)}
               className="bg-white text-black text-[10.5px] font-mono px-1 py-0.5 rounded border border-blue-400/30 focus:outline-none cursor-pointer w-full text-center"
@@ -579,6 +583,8 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
           <Search className="absolute right-2 top-1.5 w-3.5 h-3.5 text-slate-400" />
           <input
             type="text"
+            aria-label="بحث سجل فواتير اليوم"
+            autoComplete="off"
             placeholder="بحث برقم، عميل، أو مبلغ..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
