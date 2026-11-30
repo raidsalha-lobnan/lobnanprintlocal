@@ -593,7 +593,8 @@ function vSetMethod(method){
  vMethod=method;
  el('vCash').setAttribute('aria-pressed',String(method==='cash'));
  el('vBank').setAttribute('aria-pressed',String(method!=='cash'));
- for(const id of ['vTreasuryRow','vReferenceRow'])el(id).classList.toggle('hidden',method==='cash');
+ el('vTreasuryRow').classList.toggle('hidden',method==='cash');
+ el('vReference').placeholder=method==='cash'?'ملاحظة الدفع النقدي (اختياري)':'رقم الإيصال أو تفاصيل التحويل (اختياري)';
  el('vTreasury').value='';vSummary();
 }
 function vSetKind(kind){
@@ -601,6 +602,8 @@ function vSetKind(kind){
  el('vReceipt').setAttribute('aria-pressed',String(kind==='receipt'));
  el('vPayment').setAttribute('aria-pressed',String(kind==='payment'));
  el('vPartyLabel').textContent=kind==='receipt'?'العميل':'المورد';
+ el('vNoteLabel').textContent=kind==='receipt'?'ملاحظة القبض':'ملاحظة الصرف';
+ el('vNote').placeholder=kind==='receipt'?'دفعة على الحساب':'سداد دفعة للمورد';
  el('vDiscountField').classList.toggle('hidden',kind==='payment');el('vDiscount').value='0';vSummary();
 }
 function vSearch(){
@@ -628,7 +631,7 @@ async function vSave(){
  if(!vPending){
   const amount=Number(el('vAmount').value),discount=vKind==='receipt'?Number(el('vDiscount').value||0):0;
   if(!vPartyId||!el('vDate').value||!Number.isFinite(amount)||amount<=0||!Number.isFinite(discount)||discount<0||(vMethod!=='cash'&&!el('vTreasury').value)){msg('أكمل بيانات السند واختر الجهة والصندوق.','error');return;}
-  vPending={type:vKind,date:el('vDate').value,partyId:vPartyId,amount,discount,method:vMethod,treasuryCode:el('vTreasury').value,description:el('vNote').value,reference:el('vReference').value};
+  vPending={type:vKind,date:el('vDate').value,partyId:vPartyId,amount,discount,method:vMethod,treasuryCode:el('vTreasury').value,description:el('vNote').value,paymentNotes:el('vReference').value};
  }
  vBusy=true;for(const id of vfields)el(id).disabled=true;el('vSave').disabled=true;
  msg('جارٍ الاعتماد المركزي...');
