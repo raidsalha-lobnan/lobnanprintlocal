@@ -1,8 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import crypto from 'node:crypto';
-import {spawn} from 'node:child_process';
+import {renderTrustedPrintHtml} from './print-surface-pdf.mjs';
 import {renderReport,renderSalesReport} from './report-ssr.compiled.mjs';
 import {settingsVisibleToUser} from './workspace-settings-public.mjs';
 import {hydrateOriginalPrintPhotos} from './print-image-originals.mjs';
@@ -15,22 +14,20 @@ const entities=['accounts','settings','invoices','salesReturns','purchases','pur
  'vouchers','printOrders','parties','inventory','employees','payrollSheets','treasuries',
  'journalEntries','currencies','employeeAdvances','employeeDeductions',
  'employeeIncentives','debtClearings','expenses'];
-const chrome='C:/Program Files/Google/Chrome/Application/chrome.exe';
-const project=path.resolve(import.meta.dirname,'..');
 const outputCss=path.join(import.meta.dirname,'report-styles.css');
-const escape=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
-async function runChrome(htmlPath,pdfPath,virtualTime=2500){
- const args=['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check',
-  '--disable-extensions','--disable-background-networking','--allow-file-access-from-files',
-  '--user-data-dir='+path.join(path.dirname(htmlPath),'chrome-private-profile'),
-  '--virtual-time-budget='+virtualTime,'--print-to-pdf='+pdfPath,'--no-pdf-header-footer',
-  'file:///'+htmlPath.replaceAll('\\','/')];
- await new Promise((resolve,reject)=>{
-  const p=spawn(chrome,args,{windowsHide:true,stdio:'ignore'});
-  const timer=setTimeout(()=>{p.kill();reject(new Error('OFFICIAL_REPORT_CHROME_TIMEOUT'));},70000);
-  p.once('exit',code=>{clearTimeout(timer);code===0?resolve():reject(new Error('OFFICIAL_REPORT_CHROME_EXIT_'+code))});
-  p.once('error',error=>{clearTimeout(timer);reject(new Error('OFFICIAL_REPORT_CHROME_UNAVAILABLE'))});
- });
+const runtimeDir=path.join(import.meta.dirname,'node_modules','.lobnan-report-runtime');
+async function currentReportRuntime(){
+ try{
+  const css=await fs.readFile(path.join(runtimeDir,'report-styles.css'),'utf8');
+  const {pathToFileURL}=await import('node:url');
+  const template=await import(pathToFileURL(path.join(runtimeDir,'report-ssr.compiled.mjs')).href);
+  return {css,renderReport:template.renderReport,renderSalesReport:template.renderSalesReport};
+ }catch(error){
+  if(error.code!=='ENOENT'&&error.code!=='ERR_MODULE_NOT_FOUND')throw error;
+  // Older installations retain the bundled template until the operator
+  // builds the synchronized report runtime during the next server update.
+  return {css:await fs.readFile(outputCss,'utf8'),renderReport,renderSalesReport};
+ }
 }
 async function settingsAndRecords(pool,workspace,access){
  const client=await pool.connect();
@@ -97,29 +94,24 @@ export async function generateOfficialReportPdf({pool,workspace,access,driveStor
  // The snapshot is temporary; hydrate originals only for the authorized
  // invoice rows in this report and never alter PostgreSQL/Drive state.
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'lobnan-official-report-'));
- const htmlPath=path.join(dir,'report.html'),pdfPath=path.join(dir,'report.pdf');
  try{
+  const runtime=await currentReportRuntime();
   if(showImages&&driveStorage&&['customer_statement','supplier_statement'].includes(type)){
    await hydrateOriginalPrintPhotos(snapshot,{
-    type,partyId,fromDate,toDate,workspace,dir,
+    type,partyId,fromDate,toDate,workspace,dir,inlineData:true,
     findAttachment:(ws,id)=>findUploadedAttachment(pool,ws,id),
     downloadAttachment:(id,maxBytes)=>driveStorage.download(id,maxBytes)
    });
   }
  const result=type==='sales_report'
-  ?{html:renderSalesReport(snapshot,{fromDate,toDate,periodLabel:fromDate||toDate?(fromDate||'')+' - '+(toDate||''):'كامل الفترة'}),hasReport:true}
-  :renderReport(snapshot,{type,partyId,subPartyId,employeeId,fromDate,toDate,showItemDetails,showImages});
+  ?{html:runtime.renderSalesReport(snapshot,{fromDate,toDate,periodLabel:fromDate||toDate?(fromDate||'')+' - '+(toDate||''):'كامل الفترة'}),hasReport:true}
+  :runtime.renderReport(snapshot,{type,partyId,subPartyId,employeeId,fromDate,toDate,showItemDetails,showImages});
  if(!result.hasReport)throw new Error('OFFICIAL_REPORT_MARKUP_NOT_FOUND');
- const css=await fs.readFile(outputCss,'utf8').catch(()=>{throw new Error('OFFICIAL_REPORT_STYLESHEET_MISSING')});
-  const document=type==='sales_report'?result.html:`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"/><style>${css}</style>
-   <style>@page{size:A4 portrait;margin:6mm}html,body{background:#fff!important;color:#111!important;margin:0!important;padding:0!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
-   .report-a4-container{box-shadow:none!important;max-width:none!important;width:100%!important;margin:0!important;padding:0!important;break-inside:auto!important}
-   img{max-width:100%}</style></head><body><main id="reportRoot">${result.html}</main>
-   <script>const report=document.querySelector('.report-a4-container');
-     if(report){document.body.replaceChildren(report);document.documentElement.dataset.printReady='true';}</script></body></html>`;
-  await fs.writeFile(htmlPath,document,'utf8');
-  await runChrome(htmlPath,pdfPath,type==='sales_report'?12000:15000);
-  const pdf=await fs.readFile(pdfPath);
+ const css=runtime.css;
+ const csp='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; connect-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\'">';
+ const document=type==='sales_report'?result.html.replace('<head>','<head>'+csp):`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"/>${csp}<style>${css}</style></head><body><main id="reportRoot">${result.html}</main>
+ <script>const report=document.querySelector('.report-a4-container');if(report){const shell=document.createElement('div');shell.className='reports-dashboard';shell.append(report);document.body.replaceChildren(shell);document.documentElement.dataset.printReady='true';}</script></body></html>`;
+ const pdf=await renderTrustedPrintHtml(document,{trustedScripts:true,waitForReady:true});
   if(pdf.length<500||pdf.length>60_000_000||pdf.toString('ascii',0,5)!=='%PDF-')
     throw new Error('OFFICIAL_REPORT_PDF_INVALID');
   return {pdf,filename:type+'_'+(fromDate||'all')+'_'+(toDate||'now')+'.pdf'};
