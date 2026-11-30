@@ -4,6 +4,8 @@
 'use strict';
 const telegram=window.Telegram?.WebApp;
 const initData=telegram?.initData||'';
+const voucherMode=new URLSearchParams(location.search).get('mode')==='voucher';
+if(voucherMode)document.body.classList.add('voucher-mode');
 const API='https://lobnan-api.shares.zrok.io/api/v1/telegram/mini/';
 const el=id=>document.getElementById(id);
 const format=v=>'₪ '+Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -22,13 +24,13 @@ const msg=(text,kind='')=>{
  const x=el('status');x.textContent=text;x.className='status '+kind;
 };
 const show=(name)=>{
- for(const id of ['notTelegram','pairPanel','sessionExpired','cashier','success'])
+ for(const id of ['notTelegram','pairPanel','sessionExpired','cashier','success','voucherPanel'])
   el(id).classList.toggle('hidden',name!==id);
 };
 const api=async(path,payload={})=>{
  if(!initData)throw Error('TELEGRAM_MINI_AUTH_REQUIRED');
  const controller=new AbortController();
- const abort=setTimeout(()=>controller.abort(),path==='commit'?90000:22000);
+ const abort=setTimeout(()=>controller.abort(),(path==='commit'||path==='voucher/commit')?90000:22000);
  try{
   const response=await fetch(API+path,{
    method:'POST',headers:{'Content-Type':'application/json','skip_zrok_interstitial':'1'},
@@ -297,6 +299,7 @@ const initQuick=async()=>{
 const bootstrap=async()=>{
  try{
   const result=await api('bootstrap');
+  if(voucherMode){openVoucher(result);return;}
   el('invoiceDate').value=todayLocal();
   state.customers=result.parties||[];
   state.suppliers=result.suppliers||[];
@@ -578,6 +581,74 @@ el('draftButton').addEventListener('click',()=>draft(false));
 el('saveButton').addEventListener('click',()=>draft(true));
 el('newButton').addEventListener('click',startNew);
 el('closeButton').addEventListener('click',()=>telegram?.close?.());
+// Voucher mode shares the exact existing signed Telegram session and pairing.
+let vData=null,vKind='receipt',vMethod='cash',vPartyId='',vId='',vBusy=false,vPending=null;
+const vfields=['vReceipt','vPayment','vDate','vParty','vAmount','vDiscount','vCash','vBank','vTreasury','vReference','vNote'];
+function vSummary(){
+ const party=(vKind==='receipt'?vData?.parties:vData?.suppliers)?.find(p=>p.id===vPartyId);
+ const amount=Number(el('vAmount').value)||0,discount=vKind==='receipt'?(Number(el('vDiscount').value)||0):0;
+ el('vSummary').textContent=(party?'الرصيد المسجل: '+format(party.balance)+' · ':'')+'التسوية: '+format(amount+discount)+(vMethod==='cash'?' · الصندوق الرئيسي':'');
+}
+function vSetMethod(method){
+ vMethod=method;
+ el('vCash').setAttribute('aria-pressed',String(method==='cash'));
+ el('vBank').setAttribute('aria-pressed',String(method!=='cash'));
+ for(const id of ['vTreasuryRow','vReferenceRow'])el(id).classList.toggle('hidden',method==='cash');
+ el('vTreasury').value='';vSummary();
+}
+function vSetKind(kind){
+ vKind=kind;vPartyId='';el('vParty').value='';el('vMatches').classList.add('hidden');
+ el('vReceipt').setAttribute('aria-pressed',String(kind==='receipt'));
+ el('vPayment').setAttribute('aria-pressed',String(kind==='payment'));
+ el('vPartyLabel').textContent=kind==='receipt'?'العميل':'المورد';
+ el('vDiscountField').classList.toggle('hidden',kind==='payment');el('vDiscount').value='0';vSummary();
+}
+function vSearch(){
+ if(vPending)return;
+ const q=el('vParty').value.trim().toLowerCase();
+ const list=(vKind==='receipt'?vData.parties:vData.suppliers)||[];
+ const matches=list.filter(p=>p.code!=='CUST-0001'&&(!q||String(p.name).toLowerCase().includes(q)||String(p.code).toLowerCase().includes(q))).slice(0,15);
+ const root=el('vMatches');root.replaceChildren();
+ for(const p of matches){const b=document.createElement('button');b.type='button';b.textContent=p.name+' — '+p.code;b.onclick=()=>{vPartyId=p.id;el('vParty').value=p.name;root.classList.add('hidden');vSummary();};root.append(b);}
+ root.classList.toggle('hidden',!matches.length);
+}
+function openVoucher(result){
+ vData=result;vId=crypto.randomUUID();vPending=null;vBusy=false;
+ if(!result.canReceipts&&!result.canPayments){show('notTelegram');msg('لا توجد صلاحية لإدخال السندات.','error');return;}
+ show('voucherPanel');msg('السندات المالية');
+ for(const id of vfields)el(id).disabled=false;
+ el('vReceipt').disabled=!result.canReceipts;el('vPayment').disabled=!result.canPayments;
+ el('vDate').value=todayLocal();el('vAmount').value='';el('vNote').value='';el('vReference').value='';
+ el('vTreasury').replaceChildren(new Option('اختر الصندوق',''),...(result.treasuries||[]).filter(t=>t.type!=='cash_box'&&t.accountCode!=='CASH-1101').map(t=>new Option(t.name,t.accountCode)));
+ vSetKind(result.canReceipts?'receipt':'payment');vSetMethod('cash');
+ el('vNew').classList.add('hidden');el('vSave').classList.remove('hidden');el('vSave').disabled=false;
+}
+async function vSave(){
+ if(vBusy)return;
+ if(!vPending){
+  const amount=Number(el('vAmount').value),discount=vKind==='receipt'?Number(el('vDiscount').value||0):0;
+  if(!vPartyId||!el('vDate').value||!Number.isFinite(amount)||amount<=0||!Number.isFinite(discount)||discount<0||(vMethod!=='cash'&&!el('vTreasury').value)){msg('أكمل بيانات السند واختر الجهة والصندوق.','error');return;}
+  vPending={type:vKind,date:el('vDate').value,partyId:vPartyId,amount,discount,method:vMethod,treasuryCode:el('vTreasury').value,description:el('vNote').value,reference:el('vReference').value};
+ }
+ vBusy=true;for(const id of vfields)el(id).disabled=true;el('vSave').disabled=true;
+ msg('جارٍ الاعتماد المركزي...');
+ try{
+  const r=await api('voucher/commit',{draftId:vId,body:vPending});
+  msg('تم اعتماد '+r.voucherNumber+' — '+r.partyName+' — '+format(r.amount),'success');
+  el('vSave').classList.add('hidden');el('vNew').classList.remove('hidden');
+ }catch(error){
+  // An interrupted acknowledgement must retry exactly the same UUID and values.
+  msg('لم يصل تأكيد الحفظ. أعد محاولة نفس السند: '+String(error.message||error),'error');
+  el('vSave').textContent='إعادة محاولة التأكيد';
+ }finally{vBusy=false;el('vSave').disabled=false;}
+}
+el('vReceipt').onclick=()=>vSetKind('receipt');el('vPayment').onclick=()=>vSetKind('payment');
+el('vCash').onclick=()=>vSetMethod('cash');el('vBank').onclick=()=>vSetMethod('bank_transfer');
+el('vParty').onfocus=vSearch;el('vParty').oninput=()=>{vPartyId='';vSearch();vSummary();};
+for(const id of ['vAmount','vDiscount'])el(id).oninput=vSummary;
+el('vSave').onclick=vSave;el('vNew').onclick=()=>{el('vSave').textContent='اعتماد السند';void bootstrap();};
+el('vClose').onclick=()=>telegram?.close?.();
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('.vparty'))el('vMatches').classList.add('hidden');});
 if(!initData){
  show('notTelegram');msg('يجب فتح الكاشير من داخل بوت تلجرام.','error');
 }else{
