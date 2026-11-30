@@ -2,6 +2,7 @@ import {printReportSurface,requirePdfRoot,invoicePdfFilename} from '../utils/rep
 import {ReportPdfButton} from './common/ReportPdfButton';
 ﻿import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { fitInvoicePreview } from '../utils/fitInvoicePreview';
+import { paginateSalesInvoice } from '../utils/paginateSalesInvoice';
 import { useAccounting } from '../context/AccountingContext';
 import { Printer, X, FileText, QrCode, Download, FileDown, Settings2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight } from 'lucide-react';
 import { SalesInvoicePrintPage } from './SalesInvoicePrintPage';
@@ -34,6 +35,53 @@ export const InvoicePrintModal: React.FC = () => {
   const [salesOrientation, setSalesOrientation] = useState<'portrait' | 'landscape'>('portrait');
   const [salesMargins, setSalesMargins] = useState<'normal' | 'compact'>('normal');
   const [salesSettingsOpen, setSalesSettingsOpen] = useState(false);
+  const paginationProbe = useRef<HTMLDivElement>(null);
+  const [salesPagination,setSalesPagination] = useState<{invoice:typeof selectedInvoiceForPrint; orientation:typeof salesOrientation; margins:typeof salesMargins; counts:number[]} | null>(null);
+  useLayoutEffect(() => {
+    const probe = paginationProbe.current;
+    if (!selectedInvoiceForPrint || printFormat !== 'sales' || !probe) return;
+    const page=probe.querySelector<HTMLElement>('.sales-invoice-page');
+    const table=page?.querySelector<HTMLTableElement>('.sales-invoice-items');
+    const body=table?.tBodies[0];
+    if(!page || !table || !body) return;
+    let alive=true,frame=0;
+    const measure=()=>{
+      if(!alive) return;
+      const rect=page.getBoundingClientRect();
+      if(!rect.width || !page.offsetWidth) return;
+      // Convert the displayed geometry (including UI zoom) back to physical
+      // A4 proportions. The off-screen sample has the same table and styles.
+      const scale=rect.width/page.offsetWidth;
+      const height=rect.width*(salesOrientation==='portrait'?297/210:210/297);
+      const paddingBottom=parseFloat(getComputedStyle(page).paddingBottom)*scale;
+      const bodyTop=body.getBoundingClientRect().top-rect.top;
+      const rows=Array.from(body.rows,row=>row.getBoundingClientRect().height);
+      if(rows.length!==(selectedInvoiceForPrint.items||[]).length) return;
+      const payment=page.querySelector<HTMLElement>('.sales-invoice-payment-area');
+      const footerHeight=payment ? Math.max(0,payment.getBoundingClientRect().bottom-table.getBoundingClientRect().bottom) : 0;
+      const pageNumber=page.querySelector<HTMLElement>('.sales-invoice-page-number');
+      const numberHeight=pageNumber?.getBoundingClientRect().height||0;
+      // The existing print stylesheet hides the signature footer; the probe
+      // mirrors that print rule and excludes the page-number auto margin.
+      const capacity=height-paddingBottom-bodyTop-numberHeight-16*scale;
+      const counts=paginateSalesInvoice(rows,capacity,capacity-footerHeight);
+      setSalesPagination(old=>old?.invoice===selectedInvoiceForPrint &&
+        old.orientation===salesOrientation && old.margins===salesMargins &&
+        old.counts.join(',')===counts.join(',') ? old :
+        {invoice:selectedInvoiceForPrint,orientation:salesOrientation,margins:salesMargins,counts});
+      setSalesPageIndex(i=>Math.min(i,counts.length-1));
+    };
+    const schedule=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(measure);};
+    measure();
+    const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(schedule);
+    observer?.observe(page);observer?.observe(table);
+    const payment=page.querySelector<HTMLElement>('.sales-invoice-payment-area');
+    if(payment)observer?.observe(payment);
+    probe.addEventListener('load',schedule,true);
+    window.addEventListener('resize',schedule);
+    void document.fonts?.ready.then(()=>{if(alive)schedule();});
+    return ()=>{alive=false;cancelAnimationFrame(frame);observer?.disconnect();probe.removeEventListener('load',schedule,true);window.removeEventListener('resize',schedule);};
+  },[selectedInvoiceForPrint,printFormat,salesOrientation,salesMargins,settings]);
   useEffect(() => { setSalesPageIndex(0); setSalesZoom(0); }, [selectedInvoiceForPrint?.id]);
   useLayoutEffect(() => {
     if (!selectedInvoiceForPrint || printFormat !== 'sales') return;
@@ -87,21 +135,33 @@ export const InvoicePrintModal: React.FC = () => {
   const formattedCustomerDisplayName = formatInvoiceCustomerDisplay(inv, parties);
 
   // =========================================================================
-  // REQUIREMENT: 15 ITEMS PER PRINTED PAGE & INVOICE NUMBER EXTENSION (-1, -2) FOR PRINT ONLY
+  // Sales and quotation pages use measured content. Legacy fixed-row
+  // preprinted forms keep their original 15-row layout.
   // =========================================================================
   const ITEMS_PER_PAGE = 15;
   const rawItems = inv.items || [];
   const itemChunks: typeof rawItems[] = [];
-
-  if (rawItems.length === 0) {
-    itemChunks.push([]);
+  const measuredCounts=printFormat==='sales' && salesPagination?.invoice===inv &&
+    salesPagination.orientation===salesOrientation && salesPagination.margins===salesMargins
+    ?salesPagination.counts:null;
+  const pageStarts:number[]=[];
+  if(measuredCounts && measuredCounts.reduce((sum,n)=>sum+n,0)===rawItems.length){
+    let start=0;
+    for(const count of measuredCounts){
+      pageStarts.push(start);
+      itemChunks.push(rawItems.slice(start,start+count));
+      start+=count;
+    }
+  }else if (rawItems.length === 0) {
+    pageStarts.push(0);itemChunks.push([]);
   } else {
     for (let i = 0; i < rawItems.length; i += ITEMS_PER_PAGE) {
-      itemChunks.push(rawItems.slice(i, i + ITEMS_PER_PAGE));
+      pageStarts.push(i);itemChunks.push(rawItems.slice(i, i + ITEMS_PER_PAGE));
     }
   }
 
   const totalPages = itemChunks.length;
+  const currentSalesPage = Math.min(salesPageIndex,totalPages-1);
   const isMultiPage = totalPages > 1;
 
   const exportSalesCsv = () => {
@@ -227,10 +287,10 @@ export const InvoicePrintModal: React.FC = () => {
               <button type="button" title="تكبير" onClick={() => setSalesZoom(Math.min(150, actualSalesZoom + 10))}>
                 <ZoomIn size={16} />
               </button>
-              <button type="button" title="الصفحة السابقة" disabled={salesPageIndex <= 0}
+              <button type="button" title="الصفحة السابقة" disabled={currentSalesPage <= 0}
                 onClick={() => changeSalesPage(-1)}><ChevronRight size={16} /></button>
-              <strong className="sales-invoice-page-indicator" dir="ltr">{salesPageIndex + 1} / {totalPages}</strong>
-              <button type="button" title="الصفحة التالية" disabled={salesPageIndex >= totalPages - 1}
+              <strong className="sales-invoice-page-indicator" dir="ltr">{currentSalesPage + 1} / {totalPages}</strong>
+              <button type="button" title="الصفحة التالية" disabled={currentSalesPage >= totalPages - 1}
                 onClick={() => changeSalesPage(1)}><ChevronLeft size={16} /></button>
               <select aria-label="مقاس واتجاه الورقة" value={salesOrientation} onChange={event =>
                 setSalesOrientation(event.target.value as 'portrait' | 'landscape')}>
@@ -253,6 +313,15 @@ export const InvoicePrintModal: React.FC = () => {
           </div>
         )}
 
+        {/* Measure real row heights at paper width, never export this sample. */}
+        {printFormat==='sales' && (
+          <div ref={paginationProbe} aria-hidden="true" data-no-print="true"
+            className={'sales-pagination-probe print:hidden sales-invoice-'+salesOrientation}>
+            <SalesInvoicePrintPage invoice={inv} items={rawItems} startIndex={0}
+              pageIndex={1} pageCount={2} currency={inv.currencySymbol || settings.currency}
+              treasuries={treasuries} compact={salesMargins==='compact'} isDraft={isDraftPreview}/>
+          </div>
+        )}
         {/* The viewport, not the modal, owns scrolling when manually zoomed. */}
         <div ref={invoiceViewport} className={'invoice-fit-viewport'+(printFormat==='sales'?' invoice-fit-sales':'')}>
         {printFormat === 'sales' ? (
@@ -260,8 +329,8 @@ export const InvoicePrintModal: React.FC = () => {
             style={{ zoom: actualSalesZoom / 100 }} dir="rtl">
             {itemChunks.map((chunk, index) => (
               <div key={index}
-                className={'sales-invoice-print-wrap' + (index !== salesPageIndex ? ' sales-preview-page-hidden' : '')}>
-                <SalesInvoicePrintPage invoice={inv} items={chunk}
+                className={'sales-invoice-print-wrap' + (index !== currentSalesPage ? ' sales-preview-page-hidden' : '')}>
+                <SalesInvoicePrintPage invoice={inv} items={chunk} startIndex={pageStarts[index]}
                   pageIndex={index} pageCount={totalPages} currency={inv.currencySymbol || settings.currency}
                   treasuries={treasuries} compact={salesMargins === 'compact'} isDraft={isDraftPreview} />
               </div>
