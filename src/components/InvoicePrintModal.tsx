@@ -55,7 +55,7 @@ export const InvoicePrintModal: React.FC = () => {
       const height=rect.width*(salesOrientation==='portrait'?297/210:210/297);
       const paddingBottom=parseFloat(getComputedStyle(page).paddingBottom)*scale;
       const bodyTop=body.getBoundingClientRect().top-rect.top;
-      const rows=Array.from(body.rows,row=>row.getBoundingClientRect().height);
+      const rows=Array.from(body.rows as HTMLCollectionOf<HTMLTableRowElement>,row=>row.getBoundingClientRect().height);
       if(rows.length!==(selectedInvoiceForPrint.items||[]).length) return;
       const payment=page.querySelector<HTMLElement>('.sales-invoice-payment-area');
       const footerHeight=payment ? Math.max(0,payment.getBoundingClientRect().bottom-table.getBoundingClientRect().bottom) : 0;
