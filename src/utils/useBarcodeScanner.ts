@@ -33,7 +33,7 @@ export function useHardwareBarcodeScanner({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!e || typeof e.key !== 'string') return;
       if (ignoreWithin && (document.querySelector('[aria-modal="true"], [data-receipt-voucher-modal="true"], .account-transfer-overlay') || e.defaultPrevented || e.isComposing ||
-          (e.target instanceof Element && e.target.closest(ignoreWithin)))) {
+          (e.target instanceof Element && e.target.closest(ignoreWithin)) || document.activeElement?.closest(ignoreWithin))) {
         bufferRef.current = '';
         lastKeyTimeRef.current = 0;
         return;
