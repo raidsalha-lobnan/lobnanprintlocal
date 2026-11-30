@@ -39,6 +39,9 @@ export function useHardwareBarcodeScanner({
         return;
       }
 
+      if(e.ctrlKey||e.altKey||e.metaKey||e.repeat||e.isComposing||e.defaultPrevented){
+        bufferRef.current='';lastKeyTimeRef.current=0;return;
+      }
       // Don't intercept function keys or modifier keys
       if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') {
         return;
@@ -53,7 +56,7 @@ export function useHardwareBarcodeScanner({
         const barcode = (bufferRef.current || '').trim();
         bufferRef.current = '';
 
-        if (barcode && barcode.length >= minChars) {
+        if (barcode && barcode.length >= minChars && elapsed <= maxIntervalMs) {
           // If the event target is not an interactive input or textarea, prevent default submission
           const target = e.target as HTMLElement | null;
           const isTextarea = target?.tagName === 'TEXTAREA';
@@ -85,9 +88,11 @@ export function useHardwareBarcodeScanner({
       lastKeyTimeRef.current = 0;
     };
     if (ignoreWithin) document.addEventListener('focusin', clearBuffer);
+    window.addEventListener('blur',clearBuffer);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('blur',clearBuffer);
       if (ignoreWithin) {
         document.removeEventListener('focusin', clearBuffer);
         clearBuffer();

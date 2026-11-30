@@ -62,6 +62,13 @@ function trusted(event){
 const reportPrintWindows=new Map();
 function registerIpc(){
  let generatingReportPdf=false;
+ // Restore Chromium keyboard ownership only for the already active main window.
+ // Never activate a background window or expose arbitrary window control.
+ ipcMain.handle('lobnan:restore-keyboard-focus',event=>{
+  trusted(event);
+  if(!mainWindow.isFocused()||mainWindow.isMinimized()||mainWindow.webContents.isDestroyed())return false;
+  mainWindow.webContents.focus();return true;
+ });
  ipcMain.handle('lobnan:report-a4-preview',async event=>{
   trusted(event);
   if(generatingReportPdf)throw Error('REPORT_PREVIEW_BUSY');
@@ -366,6 +373,12 @@ function createWindow(){
  const publishWindowState=()=>{
   if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('lobnan:window-state',{maximized:mainWindow.isMaximized()});
  };
+ mainWindow.on('focus',()=>{
+  const owner=mainWindow;
+  setImmediate(()=>{
+   if(owner&&!owner.isDestroyed()&&owner.isFocused()&&!owner.isMinimized()&&!owner.webContents.isDestroyed())owner.webContents.focus();
+  });
+ });
  mainWindow.on('maximize',publishWindowState);
  mainWindow.on('unmaximize',publishWindowState);
  mainWindow.webContents.on('did-finish-load',()=>mainWindow?.webContents.setZoomFactor(display.zoom));
@@ -390,7 +403,11 @@ function createWindow(){
  mainWindow.webContents.on('did-create-window',(child,details)=>{
   if(details.url==='about:blank'&&/^lobnan-print-[a-z0-9]+-[a-z0-9]+$/.test(details.frameName||'')){
    const name=details.frameName;reportPrintWindows.set(name,child);
-   child.once('closed',()=>{if(reportPrintWindows.get(name)===child)reportPrintWindows.delete(name);});
+   child.once('closed',()=>{
+    if(reportPrintWindows.get(name)===child)reportPrintWindows.delete(name);
+    const owner=mainWindow;
+    setImmediate(()=>{if(owner&&!owner.isDestroyed()&&owner.isFocused()&&!owner.webContents.isDestroyed())owner.webContents.focus();});
+   });
   }
   // Keep locally generated print windows isolated from external navigation.
   // All privileged IPC still checks the original main window sender.

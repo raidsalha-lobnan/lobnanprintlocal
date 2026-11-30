@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('electronAPI',{
  getReportA4Preview:()=>ipcRenderer.invoke('lobnan:report-a4-preview'),
  controlWindow:(action)=>ipcRenderer.invoke('lobnan:window-control',action),
  getWindowState:()=>ipcRenderer.invoke('lobnan:window-state'),
+ restoreKeyboardFocus:()=>ipcRenderer.invoke('lobnan:restore-keyboard-focus'),
  onWindowState:(handler)=>{
   if(typeof handler!=='function')throw Error('INVALID_WINDOW_LISTENER');
   const listener=(_event,state)=>handler(state);

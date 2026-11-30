@@ -2172,9 +2172,29 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     }
   }, [effectivePricingCustomerId, effectivePricingCustomerObj, applyCustomerPricingToLines, tableLines.length, editingPosInvoiceId]);
 
+  // All cashier overlays share the same focus and scanner lifecycle.
+  const cashierOverlayOpen=Boolean(selectedInvoiceForPrint || leaveTargetTab || newInvoiceConfirmation || partyDialog ||
+    isQuickAddOpen || isDraftQueueOpen || isItemSearchOpen || isCameraScannerOpen || isInlineCameraOpen || isHeldInvoicesOpen ||
+    isInvoicesReviewOpen || isPriceEditOpen || isCustomerLedgerOpen || isSpecialPricesModalOpen || isAddPartyModalOpen ||
+    isButtonCustomizerOpen || isLayoutDesignerOpen || isDeletedInvoicesOpen || isAuditLogModalOpen ||
+    isCalculatorOpen || isRequisitionOpen || isFavoritesOpen || activeLineForAttachments);
+  const overlayWasOpenRef=useRef(false);
+  React.useLayoutEffect(()=>{
+    const closed=overlayWasOpenRef.current&&!cashierOverlayOpen;
+    overlayWasOpenRef.current=cashierOverlayOpen;
+    if(!closed)return;
+    const frame=requestAnimationFrame(()=>{
+      if(document.querySelector('[aria-modal="true"], [data-receipt-voucher-modal="true"], .account-transfer-overlay'))return;
+      const active=document.activeElement;
+      if(active instanceof HTMLElement&&cashierEntryRef.current?.contains(active)&&active.matches('input:not([disabled]),textarea:not([disabled])'))return;
+      setDailyFocusRequest(value=>value+1);
+    });
+    return()=>cancelAnimationFrame(frame);
+  },[cashierOverlayOpen]);
+
   // 10-second Inactivity timer: automatically returns focus to barcode input when in Barcode Hand Mode
   const resetInactivityTimer = useCallback(() => {
-    if (!isBarcodeHandMode || isDailyInvoicesOpen || newInvoiceConfirmation || leaveTargetTab) return;
+    if (!isBarcodeHandMode || isDailyInvoicesOpen || newInvoiceConfirmation || leaveTargetTab || cashierOverlayOpen) return;
     if (inactivityTimerRef.current) {
       clearTimeout(inactivityTimerRef.current);
     }
@@ -2184,11 +2204,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         barcodeInputRef.current.select();
       }
     }, 10000); // 10 seconds of no mouse or keyboard movement
-  }, [isBarcodeHandMode,isDailyInvoicesOpen,newInvoiceConfirmation,leaveTargetTab]);
+  }, [isBarcodeHandMode,isDailyInvoicesOpen,newInvoiceConfirmation,leaveTargetTab,cashierOverlayOpen]);
 
   // Track mouse and keyboard activity when Barcode Hand Mode is active
   useEffect(() => {
-    if (!isBarcodeHandMode || isDailyInvoicesOpen || newInvoiceConfirmation || leaveTargetTab) {
+    if (!isBarcodeHandMode || isDailyInvoicesOpen || newInvoiceConfirmation || leaveTargetTab || cashierOverlayOpen) {
       if (inactivityTimerRef.current) {
         clearTimeout(inactivityTimerRef.current);
       }
@@ -2211,7 +2231,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         clearTimeout(inactivityTimerRef.current);
       }
     };
-  }, [isBarcodeHandMode, isDailyInvoicesOpen, newInvoiceConfirmation, leaveTargetTab, resetInactivityTimer]);
+  }, [isBarcodeHandMode, isDailyInvoicesOpen, newInvoiceConfirmation, leaveTargetTab, cashierOverlayOpen, resetInactivityTimer]);
 
   // Toggle Barcode Hand Mode
   const toggleBarcodeHandMode = (val: boolean) => {
@@ -2626,7 +2646,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Hardware Scanner Integration for POS Cashier (USB / Bluetooth)
   useHardwareBarcodeScanner({
-    enabled: !isCameraScannerOpen && !isItemSearchOpen && !newInvoiceConfirmation && !leaveTargetTab && !selectedInvoiceForPrint,
+    enabled: !isCameraScannerOpen && !isItemSearchOpen && !newInvoiceConfirmation && !leaveTargetTab && !selectedInvoiceForPrint && !cashierOverlayOpen,
     ignoreWithin: '[data-pos-daily-invoices]',
     minChars: 3,
     playSound: false,
@@ -3847,7 +3867,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       if ((e.defaultPrevented && !isCashierSaveShortcut) || e.isComposing || e.keyCode === 229) return;
       const keyTarget = e.target instanceof HTMLElement ? e.target : null;
       if (newInvoiceConfirmation || partyDialog || isQuickAddOpen || isDraftQueueOpen || leaveTargetTab ||
-          isItemSearchOpen || isCameraScannerOpen || isHeldInvoicesOpen || isInvoicesReviewOpen ||
+          isItemSearchOpen || isCameraScannerOpen || isInlineCameraOpen || isHeldInvoicesOpen || isInvoicesReviewOpen ||
           isPriceEditOpen || isCustomerLedgerOpen || isSpecialPricesModalOpen || isAddPartyModalOpen ||
           isButtonCustomizerOpen || isLayoutDesignerOpen || isDeletedInvoicesOpen || isAuditLogModalOpen ||
           isCalculatorOpen || isRequisitionOpen || isFavoritesOpen || activeLineForAttachments ||
@@ -3893,7 +3913,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     };
     window.addEventListener('keydown', handleKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
-  }, [posButtons, handleSaveInvoice, handleHoldInvoice, handleExecuteButtonAction, handleAddNewRow, handleQuickPayCash, customerName, selectedCustomerId, partyDialog, isQuickAddOpen, isDraftQueueOpen,newInvoiceConfirmation,selectedInvoiceForPrint,leaveTargetTab,isItemSearchOpen,isCameraScannerOpen,isHeldInvoicesOpen,isInvoicesReviewOpen,isPriceEditOpen,isCustomerLedgerOpen,isSpecialPricesModalOpen,isAddPartyModalOpen,isButtonCustomizerOpen,isLayoutDesignerOpen,isDeletedInvoicesOpen,isAuditLogModalOpen,isCalculatorOpen,isRequisitionOpen,isFavoritesOpen,activeLineForAttachments]);
+  }, [posButtons, handleSaveInvoice, handleHoldInvoice, handleExecuteButtonAction, handleAddNewRow, handleQuickPayCash, customerName, selectedCustomerId, partyDialog, isQuickAddOpen, isDraftQueueOpen,newInvoiceConfirmation,selectedInvoiceForPrint,leaveTargetTab,isItemSearchOpen,isCameraScannerOpen,isInlineCameraOpen,isHeldInvoicesOpen,isInvoicesReviewOpen,isPriceEditOpen,isCustomerLedgerOpen,isSpecialPricesModalOpen,isAddPartyModalOpen,isButtonCustomizerOpen,isLayoutDesignerOpen,isDeletedInvoicesOpen,isAuditLogModalOpen,isCalculatorOpen,isRequisitionOpen,isFavoritesOpen,activeLineForAttachments]);
 
   const isPhone = useIsMobile(768);
   const [forceDesktopMode, setForceDesktopMode] = useState<boolean>(() => {
