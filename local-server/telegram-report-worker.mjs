@@ -21,11 +21,14 @@ const PERIODS={
 const isPartyKind=(category)=>!!CATEGORIES[category]?.entity;
 const statementKind=category=>['customer_statement','supplier_statement','employee_statement'].includes(category);
 const photoKind=category=>['customer_statement','supplier_statement'].includes(category);
-const selectionKey=(category,partyId,period)=>crypto.createHash('sha256').update(JSON.stringify([category,partyId||'',period])).digest('hex').slice(0,12);
-export function telegramStatementOptions(category,partyId,period){
+const selectionKey=(category,partyId,period,from,to)=>crypto.createHash('sha256').update(JSON.stringify([category,partyId||'',period,from,to])).digest('hex').slice(0,12);
+const dateCode=date=>date?date.replaceAll('-',''):'0';
+const dateFromCode=code=>code==='0'?'':code.slice(0,4)+'-'+code.slice(4,6)+'-'+code.slice(6);
+export function telegramStatementOptions(category,partyId,period,opts=reportPeriod(period)){
  if(!statementKind(category))return [];
- const key=selectionKey(category,partyId,period);
- const button=(details,images)=>({text:(details?'تفصيلي':'مختصر')+' — '+(images?'بالصور':'بدون صور'),callback_data:'reportopt_'+period+'_'+Number(details)+Number(images)+'_'+key});
+ const from=dateCode(opts.fromDate),to=dateCode(opts.toDate);
+ const key=selectionKey(category,partyId,period,from,to);
+ const button=(details,images)=>({text:(details?'تفصيلي':'مختصر')+' — '+(images?'بالصور':'بدون صور'),callback_data:'reportopt_'+period+'_'+Number(details)+Number(images)+'_'+from+'_'+to+'_'+key});
  return photoKind(category)?[[button(true,false),button(true,true)],[button(false,false),button(false,true)]]:[[button(true,false),button(false,false)]];
 }
 const safeText=v=>String(v??'').trim().slice(0,90);
@@ -52,9 +55,9 @@ export function reportPeriod(key,now=new Date()){
  return {fromDate:iso(start),toDate:iso(date),label:PERIODS[key]};
 }
 export class TelegramServerReportWorker {
- constructor(pool,workspace,gateway,adminUserId='',driveStorage=null){
+ constructor(pool,workspace,gateway,adminUserId='',driveStorage=null,generatePdf=generateOfficialReportPdf){
   this.pool=pool;this.workspace=workspace;this.gateway=gateway;
-  this.adminUserId=adminUserId;this.driveStorage=driveStorage;this.busy=false;this.nextTry=0;
+  this.adminUserId=adminUserId;this.driveStorage=driveStorage;this.generatePdf=generatePdf;this.busy=false;this.nextTry=0;
  }
  async pollOnce(){
   if(this.busy||Date.now()<this.nextTry)return 0;
@@ -322,7 +325,7 @@ export class TelegramServerReportWorker {
   }
   const legacy=command.match(/^period_(today|this_month|last_month|last_30_days|this_year|all)_(customer_statement|supplier_statement|customer_items|employee_statement|sales_report|purchases_report|treasury_report|inventory_report|expenses_report)_(.+)$/);
   const simple=command.match(/^period_(today|this_month|last_month|last_30_days|this_year|all)$/);
-  const variation=command.match(/^reportopt_(today|this_month|last_month|last_30_days|this_year|all)_([01])([01])_([a-f0-9]{12})$/);
+  const variation=command.match(/^reportopt_(today|this_month|last_month|last_30_days|this_year|all)_([01])([01])_(0|[0-9]{8})_(0|[0-9]{8})_([a-f0-9]{12})$/);
   if(legacy||simple||variation){
    const period=variation?variation[1]:legacy?legacy[1]:simple[1];
    const category=legacy?legacy[2]:selected?.category;
@@ -333,14 +336,14 @@ export class TelegramServerReportWorker {
     await this.send(token,chatId,'أكّد العميل من نتائج البحث أولًا قبل إصدار الكشف.');
     return;
    }
-   if(variation&&(!statementKind(category)||variation[4]!==selectionKey(category,partyId,period)||(variation[3]==='1'&&!photoKind(category)))){
+   if(variation&&(!statementKind(category)||variation[6]!==selectionKey(category,partyId,period,variation[4],variation[5])||(variation[3]==='1'&&!photoKind(category)))){
     await this.send(token,chatId,'هذا الاختيار لم يعد مطابقًا للكشف الحالي. اختر الحساب والفترة من جديد.');
     return;
    }
    const showItemDetails=variation?variation[2]==='1':true;
    const showImages=variation?variation[3]==='1':false;
    const modeLabel=(showItemDetails?'تفصيلي':'مختصر')+' — '+(showImages?'بالصور':'بدون صور');
-   const opts=reportPeriod(period);
+   const opts=variation?{fromDate:dateFromCode(variation[4]),toDate:dateFromCode(variation[5]),label:PERIODS[period]}:reportPeriod(period);
    if(!item.progress_message_id&&!item.document_delivered_at){
     const progress=await this.send(token,chatId,
       'جاري إعداد '+CATEGORIES[category].name+' ('+opts.label+') من سجلات البرنامج المعتمدة...');
@@ -352,7 +355,7 @@ export class TelegramServerReportWorker {
     }
    }
    if(item.document_delivered_at)return;
-   const {pdf,filename}=await generateOfficialReportPdf({
+   const {pdf,filename}=await this.generatePdf({
     pool:this.pool,workspace:this.workspace,access:auth.access,driveStorage:this.driveStorage,
     type:CATEGORIES[category].render,partyId:CATEGORIES[category].entity==='parties'?partyId:'',
     employeeId:CATEGORIES[category].entity==='employees'?partyId:'',
@@ -371,7 +374,7 @@ export class TelegramServerReportWorker {
    if(item.progress_message_id){
     await this.gateway.progressStatus(chatId,item.progress_message_id,'تم إرسال الكشف بنجاح.',token).catch(()=>{});
    }
-   const choices=telegramStatementOptions(category,partyId,period);
+   const choices=telegramStatementOptions(category,partyId,period,opts);
    await this.send(token,chatId,choices.length?'تم إرسال الكشف. يمكنك إعادة إصدار نفس الفترة بخيارات أخرى:':'تم إرسال الكشف بنجاح.',
     [...choices,[{text:'القائمة الرئيسية',callback_data:'menu_main'}]]).catch(()=>{});
    return;
