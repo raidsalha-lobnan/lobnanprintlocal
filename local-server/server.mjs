@@ -212,6 +212,7 @@ const srv=http.createServer(async(req,res)=>{
       if(method==='customer/create')return json(res,200,await telegramMiniPos.createCustomer(data?.initData,data?.customer),cors);
       if(method==='draft')return json(res,200,await telegramMiniPos.saveDraft(data?.initData,data?.draftId,data?.body),cors);
       if(method==='commit')return json(res,200,await telegramMiniPos.commit(data?.initData,data?.draftId),cors);
+      if(method==='voucher/commit')return json(res,200,await telegramMiniPos.commitVoucher(data?.initData,data?.draftId,data?.body),cors);
       throw new InputError('TELEGRAM_MINI_ROUTE_UNKNOWN',404);
     }
     const user=STRICT_AUTH?await userAuth.authenticate(bearer):null;
