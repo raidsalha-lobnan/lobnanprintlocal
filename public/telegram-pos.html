@@ -79,7 +79,7 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
   <div class="vrow"><label id="vNoteLabel" for="vNote">ملاحظة القبض</label><input id="vNote" maxlength="1200" placeholder="دفعة على الحساب"/></div>
   <div class="vrow" id="vReferenceRow"><label for="vReference">ملاحظة الدفع</label><input id="vReference" maxlength="1000" placeholder="رقم الإيصال أو تفاصيل الدفع (اختياري)"/></div>
   <div class="vsum" id="vSummary" aria-live="polite"></div>
-  <div class="vfoot"><button type="button" class="secondary" id="vClose">إغلاق</button><button type="button" class="primary" id="vSave">اعتماد السند</button><button type="button" class="primary hidden" id="vNew">سند جديد</button></div>
+  <div class="vfoot"><button type="button" class="secondary" id="vClose">إغلاق</button><button type="button" class="primary" id="vSave">اعتماد السند</button><button type="button" class="primary hidden" id="vNew">سند جديد</button><button type="button" class="secondary hidden" id="voucherPdf">PDF</button></div>
  </div>
  <div class="vbody hidden" id="cForm">
   <div class="vrow"><label>من حساب</label><select id="cSourceType"><option value="customer">عميل</option><option value="supplier">مورد</option><option value="employee">موظف</option></select><input id="cSourceQuery" placeholder="بحث بالاسم أو الكود" autocomplete="off"/></div>
@@ -93,7 +93,7 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
   <div class="vrow"><label>البيان *</label><input id="cReason" maxlength="500" placeholder="بيان التحويل مطلوب"/></div>
   <div class="vrow"><label>ملاحظات</label><input id="cNotes" maxlength="2000" placeholder="اختياري"/></div>
   <div class="vsum" id="cSummary">تسوية دون حركة نقدية.</div>
-  <div class="vfoot"><button id="cClose" type="button" class="secondary">إغلاق</button><button id="cSave" type="button" class="primary">اعتماد المقاصة</button><button id="cNew" type="button" class="primary hidden">مقاصة جديدة</button></div>
+  <div class="vfoot"><button id="cClose" type="button" class="secondary">إغلاق</button><button id="cSave" type="button" class="primary">اعتماد المقاصة</button><button id="cNew" type="button" class="primary hidden">مقاصة جديدة</button><button id="clearingPdf" type="button" class="secondary hidden">PDF</button></div>
  </div>
  </div>
 </section>
@@ -226,10 +226,10 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
  <p class="invoice-number" id="receiptNumber">INV-0000</p>
  <p id="receiptDetails"></p>
  <p class="hint">تم اعتماد الرقم الرسمي بعد حفظ الفاتورة والقيود والمخزون في معاملة واحدة.</p>
- <div class="actions"><button id="newButton" class="primary">➕ فاتورة أخرى</button><button id="closeButton" class="secondary">إغلاق</button></div>
+ <div class="actions"><button id="newButton" class="primary">➕ فاتورة أخرى</button><button id="invoicePdf" class="secondary hidden">PDF</button><button id="closeButton" class="secondary">إغلاق</button></div>
 </section>
 </main>
 <script src="/telegram-outbox.js?v=2"></script>
-<script src="/telegram-pos.js?v=clearing-20261130"></script>
+<script src="/telegram-pos.js?v=documents-20261130"></script>
 </body>
 </html>

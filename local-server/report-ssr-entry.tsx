@@ -1,6 +1,14 @@
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {ReportsView} from '../src/components/ReportsView';
+import {VoucherPrintModal} from '../src/components/VoucherPrintModal';
+import {SalesInvoicePrintPage} from '../src/components/SalesInvoicePrintPage';
+import {PrintHeader} from '../src/components/common/PrintHeader';
+import {OfficialStamp} from '../src/components/common/OfficialStamp';
+import {renderClearingBody,CLEARING_PRINT_CSS} from '../src/utils/clearingPrintDocument';
+import {clearingPdfFilename} from '../src/utils/clearingActions';
+import {invoicePdfFilename} from '../src/utils/reportPdfEngine';
+import {paginateSalesInvoice} from '../src/utils/paginateSalesInvoice';
 import {buildDetailedSalesReportHtml} from '../src/utils/printDetailedSalesInvoiceRegister';
 import {formatInvoiceCustomerDisplay} from '../src/utils/partyUtils';
 import {isConfirmedSalesInvoice} from '../src/utils/invoiceConfirmation';
@@ -26,5 +34,48 @@ export function renderReport(snapshot,options={}){
   const start=html.indexOf('class="');
   return {html,hasReport:html.includes('report-a4-container'),
    type:options.type||'customer_statement',length:html.length};
+ }finally{globalThis.__reportSnapshot=null;}
+}
+
+/** Use the original components and shared physical row pagination, not a second financial template. */
+export function renderDocument(snapshot:any,kind:string,record:any){
+ globalThis.__reportSnapshot={...snapshot,selectedVoucherForPrint:kind==='voucher'?record:null};
+ try{
+  if(kind==='voucher')return {html:renderToStaticMarkup(React.createElement(VoucherPrintModal)),filename:(record.type==='payment'?'سند صرف - ':'سند قبض - ')+record.voucherNumber+'.pdf',script:"document.documentElement.dataset.printReady='true';",css:''};
+  if(kind==='clearing'){
+   const reversed=snapshot.debtClearings.some((r:any)=>r.reversesId===record.id);
+   const status=record.reversesId?'قيد عكسي':reversed?(snapshot.debtClearings.some((r:any)=>r.replacesId===record.id)?'معدّل':'ملغى'):'معتمد';
+   const html=renderToStaticMarkup(<div id="clearing-print-document" className="clearing-paper"><PrintHeader showBorder={false}/><div dangerouslySetInnerHTML={{__html:renderClearingBody(record,snapshot.settings.currency,status)}}/><div className="clr-sign"><div>توقيع الطرف الأول<span className="clr-line"/></div><div>توقيع الطرف الثاني<span className="clr-line"/></div><div>الختم والتوقيع<span className="clr-line"/><div className="clr-stamp"><OfficialStamp size="3.5cm"/></div></div></div><div className="clr-foot">تسوية محاسبية دون حركة نقدية أو بنكية.</div></div>);
+   return {html,filename:clearingPdfFilename(record),script:"document.documentElement.dataset.printReady='true';",css:CLEARING_PRINT_CSS};
+  }
+  if(kind!=='invoice')throw Error('OFFICIAL_DOCUMENT_KIND_INVALID');
+  const html=renderToStaticMarkup(<div className="sales-invoice-print-root sales-invoice-portrait" dir="rtl"><div className="sales-invoice-print-wrap"><SalesInvoicePrintPage invoice={record} items={record.items||[]} startIndex={0} pageIndex={0} pageCount={1} currency={record.currencySymbol||snapshot.settings.currency} treasuries={snapshot.treasuries} compact={false} isDraft={false}/></div></div>);
+  // Measure the same component's rows at physical A4 width after fonts load.
+  const script="const paginate="+paginateSalesInvoice.toString()+";"+String.raw`
+  (async()=>{
+   await document.fonts.ready;
+   const root=document.querySelector('.sales-invoice-print-root'),wrap=root.firstElementChild,page=wrap.firstElementChild;
+   await Promise.all([...page.images||page.querySelectorAll('img')].map(i=>i.decode().catch(()=>{})));
+   const table=page.querySelector('table'),body=table.tBodies[0],rows=[...body.rows],rect=page.getBoundingClientRect();
+   const payment=page.querySelector('.sales-invoice-payment-area'),signature=page.querySelector('.sales-invoice-signature');
+   const paddingBottom=parseFloat(getComputedStyle(page).paddingBottom);
+   const footerHeight=payment?Math.max(0,payment.getBoundingClientRect().bottom-table.getBoundingClientRect().bottom):0;
+   const cap=rect.width*297/210-paddingBottom-(body.getBoundingClientRect().top-rect.top)-28;
+   const counts=paginate(rows.map(r=>r.getBoundingClientRect().height),cap,cap-footerHeight);
+   if(counts.length>1){
+    let start=0;const number=page.querySelector('.sales-invoice-number').textContent;
+    const fragments=counts.map((count,i)=>{
+     const clone=wrap.cloneNode(true),p=clone.firstElementChild;
+     const b=p.querySelector('table').tBodies[0];b.replaceChildren(...rows.slice(start,start+count).map(row=>row.cloneNode(true)));start+=count;
+     if(i!==counts.length-1){p.querySelector('.sales-invoice-payment-area')?.remove();p.querySelector('.sales-invoice-signature')?.remove();}
+     p.dataset.salesPage=String(i+1);p.querySelector('.sales-invoice-number').textContent=number+'-'+(i+1);
+     const n=document.createElement('div');n.className='sales-invoice-page-number';n.textContent='صفحة '+(i+1)+' من '+counts.length;p.append(n);return clone;
+    });
+    if(start!==rows.length)throw Error('INVOICE_PAGINATION_LOST_ROW');root.replaceChildren(...fragments);
+   }
+   document.documentElement.dataset.printReady='true';
+  })();
+`;
+  return {html,filename:invoicePdfFilename(record.invoiceNumber,formatInvoiceCustomerDisplay(record,snapshot.parties||[])),script,css:''};
  }finally{globalThis.__reportSnapshot=null;}
 }
