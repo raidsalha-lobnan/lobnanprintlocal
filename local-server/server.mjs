@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import pg from 'pg';
 import {SyncService} from './sync-service.mjs';
 import {revisePostedInvoice} from './invoice-revision-service.mjs';
-import {generateOfficialReportPdf} from './official-report-renderer.mjs';
+import {generateOfficialReportPdf,generateOfficialDocumentPdf} from './official-report-renderer.mjs';
 import {renderPrintSurfacePdf} from './print-surface-pdf.mjs';
 import {TelegramDelivery} from './telegram-delivery.mjs';
 import {TelegramHub} from './telegram-hub.mjs';
@@ -217,6 +217,28 @@ const srv=http.createServer(async(req,res)=>{
       if(method==='customer/create')return json(res,200,await telegramMiniPos.createCustomer(data?.initData,data?.customer),cors);
       if(method==='draft')return json(res,200,await telegramMiniPos.saveDraft(data?.initData,data?.draftId,data?.body),cors);
       if(method==='commit')return json(res,200,await telegramMiniPos.commit(data?.initData,data?.draftId),cors);
+      if(method==='document/pdf'){
+       const auth=await telegramMiniPos.session(data?.initData),kind=data?.kind,draftId=data?.draftId;
+       if(typeof draftId!=='string'||!/^[0-9a-f-]{36}$/i.test(draftId)||!['invoice','voucher','clearing'].includes(kind))throw new InputError('MINI_PDF_DOCUMENT_INVALID',422);
+       const id=(kind==='invoice'?'inv-pos-':kind==='voucher'?'vch-tg-':'clr-transfer-')+draftId;
+       const entity=kind==='invoice'?'invoices':kind==='voucher'?'vouchers':'debtClearings';
+       const record=(await pool.query('SELECT value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',[WORKSPACE,entity,id])).rows[0]?.value;
+       if(!record||!auth.access.canRead(entity,record,id))throw new InputError('MINI_PDF_DOCUMENT_NOT_AUTHORIZED',403);
+       if(kind==='voucher'&&record.miniVoucherActor!==auth.user.id)throw new InputError('MINI_PDF_DOCUMENT_NOT_AUTHORIZED',403);
+       if(kind==='invoice'){
+        const own=await pool.query("SELECT 1 FROM sync_telegram_pos_drafts WHERE workspace=$1 AND draft_id=$2 AND telegram_user_id=$3 AND app_user_id=$4 AND status='posted' AND invoice_id=$5",[WORKSPACE,draftId,auth.telegramUserId,auth.user.id,id]);
+        if(!own.rows.length)throw new InputError('MINI_PDF_DOCUMENT_NOT_AUTHORIZED',403);
+       }
+       if(kind==='clearing'){
+        const own=await pool.query('SELECT 1 FROM sync_commands WHERE workspace=$1 AND command_id=$2 AND actor_id=$3',[WORKSPACE,'account-transfer-'+draftId,auth.user.id]);
+        if(!own.rows.length)throw new InputError('MINI_PDF_DOCUMENT_NOT_AUTHORIZED',403);
+       }
+       const {pdf,filename}=await generateOfficialDocumentPdf({pool,workspace:WORKSPACE,access:auth.access,kind,id});
+       const {botToken}=await telegramReportGateway.config();
+       const form=new FormData();form.append('chat_id',String(auth.telegramUserId));form.append('document',new Blob([pdf],{type:'application/pdf'}),filename);
+       await telegramReportGateway.telegramRequest(botToken,'sendDocument',form,75000);
+       return json(res,200,{ok:true,filename},cors);
+      }
       if(method==='queued/commit')return json(res,200,await telegramMiniPos.queuedCommit(data?.initData,data?.draftId,data?.kind,data?.body,data?.expectedOwner),cors);
       if(method==='voucher/commit')return json(res,200,await telegramMiniPos.commitVoucher(data?.initData,data?.draftId,data?.body),cors);
       throw new InputError('TELEGRAM_MINI_ROUTE_UNKNOWN',404);

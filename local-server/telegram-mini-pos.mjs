@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import {commitMiniVoucher} from './telegram-mini-vouchers.mjs';
+import {postAccountTransfer} from './account-transfer-posting.mjs';
 import {InputError} from './sync-domain.mjs';
 import {resolveAccess,authorizeCommand} from './access-policy.mjs';
 import {validateAtomicInvoicePosting} from './atomic-invoice-posting.mjs';
@@ -269,6 +270,7 @@ export class TelegramMiniPos {
    canExpenses:auth.access.can('view_accounting')&&auth.access.can('add'),
    canReceipts:auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('create_receipt'),
    canPayments:auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('create_payment'),
+   canClearings:auth.access.can('view_accounting')&&auth.access.can('add'),
    defaultSupplierId:suppliers[0]?.id||'',
    canPrintOrders:typeof auth.access.can==='function'&&
     auth.access.can('view_print_orders')&&auth.access.can('add'),
@@ -281,6 +283,13 @@ export class TelegramMiniPos {
   const auth=await this.session(initData);
   if(expectedOwner!==auth.telegramUserId+':'+auth.user.id)fail('MINI_QUEUE_OWNER_CHANGED',403);
   if(kind==='voucher')return {...await commitMiniVoucher(this,auth,draftId,body),draftId};
+  if(kind==='clearing'){
+   if(!uuid(draftId)||!body||body.replacesId||body.reversesId||!String(body.reason||'').trim())fail('MINI_CLEARING_INVALID');
+   const result=await postAccountTransfer(this.syncService,this.workspace,{...body,requestId:draftId},auth.user.id,auth.access);
+   const record=result.record;
+   if(record?.id!=='clr-transfer-'+draftId||result.commandId!=='account-transfer-'+draftId||record.transferVersion!==2||!record.journalEntryId)fail('MINI_CLEARING_CONFIRMATION_INVALID',409);
+   return {ok:true,draftId,voucherId:record.id,voucherNumber:record.clearingNumber,partyName:record.sourceName+' / '+record.targetName,amount:record.amount};
+  }
   if(kind!=='invoice')fail('MINI_QUEUE_KIND_INVALID');
   await this.saveDraft(initData,draftId,body,true,expectedOwner);
   return {...await this.commit(initData,draftId,expectedOwner),draftId};

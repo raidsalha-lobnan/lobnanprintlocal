@@ -40,3 +40,21 @@ test('voucher description and payment notes remain independent for cash and bank
  }
  assert.equal(normalizeMiniVoucher({...body,reference:'legacy bank reference'}).paymentNotes,'legacy bank reference');
 });
+
+test('payment to customer or employee posts debit to actual ledger, not supplier payable',()=>{
+ const row=(id,value)=>({record_id:id,version:4,value});
+ for(const partyType of ['customer','employee']){
+  const accountCode=partyType==='customer'?'1201':'1104';
+  const voucher={id:'voucher-2',voucherNumber:'PAY-2026-0002',date:body.date,partyName:'Party',partyType,amount:100,baseAmount:100,treasuryAccountCode:'CASH-1101',paymentMethod:'cash',description:'payment'};
+  const changes=miniPaymentChanges({voucher,party:row('party',{balance:300}),treasury:row('treasury',{name:'Cash',balance:500,currencyBalances:{ILS:500}}),liquid:row('cash-gl',{code:'1101',name:'cash',type:'asset',balance:500}),payable:row('party-gl',{code:accountCode,name:'account',type:'asset',balance:300}),now:'2026-11-30T10:00:00.000Z'});
+  assert.equal(changes.find(c=>c.id==='party-gl').value.balance,400);
+  assert.equal(changes.find(c=>c.entity==='journalEntries').value.lines[0].accountCode,accountCode);
+  assert.equal(changes.find(c=>c.entity==='treasuries').value.balance,400);
+  if(partyType==='customer')assert.equal(changes.find(c=>c.entity==='parties').value.balance,400);else assert.ok(!changes.some(c=>c.entity==='parties'||c.entity==='employees'));
+ }
+});
+test('customer payment accepts exact subcustomer, unsupported receipt types fail closed',()=>{
+ assert.equal(normalizeMiniVoucher({...body,type:'payment',discount:0,partyType:'customer',subCustomerId:'sub-1'}).subCustomerId,'sub-1');
+ assert.throws(()=>normalizeMiniVoucher({...body,partyType:'employee'}),/MINI_VOUCHER_PARTY_TYPE_NOT_SUPPORTED/);
+ assert.throws(()=>normalizeMiniVoucher({...body,partyType:'supplier'}),/MINI_VOUCHER_PARTY_TYPE_NOT_SUPPORTED/);
+});

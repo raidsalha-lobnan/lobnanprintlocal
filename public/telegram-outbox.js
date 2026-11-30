@@ -15,7 +15,7 @@
    return result.sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id));
   }
   async function put(id,kind,body,approved=true){
-   if(!idOk(id)||!['invoice','voucher'].includes(kind))throw Error('OUTBOX_ID_INVALID');
+   if(!idOk(id)||!['invoice','voucher','clearing'].includes(kind))throw Error('OUTBOX_ID_INVALID');
    const serialized=JSON.stringify(body);
    return store.mutate(key(id),existing=>{
     if(existing&&(existing.owner!==owner||existing.id!==id||existing.kind!==kind))throw Error('OUTBOX_KIND_MISMATCH');
@@ -34,9 +34,9 @@
      throw Error('OUTBOX_CONFIRMATION_MISMATCH');
     }
     if(rec.status!=='pending')throw Error('OUTBOX_NOT_PENDING');
-    const expected=rec.kind==='voucher'?'vch-tg-'+id:({sale:'inv-pos-',purchase:'pur-mini-',expense:'exp-mini-',print:'job-mini-'}[rec.body.documentType||'sale']||'invalid-')+id;
-    const number=rec.kind==='voucher'?receipt?.voucherNumber:receipt?.invoiceNumber;
-    const officialId=rec.kind==='voucher'?receipt?.voucherId:receipt?.invoiceId;
+    const expected=rec.kind==='clearing'?'clr-transfer-'+id:rec.kind==='voucher'?'vch-tg-'+id:({sale:'inv-pos-',purchase:'pur-mini-',expense:'exp-mini-',print:'job-mini-'}[rec.body.documentType||'sale']||'invalid-')+id;
+    const number=rec.kind!=='invoice'?receipt?.voucherNumber:receipt?.invoiceNumber;
+    const officialId=rec.kind!=='invoice'?receipt?.voucherId:receipt?.invoiceId;
     if(receipt?.ok!==true||receipt?.draftId!==id||officialId!==expected||typeof number!=='string'||!number.trim()||number==='AUTO-RECEIPT')throw Error('OUTBOX_OFFICIAL_CONFIRMATION_REQUIRED');
     // Keep payload and acknowledgement together for audit and recovery.
     return {...rec,status:'confirmed',confirmedAt:Date.now(),receipt:clone(receipt)};

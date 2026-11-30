@@ -68,16 +68,33 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
  #voucherPanel{padding:8px;margin:0}#voucherPanel .vrow{display:flex;align-items:center;gap:5px;min-width:0}#voucherPanel .vfield{display:flex;align-items:center;flex:1;gap:4px;min-width:0}#voucherPanel label{margin:0;min-width:40px;white-space:nowrap;font-size:12px}#voucherPanel input,#voucherPanel select{min-height:34px;height:34px;padding:4px 6px;min-width:0;flex:1}#voucherPanel button{min-height:34px;padding:4px 8px}#voucherPanel .vbody{display:grid;gap:6px}#voucherPanel .vrow>button{flex:1}#voucherPanel [aria-pressed=true]{background:#15384a;color:#fff}#voucherPanel .vparty{position:relative;flex:1;min-width:0}#voucherPanel #vMatches{max-height:145px;overflow:auto;position:absolute;top:100%;inset-inline:0;background:white;border:1px solid #c9d8df;z-index:12}#voucherPanel #vMatches button{display:block;text-align:right;width:100%;background:white;border-bottom:1px solid #e4ecee;border-radius:0}#voucherPanel .vfoot{display:flex;gap:5px}#voucherPanel .vfoot button{flex:1}#voucherPanel .vsum{background:#e9eff2;padding:5px;font-size:12px;border-radius:5px}body.voucher-mode main{padding:6px}body.voucher-mode .top{padding:6px 10px}body.voucher-mode .brand small{display:none}body.voucher-mode .logo{width:26px;height:26px;font-size:15px}body.voucher-mode .status{padding:5px;margin-bottom:5px}
  </style>
  <div class="vbody">
-  <div class="vrow"><button id="vReceipt" type="button" aria-pressed="true">سند قبض</button><button id="vPayment" type="button" aria-pressed="false">سند صرف</button></div>
+  <div class="vrow"><button id="vReceipt" type="button" aria-pressed="true">قبض</button><button id="vPayment" type="button" aria-pressed="false">صرف</button><button id="vClearing" type="button" aria-pressed="false">مقاصة</button></div>
+  <div class="vbody" id="vStandard">
   <div class="vrow"><div class="vfield"><label for="vDate">التاريخ</label><input id="vDate" type="date"/></div><span>₪ شيكل</span></div>
-  <div class="vrow"><label id="vPartyLabel" for="vParty">العميل</label><div class="vparty"><input id="vParty" autocomplete="off" placeholder="ابحث بالاسم أو الكود"/><div id="vMatches" class="hidden"></div></div></div>
+  <div class="vrow"><select id="vPartyType" aria-label="نوع الجهة" style="flex:0 0 72px"><option value="customer">عميل</option><option value="supplier">مورد</option><option value="employee">موظف</option></select><label id="vPartyLabel" for="vParty" style="display:none">العميل</label><div class="vparty"><input id="vParty" autocomplete="off" placeholder="ابحث بالاسم أو الكود"/><div id="vMatches" class="hidden"></div></div></div>
+  <div class="vrow hidden" id="vSubRow"><label for="vSub">الفرعي</label><select id="vSub"></select></div>
   <div class="vrow"><div class="vfield"><label for="vAmount">المبلغ</label><input id="vAmount" type="number" min="0.01" step=".01" inputmode="decimal" placeholder="0.00"/></div><div class="vfield" id="vDiscountField"><label for="vDiscount">الخصم</label><input id="vDiscount" type="number" min="0" step=".01" inputmode="decimal" value="0"/></div></div>
   <div class="vrow"><label>الدفع</label><button type="button" id="vCash" aria-pressed="true">نقدي</button><button type="button" id="vBank" aria-pressed="false">بنكي / محفظة</button></div>
   <div class="vrow hidden" id="vTreasuryRow"><label for="vTreasury">الصندوق</label><select id="vTreasury"></select></div>
   <div class="vrow"><label id="vNoteLabel" for="vNote">ملاحظة القبض</label><input id="vNote" maxlength="1200" placeholder="دفعة على الحساب"/></div>
   <div class="vrow" id="vReferenceRow"><label for="vReference">ملاحظة الدفع</label><input id="vReference" maxlength="1000" placeholder="رقم الإيصال أو تفاصيل الدفع (اختياري)"/></div>
   <div class="vsum" id="vSummary" aria-live="polite"></div>
-  <div class="vfoot"><button type="button" class="secondary" id="vClose">إغلاق</button><button type="button" class="primary" id="vSave">اعتماد السند</button><button type="button" class="primary hidden" id="vNew">سند جديد</button></div>
+  <div class="vfoot"><button type="button" class="secondary" id="vClose">إغلاق</button><button type="button" class="primary" id="vSave">اعتماد السند</button><button type="button" class="primary hidden" id="vNew">سند جديد</button><button type="button" class="secondary hidden" id="voucherPdf">PDF</button></div>
+ </div>
+ <div class="vbody hidden" id="cForm">
+  <div class="vrow"><label>من حساب</label><select id="cSourceType"><option value="customer">عميل</option><option value="supplier">مورد</option><option value="employee">موظف</option></select><input id="cSourceQuery" placeholder="بحث بالاسم أو الكود" autocomplete="off"/></div>
+  <div class="vrow"><label>الحساب</label><select id="cSource"></select></div>
+  <div class="vrow hidden" id="cSourceSubRow"><label>الفرعي</label><select id="cSourceSub"></select></div>
+  <div class="vrow"><label>إلى حساب</label><select id="cTargetType"><option value="customer">عميل</option><option value="supplier" selected>مورد</option><option value="employee">موظف</option></select><input id="cTargetQuery" placeholder="بحث بالاسم أو الكود" autocomplete="off"/></div>
+  <div class="vrow"><label>الحساب</label><select id="cTarget"></select></div>
+  <div class="vrow hidden" id="cTargetSubRow"><label>الفرعي</label><select id="cTargetSub"></select></div>
+  <div class="vrow"><label>الرصيد</label><select id="cSide"><option value="debit">مدين</option><option value="credit">دائن</option></select><button id="cSwap" type="button">عكس الطرفين ⇄</button></div>
+  <div class="vrow"><div class="vfield"><label>المبلغ</label><input id="cAmount" type="number" inputmode="decimal" min=".01" step=".01"/></div><div class="vfield"><label>التاريخ</label><input id="cDate" type="date"/></div></div>
+  <div class="vrow"><label>البيان *</label><input id="cReason" maxlength="500" placeholder="بيان التحويل مطلوب"/></div>
+  <div class="vrow"><label>ملاحظات</label><input id="cNotes" maxlength="2000" placeholder="اختياري"/></div>
+  <div class="vsum" id="cSummary">تسوية دون حركة نقدية.</div>
+  <div class="vfoot"><button id="cClose" type="button" class="secondary">إغلاق</button><button id="cSave" type="button" class="primary">اعتماد المقاصة</button><button id="cNew" type="button" class="primary hidden">مقاصة جديدة</button><button id="clearingPdf" type="button" class="secondary hidden">PDF</button></div>
+ </div>
  </div>
 </section>
 <section id="cashier" class="hidden">
@@ -209,10 +226,10 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
  <p class="invoice-number" id="receiptNumber">INV-0000</p>
  <p id="receiptDetails"></p>
  <p class="hint">تم اعتماد الرقم الرسمي بعد حفظ الفاتورة والقيود والمخزون في معاملة واحدة.</p>
- <div class="actions"><button id="newButton" class="primary">➕ فاتورة أخرى</button><button id="closeButton" class="secondary">إغلاق</button></div>
+ <div class="actions"><button id="newButton" class="primary">➕ فاتورة أخرى</button><button id="invoicePdf" class="secondary hidden">PDF</button><button id="closeButton" class="secondary">إغلاق</button></div>
 </section>
 </main>
-<script src="/telegram-outbox.js?v=1"></script>
-<script src="/telegram-pos.js?v=launcher-20261130"></script>
+<script src="/telegram-outbox.js?v=2"></script>
+<script src="/telegram-pos.js?v=party-documents-20261130"></script>
 </body>
 </html>

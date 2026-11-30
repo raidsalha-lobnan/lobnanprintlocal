@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {generateOfficialReportPdf} from '../official-report-renderer.mjs';
+import {generateOfficialReportPdf,officialStatementFilename,generateOfficialDocumentPdf} from '../official-report-renderer.mjs';
 const chrome='C:/Program Files/Google/Chrome/Application/chrome.exe';
 const fixtureRows=[
  // Deleted legacy print orders remain as JSON null tombstones in the real database.
@@ -28,7 +28,7 @@ test('Official customer statement uses original React report template and create
  });
  assert.equal(report.pdf.toString('ascii',0,5),'%PDF-');
  assert.ok(report.pdf.length>2000);
- assert.match(report.filename,/customer_statement/);
+ assert.match(report.filename,/كشف حساب تفصيلي/);
 });
 test('Official sales register HTML is exported without opening browser accounting dashboard',
  {skip:process.platform!=='win32'||!fs.existsSync(chrome)},async()=>{
@@ -50,4 +50,12 @@ test('Security gate denies official PDF generation without accounting privilege'
   pool,workspace:'lobnan_main',access:{can:key=>key==='view',canRead:()=>true},
   type:'inventory_report'
  }),/OFFICIAL_REPORT_PERMISSION_DENIED/);
+});
+
+test('statement filenames contain real name, type, child and selected period',()=>{
+ assert.equal(officialStatementFilename('customer_statement','مطبعة','فرع 1','2026-11-01','2026-11-30',true,false),'كشف حساب تفصيلي (مطبعة - فرع 1) - من 01-11-2026 إلى 30-11-2026.pdf');
+ assert.match(officialStatementFilename('customer_statement','عميل',null,'','',false,false),/كشف حساب مجمل/);
+});
+test('official document PDF rejects unknown records before opening the PDF engine',async()=>{
+ await assert.rejects(generateOfficialDocumentPdf({pool,workspace:'lobnan_main',access,kind:'voucher',id:'unknown'}),/OFFICIAL_DOCUMENT_NOT_AUTHORIZED/);
 });

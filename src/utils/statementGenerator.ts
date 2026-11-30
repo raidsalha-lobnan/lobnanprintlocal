@@ -501,7 +501,7 @@ export function generateAccountStatement(params: {
 
     const matchesVchSubCust = (!subCustomerId || subCustomerId === 'all')
       ? true
-      : (
+      : vch.subCustomerId ? vch.subCustomerId === subCustomerId || vch.subCustomerId === targetSubCustObj?.id : (
           vch.partyId === subCustomerId ||
           (targetSubCustObj && vch.partyId === targetSubCustObj.id) ||
           (targetSubCustName && vch.partyName && vch.partyName.trim().toLowerCase().includes(targetSubCustName)) ||

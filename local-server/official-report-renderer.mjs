@@ -26,7 +26,7 @@ async function currentReportRuntime(){
   const css=await fs.readFile(path.join(runtimeDir,'report-styles.css'),'utf8');
   const {pathToFileURL}=await import('node:url');
   const template=await import(pathToFileURL(path.join(runtimeDir,'report-ssr.compiled.mjs')).href);
-  return {css,renderReport:template.renderReport,renderSalesReport:template.renderSalesReport};
+  return {css,renderReport:template.renderReport,renderSalesReport:template.renderSalesReport,renderDocument:template.renderDocument};
  }catch(error){
   if(process.env.LOBNAN_REPORT_RUNTIME_REVISION)throw Error('REPORT_RUNTIME_REBUILD_REQUIRED');
   if(error.code!=='ENOENT'&&error.code!=='ERR_MODULE_NOT_FOUND')throw error;
@@ -59,6 +59,13 @@ async function settingsAndRecords(pool,workspace,access){
   return snapshot;
  }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error}
  finally{client.release();}
+}
+export function officialStatementFilename(type,partyName,subName,fromDate,toDate,showItemDetails,showImages){
+ const clean=v=>String(v??'').replace(/[\\/:*?"<>|\u0000-\u001f]/g,' - ').replace(/\s+/g,' ').trim().replace(/[ .]+$/g,'');
+ const label=showImages?'تفصيلي بصور':showItemDetails?'تفصيلي':'مجمل';
+ const date=v=>v?v.split('-').reverse().join('-'):'';
+ const period=fromDate||toDate?(fromDate?'من '+date(fromDate):'من البداية')+' '+(toDate?'إلى '+date(toDate):'إلى اليوم'):'كامل الفترة';
+ return 'كشف حساب '+label+' ('+clean(partyName+(subName?' - '+subName:'')).slice(0,130)+') - '+period+'.pdf';
 }
 export async function generateOfficialReportPdf({pool,workspace,access,driveStorage,type,partyId,subPartyId='all',employeeId,fromDate,toDate,showItemDetails=true,showImages=true}){
  if(!supported.has(type))throw new Error('OFFICIAL_REPORT_TYPE_UNSUPPORTED');
@@ -120,6 +127,24 @@ export async function generateOfficialReportPdf({pool,workspace,access,driveStor
  const pdf=await renderTrustedPrintHtml(document,{trustedScripts:true,waitForReady:true});
   if(pdf.length<500||pdf.length>60_000_000||pdf.toString('ascii',0,5)!=='%PDF-')
     throw new Error('OFFICIAL_REPORT_PDF_INVALID');
-  return {pdf,filename:type+'_'+(fromDate||'all')+'_'+(toDate||'now')+'.pdf'};
+  const party=['customer_statement','supplier_statement'].includes(type)?snapshot.parties.find(p=>p.id===partyId):type==='employee_statement'?snapshot.employees.find(p=>p.id===employeeId):null;
+  const sub=subPartyId&&subPartyId!=='all'?(snapshot.parties.find(p=>p.id===subPartyId)?.name||snapshot.invoices.find(inv=>inv.customerId===partyId&&inv.subCustomerId===subPartyId)?.subCustomerName||(subPartyId.startsWith('synth-sub-')?subPartyId.slice(10):'')):'';
+  return {pdf,filename:party?officialStatementFilename(type,party.name,sub,fromDate,toDate,showItemDetails,showImages):type+'_'+(fromDate||'all')+'_'+(toDate||'now')+'.pdf'};
  }finally{await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});}
+}
+
+export async function generateOfficialDocumentPdf({pool,workspace,access,kind,id}){
+ if(!access?.can('view')||!access.can('view_accounting'))throw Error('OFFICIAL_REPORT_PERMISSION_DENIED');
+ const entity={invoice:'invoices',voucher:'vouchers',clearing:'debtClearings'}[kind];
+ if(!entity)throw Error('OFFICIAL_DOCUMENT_KIND_INVALID');
+ const snapshot=await settingsAndRecords(pool,workspace,access),record=snapshot[entity].find(x=>x.id===id);
+ if(!record||(kind==='invoice'&&record.workflowStatus==='quotation'))throw Error('OFFICIAL_DOCUMENT_NOT_AUTHORIZED');
+ const runtime=await currentReportRuntime();
+ if(typeof runtime.renderDocument!=='function')throw Error('REPORT_RUNTIME_REBUILD_REQUIRED');
+ const result=runtime.renderDocument(snapshot,kind,record);
+ const csp="<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'\">";
+ const document='<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"/>'+csp+'<style>'+runtime.css+'\n'+result.css+'</style></head><body>'+result.html+'<script>'+result.script+'</script></body></html>';
+ const pdf=await renderTrustedPrintHtml(document,{trustedScripts:true,waitForReady:true});
+ if(pdf.length<500||pdf.length>49_000_000||pdf.toString('ascii',0,5)!=='%PDF-')throw Error('OFFICIAL_REPORT_PDF_INVALID');
+ return {pdf,filename:result.filename};
 }
