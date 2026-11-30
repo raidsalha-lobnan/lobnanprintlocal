@@ -1103,26 +1103,9 @@ export const Navbar: React.FC = () => {
         </div>
       </div>
 
-      {/* Offline Awareness Strip */}
-      {!isOnline && (
-        <div className="bg-amber-100 text-amber-950 border-t border-amber-300 px-3 py-1 text-xs flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <WifiOff className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-            <span className="leading-tight text-[11px]">
-              <strong>وضع عدم الاتصال بالإنترنت (Offline):</strong> قد تبقى عمليات محلية بانتظار المزامنة. راجع الحالة قبل العمل من جهاز آخر.
-            </span>
-          </div>
-          {pendingSyncCount > 0 && (
-            <span className="bg-amber-200 px-1.5 py-0.5 rounded-xs text-[10px] font-mono font-bold text-amber-900 border border-amber-400">
-              {pendingSyncCount} حركة بانتظار المزامنة
-            </span>
-          )}
-        </div>
-      )}
-
       {/* Sync Feedback Toast */}
       {syncFeedback && (
-        <div className={`px-3 py-1.5 text-xs flex items-center justify-between border-t transition-all ${
+        <div role={syncFeedback.success ? "status" : "alert"} className={`fixed bottom-9 left-2 right-2 sm:right-auto sm:max-w-[min(32rem,calc(100vw-1rem))] z-10 print:hidden rounded-md border shadow-md px-3 py-1.5 text-xs flex items-center justify-between gap-2 ${
           syncFeedback.success
             ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
             : 'bg-rose-100 text-rose-900 border-rose-300'
