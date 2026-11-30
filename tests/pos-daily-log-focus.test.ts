@@ -21,10 +21,28 @@ test('Ctrl+N after opening a saved invoice uses an in-app confirmation and refoc
  const action=pos.slice(pos.indexOf('const handleStartNewInvoice ='),pos.indexOf('// Clear / Void Invoice'));
  assert.ok(action.includes('setNewInvoiceConfirmation(true)'));
  assert.doesNotMatch(action,/window\.confirm/);
- assert.ok(action.includes('setIsDailyInvoicesOpen(false)'));
+ assert.doesNotMatch(action,/setIsDailyInvoicesOpen\(false\)/);
  assert.ok(action.includes('setDailyFocusRequest(value => value + 1)'));
  const reset=pos.slice(pos.indexOf('const handleClearInvoiceDirect ='),pos.indexOf('// The active draft has already'));
  assert.ok(reset.includes('setActiveRowId(newLineId)'));
  assert.ok(reset.includes('currentEditingInvoiceIdRef.current = null'));
  assert.ok(pos.includes('data-pos-new-invoice-confirmation'));
+});
+
+test('successful save keeps the daily log and marks the saved row independently of editing',()=>{
+ const save=pos.slice(pos.indexOf('const handleSaveInvoice ='),pos.indexOf('// Direct Pay Cash'));
+ const sidebar=readFileSync(new URL('../src/components/pos/PosDailyInvoicesSidebar.tsx',import.meta.url),'utf8');
+ assert.doesNotMatch(save,/setIsDailyInvoicesOpen\(false\)/);
+ assert.match(save,/setDailyMarkedInvoiceId\(savedInvoice\.id\)/);
+ assert.match(save,/setEditingPosInvoiceId\(null\)/);
+ assert.match(pos,/setDailyMarkedInvoiceId\(inv\.id\)/);
+ assert.match(pos,/markedInvoiceId=\{dailyMarkedInvoiceId\}/);
+ assert.match(sidebar,/inv\.id===editingInvoiceId\?'مفتوحة':'آخر تحديد'/);
+});
+test('automatic item focus does not open suggestions, but user typing or clicking does',()=>{
+ const input=readFileSync(new URL('../src/components/pos/ItemAutocompleteInput.tsx',import.meta.url),'utf8');
+ assert.doesNotMatch(input,/onFocus=\{\(\) => \{[\s\S]*?setIsOpen\(true\)/);
+ assert.match(input,/onChange=\{e => \{[\s\S]*?setIsOpen\(true\)/);
+ assert.match(input,/onClick=\{\(\) => \{[\s\S]*?setIsOpen\(true\)/);
+ assert.match(pos,/target\.dispatchEvent\(new Event\('pos:close-item-suggestions'\)\)/);
 });
