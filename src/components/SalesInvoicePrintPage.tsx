@@ -11,6 +11,7 @@ interface SalesInvoicePrintPageProps {
   invoice: Invoice;
   items: InvoiceItem[];
   pageIndex: number;
+  startIndex?: number;
   pageCount: number;
   currency: string;
   treasuries: Array<{ accountCode?: string; name?: string }>;
@@ -21,7 +22,7 @@ interface SalesInvoicePrintPageProps {
 const amount = (value: unknown) => (Number(value) || 0).toFixed(2);
 
 export const SalesInvoicePrintPage: React.FC<SalesInvoicePrintPageProps> = ({
-  invoice, items, pageIndex, pageCount, currency, treasuries, isDraft, compact,
+  invoice, items, pageIndex, pageCount, currency, treasuries, isDraft, compact, startIndex=pageIndex*15,
 }) => {
   const symbol = invoice.currencySymbol || currency;
   const customerName = (invoice.subCustomerName || invoice.customerName || '').trim();
@@ -46,7 +47,6 @@ export const SalesInvoicePrintPage: React.FC<SalesInvoicePrintPageProps> = ({
     } else paymentChannels.push('على الحساب');
   }
   const showFooter = pageIndex === pageCount - 1;
-  const startIndex = pageIndex * 15;
 
   return (
     <div className={`sales-invoice-page ${compact ? 'sales-invoice-compact' : ''}`} dir="rtl" data-sales-page={pageIndex + 1}>
