@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import {IDBFactory} from 'fake-indexeddb';
+const context={};
+vm.runInNewContext(fs.readFileSync(new URL('../public/telegram-outbox.js',import.meta.url),'utf8'),context);
+const {createOutbox,openIndexedStore}=context.TelegramOutbox;
+const id='1a36c2f0-e744-4fe1-8114-0a7dd204cc0b',id2='2a36c2f0-e744-4fe1-8114-0a7dd204cc0b';
+const invoice={documentType:'sale',date:'2026-11-30',customerId:'c1',items:[{itemId:'i1',quantity:1,unitPrice:50}]};
+const owner='12:user-1';
+const receipt={ok:true,draftId:id,invoiceId:'inv-pos-'+id,invoiceNumber:'INV-0867'};
+test('approved payload survives reopening, lost response, and wrong acknowledgement',async()=>{
+ const db=new IDBFactory();
+ const q=createOutbox(await openIndexedStore(db),owner);
+ await q.put(id,'invoice',invoice);
+ const reopened=createOutbox(await openIndexedStore(db),owner);
+ assert.equal((await reopened.read(id)).status,'pending');
+ await assert.rejects(reopened.confirm(id,{...receipt,invoiceId:'wrong'}),/OFFICIAL_CONFIRMATION_REQUIRED/);
+ await assert.rejects(reopened.confirm(id,{...receipt,ok:false}),/OFFICIAL_CONFIRMATION_REQUIRED/);
+ await assert.rejects(reopened.confirm(id,{...receipt,draftId:id2}),/OFFICIAL_CONFIRMATION_REQUIRED/);
+ assert.deepEqual(JSON.parse(JSON.stringify((await reopened.read(id)).body)),invoice);
+ await reopened.confirm(id,receipt);
+ const confirmed=await q.read(id);
+ assert.equal(confirmed.status,'confirmed');assert.equal(confirmed.receipt.invoiceNumber,'INV-0867');
+ assert.deepEqual(JSON.parse(JSON.stringify(confirmed.body)),invoice);
+ await q.confirm(id,receipt);
+ await assert.rejects(q.confirm(id,{...receipt,invoiceNumber:'INV-0999'}),/CONFIRMATION_MISMATCH/);
+});
+test('concurrent sessions cannot overwrite a pending UUID, and new records are independent',async()=>{
+ const db=new IDBFactory();
+ const a=createOutbox(await openIndexedStore(db),owner),b=createOutbox(await openIndexedStore(db),owner);
+ const results=await Promise.allSettled([a.put(id,'invoice',invoice),b.put(id,'invoice',{...invoice,date:'2026-11-29'})]);
+ assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+ assert.equal(results.filter(r=>r.status==='rejected').length,1);
+ await a.put(id2,'voucher',{type:'receipt',amount:50,paymentNotes:'note'});
+ assert.equal((await a.list()).length,2);
+ await assert.rejects(a.confirm(id2,{ok:true,draftId:id2,voucherId:'vch-tg-'+id2,voucherNumber:'AUTO-RECEIPT'}),/OFFICIAL_CONFIRMATION_REQUIRED/);
+ await a.confirm(id2,{ok:true,draftId:id2,voucherId:'vch-tg-'+id2,voucherNumber:'RCT-2026-0001'});
+ assert.equal((await a.read(id)).status,'pending');
+ const other=createOutbox(await openIndexedStore(db),'12:user-2');
+ assert.equal((await other.list()).length,0);assert.equal(await other.read(id),null);
+});
+test('unapproved draft stays draft, edits are allowed before approval only',async()=>{
+ const q=createOutbox(await openIndexedStore(new IDBFactory()),owner);
+ await q.put(id,'invoice',invoice,false);
+ assert.equal((await q.read(id)).status,'draft');
+ await assert.rejects(q.confirm(id,receipt),/NOT_PENDING/);
+ await q.put(id,'invoice',{...invoice,date:'2026-11-29'},false);
+ await q.put(id,'invoice',invoice,true);
+ await assert.rejects(q.put(id,'invoice',{...invoice,date:'2026-11-29'},false),/ALREADY_LOCKED/);
+ assert.equal((await q.read(id)).status,'pending');
+});
+test('failed storage transaction rejects instead of claiming success',async()=>{
+ const store={read:async()=>null,list:async()=>[],mutate:async()=>{throw Error('QuotaExceededError');}};
+ await assert.rejects(createOutbox(store,owner).put(id,'invoice',invoice),/QuotaExceededError/);
+});
+test('UI awaits durable enqueue before sending; server rejects changed owner and body',()=>{
+ const ui=fs.readFileSync(new URL('../public/telegram-pos.js',import.meta.url),'utf8');
+ const server=fs.readFileSync(new URL('../local-server/telegram-mini-pos.mjs',import.meta.url),'utf8');
+ assert.match(ui,/await enqueue\(id,'invoice'/);assert.match(ui,/await enqueue\(id,'voucher'/);
+ assert.match(ui,/await outbox\.confirm\(r\.id,receipt\)/);
+ assert.match(server,/MINI_QUEUE_OWNER_CHANGED/);assert.match(server,/body=EXCLUDED\.body/);assert.match(server,/same_body===true/);
+});

@@ -1,21 +1,20 @@
 export const TELEGRAM_MINI_POS_URL='https://lobnanprintlocal.vercel.app/telegram-pos';
 export const TELEGRAM_MAIN_MENU_LABEL = '📋 القائمة الرئيسية';
 export const TELEGRAM_PROGRAM_URL='https://lobnanprintlocal.vercel.app/?telegram=home';
-export const TELEGRAM_VOUCHERS_URL='https://lobnanprintlocal.vercel.app/?telegram=voucher';
+export const TELEGRAM_VOUCHERS_URL='https://lobnanprintlocal.vercel.app/telegram-pos?mode=voucher';
 
 export const TELEGRAM_REPORT_COMMANDS = Object.freeze([
   {command:'menu',description:'القائمة الرئيسية'},
-  {command:'invoice',description:'إنشاء فاتورة كاشير'},
+  {command:'invoice',description:'فاتورة مبيعات - مشتريات - مصروفات'},
   {command:'voucher',description:'سند قبض - صرف'},
-  {command:'reports',description:'عرض الكشوفات والتقارير'}
+  {command:'reports',description:'الكشوفات والتقارير'}
 ]);
 
 export function telegramMainInlineMenu(){
  return {inline_keyboard:[
-  [{text:'القائمة الرئيسية',web_app:{url:TELEGRAM_PROGRAM_URL}}],
-  [{text:'إنشاء فاتورة كاشير',web_app:{url:TELEGRAM_MINI_POS_URL}}],
+  [{text:'فاتورة مبيعات - مشتريات - مصروفات',web_app:{url:TELEGRAM_MINI_POS_URL}}],
   [{text:'سند قبض - صرف',web_app:{url:TELEGRAM_VOUCHERS_URL}}],
-  [{text:'عرض الكشوفات والتقارير',callback_data:'menu_reports'}]
+  ...telegramReportsInlineMenu().inline_keyboard.map(row=>row.filter(button=>button.callback_data!=='menu_main')).filter(row=>row.length)
  ]};
 }
 /** The public list is navigation only. Financial data remains protected by the
@@ -76,7 +75,7 @@ export function isTelegramStartMessage(text){
 export function isTelegramQuickInvoiceMessage(value){
  const text=String(value||'').trim();
  return /^\/(?:invoice|sale)(?:@\w+)?(?:\s.*)?$/i.test(text)||
-   text==='إنشاء فاتورة كاشير'||/^(?:➕\s*)?فاتورة جديدة$/u.test(text)||/^(?:بيع\s+|فاتورة\s+)/u.test(text);
+   text==='فاتورة مبيعات - مشتريات - مصروفات'||text==='إنشاء فاتورة كاشير'||/^(?:➕\s*)?فاتورة جديدة$/u.test(text)||/^(?:بيع\s+|فاتورة\s+)/u.test(text);
 }
 export function telegramQuickInvoiceUrl(value){
  const text=String(value||'').trim();

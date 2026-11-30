@@ -5,6 +5,10 @@ on:
   pull_request:
     paths:
       - 'src/**'
+      - 'public/telegram-*.js'
+      - 'public/telegram-pos.html'
+      - 'local-server/**'
+      - 'tests/telegram-outbox.test.mjs'
       - 'package.json'
       - 'package-lock.json'
       - 'vite.config.ts'
@@ -26,6 +30,14 @@ jobs:
         run: npm run verify:clean
       - name: Verify saved users login regression cases
         run: node --experimental-strip-types --test tests/saved-users-login.test.mjs tests/postgres-only-entrypoints.test.mjs
+      - name: Verify Telegram durable local queue and server entrypoints
+        run: |
+          node --check public/telegram-pos.js
+          node --check public/telegram-outbox.js
+          node --check local-server/telegram-mini-pos.mjs
+          node --check local-server/telegram-mini-vouchers.mjs
+          node --check local-server/server.mjs
+          node --test tests/telegram-outbox.test.mjs
       - name: Check TypeScript and accounting regression tests
         run: npm run lint && npm test
       - name: Build application

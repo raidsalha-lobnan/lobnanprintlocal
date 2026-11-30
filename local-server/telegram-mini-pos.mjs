@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {commitMiniVoucher} from './telegram-mini-vouchers.mjs';
 import {InputError} from './sync-domain.mjs';
 import {resolveAccess,authorizeCommand} from './access-policy.mjs';
 import {validateAtomicInvoicePosting} from './atomic-invoice-posting.mjs';
@@ -262,10 +263,12 @@ export class TelegramMiniPos {
   const draftRows=await this.pool.query(
    "SELECT draft_id,status,body,invoice_id,updated_at FROM sync_telegram_pos_drafts WHERE workspace=$1 AND telegram_user_id=$2 ORDER BY updated_at DESC LIMIT 8",
    [this.workspace,auth.telegramUserId]);
-  return {ok:true,linked:true,linkExpires:false,displayName:auth.user.name||auth.name,
+  return {ok:true,linked:true,linkExpires:false,appUserId:auth.user.id,telegramUserId:auth.telegramUserId,displayName:auth.user.name||auth.name,
    parties,subCustomers,suppliers,employees,expenseAccounts,treasuries,warehouses,
    canPurchases:auth.access.can('view_inventory')&&auth.access.can('view_accounting')&&auth.access.can('add')&&warehouses.length===1,
    canExpenses:auth.access.can('view_accounting')&&auth.access.can('add'),
+   canReceipts:auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('create_receipt'),
+   canPayments:auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('create_payment'),
    defaultSupplierId:suppliers[0]?.id||'',
    canPrintOrders:typeof auth.access.can==='function'&&
     auth.access.can('view_print_orders')&&auth.access.can('add'),
@@ -273,6 +276,27 @@ export class TelegramMiniPos {
    currency:'ILS',currencySymbol:'₪',vatRate:Number(settings.vatRate||0),
    drafts:draftRows.rows.map(r=>({draftId:r.draft_id,status:r.status,invoiceId:r.invoice_id,
      updatedAt:r.updated_at,body:r.body}))};
+ }
+ async queuedCommit(initData,draftId,kind,body,expectedOwner){
+  const auth=await this.session(initData);
+  if(expectedOwner!==auth.telegramUserId+':'+auth.user.id)fail('MINI_QUEUE_OWNER_CHANGED',403);
+  if(kind==='voucher')return {...await commitMiniVoucher(this,auth,draftId,body),draftId};
+  if(kind!=='invoice')fail('MINI_QUEUE_KIND_INVALID');
+  await this.saveDraft(initData,draftId,body,true,expectedOwner);
+  return {...await this.commit(initData,draftId,expectedOwner),draftId};
+ }
+ async commitVoucher(initData,draftId,body){
+  const auth=await this.session(initData);
+  return commitMiniVoucher(this,auth,draftId,body);
+ }
+ async offlineCatalog(initData,cursor,expectedOwner){
+  const auth=await this.session(initData);
+  if(expectedOwner!==auth.telegramUserId+':'+auth.user.id)fail('MINI_QUEUE_OWNER_CHANGED',403);
+  if(typeof cursor!=='string'||cursor.length>180)fail('MINI_CATALOG_CURSOR_INVALID');
+  const result=await this.pool.query("SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='inventory' AND record_id>$2 ORDER BY record_id LIMIT 201",[this.workspace,cursor]);
+  const page=result.rows.slice(0,200);
+  const items=page.filter(x=>x.value&&x.value._deleted!==true&&auth.access.canRead('inventory',x.value,x.record_id)).map(x=>({id:x.record_id,name:x.value.name,code:x.value.code,barcode:x.value.barcode||'',sellingPrice:Number(x.value.sellingPrice||0),purchasePrice:Number(x.value.purchasePrice||0),stockQuantity:Number(x.value.stockQuantity||0),category:x.value.category,unit:x.value.unit||'',unitCalculationType:x.value.unitCalculationType||'unit'}));
+  return {ok:true,items,nextCursor:result.rows.length>200?page.at(-1).record_id:null};
  }
  async search(initData,query){
   const auth=await this.session(initData);
@@ -310,10 +334,12 @@ export class TelegramMiniPos {
   return {ok:true,customer:{id:customer.id,name:customer.name,code:customer.code,
     phone:customer.phone,balance:customer.balance,type:customer.type}};
  }
- async saveDraft(initData,draftId,input){
+ async saveDraft(initData,draftId,input,sealed=false,expectedOwner=null){
   const auth=await this.session(initData);
+  if(expectedOwner!==null&&expectedOwner!==auth.telegramUserId+':'+auth.user.id)fail('MINI_QUEUE_OWNER_CHANGED',403);
   if(!uuid(draftId))fail('MINI_POS_DRAFT_ID_INVALID');
   const body=normalizeMiniSaleBody(input);
+  if(sealed)body._queueSealed=true;
   const result=await this.pool.query(
    `INSERT INTO sync_telegram_pos_drafts(workspace,draft_id,telegram_user_id,app_user_id,body)
     VALUES($1,$2,$3,$4,$5)
@@ -322,21 +348,23 @@ export class TelegramMiniPos {
     WHERE sync_telegram_pos_drafts.telegram_user_id=EXCLUDED.telegram_user_id
       AND sync_telegram_pos_drafts.app_user_id=EXCLUDED.app_user_id
       AND sync_telegram_pos_drafts.status='draft'
+      AND (COALESCE(sync_telegram_pos_drafts.body->>'_queueSealed','false')<>'true' OR sync_telegram_pos_drafts.body=EXCLUDED.body)
     RETURNING draft_id,status`,
    [this.workspace,draftId,auth.telegramUserId,auth.user.id,JSON.stringify(body)]);
   if(!result.rows.length){
    // Lost HTTP acknowledgement after a successful posting: let the client
    // proceed to the idempotent commit endpoint, never create another invoice.
    const existing=await this.pool.query(
-    "SELECT status FROM sync_telegram_pos_drafts WHERE workspace=$1 AND draft_id=$2 AND telegram_user_id=$3 AND app_user_id=$4",
-    [this.workspace,draftId,auth.telegramUserId,auth.user.id]);
-   if(existing.rows[0]?.status==='posted')return {ok:true,draftId,status:'posted'};
+    "SELECT status,(body-'_queueSealed')=($5::jsonb-'_queueSealed') AS same_body FROM sync_telegram_pos_drafts WHERE workspace=$1 AND draft_id=$2 AND telegram_user_id=$3 AND app_user_id=$4",
+    [this.workspace,draftId,auth.telegramUserId,auth.user.id,JSON.stringify(body)]);
+   if(existing.rows[0]?.status==='posted'&&(!sealed||existing.rows[0].same_body===true))return {ok:true,draftId,status:'posted'};
    fail('MINI_POS_DRAFT_POSTED_OR_NOT_OWNED',409);
   }
   return {ok:true,draftId,status:'draft'};
  }
- async commit(initData,draftId){
+ async commit(initData,draftId,expectedOwner=null){
   const auth=await this.session(initData);
+  if(expectedOwner!==null&&expectedOwner!==auth.telegramUserId+':'+auth.user.id)fail('MINI_QUEUE_OWNER_CHANGED',403);
   if(!uuid(draftId))fail('MINI_POS_DRAFT_ID_INVALID');
   return this.syncService.withTx(async client=>{
    const r=await client.query(

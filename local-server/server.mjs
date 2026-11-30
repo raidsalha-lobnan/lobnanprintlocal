@@ -209,9 +209,12 @@ const srv=http.createServer(async(req,res)=>{
       if(method==='pair')return json(res,200,await telegramMiniPos.pairFinish(data?.initData,data?.code),cors);
       if(method==='bootstrap')return json(res,200,await telegramMiniPos.bootstrap(data?.initData),cors);
       if(method==='search')return json(res,200,await telegramMiniPos.search(data?.initData,data?.query),cors);
+      if(method==='catalog')return json(res,200,await telegramMiniPos.offlineCatalog(data?.initData,data?.cursor,data?.expectedOwner),cors);
       if(method==='customer/create')return json(res,200,await telegramMiniPos.createCustomer(data?.initData,data?.customer),cors);
       if(method==='draft')return json(res,200,await telegramMiniPos.saveDraft(data?.initData,data?.draftId,data?.body),cors);
       if(method==='commit')return json(res,200,await telegramMiniPos.commit(data?.initData,data?.draftId),cors);
+      if(method==='queued/commit')return json(res,200,await telegramMiniPos.queuedCommit(data?.initData,data?.draftId,data?.kind,data?.body,data?.expectedOwner),cors);
+      if(method==='voucher/commit')return json(res,200,await telegramMiniPos.commitVoucher(data?.initData,data?.draftId,data?.body),cors);
       throw new InputError('TELEGRAM_MINI_ROUTE_UNKNOWN',404);
     }
     const user=STRICT_AUTH?await userAuth.authenticate(bearer):null;
