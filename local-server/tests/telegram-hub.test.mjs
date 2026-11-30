@@ -39,7 +39,7 @@ const message=(id,text,chatType='private')=>({
  }
 });
 
-test('private /start sends persistent reply button and inline reports menu immediately without browser',async()=>{
+test('private /start sends four direct shortcuts and four-option main menu',async()=>{
  const f=makeMockHub();
  await f.hub.ingest(message(1,'/start'),'100','100:dummy');
  assert.ok(f.queries.some(x=>x.sql.includes('INSERT INTO sync_telegram_subscribers')&&x.args[1]==='123'));
@@ -47,20 +47,20 @@ test('private /start sends persistent reply button and inline reports menu immed
  assert.equal(f.getOffset(),1);
  assert.equal(f.replies.length,2);
  assert.equal(f.replies[0].chat_id,'123');
- assert.equal(f.replies[0].reply_markup.keyboard[0][0].text,'📋 القائمة الرئيسية');
+ assert.equal(f.replies[0].reply_markup.keyboard[0][0].text,'القائمة الرئيسية');
  assert.equal(f.replies[0].reply_markup.is_persistent,true);
  assert.equal(f.replies[1].parse_mode,'HTML');
  assert.match(f.replies[1].text,/القائمة الرئيسية/);
- assert.equal(f.replies[1].reply_markup.inline_keyboard.length,6);
- assert.equal(f.replies[1].reply_markup.inline_keyboard[1][0].callback_data,'menu_customer_statement');
+ assert.equal(f.replies[1].reply_markup.inline_keyboard.length,4);
+ assert.equal(f.replies[1].reply_markup.inline_keyboard[3][0].callback_data,'menu_reports');
 });
 
 test('bot /menu and one-tap Arabic reply button reopen menu without adding to accounting queue',async()=>{
  const f=makeMockHub();
  await f.hub.ingest(message(5,'/menu'),'100','100:dummy');
  await f.hub.ingest(message(6,'📋 القائمة الرئيسية'),'100','100:dummy');
- assert.equal(f.replies.length,2);
- assert.equal(f.replies.every(r=>r.reply_markup.inline_keyboard.length===6),true);
+ assert.equal(f.replies.length,4);
+ assert.equal(f.replies.filter(r=>r.reply_markup.inline_keyboard?.length===4).length,2);
  assert.equal(f.queries.some(x=>x.sql.includes('INSERT INTO sync_telegram_inbox')),false);
 });
 
@@ -71,9 +71,9 @@ test('callback menu_main is answered and served on server even when report brows
   message:{message_id:13,chat:{id:123,type:'private'}},from:{first_name:'User'}
  }},'100','100:dummy');
  assert.equal(f.queries.some(x=>x.sql.includes('INSERT INTO sync_telegram_inbox')),false);
- assert.equal(f.replies.length,2);
+ assert.equal(f.replies.length,3);
  assert.equal(f.replies[0].callback_query_id,'callback-7');
- assert.equal(f.replies[1].reply_markup.inline_keyboard.length,6);
+ assert.equal(f.replies[2].reply_markup.inline_keyboard.length,4);
 });
 
 test('bot report commands and Telegram menu button are set once per token',async()=>{
@@ -83,8 +83,7 @@ test('bot report commands and Telegram menu button are set once per token',async
  assert.equal(f.replies.length,2);
  // The same mocked fetch is used for all Bot API methods.
  const commands=f.replies[0].commands;
- assert.ok(commands.some(x=>x.command==='menu'));
- assert.ok(commands.some(x=>x.command==='reports'));
+ assert.deepEqual(commands.map(x=>x.command),['menu','invoice','voucher','reports']);
  assert.deepEqual(f.replies[1].menu_button,{type:'commands'});
 });
 
@@ -123,4 +122,14 @@ test('report inbox claims and acknowledges with a stable lease',async()=>{
  assert.equal(item.leaseToken.length,36);
  assert.equal(await f.hub.ackInbox(item.updateId,item.leaseToken),true);
  assert.ok(f.queries.some(x=>x.sql.includes('processed_at=now()')));
+});
+
+test('reports shortcut opens only the report selection and vouchers opens the original form',async()=>{
+ const f=makeMockHub();
+ await f.hub.ingest(message(10,'/reports'),'100','100:dummy');
+ assert.ok(f.replies[0].reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='menu_customer_statement'));
+ assert.equal(f.replies[0].reply_markup.inline_keyboard.flat().some(b=>b.web_app),false);
+ await f.hub.ingest(message(11,'/voucher'),'100','100:dummy');
+ assert.match(f.replies[1].reply_markup.inline_keyboard[0][0].web_app.url,/telegram=voucher/);
+ assert.equal(f.queries.some(x=>x.sql.includes('INSERT INTO sync_telegram_inbox')),false);
 });
