@@ -2797,6 +2797,12 @@ td.empty-row-shaded {
   color: #0f172a;
 }
 .sales-invoice-print-wrap { width: fit-content; margin: 0 auto; }
+/* Offscreen sizing uses actual paper width and does not participate in output. */
+.sales-pagination-probe { position:fixed; left:-100000px; top:0; visibility:hidden; pointer-events:none; width:max-content; }
+.sales-pagination-probe .sales-invoice-signature { display:none !important; }
+.sales-pagination-probe .sales-invoice-page { min-height:0; height:auto; }
+.sales-invoice-page > * { flex-shrink:0; }
+@media print { .sales-pagination-probe { display:none !important; } }
 .sales-preview-page-hidden { display: none; }
 .sales-invoice-page {
   box-sizing: border-box;
@@ -2926,7 +2932,7 @@ td.empty-row-shaded {
   .sales-invoice-page {
     width:210mm !important; height:297mm !important; min-height:297mm !important;
     margin:0 !important; padding:10mm 12mm !important;
-    box-shadow:none !important; border:0 !important; overflow:hidden !important;
+    box-shadow:none !important; border:0 !important; overflow:visible !important;
     print-color-adjust:exact !important; -webkit-print-color-adjust:exact !important;
   }
   .sales-invoice-landscape .sales-invoice-page {
