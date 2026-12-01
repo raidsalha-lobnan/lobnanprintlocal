@@ -15,6 +15,7 @@ class Element {
  setAttribute(){}
  addEventListener(event,cb){this.events[event]=cb}
  focus(){this.events.focus?.()}
+ blur(){}
  select(){this.selected=true}
  fire(event){return this.events[event]?.({target:this,preventDefault(){}})}
 }
@@ -29,7 +30,7 @@ test('cached Telegram cashier opens during gateway failure, selects cash, saves 
  for(const id of ['cashier','success','notTelegram','pairPanel','sessionExpired','voucherPanel','launcherPanel'])get(id).classList.add('hidden');
  const storage=new Map([['lobnan:tg:cache:v1:'+user,JSON.stringify({data,items:[item],savedAt:Date.now()-29*24*3600000})],['telegram_pos_last_customer',other.id]]);
  const records=new Map(),store={read:async k=>records.get(k)||null,list:async o=>[...records.values()].filter(r=>r.owner===o),mutate:async(k,fn)=>{const row=fn(records.get(k)||null);records.set(k,row);return row}};
- let connected=false,commitCalls=0,pdfCalls=0,failPdf=true;
+ let connected=false,commitCalls=0,pdfCalls=0,failPdf=true,scanCallback,stopCalls=0;
  const env={console,URLSearchParams,AbortController,crypto:{randomUUID},Option:Opt,location:{search:''},navigator:{storage:{persist:async()=>true}},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},document:{getElementById:get,createElement:()=>new Element(),body:new Element(),hidden:false,addEventListener(){}},Telegram:{WebApp:{initData:new URLSearchParams({user:JSON.stringify({id:user}),hash:'test-only'}).toString(),ready(){},expand(){}}},setTimeout,clearTimeout,setInterval:()=>0,addEventListener(){},confirm:()=>true,fetch:async(url,options)=>{
   if(!connected)return {ok:false,status:404,json:async()=>{throw Error('gateway HTML')}};
   const body=JSON.parse(options.body);
@@ -39,10 +40,13 @@ test('cached Telegram cashier opens during gateway failure, selects cash, saves 
   if(url.endsWith('/document/pdf')){pdfCalls++;assert.equal(records.get(owner+':'+body.draftId)?.status,'confirmed');return failPdf?{ok:false,status:500,json:async()=>({code:'SERVER_ERROR'})}:{ok:true,status:200,json:async()=>({ok:true})};}
   throw Error('unexpected request '+url);
  }};
+ env.Html5QrcodeSupportedFormats={};env.navigator.mediaDevices={getUserMedia(){}};
+ env.Html5Qrcode=class {async start(_camera,_config,cb){scanCallback=cb;this.isScanning=true}async stop(){stopCalls++;this.isScanning=false}async clear(){}};
  env.window=env;vm.createContext(env);
  vm.runInContext(source('telegram-outbox.js'),env);
  env.TelegramOutbox.openIndexedStore=async()=>store;
  vm.runInContext(source('telegram-offline.js'),env);
+ vm.runInContext(source('telegram-barcode.js'),env);
  vm.runInContext(source('telegram-pos.js'),env);
  await wait(()=>!get('cashier').classList.contains('hidden'));
  assert.equal(get('customer').value,cash.id);assert.equal(get('customerSearch').value,cash.name);
@@ -50,7 +54,11 @@ test('cached Telegram cashier opens during gateway failure, selects cash, saves 
  get('itemSearch').value='PRI';get('itemSearch').fire('input');
  await wait(()=>get('results').children.length===1);
  assert.equal(get('itemPicker').classList.contains('hidden'),false);
- get('results').children[0].fire('click');
+ get('addItemButton').fire('click');await wait(()=>!!scanCallback);
+ await scanCallback('PRI-00001');await scanCallback('PRI-00001');
+ assert.equal(get('items').children.length,1);assert.equal(get('barcodePanel').classList.contains('hidden'),false);
+ get('stopBarcode').fire('click');await wait(()=>stopCalls===1);
+ await scanCallback('PRI-00001');assert.equal(get('items').children.length,1);
  assert.equal(get('paymentState').textContent,'آجل');
  assert.equal(get('cashPaid').value,'');assert.equal(get('bankPaid').value,'');
  assert.match(get('items').children[0].innerHTML,/class="line-notes" hidden/);

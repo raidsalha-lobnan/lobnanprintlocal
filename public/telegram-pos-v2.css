@@ -326,3 +326,15 @@ main{padding:5px 5px 10px}
 #cashier #settlementPanel[data-flow="none"] .payment-inline,#cashier #settlementPanel[data-flow="none"] .payment-state-row,#cashier #settlementPanel[data-flow="none"] .payment-notes-row{display:none}
 #cashier #settlementPanel[data-flow="none"] .action-row{grid-template-columns:1fr 1.2fr}
 @media(max-width:360px){.date-caption{display:none}#invoiceDateText{font-size:12px}#cashier .action-row button{font-size:11px}}
+
+#cashier #addItemButton{display:grid;place-items:center;background:#e4efff;color:#0759bd;border:1px solid #a8c8ef}
+#cashier #addItemButton[aria-expanded="true"]{background:#0759bd;color:white}
+#cashier .barcode-panel{margin-top:5px;border:1px solid #c1d9ef;border-radius:8px;padding:5px;background:#f7fbff}
+#cashier .barcode-panel.hidden{display:none!important}
+#cashier .barcode-head{display:flex;justify-content:space-between;align-items:center;font-size:12px;margin-bottom:3px}
+#cashier #stopBarcode{min-height:28px;padding:2px 7px;background:#e7effa;color:#174778;font-size:11px}
+#cashier #barcodeReader{width:100%;max-width:420px;margin:auto;overflow:hidden}
+#cashier #barcodeReader video{width:100%!important;max-height:220px;object-fit:contain}
+#cashier #barcodeStatus{padding:4px 3px;font-size:12px;color:#345675;overflow-wrap:anywhere}
+#cashier #barcodeStatus.success{color:#087c50}
+#cashier #barcodeStatus.error{color:#a33636}
