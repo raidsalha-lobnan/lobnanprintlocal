@@ -55,6 +55,7 @@ import {
   Store,
   LayoutGrid,
   List,
+  Ruler,
   X
 } from 'lucide-react';
 
@@ -757,7 +758,7 @@ export const InventoryView: React.FC = () => {
 
       {/* Two compact tool rows; controls remain keyboard and barcode accessible. */}
       <section className="shrink-0 rounded-lg border border-slate-200 bg-white px-2 py-1.5 shadow-xs" dir="rtl" aria-label="أدوات إدارة الأصناف">
-        <div className="flex min-w-0 items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 shrink-0 items-center gap-2 border-l border-slate-200 pl-3">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-700">
               <Boxes className="h-4 w-4"/>
@@ -767,16 +768,21 @@ export const InventoryView: React.FC = () => {
               {filteredItems.length} من {inventory.length}
             </span>
           </div>
-          <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto whitespace-nowrap">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 whitespace-nowrap">
             <button type="button" onClick={()=>handleOpenAdd()}
               className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-indigo-700 px-2.5 text-xs font-bold text-white hover:bg-indigo-800">
               <Plus className="h-3.5 w-3.5" /> إضافة صنف
             </button>
-            <button type="button" onClick={()=>setShowCategoriesModal(true)}
-              className="inline-flex h-8 shrink-0 items-center gap-1 rounded border border-slate-200 px-2 text-[11px] font-semibold hover:bg-slate-50">
-              <Layers className="h-3.5 w-3.5" /> التصنيفات
-            </button>
-            <button type="button" onClick={()=>setShowUnitsModal(true)} className="inline-flex h-8 shrink-0 items-center gap-1 rounded border border-slate-200 px-2 text-[11px] font-semibold hover:bg-slate-50">وحدات القياس</button>
+            <div role="group" aria-label="إدارة التصنيفات والوحدات" className="inline-flex shrink-0 items-center gap-1.5">
+              <button type="button" onClick={()=>setShowCategoriesModal(true)}
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded border border-slate-200 px-2 text-[11px] font-semibold hover:bg-slate-50">
+                <Layers className="h-3.5 w-3.5" /> التصنيفات
+              </button>
+              <button type="button" onClick={()=>setShowUnitsModal(true)} title="إدارة وحدات القياس" aria-label="وحدات القياس"
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded border border-slate-200 px-2 text-[11px] font-semibold hover:bg-slate-50">
+                <Ruler className="h-3.5 w-3.5" /> وحدات القياس
+              </button>
+            </div>
             <button type="button" onClick={()=>handleOpenStockCard(undefined,'card')}
               className="inline-flex h-8 shrink-0 items-center gap-1 rounded border border-slate-200 px-2 text-[11px] font-semibold hover:bg-slate-50">
               <ClipboardList className="h-3.5 w-3.5" /> بطاقة الحركة
