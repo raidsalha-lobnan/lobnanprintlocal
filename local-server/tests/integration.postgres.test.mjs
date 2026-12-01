@@ -74,3 +74,41 @@ test('real PostgreSQL: purchase numbers share a central lock with sales; retries
   assert.equal(snapshot.records.filter(r=>r.entity==='purchases').length,9);
  }finally{await pool.end();}
 });
+
+test('real PostgreSQL: catalog registry evolves without changing SKU identity and unit rename preserves financial data', {skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url,max:4});
+ try{
+  await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+  await pool.query(await fs.readFile(new URL('../catalog-registry-v2.sql',import.meta.url),'utf8'));
+  const {stableJson}=await import('../settings-field-patch.mjs');
+  const workspace='ci-registry-'+crypto.randomUUID(),svc=new SyncService(pool);
+  const cats=[{id:'print_raw',name:'Printing',prefix:'PRI'},{id:'stationery',name:'Stationery',prefix:'BOK'},{id:'office_supplies',name:'Accessories',prefix:'ACC'}];
+  const units=[{id:'unit-ea',code:'u_ea',name:'Piece',symbol:'EA',calculationType:'unit'}];
+  const stock={id:'item-existing',name:'Paper',category:'print_raw',code:'PRI-00001',unit:'EA',stockQuantity:7,purchasePrice:4,sellingPrice:9};
+  const historical={id:'old-invoice',invoiceNumber:'INV-0001',items:[{itemId:stock.id,unit:'EA',quantity:1,total:9}],totalAmount:9};
+  await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[workspace]);
+  await pool.query("INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,'settings','global',1,$2),($1,'invoices','old-invoice',1,$3)",[workspace,{id:'global',categories:cats,unitsOfMeasure:units},historical]);
+  await pool.query("INSERT INTO sync_catalog_admin_migrations(workspace,migration_id,backup_file,summary) VALUES($1,'catalog-pri-bok-acc-2026-11-10-v2-105','ci-only','{}')",[workspace]);
+  await pool.query("INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,'inventory',$2,1,$3)",[workspace,stock.id,stock]);
+  const patch=(id,field,old,value,version)=>({id,workspaceId:workspace,changes:[{entity:'settings',id:'global',expectedVersion:version,value:{id:'global',_settingsPatchV1:true,changes:{[field]:value},before:{[field]:crypto.createHash('sha256').update(stableJson(old)).digest('hex')}}}]});
+  const added=[...cats.map(c=>c.id==='print_raw'?{...c,name:'Print Shop'}:c),{id:'category-books',name:'Books',prefix:'BKS'}];
+  const one=await svc.push(workspace,patch('registry-one','categories',cats,added,1));
+  assert.deepEqual(one.changes[0].value.categories,added);
+  const changed=added.map(c=>c.id==='category-books'?{...c,prefix:'LIB'}:c);
+  await svc.push(workspace,patch('registry-two','categories',added,changed,2));
+  const newItem={id:'item-books',name:'Book',category:'category-books',code:'LIB-00001',unit:'EA',stockQuantity:0,purchasePrice:2,sellingPrice:3};
+  await svc.push(workspace,{id:'new-book',workspaceId:workspace,changes:[{entity:'inventory',id:newItem.id,expectedVersion:0,value:newItem}]});
+  const bad=changed.map(c=>c.id==='category-books'?{...c,prefix:'BKS'}:c);
+  await assert.rejects(svc.push(workspace,patch('bad-prefix','categories',changed,bad,3)),/CATALOG_USED_PREFIX_IMMUTABLE/);
+  await assert.rejects(pool.query("UPDATE sync_records SET value=jsonb_set(value,'{categories}',$2::jsonb) WHERE workspace=$1 AND entity='settings' AND record_id='global'",[workspace,JSON.stringify(bad)]),/CATALOG_USED_PREFIX_IMMUTABLE/);
+  const renamed=[{...units[0],name:'Single piece',symbol:'PC'}];
+  const receipt=await svc.push(workspace,patch('unit-rename','unitsOfMeasure',units,renamed,3));
+  assert.equal(receipt.changes.length,3);
+  const snapshot=(await svc.bootstrap(workspace)).records;
+  const current=snapshot.find(r=>r.id===stock.id).value;
+  assert.deepEqual(current,{...stock,unit:'Single piece',unitId:'unit-ea',unitCode:'u_ea',unitCalculationType:'unit'});
+  assert.deepEqual(snapshot.find(r=>r.id===historical.id).value,historical);
+  assert.equal(snapshot.find(r=>r.id===newItem.id).value.code,'LIB-00001');
+  assert.deepEqual(await svc.push(workspace,patch('unit-rename','unitsOfMeasure',units,renamed,3)),receipt);
+ }finally{await pool.end();}
+});

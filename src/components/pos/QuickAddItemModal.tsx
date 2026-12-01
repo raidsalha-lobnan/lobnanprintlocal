@@ -1,3 +1,5 @@
+import {resolveInventoryUnit} from '../../utils/catalogUnitIdentity';
+import {approvedCatalogCategories} from '../../utils/approvedCatalogOptions';
 import React, { useState, useEffect } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { InventoryItem } from '../../types';
@@ -19,6 +21,8 @@ export const QuickAddItemModal: React.FC<QuickAddItemModalProps> = ({
   initialName = ''
 }) => {
   const { addInventoryItem, settings, inventory } = useAccounting();
+  const groups=approvedCatalogCategories(settings.categories||[]);
+  const defaultUnit=settings.unitsOfMeasure?.find(u=>u.isDefault)||settings.unitsOfMeasure?.[0];
 
   const [code, setCode] = useState('');
   const [name, setName] = useState(initialName);
@@ -41,7 +45,7 @@ export const QuickAddItemModal: React.FC<QuickAddItemModalProps> = ({
       // A quick-added item must not silently create ten units of stock.
       // Opening stock is a separate inventory-controlled operation.
       setStockQuantity(0);
-      setUnit('قطعة');
+      setUnit(defaultUnit?.name||'');
     }
   }, [isOpen, initialName]);
 
@@ -59,6 +63,8 @@ export const QuickAddItemModal: React.FC<QuickAddItemModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+    const selectedUnit=resolveInventoryUnit({unit},settings.unitsOfMeasure||[]);
+    if(!selectedUnit||!groups.some(g=>g.id===category)){alert('اختر تصنيفًا ووحدة معتمدين من إدارة الأصناف.');return;}
 
     const newItem: Omit<InventoryItem, 'id'> = {
       code: code.trim() || generateSequentialSku(category, inventory.map(item => item.code), settings.categories),
@@ -69,7 +75,7 @@ export const QuickAddItemModal: React.FC<QuickAddItemModalProps> = ({
       sellingPrice: Number(sellingPrice) || 0,
       stockQuantity: Number(stockQuantity) || 0,
       minAlertQuantity: 5,
-      unit: unit || 'قطعة'
+      unit:selectedUnit.name,unitId:selectedUnit.id,unitCode:selectedUnit.code,unitCalculationType:selectedUnit.calculationType
     };
 
     // This dialog's SKU input is read-only: it is never a manual identity.

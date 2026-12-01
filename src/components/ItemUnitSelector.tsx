@@ -20,7 +20,7 @@ interface ItemUnitSelectorProps {
  */
 export const ItemUnitSelector: React.FC<ItemUnitSelectorProps> = ({
   value, onChange, label = 'وحدة الصنف:',
-  placeholder = 'اختر وحدة من الإعدادات',
+  placeholder = 'اختر وحدة من إدارة الأصناف',
   className = '', showLabel = true, compact = false,
 }) => {
   const {settings, setActiveTab} = useAccounting();
@@ -59,7 +59,7 @@ export const ItemUnitSelector: React.FC<ItemUnitSelectorProps> = ({
         className={'w-full cursor-pointer rounded-md border border-slate-300 bg-white p-1.5 text-xs font-medium text-slate-800 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 ' +
           (compact ? 'py-1 text-[11px]' : '')}
       >
-        <option value="" disabled>{units.length ? placeholder : 'لا توجد وحدات معتمدة في الإعدادات'}</option>
+        <option value="" disabled>{units.length ? placeholder : 'لا توجد وحدات معتمدة في إدارة الأصناف'}</option>
         {units.map(unit => (
           <option key={unit.id} value={unit.symbol || unit.name}>
             {unit.name}{unit.symbol && unit.symbol !== unit.name ? ' ('+unit.symbol+')' : ''}
@@ -70,12 +70,12 @@ export const ItemUnitSelector: React.FC<ItemUnitSelectorProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
           <span>
             {unsupportedValue
-              ? 'الوحدة الحالية غير معتمدة. اختر وحدة من الإعدادات دون تغيير السجلات السابقة تلقائيًا.'
-              : 'أضف وحدة صنف من إعدادات البرنامج أولًا.'}
+              ? 'الوحدة الحالية غير معتمدة. اختر وحدة من إدارة الأصناف دون تغيير السجلات السابقة تلقائيًا.'
+              : 'أضف وحدة صنف من قائمة الأصناف أولًا.'}
           </span>
-          <button type="button" onClick={() => setActiveTab('settings')}
+          <button type="button" onClick={() => setActiveTab('inventory')}
             className="inline-flex items-center gap-1 font-bold text-blue-700 hover:underline">
-            <Settings2 className="h-3 w-3"/> الإعدادات
+            <Settings2 className="h-3 w-3"/> الأصناف
           </button>
         </div>
       )}

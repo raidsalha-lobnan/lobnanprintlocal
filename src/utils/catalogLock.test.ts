@@ -10,9 +10,10 @@ test('existing inventory codes and category selectors are locked in the editor',
  assert.match(context,/category: _ignoredCategory/);
  assert.match(context,/code: existing\.code, category: existing\.category/);
 });
-test('categories management is view-only and no longer writes definitions',()=>{
+test('category management allows registry edits without changing assigned SKU or group',()=>{
  const modal=readFileSync(new URL('../components/ManageCategoriesModal.tsx',import.meta.url),'utf8');
- assert.doesNotMatch(modal,/updateSettings\(/);
+ assert.match(modal,/updateSettings\(\{categories:/);
+ assert.match(modal,/disabled=\{locked\}/);
  assert.match(modal,/تصنيفات الأصناف/);
  assert.match(modal,/LockKeyhole/);
 });
