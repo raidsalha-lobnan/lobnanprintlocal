@@ -26,7 +26,8 @@ let searchTimer=0,searchEpoch=0;
 const msg=(text,kind='')=>{
  const x=el('status');x.textContent=text;x.className='status '+kind;
 };
-const show=(name)=>{
+ const show=(name)=>{
+  if(name!=='cashier')void stopBarcodeCamera();
  for(const id of ['notTelegram','pairPanel','sessionExpired','cashier','success','voucherPanel','launcherPanel'])
   el(id).classList.toggle('hidden',name!==id);
 };
@@ -336,6 +337,46 @@ const addItem=item=>{
  renderLines();
  msg('تمت إضافة الصنف '+item.name+'. يمكنك إضافة صنف آخر إلى الفاتورة نفسها.','success');
 };
+let barcodeCamera=null;
+function stopBarcodeCamera(){return barcodeCamera?.stop();}
+function cameraStatus(text,kind=''){
+ const status=el('barcodeStatus');status.textContent=text;status.className=kind;
+}
+async function scanItem(code,isCurrent){
+ if(!isCurrent()||state.busy||state.saved)return;
+ if(state.lines.length>=25){cameraStatus('الحد الأقصى 25 بندًا.','error');void stopBarcodeCamera();return;}
+ cameraStatus('جارٍ مطابقة الباركود...');
+ let items;
+ try{
+  if(!serverConnected)throw Object.assign(Error('LOCAL_SEARCH'),{unavailable:true});
+  const result=await api('search',{query:code},5000);
+  if(!isCurrent())return;
+  const map=new Map(localCatalog.map(x=>[x.id,x]));for(const x of result.items||[])map.set(x.id,x);
+  localCatalog=[...map.values()];const c=readCache();if(c)saveCache(c.data);
+  // When connected, use server results, not stale cached items, for insertion.
+  items=result.items||[];
+ }catch(error){
+  if(!isCurrent())return;
+  if(!offline.isUnavailable(error)){cameraStatus('تعذر البحث عن الباركود.','error');return;}
+  serverConnected=false;items=localCatalog;void refreshQueue();
+ }
+ if(!isCurrent()||state.busy||state.saved)return;
+ const matches=window.TelegramBarcode.exactMatches(items,code);
+ if(matches.length!==1){cameraStatus(matches.length?'الباركود مرتبط بأكثر من صنف؛ اختر الصنف يدويًا.':'لم يُعثر على باركود مطابق: '+code,'error');return;}
+ addItem(matches[0]);
+ cameraStatus('✓ '+matches[0].name+' — أبعد الباركود واقرأ التالي.','success');
+ try{telegram?.HapticFeedback?.notificationOccurred?.('success');}catch{}
+ if(state.lines.length>=25)void stopBarcodeCamera();
+}
+function startBarcodeCamera(){
+ if(state.busy||state.saved||state.lines.length>=25)return;
+ if(!window.TelegramBarcode){msg('ماسح الباركود غير متاح، اكتب الكود مباشرة.','error');return;}
+ if(barcodeCamera?.active())return;
+ el('itemSearch').blur();clearTimeout(searchTimer);searchEpoch++;el('results').replaceChildren();
+ el('barcodePanel').classList.remove('hidden');el('addItemButton').setAttribute('aria-expanded','true');cameraStatus('جارٍ تشغيل الكاميرا...');
+ barcodeCamera=window.TelegramBarcode.createCamera({readerId:'barcodeReader',onCode:scanItem,onStatus:cameraStatus,onClosed:()=>{el('barcodePanel').classList.add('hidden');el('addItemButton').setAttribute('aria-expanded','false');}});
+ void barcodeCamera.start();
+}
 const searchItems=async query=>{
  const current=++searchEpoch;
  if(query.trim().length<1){el('results').replaceChildren();return;}
@@ -420,6 +461,7 @@ const draft=async (commit,withPdf=false)=>{
   const body=formBody();
   if(commit&&!window.confirm('اعتماد المستند بقيمة '+format(totals().total)+' للجهة '+customer().name+'؟'))return;
   setBusy(true);
+  void stopBarcodeCamera();
   const id=state.draftId;
   // Include presentation-only line metadata in the local draft so it can
   // be restored even if the separate catalog cache is unavailable.
@@ -439,6 +481,7 @@ const draft=async (commit,withPdf=false)=>{
 };
 const startNew=()=>{
  if(state.busy)return;
+ void stopBarcodeCamera();
  el('invoicePdf').classList.add('hidden');
  state.lines=[];state.draftId=crypto.randomUUID();state.saved=false;state.lastReceipt=null;
  el('discount').value='0';el('paid').value='';el('notes').value='';
@@ -618,8 +661,9 @@ const selectKind=kind=>{
  const changed=state.kind!==kind;
  if(changed&&state.lines.length&&
   !window.confirm('تغيير نوع المستند مع إبقاء البنود الحالية؟ سيتم تغيير مسار الترحيل عند الاعتماد.'))return;
- state.kind=kind;
- const info=kindLabels[kind];
+if(changed)void stopBarcodeCamera();
+  state.kind=kind;
+  const info=kindLabels[kind];
  el('currentInvoiceType').textContent=info[1];
  el('invoiceTypeButton').querySelector('.kind-icon').textContent=info[0];
  el('invoiceTypeMenu').classList.add('hidden');
@@ -735,12 +779,11 @@ el('itemSearch').addEventListener('input',event=>{
  clearTimeout(searchTimer);searchTimer=setTimeout(()=>searchItems(event.target.value),180);
 });
 el('emptyItemAdd').addEventListener('click',openItemPicker);
-el('closeItemPicker').addEventListener('click',closeItemPicker);
-el('addItemButton').addEventListener('click',()=>{
- el('itemSearch').focus();
- el('itemSearch').select();
- if(el('itemSearch').value.trim())void searchItems(el('itemSearch').value);
-});
+el('closeItemPicker').addEventListener('click',()=>{void stopBarcodeCamera();closeItemPicker();});
+el('addItemButton').addEventListener('click',()=>{if(barcodeCamera?.active())void stopBarcodeCamera();else startBarcodeCamera();});
+ el('stopBarcode').addEventListener('click',()=>void stopBarcodeCamera());
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)void stopBarcodeCamera();});
+ window.addEventListener('pagehide',()=>void stopBarcodeCamera());
 el('items').addEventListener('click',event=>{
  const add=event.target.closest('[data-add-line]');
  if(add){openItemPicker();return;}
@@ -802,7 +845,8 @@ function vSetKind(kind){
  el('vDiscountField').classList.toggle('hidden',kind==='payment');el('vDiscount').value='0';vSubOptions();vSummary();
 }
 async function restoreInvoiceDraft(id,b){
- try{
+  void stopBarcodeCamera();
+  try{
   const items=(b.items||[]).map(line=>{const item=localCatalog.find(x=>x.id===line.itemId)||(b._localItems||[]).find(x=>x.id===line.itemId);if(!item)throw Error('الصنف غير متاح في الذاكرة المحلية: '+line.itemId);return {...item,...line,name:item.name,code:item.code,unit:item.unit,unitCalculationType:item.unitCalculationType};});
   state.lines=[];state.saved=false;state.lastReceipt=null;el('invoicePdf').classList.add('hidden');selectKind(b.documentType||'sale');applyPartyType(b.counterpartyKind||'customer');state.draftId=id;
   el('customer').value=b.customerId;syncPartyText();state.subOpen=!!(b.subCustomerId||b.subCustomerName);updateSubVisibility();renderSubCustomers(b.subCustomerId||(b.subCustomerName?'__new__':''),b.subCustomerName||'');
