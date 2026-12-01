@@ -113,7 +113,7 @@ test('compact layout contains four totals in a single row and original notes at 
  const top=html.indexOf('id="invoiceDate"'),customer=html.indexOf('id="customerSearch"');
  const notes=html.indexOf('id="notes"'),items=html.indexOf('id="items"');
  const totals=html.indexOf('class="summary-row"'),payments=html.indexOf('id="cashPaid"');
- assert.ok(top<customer&&customer<notes&&notes<items&&items<totals&&totals<payments);
+ assert.ok(top<customer&&customer<items&&items<totals&&totals<payments&&payments<notes);
  for(const id of ['grand','discount','paidSummary','remainingSummary'])
   assert.ok(html.includes('id="'+id+'"'));
  assert.match(css,/grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
