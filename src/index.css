@@ -1362,12 +1362,10 @@ div.a4-notes-box {
   border: 2px solid #2b3a67 !important;
 }
 
-.invoice-print-table tbody tr.empty-row-shaded td,
-td.empty-row-shaded {
-  background-color: rgba(43, 58, 103, 0.05) !important;
-  -webkit-print-color-adjust: exact !important;
-  print-color-adjust: exact !important;
-}
+.invoice-print-table .invoice-unused-rows {position:relative;background:#fff!important;}
+.invoice-print-table .invoice-unused-rows td {background:#fff!important;}
+.invoice-empty-z {position:absolute;top:0;bottom:0;left:0;right:40px;width:calc(100% - 40px);height:100%;display:block;pointer-events:none;z-index:1;overflow:hidden;}
+.invoice-empty-z path {vector-effect:non-scaling-stroke;}
 
 
 /* Inventory: exactly one compact visual line per item, with horizontal scrolling
@@ -3048,13 +3046,20 @@ td.empty-row-shaded {
  .invoice-fit-dialog .sales-invoice-toolbar{flex:none;padding:5px 9px;gap:5px}
  .invoice-fit-dialog .sales-invoice-toolbar-actions,.invoice-fit-dialog .sales-invoice-toolbar-view{gap:4px}
  .invoice-fit-dialog .sales-invoice-toolbar button,.invoice-fit-dialog .sales-invoice-toolbar select{padding:4px 6px}
- .invoice-fit-viewport{flex:1;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;box-sizing:border-box}
- .invoice-fit-sales{background:#e8eff7;padding:8px;display:flex;align-items:safe center;justify-content:safe center}
+ .invoice-fit-viewport{flex:1;min-height:0;min-width:0;overflow:hidden;overscroll-behavior:contain;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:#e8eff7}
+ .invoice-preview-fit-page{flex:none;box-sizing:border-box;margin:0!important;max-width:none!important;background:#fff}
+ .invoice-preview-a4{width:210mm}
+ .invoice-preview-thermal{width:80mm}
+ .invoice-preview-page-hidden{display:none!important}
+ .invoice-preview-navigation{display:flex;align-items:center;justify-content:center;gap:8px;flex:none;padding:3px 8px;border-bottom:1px solid #dbe2ea}
+ .invoice-preview-navigation button{padding:2px 8px;border:1px solid #cbd5e1;border-radius:4px}
+ .invoice-preview-navigation button:disabled{opacity:.35}
  .invoice-fit-sales .sales-invoice-print-root{flex:none;padding:0;margin:0}
 }
 @media print{
  .invoice-fit-overlay,.invoice-fit-dialog,.invoice-fit-viewport{display:block!important;position:static!important;height:auto!important;min-height:0!important;max-height:none!important;max-width:none!important;min-width:0!important;width:100%!important;overflow:visible!important;margin:0!important;padding:0!important;box-shadow:none!important;background:#fff!important;zoom:1!important}
- .invoice-fit-header,.invoice-fit-dialog .sales-invoice-toolbar{display:none!important}
+ .invoice-fit-header,.invoice-fit-dialog .sales-invoice-toolbar,.invoice-preview-navigation{display:none!important}
+ .invoice-preview-fit-page{zoom:1!important;max-width:none!important}
  .invoice-fit-sales .sales-invoice-print-root{zoom:1!important}
 }
 

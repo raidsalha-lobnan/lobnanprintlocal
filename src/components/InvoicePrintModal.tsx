@@ -25,6 +25,17 @@ const parseThumbnails = (val?: string): string[] => {
   return [val];
 };
 
+/** Stable vector cancellation, restricted to the unused table body. */
+function EmptyInvoiceRowsMark({seedText}:{seedText:string}){
+ let seed=2166136261;
+ for(const char of seedText)seed=Math.imul(seed^char.charCodeAt(0),16777619)>>>0;
+ const between=(lo:number,hi:number)=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return lo+(hi-lo)*seed/4294967296;};
+ const x1=between(12,25),x2=between(975,988),x3=between(12,25),x4=between(975,988);
+ const y1=between(4,7),y2=between(4,7),y3=between(93,96),y4=between(93,96);
+ const d=`M ${x1} ${y1} C 320 ${between(3,9)} 680 ${between(3,9)} ${x2} ${y2} C 720 ${between(25,39)} 310 ${between(62,76)} ${x3} ${y3} C 320 ${between(91,97)} 680 ${between(91,97)} ${x4} ${y4}`;
+ return <svg className="invoice-empty-z" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d={d} fill="none" stroke="#153b9e" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/></svg>;
+}
+
 export const InvoicePrintModal: React.FC = () => {
   const { selectedInvoiceForPrint, setSelectedInvoiceForPrint, directPrintOptions, setDirectPrintOptions, settings, parties, treasuries } = useAccounting();
   const [printFormat, setPrintFormat] = useState<'sales' | 'a4' | 'a4-custom' | 'thermal'>('sales');
@@ -82,11 +93,11 @@ export const InvoicePrintModal: React.FC = () => {
     void document.fonts?.ready.then(()=>{if(alive)schedule();});
     return ()=>{alive=false;cancelAnimationFrame(frame);observer?.disconnect();probe.removeEventListener('load',schedule,true);window.removeEventListener('resize',schedule);};
   },[selectedInvoiceForPrint,printFormat,salesOrientation,salesMargins,settings]);
-  useEffect(() => { setSalesPageIndex(0); setSalesZoom(0); }, [selectedInvoiceForPrint?.id]);
+  useEffect(() => { setSalesPageIndex(0); setSalesZoom(0); }, [selectedInvoiceForPrint?.id,printFormat]);
   useLayoutEffect(() => {
-    if (!selectedInvoiceForPrint || printFormat !== 'sales') return;
+    if (!selectedInvoiceForPrint) return;
     const viewport = invoiceViewport.current;
-    const page = viewport?.querySelector<HTMLElement>('.sales-invoice-print-wrap:not(.sales-preview-page-hidden) .sales-invoice-page');
+    const page = viewport?.querySelector<HTMLElement>('.invoice-preview-fit-page');
     if (!viewport || !page) return;
     let frame = 0;
     const measure = () => {
@@ -95,12 +106,15 @@ export const InvoicePrintModal: React.FC = () => {
     };
     const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure); };
     measure();
-    const observer = new ResizeObserver(schedule);
-    observer.observe(viewport); observer.observe(page);
+    const observer = typeof ResizeObserver==='undefined'?null:new ResizeObserver(schedule);
+    observer?.observe(viewport); observer?.observe(page);
+    let alive=true;
+    page.addEventListener('load',schedule,true);
     window.addEventListener('resize', schedule);
-    return () => { observer.disconnect(); window.removeEventListener('resize', schedule); cancelAnimationFrame(frame); };
-  }, [selectedInvoiceForPrint, printFormat, salesPageIndex, salesOrientation, salesMargins]);
-  const actualSalesZoom = salesZoom || fittedZoom;
+    void document.fonts?.ready.then(()=>{if(alive)schedule();});
+    return () => { alive=false;observer?.disconnect();page.removeEventListener('load',schedule,true);window.removeEventListener('resize', schedule);cancelAnimationFrame(frame); };
+  }, [selectedInvoiceForPrint, printFormat, salesPageIndex, salesOrientation, salesMargins,salesPagination]);
+  const actualSalesZoom = Math.min(salesZoom || fittedZoom,fittedZoom);
 
   useEffect(() => {
     if (directPrintOptions) {
@@ -279,12 +293,12 @@ export const InvoicePrintModal: React.FC = () => {
               <select aria-label="حجم المعاينة" value={salesZoom}
                 onChange={event => setSalesZoom(Number(event.target.value))}>
                 <option value={0}>ملاءمة الشاشة ({fittedZoom}%)</option>
-                {Array.from(new Set([40, 50, 60, 70, 80, 90, 100, 110, 125, 150, ...(salesZoom ? [salesZoom] : [])])).sort((a,b)=>a-b).map(value => <option key={value} value={value}>{value}%</option>)}
+                {Array.from(new Set([10,20,30,40,50,60,70,80,90,100,...(salesZoom?[salesZoom]:[])])).filter(value=>value<=fittedZoom||value===salesZoom).sort((a,b)=>a-b).map(value => <option key={value} value={value} disabled={value>fittedZoom}>{Math.min(value,fittedZoom)}%</option>)}
               </select>
-              <button type="button" title="تصغير" onClick={() => setSalesZoom(Math.max(10, actualSalesZoom - 10))}>
+              <button type="button" title="تصغير" disabled={actualSalesZoom<=10} onClick={() => setSalesZoom(Math.max(1, actualSalesZoom - 10))}>
                 <ZoomOut size={16} />
               </button>
-              <button type="button" title="تكبير" onClick={() => setSalesZoom(Math.min(150, actualSalesZoom + 10))}>
+              <button type="button" title="تكبير ضمن حدود الشاشة" disabled={actualSalesZoom>=fittedZoom} onClick={() => setSalesZoom(Math.min(fittedZoom, actualSalesZoom + 10))}>
                 <ZoomIn size={16} />
               </button>
               <button type="button" title="الصفحة السابقة" disabled={currentSalesPage <= 0}
@@ -313,6 +327,13 @@ export const InvoicePrintModal: React.FC = () => {
           </div>
         )}
 
+        {printFormat!=='sales'&&printFormat!=='thermal'&&totalPages>1&&(
+          <div className="invoice-preview-navigation print:hidden" dir="rtl">
+            <button type="button" title="الصفحة السابقة" disabled={currentSalesPage<=0} onClick={()=>changeSalesPage(-1)}><ChevronRight size={16}/></button>
+            <strong dir="ltr">{currentSalesPage+1} / {totalPages}</strong>
+            <button type="button" title="الصفحة التالية" disabled={currentSalesPage>=totalPages-1} onClick={()=>changeSalesPage(1)}><ChevronLeft size={16}/></button>
+          </div>
+        )}
         {/* Measure real row heights at paper width, never export this sample. */}
         {printFormat==='sales' && (
           <div ref={paginationProbe} aria-hidden="true" data-no-print="true"
@@ -322,10 +343,10 @@ export const InvoicePrintModal: React.FC = () => {
               treasuries={treasuries} compact={salesMargins==='compact'} isDraft={isDraftPreview}/>
           </div>
         )}
-        {/* The viewport, not the modal, owns scrolling when manually zoomed. */}
+        {/* Fit the current complete page, never scroll the print preview. */}
         <div ref={invoiceViewport} className={'invoice-fit-viewport'+(printFormat==='sales'?' invoice-fit-sales':'')}>
         {printFormat === 'sales' ? (
-          <div className={'sales-invoice-print-root sales-invoice-' + salesOrientation}
+          <div className={'invoice-preview-fit-page sales-invoice-print-root sales-invoice-' + salesOrientation}
             style={{ zoom: actualSalesZoom / 100 }} dir="rtl">
             {itemChunks.map((chunk, index) => (
               <div key={index}
@@ -337,7 +358,7 @@ export const InvoicePrintModal: React.FC = () => {
             ))}
           </div>
         ) : printFormat === 'a4' ? (
-          <div className="p-8 space-y-8 text-slate-800 text-xs font-sans print:p-0">
+          <div className="invoice-preview-fit-page invoice-preview-a4 p-8 space-y-8 text-slate-800 text-xs font-sans print:p-0" style={{zoom:fittedZoom/100}}>
             {itemChunks.map((chunk, chunkIdx) => {
               const pageNumber = chunkIdx + 1;
               const printInvoiceNumber = isMultiPage ? `${inv.invoiceNumber}-${pageNumber}` : inv.invoiceNumber;
@@ -346,7 +367,7 @@ export const InvoicePrintModal: React.FC = () => {
               return (
                 <div
                   key={chunkIdx}
-                  className={`space-y-6 ${chunkIdx < totalPages - 1 ? 'break-after-page print:break-after-page pb-8 border-b border-slate-200 print:border-none' : ''}`}
+                  className={`space-y-6 ${chunkIdx!==currentSalesPage?'invoice-preview-page-hidden':''} ${chunkIdx < totalPages - 1 ? 'break-after-page print:break-after-page pb-8 border-b border-slate-200 print:border-none' : ''}`}
                 >
                   {/* Standard or Full Header Banner with Page Specific Invoice Number */}
                   <PrintHeader
@@ -512,14 +533,14 @@ export const InvoicePrintModal: React.FC = () => {
             })}
 
             {/* Footer Notice */}
-            <div className="text-center pt-4 border-t border-slate-200 text-[10px] text-slate-400 font-light">
+            <div className={`text-center pt-4 border-t border-slate-200 text-[10px] text-slate-400 font-light ${currentSalesPage!==totalPages-1?'invoice-preview-page-hidden':''}`}>
               <p>{settings.invoiceFooter}</p>
               <p className="mt-1 font-mono text-[10px] text-slate-400">شكراً لتعاملكم مع {settings.businessName}</p>
             </div>
           </div>
         ) : printFormat === 'a4-custom' ? (
           /* A4 Custom Print Format */
-          <div className="p-8 text-slate-800 text-sm font-sans print:p-0 bg-white" dir="rtl">
+          <div className="invoice-preview-fit-page invoice-preview-a4 p-8 text-slate-800 text-sm font-sans print:p-0 bg-white" style={{zoom:fittedZoom/100}} dir="rtl">
             {itemChunks.map((chunk, chunkIdx) => {
               const pageNumber = chunkIdx + 1;
               const printInvoiceNumber = isMultiPage ? `${inv.invoiceNumber}-${pageNumber}` : inv.invoiceNumber;
@@ -528,7 +549,7 @@ export const InvoicePrintModal: React.FC = () => {
               return (
                 <div
                   key={chunkIdx}
-                  className={`a4-custom-outer-frame border-[3px] border-[#2b3a67] p-1.5 pb-2 flex flex-col justify-between relative mb-8 print:mb-0 print:border-[3px] print:border-[#2b3a67] print:h-[270mm] print:max-h-[275mm] print:break-inside-avoid print:box-border bg-white ${
+                  className={`${chunkIdx!==currentSalesPage?'invoice-preview-page-hidden':''} a4-custom-outer-frame border-[3px] border-[#2b3a67] p-1.5 pb-2 flex flex-col justify-between relative mb-8 print:mb-0 print:border-[3px] print:border-[#2b3a67] print:h-[270mm] print:max-h-[275mm] print:break-inside-avoid print:box-border bg-white ${
                     chunkIdx < totalPages - 1 ? 'break-after-page print:break-after-page' : ''
                   }`}
                   style={{ border: '3px solid #2b3a67', outline: '2px solid #2b3a67' }}
@@ -574,7 +595,7 @@ export const InvoicePrintModal: React.FC = () => {
                       )}
                     </div>
 
-                    {/* Table (Exactly 15 rows numbered 1-15, thicker borders, dark blue table header with white text, 5% blue shaded background for empty rows) */}
+                    {/* Table (Exactly 15 rows numbered 1-15, thicker borders, dark blue table header with white text, one ink Z across unused rows) */}
                     <div className="flex-1 flex flex-col justify-start bg-white">
                       <table className="invoice-print-table w-full text-center border-collapse border-[2.5px] border-[#2b3a67] bg-white">
                         <thead>
@@ -588,80 +609,29 @@ export const InvoicePrintModal: React.FC = () => {
                           </tr>
                         </thead>
                         <tbody className="text-xs font-bold text-[#2b3a67]">
-                          {/* Always render 15 rows numbered 1-15 */}
-                          {Array.from({ length: 15 }).map((_, rowIdx) => {
-                            const item = chunk[rowIdx];
-                            const overallIndex = chunkIdx * ITEMS_PER_PAGE + rowIdx + 1;
-                            const isEmpty = !item;
-
-                            return (
-                              <tr
-                                key={rowIdx}
-                                className={`h-[1.65rem] ${isEmpty ? 'empty-row-shaded bg-[#2b3a67]/5' : 'bg-white'}`}
-                              >
-                                {/* Column م: Always numbered 1 to 15 */}
-                                <td
-                                  style={isEmpty ? { backgroundColor: 'rgba(43, 58, 103, 0.05)' } : undefined}
-                                  className={`border-[2px] border-[#2b3a67] font-mono font-extrabold text-center w-10 ${
-                                    isEmpty ? 'bg-[#2b3a67]/5 text-[#2b3a67]' : 'bg-white text-slate-900'
-                                  }`}
-                                >
-                                  {overallIndex}
-                                </td>
-
-                                {/* Item Name */}
-                                <td
-                                  style={isEmpty ? { backgroundColor: 'rgba(43, 58, 103, 0.05)' } : undefined}
-                                  className={`border-[2px] border-[#2b3a67] px-2 text-right font-bold truncate ${
-                                    isEmpty ? 'bg-[#2b3a67]/5' : 'bg-white'
-                                  }`}
-                                >
-                                  {item ? item.itemName : ''}
-                                </td>
-
-                                {/* Description / Notes */}
-                                <td
-                                  style={isEmpty ? { backgroundColor: 'rgba(43, 58, 103, 0.05)' } : undefined}
-                                  className={`border-[2px] border-[#2b3a67] px-2 text-right font-medium text-xs text-slate-800 ${
-                                    isEmpty ? 'bg-[#2b3a67]/5' : 'bg-white'
-                                  }`}
-                                >
-                                  {item ? (item.notes || item.description || '') : ''}
-                                </td>
-
-                                {/* Quantity */}
-                                <td
-                                  style={isEmpty ? { backgroundColor: 'rgba(43, 58, 103, 0.05)' } : undefined}
-                                  className={`border-[2px] border-[#2b3a67] font-mono ${
-                                    isEmpty ? 'bg-[#2b3a67]/5' : 'bg-white'
-                                  }`}
-                                >
-                                  {item ? item.quantity : ''}
-                                </td>
-
-                                {/* Unit Price */}
-                                <td
-                                  style={isEmpty ? { backgroundColor: 'rgba(43, 58, 103, 0.05)' } : undefined}
-                                  className={`border-[2px] border-[#2b3a67] font-mono ${
-                                    isEmpty ? 'bg-[#2b3a67]/5' : 'bg-white'
-                                  }`}
-                                >
-                                  {item ? item.unitPrice.toFixed(2) : ''}
-                                </td>
-
-                                {/* Total */}
-                                <td
-                                  style={isEmpty ? { backgroundColor: 'rgba(43, 58, 103, 0.05)' } : undefined}
-                                  className={`border-[2px] border-[#2b3a67] font-mono ${
-                                    isEmpty ? 'bg-[#2b3a67]/5' : 'bg-white'
-                                  }`}
-                                >
-                                  {item ? item.total.toFixed(2) : ''}
-                                </td>
-                              </tr>
-                            );
-                          })}
+                          {chunk.map((item,rowIdx)=>(
+                            <tr key={rowIdx} className="h-[1.65rem] bg-white">
+                              <td className="border-[2px] border-[#2b3a67] font-mono font-extrabold text-center w-10 bg-white text-slate-900">{chunkIdx*ITEMS_PER_PAGE+rowIdx+1}</td>
+                              <td className="border-[2px] border-[#2b3a67] px-2 text-right font-bold truncate bg-white">{item.itemName}</td>
+                              <td className="border-[2px] border-[#2b3a67] px-2 text-right font-medium text-xs text-slate-800 bg-white">{item.notes||item.description||''}</td>
+                              <td className="border-[2px] border-[#2b3a67] font-mono bg-white">{item.quantity}</td>
+                              <td className="border-[2px] border-[#2b3a67] font-mono bg-white">{item.unitPrice.toFixed(2)}</td>
+                              <td className="border-[2px] border-[#2b3a67] font-mono bg-white">{item.total.toFixed(2)}</td>
+                            </tr>
+                          ))}
                         </tbody>
+                        {chunk.length<ITEMS_PER_PAGE&&(
+                          <tbody className="invoice-unused-rows text-xs font-bold text-[#2b3a67]">
+                            {Array.from({length:ITEMS_PER_PAGE-chunk.length},(_,index)=>(
+                              <tr key={index} className="h-[1.65rem] bg-white">
+                                <td className="border-[2px] border-[#2b3a67] font-mono font-extrabold text-center w-10">{chunkIdx*ITEMS_PER_PAGE+chunk.length+index+1}
+                                  {index===0&&<EmptyInvoiceRowsMark seedText={inv.invoiceNumber+'|'+inv.date+'|'+chunkIdx}/>}
+                                </td>
+                                {Array.from({length:5},(_,cell)=><td key={cell} className="border-[2px] border-[#2b3a67] bg-white"/>)}
+                              </tr>
+                            ))}
+                          </tbody>
+                        )}
                       </table>
                     </div>
 
@@ -725,7 +695,7 @@ export const InvoicePrintModal: React.FC = () => {
           </div>
         ) : (
           /* Thermal 80mm Receipt Format */
-          <div className="p-6 max-w-xs mx-auto space-y-4 text-slate-900 font-mono text-xs text-center print:p-0">
+          <div className="invoice-preview-fit-page invoice-preview-thermal p-6 max-w-xs mx-auto space-y-4 text-slate-900 font-mono text-xs text-center print:p-0" style={{zoom:fittedZoom/100}}>
             <ThermalReceiptHeader receiptTitle={hasWorkflowTitle ? documentTitle : isDraftPreview ? "مسودة مراجعة الفاتورة" : "فاتورة ضريبية مبسطة"} />
 
             {isDraftPreview && (
