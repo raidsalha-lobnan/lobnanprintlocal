@@ -1,3 +1,5 @@
+import {nextCashierOperation,type CashierOperation} from '../../utils/cashierOperationMode';
+import {calculateCashierPurchase,cashierPurchasePrice,cashierReturnQuote,cashierReturnSettlement,isCashierReturn,type CashierRow} from '../../utils/cashierSharedPosting';
 import {CashierOperationButton} from './CashierOperationButton';
 import {activeDraftStorage,flushActiveDraft,activeDraftFailed,mobileDraftRecovery} from '../../services/localActiveDrafts';
 import {readLocalHeldCache,checkpointLocalHeld,reconcileLocalHeld,confirmLocalHeld,removeLocalHeld,isHeldTransportUnavailable} from '../../services/localHeldCache';
@@ -101,6 +103,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
     settings,
     currencies,
     createPosSale,
+    createPurchaseInvoice,createPurchaseReturn,createLinkedSalesReturnAtomic,stockMovements,purchases,purchaseReturns,salesReturns,branches,warehouses,hasPermission,getAllowedBranchesForUser,setSelectedPurchaseForPrint,setSelectedSalesReturnForPrint,setSelectedReturnForPrint,
     postPosSaleOnline,
     setSelectedInvoiceForPrint,
     setDirectPrintOptions,
@@ -134,6 +137,15 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
     return {} as any;
   }, []);
 
+  const [operation,setOperation]=useState<CashierOperation>(savedMobileDraft.operation||'sale');
+  const [returnSourceId,setReturnSourceId]=useState<string>(savedMobileDraft.returnSourceId||'');
+  const nonSaleLock=useRef(false);
+  const allowedOperations=new Set<CashierOperation>(['sale']);
+  if(hasPermission('add')&&hasPermission('edit')&&hasPermission('view_accounting')&&hasPermission('view_inventory')){allowedOperations.add('purchase');allowedOperations.add('purchaseReturn');if(hasPermission('view_invoices'))allowedOperations.add('saleReturn');}
+  const isReturnOperation=isCashierReturn(operation),allowedBranchIds=new Set(getAllowedBranchesForUser().filter(b=>b.status==='active').map(b=>b.id));
+  const returnSources=(operation==='saleReturn'?invoices.filter(i=>i.isAccountingPosted===true&&i.workflowStatus!=='quotation'&&!i.deletedAt):purchases).filter(i=>!i.invoiceNumber.startsWith('TEMP-')&&!!i.branchId&&allowedBranchIds.has(i.branchId));
+  const returnSource=isReturnOperation?returnSources.find(i=>i.id===returnSourceId):undefined;
+  const returnAvailability=useMemo(()=>{try{return returnSource?cashierReturnQuote(operation,returnSource,salesReturns,purchaseReturns,stockMovements,[]):null;}catch{return null;}},[operation,returnSource,salesReturns,purchaseReturns,stockMovements]);
   const [draftStorageFailed,setDraftStorageFailed]=useState(false);
   useEffect(()=>{const update=()=>setDraftStorageFailed(activeDraftFailed(MOBILE_POS_DRAFT_KEY));window.addEventListener('lobnan-draft-storage-state',update);return()=>window.removeEventListener('lobnan-draft-storage-state',update);},[MOBILE_POS_DRAFT_KEY]);
   const [recoverableMobileDrafts]=useState(()=>mobileDraftRecovery(currentUser?.id||currentUserId,MOBILE_POS_DRAFT_KEY));
@@ -273,6 +285,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
   const [customerSearch, setCustomerSearch] = useState('');
 
 
+  const getOperationPrice=(item:InventoryItem)=>operation==='purchase'?{price:cashierPurchasePrice(item,selectedCurrencyCode==='ILS'?1:payExchangeRate),isSpecialPrice:false}:isReturnOperation?{price:returnAvailability?.available.find(r=>r.itemId===item.id)?.unitPrice||0,isSpecialPrice:false}:getItemPriceForCustomer(item,selectedCustomerId);
   // Cart state
   const [cart, setCart] = useState<MobileCartItem[]>(() => {
     return Array.isArray(savedMobileDraft.cart) ? savedMobileDraft.cart : [];
@@ -291,7 +304,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
   React.useLayoutEffect(() => {
     try {
       const hasContent =
-        cart.length > 0 ||
+        operation!=='sale'||cart.length > 0 ||
         (customerNameInput && customerNameInput !== 'زبون نقدي / عام') ||
         selectedCustomerId !== '' ||
         customSubCustomerName !== '' ||
@@ -300,7 +313,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
 
       if (hasContent) {
         activeDraftStorage.setItem(MOBILE_POS_DRAFT_KEY, JSON.stringify({
-          draftId:draftId.current, resumedHeldId:resumedMobileHeldIdRef.current,paidAmountInput,selectedBankTreasuryCode,selectedCashTreasuryCode,
+          operation,returnSourceId,draftId:draftId.current, resumedHeldId:resumedMobileHeldIdRef.current,paidAmountInput,selectedBankTreasuryCode,selectedCashTreasuryCode,
           selectedCurrencyCode,payCurrencyCode,payExchangeRate,cashCurrencyCode,cashExchangeRate,bankCurrencyCode,bankExchangeRate,
           partyTypeMode,
           customerNameInput,
@@ -317,12 +330,13 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
         activeDraftStorage.removeItem(MOBILE_POS_DRAFT_KEY);
       }
     } catch {}
-  }, [partyTypeMode, customerNameInput, customSubCustomerName, selectedCustomerId, selectedSubCustomerId, cart, paymentMethod, globalDiscount, invoiceNotes,paidAmountInput,selectedCurrencyCode,payCurrencyCode,payExchangeRate,cashCurrencyCode,cashExchangeRate,bankCurrencyCode,bankExchangeRate,selectedBankTreasuryCode,selectedCashTreasuryCode]);
+  }, [operation,returnSourceId,partyTypeMode, customerNameInput, customSubCustomerName, selectedCustomerId, selectedSubCustomerId, cart, paymentMethod, globalDiscount, invoiceNotes,paidAmountInput,selectedCurrencyCode,payCurrencyCode,payExchangeRate,cashCurrencyCode,cashExchangeRate,bankCurrencyCode,bankExchangeRate,selectedBankTreasuryCode,selectedCashTreasuryCode]);
 
   // Automatically re-evaluate cart item prices whenever customer changes in Mobile POS
   const prevMobileCustIdRef = useRef(selectedCustomerId);
   useEffect(() => {
     if(resumedMobileHeldIdRef.current){prevMobileCustIdRef.current=selectedCustomerId;return;}
+    if(operation!=='sale'){prevMobileCustIdRef.current=selectedCustomerId;return;}
     if (prevMobileCustIdRef.current !== selectedCustomerId) {
       prevMobileCustIdRef.current = selectedCustomerId;
       if (cart.length > 0) {
@@ -337,7 +351,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
         }));
       }
     }
-  }, [selectedCustomerId, cart.length, inventory, getItemPriceForCustomer]);
+  }, [operation,selectedCustomerId, cart.length, inventory, getItemPriceForCustomer]);
 
   // Shortcut Modals & Operations State
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -455,13 +469,13 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
     const found = inventory.find(i => matchItemByBarcode(i, clean) || i.code === clean);
     if (found) {
       setMatchedItem(found);
-      const prcInfo = getItemPriceForCustomer(found, selectedCustomerId);
+      const prcInfo = getOperationPrice(found);
       setEssentialPrice(String(prcInfo.price || ''));
       setBarcodeAlertMsg(null);
     } else {
       setMatchedItem(null);
     }
-  }, [searchBarcodeQuery, inventory, selectedCustomerId, getItemPriceForCustomer]);
+  }, [operation,returnAvailability,selectedCurrencyCode,payExchangeRate,searchBarcodeQuery, inventory, selectedCustomerId, getItemPriceForCustomer]);
 
   // Categories
   const categories = useMemo(() => {
@@ -489,9 +503,10 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
     const qty = Math.max(0.01, parseFloat(essentialQty) || 1);
 
     if (itemToAdd) {
-      const preferredPrice = getItemPriceForCustomer(itemToAdd, selectedCustomerId).price;
-      const price = essentialPrice ? parseFloat(essentialPrice) || preferredPrice : preferredPrice;
-      const requiresDimensions = isSquareMeterUnit(itemToAdd.unit, itemToAdd.unitCalculationType);
+      if(isReturnOperation&&!returnAvailability?.available.some(r=>r.itemId===itemToAdd.id&&r.remaining>0)){alert('اختر صنفًا من الفاتورة الأصلية.');return;}
+      const preferredPrice = getOperationPrice(itemToAdd).price;
+      const price = isReturnOperation?preferredPrice:essentialPrice ? parseFloat(essentialPrice) || preferredPrice : preferredPrice;
+      const requiresDimensions = !isReturnOperation&&isSquareMeterUnit(itemToAdd.unit, itemToAdd.unitCalculationType);
 
       setCart(prev => {
         const existingIdx = prev.findIndex(ci => ci.item.id === itemToAdd.id);
@@ -545,7 +560,8 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
 
   // Quick Catalog Add
   const handleCatalogAdd = (item: InventoryItem) => {
-    const requiresDimensions = isSquareMeterUnit(item.unit, item.unitCalculationType);
+    if(isReturnOperation&&!returnAvailability?.available.some(r=>r.itemId===item.id&&r.remaining>0)){alert('اختر صنفًا من الفاتورة الأصلية.');return;}
+    const requiresDimensions = !isReturnOperation&& isSquareMeterUnit(item.unit, item.unitCalculationType);
 
     setCart(prev => {
       const existingIndex = prev.findIndex(ci => ci.item.id === item.id);
@@ -561,7 +577,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
           id: `ci-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
           item,
           quantity: 1,
-          unitPrice: getItemPriceForCustomer(item, selectedCustomerId).price || 0,
+          unitPrice: getOperationPrice(item).price || 0,
           discount: 0,
           notes: '',
           hasDimensions: requiresDimensions,
@@ -646,6 +662,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
   };
 
   const clearCart = () => {
+    if(nonSaleLock.current)return;
     if (cart.length > 0 && window.confirm('هل تريد تفريغ سلة الفاتورة الحالية؟')) {
       draftId.current = crypto.randomUUID();
       setCart([]);
@@ -659,6 +676,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
   // Shortcuts Toolbar Handlers (تعليق، فواتير معلقة، توصيل، تجميع، إلغاء، حذف)
   // -------------------------------------------------------------
   const handleHoldInvoice = async () => {
+    if(nonSaleLock.current)return;
     if(heldBusy||heldOperationRef.current)return;
     if(!currentUser?.id){alert('يرجى تسجيل الدخول أولاً لحفظ المعلّق باسم مستخدمه.');return;}
     if(heldLoading){alert('جاري تحميل المعلّقات من قاعدة البيانات.');return;}
@@ -675,7 +693,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
       cart:structuredClone(cart),totalAmount:netTotal,
       globalDiscount,notes:invoiceNotes,
       fullDraft:{
-        paymentMethod,paidAmountInput,selectedCurrencyCode,payCurrencyCode,payExchangeRate,
+        operation,returnSourceId,paymentMethod,paidAmountInput,selectedCurrencyCode,payCurrencyCode,payExchangeRate,
         cashCurrencyCode,cashExchangeRate,bankCurrencyCode,bankExchangeRate,
         selectedBankTreasuryCode,selectedCashTreasuryCode,invoiceNotes,draftId:draftId.current
       }
@@ -704,8 +722,8 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
       draftId.current = crypto.randomUUID();
       setCart([]);setGlobalDiscount('');setPaidAmountInput('');setInvoiceNotes('');
       setCustomSubCustomerName('');setSelectedSubCustomerId('');
-      setCustomerNameInput('زبون نقدي / عام');setSelectedCustomerId('');
-      setPartyTypeMode('customer');setIsPaymentModalOpen(false);
+      setCustomerNameInput(operation==='sale'?'زبون نقدي / عام':'');setSelectedCustomerId('');
+      setReturnSourceId('');setPartyTypeMode(operation==='sale'||operation==='saleReturn'?'customer':'supplier');setIsPaymentModalOpen(false);
       posSound.success();
       setSuccessNotification({number:'معلقة',total:newHeld.totalAmount});
       setTimeout(()=>setSuccessNotification(null),3500);
@@ -718,8 +736,8 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
         draftId.current=crypto.randomUUID();
         setCart([]);setGlobalDiscount('');setPaidAmountInput('');setInvoiceNotes('');
         setCustomSubCustomerName('');setSelectedSubCustomerId('');
-        setCustomerNameInput('زبون نقدي / عام');setSelectedCustomerId('');
-        setPartyTypeMode('customer');setIsPaymentModalOpen(false);
+        setCustomerNameInput(operation==='sale'?'زبون نقدي / عام':'');setSelectedCustomerId('');
+        setReturnSourceId('');setPartyTypeMode(operation==='sale'||operation==='saleReturn'?'customer':'supplier');setIsPaymentModalOpen(false);
         alert('تم تعليق الفاتورة محلياً على هذا الجهاز فقط؛ لم يؤكد PostgreSQL حفظها بعد. راجع المعلّقات بعد عودة الاتصال.');
         return true;
       }
@@ -729,8 +747,11 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
   };
 
   const handleResumeHeldInvoice = (held:MobileHeldInvoice) => {
+    if(nonSaleLock.current)return;
     if(cart.length>0&&!window.confirm('توجد بنود في الفاتورة الحالية، هل تريد استبدالها بالمعلّق؟'))return;
     const d=held.fullDraft||{};
+    const restoredOperation=d.operation||'sale';if(!allowedOperations.has(restoredOperation)){alert('لا توجد صلاحية لهذه العملية.');return;}
+    setOperation(restoredOperation);setReturnSourceId(d.returnSourceId||'');
     resumedMobileHeldIdRef.current=held.id;
     draftId.current=d.draftId||crypto.randomUUID();
     prevMobileCustIdRef.current=held.customerId||'';
@@ -853,6 +874,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
   };
 
   const handleCancelInvoice = () => {
+    if(nonSaleLock.current)return;
     if (cart.length === 0) {
       return;
     }
@@ -886,10 +908,13 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
   };
 
   // Totals calculations
-  const subtotal = useMemo(() => {
+  const operationRows:CashierRow[]=cart.map(ci=>({itemId:ci.item.id,itemName:ci.item.name,quantity:ci.quantity,unitPrice:ci.unitPrice,discount:ci.discount,notes:ci.notes,unit:ci.item.unit,itemCode:ci.item.code,barcode:ci.item.barcode,hasDimensions:ci.hasDimensions,length:ci.length,width:ci.width,count:ci.count}));
+  const operationCalc=useMemo(()=>{try{if(operation==='purchase')return calculateCashierPurchase(operationRows,settings.taxNumber?settings.taxRate||0:0,Number(globalDiscount||0),'amount',0);if(isReturnOperation&&returnSource)return cashierReturnQuote(operation,returnSource,salesReturns,purchaseReturns,stockMovements,operationRows);return null;}catch{return null;}},[operation,returnSource,cart,globalDiscount,settings.taxRate,settings.taxNumber,salesReturns,purchaseReturns,stockMovements]);
+  const saleSubtotal = useMemo(() => {
     return cart.reduce((sum, item) => sum + (item.quantity * item.unitPrice), 0);
   }, [cart]);
 
+  const subtotal=operation==='sale'?saleSubtotal:operation==='purchase'&&operationCalc&&'gross' in operationCalc?operationCalc.gross:operationCalc?.subtotal||0;
   const totalItemDiscounts = useMemo(() => {
     return cart.reduce((sum, item) => sum + (item.discount || 0), 0);
   }, [cart]);
@@ -899,8 +924,9 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
 
   const taxRate = settings.taxRate || 0;
   const taxableAmount = Math.max(0, subtotal - totalDiscount);
-  const taxAmount = settings.taxNumber ? Number(((taxableAmount * taxRate) / 100).toFixed(2)) : 0;
-  const netTotal = Number((taxableAmount + taxAmount).toFixed(2));
+  const saleTaxAmount = settings.taxNumber ? Number(((taxableAmount * taxRate) / 100).toFixed(2)) : 0;
+  const taxAmount=operation==='sale'?saleTaxAmount:operationCalc?.taxAmount||0;
+  const netTotal = operation==='sale'?Number((taxableAmount + taxAmount).toFixed(2)):operationCalc?.totalAmount||0;
 
   // Invoice and tender are distinct. The numeric input is in the selected tender currency.
   const invoiceRate=selectedCurrencyCode==='ILS'?1:(payExchangeRate>0?payExchangeRate:1);
@@ -909,7 +935,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
   const tenderSymbol=currencies.find(c=>c.code===tenderCurrencyCode)?.symbol||tenderCurrencyCode;
   const totalBase=Number((netTotal*invoiceRate).toFixed(2));
   const fullTender=Number((totalBase/tenderRate).toFixed(2));
-  const rawLivePaid=paidAmountInput.trim()!==''?parseFloat(paidAmountInput):(paymentMethod==='credit'?0:fullTender);
+  const rawLivePaid=paidAmountInput.trim()!==''?parseFloat(paidAmountInput):(operation!=='sale'||paymentMethod==='credit'?0:fullTender);
   const effectivePaid=Number.isFinite(rawLivePaid)?Math.max(0,rawLivePaid):0;
   const effectivePaidBase=Number((effectivePaid*tenderRate).toFixed(2));
   const effectiveRemaining=Math.max(0,Number((netTotal-effectivePaidBase/invoiceRate).toFixed(2)));
@@ -926,7 +952,37 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
   const isRemainingAllowed = isMainCustomerSelected || hasSubCustomerSpecified;
 
   // Handle Checkout & Save (Strict Online-Only Synchronous Posting)
+  const handleNonSaleCheckout=async(autoPrint:boolean)=>{
+    if(nonSaleLock.current||!allowedOperations.has(operation)||heldOperationRef.current||!operationCalc||operationCalc.totalAmount<=0)return false;
+    const cash=paymentMethod==='card'||paymentMethod==='bank_transfer'?0:effectivePaid,bank=paymentMethod==='card'||paymentMethod==='bank_transfer'?effectivePaid:0;
+    if(effectivePaidBase>totalBase+0.005){alert('التسوية تتجاوز الإجمالي.');return false;}
+    nonSaleLock.current=true;
+    try{
+      const now=new Date(),date=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+      if(operation==='purchase'){
+        if(!('gross' in operationCalc))throw Error('PURCHASE_CALC_INVALID');
+        const target=partyTypeMode==='employee'?employees.find(p=>p.id===selectedCustomerId):parties.find(p=>p.id===selectedCustomerId&&(p.type===partyTypeMode||p.type==='both'));
+        const branch=branches.find(b=>b.id===activeBranchId&&allowedBranchIds.has(b.id)),warehouse=warehouses.find(w=>w.id===activeWarehouseId&&w.branchId===branch?.id&&w.status==='active');
+        if(!target||!branch||!warehouse||selectedSubCustomerId||customSubCustomerName.trim())throw Error('حدد الطرف الرئيسي والمخزن النشط.');
+        const saved=await createPurchaseInvoice({requestId:draftId.current,date,supplierId:partyTypeMode==='supplier'?target.id:'',supplierName:target.name,counterpartyType:partyTypeMode,counterpartyId:target.id,counterpartyName:target.name,branchId:branch.id,branchName:branch.name,warehouseId:warehouse.id,warehouseName:warehouse.name,currency:activeCurrency.code,currencySymbol:activeCurrency.symbol,exchangeRate:invoiceRate,items:operationCalc.items,subtotal:operationCalc.subtotal,taxRate:settings.taxNumber?taxRate:0,taxAmount:operationCalc.taxAmount,totalAmount:operationCalc.totalAmount,paidAmount:Number((effectivePaidBase/invoiceRate).toFixed(2)),paymentMethod:bank>0?'bank_transfer':cash>0?'cash':'credit',cashPaidAmount:cash,cashPaymentCurrency:cashCurrencyCode,cashPaymentExchangeRate:cashCurrencyCode==='ILS'?1:cashExchangeRate,cashTreasuryAccountCode:'CASH-1101',bankPaidAmount:bank,bankPaymentCurrency:bankCurrencyCode,bankPaymentExchangeRate:bankCurrencyCode==='ILS'?1:bankExchangeRate,bankTreasuryAccountCode:selectedBankTreasuryCode,notes:invoiceNotes,overallDiscountAmount:operationCalc.overallDiscountAmount});
+        setSuccessNotification({number:saved.invoiceNumber,total:saved.totalAmount});if(autoPrint)setSelectedPurchaseForPrint(saved);
+      }else{
+        if(!returnSource||'gross' in operationCalc||parsedGlobalDiscount||operationRows.some(r=>r.discount))throw Error('RETURN_SOURCE_REQUIRED');
+        if(activeCurrency.code!==(returnSource.currency||'ILS')||invoiceRate!==(returnSource.exchangeRate||1))throw Error('RETURN_ORIGINAL_CURRENCY_REQUIRED');
+        const originalParty=returnSource.counterpartyId||('customerName' in returnSource?returnSource.customerId:returnSource.supplierId);
+        if(originalParty!==selectedCustomerId||partyTypeMode!==(returnSource.counterpartyType||(operation==='saleReturn'?'customer':'supplier')))throw Error('RETURN_ORIGINAL_PARTY_REQUIRED');
+        if(operationRows.some(r=>!returnAvailability?.available.some(a=>a.itemId===r.itemId&&Math.abs(a.unitPrice-r.unitPrice)<0.000001)))throw Error('RETURN_ORIGINAL_PRICE_REQUIRED');
+        const settlement=cashierReturnSettlement(cash,bank,operationCalc.totalAmount,activeCurrency.code,cashCurrencyCode,bankCurrencyCode,selectedBankTreasuryCode);
+        if(effectivePaid>0&&tenderRate!==invoiceRate)throw Error('RETURN_ORIGINAL_RATE_REQUIRED');
+        const request={requestId:draftId.current,date,...settlement,notes:invoiceNotes};
+        if(operation==='saleReturn'){const saved=await createLinkedSalesReturnAtomic({...request,invoiceId:returnSource.id,items:operationRows.map(r=>({itemId:r.itemId,quantity:r.quantity}))});setSuccessNotification({number:saved.returnNumber,total:saved.totalAmount});if(autoPrint)setSelectedSalesReturnForPrint(saved);}
+        else{const source=returnSource as import('../../types').PurchaseInvoice;const saved=await createPurchaseReturn({...request,purchaseInvoiceId:source.id,supplierId:source.supplierId,supplierName:source.supplierName,items:operationCalc.items,subtotal:operationCalc.subtotal,taxRate:source.taxRate,taxAmount:operationCalc.taxAmount,totalAmount:operationCalc.totalAmount});setSuccessNotification({number:saved.returnNumber,total:saved.totalAmount});if(autoPrint)setSelectedReturnForPrint(saved);}
+      }
+      resumedMobileHeldIdRef.current=null;draftId.current=crypto.randomUUID();setCart([]);setGlobalDiscount('');setPaidAmountInput('');setInvoiceNotes('');setReturnSourceId('');setCustomerNameInput('');setSelectedCustomerId('');setSelectedSubCustomerId('');setCustomSubCustomerName('');setPaymentMethod('credit');setIsPaymentModalOpen(false);posSound.success();return true;
+    }catch(e){alert('تعذر الحفظ: '+String(e));return false;}finally{nonSaleLock.current=false;}
+  };
   const handleCheckout = async (autoPrint: boolean = false) => {
+    if(operation!=='sale')return handleNonSaleCheckout(autoPrint);
     if (cart.length === 0) {
       alert('الرجاء إضافة أصناف إلى الفاتورة أولاً');
       return;
@@ -1205,8 +1261,8 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
       resumedMobileHeldIdRef.current=null;
       setCart([]);setGlobalDiscount('');setPaidAmountInput('');setInvoiceNotes('');
       setCustomSubCustomerName('');setSelectedSubCustomerId('');
-      setCustomerNameInput('زبون نقدي / عام');setSelectedCustomerId('');
-      setPartyTypeMode('customer');setIsPaymentModalOpen(false);
+      setCustomerNameInput(operation==='sale'?'زبون نقدي / عام':'');setSelectedCustomerId('');
+      setReturnSourceId('');setPartyTypeMode(operation==='sale'||operation==='saleReturn'?'customer':'supplier');setIsPaymentModalOpen(false);
       await completeMobileDeparture(destination);
       return;
     }
@@ -1223,11 +1279,20 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
   };
 
   const cycleCashierOperation=async()=>{
-    if(!onCycleOperation||onlineInvoicePostingService.isPostingBusy()||heldOperationRef.current||leaveTargetTab||isPaymentModalOpen)return;
+    if(nonSaleLock.current||onlineInvoicePostingService.isPostingBusy()||heldOperationRef.current||leaveTargetTab||isPaymentModalOpen)return;
     const dirty=cart.length>0||!!invoiceNotes.trim()||!!customSubCustomerName.trim()||Number(globalDiscount||0)!==0||Number(paidAmountInput||0)!==0||!!selectedCustomerId||!!selectedSubCustomerId||(customerNameInput.trim()!==''&&customerNameInput.trim()!=='زبون نقدي / عام');
     if(dirty){alert('احفظ الفاتورة أو علّقها أو ألغها أولًا قبل تبديل العملية.');return;}
     try{activeDraftStorage.setItem(MOBILE_POS_DRAFT_KEY,'{}');if(activeDraftStorage.getItem(MOBILE_POS_DRAFT_KEY)!=='{}')throw Error('DRAFT_NOT_CONFIRMED');await flushActiveDraft(MOBILE_POS_DRAFT_KEY);}catch{alert('تعذر تأكيد المسودة المحلية.');return;}
-    onCycleOperation();
+    const next=nextCashierOperation(operation,allowedOperations);if(next===operation)return;
+    setOperation(next);setReturnSourceId('');draftId.current=crypto.randomUUID();setPartyTypeMode(next==='sale'||next==='saleReturn'?'customer':'supplier');setCustomerNameInput(next==='sale'?'زبون نقدي / عام':'');setSelectedCustomerId('');setPaidAmountInput('');setPaymentMethod(next==='sale'?'cash':'credit');
+  };
+  const chooseReturnSource=(id:string)=>{
+    if(nonSaleLock.current||cart.length&&!window.confirm('تغيير الفاتورة الأصلية وإلغاء البنود الحالية؟'))return;
+    const source=returnSources.find(r=>r.id===id);if(!source)return;
+    try{cashierReturnQuote(operation,source,salesReturns,purchaseReturns,stockMovements,[]);}catch(e){alert(String(e));return;}
+    setCart([]);setReturnSourceId(id);draftId.current=crypto.randomUUID();setGlobalDiscount('');setPaidAmountInput('');setPaymentMethod('credit');
+    const code=source.currency||'ILS',rate=source.exchangeRate||1;setSelectedCurrencyCode(code);setPayCurrencyCode(code);setPayExchangeRate(rate);setCashCurrencyCode(code);setBankCurrencyCode(code);setCashExchangeRate(rate);setBankExchangeRate(rate);
+    setPartyTypeMode(source.counterpartyType||(operation==='saleReturn'?'customer':'supplier'));setSelectedCustomerId(source.counterpartyId||('customerName' in source?source.customerId:source.supplierId)||'');setCustomerNameInput('customerName' in source?source.customerName:source.supplierName);setSelectedSubCustomerId('');setCustomSubCustomerName('');
   };
   return (
     <div className="flex flex-col h-full bg-[#f1f5f9] w-full overflow-hidden text-slate-800 selection:bg-blue-500 selection:text-white" dir="rtl">
@@ -1253,7 +1318,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
             </button>
 
             {/* شبكة الأزرار على سطرين متجانبين */}
-            {onCycleOperation&&<CashierOperationButton mode="sale" onCycle={()=>void cycleCashierOperation()} disabled={heldBusy}/>}
+            <CashierOperationButton mode={operation} onCycle={()=>void cycleCashierOperation()} disabled={heldBusy||nonSaleLock.current}/>
             <div className="grid grid-rows-2 grid-flow-col auto-cols-fr gap-1 flex-1 min-w-0">
               {/* Row 1, Col 1: تعليق الفاتورة */}
               <button
@@ -1400,6 +1465,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
         {/* 1. اسم العميل والاسم الفرعي وزر التبديل (عميل / مورد / زبون)              */}
         {/* ========================================================================= */}
         <div className="bg-white p-2.5 rounded-2xl border border-slate-200 shadow-xs space-y-2">
+          {isReturnOperation&&<select className="w-full rounded border p-1 text-xs" aria-label="الفاتورة الأصلية" value={returnSourceId} onChange={e=>chooseReturnSource(e.target.value)}><option value="">اختر الفاتورة الأصلية</option>{returnSources.map(r=><option key={r.id} value={r.id}>{r.invoiceNumber} — {'customerName' in r?r.customerName:r.supplierName}</option>)}</select>}
           {/* Main Customer Name Input with Toggle Button */}
           <div className="flex items-center gap-1.5">
             {/* Toggle Button: زبون ⇆ مورد ⇆ موظف */}
@@ -1613,7 +1679,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
               <span className="truncate flex-1">الصنف: {matchedItem.name}</span>
               <span className="font-mono text-emerald-700 mr-2 shrink-0 flex items-center gap-1">
                 {(() => {
-                  const prcInfo = getItemPriceForCustomer(matchedItem, selectedCustomerId);
+                  const prcInfo = getOperationPrice(matchedItem);
                   return (
                     <>
                       {prcInfo.isSpecialPrice && <span className="text-[10px] text-amber-600 font-bold">★ سعر خاص:</span>}
@@ -1726,7 +1792,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="font-bold font-mono text-blue-600 text-xs flex items-center gap-1">
                       {(() => {
-                        const pInfo = getItemPriceForCustomer(item, selectedCustomerId);
+                        const pInfo = getOperationPrice(item);
                         return (
                           <>
                             {pInfo.isSpecialPrice && <span className="text-[10px] text-amber-600 font-bold" title="سعر خاص للعميل">★</span>}
@@ -1796,7 +1862,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
                   <div className="flex items-center justify-between gap-1 pt-0.5">
                     {/* Price Input (Directly editable on mobile!) */}
                     {(() => {
-                      const isSpecial = getItemPriceForCustomer(ci.item, selectedCustomerId).isSpecialPrice;
+                      const isSpecial = getOperationPrice(ci.item).isSpecialPrice;
                       return (
                         <div className={`flex items-center gap-1 px-1.5 py-0.5 rounded-lg border shrink-0 ${isSpecial ? 'bg-amber-100/80 border-amber-300 font-bold' : 'bg-slate-100 border-slate-200'}`} title={isSpecial ? 'سعر خاص معتمد لهذا العميل' : undefined}>
                           <span className={`text-[10px] font-bold ${isSpecial ? 'text-amber-800' : 'text-slate-500'}`}>
@@ -1806,7 +1872,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
                             type="number"
                             step="any"
                             min="0"
-                            value={ci.unitPrice}
+                            readOnly={isReturnOperation} value={ci.unitPrice}
                             onChange={(e) => updateUnitPrice(ci.id, parseFloat(e.target.value) || 0)}
                             className="w-14 text-center text-xs font-mono font-bold bg-white border border-slate-300 rounded px-1 py-0.5 text-slate-900 focus:outline-none focus:border-blue-500"
                             title="تعديل سعر الصنف"

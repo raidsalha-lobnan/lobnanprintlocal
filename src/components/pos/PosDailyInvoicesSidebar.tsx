@@ -63,6 +63,9 @@ export type DailyInvoiceFilterTab =
   | 'unpaid_or_credit';
 
 interface PosDailyInvoicesSidebarProps {
+  /** Read-only projection of another document kind, not editable sales. */
+  documents?:Invoice[];
+  documentTitle?:string;
   onSelectInvoiceToLoad: (inv: Invoice) => void;
   onPrintInvoice: (inv: Invoice) => void;
   isOpen?: boolean;
@@ -91,6 +94,7 @@ const parseThumbnails = (val?: string): string[] => {
 export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = ({
   onSelectInvoiceToLoad,
   onPrintInvoice,
+  documents,documentTitle,
   isOpen = true,
   onClose,
   className = '',
@@ -111,10 +115,12 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
     parties
   } = useAccounting();
 
+  const readOnlyMode=documents!==undefined;
   const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
   const [startDate, setStartDate] = useState<string>(todayStr);
   const [endDate, setEndDate] = useState<string>(todayStr);
   const [activeFilterTab, setActiveFilterTab] = useState<DailyInvoiceFilterTab>('all');
+  useEffect(()=>setActiveFilterTab('all'),[documentTitle]);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [invoicePage, setInvoicePage] = useState(1);
@@ -133,6 +139,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
   const [targetStatusForModal, setTargetStatusForModal] = useState<PosInvoiceWorkflowStatus | undefined>(undefined);
 
   const handleOpenStatusModal = (inv: Invoice, targetStatus?: PosInvoiceWorkflowStatus) => {
+    if(readOnlyMode)return;
     setStatusChangingInvoice(inv);
     setTargetStatusForModal(targetStatus);
   };
@@ -151,7 +158,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
 
   const rangeInvoices = useMemo(() => {
     const drafts = getAllStoredDraftsAsInvoices();
-    const combined = [...drafts, ...invoices].filter(inv=>inv.workflowStatus!=='quotation');
+    const combined = (documents??[...drafts,...invoices]).filter(inv=>inv.workflowStatus!=='quotation');
 
     return combined
       .filter(inv => {
@@ -178,7 +185,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
         if (createdCmp !== 0) return createdCmp;
         return (b.invoiceNumber || b.id || '').localeCompare(a.invoiceNumber || a.id || '', undefined, { numeric: true });
       });
-  }, [invoices, startDate, endDate, isOpen, draftsVersion]);
+  }, [documents,invoices, startDate, endDate, isOpen, draftsVersion]);
 
   // Tab counters
   const counts = useMemo(() => {
@@ -353,6 +360,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
 
   // Handle Changing Workflow Status
   const handleChangeStatus = (inv: Invoice, newStatus: PosInvoiceWorkflowStatus) => {
+    if(readOnlyMode)return;
     if(newStatus==='quotation'){
       alert('لا يمكن تحويل فاتورة محفوظة إلى عرض سعر من قائمة الحالات. أنشئ عرض سعر مستقلًا.');return;
     }
@@ -365,6 +373,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
 
   // Open Additional Collection Modal
   const handleOpenCollection = (inv: Invoice) => {
+    if(readOnlyMode)return;
     setCollectingInvoice(inv);
     const rem = inv.remainingAmount > 0 ? inv.remainingAmount : 0;
     setCollectionAmount(rem > 0 ? String(rem) : '');
@@ -376,7 +385,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
 
   // Execute Additional Collection
   const handleExecuteCollection = async () => {
-    if (!collectingInvoice) return;
+    if (readOnlyMode||!collectingInvoice) return;
     const amountNum = Number(collectionAmount);
     if(!Number.isFinite(amountNum)||amountNum<=0||
       amountNum>Number(collectingInvoice.remainingAmount??collectingInvoice.totalAmount-(collectingInvoice.paidAmount||0))+0.005){
@@ -436,7 +445,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1 shrink-0">
             <FileText className="w-4 h-4 text-amber-300 shrink-0" />
-            <h3 className="font-bold text-xs sm:text-sm leading-none whitespace-nowrap">جدول الفواتير</h3>
+            <h3 className="font-bold text-xs sm:text-sm leading-none whitespace-nowrap">{documentTitle?'سجل '+documentTitle:'جدول الفواتير'}</h3>
           </div>
 
           {/* Classification selector right next to the title */}
@@ -764,7 +773,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
                           onClick={(e) => e.stopPropagation()}
                         >
                           <select
-                            value={inv.workflowStatus || 'new'}
+                            disabled={readOnlyMode} value={inv.workflowStatus || 'new'}
                             onChange={(e) =>
                               handleChangeStatus(inv, e.target.value as PosInvoiceWorkflowStatus)
                             }
@@ -789,11 +798,11 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
                               type="button"
                               onClick={() => onSelectInvoiceToLoad(inv)}
                               className="p-1 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded border border-blue-200 transition-colors cursor-pointer"
-                              title="تعديل وتحميل إلى شاشة الكاشير"
+                              title={readOnlyMode?"عرض المستند":"تعديل وتحميل إلى شاشة الكاشير"}
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                             </button>
-                            {hasRemaining && (
+                            {!readOnlyMode&&hasRemaining && (
                               <button
                                 type="button"
                                 onClick={() => handleOpenCollection(inv)}
@@ -813,7 +822,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleOpenStatusModal(inv)}
+                              disabled={readOnlyMode} onClick={() => handleOpenStatusModal(inv)}
                               className="p-1 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded border border-purple-200 transition-colors cursor-pointer"
                               title="سجل الحركات والتتبع"
                             >
@@ -923,7 +932,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       <select
-                        value={inv.workflowStatus || 'new'}
+                        disabled={readOnlyMode} value={inv.workflowStatus || 'new'}
                         onChange={(e) =>
                           handleChangeStatus(inv, e.target.value as PosInvoiceWorkflowStatus)
                         }
@@ -940,12 +949,12 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
                       <button
                         onClick={() => onSelectInvoiceToLoad(inv)}
                         className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded transition-colors"
-                        title="تعديل"
+                        title={readOnlyMode?"عرض المستند":"تعديل"}
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                       </button>
 
-                      {hasRemaining && (
+                      {!readOnlyMode&&hasRemaining && (
                         <button
                           onClick={() => handleOpenCollection(inv)}
                           className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded transition-colors"
@@ -964,7 +973,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
       </div>
 
       {/* Status Change & Audit History Modal */}
-      {statusChangingInvoice && (
+      {!readOnlyMode&&statusChangingInvoice && (
         <InvoiceStatusHistoryModal
           invoice={statusChangingInvoice}
           isOpen={!!statusChangingInvoice}
@@ -977,7 +986,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
       )}
 
       {/* Additional Collection Modal */}
-      {collectingInvoice && (
+      {!readOnlyMode&&collectingInvoice && (
         <div className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-2xs flex items-center justify-center p-3">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-300 p-5 w-full max-w-md text-xs text-slate-800 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">

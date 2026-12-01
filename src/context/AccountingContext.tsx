@@ -440,7 +440,7 @@ interface AccountingContextType {
   deliverInvoice: (invoiceId: string, notes?: string) => void;
   
   purchases: PurchaseInvoice[];
-  createPurchaseInvoice: (invoice: Omit<PurchaseInvoice, 'id' | 'invoiceNumber'>) => Promise<PurchaseInvoice>;
+  createPurchaseInvoice: (invoice: Omit<PurchaseInvoice, 'id' | 'invoiceNumber'>&{requestId?:string}) => Promise<PurchaseInvoice>;
   deletePurchaseInvoice: (id: string) => void;
   selectedPurchaseForPrint: PurchaseInvoice | null;
   setSelectedPurchaseForPrint: (purchase: PurchaseInvoice | null) => void;
@@ -9004,7 +9004,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return { success: true, count };
   };
 
-  const createPurchaseInvoice = async (invoiceData: Omit<PurchaseInvoice, 'id' | 'invoiceNumber'>):Promise<PurchaseInvoice> => {
+  const createPurchaseInvoice = async (invoiceData: Omit<PurchaseInvoice, 'id' | 'invoiceNumber'>&{requestId?:string}):Promise<PurchaseInvoice> => {
     if(purchaseSubmissionInFlightRef.current)throw Error('عملية حفظ مشتريات قيد التنفيذ.');
     purchaseSubmissionInFlightRef.current=true;
     try {
@@ -9024,7 +9024,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const purchaseBranches=values<Branch>('branches');
     const purchaseWarehouses=values<Warehouse>('warehouses');
     const accountIds=new Map<string,string>(snapshot.accounts.map(row=>[String(row.value?.code),String(row.id)]));
-    const id = 'pur-' + crypto.randomUUID();
+    const requestId=invoiceData.requestId||crypto.randomUUID();
+    if(!/^[a-f0-9-]{36}$/i.test(requestId))throw Error('PURCHASE_REQUEST_INVALID');
+    const id = 'pur-' + requestId;
+    if(purchases.some(p=>p.id===id))throw Error('PURCHASE_REQUEST_ALREADY_SAVED');
     const invoiceNumber='TEMP-PUR-'+id;
 
     // Group repeated SKUs before touching inventory. A purchase invoice may
@@ -9153,8 +9156,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return {...leg,treasury};
     });
 
+    const {requestId:_requestId,...persistedInvoiceData}=invoiceData;
     const newPur: PurchaseInvoice = {
-      ...invoiceData,
+      ...persistedInvoiceData,
       id,
       invoiceNumber,
       counterpartyType,counterpartyId,counterpartyName:counterparty.name,

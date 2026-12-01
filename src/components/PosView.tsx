@@ -1,7 +1,6 @@
+import {calculateCashierPurchase,cashierPurchasePrice,cashierReturnQuote,cashierReturnSettlement,cashierHistoryRows,isCashierReturn,type CashierRow} from '../utils/cashierSharedPosting';
 import {CashierOperationButton} from './pos/CashierOperationButton';
-import {CashierLinkedReturnPanel} from './pos/CashierLinkedReturnPanel';
-import {PurchasesView} from './PurchasesView';
-import {nextCashierOperation,type CashierOperation} from '../utils/cashierOperationMode';
+import {nextCashierOperation,CASHIER_OPERATION_META,type CashierOperation} from '../utils/cashierOperationMode';
 import {PosQuotationsSidebar} from './pos/PosQuotationsSidebar';
 import {activeDraftStorage,flushActiveDraft,activeDraftFailed} from '../services/localActiveDrafts';
 import {readLocalHeldCache,checkpointLocalHeld,reconcileLocalHeld,confirmLocalHeld,removeLocalHeld,isHeldTransportUnavailable} from '../services/localHeldCache';
@@ -326,23 +325,10 @@ const parseThumbnails = (val?: string): string[] => {
 export const PosView: React.FC = () => {
   const {currentUser} = useAccounting();
   if (!currentUser?.id || currentUser.id === 'session-not-verified') return <div role="status">جارٍ تحميل حساب الكاشير…</div>;
-  return <CashierModeSession key={currentUser.id} ownerId={currentUser.id} />;
+  return <CashierSession key={currentUser.id} ownerId={currentUser.id} />;
 };
 
-const CashierModeSession:React.FC<{ownerId:string}>=({ownerId})=>{
-  const {hasPermission}=useAccounting();
-  const [mode,setMode]=useState<CashierOperation>('sale');
-  const allowed=new Set<CashierOperation>(['sale']);
-  if(hasPermission('add')&&hasPermission('edit')&&hasPermission('view_accounting')&&hasPermission('view_inventory')){
-    allowed.add('purchase');allowed.add('purchaseReturn');if(hasPermission('view_invoices'))allowed.add('saleReturn');
-  }
-  const cycle=()=>setMode(m=>nextCashierOperation(m,allowed));
-  if(mode==='purchase'&&allowed.has(mode))return <PurchasesView key={mode} initialTab="invoices" cashierCycle={cycle} cashierClose={()=>setMode('sale')}/>;
-  if((mode==='saleReturn'||mode==='purchaseReturn')&&allowed.has(mode))return <CashierLinkedReturnPanel key={mode} mode={mode} ownerId={ownerId} onCycle={cycle} onClose={()=>setMode('sale')}/>;
-  return <CashierSession ownerId={ownerId} onCycleOperation={cycle}/>;
-};
-
-const CashierSession: React.FC<{ownerId: string;onCycleOperation:()=>void}> = ({ownerId,onCycleOperation}) => {
+const CashierSession:React.FC<{ownerId:string}>=({ownerId})=>{
   const {
     inventory,
     parties,
@@ -352,6 +338,7 @@ const CashierSession: React.FC<{ownerId: string;onCycleOperation:()=>void}> = ({
     updateInvoice,
     settings,
     createPosSale,
+    createPurchaseInvoice,createPurchaseReturn,createLinkedSalesReturnAtomic,stockMovements,getAllowedBranchesForUser,setSelectedPurchaseForPrint,setSelectedReturnForPrint,setSelectedSalesReturnForPrint,
     postPosSaleOnline,
     unifiedRepository,
     deleteInvoice,
@@ -396,6 +383,8 @@ const CashierSession: React.FC<{ownerId: string;onCycleOperation:()=>void}> = ({
   const [POS_FULL_DRAFT_KEY] = useState(() => posDraftStorageKey('pos_active_full_draft', ownerId));
 
 interface PosFullDraftData {
+  operation?:CashierOperation;
+  returnSourceId?:string;
   editingSignature?: string | null;
   resumedHeldId?: string | null;
   aggregateDuplicateItems?: boolean;
@@ -510,6 +499,15 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Load persistent draft on initialization (لضمان بقاء كافة الإدخالات والبيانات عند التحديث F5)
   const savedPosDraft = useMemo(() => getInitialPosDraft(currentUser?.id), [currentUser?.id]);
+  const [operation,setOperation]=useState<CashierOperation>(savedPosDraft.operation||'sale');
+  const [returnSourceId,setReturnSourceId]=useState(savedPosDraft.returnSourceId||'');
+  const allowedOperations=new Set<CashierOperation>(['sale']);
+  if(hasPermission('add')&&hasPermission('edit')&&hasPermission('view_accounting')&&hasPermission('view_inventory')){allowedOperations.add('purchase');allowedOperations.add('purchaseReturn');if(hasPermission('view_invoices'))allowedOperations.add('saleReturn');}
+  const isReturnOperation=isCashierReturn(operation);
+  const allowedBranchIds=new Set(getAllowedBranchesForUser().filter(b=>b.status==='active').map(b=>b.id));
+  const returnSources=(operation==='saleReturn'?invoices.filter(i=>i.isAccountingPosted===true&&i.workflowStatus!=='quotation'&&!i.deletedAt):purchases).filter(i=>!i.invoiceNumber.startsWith('TEMP-')&&!!i.branchId&&allowedBranchIds.has(i.branchId));
+  const returnSource=isReturnOperation?returnSources.find(i=>i.id===returnSourceId):undefined;
+  const returnAvailability=useMemo(()=>{try{return returnSource?cashierReturnQuote(operation,returnSource,salesReturns,purchaseReturns,stockMovements,[]):null;}catch{return null;}},[operation,returnSource,salesReturns,purchaseReturns,stockMovements]);
 
   const draftIdRef = useRef(savedPosDraft.draftId || crypto.randomUUID());
   const resumedHeldInvoiceIdRef=useRef<string|null>(savedPosDraft.resumedHeldId||null);
@@ -948,7 +946,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   React.useLayoutEffect(() => {
     try {
       const draft: PosFullDraftData = {
-        draftId:draftIdRef.current, ownerId,
+        draftId:draftIdRef.current, ownerId,operation,returnSourceId,
         resumedHeldId:resumedHeldInvoiceIdRef.current,aggregateDuplicateItems,useLastCustomerPrice,
         editingInvoiceId:currentEditingInvoiceIdRef.current,
         editingSignature:openedInvoiceSignatureRef.current,
@@ -990,7 +988,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       console.warn('Failed to persist the active cashier form', error);
     }
   }, [
-    POS_FULL_DRAFT_KEY, ownerId, aggregateDuplicateItems,useLastCustomerPrice,selectedCurrencyCode, customExchangeRate,
+    POS_FULL_DRAFT_KEY, ownerId, operation,returnSourceId,aggregateDuplicateItems,useLastCustomerPrice,selectedCurrencyCode, customExchangeRate,
     cashCurrencyCode, bankCurrencyCode, cashExchangeRate, bankExchangeRate,
     bankTreasuryCode, paymentMethod, invoiceWorkflowStatus, tableLines,
     posTargetType,
@@ -1849,11 +1847,14 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   // Financial Calculations
   // Subtotal is the gross amount before line and invoice-level discounts.
   // line.total is already net and must never be used as gross a second time.
-  const calculatedSubtotal = useMemo(() => {
+  const operationRows:CashierRow[]=tableLines.filter(l=>!!l.itemName.trim()||l.unitPrice>0||l.total>0).map(l=>({itemId:l.inventoryItemId||'',itemName:l.itemName,quantity:l.quantity,unitPrice:l.unitPrice,discount:l.discount,notes:l.notes,unit:l.unit,itemCode:l.itemCode,barcode:l.barcode,hasDimensions:l.hasDimensions,length:l.length,width:l.width,count:l.count}));
+  const operationCalc=useMemo(()=>{try{if(operation==='purchase')return calculateCashierPurchase(operationRows,taxEnabled?taxRate:0,overallDiscount,discountType,additionalCharges);if(isReturnOperation&&returnSource)return cashierReturnQuote(operation,returnSource,salesReturns,purchaseReturns,stockMovements,operationRows.filter(r=>r.quantity>0));return null;}catch{return null;}},[operation,returnSource,tableLines,taxEnabled,taxRate,overallDiscount,discountType,additionalCharges,salesReturns,purchaseReturns,stockMovements]);
+  const saleSubtotal = useMemo(() => {
     return Number(tableLines.reduce((sum, line) =>
       sum + (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0), 0).toFixed(2));
   }, [tableLines]);
 
+  const calculatedSubtotal=operation==='sale'?saleSubtotal:operation==='purchase'?(operationCalc&&'gross' in operationCalc?operationCalc.gross:saleSubtotal):operationCalc?.subtotal||0;
   const activeTableLines = useMemo(() => {
     return tableLines.filter(l => ((l.itemName || '').trim() !== '') || l.unitPrice > 0 || l.total > 0);
   }, [tableLines]);
@@ -1864,17 +1865,18 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     return activeTableLines.reduce((sum, l) => sum + (Number(l.quantity) || 0), 0);
   }, [activeTableLines]);
 
-  const calculatedDiscountTotal = useMemo(() => {
+  const saleDiscountTotal = useMemo(() => {
     const lineDiscount = tableLines.reduce((sum, line) => sum + (Number(line.discount) || 0), 0);
     const invoiceDiscount = discountType === 'percent'
       ? (calculatedSubtotal * overallDiscount) / 100 : overallDiscount;
     return Number((lineDiscount + invoiceDiscount).toFixed(2));
   }, [calculatedSubtotal, overallDiscount, discountType, tableLines]);
 
-  const effectiveTaxRate = taxEnabled ? taxRate : 0;
+  const calculatedDiscountTotal=operation==='sale'?saleDiscountTotal:operation==='purchase'&&operationCalc&&'discountTotal' in operationCalc?operationCalc.discountTotal:0;
+  const effectiveTaxRate = isReturnOperation?(returnSource?.taxRate||0):taxEnabled ? taxRate : 0;
   const netBeforeTax = Math.max(0, calculatedSubtotal - calculatedDiscountTotal);
   
-  const calculatedTaxAmount = useMemo(() => {
+  const saleTaxAmount = useMemo(() => {
     if (effectiveTaxRate > 0) {
       return Number(((netBeforeTax * effectiveTaxRate) / 100).toFixed(2));
     }
@@ -1882,7 +1884,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     return tableLines.reduce((acc, line) => acc + (Number(line.tax) || 0), 0);
   }, [effectiveTaxRate, netBeforeTax, tableLines]);
 
-  const calculatedTotalAmount = Number((netBeforeTax + calculatedTaxAmount + additionalCharges).toFixed(2));
+  const calculatedTaxAmount=operation==='sale'?saleTaxAmount:operationCalc?.taxAmount||0;
+  const calculatedTotalAmount = operation==='sale'?Number((netBeforeTax + calculatedTaxAmount + additionalCharges).toFixed(2)):operationCalc?.totalAmount||0;
 
   // Calculate Cash and Bank Payments in Base Currency (₪)
   const numCashAmount = parseFloat(cashAmountInput) || 0;
@@ -2108,6 +2111,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Compute item effective price honoring customer special prices & pricing tier
   const getItemEffectivePrice = useCallback((item: InventoryItem, tier: string = pricingTier): number => {
+    if(operation==='purchase')return cashierPurchasePrice(item,selectedCurrencyCode==='ILS'?1:customExchangeRate);
+    if(isReturnOperation)return returnAvailability?.available.find(r=>r.itemId===item.id)?.unitPrice||0;
     if (isCashCustomer) {
       const res = getItemPriceForCustomer(item, undefined, tier as any);
       return res.price;
@@ -2124,7 +2129,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     }
 
     return res.price;
-  }, [isCashCustomer, getItemPriceForCustomer, effectivePricingCustomerId, selectedCustomerId, customerName, pricingTier, useLastCustomerPrice, getLastSalePriceForCustomer]);
+  }, [operation,isReturnOperation,returnAvailability,selectedCurrencyCode,customExchangeRate,isCashCustomer, getItemPriceForCustomer, effectivePricingCustomerId, selectedCustomerId, customerName, pricingTier, useLastCustomerPrice, getLastSalePriceForCustomer]);
 
   // Historical invoice prices are snapshots, never linked to today's master price.
   const preserveInvoicePrices=()=>Boolean(currentEditingInvoiceIdRef.current || editingPosInvoiceId || resumedHeldInvoiceIdRef.current);
@@ -2136,7 +2141,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     tierOverride?: 'retail' | 'wholesale' | 'special',
     forceUseLastPrice?: boolean
   ): PosTableLine[] => {
-    if (preserveInvoicePrices()) return currentLines;
+    if (operation!=='sale'||preserveInvoicePrices()) return currentLines;
     const activeTier = tierOverride || pricingTier;
     const isCustomerCash = isCashCustomerParty(customer || selectedCustomerId, customerCode, customerName);
     const targetCustId = isCustomerCash ? undefined : (customer?.id || customer?.name || effectivePricingCustomerId || selectedCustomerId);
@@ -2185,7 +2190,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         total: calc.total
       };
     });
-  }, [inventory, pricingTier, calculateLineValues, getItemPriceForCustomer, effectivePricingCustomerId, selectedCustomerId, taxEnabled, taxRate, customerCode, customerName, useLastCustomerPrice, getLastSalePriceForCustomer, editingPosInvoiceId]);
+  }, [operation,inventory, pricingTier, calculateLineValues, getItemPriceForCustomer, effectivePricingCustomerId, selectedCustomerId, taxEnabled, taxRate, customerCode, customerName, useLastCustomerPrice, getLastSalePriceForCustomer, editingPosInvoiceId]);
 
   // Re-evaluate line prices automatically whenever customer changes across POS (only during new sales when customer is manually switched, never when editing/loading an existing invoice)
   const isInvoiceLoadingRef = useRef<boolean>(false);
@@ -2285,6 +2290,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Update line field with full dimension and calculation support
   const handleUpdateLine = (id: string, field: keyof PosTableLine, value: any) => {
+    if(isReturnOperation&&!['quantity','notes','description','barcode','itemCode','itemName'].includes(field))return;
     resetInactivityTimer();
     setTableLines(prev =>
       prev.map(line => {
@@ -2384,12 +2390,13 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Add item from search or favorites into table
   const handleAddItemToTable = useCallback((item: InventoryItem) => {
+    if(isReturnOperation&&!returnAvailability?.available.some(r=>r.itemId===item.id&&r.remaining>0)){alert('اختر صنفًا متاحًا في الفاتورة الأصلية.');return;}
     posSound.beep();
     const price = getItemEffectivePrice(item);
 
-    const isDimensionItem = isSquareMeterUnit(item.unit, item.unitCalculationType);
+    const isDimensionItem = !isReturnOperation&&isSquareMeterUnit(item.unit, item.unitCalculationType);
 
-    if (aggregateDuplicateItems) {
+    if (aggregateDuplicateItems||isReturnOperation) {
       const existingLine = tableLines.find(
         // Item names and even barcodes may be reused; only the immutable inventory ID identifies a line.
         l => l.inventoryItemId === item.id
@@ -2468,7 +2475,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
     setTableLines(prev => [...prev, newLine]);
     setActiveRowId(newLine.id);
-  }, [aggregateDuplicateItems, getItemEffectivePrice, tableLines, calculateLineValues]);
+  }, [isReturnOperation,returnAvailability,aggregateDuplicateItems, getItemEffectivePrice, tableLines, calculateLineValues,taxEnabled,taxRate]);
 
   // The complete master forms return the new record to POS without losing
   // the invoice draft that was auto-saved before navigation.
@@ -2482,6 +2489,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       const item = inventory.find(x => x.id === result.id);
       if (!item) return;
       consumeMasterResult();
+      if(isReturnOperation&&!returnAvailability?.available.some(r=>r.itemId===item.id&&r.remaining>0)){alert('الصنف غير متاح للإرجاع.');return;}
       const price = getItemEffectivePrice(item);
       if (activeRowId && tableLines.some(l => l.id === activeRowId)) {
         setTableLines(prev => prev.map(l => l.id === activeRowId ? {
@@ -2497,6 +2505,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       } else handleAddItemToTable(item);
       return;
     }
+    if(isReturnOperation)return;
     if (result.kind === 'employee') {
       const employee = employees.find(e => e.id === result.id);
       if (!employee) return;
@@ -2553,10 +2562,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Reusable selector to bind a registered inventory item to a specific line
   const handleSelectItemForLine = useCallback((lineId: string, item: InventoryItem) => {
+    if(isReturnOperation&&!returnAvailability?.available.some(r=>r.itemId===item.id&&r.remaining>0)){alert('الصنف غير متاح في الفاتورة الأصلية.');return;}
     posSound.beep();
     const price = getItemEffectivePrice(item);
 
-    const isDimensionItem = isSquareMeterUnit(item.unit, item.unitCalculationType);
+    const isDimensionItem = !isReturnOperation&&isSquareMeterUnit(item.unit, item.unitCalculationType);
 
     setTableLines(prev =>
       prev.map(row => {
@@ -2598,7 +2608,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         };
       })
     );
-  }, [getItemEffectivePrice, calculateLineValues, taxEnabled, taxRate, editingPosInvoiceId]);
+  }, [isReturnOperation,returnAvailability,getItemEffectivePrice, calculateLineValues, taxEnabled, taxRate, editingPosInvoiceId]);
 
   // Handle direct item code input in row (بحث وتعيين الصنف عبر رقمه/كوده مباشرة)
   const handleItemCodeChangeInRow = (id: string, codeInput: string) => {
@@ -2623,6 +2633,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const item = inventory.find(i => matchItemByBarcode(i, code));
     if (item) {
       posSound.beep();
+      if(isReturnOperation){handleSelectItemForLine(id,item);return;}
       const price = getItemEffectivePrice(item);
       setTableLines(prev =>
         prev.map(line => {
@@ -2689,6 +2700,47 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   });
 
   // Save Invoice Action (Strict Online Synchronous Posting)
+  const handleNonSaleSave=async(printMode:string,forcedPayment?:{method:PaymentMethod;cashAmount?:number;bankAmount?:number;treasuryCode?:string})=>{
+    if(!allowedOperations.has(operation)||posSaveUiInFlightRef.current||heldOperationRef.current||pendingGalleryUploadsRef.current>0||!unifiedRepository)return false;
+    if(currentEditingInvoiceIdRef.current||editingPosInvoiceId||invoiceWorkflowStatus==='quotation'){alert('لا يمكن تحويل فاتورة معتمدة أو عرض سعر إلى عملية أخرى.');return false;}
+    if(!operationCalc||!operationRows.length||operationCalc.totalAmount<=0){alert('راجع الأصناف والكميات والأسعار والخصومات والفاتورة الأصلية.');return false;}
+    const cash=forcedPayment?.cashAmount??numCashAmount,bank=forcedPayment?.bankAmount??numBankAmount;
+    const bankCode=forcedPayment?.method==='card'||forcedPayment?.method==='bank_transfer'?forcedPayment.treasuryCode||bankTreasuryCode:bankTreasuryCode;
+    const paidBase=Number((cash*numCashRate+bank*numBankRate).toFixed(2));
+    if(![cash,bank,paidBase].every(Number.isFinite)||cash<0||bank<0||paidBase>calculatedTotalBase+0.005){alert('مبلغ التسوية غير صحيح.');return false;}
+    posSaveUiInFlightRef.current=true;setIsPostingCloudInvoice(true);
+    try{
+      if(operation==='purchase'){
+        if(!('gross' in operationCalc))throw Error('PURCHASE_CALC_INVALID');
+        const target=posTargetType==='employee'?employees.find(p=>p.id===selectedCustomerId):parties.find(p=>p.id===selectedCustomerId&&(p.type===posTargetType||p.type==='both'));
+        if(!target||subCustomerId||subCustomerName.trim()||customCustomerText.trim())throw Error('اختر الطرف الرئيسي الصحيح للمشتريات.');
+        if(operationRows.some(r=>!inventory.some(i=>i.id===r.itemId)))throw Error('PURCHASE_UNKNOWN_ITEM');
+        const branchRecord=branches.find(b=>b.name===branch&&allowedBranchIds.has(b.id)),warehouseRecord=warehouses.find(w=>w.name===warehouse&&w.branchId===branchRecord?.id&&w.status==='active');
+        if(!branchRecord||!warehouseRecord)throw Error('PURCHASE_WAREHOUSE_REQUIRED');
+        const saved=await createPurchaseInvoice({requestId:draftIdRef.current,date:invoiceDate,supplierId:posTargetType==='supplier'?target.id:'',supplierName:target.name,counterpartyType:posTargetType,counterpartyId:target.id,counterpartyName:target.name,branchId:branchRecord.id,branchName:branchRecord.name,warehouseId:warehouseRecord.id,warehouseName:warehouseRecord.name,currency:activeCurrency.code,currencySymbol:activeCurrency.symbol,exchangeRate:invoiceRate,items:operationCalc.items,subtotal:operationCalc.subtotal,taxRate:effectiveTaxRate,taxAmount:operationCalc.taxAmount,totalAmount:operationCalc.totalAmount,paidAmount:Number((paidBase/invoiceRate).toFixed(2)),paymentMethod:bank>0?'bank_transfer':cash>0?'cash':'credit',treasuryAccountCode:bank>0?bankCode:cash>0?'CASH-1101':undefined,cashPaidAmount:cash,cashPaymentCurrency:cashCurrencyCode,cashPaymentExchangeRate:numCashRate,cashTreasuryAccountCode:'CASH-1101',bankPaidAmount:bank,bankPaymentCurrency:bankCurrencyCode,bankPaymentExchangeRate:numBankRate,bankTreasuryAccountCode:bankCode,notes:invoiceNotes,paymentReceiptNote:paymentNotes,overallDiscountAmount:operationCalc.overallDiscountAmount,additionalCharges});
+        if(printMode!=='none')setSelectedPurchaseForPrint(saved);
+      }else{
+        if(!returnSource||!isReturnOperation||'gross' in operationCalc)throw Error('RETURN_SOURCE_REQUIRED');
+        if(overallDiscount||additionalCharges||operationRows.some(r=>r.discount)||activeCurrency.code!==(returnSource.currency||'ILS')||invoiceRate!==(returnSource.exchangeRate||1))throw Error('لا يمكن تعديل خصم أو عملة أو سعر صرف المرتجع الأصلي.');
+        const originalParty='customerId' in returnSource?returnSource.counterpartyId||returnSource.customerId:returnSource.counterpartyId||returnSource.supplierId;
+        if(selectedCustomerId!==originalParty||posTargetType!==(returnSource.counterpartyType||(operation==='saleReturn'?'customer':'supplier')))throw Error('RETURN_ORIGINAL_PARTY_REQUIRED');
+        if(operationRows.some(r=>!r.itemId||r.quantity<=0)||new Set(operationRows.map(r=>r.itemId)).size!==operationRows.length)throw Error('حدد كل صنف في سطر واحد وبكمية صحيحة.');
+        if(operationRows.some(r=>{const original=returnAvailability?.available.find(a=>a.itemId===r.itemId);return !original||Math.abs(r.unitPrice-original.unitPrice)>0.000001;}))throw Error('RETURN_ORIGINAL_PRICE_REQUIRED');
+        const settlement=cashierReturnSettlement(cash,bank,operationCalc.totalAmount,activeCurrency.code,cashCurrencyCode,bankCurrencyCode,bankCode||'');
+        if(cash>0&&numCashRate!==invoiceRate||bank>0&&numBankRate!==invoiceRate)throw Error('RETURN_ORIGINAL_RATE_REQUIRED');
+        const request={requestId:draftIdRef.current,date:invoiceDate,...settlement,notes:[invoiceNotes,paymentNotes,...operationRows.filter(r=>r.notes?.trim()).map(r=>r.itemName+": "+r.notes)].filter(Boolean).join("\n")};
+        if(operation==='saleReturn'){
+          const saved=await createLinkedSalesReturnAtomic({...request,invoiceId:returnSource.id,items:operationRows.map(r=>({itemId:r.itemId,quantity:r.quantity}))});if(printMode!=='none')setSelectedSalesReturnForPrint(saved);
+        }else{
+          const source=returnSource as import('../types').PurchaseInvoice;
+          const saved=await createPurchaseReturn({...request,purchaseInvoiceId:source.id,supplierId:source.supplierId,supplierName:source.supplierName,items:operationCalc.items,subtotal:operationCalc.subtotal,taxRate:source.taxRate,taxAmount:operationCalc.taxAmount,totalAmount:operationCalc.totalAmount});if(printMode!=='none')setSelectedReturnForPrint(saved);
+        }
+      }
+      // The stable request ID prevents a stale held copy from being posted twice.
+      if(resumedHeldInvoiceIdRef.current){const heldId=resumedHeldInvoiceIdRef.current;await deleteCentralHeldInvoice(heldId).catch(()=>{});setHeldInvoices(prev=>prev.filter(h=>h.id!==heldId));}
+      handleClearInvoiceDirect(true);posSound.success();return true;
+    }catch(error){alert('تعذر الحفظ: '+String(error));return false;}finally{posSaveUiInFlightRef.current=false;setIsPostingCloudInvoice(false);}
+  };
   const handleSaveInvoice = async (
     printMode: 'none' | 'prompt' | 'thermal-direct' | 'a4-direct' | 'a4-custom-direct' = 'none',
     isExplicitSave: boolean = false,
@@ -2699,6 +2751,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       treasuryCode?: string;
     }
   ) => {
+    if(operation!=='sale')return handleNonSaleSave(printMode,forcedPayment);
     if(pendingGalleryUploadsRef.current>0){
       alert('ما زال رفع الصور الأصلية للبند جارياً. لا تحفظ الفاتورة قبل اكتماله كي لا تفقد صور الطباعة عالية الدقة.');
       return;
@@ -3170,6 +3223,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // معاينة وطباعة تفاصيل الفاتورة ومراجعة بنودها مع العميل قبل الحفظ أو السداد
   const handleOpenInvoiceDetailsPreview = () => {
+    if(operation!=='sale'){alert('معاينة المستند المحاسبي متاحة بعد الحفظ.');return;}
     const linesToUse = activeTableLines.length > 0 ? activeTableLines : tableLines;
     if (linesToUse.length === 0 || (linesToUse.length === 1 && !linesToUse[0].itemName && linesToUse[0].unitPrice === 0)) {
       posSound.beep();
@@ -3288,7 +3342,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       subCustomerName,subCustomerId,lines:structuredClone(tableLines),
       totalAmount:calculatedTotalAmount,notes:invoiceNotes,paymentNotes,
       fullDraft:{
-        posTargetType,selectedCustomerId,customerCode,customerName,pricingTier,
+        operation,returnSourceId,posTargetType,selectedCustomerId,customerCode,customerName,pricingTier,
         transactionType,customCustomerText,subCustomerId,subCustomerName,subCustomerPhone,
         branch,warehouse,invoiceDate,representative,taxRate,taxEnabled,
         additionalCharges,overallDiscount,discountType,invoiceNotes,paymentNotes,
@@ -3353,6 +3407,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const filled=tableLines.some(l=>(l.itemName||'').trim()||Number(l.total)>0)||Boolean(invoiceNotes.trim());
     if(filled&&!window.confirm('توجد فاتورة حالية، هل تريد استبدالها بالمعلّق؟'))return false;
     const d=held.fullDraft||{};
+    const restoredOperation=d.operation||'sale';if(!allowedOperations.has(restoredOperation)){alert('لا توجد صلاحية لاستئناف هذه العملية.');return false;}
+    setOperation(restoredOperation);setReturnSourceId(d.returnSourceId||'');
     const targetId=d.selectedCustomerId??held.customerId??'';
     // Establish restoration identity BEFORE any state changes. The effective pricing
     // customer may be the subcustomer or undefined for cash; it is not targetId.
@@ -3421,6 +3477,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Load Draft Row to POS Screen
   const handleLoadDraftToPos = (draft: SheetInvoiceRow) => {
+    if(operation!=='sale'){alert('مسودات المبيعات تُستعاد في وضع المبيعات فقط.');return;}
     // 1. Customer matching
     const draftCustName = (draft.customerName || '').trim().toLowerCase();
     const matchedParty = parties.find(
@@ -3487,6 +3544,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   const lastLoadedInvoiceIdRef = useRef<string | null>(savedPosDraft.editingInvoiceId || null);
 
   const loadInvoiceToScreen = (inv: Invoice) => {
+    if(operation!=='sale'){printOperationDocument(inv.id);return;}
     resumedHeldInvoiceIdRef.current=null;
     if (!inv) return;
     sidebarInteractionRef.current=false;
@@ -3676,8 +3734,14 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     }
   }, [editingPosInvoiceId, invoices]);
 
+  const operationHistory=useMemo(()=>operation==='sale'?invoices:cashierHistoryRows(operation,purchases,salesReturns,purchaseReturns),[operation,invoices,purchases,salesReturns,purchaseReturns]);
+  const printOperationDocument=(id:string)=>{
+    if(operation==='purchase'){const doc=purchases.find(r=>r.id===id);if(doc)setSelectedPurchaseForPrint(doc);}
+    else if(operation==='saleReturn'){const doc=salesReturns.find(r=>r.id===id);if(doc)setSelectedSalesReturnForPrint(doc);}
+    else if(operation==='purchaseReturn'){const doc=purchaseReturns.find(r=>r.id===id);if(doc)setSelectedReturnForPrint(doc);}
+  };
   const invoicesForDate = useMemo(() => {
-    return (invoices || [])
+    return (operationHistory || [])
       .filter(inv => inv.workflowStatus!=='quotation' && (inv.date === invoiceDate || (inv.createdAt && inv.createdAt.split('T')[0] === invoiceDate)))
       .sort((a, b) => {
         const numA = parseInt((a.invoiceNumber || '').replace(/\D/g, ''), 10) || 0;
@@ -3685,12 +3749,13 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         if (numA !== numB) return numA - numB;
         return (a.createdAt || '').localeCompare(b.createdAt || '');
       });
-  }, [invoices, invoiceDate]);
+  }, [operationHistory, invoiceDate]);
 
   const currentInvoiceIndexForDate = useMemo(() => {
+    if(operation!=='sale')return -1;
     if (!editingPosInvoiceId) return -1;
     return invoicesForDate.findIndex(inv => inv.id === editingPosInvoiceId);
-  }, [invoicesForDate, editingPosInvoiceId]);
+  }, [operation,invoicesForDate, editingPosInvoiceId]);
 
   const handleNavFirst = () => {
     if (invoicesForDate.length === 0) return;
@@ -3795,6 +3860,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     setSubCustomerName('');
     setSubCustomerPhone('');
     setCustomCustomerText('');
+    setReturnSourceId('');
+    if(operation!=='sale'){setPosTargetType(operation==='saleReturn'?'customer':'supplier');setSelectedCustomerId('');setCustomerCode('');setCustomerName('');return;}
     setPosTargetType('customer');
 
     const defaultCashCust = customers.find(c => c.code === 'CUST-0001' || c.code === '1');
@@ -4051,11 +4118,27 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const dirty=!!currentEditingInvoiceIdRef.current||!!editingPosInvoiceId||tableLines.some(l=>!!l.itemName?.trim()||Number(l.unitPrice||0)>0||Number(l.total||0)>0)||!!invoiceNotes.trim()||!!paymentNotes.trim()||!!subCustomerName.trim()||!!subCustomerId||!!customCustomerText.trim()||Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0||Number(additionalCharges||0)!==0||Number(overallDiscount||0)!==0|| (!!selectedCustomerId&&!customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1')));
     if(dirty){alert('احفظ الفاتورة الحالية أو علّقها أو ألغها أولًا قبل تبديل نوع العملية.');return;}
     try{const blank=JSON.stringify({ownerId,tableLines:[]});activeDraftStorage.setItem(POS_FULL_DRAFT_KEY,blank);if(activeDraftStorage.getItem(POS_FULL_DRAFT_KEY)!==blank)throw Error('DRAFT_NOT_CONFIRMED');await flushActiveDraft(POS_FULL_DRAFT_KEY);}catch{alert('تعذر تأكيد المسودة المحلية؛ بقيت العملية الحالية.');return;}
-    onCycleOperation();
+    const next=nextCashierOperation(operation,allowedOperations);
+    if(next===operation)return;
+    setOperation(next);setReturnSourceId('');draftIdRef.current=crypto.randomUUID();
+    setPosTargetType(next==='sale'||next==='saleReturn'?'customer':'supplier');setSelectedCustomerId('');setCustomerCode('');setCustomerName('');
+    if(next==='sale'){const cust=customers.find(c=>c.code==='CUST-0001'||c.code==='1');setSelectedCustomerId(cust?.id||'');setCustomerCode(cust?.code||'');setCustomerName(cust?.name||'زبون نقدي');}
+    setInvoiceWorkflowStatus('new');setPaymentMethod('credit');setIsDailyInvoicesOpen(false);setDailyListMode('sales');setDailyMarkedInvoiceId(null);
+  };
+  const selectReturnSource=(id:string)=>{
+    if(!isReturnOperation||posSaveUiInFlightRef.current)return;
+    if(tableLines.some(l=>l.itemName.trim())){alert('احفظ أو ألغ البنود الحالية قبل تغيير الفاتورة الأصلية.');return;}
+    const source=returnSources.find(i=>i.id===id);if(!source)return;
+    try{cashierReturnQuote(operation,source,salesReturns,purchaseReturns,stockMovements,[]);}catch(e){alert(String(e));return;}
+    handleClearInvoiceDirect(true);setReturnSourceId(source.id);
+    const type=source.counterpartyType||(operation==='saleReturn'?'customer':'supplier'),partyId=source.counterpartyId||('customerId' in source?source.customerId:source.supplierId);
+    setPosTargetType(type);setSelectedCustomerId(partyId||'');setCustomerName('customerName' in source?source.customerName:source.supplierName);setCustomerCode(parties.find(p=>p.id===partyId)?.code||employees.find(p=>p.id===partyId)?.code||'');
+    const code=source.currency||'ILS';previousCurrency.current=code;setSelectedCurrencyCode(code);setCustomExchangeRate(source.exchangeRate||1);setCashCurrencyCode(code);setBankCurrencyCode(code);setCashExchangeRate(source.exchangeRate||1);setBankExchangeRate(source.exchangeRate||1);setTaxRate(source.taxRate||0);setTaxEnabled(!!source.taxRate);
+    setBranch(branches.find(b=>b.id===source.branchId)?.name||branch);if('warehouseId' in source)setWarehouse(warehouses.find(w=>w.id===source.warehouseId)?.name||warehouse);
   };
   if (isPhone && !forceDesktopMode) {
     return (
-      <MobilePosView onCycleOperation={onCycleOperation}
+      <MobilePosView
         onSwitchToDesktop={() => {
           setForceDesktopMode(true);
           sessionStorage.setItem('pos_force_desktop', 'true');
@@ -4157,7 +4240,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         }}
       />
       
-      {!posLayoutConfig.showCustomerHeader&&<div className="absolute top-1 left-1 z-20"><CashierOperationButton mode="sale" onCycle={()=>void cycleCashierOperation()} disabled={isPostingCloudInvoice||heldBusy}/></div>}
+      {!posLayoutConfig.showCustomerHeader&&<div className="absolute top-1 left-1 z-20"><CashierOperationButton mode={operation} onCycle={()=>void cycleCashierOperation()} disabled={isPostingCloudInvoice||heldBusy}/>{isReturnOperation&&<select aria-label="الفاتورة الأصلية" className="max-w-[230px] shrink-0 rounded border bg-white p-1" value={returnSourceId} onChange={e=>selectReturnSource(e.target.value)}><option value="">اختر الفاتورة الأصلية</option>{returnSources.map(r=><option key={r.id} value={r.id}>{r.invoiceNumber} — {'customerName' in r?r.customerName:r.supplierName}</option>)}</select>}</div>}
       {/* شاشة رقمية للإجمالي */}
       <DraggableDigitalDisplay amount={calculatedTotalAmount} />
 
@@ -4343,7 +4426,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                 title="سجل فواتير اليوم وحالاتها (جديدة، قيد التصميم، تنفيذ، جاهزة، مسلمة)"
               >
                 <FileText className="w-3.5 h-3.5 text-blue-200" />
-                <span>سجل فواتير اليوم</span>
+                <span>{operation==='sale'?'سجل فواتير اليوم':'سجل '+CASHIER_OPERATION_META[operation].label}</span>
               </button>
 
 
@@ -4444,11 +4527,13 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
           
           {isDailyInvoicesOpen && (
             <div data-pos-daily-invoices onPointerDownCapture={()=>{sidebarInteractionRef.current=true;}} onFocusCapture={()=>{sidebarInteractionRef.current=true;}} className={`shrink-0 w-full ${isDailyInvoicesExpanded ? 'lg:w-[48%] xl:w-[42%] lg:min-w-[560px]' : 'lg:w-[32%] xl:w-[28%] lg:min-w-[400px]'} min-w-[320px] overflow-hidden order-first flex flex-col lg:h-full min-h-[500px] lg:min-h-0 border border-slate-300 rounded-xl shadow-2xs z-10 bg-white transition-all duration-200`}>
-              {dailyListMode==='quotes'?<PosQuotationsSidebar
+              {dailyListMode==='quotes'&&operation==='sale'?<PosQuotationsSidebar
                 onClose={()=>setIsDailyInvoicesOpen(false)}
                 onOpen={inv=>{loadInvoiceToScreen(inv);setIsDailyInvoicesOpen(false);setDailyFocusRequest(value=>value+1);}}
                 onPrint={inv=>{setDirectPrintOptions(null);setSelectedInvoiceForPrint(inv);}}/>
               :<PosDailyInvoicesSidebar
+                documents={operation==='sale'?undefined:operationHistory}
+                documentTitle={operation==='sale'?undefined:CASHIER_OPERATION_META[operation].label}
                 isOpen={isDailyInvoicesOpen}
                 onClose={() => setIsDailyInvoicesOpen(false)}
                 isExpanded={isDailyInvoicesExpanded}
@@ -4462,6 +4547,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                   setDailyFocusRequest(value => value + 1);
                 }}
                 onPrintInvoice={(inv) => {
+                  if(operation!=='sale'){printOperationDocument(inv.id);return;}
                   setSelectedInvoiceForPrint(inv);
                 }}
                 className="w-full h-full"
@@ -4526,7 +4612,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
           <div className="bg-white/90 border border-slate-300 rounded-lg p-1 mb-1 shadow-2xs w-full min-w-0">
             <div className="flex flex-nowrap items-center justify-start gap-1 text-xs w-full min-w-0 overflow-x-auto pb-0.5">
               
-              <CashierOperationButton mode="sale" onCycle={()=>void cycleCashierOperation()} disabled={isPostingCloudInvoice||heldBusy}/>
+              <CashierOperationButton mode={operation} onCycle={()=>void cycleCashierOperation()} disabled={isPostingCloudInvoice||heldBusy}/>
+              {isReturnOperation&&<select aria-label="الفاتورة الأصلية" className="max-w-[230px] shrink-0 rounded border bg-white p-1" value={returnSourceId} onChange={e=>selectReturnSource(e.target.value)}><option value="">اختر الفاتورة الأصلية</option>{returnSources.map(r=><option key={r.id} value={r.id}>{r.invoiceNumber} — {'customerName' in r?r.customerName:r.supplierName}</option>)}</select>}
               {/* 1. رقم الفاتورة (تسلسلي موحد غير مكرر لكل حالات الفاتورة يصدر بعد إتمام الحفظ) */}
               <div className="flex items-center gap-1 bg-slate-50 border border-slate-300 rounded-lg px-1.5 py-0.5 shrink-0 whitespace-nowrap">
                 <span className="font-bold text-slate-700 text-xs shrink-0">رقم الفاتورة:</span>
@@ -4613,7 +4700,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                 {!posLayoutConfig.showTopToolbar&&<button type="button" onClick={()=>{setDailyListMode('quotes');setIsDailyInvoicesOpen(open=>dailyListMode==='quotes'?!open:true);}} className="shrink-0 bg-teal-700 text-white rounded px-2 py-1 text-xs font-bold">عروض الأسعار</button>}
                 <span className="font-bold text-slate-700 text-xs shrink-0">حالة الفاتورة:</span>
                 <select
-                  value={invoiceWorkflowStatus}
+                  disabled={operation!=='sale'} value={invoiceWorkflowStatus}
                   onChange={e => {
                     setInvoiceWorkflowStatus(e.target.value as PosInvoiceWorkflowStatus);
                     posSound.click();
@@ -4642,6 +4729,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                 <span className="font-bold text-slate-700 text-xs shrink-0">المخزن:</span>
                 <select
                   value={warehouse}
+                  disabled={isReturnOperation}
                   onChange={e => setWarehouse(e.target.value)}
                   className="bg-transparent border-none text-xs font-bold text-slate-800 focus:outline-none cursor-pointer max-w-[190px]"
                   title="اختر المستودع"
@@ -5832,7 +5920,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                         const priceInfo = (matchedItem && !isCashCustomer)
                           ? getItemPriceForCustomer(matchedItem, effectivePricingCustomerId, pricingTier as any)
                           : { isSpecialPrice: false, price: line.unitPrice, specialPriceLabel: undefined };
-                        const isSpecialPrice = !preserveInvoicePrices() && !isCashCustomer && Boolean(priceInfo.isSpecialPrice || pricingTier === 'special');
+                        const isSpecialPrice = operation==='sale'&&!preserveInvoicePrices() && !isCashCustomer && Boolean(priceInfo.isSpecialPrice || pricingTier === 'special');
                         const specialTooltip = preserveInvoicePrices() ? 'سعر محفوظ في الفاتورة؛ لا يتغير بتعديل أسعار الأصناف أو العميل' : isCashCustomer ? "سعر الصنف" : (priceInfo.specialPriceLabel || (isSpecialPrice ? "سعر خاص معتمد لهذا العميل" : "سعر الصنف"));
 
                         return (
@@ -5846,8 +5934,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                                 type="number"
                                 step="0.01"
                                 min="0"
-                                readOnly={!canUserEditPrices}
-                                disabled={!canUserEditPrices}
+                                readOnly={isReturnOperation||!canUserEditPrices}
+                                disabled={isReturnOperation||!canUserEditPrices}
                                 value={line.unitPrice}
                                 onChange={e => {
                                   if (canUserEditPrices) {
@@ -6146,6 +6234,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         {posLayoutConfig.showPaymentConsole && (
           <PosBottomPaymentConsole
             currencies={currencies}
+            lockedReference={isReturnOperation}
+            paymentDirection={operation==='purchase'||operation==='saleReturn'?'payment':'receipt'}
             overallDiscount={overallDiscount}
             onChangeOverallDiscount={setOverallDiscount}
             discountType={discountType}

@@ -14,6 +14,8 @@ import {
 import { PaymentMethod, Currency, TreasuryAccount } from '../../types';
 
 export interface PosBottomPaymentConsoleProps {
+  lockedReference?:boolean;
+  paymentDirection?:'receipt'|'payment';
   // 1. Invoice Currency & Exchange Rate (عملة الفاتورة وسعر الصرف)
   currencies: Currency[];
   invoiceCurrencyCode?: string;
@@ -89,6 +91,7 @@ export interface PosBottomPaymentConsoleProps {
 }
 
 export const PosBottomPaymentConsole: React.FC<PosBottomPaymentConsoleProps> = ({
+  lockedReference=false,paymentDirection='receipt',
   // 1. Invoice Currency & Exchange Rate
   currencies,
   invoiceCurrencyCode,
@@ -297,7 +300,7 @@ export const PosBottomPaymentConsole: React.FC<PosBottomPaymentConsoleProps> = (
                 type="number"
                 step="0.01"
                 min="0"
-                value={overallDiscount === 0 ? '' : overallDiscount}
+                disabled={lockedReference} value={overallDiscount === 0 ? '' : overallDiscount}
                 onChange={e => {
                   if (onChangeOverallDiscount) {
                     onChangeOverallDiscount(parseFloat(e.target.value) || 0);
@@ -309,7 +312,7 @@ export const PosBottomPaymentConsole: React.FC<PosBottomPaymentConsoleProps> = (
               <button
                 type="button"
                 onClick={() => {
-                  if (onChangeDiscountType) {
+                  if (!lockedReference&&onChangeDiscountType) {
                     onChangeDiscountType(discountType === 'percent' ? 'amount' : 'percent');
                   }
                 }}
@@ -334,7 +337,7 @@ export const PosBottomPaymentConsole: React.FC<PosBottomPaymentConsoleProps> = (
           {/* اختيار عملة الفاتورة (التلقائي شيكل) */}
           <div className="flex items-center gap-1">
             <select
-              value={currentInvCurrencyCode}
+              disabled={lockedReference} value={currentInvCurrencyCode}
               onChange={e => handleCurrencySelect(e.target.value)}
               className="bg-white text-slate-900 font-bold px-2 py-0.5 rounded text-xs border border-slate-300 cursor-pointer shadow-2xs focus:ring-1 focus:ring-amber-400"
             >
@@ -353,7 +356,7 @@ export const PosBottomPaymentConsole: React.FC<PosBottomPaymentConsoleProps> = (
               type="number"
               step="0.001"
               min="0.001"
-              disabled={currentInvCurrencyCode === 'ILS'}
+              disabled={lockedReference||currentInvCurrencyCode === 'ILS'}
               value={currentInvCurrencyCode === 'ILS' ? 1 : currentInvRate}
               onChange={e => handleExchangeRateChange(parseFloat(e.target.value) || 1.0)}
               className={`w-16 bg-white text-slate-900 font-mono font-bold px-1.5 py-0.5 rounded text-xs text-center border ${
@@ -382,7 +385,7 @@ export const PosBottomPaymentConsole: React.FC<PosBottomPaymentConsoleProps> = (
         <div className="flex-1 min-w-[220px] flex items-center gap-1.5 bg-[#0f2845]/80 px-2 py-0.5 rounded-md border border-amber-400/30">
           <div className="flex items-center gap-1 text-amber-300 font-bold shrink-0">
             <FileText className="w-3.5 h-3.5 text-amber-400" />
-            <span className="text-[11px]">ملاحظة إيصال السداد:</span>
+            <span className="text-[11px]">{paymentDirection==='payment'?'ملاحظة سند الصرف:':'ملاحظة إيصال السداد:'}</span>
           </div>
           <input
             type="text"

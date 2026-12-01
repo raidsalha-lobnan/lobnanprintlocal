@@ -81,8 +81,11 @@ test('cached Telegram cashier opens during gateway failure, selects cash, saves 
   if(kind==='purchaseReturn'){assert.equal(get('invoiceTypeButton').dataset.operation,'saleReturn');await get('invoiceTypeButton').fire('click');assert.equal(get('invoiceTypeButton').dataset.operation,'purchase');await get('invoiceTypeButton').fire('click');}
   assert.equal(get('invoiceTypeButton').dataset.operation,kind);
   await wait(()=>get('returnSource').children.length>1);get('returnSource').value='source-1';get('returnSource').fire('change');
-  get('returnLines').events.input({target:{dataset:{returnItem:'paper'},value:'2'}});
-  await get('returnSavePdf').fire('click');
+  assert.equal(get('normalInvoiceFields').classList.contains('hidden'),false);
+  assert.equal(get('items').children.length,1);assert.match(get('items').children[0].innerHTML,/readonly/);
+  const input={dataset:{index:'0',prop:'quantity'},value:'2',closest(selector){return selector==='[data-prop]'?this:null;}};
+  get('items').events.input({target:input});
+  await get('savePdfButton').fire('click');
   await wait(()=>[...records.values()].some(r=>r.body.documentType===kind&&r.status==='confirmed'&&r.pdfDelivery?.status==='sent'));
   get('newButton').fire('click');assert.equal(get('invoiceTypeButton').dataset.operation,'sale');
  }
