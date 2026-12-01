@@ -1365,6 +1365,7 @@ div.a4-notes-box {
 .invoice-print-table .invoice-unused-rows {position:relative;background:#fff!important;}
 .invoice-print-table .invoice-unused-rows td {background:#fff!important;}
 .invoice-empty-z {position:absolute;top:0;bottom:0;left:0;right:40px;width:calc(100% - 40px);height:100%;display:block;pointer-events:none;z-index:1;overflow:hidden;}
+.invoice-empty-z path {vector-effect:non-scaling-stroke;}
 
 
 /* Inventory: exactly one compact visual line per item, with horizontal scrolling
@@ -3058,7 +3059,6 @@ div.a4-notes-box {
 @media print{
  .invoice-fit-overlay,.invoice-fit-dialog,.invoice-fit-viewport{display:block!important;position:static!important;height:auto!important;min-height:0!important;max-height:none!important;max-width:none!important;min-width:0!important;width:100%!important;overflow:visible!important;margin:0!important;padding:0!important;box-shadow:none!important;background:#fff!important;zoom:1!important}
  .invoice-fit-header,.invoice-fit-dialog .sales-invoice-toolbar,.invoice-preview-navigation{display:none!important}
- .invoice-preview-page-hidden{display:block!important}
  .invoice-preview-fit-page{zoom:1!important;max-width:none!important}
  .invoice-fit-sales .sales-invoice-print-root{zoom:1!important}
 }
