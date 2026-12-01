@@ -26,7 +26,7 @@ test('all invoice formats fit the visible page, with navigation and all pages pr
  assert.match(s,/Math.min\(salesZoom \|\| fittedZoom,fittedZoom\)/);
  assert.match(s,/invoice-preview-navigation/);
  assert.match(css,/\.invoice-preview-page-hidden\{display:none!important\}/);
- assert.match(css,/\.invoice-preview-page-hidden\{display:block!important\}/);
+ assert.doesNotMatch(css,/\.invoice-preview-page-hidden\{display:block!important\}/);
  assert.match(css,/\.invoice-preview-fit-page\{zoom:1!important/);
 });
 test('unused custom rows are white and cancelled by a stable vector Z without covering filled rows',()=>{
