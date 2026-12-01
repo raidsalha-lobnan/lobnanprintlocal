@@ -1,6 +1,6 @@
 /** Save the original print document; HTML/CSS are the source of truth.
  * This module never recalculates totals, retypesets or rasterizes pages. */
-export type PdfPaper='a4'|'a4-landscape'|'a5-landscape'|'thermal';
+export type PdfPaper='a4'|'a4-landscape'|'a5'|'a5-landscape'|'thermal';
 export type ReportPdfOptions={filename:string;paper?:PdfPaper;compact?:boolean;numberPages?:boolean;includeFormValues?:boolean};
 /** Filename only: do not modify invoice numbering or financial data.
  * A main / sub customer separator is not a valid Windows filename character. */
