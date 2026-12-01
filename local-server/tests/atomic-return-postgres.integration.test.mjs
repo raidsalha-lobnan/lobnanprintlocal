@@ -59,5 +59,14 @@ test('PostgreSQL: linked returns, exact ledger effects, replay, conflicting quan
   assert.equal(snapshot.filter(c=>c.entity==='purchaseReturns').length,1);
   assert.equal(snapshot.filter(c=>c.entity==='journalEntries').length,2);
   for(const row of snapshot.filter(c=>c.entity==='journalEntries'))assert.equal(Math.round(row.value.lines.reduce((s,l)=>s+l.debit-l.credit,0)*100),0);
+  // Real Telegram worker uses the same PostgreSQL transaction and idempotent receipt.
+  const service={workspace,pool,syncService:svc},auth={user:{id:'tester'},access:{profile:{id:'tester'},can:()=>true,canRead:()=>true,canChange:()=>true}};
+  for(const [kind,sourceId,expectedTotal,prefix] of [['saleReturn','sale',19.8,'SRN'],['purchaseReturn','purchase',11,'PRN']]){
+   const draftId=crypto.randomUUID(),body={documentType:kind,sourceId,date:'2026-12-01',items:[{itemId:'paper',quantity:1}],expectedTotal,settlementType:'credit_balance'};
+   await pool.query("INSERT INTO sync_telegram_pos_drafts(workspace,draft_id,telegram_user_id,app_user_id,body) VALUES($1,$2,$3,$4,$5)",[workspace,draftId,'123','tester',body]);
+   const run=()=>svc.withTx(async client=>{const draft=(await client.query('SELECT * FROM sync_telegram_pos_drafts WHERE workspace=$1 AND draft_id=$2 FOR UPDATE',[workspace,draftId])).rows[0];return commitMiniReturn(service,client,auth,draftId,draft)});
+   const committed=await run();assert.equal(committed.invoiceNumber,prefix+'-00000002');assert.equal(committed.totalAmount,expectedTotal);
+   const replay=await run();assert.equal(replay.alreadyPosted,true);assert.equal(replay.invoiceId,committed.invoiceId);
+  }
  }finally{await pool.end();}
 });
