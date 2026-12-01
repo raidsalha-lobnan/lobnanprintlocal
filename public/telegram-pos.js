@@ -337,10 +337,11 @@ const addItem=item=>{
  renderLines();
  msg('تمت إضافة الصنف '+item.name+'. يمكنك إضافة صنف آخر إلى الفاتورة نفسها.','success');
 };
-let barcodeCamera=null;
-function stopBarcodeCamera(){return barcodeCamera?.stop();}
+let barcodeCamera=null,photoEpoch=0,photoBusy=false;
+function stopBarcodeCamera(){photoEpoch++;el('barcodePanel').classList.add('hidden');return barcodeCamera?.stop();}
 function cameraStatus(text,kind=''){
  const status=el('barcodeStatus');status.textContent=text;status.className=kind;
+ if(kind==='error'&&!barcodeCamera?.active())el('barcodePhotoLabel').classList.remove('hidden');
 }
 async function scanItem(code,isCurrent){
  if(!isCurrent()||state.busy||state.saved)return;
@@ -369,12 +370,12 @@ async function scanItem(code,isCurrent){
  if(state.lines.length>=25)void stopBarcodeCamera();
 }
 function startBarcodeCamera(){
- if(state.busy||state.saved||state.lines.length>=25)return;
+ if(state.busy||state.saved||photoBusy||state.lines.length>=25)return;
  if(!window.TelegramBarcode){msg('ماسح الباركود غير متاح، اكتب الكود مباشرة.','error');return;}
  if(barcodeCamera?.active())return;
  el('itemSearch').blur();clearTimeout(searchTimer);searchEpoch++;el('results').replaceChildren();
- el('barcodePanel').classList.remove('hidden');el('addItemButton').setAttribute('aria-expanded','true');cameraStatus('جارٍ تشغيل الكاميرا...');
- barcodeCamera=window.TelegramBarcode.createCamera({readerId:'barcodeReader',onCode:scanItem,onStatus:cameraStatus,onClosed:()=>{el('barcodePanel').classList.add('hidden');el('addItemButton').setAttribute('aria-expanded','false');}});
+ el('barcodePhotoLabel').classList.add('hidden');el('barcodePanel').classList.remove('hidden');el('addItemButton').setAttribute('aria-expanded','true');cameraStatus('جارٍ تشغيل الكاميرا...');
+ barcodeCamera=window.TelegramBarcode.createCamera({readerId:'barcodeReader',onCode:scanItem,onStatus:cameraStatus,onFailure:()=>el('barcodePhotoLabel').classList.remove('hidden'),onClosed:()=>{el('barcodePanel').classList.add('hidden');el('addItemButton').setAttribute('aria-expanded','false');}});
  void barcodeCamera.start();
 }
 const searchItems=async query=>{
@@ -782,7 +783,15 @@ el('emptyItemAdd').addEventListener('click',openItemPicker);
 el('closeItemPicker').addEventListener('click',()=>{void stopBarcodeCamera();closeItemPicker();});
 el('addItemButton').addEventListener('click',()=>{if(barcodeCamera?.active())void stopBarcodeCamera();else startBarcodeCamera();});
  el('stopBarcode').addEventListener('click',()=>void stopBarcodeCamera());
- document.addEventListener('visibilitychange',()=>{if(document.hidden)void stopBarcodeCamera();});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden&&barcodeCamera?.active())void stopBarcodeCamera();});
+ el('barcodePhoto').addEventListener('change',async event=>{
+  const file=event.target.files?.[0];event.target.value='';if(!file||photoBusy||state.busy||state.saved||barcodeCamera?.active())return;
+  const session=++photoEpoch,id=state.draftId;photoBusy=true;
+  const valid=()=>session===photoEpoch&&state.draftId===id&&!state.busy&&!state.saved;
+  try{cameraStatus('جارٍ قراءة الصورة...');const code=await window.TelegramBarcode.decodePhoto('barcodePhotoReader',file);if(valid())await scanItem(code,valid);}
+  catch{if(valid())cameraStatus('لم يتم التعرف على الباركود في الصورة؛ صوّره بوضوح وحاول مرة أخرى.','error');}
+  finally{photoBusy=false;}
+ });
  window.addEventListener('pagehide',()=>void stopBarcodeCamera());
 el('items').addEventListener('click',event=>{
  const add=event.target.closest('[data-add-line]');

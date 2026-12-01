@@ -59,8 +59,8 @@ test('compact notes, accurate financial body, existing totals and actions are pr
  assert.match(js,/counterpartyKind:state\.partyType/);
  assert.match(js,/notes:el\('notes'\)\.value,paymentNotes:el\('paymentNotes'\)\.value/);
  assert.match(js,/notes:l\.notes/);
- assert.match(html,/telegram-pos-v2\.css\?v=barcode-20261201/);
- assert.match(html,/telegram-pos\.js\?v=barcode-20261201/);
+ assert.match(html,/telegram-pos-v2\.css\?v=barcode-fix-20261201/);
+ assert.match(html,/telegram-pos\.js\?v=barcode-fix-20261201/);
  assert.match(html,/telegram-outbox\.js\?v=3/);
- assert.ok(html.indexOf('telegram-outbox.js?v=3')<html.indexOf('telegram-pos.js?v=barcode-20261201'));
+ assert.ok(html.indexOf('telegram-outbox.js?v=3')<html.indexOf('telegram-pos.js?v=barcode-fix-20261201'));
 });

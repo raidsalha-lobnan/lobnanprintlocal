@@ -15,7 +15,21 @@
    return last===undefined||now-last>=gap;
   };
  }
- function createCamera({readerId,onCode,onStatus,onClosed}){
+ function cameraError(error){
+  const message=String(error?.message||error?.name||error);
+  if(/permission|notallowed|denied|securityerror/i.test(message))return 'لم يُمنح إذن الكاميرا. اسمح لتلغرام باستخدامها من إعدادات الهاتف.';
+  if(/notfound|devicesnotfound/i.test(message))return 'لم يتم العثور على كاميرا متاحة.';
+  if(/notreadable|trackstart|aborterror/i.test(message))return 'الكاميرا مشغولة أو تعذر الوصول إليها؛ أغلق التطبيقات الأخرى.';
+  if(/CAMERA_UNAVAILABLE/i.test(message))return 'البث المباشر للكاميرا غير متاح في هذه النسخة من تلغرام.';
+  return 'تعذر تشغيل الكاميرا ('+message.slice(0,120)+').';
+ }
+ async function decodePhoto(readerId,file){
+  if(typeof root.Html5Qrcode!=='function')throw Error('SCANNER_LIBRARY_UNAVAILABLE');
+  const scanner=new root.Html5Qrcode(readerId,{verbose:false});
+  try{return await scanner.scanFile(file,false);}
+  finally{try{await scanner.clear();}catch{}}
+ }
+ function createCamera({readerId,onCode,onStatus,onClosed,onFailure=()=>{}}){
   let scanner=null,desired=false,starting=false,stopping=false,epoch=0;
   let busy=false,gate=createScanGate();
   async function dispose(instance){
@@ -35,7 +49,7 @@
   async function start(){
    if(starting||stopping||desired)return;
    desired=true;starting=true;gate=createScanGate();const session=++epoch;
-   let instance;
+   let instance,failed=false;
    try{
     if(!root.navigator?.mediaDevices?.getUserMedia||typeof root.Html5Qrcode!=='function')throw Error('CAMERA_UNAVAILABLE');
     const f=root.Html5QrcodeSupportedFormats;
@@ -49,20 +63,21 @@
      catch{if(desired&&epoch===session)onStatus('تعذر مطابقة الباركود؛ أعد المحاولة.','error');}
      finally{busy=false;}
     };
-    await instance.start({facingMode:{ideal:'environment'}},{fps:12,disableFlip:false},decoded,()=>{});
+    await instance.start({facingMode:'environment'},{fps:12,disableFlip:false},decoded,()=>{});
     if(desired&&epoch===session)onStatus('وجّه الكاميرا للباركود، ثم أبعده واقرأ التالي.','');
    }catch(error){
     if(desired&&epoch===session){
-     desired=false;
-     onStatus(/permission|notallowed|denied/i.test(String(error))?'اسمح لكاشير تلغرام باستخدام الكاميرا من إعدادات الهاتف.':'تعذر تشغيل الكاميرا. يمكنك كتابة كود الصنف مباشرة.','error');
+     desired=false;failed=true;
+     onStatus(cameraError(error),'error');
     }
    }finally{
     if(!desired||epoch!==session){scanner=null;await dispose(instance);if(epoch!==session)onClosed();}
     starting=false;
+    if(failed&&epoch===session)onFailure();
    }
   }
   return {start,stop,active:()=>desired||starting||stopping};
  }
- const api={exactMatches,createScanGate,createCamera};
+ const api={exactMatches,createScanGate,createCamera,cameraError,decodePhoto};
  if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.TelegramBarcode=api;
 })(typeof window!=='undefined'?window:globalThis);
