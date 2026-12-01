@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const context={module:{exports:{}}};vm.runInNewContext(readFileSync(new URL('../public/telegram-offline.js',import.meta.url),'utf8'),context);const policy=context.module.exports;
+test('server outage uses only fresh cache for same linked identity',()=>{
+ const now=1e10,c={savedAt:now-24*3600000,data:{ok:true,telegramUserId:'123',appUserId:'a',parties:[]},items:[]};
+ assert.equal(policy.validCache(c,'123',now),true);
+ assert.equal(policy.validCache(c,'456',now),false);
+ assert.equal(policy.validCache({...c,savedAt:now-73*3600000},'123',now),false);
+ assert.equal(policy.validCache({...c,savedAt:now+1},'123',now),false);
+ assert.equal(policy.validCache(null,'123',now),false);
+});
+test('network and proxy errors are eligible; permission and invalid session errors are not',()=>{
+ for(const error of [{name:'TypeError'},{name:'AbortError'},{httpStatus:503},{httpStatus:404,gateway:true},{httpStatus:200,gateway:true}])assert.equal(policy.isUnavailable(error),true);
+ for(const error of [{httpStatus:401,gateway:true},{httpStatus:403},{httpStatus:404,applicationCode:true},{httpStatus:422},{message:'MINI_QUEUE_OWNER_CHANGED'}])assert.equal(policy.isUnavailable(error),false);
+});
+test('cash customer resolved by code only; local search and selecting full name',()=>{
+ assert.equal(policy.cashCustomerId([{id:'other',code:'CUST-0002'},{id:'cash',code:'CUST-0001'}]),'cash');
+ assert.equal(policy.cashCustomerId([{id:'other',code:'CUST-0002'}]),'');
+ assert.equal(policy.searchCatalog([{id:'a',name:'ورق',code:'PRI-00001'}],'PRI').length,1);
+ let selected=0;policy.selectCustomerText({select(){selected++}});assert.equal(selected,1);
+});
+test('cashier integration uses fresh cash default for new invoices, verified cache, local outbox and offline searches',()=>{
+ const js=readFileSync(new URL('../public/telegram-pos.js',import.meta.url),'utf8');
+ assert.match(js,/selectKind\('sale'\);resetCashCustomer\(\)/);
+ assert.match(js,/sel.value=offline.cashCustomerId\(state.people\)/);
+ assert.doesNotMatch(js,/telegram_pos_last_customer/);
+ assert.match(js,/await enqueue\(id,'invoice'/);
+ assert.match(js,/await outbox.confirm\(r.id,receipt\)/);
+ assert.match(js,/offline.searchCatalog\(localCatalog,query\)/);
+ assert.match(js,/offline.selectCustomerText\(el\('customerSearch'\)\)/);
+});
