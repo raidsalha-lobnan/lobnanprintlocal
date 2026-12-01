@@ -34,7 +34,7 @@ export const RequisitionModal: React.FC<RequisitionModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const item = inventory.find(i => i.id === selectedItemId);
     const supplier = suppliers.find(s => s.id === selectedSupplierId) || suppliers[0];
@@ -43,7 +43,8 @@ export const RequisitionModal: React.FC<RequisitionModalProps> = ({
 
     const total = quantity * unitCost;
 
-    createPurchaseInvoice({
+    if(!supplier){alert("اختر المورد الصحيح");return;}
+    try { await createPurchaseInvoice({
       date: new Date().toISOString().split('T')[0],
       supplierId: supplier?.id || 'sup-pos',
       supplierName: supplier?.name || 'مورد عام',
@@ -61,6 +62,7 @@ export const RequisitionModal: React.FC<RequisitionModalProps> = ({
       notes
     });
 
+    }catch(error){alert(String(error));return;}
     setSavedSuccess(true);
     setTimeout(() => {
       setSavedSuccess(false);
