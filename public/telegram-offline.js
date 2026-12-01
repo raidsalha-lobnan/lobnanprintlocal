@@ -1,7 +1,7 @@
 /* Offline lookup and cash-customer policy. Local data is never official posting. */
 (function(root){
  'use strict';
- const MAX_CACHE_AGE=72*3600000;
+ const MAX_CACHE_AGE=30*24*3600000;
  function isUnavailable(error){
   if(!error)return false;
   if(error.httpStatus===401||error.httpStatus===403)return false;

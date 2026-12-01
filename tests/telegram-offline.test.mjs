@@ -7,7 +7,7 @@ test('server outage uses only fresh cache for same linked identity',()=>{
  const now=1e10,c={savedAt:now-24*3600000,data:{ok:true,telegramUserId:'123',appUserId:'a',parties:[]},items:[]};
  assert.equal(policy.validCache(c,'123',now),true);
  assert.equal(policy.validCache(c,'456',now),false);
- assert.equal(policy.validCache({...c,savedAt:now-73*3600000},'123',now),false);
+ assert.equal(policy.MAX_CACHE_AGE,30*24*3600000); assert.equal(policy.validCache({...c,savedAt:now-29*24*3600000},'123',now),true); assert.equal(policy.validCache({...c,savedAt:now-30*24*3600000+1},'123',now),true); assert.equal(policy.validCache({...c,savedAt:now-30*24*3600000},'123',now),false);
  assert.equal(policy.validCache({...c,savedAt:now+1},'123',now),false);
  assert.equal(policy.validCache(null,'123',now),false);
 });

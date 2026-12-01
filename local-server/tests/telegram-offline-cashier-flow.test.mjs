@@ -27,7 +27,7 @@ test('cached Telegram cashier opens during gateway failure, selects cash, saves 
  const data={ok:true,linked:true,telegramUserId:user,appUserId:'app-user',parties:[other,cash],suppliers:[],employees:[],subCustomers:[],treasuries:[],warehouses:[],expenseAccounts:[],drafts:[],defaultCustomerId:other.id,vatRate:0};
  const elements=new Map(),get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id)};
  for(const id of ['cashier','success','notTelegram','pairPanel','sessionExpired','voucherPanel','launcherPanel'])get(id).classList.add('hidden');
- const storage=new Map([['lobnan:tg:cache:v1:'+user,JSON.stringify({data,items:[item],savedAt:Date.now()-24*3600000})],['telegram_pos_last_customer',other.id]]);
+ const storage=new Map([['lobnan:tg:cache:v1:'+user,JSON.stringify({data,items:[item],savedAt:Date.now()-29*24*3600000})],['telegram_pos_last_customer',other.id]]);
  const records=new Map(),store={read:async k=>records.get(k)||null,list:async o=>[...records.values()].filter(r=>r.owner===o),mutate:async(k,fn)=>{const row=fn(records.get(k)||null);records.set(k,row);return row}};
  let connected=false,commitCalls=0;
  const env={console,URLSearchParams,AbortController,crypto:{randomUUID},Option:Opt,location:{search:''},navigator:{storage:{persist:async()=>true}},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},document:{getElementById:get,createElement:()=>new Element(),body:new Element(),hidden:false,addEventListener(){}},Telegram:{WebApp:{initData:new URLSearchParams({user:JSON.stringify({id:user}),hash:'test-only'}).toString(),ready(){},expand(){}}},setTimeout,clearTimeout,setInterval:()=>0,addEventListener(){},confirm:()=>true,fetch:async(url,options)=>{
