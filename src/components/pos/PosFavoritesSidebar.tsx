@@ -20,11 +20,13 @@ import { posSound } from '../../utils/audio';
 interface PosFavoritesSidebarProps {
   onSelectItem: (item: InventoryItem) => void;
   className?: string;
+  purchaseMode?: boolean;
 }
 
 export const PosFavoritesSidebar: React.FC<PosFavoritesSidebarProps> = ({
   onSelectItem,
-  className = ''
+  className = '',
+  purchaseMode = false
 }) => {
   const { inventory, updateInventoryItem, settings } = useAccounting();
   const [searchQuery, setSearchQuery] = useState('');
@@ -438,7 +440,7 @@ export const PosFavoritesSidebar: React.FC<PosFavoritesSidebarProps> = ({
                   className={`bg-white border border-slate-200 hover:border-blue-500 hover:shadow-xs rounded-lg flex flex-col justify-between cursor-pointer transition-all group relative overflow-hidden active:scale-96 ${
                     densityMode === 'ultra' ? 'p-1' : 'p-1.5'
                   }`}
-                  title={`${item.name}\nالسعر: ${item.sellingPrice.toFixed(2)} ${settings.currency || '₪'}\n(انقر للإدراج في الفاتورة)`}
+                  title={`${item.name}\nالسعر: ${Number(purchaseMode ? item.purchasePrice : item.sellingPrice).toFixed(2)} ${settings.currency || '₪'}\n(انقر للإدراج في الفاتورة)`}
                 >
                   {/* حاوية صورة الصنف المصغرة بحجم مدمج */}
                   <div className={`relative w-full bg-slate-50 rounded overflow-hidden border border-slate-200 mb-0.5 flex items-center justify-center ${
@@ -471,7 +473,7 @@ export const PosFavoritesSidebar: React.FC<PosFavoritesSidebarProps> = ({
                       <span className={`font-mono font-black text-blue-700 ${
                         densityMode === 'ultra' ? 'text-[9px]' : 'text-[10px]'
                       }`}>
-                        {item.sellingPrice.toFixed(2)}
+                        {Number(purchaseMode ? item.purchasePrice : item.sellingPrice).toFixed(2)}
                         <span className="text-[7.5px] font-normal text-slate-500 mr-0.5">{settings.currency || '₪'}</span>
                       </span>
                       <span className="p-0.5 bg-blue-50 text-blue-700 rounded group-hover:bg-blue-600 group-hover:text-white transition-colors">
