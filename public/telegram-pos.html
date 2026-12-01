@@ -21,7 +21,7 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
 </style>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 
-<link rel="stylesheet" href="/telegram-pos-v2.css?v=accounting-modes-20261114"/>
+<link rel="stylesheet" href="/telegram-pos-v2.css?v=compact-20261201"/>
 </head>
 <body>
 <header class="top">
@@ -112,7 +112,7 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
     </div>
    </div>
    <div class="cashier-date">
-    <input id="invoiceDate" aria-label="تاريخ المستند" type="date" required/>
+    <span class="date-caption">التاريخ</span><b id="invoiceDateText" dir="ltr">--/--/----</b><span class="date-icon" aria-hidden="true">▦</span><input id="invoiceDate" aria-label="تاريخ المستند" type="date" required/>
    </div>
   </div>
   <div id="modeNotice" class="hint hidden" role="status"></div>
@@ -167,22 +167,16 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
    </select>
   </div>
  </div>
- <div class="panel">
-  <div class="section-note">
-
-   <textarea id="notes" rows="1" maxlength="1200" placeholder="اكتب ملاحظات الفاتورة، إن وجدت..."></textarea>
-  </div>
- </div>
  <div class="panel panel-items">
   <div id="items" class="items"></div>
-  <div id="emptyItems" class="empty-items-row">
+  <div id="emptyItems" class="empty-items-row hidden">
    <span>لم تُضف بنودًا بعد</span>
    <button id="emptyItemAdd" type="button" aria-label="إضافة أول صنف">+ إضافة صنف</button>
   </div>
-  <div id="itemPicker" class="item-picker hidden">
+  <div id="itemPicker" class="item-picker">
    <div class="item-search-row">
-    <input id="itemSearch" type="search" autocomplete="off" placeholder="ابحث باسم الصنف أو رمزه" aria-label="بحث الأصناف"/>
-    <button id="addItemButton" type="button" aria-label="البحث عن الصنف">بحث</button>
+    <input id="itemSearch" type="search" autocomplete="off" placeholder="الصنف — اكتب الاسم أو الكود" aria-label="بحث الأصناف"/>
+    <button id="addItemButton" type="button" aria-label="البحث عن الصنف">⌕</button>
     <button id="closeItemPicker" type="button" aria-label="إغلاق بحث الأصناف">×</button>
    </div>
    <div id="results" class="results" role="listbox"></div>
@@ -199,6 +193,7 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
   <div class="hidden"><span id="subtotal"></span><span id="discountSummary"></span><span id="vatSummary"></span></div>
  </div>
  <div class="panel" id="settlementPanel">
+  <div class="payment-state-row"><span>طريقة السداد</span><strong id="paymentState">آجل</strong></div>
   <div class="payment-inline">
    <label for="cashPaid">نقدًا</label>
    <input id="cashPaid" type="number" min="0" step=".01" inputmode="decimal" placeholder="المبلغ" aria-label="المبلغ النقدي"/>
@@ -213,9 +208,11 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
   <!-- Legacy draft fields are read only for safe backward compatibility. -->
   <div class="hidden"><select id="payment"><option value="credit">آجل</option><option value="cash">نقدي</option><option value="bank_transfer">بنكي</option><option value="card">بطاقة</option></select>
    <select id="treasury"><option value="">الصندوق</option></select><input id="paid" type="number"/></div>
+  <div class="section-note"><textarea id="notes" rows="1" maxlength="1200" placeholder="ملاحظات الفاتورة (اختياري)"></textarea></div>
   <div class="action-row">
-   <button id="draftButton" type="button" class="secondary">▤ حفظ مسودة</button>
-   <button id="saveButton" type="button" class="primary">✓ اعتماد الفاتورة</button>
+   <button id="savePdfButton" type="button" class="secondary" title="اعتماد الفاتورة وإرسال ملف PDF">▤ حفظ PDF</button>
+   <button id="draftButton" type="button" class="secondary">▤ مسودة</button>
+   <button id="saveButton" type="button" class="primary">✓ اعتماد البيع</button>
   </div>
  </div>
 </section>
@@ -229,8 +226,8 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
  <div class="actions"><button id="newButton" class="primary">➕ فاتورة أخرى</button><button id="invoicePdf" class="secondary hidden">PDF</button><button id="closeButton" class="secondary">إغلاق</button></div>
 </section>
 </main>
-<script src="/telegram-outbox.js?v=2"></script>
-<script src="/telegram-offline.js?v=2"></script>
-<script src="/telegram-pos.js?v=offline-cash-20261201"></script>
+<script src="/telegram-outbox.js?v=3"></script>
+<script src="/telegram-offline.js?v=3"></script>
+<script src="/telegram-pos.js?v=compact-pdf-20261201"></script>
 </body>
 </html>

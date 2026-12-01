@@ -282,3 +282,47 @@ main{padding-bottom:14px}
  #cashier #purchaseMetaPanel{grid-template-columns:max-content minmax(0,1fr)}
  #cashier #purchaseWarehouseInfo:not(.hidden){grid-column:1/-1;justify-self:end;padding:2px 4px}
 }
+
+/* December compact entry screen: no wasted placeholder panels or inactive dimensions. */
+main{padding:5px 5px 10px}
+.top{padding:5px 9px;position:relative}
+.logo{width:30px;height:30px}.brand strong{font-size:15px}.brand small{font-size:10px}
+.small-badge{font-size:10px}
+#cashier .panel{padding:6px;margin-bottom:5px;border-radius:10px}
+#cashier .invoice-top{grid-template-columns:minmax(110px,.85fr) minmax(0,1.15fr);gap:5px;align-items:center}
+#cashier .kind-button{height:36px;min-height:36px;padding:3px 9px;background:linear-gradient(#f0f6ff,#d9eaff);box-shadow:0 2px 3px #1d60ab20;font-size:14px}
+#cashier .cashier-date{position:relative;display:flex;justify-content:space-between;gap:3px;border:1px solid #bed0e4;border-radius:8px;height:36px;padding:4px 6px;background:white;min-width:0}
+#cashier .cashier-date #invoiceDate{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+#cashier .cashier-date #invoiceDate::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+#cashier .cashier-date:focus-within{outline:2px solid #83b4f4}
+.date-caption{font-size:10px;color:#56718a}.date-icon{font-size:16px;color:#0759bd}
+#invoiceDateText{font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#cashier .one-line-party #partyType.party-role,#cashier #customerSearch,#cashier #subCustomerToggle,#cashier .one-line-party #addCustomerButton{height:34px;min-height:34px}
+#cashier .panel-items{padding-top:6px!important}
+#cashier #items{margin:0;gap:4px}
+#cashier .item-picker{margin:0;padding:3px;border:0;background:transparent}
+#cashier #items:not(:empty)+#emptyItems+.item-picker{margin-top:4px}
+#cashier .item-picker .item-search-row{grid-template-columns:minmax(0,1fr) 30px 27px;gap:3px}
+#cashier #itemSearch,#cashier #addItemButton,#cashier #closeItemPicker{height:34px;min-height:34px}
+#cashier #addItemButton{font-size:20px!important}
+#cashier .results:empty{display:none}
+#cashier .results{margin-top:3px;max-height:160px;gap:2px}
+#cashier .result{padding:4px 7px;min-height:35px}
+#cashier .line{padding:5px;border-radius:7px}
+#cashier .line-title{font-size:12px}
+#cashier .line-columns.simple-line{grid-template-columns:repeat(3,minmax(0,1fr))}
+#cashier .line-columns{margin-top:3px}
+#cashier .line-tools .line-note-toggle{background:#edf4ff;color:#2a629d;border:1px solid #c4d9ee;font-size:16px}
+#cashier .line-tools .line-note-toggle.has-note,#cashier .line-tools .line-note-toggle[aria-expanded="true"]{background:#d5e8ff;color:#0759bd;border-color:#80aee5}
+#cashier .line-notes[hidden]{display:none!important}
+#cashier .payment-state-row{display:flex;align-items:center;justify-content:space-between;margin:0 0 3px;color:#61758c;font-size:11px}
+#cashier #paymentState{color:#174778;background:#edf4ff;border-radius:4px;padding:1px 7px}
+#cashier .payment-inline input,#cashier .payment-inline select{height:32px;min-height:32px}
+#cashier .payment-notes-row,#cashier .section-note{margin-top:4px}
+#cashier .section-note textarea,#cashier #paymentNotes{height:32px;min-height:32px!important;padding:4px 7px}
+#cashier .action-row{grid-template-columns:1fr .9fr 1.2fr;gap:4px;margin-top:5px}
+#cashier .action-row button{height:38px;min-height:38px!important;padding:3px 4px;white-space:nowrap;font-size:12px}
+#cashier #savePdfButton{background:#e8f2ff;color:#0759bd;border:1px solid #a8c8ef}
+#cashier #settlementPanel[data-flow="none"] .payment-inline,#cashier #settlementPanel[data-flow="none"] .payment-state-row,#cashier #settlementPanel[data-flow="none"] .payment-notes-row{display:none}
+#cashier #settlementPanel[data-flow="none"] .action-row{grid-template-columns:1fr 1.2fr}
+@media(max-width:360px){.date-caption{display:none}#invoiceDateText{font-size:12px}#cashier .action-row button{font-size:11px}}

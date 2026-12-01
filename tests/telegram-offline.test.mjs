@@ -31,3 +31,13 @@ test('cashier integration uses fresh cash default for new invoices, verified cac
  assert.match(js,/offline.searchCatalog\(localCatalog,query\)/);
  assert.match(js,/offline.selectCustomerText\(el\('customerSearch'\)\)/);
 });
+
+test('approximate Arabic customer lookup ranks exact codes and normalized names above typo matches',()=>{
+ const parties=[{id:'a',name:'أحمد مهدي',code:'CUST-0002'},{id:'b',name:'محمد سليم',code:'CUST-0003'},{id:'c',name:'أحمد محمود',code:'CUST-0004'}];
+ assert.equal(policy.matchParties(parties,'احمد مهدى')[0].id,'a');
+ assert.equal(policy.matchParties(parties,'احمد مهد')[0].id,'a');
+ assert.equal(policy.matchParties(parties,'احمد مهدي')[0].id,'a');
+ assert.equal(policy.matchParties(parties,'احمد مهديي')[0].id,'a');
+ assert.equal(policy.matchParties(parties,'CUST-0003')[0].id,'b');
+ assert.equal(policy.matchParties(parties,'كركدن').length,0);
+});

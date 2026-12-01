@@ -26,7 +26,7 @@ test('each item has notes and dimensions by its name; add appears only on last l
  assert.equal(h('itemSearch'),1);
  assert.equal(h('results'),1);
  assert.equal(h('emptyItemAdd'),1);
- assert.match(html,/id="itemPicker" class="item-picker hidden"/);
+ assert.match(html,/id="itemPicker" class="item-picker"/);
  assert.ok(html.indexOf('id="items"')<html.indexOf('class="item-search-row"'),
   'search input is below the items inside the on-demand picker');
  assert.match(js,/index===state\.lines\.length-1\?'<button type="button" class="line-add" data-add-line="true"/);
@@ -59,8 +59,8 @@ test('compact notes, accurate financial body, existing totals and actions are pr
  assert.match(js,/counterpartyKind:state\.partyType/);
  assert.match(js,/notes:el\('notes'\)\.value,paymentNotes:el\('paymentNotes'\)\.value/);
  assert.match(js,/notes:l\.notes/);
- assert.match(html,/telegram-pos-v2\.css\?v=accounting-modes-20261114/);
- assert.match(html,/telegram-pos\.js\?v=offline-cash-20261201/);
- assert.match(html,/telegram-outbox\.js\?v=2/);
- assert.ok(html.indexOf('telegram-outbox.js?v=2')<html.indexOf('telegram-pos.js?v=offline-cash-20261201'));
+ assert.match(html,/telegram-pos-v2\.css\?v=compact-20261201/);
+ assert.match(html,/telegram-pos\.js\?v=compact-pdf-20261201/);
+ assert.match(html,/telegram-outbox\.js\?v=3/);
+ assert.ok(html.indexOf('telegram-outbox.js?v=3')<html.indexOf('telegram-pos.js?v=compact-pdf-20261201'));
 });

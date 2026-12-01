@@ -15,7 +15,9 @@ const todayLocal=()=>{
  const d=new Date();
  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 };
-const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const setInvoiceDate=value=>{el('invoiceDate').value=value;syncInvoiceDate();};
+ const syncInvoiceDate=()=>{const value=el('invoiceDate').value;el('invoiceDateText').textContent=/^\d{4}-\d{2}-\d{2}$/.test(value)?value.split('-').reverse().join('/'):'اختر التاريخ';};
+ const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const state={people:[],partyType:'customer',customers:[],suppliers:[],employees:[],expenseAccounts:[],warehouses:[],
   subCustomers:[],treasuries:[],vatRate:0,lines:[],draftId:crypto.randomUUID(),
   busy:false,saved:false,lastReceipt:null,quickDone:false,kind:'sale',subOpen:false,
@@ -103,7 +105,7 @@ async function refreshQueue(){
   const rows=el('queueRows');rows.replaceChildren();
   for(const r of records){
    const row=document.createElement('div');row.style.cssText='border-top:1px solid #dce5e8;padding:4px;overflow-wrap:anywhere';
-   const b=r.body;row.textContent=(r.kind==='clearing'?'مقاصة':r.kind==='voucher'?(b.type==='receipt'?'قبض':'صرف'):({sale:'مبيعات',purchase:'مشتريات',expense:'مصروفات',print:'أمر طباعة'}[b.documentType]||'فاتورة'))+' | '+(b.date||'')+' | '+(b.customerName||b.partyId||'')+' | '+(r.status==='draft'?'مسودة غير معتمدة':'بانتظار الترحيل');
+   const b=r.body;row.textContent=(r.kind==='clearing'?'مقاصة':r.kind==='voucher'?(b.type==='receipt'?'قبض':'صرف'):({sale:'مبيعات',purchase:'مشتريات',expense:'مصروفات',print:'أمر طباعة'}[b.documentType]||'فاتورة'))+' | '+(b.date||'')+' | '+(b.customerName||b.partyId||'')+' | '+(r.status==='draft'?'مسودة غير معتمدة':'بانتظار الترحيل')+(r.body._localPdf?' • PDF':'');
    if(r.status==='draft'&&r.kind==='invoice'&&!voucherMode){
     const button=document.createElement('button');button.type='button';button.textContent='استكمال';button.style.cssText='min-height:26px;padding:2px 5px';
     button.onclick=()=>{if(state.busy)return;if(state.lines.length&&!confirm('استكمال المسودة بدل المدخلات الحالية غير المحفوظة؟'))return;void restoreInvoiceDraft(r.id,b);el('queueList').classList.add('hidden');};
@@ -112,9 +114,11 @@ async function refreshQueue(){
    rows.append(row);
   }
   if(!records.length)rows.textContent='لا توجد عمليات معلقة.';
-  for(const r of allRecords.filter(x=>x.status==='confirmed'&&(x.kind!=='invoice'||(x.body.documentType||'sale')==='sale')).slice(-10).reverse()){
+  const pdfEligible=allRecords.filter(x=>x.status==='confirmed'&&(x.kind!=='invoice'||(x.body.documentType||'sale')==='sale'));
+   const recent=new Set(pdfEligible.slice(-10).map(x=>x.id));
+   for(const r of pdfEligible.filter(x=>recent.has(x.id)||x.body._localPdf&&x.pdfDelivery?.status!=='sent').reverse()){
    const row=document.createElement('div');row.style.cssText='border-top:1px solid #dce5e8;padding:4px;display:flex;align-items:center;gap:4px';
-   const label=document.createElement('span');label.textContent='معتمد: '+(r.receipt.voucherNumber||r.receipt.invoiceNumber);row.append(label);
+   const label=document.createElement('span');label.textContent='معتمد: '+(r.receipt.voucherNumber||r.receipt.invoiceNumber)+(r.body._localPdf&&r.pdfDelivery?.status!=='sent'?' • PDF بانتظار الإرسال':'');row.append(label);
    const button=document.createElement('button');button.type='button';button.textContent='PDF';button.style.cssText='min-height:26px;padding:2px 6px;margin-inline-start:auto';button.onclick=()=>sendConfirmedPdf(r.id,button);row.append(button);rows.append(row);
   }
  }catch(error){msg('تعذر قراءة الحفظ المحلي. لا تمسح بيانات التطبيق: '+error.message,'error');}
@@ -135,7 +139,7 @@ async function flushQueue(){
    }
   for(const r of (await outbox.list()).filter(x=>x.status==='pending')){
    try{
-    const receipt=await api('queued/commit',{draftId:r.id,kind:r.kind,body:Object.fromEntries(Object.entries(r.body).filter(([key])=>key!=='_localItems')),expectedOwner:queueOwner});
+    const receipt=await api('queued/commit',{draftId:r.id,kind:r.kind,body:Object.fromEntries(Object.entries(r.body).filter(([key])=>key!=='_localItems'&&key!=='_localPdf')),expectedOwner:queueOwner});
     // No success message and no removal without exact positive server receipt.
     await outbox.confirm(r.id,receipt);
     serverConnected=true;
@@ -158,21 +162,41 @@ async function flushQueue(){
    }
   }
  }catch(error){msg('تعذر قراءة طابور المزامنة؛ لا تمسح بيانات التطبيق: '+error.message,'error');}
- finally{queueRunning=false;refreshQueue();}
+ finally{queueRunning=false;refreshQueue();if(serverConnected&&!authorizationBlocked)void deliverRequestedPdfs();}
+}
+let pdfRunning=false;
+async function deliverRequestedPdfs(){
+ if(pdfRunning||!outbox||!serverConnected||authorizationBlocked)return;
+ pdfRunning=true;
+ try{
+  for(const r of await outbox.list()){
+   if(!serverConnected||authorizationBlocked)break;
+   if(r.status==='confirmed'&&r.body._localPdf&&!r.pdfDelivery)await sendConfirmedPdf(r.id,null);
+  }
+ }catch(error){msg('تعذر متابعة ملفات PDF؛ الفواتير محفوظة: '+String(error.message||error),'error');}
+ finally{pdfRunning=false;void refreshQueue();}
 }
 async function sendConfirmedPdf(id,button){
- if(!id||!outbox||button.disabled)return;
- button.disabled=true;
+ if(!id||!outbox||authorizationBlocked||button?.disabled)return;
+ if(button)button.disabled=true;
+ const attempt=crypto.randomUUID();let claimed=false;
  try{
   const record=await outbox.read(id);
   if(record?.status!=='confirmed')throw Error('انتظر تأكيد الترحيل المركزي أولًا.');
   if(record.kind==='invoice'&&(record.body.documentType||'sale')!=='sale')throw Error('قالب هذا النوع غير متاح بعد.');
+  const claim=await outbox.claimPdf(id,attempt,Boolean(button));
+  if(claim.pdfDelivery?.attempt!==attempt)return;
+  claimed=true;
   msg('جارٍ إنشاء PDF من المستند المعتمد...');
   const result=await api('document/pdf',{kind:record.kind,draftId:id});
   if(result?.ok!==true)throw Error('لم يؤكد Telegram إرسال الملف.');
+  await outbox.finishPdf(id,attempt,true);
   msg('تم إرسال PDF إلى المحادثة.','success');
- }catch(error){msg('تعذر إرسال PDF؛ المستند المالي محفوظ ولم يتغير: '+String(error.message||error),'error');}
- finally{button.disabled=false;}
+ }catch(error){
+  if(claimed)await outbox.finishPdf(id,attempt,false).catch(()=>{});
+  msg('تعذر إرسال PDF؛ المستند المالي محفوظ ولم يتغير. أعد المحاولة من زر PDF: '+String(error.message||error),'error');
+ }
+ finally{if(button)button.disabled=false;}
 }
 async function enqueue(id,kind,body,approved=true){
  if(!outbox||authorizationBlocked)throw Error('الحفظ المحلي غير جاهز أو الحساب غير مصرح به؛ لا تغلق الشاشة.');
@@ -205,8 +229,7 @@ const selectParty=(id)=>{
  syncPartyText();hidePartyResults();renderSubCustomers();persistUi();
 };
 const renderPartyMatches=(filter='')=>{
- const q=String(filter||'').trim().toLowerCase();
- const people=state.people.filter(p=>!q||String(p.name||'').toLowerCase().includes(q)||String(p.code||'').toLowerCase().includes(q)).slice(0,70);
+ const people=offline.matchParties(state.people,filter);
  const list=el('partyResults');list.replaceChildren();
  for(const person of people){
   const b=document.createElement('button');b.type='button';b.className='party-option';b.setAttribute('role','option');
@@ -259,27 +282,29 @@ const totals=()=>{
  el('grand').textContent=format(total);
  el('paidSummary').textContent=format(paid);
  el('remainingSummary').textContent=format(remaining);
+ el('paymentState').textContent=paid<=0?'آجل':remaining>0?'سداد جزئي':cash>0&&bank>0?'نقدي + بنكي':bank>0?'بنكي':'نقدي';
  return {subtotal,discount,vat,total,cash,bank,paid,remaining};
 };
 const renderLines=()=>{
  const container=el('items');container.replaceChildren();
- el('emptyItems').classList.toggle('hidden',state.lines.length>0);
+ el('emptyItems').classList.add('hidden');
+ if(!state.lines.length)el('itemPicker').classList.remove('hidden');
  el('lineCount').textContent=state.lines.length+' / 25';
  state.lines.forEach((line,index)=>{
   const panel=document.createElement('div');panel.className='line';
   const field=(label,prop,val,opts='')=>'<div class="line-field"><label>'+label+'</label><input data-index="'+index+'" data-prop="'+prop+'" type="number" value="'+escapeHtml(val)+'" '+opts+'/></div>';
-  const dash=label=>'<div class="line-field"><label>'+label+'</label><div class="dash">—</div></div>';
+
   const qty=lineQty(line);
   panel.innerHTML=
    '<div class="line-head"><div class="line-name-wrap"><strong class="line-title">'+escapeHtml(line.name)+'</strong> <span class="line-subtitle">'+escapeHtml(line.code)+'</span>'+
    '<label class="line-dimension-inline" title="استخدام الأبعاد لهذا الصنف"><input data-prop="hasDimensions" data-index="'+index+'" type="checkbox" '+(line.hasDimensions?'checked':'')+'/> أبعاد</label></div>'+
-   '<div class="line-tools"><button type="button" class="line-remove" data-remove="'+index+'" aria-label="حذف الصنف">🗑</button>'+
+   '<div class="line-tools"><button type="button" class="line-note-toggle '+(line.notes?'has-note':'')+'" data-note="'+index+'" aria-expanded="'+Boolean(line.notesOpen)+'" aria-label="ملاحظات الصنف" title="ملاحظات الصنف">▤</button><button type="button" class="line-remove" data-remove="'+index+'" aria-label="حذف الصنف">🗑</button>'+
    (index===state.lines.length-1?'<button type="button" class="line-add" data-add-line="true" aria-label="إضافة بند بعد الأخير">+</button>':'')+'</div></div>'+
-   '<input class="line-notes" data-index="'+index+'" data-prop="notes" type="text" maxlength="300" aria-label="ملاحظات هذا الصنف" placeholder="📝 ملاحظة الصنف (اختياري)" value="'+escapeHtml(line.notes||'')+'"/>'+
-   '<div class="line-columns">'+
-   (line.hasDimensions?field('الطول','length',line.length||1,'min=".001" step=".001"'):dash('الطول'))+
-   (line.hasDimensions?field('العرض','width',line.width||1,'min=".001" step=".001"'):dash('العرض'))+
-   (line.hasDimensions?field('العدد','count',line.count||1,'min="1" step="1"'):dash('العدد'))+
+   '<input class="line-notes" '+(line.notesOpen?'':'hidden')+' data-index="'+index+'" data-prop="notes" type="text" maxlength="300" aria-label="ملاحظات هذا الصنف" placeholder="📝 ملاحظة الصنف (اختياري)" value="'+escapeHtml(line.notes||'')+'"/>'+
+   '<div class="line-columns '+(line.hasDimensions?'with-dimensions':'simple-line')+'">'+
+   (line.hasDimensions?field('الطول','length',line.length||1,'min=".001" step=".001"'):'')+
+   (line.hasDimensions?field('العرض','width',line.width||1,'min=".001" step=".001"'):'')+
+   (line.hasDimensions?field('العدد','count',line.count||1,'min="1" step="1"'):'')+
    (line.hasDimensions?'<div class="line-field"><label>الكمية</label><div class="line-value line-quantity">'+qty+'</div></div>':field('الكمية','quantity',line.quantity,'min=".001" step=".001"'))+
    field('السعر','unitPrice',line.unitPrice,'min="0" step=".01"')+
    '<div class="line-field"><label>الإجمالي</label><div class="line-value line-row-total">'+format(round(qty*Number(line.unitPrice)))+'</div></div></div>'+
@@ -289,7 +314,7 @@ const renderLines=()=>{
  totals();
 };
 const closeItemPicker=()=>{
- el('itemPicker').classList.add('hidden');
+ el('itemPicker').classList.toggle('hidden',state.lines.length>0);
  el('itemSearch').value='';el('results').replaceChildren();
  clearTimeout(searchTimer);searchEpoch++;
 };
@@ -383,19 +408,22 @@ const formBody=()=>{
  return body;
 };
 const setBusy=on=>{
- state.busy=on;el('saveButton').disabled=on;el('draftButton').disabled=on;
- el('saveButton').textContent=on?'جاري الحفظ...':state.kind==='print'?'✓ حفظ أمر الطباعة':'✓ اعتماد الفاتورة';
+ state.busy=on;
+ const enabled=state.kind==='sale'||state.kind==='print'&&state.canPrint||state.kind==='purchase'&&state.canPurchases||state.kind==='expense'&&state.canExpenses&&state.expenseAccounts.length>0;
+ el('saveButton').disabled=on||!enabled;el('draftButton').disabled=on||!enabled;el('savePdfButton').disabled=on||state.kind!=='sale';
+ el('saveButton').textContent=on?'جاري الحفظ...':!enabled?'الاعتماد غير متاح':state.kind==='print'?'✓ حفظ أمر الطباعة':state.kind==='purchase'?'✓ اعتماد الشراء':state.kind==='expense'?'✓ اعتماد المصروف':'✓ اعتماد البيع';
 };
-const draft=async commit=>{
- if(state.busy)return;
+const draft=async (commit,withPdf=false)=>{
+ if(state.busy||state.saved)return;
  try{
+  if(withPdf&&state.kind!=='sale')throw Error('حفظ PDF متاح لفاتورة المبيعات فقط.');
   const body=formBody();
   if(commit&&!window.confirm('اعتماد المستند بقيمة '+format(totals().total)+' للجهة '+customer().name+'؟'))return;
   setBusy(true);
   const id=state.draftId;
   // Include presentation-only line metadata in the local draft so it can
   // be restored even if the separate catalog cache is unavailable.
-  await enqueue(id,'invoice',{...body,_localItems:state.lines.map(l=>({id:l.itemId,name:l.name,code:l.code,unit:l.unit,unitCalculationType:l.unitCalculationType}))},commit);
+  await enqueue(id,'invoice',{...body,...(withPdf?{_localPdf:true}:{}),_localItems:state.lines.map(l=>({id:l.itemId,name:l.name,code:l.code,unit:l.unit,unitCalculationType:l.unitCalculationType}))},commit);
   if(!commit){msg('المسودة محفوظة على هذا الجهاز، ولم تُرحّل ماليًا.','success');return;}
   // A verified local write is sufficient to allow the next document, but
   // never call this a centrally saved invoice before the official receipt.
@@ -404,7 +432,7 @@ const draft=async commit=>{
   el('receiptDetails').textContent=body.customerName+' — بانتظار الترحيل';
   el('success').querySelector('h2').textContent='حفظ محلي آمن';
   el('success').querySelector('.hint').textContent='الرقم الرسمي يصدر بعد تأكيد السيرفر. لا تمسح بيانات Telegram قبل المزامنة.';
-  show('success');msg('حُفظت العملية على الجهاز وستُرسل عند الاتصال.');
+  show('success');msg(withPdf?'حُفظت الفاتورة محليًا؛ سيُرسل PDF بعد اعتمادها على السيرفر.':'حُفظت العملية على الجهاز وستُرسل عند الاتصال.');
   void flushQueue();
  }catch(error){msg('لم يتم تأكيد الحفظ المحلي: '+String(error.message||error)+'؛ لا تغلق الشاشة.','error');}
  finally{setBusy(false);}
@@ -415,7 +443,7 @@ const startNew=()=>{
  state.lines=[];state.draftId=crypto.randomUUID();state.saved=false;state.lastReceipt=null;
  el('discount').value='0';el('paid').value='';el('notes').value='';
  el('cashPaid').value='';el('bankPaid').value='';el('paymentNotes').value='';
- el('invoiceDate').value=todayLocal();
+ setInvoiceDate(todayLocal());
  state.subOpen=false;selectKind('sale');resetCashCustomer();updateSubVisibility();closeItemPicker();
   renderSubCustomers();renderLines();show('cashier');msg('ابدأ بإضافة الأصناف.','success');
 };
@@ -453,7 +481,7 @@ const bootstrap=async()=>{
   await useQueue(result);
   if(serverConnected)void refreshCatalog(result);
   if(voucherMode){openVoucher(result);if(!serverConnected)msg('غير متصل: البيانات المخزنة مؤقتًا، والحفظ محلي حتى المزامنة.');void flushQueue();return;}
-  el('invoiceDate').value=todayLocal();
+  setInvoiceDate(todayLocal());
   state.customers=result.parties||[];
   state.suppliers=result.suppliers||[];
   state.employees=result.employees||[];
@@ -494,7 +522,7 @@ const bootstrap=async()=>{
   }
   bankBox.disabled=nonCashOptions.length===0;
   el('userBadge').textContent='🔒 '+(result.displayName||'مستخدم معتمد')+' • مرتبط دائمًا';
-  show('cashier');msg('حساب تلجرام مرتبط بحساب البرنامج. لا يلزم إعادة الربط عند انتهاء الرمز المؤقت.','success');
+  closeItemPicker();renderLines();show('cashier');msg('حساب تلجرام مرتبط بحساب البرنامج. لا يلزم إعادة الربط عند انتهاء الرمز المؤقت.','success');
   const localIds=new Set((await outbox.list()).map(x=>x.id));
   const draftToResume=(result.drafts||[]).find(x=>x.status==='draft'&&!x.body?._queueSealed&&!localIds.has(x.draftId));
   if(draftToResume&&window.confirm('توجد مسودة سابقة. هل تريد استكمالها؟')){
@@ -511,8 +539,8 @@ const bootstrap=async()=>{
    state.subOpen=!!(b.subCustomerId||b.subCustomerName);
    updateSubVisibility();
    renderSubCustomers(b.subCustomerId|| (b.subCustomerName?'__new__':''),b.subCustomerName||'');
-   el('invoiceDate').value=b.date||todayLocal();
-   el('discount').value=b.overallDiscount||0;el('payment').value=b.paymentMethod||'cash';
+   setInvoiceDate(b.date||todayLocal());
+   el('discount').value=b.overallDiscount||0;el('payment').value=b.paymentMethod||'credit';
    el('notes').value=b.notes||'';el('paymentNotes').value=b.paymentNotes||'';
    const legacyPaid=Number(b.paidAmount||0);
    const restoredCash=b.hasPaymentSplit?Number(b.cashPaidAmount||0):
@@ -605,7 +633,7 @@ const selectKind=kind=>{
  el('purchaseMetaPanel').classList.toggle('hidden',!purchase&&!expense);
  el('purchaseWarehouseInfo').classList.toggle('hidden',!purchase);
  el('expenseMetaPanel').classList.toggle('hidden',!expense);
- el('settlementPanel').classList.toggle('hidden',print);
+ el('settlementPanel').classList.remove('hidden');
  el('settlementPanel').dataset.flow=sale?'receipt':print?'none':'payment';
  el('cashPaid').setAttribute('aria-label',sale?'مبلغ القبض النقدي':'مبلغ الصرف النقدي');
  el('bankPaid').setAttribute('aria-label',sale?'مبلغ القبض البنكي':'مبلغ الصرف البنكي');
@@ -620,10 +648,12 @@ const selectKind=kind=>{
   :'لا توجد صلاحية كافية لاعتماد هذه العملية من الحساب الحالي.';
  el('saveButton').disabled=!enabled;
  el('draftButton').disabled=!enabled;
+ el('savePdfButton').disabled=!sale||!enabled;
+ el('savePdfButton').classList.toggle('hidden',!sale);
  el('saveButton').textContent=!enabled?'الاعتماد غير متاح':
   sale?'✓ اعتماد البيع':print?'✓ حفظ أمر الطباعة':
   purchase?'✓ اعتماد فاتورة الشراء':'✓ اعتماد فاتورة المصروف';
- el('draftButton').textContent='▤ حفظ مسودة';
+ el('draftButton').textContent='▤ مسودة';
  if(changed)applyPartyType(sale||print?'customer':'supplier');
  else applyPartyType(state.partyType);
  if(state.lines.length)totals();
@@ -714,6 +744,8 @@ el('addItemButton').addEventListener('click',()=>{
 el('items').addEventListener('click',event=>{
  const add=event.target.closest('[data-add-line]');
  if(add){openItemPicker();return;}
+ const note=event.target.closest('[data-note]');
+ if(note){const index=Number(note.dataset.note),line=state.lines[index];if(line){line.notesOpen=!line.notesOpen;renderLines();if(line.notesOpen)el('items').querySelector('[data-index="'+index+'"][data-prop="notes"]')?.focus();}return;}
  const button=event.target.closest('[data-remove]');
  if(button){state.lines.splice(Number(button.dataset.remove),1);renderLines();}
 });
@@ -724,6 +756,7 @@ el('items').addEventListener('input',event=>{
  const prop=input.dataset.prop;
  if(prop==='hasDimensions'){line.hasDimensions=input.checked;renderLines();return;}
  line[prop]=prop==='notes'?input.value:Number(input.value);
+ if(prop==='notes')input.closest('.line')?.querySelector('[data-note]')?.classList.toggle('has-note',Boolean(line.notes.trim()));
  totals();
  const row=input.closest('.line');
  const total=row?.querySelector('.line-row-total');
@@ -735,6 +768,8 @@ for(const name of ['discount','cashPaid','bankPaid'])el(name).addEventListener('
 for(const name of ['cashTreasury','bankTreasury'])el(name).addEventListener('change',persistUi);
 el('draftButton').addEventListener('click',()=>draft(false));
 el('saveButton').addEventListener('click',()=>draft(true));
+ el('savePdfButton').addEventListener('click',()=>draft(true,true));
+ el('invoiceDate').addEventListener('input',syncInvoiceDate);el('invoiceDate').addEventListener('change',syncInvoiceDate);
 el('newButton').addEventListener('click',startNew);
 el('closeButton').addEventListener('click',()=>telegram?.close?.());
 // Voucher mode shares the exact existing signed Telegram session and pairing.
@@ -769,9 +804,9 @@ function vSetKind(kind){
 async function restoreInvoiceDraft(id,b){
  try{
   const items=(b.items||[]).map(line=>{const item=localCatalog.find(x=>x.id===line.itemId)||(b._localItems||[]).find(x=>x.id===line.itemId);if(!item)throw Error('الصنف غير متاح في الذاكرة المحلية: '+line.itemId);return {...item,...line,name:item.name,code:item.code,unit:item.unit,unitCalculationType:item.unitCalculationType};});
-  state.lines=[];selectKind(b.documentType||'sale');applyPartyType(b.counterpartyKind||'customer');state.draftId=id;
+  state.lines=[];state.saved=false;state.lastReceipt=null;el('invoicePdf').classList.add('hidden');selectKind(b.documentType||'sale');applyPartyType(b.counterpartyKind||'customer');state.draftId=id;
   el('customer').value=b.customerId;syncPartyText();state.subOpen=!!(b.subCustomerId||b.subCustomerName);updateSubVisibility();renderSubCustomers(b.subCustomerId||(b.subCustomerName?'__new__':''),b.subCustomerName||'');
-  el('invoiceDate').value=b.date;el('discount').value=b.overallDiscount||0;el('notes').value=b.notes||'';el('paymentNotes').value=b.paymentNotes||'';
+  setInvoiceDate(b.date);el('discount').value=b.overallDiscount||0;el('notes').value=b.notes||'';el('paymentNotes').value=b.paymentNotes||'';
   el('cashPaid').value=b.cashPaidAmount||'';el('bankPaid').value=b.bankPaidAmount||'';el('bankTreasury').value=b.bankTreasuryCode||'';
   el('supplierInvoiceNumber').value=b.supplierInvoiceNumber||'';el('expenseAccount').value=b.expenseAccountCode||'';el('expenseCategory').value=b.expenseCategory||'other';
   state.lines=items;

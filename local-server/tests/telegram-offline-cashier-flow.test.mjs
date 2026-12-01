@@ -29,13 +29,14 @@ test('cached Telegram cashier opens during gateway failure, selects cash, saves 
  for(const id of ['cashier','success','notTelegram','pairPanel','sessionExpired','voucherPanel','launcherPanel'])get(id).classList.add('hidden');
  const storage=new Map([['lobnan:tg:cache:v1:'+user,JSON.stringify({data,items:[item],savedAt:Date.now()-29*24*3600000})],['telegram_pos_last_customer',other.id]]);
  const records=new Map(),store={read:async k=>records.get(k)||null,list:async o=>[...records.values()].filter(r=>r.owner===o),mutate:async(k,fn)=>{const row=fn(records.get(k)||null);records.set(k,row);return row}};
- let connected=false,commitCalls=0;
+ let connected=false,commitCalls=0,pdfCalls=0,failPdf=true;
  const env={console,URLSearchParams,AbortController,crypto:{randomUUID},Option:Opt,location:{search:''},navigator:{storage:{persist:async()=>true}},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},document:{getElementById:get,createElement:()=>new Element(),body:new Element(),hidden:false,addEventListener(){}},Telegram:{WebApp:{initData:new URLSearchParams({user:JSON.stringify({id:user}),hash:'test-only'}).toString(),ready(){},expand(){}}},setTimeout,clearTimeout,setInterval:()=>0,addEventListener(){},confirm:()=>true,fetch:async(url,options)=>{
   if(!connected)return {ok:false,status:404,json:async()=>{throw Error('gateway HTML')}};
   const body=JSON.parse(options.body);
   if(url.endsWith('/bootstrap'))return {ok:true,status:200,json:async()=>data};
   if(url.endsWith('/catalog'))return {ok:true,status:200,json:async()=>({ok:true,items:[item],nextCursor:null})};
-  if(url.endsWith('/queued/commit')){commitCalls++;assert.equal(body.expectedOwner,owner);assert.equal(body.body.customerId,cash.id);return {ok:true,status:200,json:async()=>({ok:true,draftId:body.draftId,invoiceId:'inv-pos-'+body.draftId,invoiceNumber:'INV-00000999',customerName:cash.name,totalAmount:10})};}
+  if(url.endsWith('/queued/commit')){commitCalls++;assert.equal(body.expectedOwner,owner);assert.equal(body.body.customerId,cash.id);assert.equal(body.body.paymentMethod,'credit');assert.equal(body.body.paidAmount,0);assert.equal(body.body.cashPaidAmount,0);assert.equal(body.body.bankPaidAmount,0);assert.equal(body.body._localPdf,undefined);return {ok:true,status:200,json:async()=>({ok:true,draftId:body.draftId,invoiceId:'inv-pos-'+body.draftId,invoiceNumber:'INV-00000999',customerName:cash.name,totalAmount:10})};}
+  if(url.endsWith('/document/pdf')){pdfCalls++;assert.equal(records.get(owner+':'+body.draftId)?.status,'confirmed');return failPdf?{ok:false,status:500,json:async()=>({code:'SERVER_ERROR'})}:{ok:true,status:200,json:async()=>({ok:true})};}
   throw Error('unexpected request '+url);
  }};
  env.window=env;vm.createContext(env);
@@ -48,14 +49,21 @@ test('cached Telegram cashier opens during gateway failure, selects cash, saves 
  get('customerSearch').fire('focus');assert.equal(get('customerSearch').selected,true);
  get('itemSearch').value='PRI';get('itemSearch').fire('input');
  await wait(()=>get('results').children.length===1);
- get('results').children[0].fire('click');get('cashPaid').value='10';
- await get('saveButton').fire('click');
+ assert.equal(get('itemPicker').classList.contains('hidden'),false);
+ get('results').children[0].fire('click');
+ assert.equal(get('paymentState').textContent,'آجل');
+ assert.equal(get('cashPaid').value,'');assert.equal(get('bankPaid').value,'');
+ assert.match(get('items').children[0].innerHTML,/class="line-notes" hidden/);
+ await get('savePdfButton').fire('click');
  await wait(()=>[...records.values()].some(r=>r.status==='pending'));
- assert.equal(commitCalls,0);assert.equal(get('receiptNumber').textContent,'محفوظ محليًا');
- const pending=[...records.values()][0];assert.equal(pending.body.customerId,cash.id);assert.equal(pending.body.items[0].itemId,item.id);
+ assert.equal(commitCalls,0);assert.equal(pdfCalls,0);assert.equal(get('receiptNumber').textContent,'محفوظ محليًا');
+ const pending=[...records.values()][0];assert.equal(pending.body.customerId,cash.id);assert.equal(pending.body._localPdf,true);assert.equal(pending.body.paymentMethod,'credit');assert.equal(pending.body.items[0].itemId,item.id);
  await new Promise(r=>setTimeout(r,20));connected=true;get('queueRetry').onclick();
  await wait(()=>records.get(pending.key)?.status==='confirmed');
  assert.equal(commitCalls,1);assert.equal(records.get(pending.key).receipt.invoiceNumber,'INV-00000999');
+ await wait(()=>records.get(pending.key)?.pdfDelivery?.status==='failed');assert.equal(pdfCalls,1);
+ await get('queueRetry').onclick();await new Promise(r=>setTimeout(r,30));assert.equal(pdfCalls,1);
+ failPdf=false;await get('invoicePdf').onclick();await wait(()=>records.get(pending.key)?.pdfDelivery?.status==='sent');assert.equal(pdfCalls,2);assert.equal(commitCalls,1);
  get('customer').value=other.id;get('newButton').fire('click');
  assert.equal(get('customer').value,cash.id);
 });

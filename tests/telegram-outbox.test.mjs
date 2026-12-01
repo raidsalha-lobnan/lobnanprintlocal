@@ -68,3 +68,19 @@ test('clearing stays pending until its official clearing record acknowledgement'
  await assert.rejects(q.confirm(id,{ok:true,draftId:id,voucherId:'vch-tg-'+id,voucherNumber:'CLR-2026-001'}),/OFFICIAL_CONFIRMATION_REQUIRED/);
  assert.equal((await q.read(id)).status,'pending');await q.confirm(id,{ok:true,draftId:id,voucherId:'clr-transfer-'+id,voucherNumber:'CLR-2026-001'});assert.equal((await q.read(id)).status,'confirmed');
 });
+test('PDF intent waits for official invoice and concurrent claims cannot duplicate delivery',async()=>{
+ const store=await openIndexedStore(new IDBFactory());
+ const q=createOutbox(store,'123:app'),id='11111111-1111-4111-8111-111111111111';
+ const body={documentType:'sale',_localPdf:true};
+ await q.put(id,'invoice',body,true);
+ await assert.rejects(q.claimPdf(id,'a'),/OUTBOX_OFFICIAL_CONFIRMATION_REQUIRED/);
+ await q.confirm(id,{ok:true,draftId:id,invoiceId:'inv-pos-'+id,invoiceNumber:'INV-1'});
+ const [a,b]=await Promise.all([q.claimPdf(id,'a'),q.claimPdf(id,'b')]);
+ assert.equal(a.pdfDelivery.attempt,b.pdfDelivery.attempt);
+ const winner=a.pdfDelivery.attempt;
+ await q.finishPdf(id,winner,false);
+ assert.equal((await q.claimPdf(id,'c')).pdfDelivery.status,'failed');
+ const manual=await q.claimPdf(id,'d',true);assert.equal(manual.pdfDelivery.attempt,'d');
+ await q.finishPdf(id,'d',true);
+ const saved=await q.read(id);assert.equal(saved.status,'confirmed');assert.equal(saved.pdfDelivery.status,'sent');assert.equal(saved.body._localPdf,true);
+});

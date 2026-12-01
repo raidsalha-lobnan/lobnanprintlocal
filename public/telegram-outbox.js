@@ -42,7 +42,24 @@
     return {...rec,status:'confirmed',confirmedAt:Date.now(),receipt:clone(receipt)};
    });
   }
-  return {read,list,put,confirm};
+  // PDF delivery is separate from immutable financial posting and its receipt.
+  async function claimPdf(id,attempt,manual=false){
+   return store.mutate(key(id),rec=>{
+    if(!rec||rec.owner!==owner||rec.id!==id||rec.status!=='confirmed')throw Error('OUTBOX_OFFICIAL_CONFIRMATION_REQUIRED');
+    const previous=rec.pdfDelivery;
+    if(!manual&&(!rec.body._localPdf||previous))return rec;
+    if(previous?.status==='sending'&&Date.now()-previous.startedAt<180000)return rec;
+    return {...rec,pdfDelivery:{status:'sending',attempt,startedAt:Date.now()}};
+   });
+  }
+  async function finishPdf(id,attempt,success){
+   return store.mutate(key(id),rec=>{
+    if(!rec||rec.owner!==owner||rec.id!==id||rec.status!=='confirmed')throw Error('OUTBOX_OFFICIAL_CONFIRMATION_REQUIRED');
+    if(rec.pdfDelivery?.attempt!==attempt||rec.pdfDelivery.status!=='sending')return rec;
+    return {...rec,pdfDelivery:{...rec.pdfDelivery,status:success?'sent':'failed',finishedAt:Date.now()}};
+   });
+  }
+  return {read,list,put,confirm,claimPdf,finishPdf};
  }
  function openIndexedStore(indexedDB){
   return new Promise((resolve,reject)=>{

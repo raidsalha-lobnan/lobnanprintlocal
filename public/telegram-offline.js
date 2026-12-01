@@ -13,6 +13,27 @@
  function cashCustomerId(parties){return parties.find(p=>p.code==='CUST-0001')?.id||'';}
  function searchCatalog(items,query){const q=String(query||'').trim().toLowerCase();return q?items.filter(x=>[x.name,x.code,x.barcode,x.id].some(v=>String(v||'').toLowerCase().includes(q))).slice(0,35):[];}
  function selectCustomerText(input){if(input&&typeof input.select==='function')input.select();}
- const api={isUnavailable,validCache,cashCustomerId,searchCatalog,selectCustomerText,MAX_CACHE_AGE};
+ // Arabic spelling variants, word fragments and small typos; exact codes rank first.
+ const normalize=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[\u064b-\u065f\u0670\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/[ىئ]/g,'ي').replace(/ؤ/g,'و').replace(/ة/g,'ه').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+ function distance(a,b){
+  let prev=Array.from({length:b.length+1},(_,i)=>i);
+  for(let i=1;i<=a.length;i++){const row=[i];for(let j=1;j<=b.length;j++)row[j]=Math.min(row[j-1]+1,prev[j]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));prev=row;}
+  return prev[b.length];
+ }
+ function matchParties(parties,query,limit=70){
+  const q=normalize(query).slice(0,120);
+  if(!q)return parties.slice(0,limit);
+  const tokens=q.split(' ');
+  return parties.map((p,index)=>{
+   const name=normalize(p.name),code=normalize(p.code),words=name.split(' ');
+   let score=code===q?1000:name===q?900:code.startsWith(q)?800:name.startsWith(q)?700:name.includes(q)?600:0;
+   if(!score){
+    const scores=tokens.map(t=>Math.max(0,...words.map(w=>w===t?30:w.startsWith(t)?25:w.includes(t)?20:t.length>=3&&Math.abs(w.length-t.length)<=2&&distance(t,w)<=Math.min(2,Math.floor(t.length/3))?10:0)));
+    if(scores.every(Boolean))score=100+scores.reduce((a,b)=>a+b,0);
+   }
+   return {p,index,score};
+  }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.index-b.index).slice(0,limit).map(x=>x.p);
+ }
+ const api={isUnavailable,validCache,cashCustomerId,searchCatalog,selectCustomerText,matchParties,MAX_CACHE_AGE};
  if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.TelegramOffline=api;
 })(typeof window!=='undefined'?window:globalThis);
