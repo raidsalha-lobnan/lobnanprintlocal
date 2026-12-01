@@ -39,3 +39,18 @@ test('unused custom rows are white and cancelled by a stable vector Z without co
  assert.match(s,/seedText=\{inv.invoiceNumber\+'\|'\+inv.date\+'\|'\+chunkIdx\}/);
  assert.match(css,/\.invoice-empty-z \{position:absolute/);
 });
+
+test('design 2 uses one A5 portrait geometry for preview and print/PDF',()=>{
+ const s=readFileSync(new URL('../src/components/InvoicePrintModal.tsx',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../src/index.css',import.meta.url),'utf8');
+ const custom=s.slice(s.indexOf('/* A5 portrait:'),s.indexOf('/* Thermal 80mm Receipt Format */'));
+ assert.match(s,/فاتورة A5 \(تصميم 2\)/);
+ assert.match(s,/paper=\{printFormat==='a4-custom'\?'a5'/);
+ assert.match(custom,/invoice-a5-document/);
+ assert.match(custom,/invoice-a5-paper/);
+ assert.doesNotMatch(custom,/270mm|275mm|invoice-preview-a4|print:h-/);
+ assert.match(css,/@page invoiceCustomA5 \{size:148mm 210mm;margin:0;\}/);
+ assert.match(css,/width:148mm;height:210mm;margin:0;padding:4mm/);
+ assert.match(css,/width:200mm;height:288mm;zoom:\.7/);
+ assert.match(css,/\.invoice-a5-paper:not\(:last-child\)\{break-after:page/);
+});

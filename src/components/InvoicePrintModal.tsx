@@ -232,7 +232,7 @@ export const InvoicePrintModal: React.FC = () => {
                   printFormat === 'a4-custom' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
                 }`}
               >
-                فاتورة A4 (تصميم 2)
+                فاتورة A5 (تصميم 2)
               </button>
               <button
                 onClick={() => setPrintFormat('thermal')}
@@ -253,7 +253,7 @@ export const InvoicePrintModal: React.FC = () => {
           )}
 
           <div className="flex items-center gap-2">
-            {printFormat!=='sales' && <ReportPdfButton filename={invoicePdfFilename(inv.invoiceNumber,formattedCustomerDisplayName)} selector="[data-invoice-pdf]" scope="[data-invoice-pdf]" paper={printFormat==='thermal'?'thermal':printFormat==='sales'&&salesOrientation==='landscape'?'a4-landscape':'a4'} compact={salesMargins==='compact'} />}
+            {printFormat!=='sales' && <ReportPdfButton filename={invoicePdfFilename(inv.invoiceNumber,formattedCustomerDisplayName)} selector="[data-invoice-pdf]" scope="[data-invoice-pdf]" paper={printFormat==='a4-custom'?'a5':printFormat==='thermal'?'thermal':'a4'} compact={salesMargins==='compact'} />}
             <button
               onClick={handlePrint}
               className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-xs transition-colors cursor-pointer"
@@ -539,26 +539,18 @@ export const InvoicePrintModal: React.FC = () => {
             </div>
           </div>
         ) : printFormat === 'a4-custom' ? (
-          /* A4 Custom Print Format */
-          <div className="invoice-preview-fit-page invoice-preview-a4 p-8 text-slate-800 text-sm font-sans print:p-0 bg-white" style={{zoom:fittedZoom/100}} dir="rtl">
+          /* A5 portrait: the same physical sheet and template in screen, print and PDF. */
+          <div className="invoice-preview-fit-page invoice-a5-document text-slate-800 text-sm font-sans bg-white" style={{zoom:fittedZoom/100}} dir="rtl" data-invoice-paper="a5">
             {itemChunks.map((chunk, chunkIdx) => {
               const pageNumber = chunkIdx + 1;
               const printInvoiceNumber = isMultiPage ? `${inv.invoiceNumber}-${pageNumber}` : inv.invoiceNumber;
               const isLastPage = chunkIdx === totalPages - 1;
 
               return (
-                <div
-                  key={chunkIdx}
-                  className={`${chunkIdx!==currentSalesPage?'invoice-preview-page-hidden':''} a4-custom-outer-frame border-[3px] border-[#2b3a67] p-1.5 pb-2 flex flex-col justify-between relative mb-8 print:mb-0 print:border-[3px] print:border-[#2b3a67] print:h-[270mm] print:max-h-[275mm] print:break-inside-avoid print:box-border bg-white ${
-                    chunkIdx < totalPages - 1 ? 'break-after-page print:break-after-page' : ''
-                  }`}
-                  style={{ border: '3px solid #2b3a67', outline: '2px solid #2b3a67' }}
-                >
-                  <div
-                    className="a4-custom-inner-frame border-[2px] border-[#2b3a67] flex-1 flex flex-col justify-between p-2 space-y-1.5 print:p-1.5 print:space-y-1.5 bg-white"
-                    style={{ border: '2px solid #2b3a67', outline: '1px solid #2b3a67' }}
-                  >
-                    
+                <div key={chunkIdx}
+                  className={`invoice-a5-paper ${chunkIdx!==currentSalesPage?'invoice-preview-page-hidden':''}`}>
+                  <div className="invoice-a5-template flex flex-col relative bg-white">
+                    <div className="invoice-a5-inner-frame flex-1 flex flex-col justify-between bg-white">
                     {/* Header Banner & Sub-bar */}
                     <PrintHeader
                       title={documentTitle}
@@ -570,16 +562,16 @@ export const InvoicePrintModal: React.FC = () => {
 
                     {/* Customer Info Box (Single Row, single-line inline flow in preview and print) */}
                     <div
-                      className="border-[2px] border-[#2b3a67] rounded-lg p-1.5 px-3 flex items-center justify-start gap-2.5 sm:gap-3 text-xs print:text-[11px] font-bold text-[#2b3a67] whitespace-nowrap overflow-hidden leading-tight bg-white w-full print:flex print:flex-row print:flex-nowrap print:justify-start print:items-center print:w-full print:py-1"
+                      className="border-[2px] border-[#2b3a67] rounded-lg p-1.5 px-3 flex items-center justify-start gap-2.5 text-xs font-bold text-[#2b3a67] whitespace-nowrap overflow-hidden leading-tight bg-white w-full"
                       style={{ border: '2px solid #2b3a67' }}
                     >
-                      <div className="flex items-center gap-1 shrink min-w-0 print:flex print:items-center">
+                      <div className="flex items-center gap-1 shrink min-w-0">
                         <span className="shrink-0 text-[#2b3a67]">اسم العميل:</span>
-                        <span className="text-slate-950 font-extrabold truncate max-w-[380px] sm:max-w-[480px]">{formattedCustomerDisplayName}</span>
+                        <span className="text-slate-950 font-extrabold truncate max-w-[380px]">{formattedCustomerDisplayName}</span>
                       </div>
                       
                       <span className="text-slate-400 shrink-0">|</span>
-                      <div className="flex items-center gap-1 shrink-0 print:flex print:items-center">
+                      <div className="flex items-center gap-1 shrink-0">
                         <span className="text-[#2b3a67]">الهاتف:</span>
                         <span className="font-mono text-slate-900 font-bold">{inv.customerPhone || inv.subCustomerPhone || '—'}</span>
                       </div>
@@ -587,7 +579,7 @@ export const InvoicePrintModal: React.FC = () => {
                       {inv.customerTaxNumber && (
                         <>
                           <span className="text-slate-400 shrink-0">|</span>
-                          <div className="flex items-center gap-1 shrink-0 print:flex print:items-center">
+                          <div className="flex items-center gap-1 shrink-0">
                             <span className="text-[#2b3a67]">الرقم الضريبي:</span>
                             <span className="font-mono text-slate-900 font-bold">{inv.customerTaxNumber}</span>
                           </div>
@@ -596,7 +588,7 @@ export const InvoicePrintModal: React.FC = () => {
                     </div>
 
                     {/* Table (Exactly 15 rows numbered 1-15, thicker borders, dark blue table header with white text, one ink Z across unused rows) */}
-                    <div className="flex-1 flex flex-col justify-start bg-white">
+                    <div className="invoice-a5-items flex-1 flex flex-col justify-start bg-white">
                       <table className="invoice-print-table w-full text-center border-collapse border-[2.5px] border-[#2b3a67] bg-white">
                         <thead>
                           <tr className="bg-[#2b3a67] text-white font-black text-xs border-b-[2.5px] border-[#2b3a67]">
@@ -637,7 +629,7 @@ export const InvoicePrintModal: React.FC = () => {
 
                     {/* Footer and Totals (Stays on same page) */}
                     {isLastPage ? (
-                      <div className="space-y-3 shrink-0 bg-white">
+                      <div className="invoice-a5-summary space-y-3 shrink-0 bg-white">
                         <div className="grid grid-cols-2 gap-4 items-start mt-1 bg-white">
                           {/* Totals Box with Complete Dark Blue Outer Border & Outline */}
                           <div
@@ -677,7 +669,7 @@ export const InvoicePrintModal: React.FC = () => {
                         </div>
 
                         {/* SIGNATURES FOOTER (توقيع وختم المستلم -- الختم) */}
-                        <ReportSignatures columns={2} rightLabel="توقيع وختم المستلم" leftLabel="الختم" />
+                        <div className="invoice-a5-signatures"><ReportSignatures columns={2} rightLabel="توقيع وختم المستلم" leftLabel="الختم" /></div>
                       </div>
                     ) : (
                       <div className="text-center py-1.5 text-[#2b3a67] font-bold text-xs border border-[#2b3a67] bg-white rounded-md">
@@ -687,6 +679,7 @@ export const InvoicePrintModal: React.FC = () => {
 
                     <div className="text-center font-bold text-[#2b3a67] pt-1 text-sm">
                       مع خالص الشكر والتقدير
+                    </div>
                     </div>
                   </div>
                 </div>
