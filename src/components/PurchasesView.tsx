@@ -74,7 +74,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
     setSelectedVoucherForPrint,
     setSelectedPartyForStatement,
     settings,
-    currencies, currentUserId, activeBranchId, selectedPurchaseForPrint, selectedReturnForPrint
+    currencies, currentUserId, activeBranchId, activeWarehouseId, warehouses, employees, getAllowedBranchesForUser, setSelectedEmployeeForStatement, selectedPurchaseForPrint, selectedReturnForPrint
   } = useAccounting();
 
   // Top Active Tab: Suppliers vs Invoices vs Returns vs Payment Vouchers
@@ -115,6 +115,21 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
   const heldKey='pos_purchase_held_v1:'+currentUserId+':'+activeBranchId;
 
   const [supplierId, setSupplierId] = useState('');
+  type PurchaseTarget='supplier'|'customer'|'employee';
+  const [purchaseTarget,setPurchaseTarget]=useState<PurchaseTarget>('supplier');
+  const [purchaseBranchId,setPurchaseBranchId]=useState('');
+  const [purchaseWarehouseId,setPurchaseWarehouseId]=useState('');
+  const allowedPurchaseBranches=getAllowedBranchesForUser().filter(b=>b.status==='active');
+  const eligiblePurchaseWarehouses=warehouses.filter(w=>w.branchId===purchaseBranchId&&w.status==='active');
+  const purchaseBranch=allowedPurchaseBranches.find(b=>b.id===purchaseBranchId);
+  const purchaseWarehouse=eligiblePurchaseWarehouses.find(w=>w.id===purchaseWarehouseId&&w.companyId===purchaseBranch?.companyId);
+  const purchaseTargetLabel=purchaseTarget==='supplier'?'المورد':purchaseTarget==='customer'?'العميل':'الموظف';
+  const changePurchaseBranch=(id:string)=>{
+    setPurchaseBranchId(id);
+    const options=warehouses.filter(w=>w.branchId===id&&w.status==='active');
+    setPurchaseWarehouseId(options.find(w=>w.id===activeWarehouseId)?.id||options.find(w=>w.isDefault)?.id||(options.length===1?options[0].id:''));
+  };
+
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = useState('');
   const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().split('T')[0]);
   const [invoiceCurrency, setInvoiceCurrency] = useState(settings.baseCurrencyCode || 'ILS');
@@ -147,6 +162,11 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
   const suppliers = useMemo(() => {
     return parties.filter(p => p.type === 'supplier' || p.type === 'both');
   }, [parties]);
+
+  const purchaseCounterparties=purchaseTarget==='employee'
+    ?employees.filter(e=>e.status!=='terminated')
+    :parties.filter(p=>(p.type===purchaseTarget||p.type==='both')&&(purchaseTarget!=='customer'||p.code!=='CUST-0001'));
+  const selectedPurchaseCounterparty=purchaseCounterparties.find(p=>p.id===supplierId);
 
   // Next purchase invoice number preview
   const previewPurchaseNumber = useMemo(() => {
@@ -235,10 +255,11 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
   };
 
   const handleOpenNewPurchase = (preselectedSupplier?: Party, keepDate=false) => {
-    if (preselectedSupplier) {
-      setSupplierId(preselectedSupplier.id);
-    } else {
-      setSupplierId('');
+    if(!keepDate){
+      setPurchaseTarget('supplier');
+      setSupplierId(preselectedSupplier?.id||'');
+      const branch=allowedPurchaseBranches.find(b=>b.id===activeBranchId)||allowedPurchaseBranches.find(b=>b.isMain)||(allowedPurchaseBranches.length===1?allowedPurchaseBranches[0]:undefined);
+      changePurchaseBranch(branch?.id||'');
     }
     setSupplierInvoiceNumber('');
     if(!keepDate)setPurchaseDate(new Date().toISOString().split('T')[0]);
@@ -264,7 +285,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
   const confirmPurchaseDiscard=()=>!purchaseSaveLock.current&&(!hasPurchaseDraft||window.confirm('هل تريد إلغاء مدخلات فاتورة المشتريات الحالية؟'));
   const closePurchaseCashier=()=>{if(confirmPurchaseDiscard())setShowNewPurchaseModal(false);};
   const resetPurchaseCashier=()=>{
-    if(confirmPurchaseDiscard())handleOpenNewPurchase(suppliers.find(s=>s.id===supplierId),true);
+    if(confirmPurchaseDiscard())handleOpenNewPurchase(undefined,true);
   };
   const addPurchaseFavorite=(item:InventoryItem)=>{
     setItems(prev=>{
@@ -282,14 +303,14 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
     const next=dailyIndex<0?(delta<0?dailyPurchaseRecords.length-1:0):Math.max(0,Math.min(dailyPurchaseRecords.length-1,dailyIndex+delta));
     setDailySelection(dailyPurchaseRecords[next].id);setPurchaseSidebar('daily');
   };
-  type HeldPurchase={id:string;createdAt:string;supplierId:string;supplierInvoiceNumber:string;purchaseDate:string;invoiceCurrency:string;invoiceExchangeRate:number;cash:PurchasePaymentLeg;bank:PurchasePaymentLeg;discount:number;charges:number;paymentNotes:string;notes:string;taxRate:number;items:PurchaseLineDraft[]};
+  type HeldPurchase={id:string;createdAt:string;supplierId:string;purchaseTarget?:PurchaseTarget;purchaseBranchId?:string;purchaseWarehouseId?:string;supplierInvoiceNumber:string;purchaseDate:string;invoiceCurrency:string;invoiceExchangeRate:number;cash:PurchasePaymentLeg;bank:PurchasePaymentLeg;discount:number;charges:number;paymentNotes:string;notes:string;taxRate:number;items:PurchaseLineDraft[]};
   const heldPurchases=useMemo<HeldPurchase[]>(()=>{
     try{const data=JSON.parse(localStorage.getItem(heldKey)||'[]');return Array.isArray(data)?data:[];}catch{return [];}
   },[heldKey,heldRevision]);
   const holdPurchase=()=>{
     if(purchaseSaveLock.current||!hasPurchaseDraft)return;
     try{
-      const draft:HeldPurchase={id:crypto.randomUUID(),createdAt:new Date().toISOString(),supplierId,supplierInvoiceNumber,purchaseDate,invoiceCurrency,invoiceExchangeRate,cash:cashPurchasePayment,bank:bankPurchasePayment,discount:overallPurchaseDiscount,charges:purchaseAdditionalCharges,paymentNotes:purchasePaymentNotes,notes,taxRate,items};
+      const draft:HeldPurchase={id:crypto.randomUUID(),createdAt:new Date().toISOString(),supplierId,purchaseTarget,purchaseBranchId,purchaseWarehouseId,supplierInvoiceNumber,purchaseDate,invoiceCurrency,invoiceExchangeRate,cash:cashPurchasePayment,bank:bankPurchasePayment,discount:overallPurchaseDiscount,charges:purchaseAdditionalCharges,paymentNotes:purchasePaymentNotes,notes,taxRate,items};
       const next=[draft,...heldPurchases];
       localStorage.setItem(heldKey,JSON.stringify(next));setHeldRevision(v=>v+1);
       handleOpenNewPurchase(suppliers.find(s=>s.id===supplierId),true);setPurchaseNotice('تم تعليق الفاتورة على هذا الجهاز دون ترحيل قيود.');
@@ -300,7 +321,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
     try{
       localStorage.setItem(heldKey,JSON.stringify(heldPurchases.filter(p=>p.id!==draft.id)));
       setHeldRevision(v=>v+1);
-      setSupplierId(draft.supplierId);setSupplierInvoiceNumber(draft.supplierInvoiceNumber);
+      setSupplierId(draft.supplierId);setPurchaseTarget(draft.purchaseTarget||'supplier');if(draft.purchaseBranchId)setPurchaseBranchId(draft.purchaseBranchId);if(draft.purchaseWarehouseId)setPurchaseWarehouseId(draft.purchaseWarehouseId);setSupplierInvoiceNumber(draft.supplierInvoiceNumber);
       setPurchaseDate(draft.purchaseDate);setInvoiceCurrency(draft.invoiceCurrency);setInvoiceExchangeRate(draft.invoiceExchangeRate);
       setCashPurchasePayment(draft.cash);setBankPurchasePayment(draft.bank);
       setOverallPurchaseDiscount(draft.discount);setPurchaseAdditionalCharges(draft.charges);
@@ -312,8 +333,9 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
 
   const handleSavePurchase=async(mode:'save'|'print'|'pay'|'pay-print'='save')=>{
     if(purchaseSaveLock.current)return;
-    const supplier=suppliers.find(s=>s.id===supplierId);
-    if(!supplier){alert('يجب اختيار المورد الصحيح.');return;}
+    const counterparty=selectedPurchaseCounterparty;
+    if(!counterparty){alert('يجب اختيار الطرف المحاسبي الصحيح.');return;}
+    if(!purchaseBranch||!purchaseWarehouse){alert('حدد الفرع ومستودع الاستلام التابع له.');return;}
     if(!purchaseDate){alert('يجب تحديد تاريخ الفاتورة.');return;}
     if(!purchaseTotals.valid||!purchaseBreakdown||grandTotal<=0){
       alert('راجع بنود فاتورة المشتريات والخصم والإضافة وضريبة المدخلات وسعر الصرف؛ يجب أن تكون جميع القيم صحيحة.');return;
@@ -343,7 +365,9 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
     purchaseSaveLock.current=true;setPurchaseSaveBusy(true);
     try{
       const saved=await createPurchaseInvoice({
-        date:purchaseDate,supplierId:supplier.id,supplierName:supplier.name,
+        date:purchaseDate,supplierId:purchaseTarget==='supplier'?counterparty.id:'',supplierName:counterparty.name,
+        counterpartyType:purchaseTarget,counterpartyId:counterparty.id,counterpartyName:counterparty.name,
+        branchId:purchaseBranch.id,branchName:purchaseBranch.name,warehouseId:purchaseWarehouse.id,warehouseName:purchaseWarehouse.name,
         supplierInvoiceNumber:supplierInvoiceNumber.trim()||undefined,
         currency:invoiceCurrency,currencySymbol:currencyInfo?.symbol||settings.currency||'₪',
         exchangeRate:invoiceExchangeRate,items:purchaseItems,
@@ -368,7 +392,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
         bankBasePaidAmount:settlement.bankBase,
         paymentReceiptNote:purchasePaymentNotes
       });
-      handleOpenNewPurchase(supplier,true);
+      handleOpenNewPurchase(undefined,true);
       setPurchaseNotice('حُفظت محليًا: '+saved.invoiceNumber+' — بانتظار المزامنة المركزية.');
       if(mode==='print'||mode==='pay-print')setSelectedPurchaseForPrint(saved);
     }catch(error){
@@ -395,6 +419,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
   // --- Purchase Return Handlers ---
   const handleOpenNewReturn = (prefillInvoice?: PurchaseInvoice) => {
     if (prefillInvoice) {
+      if(prefillInvoice.counterpartyType&&prefillInvoice.counterpartyType!=='supplier'){alert('مرتجعات هذا الطرف تحتاج مسارًا مرتبطًا بحسابه.');return;}
+      if(prefillInvoice.warehouseId&&warehouses.length>1){alert('يلزم مرتجع مرتبط بالمستودع الأصلي؛ المسار القديم غير صالح لهذه الفاتورة.');return;}
       setReturnSupplierId(prefillInvoice.supplierId);
       setLinkedPurchaseId(prefillInvoice.id);
       setReturnItems(
@@ -861,7 +887,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                   </tr>
                 ) : (
                   filteredPurchases.map(p => {
-                    const supp = parties.find(pt => pt.id === p.supplierId);
+                    const supp = p.counterpartyType==='employee'?undefined:parties.find(pt => pt.id === (p.counterpartyId||p.supplierId));
+                    const emp=p.counterpartyType==='employee'?employees.find(e=>e.id===p.counterpartyId):undefined;
                     const baseTotal = p.baseTotalAmount ?? p.totalAmount * (p.exchangeRate || 1);
                     const basePaid = p.basePaidAmount ?? p.paidAmount * (p.exchangeRate || 1);
                     const remaining = Math.max(0, baseTotal - basePaid);
@@ -882,7 +909,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                         {/* Supplier info */}
                         <td className="p-3 font-bold text-slate-900">
                           <div className="flex items-center gap-1.5">
-                            <span>{p.supplierName}</span>
+                            <span>{p.supplierName}</span><span className="text-[10px] text-blue-800">{p.counterpartyType==='employee'?'موظف':p.counterpartyType==='customer'?'عميل':'مورد'}</span>
                             {supp?.code && (
                               <span className="text-[10px] font-mono text-slate-500">
                                 ({supp.code})
@@ -892,7 +919,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                         </td>
 
                         <td className="p-3 font-mono text-slate-600 text-[11px]">
-                          {p.supplierInvoiceNumber || '-'}
+                          {p.supplierInvoiceNumber || '-'}{p.warehouseName&&<div className="text-[10px] text-slate-500">{p.branchName} / {p.warehouseName}</div>}
                         </td>
 
                         {/* Total Amount */}
@@ -961,7 +988,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                             </button>
 
                             {/* Pay Remaining with Voucher */}
-                            {remaining > 0 && supp && (
+                            {remaining > 0 && supp && (!p.counterpartyType||p.counterpartyType==='supplier') && (
                               <button
                                 onClick={() => handleOpenVoucherModal(supp, remaining)}
                                 className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
@@ -976,12 +1003,13 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                               <button
                                 onClick={() => setSelectedPartyForStatement(supp)}
                                 className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg cursor-pointer transition-colors"
-                                title="كشف حساب المورد"
+                                title="كشف حساب الطرف"
                               >
                                 <FileText className="w-3.5 h-3.5" />
                               </button>
                             )}
 
+                            {emp&&<button type="button" title="كشف حساب الموظف" onClick={()=>setSelectedEmployeeForStatement(emp)} className="p-1.5 text-indigo-700"><FileText className="w-3.5 h-3.5"/></button>}
                             {/* Delete Invoice */}
                             <button
                               onClick={() => {
@@ -1294,7 +1322,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
             {purchaseNotice&&<div role="status" className="shrink-0 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800">{purchaseNotice}</div>}
             {showHeldPurchases&&<div className="shrink-0 max-h-40 overflow-auto border-b border-amber-300 bg-amber-50 p-2 text-xs">
               {heldPurchases.length===0&&<span>لا توجد فواتير معلقة على هذا الجهاز.</span>}
-              {heldPurchases.map(d=><button type="button" key={d.id} disabled={purchaseSaveBusy} onClick={()=>resumePurchase(d)} className="ml-2 mb-1 rounded border border-amber-300 bg-white px-3 py-1">{suppliers.find(p=>p.id===d.supplierId)?.name||'مورد'} — {d.purchaseDate} — {d.items.filter(r=>r.itemId).length} بند | استئناف</button>)}
+              {heldPurchases.map(d=><button type="button" key={d.id} disabled={purchaseSaveBusy} onClick={()=>resumePurchase(d)} className="ml-2 mb-1 rounded border border-amber-300 bg-white px-3 py-1">{(d.purchaseTarget==='employee'?employees:parties).find(p=>p.id===d.supplierId)?.name||'طرف غير محدد'} — {d.purchaseDate} — {d.items.filter(r=>r.itemId).length} بند | استئناف</button>)}
             </div>}
             <form ref={purchaseFormRef} onSubmit={e=>{e.preventDefault();void handleSavePurchase();}} className="flex min-h-0 flex-1 flex-col overflow-hidden p-1.5 text-xs">
               <div className={"flex min-h-0 flex-1 gap-2 overflow-hidden "+(purchaseSaveBusy?"pointer-events-none opacity-70":"")}>
@@ -1320,28 +1348,33 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
               <div className="shrink-0 space-y-1.5 border-b border-slate-200 bg-white px-2.5 py-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="flex min-w-[270px] flex-[2] items-center gap-1.5">
-                    <span className="shrink-0 text-[11px] font-black text-slate-700">المورد <b className="text-rose-600">*</b>:</span>
+                    <div className="flex shrink-0 gap-0.5 rounded border border-blue-300 bg-blue-50 p-0.5">
+                      {(['supplier','customer','employee'] as const).map(type=><button key={type} type="button" onClick={()=>{setPurchaseTarget(type);setSupplierId('');}} className={'rounded px-2 py-1 font-bold '+(purchaseTarget===type?'bg-[#1f4a7c] text-white':'text-blue-900')}>{type==='supplier'?'مورد':type==='customer'?'عميل':'موظف'}</button>)}
+                    </div>
+                    <span className="shrink-0 text-[11px] font-black text-slate-700">{purchaseTargetLabel} <b className="text-rose-600">*</b>:</span>
                     <div className="min-w-0 flex-1">
                       <AutocompleteCombobox
-                        items={suppliers.map(s=>({
+                        items={purchaseCounterparties.map(s=>({
                           id:s.id,name:s.name,code:s.code,
                           subText:s.phone?`هاتف: ${s.phone}`:undefined,
-                          badge:s.balance?`${Math.abs(s.balance).toFixed(2)} ${settings.currency}`:undefined,
+                          badge:'balance' in s&&s.balance?`${Math.abs(s.balance).toFixed(2)} ${settings.currency}`:undefined,
                           raw:s
                         }))}
                         selectedId={supplierId}
-                        entityType="supplier"
-                        placeholder="اختر المورد / ابحث بالاسم أو الرقم..."
+                        entityType={purchaseTarget}
+                        placeholder={`اختر ${purchaseTargetLabel} / ابحث بالاسم أو الرقم...`}
+                        allowQuickAdd={purchaseTarget!=='employee'}
                         onSelect={opt=>setSupplierId(opt.id)}
                         onQuickAdd={async name=>{
-                          const created=addParty({name,type:'supplier',phone:'',initialBalance:0});
+                          if(purchaseTarget==='employee')return;
+                          const created=addParty({name,type:purchaseTarget,phone:'',initialBalance:0});
                           setSupplierId(created.id);
                         }}
                       />
                     </div>
                   </div>
                   <label className="flex min-w-[190px] flex-[0.75] items-center gap-1.5">
-                    <span className="shrink-0 whitespace-nowrap text-[10px] font-bold text-slate-600">رقم فاتورة المورد:</span>
+                    <span className="shrink-0 whitespace-nowrap text-[10px] font-bold text-slate-600">رقم الفاتورة الخارجية:</span>
                     <input type="text" value={supplierInvoiceNumber}
                       onChange={e=>setSupplierInvoiceNumber(e.target.value)}
                       placeholder="رقم المورد الخارجي" aria-label="رقم الفاتورة الخارجية"
@@ -1351,6 +1384,14 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                     <span className="shrink-0 text-[10px] font-bold text-slate-600">التاريخ:</span>
                     <DateInput required value={purchaseDate} onChange={e=>setPurchaseDate(e.target.value)}
                       className="h-8 w-full min-w-0 rounded border border-slate-300 bg-slate-50 px-1 text-xs font-mono"/>
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex min-w-[210px] flex-1 items-center gap-1.5"><span className="font-bold text-blue-900">الفرع المستلم:</span>
+                    <select aria-label="الفرع المستلم" className="h-8 min-w-0 flex-1 rounded border border-slate-300 bg-white px-2" value={purchaseBranchId} onChange={e=>changePurchaseBranch(e.target.value)}><option value="">اختر الفرع</option>{allowedPurchaseBranches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select>
+                  </label>
+                  <label className="flex min-w-[230px] flex-1 items-center gap-1.5"><span className="font-bold text-blue-900">مستودع الاستلام:</span>
+                    <select aria-label="مستودع الاستلام" className="h-8 min-w-0 flex-1 rounded border border-slate-300 bg-white px-2" value={purchaseWarehouseId} onChange={e=>setPurchaseWarehouseId(e.target.value)}><option value="">اختر المستودع</option>{eligiblePurchaseWarehouses.filter(w=>w.companyId===purchaseBranch?.companyId).map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select>
                   </label>
                 </div>
                 <label className="flex items-center gap-1.5">
@@ -1405,7 +1446,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                   setBankPurchasePayment(prev=>({...prev,amount:0}));
                 }}
                 onCancel={closePurchaseCashier}
-                valid={!purchaseSaveBusy&&purchaseTotals.valid&&!!purchaseBreakdown&&validPurchasePayment}
+                valid={!purchaseSaveBusy&&!!selectedPurchaseCounterparty&&!!purchaseBranch&&!!purchaseWarehouse&&purchaseTotals.valid&&!!purchaseBreakdown&&validPurchasePayment}
               />
                 </div>
               </div>
@@ -1484,7 +1525,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                   >
                     <option value="">إرجاع عام مباشر بدون فاتورة</option>
                     {purchases
-                      .filter(p => !returnSupplierId || p.supplierId === returnSupplierId)
+                      .filter(p => (!p.counterpartyType||p.counterpartyType==='supplier')&&(!p.warehouseId||warehouses.length===1)&&(!returnSupplierId || p.supplierId === returnSupplierId))
                       .map(p => (
                         <option key={p.id} value={p.id}>
                           {p.invoiceNumber} - {p.date} ({p.totalAmount} {p.currency})

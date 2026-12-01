@@ -93,10 +93,11 @@ export const PurchasePrintModal: React.FC = () => {
             }
           />
 
+          {!isReturn&&selectedPurchaseForPrint?.warehouseName&&<div className="border border-slate-200 rounded px-3 py-2">الفرع المستلم: {selectedPurchaseForPrint.branchName} — مستودع الاستلام: {selectedPurchaseForPrint.warehouseName}</div>}
           {/* Supplier Info & Reason */}
           <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div>
-              <span className="text-[9px] text-slate-400 font-light font-semibold block">المورد / الجهة الموردة:</span>
+              <span className="text-[9px] text-slate-400 font-light font-semibold block">{!isReturn&&selectedPurchaseForPrint?.counterpartyType==='employee'?'الموظف':!isReturn&&selectedPurchaseForPrint?.counterpartyType==='customer'?'العميل':'المورد / الجهة الموردة'}:</span>
               <span className="font-bold text-slate-900 text-xs">{data.supplierName}</span>
             </div>
             {isReturn ? (

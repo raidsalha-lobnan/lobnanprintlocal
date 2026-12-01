@@ -444,6 +444,15 @@ export interface PurchaseInvoice {
   date: string;
   supplierId: string;
   supplierName: string;
+  counterpartyType?: 'supplier' | 'customer' | 'employee';
+  counterpartyId?: string;
+  counterpartyName?: string;
+  customerId?: string;
+  branchId?: string;
+  branchName?: string;
+  warehouseId?: string;
+  warehouseName?: string;
+  createdAt?: string;
   items: PurchaseItem[];
   subtotal: number;
   taxRate: number;

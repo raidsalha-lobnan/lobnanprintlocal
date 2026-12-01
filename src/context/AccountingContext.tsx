@@ -5817,7 +5817,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const hasInvoices = invoices.some(i =>
       i.customerId === id || i.subCustomerId === id ||
       ((i as Invoice & { counterpartyId?: string }).counterpartyId === id));
-    const hasPurchases = purchases.some(p => p.supplierId === id);
+    const hasPurchases = purchases.some(p => p.counterpartyType!=='employee'&&(p.counterpartyId||p.supplierId) === id);
     const hasReturns = purchaseReturns.some(r => r.supplierId === id) ||
       salesReturns.some(r => r.customerId === id);
     const hasVouchers = vouchers.some(v => v.partyId === id);
@@ -9008,13 +9008,16 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if(!unifiedRepoRef.current)throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED: لا يمكن حفظ فواتير المشتريات قبل جاهزية قاعدة الجهاز المحلية.');
 
     const repo=unifiedRepoRef.current;
-    const snapshot=await repo.getLocalDb().listVisibleGrouped(['purchases','inventory','parties','treasuries','accounts']);
+    const snapshot=await repo.getLocalDb().listVisibleGrouped(['purchases','inventory','parties','treasuries','accounts','employees','branches','warehouses']);
     const values=<T,>(entity:string)=>snapshot[entity].map(row=>row.value as unknown as T);
     const purchases=values<PurchaseInvoice>('purchases');
     const inventory=values<InventoryItem>('inventory');
     const parties=values<Party>('parties');
     const treasuries=values<Treasury>('treasuries');
     const accounts=values<Account>('accounts');
+    const employees=values<Employee>('employees');
+    const purchaseBranches=values<Branch>('branches');
+    const purchaseWarehouses=values<Warehouse>('warehouses');
     const accountIds=new Map<string,string>(snapshot.accounts.map(row=>[String(row.value?.code),String(row.id)]));
     const id = 'pur-' + crypto.randomUUID();
     const curYear = new Date().getFullYear();
@@ -9087,9 +9090,22 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       Math.abs(lineNetTotal+landedCharges-sourceSubtotal)>0.011||
       (basePaidAmount>0&&invoiceData.paymentMethod==='credit'))
       throw new Error('إجمالي فاتورة المشتريات أو المبلغ المدفوع أو سعر الصرف غير متوازن.');
-    if(!parties.some(p=>p.id===invoiceData.supplierId&&
-      (p.type==='supplier'||p.type==='both')))
-      throw new Error('المورد غير موجود في السجل المعتمد.');
+    const counterpartyType=invoiceData.counterpartyType||'supplier';
+    const counterpartyId=invoiceData.counterpartyId||invoiceData.supplierId;
+    if(!['customer','supplier','employee'].includes(counterpartyType))throw Error('نوع الطرف غير صالح.');
+    const counterparty=counterpartyType==='employee'
+      ?employees.find(e=>e.id===counterpartyId&&e.status!=='terminated')
+      :parties.find(p=>p.id===counterpartyId&&(p.type===counterpartyType||p.type==='both'));
+    if(!counterparty)throw Error('الطرف غير موجود في السجل المعتمد.');
+    if(counterpartyType==='customer'&&(counterparty.code==='CUST-0001'||['pt-cust-1','cust-0001','c-0001','1'].includes(counterpartyId.toLowerCase())))
+      throw Error('اختر حساب عميل فعليًا، وليس حساب الكاشير النقدي العام.');
+    const branch=purchaseBranches.find(b=>b.id===(invoiceData.branchId||activeBranchId)&&b.status==='active');
+    if(!branch||!canAccessBranch(branch.id))throw Error('اختر فرعًا نشطًا مصرحًا به.');
+    const eligibleWarehouses=purchaseWarehouses.filter(w=>w.branchId===branch.id&&w.companyId===branch.companyId&&w.status==='active');
+    const warehouse=eligibleWarehouses.find(w=>w.id===(invoiceData.warehouseId||activeWarehouseId))||
+      (!invoiceData.warehouseId&&eligibleWarehouses.length===1?eligibleWarehouses[0]:undefined);
+    if(!warehouse)throw Error('اختر مستودع الاستلام النشط التابع للفرع.');
+
     const baseSubtotal=Number((sourceSubtotal*exchangeRate).toFixed(2));
     // Convert the document total once, then split rounded base amounts.
     // This prevents a 0.01 imbalance between purchases, VAT and payments.
@@ -9150,6 +9166,13 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       ...invoiceData,
       id,
       invoiceNumber,
+      counterpartyType,counterpartyId,counterpartyName:counterparty.name,
+      supplierId:counterpartyType==='supplier'?counterpartyId:'',
+      supplierName:counterparty.name,
+      customerId:counterpartyType==='customer'?counterpartyId:undefined,
+      employeeId:counterpartyType==='employee'?counterpartyId:undefined,
+      branchId:branch.id,branchName:branch.name,warehouseId:warehouse.id,warehouseName:warehouse.name,warehouse:warehouse.name,
+      createdAt:new Date().toISOString(),
       currency: invoiceData.currency || settings.baseCurrencyCode || 'ILS',
       currencySymbol: invoiceData.currencySymbol || settings.currency || '₪',
       exchangeRate,
@@ -9160,7 +9183,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
 
 
-    const changes=buildPurchasePostingChanges({newPur,groupedItems,stockValuesBase,inventory,parties,accounts,accountIds,currencies,verifiedPayments,baseTotalAmount,baseSubtotal,baseTaxAmount,unpaidBase,now:new Date().toISOString()});
+    const changes=buildPurchasePostingChanges({newPur,groupedItems,stockValuesBase,inventory,parties,accounts,accountIds,currencies,verifiedPayments,baseTotalAmount,baseSubtotal,baseTaxAmount,unpaidBase,now:new Date().toISOString(),warehouses:purchaseWarehouses});
     // Compare the baseline in the same IndexedDB write transaction that enqueues
     // the command, so a second browser tab cannot silently overwrite a purchase.
     const expectedValues=new Map(changes.map(change=>[recordKey(change.entity,change.id),
@@ -9540,6 +9563,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     // durable repository has not been opened and verified.
     if(!unifiedRepoRef.current)throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED: لا يمكن حفظ مردودات المشتريات قبل جاهزية قاعدة الجهاز المحلية.');
 
+    const linked=purchases.find(p=>p.id===returnData.purchaseInvoiceId);
+    if(linked&&((linked.counterpartyType&&linked.counterpartyType!=='supplier')||(linked.warehouseId&&warehouses.length>1)))throw Error('المرتجع يتطلب مسارًا مطابقًا للطرف والمستودع الأصلي.');
     const id = 'prn-' + Date.now();
     const curYear = new Date().getFullYear();
     const prnPrefix = `PRN-${curYear}-`;

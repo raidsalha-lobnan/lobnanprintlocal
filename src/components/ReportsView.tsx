@@ -542,7 +542,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     }>();
 
     purchases.forEach(pur => {
-      const isMatch = (pur.supplierId && targetSuppIds.has(pur.supplierId)) || (pur.supplierName === supp.name);
+      const isMatch = pur.counterpartyType ? pur.counterpartyType==='supplier' && targetSuppIds.has(pur.counterpartyId||pur.supplierId) : (pur.supplierId && targetSuppIds.has(pur.supplierId)) || (pur.supplierName === supp.name);
       if (!isMatch) return;
       if (fromDate && pur.date < fromDate) return;
       if (toDate && pur.date > toDate) return;

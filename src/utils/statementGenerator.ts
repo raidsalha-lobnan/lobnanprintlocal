@@ -383,7 +383,7 @@ export function generateAccountStatement(params: {
 
   // 4. Purchases (for suppliers)
   purchases.forEach(pur => {
-    if (pur.supplierId === party.id) {
+    if (pur.counterpartyType!=='employee' && (pur.counterpartyId||pur.supplierId) === party.id) {
       const purItems: StatementItemDetail[] = (pur.items || []).map(it => ({
         itemName: it.itemName,
         quantity: it.quantity,
@@ -415,10 +415,10 @@ export function generateAccountStatement(params: {
         totalAmount: pur.totalAmount,
         items: purItems,
         debit: 0,
-        credit: pur.baseTotalAmount || pur.totalAmount
+        credit: pur.baseTotalAmount ?? pur.totalAmount*(pur.exchangeRate||1)
       });
 
-      const paidInPur = pur.basePaidAmount !== undefined ? pur.basePaidAmount : (pur.paidAmount || 0);
+      const paidInPur = pur.basePaidAmount ?? (pur.paidAmount || 0)*(pur.exchangeRate||1);
       if (paidInPur > 0) {
         allTx.push({
           id: `${pur.id}-pmt`,
@@ -429,7 +429,7 @@ export function generateAccountStatement(params: {
           type: 'payment',
           category: 'disbursement',
           typeLabel: 'سند صرف',
-          description: `سداد مسدد للمورد (${pur.paymentMethod === 'cash' ? 'نقداً' : 'تحويل بنكي'})`,
+          description: `سداد قيمة مشتريات للطرف (${pur.paymentMethod === 'cash' ? 'نقداً' : 'تحويل بنكي'})`,
           paymentMethod: pur.paymentMethod,
           paymentMethodLabel: pur.paymentMethod === 'cash' ? 'نقداً (الصندوق)' : 'تحويل بنكي',
           voucherNotes: pur.notes,
@@ -1065,7 +1065,9 @@ export function generateEmployeeStatement(params: {
 
   // 5. Payment & Receipt Vouchers (سندات الصرف والقبض المرتبطة برقم الموظف)
   vouchers.forEach(vch => {
-    const matches = isMatched(vch.partyId, vch.partyName, vch.description, vch.employeeId);
+    // Linked purchase payments are already represented in the purchase document.
+    if(vch.relatedDocType==='purchase'&&(vch.id.startsWith('vch-pur-')||vch.id.startsWith('vch-mini-'))&&purchases.some(p=>p.id===vch.relatedDocId))return;
+    const matches = vch.partyType ? vch.partyType==='employee'&&(vch.employeeId||vch.partyId)===empId : isMatched(vch.partyId, vch.partyName, vch.description, vch.employeeId);
     if (!matches) return;
 
     const alreadyLogged = allTx.some(t => t.id === vch.id || (t.refNum && t.refNum === vch.voucherNumber));
@@ -1248,7 +1250,7 @@ export function generateEmployeeStatement(params: {
 
   // 7. Purchase Invoices (فواتير المشتريات والتوريدات المرتبطة برقم الموظف)
   purchases.forEach(p => {
-    const isLinked = isMatched(p.supplierId, p.supplierName, p.notes, p.employeeId);
+    const isLinked = p.counterpartyType ? p.counterpartyType==='employee'&&(p.counterpartyId||p.employeeId)===empId : isMatched(p.supplierId, p.supplierName, p.notes, p.employeeId);
     if (!isLinked) return;
 
     const desc = p.notes || '';
@@ -1278,7 +1280,7 @@ export function generateEmployeeStatement(params: {
       type: 'purchase',
       typeLabel: 'فاتورة مشتريات / توريد',
       description: desc,
-      entitlement: p.totalAmount,
+      entitlement: p.baseTotalAmount??p.totalAmount*(p.exchangeRate||1),
       advance: 0,
       deduction: 0,
       disbursement: 0,
@@ -1288,7 +1290,8 @@ export function generateEmployeeStatement(params: {
     });
 
     // Immediate payment reimbursed to employee
-    if ((p.paidAmount || 0) > 0) {
+    const purchasePaid=p.basePaidAmount??(p.paidAmount||0)*(p.exchangeRate||1);
+    if (purchasePaid > 0) {
       allTx.push({
         id: `${p.id}-pmt`,
         date: p.date,
@@ -1299,7 +1302,7 @@ export function generateEmployeeStatement(params: {
         entitlement: 0,
         advance: 0,
         deduction: 0,
-        disbursement: p.paidAmount
+        disbursement: purchasePaid
       });
     }
   });
