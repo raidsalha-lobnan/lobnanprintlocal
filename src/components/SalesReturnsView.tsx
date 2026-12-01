@@ -32,6 +32,7 @@ export const SalesReturnsView: React.FC = () => {
   const {
     salesReturns,
     createSalesReturn,
+    createLinkedSalesReturnAtomic,
     deleteSalesReturn,
     selectedSalesReturnForPrint,
     setSelectedSalesReturnForPrint,
@@ -152,7 +153,8 @@ export const SalesReturnsView: React.FC = () => {
   };
 
   // Submit return
-  const handleCreateReturn = (e: React.FormEvent) => {
+  const returnLock=React.useRef(false);
+  const handleCreateReturn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCustomerId) {
       alert('يرجى اختيار العميل أولاً');
@@ -166,7 +168,10 @@ export const SalesReturnsView: React.FC = () => {
     const customer = parties.find(p => p.id === selectedCustomerId);
     const selectedInv = invoices.find(i => i.id === selectedInvoiceId);
 
-    const newReturn = createSalesReturn({
+    if(returnLock.current)return;
+    returnLock.current=true;
+    try{
+    const newReturn = selectedInvoiceId?await createLinkedSalesReturnAtomic({invoiceId:selectedInvoiceId,date:returnDate,items:itemsToReturn.filter(i=>i.quantity>0).map(i=>({itemId:i.itemId,quantity:i.quantity})),settlementType,treasuryAccountCode:settlementType==='cash_refund'?'CASH-1101':settlementType==='bank_refund'?treasuryCode:undefined,notes:returnNotes}):createSalesReturn({
       date: returnDate,
       customerId: selectedCustomerId,
       customerName: customer?.name || 'عميل نقدي',
@@ -191,6 +196,7 @@ export const SalesReturnsView: React.FC = () => {
 
     // Open print preview
     setSelectedSalesReturnForPrint(newReturn);
+    }catch(error){alert('تعذر اعتماد المرتجع: '+String(error));}finally{returnLock.current=false;}
   };
 
   // Filtered sales returns
@@ -794,9 +800,17 @@ export const SalesReturnsView: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL: PRINT SALES RETURN / CREDIT NOTE */}
-      {selectedSalesReturnForPrint && (
-        <div data-pdf-document className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto print:p-0 print:bg-white print:static print:h-auto">
+    </div>
+  );
+};
+
+
+export const SalesReturnPrintModal:React.FC=()=>{
+ const {selectedSalesReturnForPrint:selection,setSelectedSalesReturnForPrint,salesReturns,settings,currentUser}=useAccounting();
+ const selectedSalesReturnForPrint=salesReturns.find(r=>r.id===selection?.id)||selection;
+ if(!selectedSalesReturnForPrint)return null;
+ const pending=selectedSalesReturnForPrint.returnNumber.startsWith('TEMP-');
+ return (<div data-pdf-document className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto print:p-0 print:bg-white print:static print:h-auto">
           <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col max-h-[92vh] print:max-h-none print:shadow-none print:border-none print:w-full">
             {/* Controls Bar (hidden during print) */}
             <div className="bg-slate-900 text-white px-5 py-3 flex items-center justify-between print:hidden">
@@ -809,9 +823,9 @@ export const SalesReturnsView: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-2">
-                <ReportPdfButton filename={invoicePdfFilename(selectedSalesReturnForPrint.returnNumber,selectedSalesReturnForPrint.customerName)} selector="[data-pdf-document]" scope="[data-pdf-document]" />
+                {!pending&&<ReportPdfButton filename={invoicePdfFilename(selectedSalesReturnForPrint.returnNumber,selectedSalesReturnForPrint.customerName)} selector="[data-pdf-document]" scope="[data-pdf-document]" />}
                 <button
-                  onClick={() => window.print()}
+                  disabled={pending} onClick={() => {if(!pending)window.print();}}
                   className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
                 >
                   <Printer className="w-4 h-4" />
@@ -834,7 +848,7 @@ export const SalesReturnsView: React.FC = () => {
                 subtitle="Tax Credit Note - Sales Return"
                 docNumber={selectedSalesReturnForPrint.returnNumber}
                 docDate={selectedSalesReturnForPrint.date}
-                badge="إشعار دائن ضريبي معتمد"
+                badge={pending?'بانتظار الرقم الرسمي':'إشعار دائن ضريبي معتمد'}
               />
 
               {/* Customer and Reference Details */}
@@ -944,8 +958,5 @@ export const SalesReturnsView: React.FC = () => {
               </div>
             </div>
           </div>
-        </div>
-      )}
-    </div>
-  );
+        </div>);
 };

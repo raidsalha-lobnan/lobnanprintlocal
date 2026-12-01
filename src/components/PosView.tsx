@@ -1,3 +1,7 @@
+import {CashierOperationButton} from './pos/CashierOperationButton';
+import {CashierLinkedReturnPanel} from './pos/CashierLinkedReturnPanel';
+import {PurchasesView} from './PurchasesView';
+import {nextCashierOperation,type CashierOperation} from '../utils/cashierOperationMode';
 import {PosQuotationsSidebar} from './pos/PosQuotationsSidebar';
 import {activeDraftStorage,flushActiveDraft,activeDraftFailed} from '../services/localActiveDrafts';
 import {readLocalHeldCache,checkpointLocalHeld,reconcileLocalHeld,confirmLocalHeld,removeLocalHeld,isHeldTransportUnavailable} from '../services/localHeldCache';
@@ -322,10 +326,23 @@ const parseThumbnails = (val?: string): string[] => {
 export const PosView: React.FC = () => {
   const {currentUser} = useAccounting();
   if (!currentUser?.id || currentUser.id === 'session-not-verified') return <div role="status">جارٍ تحميل حساب الكاشير…</div>;
-  return <CashierSession key={currentUser.id} ownerId={currentUser.id} />;
+  return <CashierModeSession key={currentUser.id} ownerId={currentUser.id} />;
 };
 
-const CashierSession: React.FC<{ownerId: string}> = ({ownerId}) => {
+const CashierModeSession:React.FC<{ownerId:string}>=({ownerId})=>{
+  const {hasPermission}=useAccounting();
+  const [mode,setMode]=useState<CashierOperation>('sale');
+  const allowed=new Set<CashierOperation>(['sale']);
+  if(hasPermission('add')&&hasPermission('edit')&&hasPermission('view_accounting')&&hasPermission('view_inventory')){
+    allowed.add('purchase');allowed.add('purchaseReturn');if(hasPermission('view_invoices'))allowed.add('saleReturn');
+  }
+  const cycle=()=>setMode(m=>nextCashierOperation(m,allowed));
+  if(mode==='purchase'&&allowed.has(mode))return <PurchasesView key={mode} initialTab="invoices" cashierCycle={cycle} cashierClose={()=>setMode('sale')}/>;
+  if((mode==='saleReturn'||mode==='purchaseReturn')&&allowed.has(mode))return <CashierLinkedReturnPanel key={mode} mode={mode} ownerId={ownerId} onCycle={cycle} onClose={()=>setMode('sale')}/>;
+  return <CashierSession ownerId={ownerId} onCycleOperation={cycle}/>;
+};
+
+const CashierSession: React.FC<{ownerId: string;onCycleOperation:()=>void}> = ({ownerId,onCycleOperation}) => {
   const {
     inventory,
     parties,
@@ -4029,9 +4046,16 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     }
   };
 
+  const cycleCashierOperation=async()=>{
+    if(posSaveUiInFlightRef.current||heldOperationRef.current||pendingGalleryUploadsRef.current>0||selectedInvoiceForPrint||newInvoiceConfirmation||leaveTargetTab)return;
+    const dirty=!!currentEditingInvoiceIdRef.current||!!editingPosInvoiceId||tableLines.some(l=>!!l.itemName?.trim()||Number(l.unitPrice||0)>0||Number(l.total||0)>0)||!!invoiceNotes.trim()||!!paymentNotes.trim()||!!subCustomerName.trim()||!!subCustomerId||!!customCustomerText.trim()||Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0||Number(additionalCharges||0)!==0||Number(overallDiscount||0)!==0|| (!!selectedCustomerId&&!customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1')));
+    if(dirty){alert('احفظ الفاتورة الحالية أو علّقها أو ألغها أولًا قبل تبديل نوع العملية.');return;}
+    try{const blank=JSON.stringify({ownerId,tableLines:[]});activeDraftStorage.setItem(POS_FULL_DRAFT_KEY,blank);if(activeDraftStorage.getItem(POS_FULL_DRAFT_KEY)!==blank)throw Error('DRAFT_NOT_CONFIRMED');await flushActiveDraft(POS_FULL_DRAFT_KEY);}catch{alert('تعذر تأكيد المسودة المحلية؛ بقيت العملية الحالية.');return;}
+    onCycleOperation();
+  };
   if (isPhone && !forceDesktopMode) {
     return (
-      <MobilePosView
+      <MobilePosView onCycleOperation={onCycleOperation}
         onSwitchToDesktop={() => {
           setForceDesktopMode(true);
           sessionStorage.setItem('pos_force_desktop', 'true');
@@ -4133,6 +4157,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         }}
       />
       
+      {!posLayoutConfig.showCustomerHeader&&<div className="absolute top-1 left-1 z-20"><CashierOperationButton mode="sale" onCycle={()=>void cycleCashierOperation()} disabled={isPostingCloudInvoice||heldBusy}/></div>}
       {/* شاشة رقمية للإجمالي */}
       <DraggableDigitalDisplay amount={calculatedTotalAmount} />
 
@@ -4501,6 +4526,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
           <div className="bg-white/90 border border-slate-300 rounded-lg p-1 mb-1 shadow-2xs w-full min-w-0">
             <div className="flex flex-nowrap items-center justify-start gap-1 text-xs w-full min-w-0 overflow-x-auto pb-0.5">
               
+              <CashierOperationButton mode="sale" onCycle={()=>void cycleCashierOperation()} disabled={isPostingCloudInvoice||heldBusy}/>
               {/* 1. رقم الفاتورة (تسلسلي موحد غير مكرر لكل حالات الفاتورة يصدر بعد إتمام الحفظ) */}
               <div className="flex items-center gap-1 bg-slate-50 border border-slate-300 rounded-lg px-1.5 py-0.5 shrink-0 whitespace-nowrap">
                 <span className="font-bold text-slate-700 text-xs shrink-0">رقم الفاتورة:</span>

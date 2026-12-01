@@ -1,6 +1,8 @@
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {ReportsView} from '../src/components/ReportsView';
+import {PurchasePrintModal} from '../src/components/PurchasePrintModal';
+import {SalesReturnPrintModal} from '../src/components/SalesReturnsView';
 import {VoucherPrintModal} from '../src/components/VoucherPrintModal';
 import {SalesInvoicePrintPage} from '../src/components/SalesInvoicePrintPage';
 import {PrintHeader} from '../src/components/common/PrintHeader';
@@ -39,7 +41,7 @@ export function renderReport(snapshot,options={}){
 
 /** Use the original components and shared physical row pagination, not a second financial template. */
 export function renderDocument(snapshot:any,kind:string,record:any){
- globalThis.__reportSnapshot={...snapshot,selectedVoucherForPrint:kind==='voucher'?record:null};
+ globalThis.__reportSnapshot={...snapshot,selectedVoucherForPrint:kind==='voucher'?record:null,selectedPurchaseForPrint:kind==='purchase'?record:null,selectedReturnForPrint:kind==='purchaseReturn'?record:null,selectedSalesReturnForPrint:kind==='saleReturn'?record:null};
  try{
   if(kind==='voucher')return {html:renderToStaticMarkup(React.createElement(VoucherPrintModal)),filename:(record.type==='payment'?'سند صرف - ':'سند قبض - ')+record.voucherNumber+'.pdf',script:"document.documentElement.dataset.printReady='true';",css:''};
   if(kind==='clearing'){
@@ -48,6 +50,7 @@ export function renderDocument(snapshot:any,kind:string,record:any){
    const html=renderToStaticMarkup(<div id="clearing-print-document" className="clearing-paper"><PrintHeader showBorder={false}/><div dangerouslySetInnerHTML={{__html:renderClearingBody(record,snapshot.settings.currency,status)}}/><div className="clr-sign"><div>توقيع الطرف الأول<span className="clr-line"/></div><div>توقيع الطرف الثاني<span className="clr-line"/></div><div>الختم والتوقيع<span className="clr-line"/><div className="clr-stamp"><OfficialStamp size="3.5cm"/></div></div></div><div className="clr-foot">تسوية محاسبية دون حركة نقدية أو بنكية.</div></div>);
    return {html,filename:clearingPdfFilename(record),script:"document.documentElement.dataset.printReady='true';",css:CLEARING_PRINT_CSS};
   }
+  if(['purchase','purchaseReturn','saleReturn'].includes(kind))return {html:renderToStaticMarkup(React.createElement(kind==='saleReturn'?SalesReturnPrintModal:PurchasePrintModal)),filename:invoicePdfFilename(record.returnNumber||record.invoiceNumber,record.customerName||record.supplierName),script:"document.documentElement.dataset.printReady='true';",css:''};
   if(kind!=='invoice')throw Error('OFFICIAL_DOCUMENT_KIND_INVALID');
   const html=renderToStaticMarkup(<div className="sales-invoice-print-root sales-invoice-portrait" dir="rtl"><div className="sales-invoice-print-wrap"><SalesInvoicePrintPage invoice={record} items={record.items||[]} startIndex={0} pageIndex={0} pageCount={1} currency={record.currencySymbol||snapshot.settings.currency} treasuries={snapshot.treasuries} compact={false} isDraft={false}/></div></div>);
   // Measure the same component's rows at physical A4 width after fonts load.

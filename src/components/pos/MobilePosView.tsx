@@ -1,3 +1,4 @@
+import {CashierOperationButton} from './CashierOperationButton';
 import {activeDraftStorage,flushActiveDraft,activeDraftFailed,mobileDraftRecovery} from '../../services/localActiveDrafts';
 import {readLocalHeldCache,checkpointLocalHeld,reconcileLocalHeld,confirmLocalHeld,removeLocalHeld,isHeldTransportUnavailable} from '../../services/localHeldCache';
 import {posDraftStorageKey} from '../../utils/posDraftStorageKey';
@@ -56,6 +57,7 @@ import {listCentralHeldInvoices,saveCentralHeldInvoice,deleteCentralHeldInvoice}
 
 interface MobilePosViewProps {
   onSwitchToDesktop?: () => void;
+  onCycleOperation?:()=>void;
 }
 
 export interface MobileCartItem {
@@ -88,7 +90,7 @@ export interface MobileHeldInvoice {
   localOnly?: boolean;
 }
 
-export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop }) => {
+export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,onCycleOperation }) => {
   const {
     inventory,
     parties,
@@ -1220,6 +1222,13 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop 
     }
   };
 
+  const cycleCashierOperation=async()=>{
+    if(!onCycleOperation||onlineInvoicePostingService.isPostingBusy()||heldOperationRef.current||leaveTargetTab||isPaymentModalOpen)return;
+    const dirty=cart.length>0||!!invoiceNotes.trim()||!!customSubCustomerName.trim()||Number(globalDiscount||0)!==0||Number(paidAmountInput||0)!==0||!!selectedCustomerId||!!selectedSubCustomerId||(customerNameInput.trim()!==''&&customerNameInput.trim()!=='زبون نقدي / عام');
+    if(dirty){alert('احفظ الفاتورة أو علّقها أو ألغها أولًا قبل تبديل العملية.');return;}
+    try{activeDraftStorage.setItem(MOBILE_POS_DRAFT_KEY,'{}');if(activeDraftStorage.getItem(MOBILE_POS_DRAFT_KEY)!=='{}')throw Error('DRAFT_NOT_CONFIRMED');await flushActiveDraft(MOBILE_POS_DRAFT_KEY);}catch{alert('تعذر تأكيد المسودة المحلية.');return;}
+    onCycleOperation();
+  };
   return (
     <div className="flex flex-col h-full bg-[#f1f5f9] w-full overflow-hidden text-slate-800 selection:bg-blue-500 selection:text-white" dir="rtl">
       {draftStorageFailed&&<div role="alert" className="bg-amber-100 text-red-800 p-2 text-xs">تعذّر تأكيد حفظ المسودة محلياً. لا تغلق الكاشير قبل حفظها أو تعليقها بنجاح.</div>}
@@ -1244,6 +1253,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop 
             </button>
 
             {/* شبكة الأزرار على سطرين متجانبين */}
+            {onCycleOperation&&<CashierOperationButton mode="sale" onCycle={()=>void cycleCashierOperation()} disabled={heldBusy}/>}
             <div className="grid grid-rows-2 grid-flow-col auto-cols-fr gap-1 flex-1 min-w-0">
               {/* Row 1, Col 1: تعليق الفاتورة */}
               <button

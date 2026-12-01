@@ -1,4 +1,5 @@
 import {peekPurchaseNumber} from './purchase-numbering.mjs';
+import {returnType,normalizeMiniReturnBody,commitMiniReturn,listMiniReturnSources} from './telegram-mini-returns.mjs';
 import crypto from 'node:crypto';
 import {commitMiniVoucher} from './telegram-mini-vouchers.mjs';
 import {postAccountTransfer} from './account-transfer-posting.mjs';
@@ -54,6 +55,7 @@ export function normalizeMiniSaleBody(body){
  if(!body||typeof body!=='object'||Array.isArray(body))
   fail('MINI_POS_INVALID_DRAFT');
  const documentType=body.documentType||'sale';
+ if(returnType(documentType))return normalizeMiniReturnBody(body);
  if(!['sale','print','purchase','expense'].includes(documentType))fail('MINI_POS_DOCUMENT_TYPE_NOT_IMPLEMENTED',409);
  const items=body.items;
  if(!Array.isArray(items)||items.length<1||items.length>25)
@@ -268,6 +270,8 @@ export class TelegramMiniPos {
   return {ok:true,linked:true,linkExpires:false,appUserId:auth.user.id,telegramUserId:auth.telegramUserId,displayName:auth.user.name||auth.name,
    parties,subCustomers,suppliers,employees,expenseAccounts,treasuries,warehouses,
    canPurchases:auth.access.can('view_inventory')&&auth.access.can('view_accounting')&&auth.access.can('add')&&warehouses.length===1,
+   canSalesReturns:auth.access.can('view_invoices')&&auth.access.can('view_inventory')&&auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('edit'),
+   canPurchaseReturns:auth.access.can('view_inventory')&&auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('edit'),
    canExpenses:auth.access.can('view_accounting')&&auth.access.can('add'),
    canReceipts:auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('create_receipt'),
    canPayments:auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('create_payment'),
@@ -308,6 +312,7 @@ export class TelegramMiniPos {
   const items=page.filter(x=>x.value&&x.value._deleted!==true&&auth.access.canRead('inventory',x.value,x.record_id)).map(x=>({id:x.record_id,name:x.value.name,code:x.value.code,barcode:x.value.barcode||'',sellingPrice:Number(x.value.sellingPrice||0),purchasePrice:Number(x.value.purchasePrice||0),stockQuantity:Number(x.value.stockQuantity||0),category:x.value.category,unit:x.value.unit||'',unitCalculationType:x.value.unitCalculationType||'unit'}));
   return {ok:true,items,nextCursor:result.rows.length>200?page.at(-1).record_id:null};
  }
+ async returnSources(initData,type){const auth=await this.session(initData);return listMiniReturnSources(this,auth,type);}
  async search(initData,query){
   const auth=await this.session(initData);
   const q=text(query,60);
@@ -382,6 +387,7 @@ export class TelegramMiniPos {
     [this.workspace,draftId,auth.telegramUserId,auth.user.id]);
    if(!r.rows.length)fail('MINI_POS_DRAFT_NOT_FOUND',404);
    const draft=r.rows[0];
+   if(returnType(draft.body?.documentType))return commitMiniReturn(this,client,auth,draftId,draft);
    if((draft.body?.documentType||'sale')==='print')
     return this.commitPrintOrderInTx(client,auth,draftId,draft);
    if(['purchase','expense'].includes(draft.body?.documentType))

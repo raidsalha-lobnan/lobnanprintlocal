@@ -216,19 +216,20 @@ const srv=http.createServer(async(req,res)=>{
        }
        if(method==='bootstrap')return json(res,200,await telegramMiniPos.bootstrap(data?.initData),cors);
       if(method==='search')return json(res,200,await telegramMiniPos.search(data?.initData,data?.query),cors);
+      if(method==='return/sources')return json(res,200,await telegramMiniPos.returnSources(data?.initData,data?.documentType),cors);
       if(method==='catalog')return json(res,200,await telegramMiniPos.offlineCatalog(data?.initData,data?.cursor,data?.expectedOwner),cors);
       if(method==='customer/create')return json(res,200,await telegramMiniPos.createCustomer(data?.initData,data?.customer),cors);
       if(method==='draft')return json(res,200,await telegramMiniPos.saveDraft(data?.initData,data?.draftId,data?.body),cors);
       if(method==='commit')return json(res,200,await telegramMiniPos.commit(data?.initData,data?.draftId),cors);
       if(method==='document/pdf'){
        const auth=await telegramMiniPos.session(data?.initData),kind=data?.kind,draftId=data?.draftId;
-       if(typeof draftId!=='string'||!/^[0-9a-f-]{36}$/i.test(draftId)||!['invoice','voucher','clearing'].includes(kind))throw new InputError('MINI_PDF_DOCUMENT_INVALID',422);
-       const id=(kind==='invoice'?'inv-pos-':kind==='voucher'?'vch-tg-':'clr-transfer-')+draftId;
-       const entity=kind==='invoice'?'invoices':kind==='voucher'?'vouchers':'debtClearings';
+       if(typeof draftId!=='string'||!/^[0-9a-f-]{36}$/i.test(draftId)||!['invoice','purchase','saleReturn','purchaseReturn','voucher','clearing'].includes(kind))throw new InputError('MINI_PDF_DOCUMENT_INVALID',422);
+       const id=({invoice:'inv-pos-',purchase:'pur-mini-',saleReturn:'srn-mini-',purchaseReturn:'prn-mini-',voucher:'vch-tg-',clearing:'clr-transfer-'})[kind]+draftId;
+       const entity=({invoice:'invoices',purchase:'purchases',saleReturn:'salesReturns',purchaseReturn:'purchaseReturns',voucher:'vouchers',clearing:'debtClearings'})[kind];
        const record=(await pool.query('SELECT value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',[WORKSPACE,entity,id])).rows[0]?.value;
        if(!record||!auth.access.canRead(entity,record,id))throw new InputError('MINI_PDF_DOCUMENT_NOT_AUTHORIZED',403);
        if(kind==='voucher'&&record.miniVoucherActor!==auth.user.id)throw new InputError('MINI_PDF_DOCUMENT_NOT_AUTHORIZED',403);
-       if(kind==='invoice'){
+       if(['invoice','purchase','saleReturn','purchaseReturn'].includes(kind)){
         const own=await pool.query("SELECT 1 FROM sync_telegram_pos_drafts WHERE workspace=$1 AND draft_id=$2 AND telegram_user_id=$3 AND app_user_id=$4 AND status='posted' AND invoice_id=$5",[WORKSPACE,draftId,auth.telegramUserId,auth.user.id,id]);
         if(!own.rows.length)throw new InputError('MINI_PDF_DOCUMENT_NOT_AUTHORIZED',403);
        }

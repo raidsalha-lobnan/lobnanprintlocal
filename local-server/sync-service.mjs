@@ -2,6 +2,8 @@ import {prepareRegistryEdit,applyRegistryItemChanges,bindRegisteredUnitForWrite}
 import {InputError, fingerprint, makeNumber, makeCursor, validateCommand} from './sync-domain.mjs';
 import {preserveOfficialInvoiceFields} from './invoice-amendments.mjs';
 import {claimNewPurchase,applyPurchaseClaim,preserveConfirmedPurchaseTransactionNumbers} from './purchase-numbering.mjs';
+import {claimAtomicReturn,applyReturnClaim} from './return-numbering.mjs';
+import {validateAtomicReturnFromSnapshot} from './atomic-return-validation.mjs';
 import {telegramRelevantChanges} from './telegram-delivery.mjs';
 import {receiptTelegramOutboxChanges} from './telegram-receipt-format.mjs';
 import {validateAtomicInvoicePosting} from './atomic-invoice-posting.mjs';
@@ -116,6 +118,8 @@ export class SyncService {
       const partyOnlyBulk=command.changes.length>10 &&
         command.changes.every(change=>change.entity==='parties');
       if(partyOnlyBulk) throw new InputError('BULK_PARTY_SNAPSHOT_REJECTED_USE_LEDGER_RECONCILIATION',409);
+      await validateAtomicReturnFromSnapshot(client,workspace,command);
+      const returnClaim=await claimAtomicReturn(client,workspace,command);
       const purchaseClaim=await claimNewPurchase(client,workspace,command);
       let nextInvoice=Number(ws.rows[0].next_invoice);
       const applied=[];
@@ -154,6 +158,8 @@ export class SyncService {
         if(change.entity==='purchases'&&old?.value?.invoiceNumber&&val?.invoiceNumber!==old.value.invoiceNumber)
           throw new InputError('OFFICIAL_PURCHASE_NUMBER_IMMUTABLE',409);
         val=applyPurchaseClaim(change,val,purchaseClaim);
+        val=applyReturnClaim(change,val,returnClaim);
+        if(['salesReturns','purchaseReturns'].includes(change.entity)&&old?.value?.postingVersion===2&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_RETURN_IMMUTABLE',409);
         if(change.entity==='treasuries')val=preserveConfirmedPurchaseTransactionNumbers(old?.value,val);
         if(change.entity==='purchaseReturns'&&actual===0&&val?.purchaseInvoiceId){
           const source=await client.query("SELECT value FROM sync_records WHERE workspace=$1 AND entity='purchases' AND record_id=$2",[workspace,val.purchaseInvoiceId]);

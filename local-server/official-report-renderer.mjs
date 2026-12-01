@@ -135,10 +135,10 @@ export async function generateOfficialReportPdf({pool,workspace,access,driveStor
 
 export async function generateOfficialDocumentPdf({pool,workspace,access,kind,id}){
  if(!access?.can('view')||!access.can('view_accounting'))throw Error('OFFICIAL_REPORT_PERMISSION_DENIED');
- const entity={invoice:'invoices',voucher:'vouchers',clearing:'debtClearings'}[kind];
+ const entity={invoice:'invoices',purchase:'purchases',saleReturn:'salesReturns',purchaseReturn:'purchaseReturns',voucher:'vouchers',clearing:'debtClearings'}[kind];
  if(!entity)throw Error('OFFICIAL_DOCUMENT_KIND_INVALID');
  const snapshot=await settingsAndRecords(pool,workspace,access),record=snapshot[entity].find(x=>x.id===id);
- if(!record||(kind==='invoice'&&record.workflowStatus==='quotation'))throw Error('OFFICIAL_DOCUMENT_NOT_AUTHORIZED');
+ if(!record||String(record.returnNumber||record.invoiceNumber||'').startsWith('TEMP-')||(kind==='invoice'&&record.workflowStatus==='quotation'))throw Error('OFFICIAL_DOCUMENT_NOT_AUTHORIZED');
  const runtime=await currentReportRuntime();
  if(typeof runtime.renderDocument!=='function')throw Error('REPORT_RUNTIME_REBUILD_REQUIRED');
  const result=runtime.renderDocument(snapshot,kind,record);

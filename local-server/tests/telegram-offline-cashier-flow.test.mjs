@@ -25,7 +25,7 @@ test('cached Telegram cashier opens during gateway failure, selects cash, saves 
  const user='123',owner='123:app-user';
  const cash={id:'cash',code:'CUST-0001',name:'الزبون النقدي'},other={id:'other',code:'CUST-0002',name:'عميل آخر'};
  const item={id:'paper',name:'ورق',code:'PRI-00001',unit:'قطعة',sellingPrice:10,purchasePrice:5,stockQuantity:12};
- const data={ok:true,linked:true,telegramUserId:user,appUserId:'app-user',parties:[other,cash],suppliers:[],employees:[],subCustomers:[],treasuries:[],warehouses:[],expenseAccounts:[],drafts:[],defaultCustomerId:other.id,vatRate:0};
+ const data={ok:true,linked:true,telegramUserId:user,appUserId:'app-user',parties:[other,cash],suppliers:[],employees:[],subCustomers:[],treasuries:[],warehouses:[],expenseAccounts:[],drafts:[],canSalesReturns:true,canPurchaseReturns:true,canPurchases:true,defaultCustomerId:other.id,vatRate:0};
  const elements=new Map(),get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id)};
  for(const id of ['cashier','success','notTelegram','pairPanel','sessionExpired','voucherPanel','launcherPanel'])get(id).classList.add('hidden');
  const storage=new Map([['lobnan:tg:cache:v1:'+user,JSON.stringify({data,items:[item],savedAt:Date.now()-29*24*3600000})],['telegram_pos_last_customer',other.id]]);
@@ -36,6 +36,8 @@ test('cached Telegram cashier opens during gateway failure, selects cash, saves 
   const body=JSON.parse(options.body);
   if(url.endsWith('/bootstrap'))return {ok:true,status:200,json:async()=>data};
   if(url.endsWith('/catalog'))return {ok:true,status:200,json:async()=>({ok:true,items:[item],nextCursor:null})};
+  if(url.endsWith('/return/sources'))return {ok:true,status:200,json:async()=>({ok:true,sources:[{id:'source-1',number:'INV-00000001',partyName:'Customer',date:'2026-01-01',items:[{itemId:'paper',itemName:'Paper',quantity:4,remaining:4,net:40,tax:0}]}]})};
+  if(url.endsWith('/queued/commit')&&['saleReturn','purchaseReturn'].includes(body.body.documentType)){commitCalls++;assert.equal(body.body.sourceId,'source-1');assert.equal(body.body.items[0].quantity,2);assert.equal(body.body.expectedTotal,20);return {ok:true,status:200,json:async()=>({ok:true,draftId:body.draftId,invoiceId:(body.body.documentType==='saleReturn'?'srn-mini-':'prn-mini-')+body.draftId,invoiceNumber:(body.body.documentType==='saleReturn'?'SRN-':'PRN-')+'00000001',customerName:'Customer',totalAmount:20})};}
   if(url.endsWith('/queued/commit')){commitCalls++;assert.equal(body.expectedOwner,owner);assert.equal(body.body.customerId,cash.id);assert.equal(body.body.paymentMethod,'credit');assert.equal(body.body.paidAmount,0);assert.equal(body.body.cashPaidAmount,0);assert.equal(body.body.bankPaidAmount,0);assert.equal(body.body._localPdf,undefined);return {ok:true,status:200,json:async()=>({ok:true,draftId:body.draftId,invoiceId:'inv-pos-'+body.draftId,invoiceNumber:'INV-00000999',customerName:cash.name,totalAmount:10})};}
   if(url.endsWith('/document/pdf')){pdfCalls++;assert.equal(records.get(owner+':'+body.draftId)?.status,'confirmed');return failPdf?{ok:false,status:500,json:async()=>({code:'SERVER_ERROR'})}:{ok:true,status:200,json:async()=>({ok:true})};}
   throw Error('unexpected request '+url);
@@ -74,4 +76,15 @@ test('cached Telegram cashier opens during gateway failure, selects cash, saves 
  failPdf=false;await get('invoicePdf').onclick();await wait(()=>records.get(pending.key)?.pdfDelivery?.status==='sent');assert.equal(pdfCalls,2);assert.equal(commitCalls,1);
  get('customer').value=other.id;get('newButton').fire('click');
  assert.equal(get('customer').value,cash.id);
+ for(const kind of ['saleReturn','purchaseReturn']){
+  await get('invoiceTypeButton').fire('click');
+  if(kind==='purchaseReturn'){assert.equal(get('invoiceTypeButton').dataset.operation,'saleReturn');await get('invoiceTypeButton').fire('click');assert.equal(get('invoiceTypeButton').dataset.operation,'purchase');await get('invoiceTypeButton').fire('click');}
+  assert.equal(get('invoiceTypeButton').dataset.operation,kind);
+  await wait(()=>get('returnSource').children.length>1);get('returnSource').value='source-1';get('returnSource').fire('change');
+  get('returnLines').events.input({target:{dataset:{returnItem:'paper'},value:'2'}});
+  await get('returnSavePdf').fire('click');
+  await wait(()=>[...records.values()].some(r=>r.body.documentType===kind&&r.status==='confirmed'&&r.pdfDelivery?.status==='sent'));
+  get('newButton').fire('click');assert.equal(get('invoiceTypeButton').dataset.operation,'sale');
+ }
+ assert.equal(commitCalls,3);assert.equal(pdfCalls,4);
 });

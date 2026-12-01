@@ -13,14 +13,14 @@ export const PurchasePrintModal: React.FC = () => {
     setSelectedPurchaseForPrint,
     selectedReturnForPrint,
     setSelectedReturnForPrint,
-    settings,purchases
+    settings,purchases,purchaseReturns
   } = useAccounting();
 
   if (!selectedPurchaseForPrint && !selectedReturnForPrint) return null;
 
   const isReturn = !!selectedReturnForPrint;
-  const data = selectedReturnForPrint || purchases.find(p=>p.id===selectedPurchaseForPrint?.id) || selectedPurchaseForPrint!;
-  const pendingPurchase=!isReturn&&'invoiceNumber' in data&&data.invoiceNumber.startsWith('TEMP-');
+  const data = (selectedReturnForPrint&&purchaseReturns.find(p=>p.id===selectedReturnForPrint.id))||selectedReturnForPrint || purchases.find(p=>p.id===selectedPurchaseForPrint?.id) || selectedPurchaseForPrint!;
+  const pendingPurchase=('returnNumber' in data?data.returnNumber:data.invoiceNumber).startsWith('TEMP-');
 
   const handlePrint = () => {
     if(pendingPurchase)return;
@@ -112,7 +112,7 @@ export const PurchasePrintModal: React.FC = () => {
                 <div>
                   <span className="text-[9px] text-slate-400 font-light font-semibold block">طريقة التسوية:</span>
                   <span className="font-semibold text-slate-800">
-                    {(data as any).settlementType === 'cash_refund' ? 'استرداد نقدي / بنكي' : 'تسوية على حساب الطرف'}
+                    {['cash_refund','bank_refund'].includes((data as any).settlementType) ? 'استرداد نقدي / بنكي' : 'تسوية على حساب الطرف'}
                   </span>
                 </div>
               </>

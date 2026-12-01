@@ -564,6 +564,12 @@ export interface SalesReturn {
   currencySymbol?: string;
   exchangeRate?: number;
   branchId?: string;
+  postingVersion?:2;
+  baseTotalAmount?:number;
+  originalCost?:number;
+  warehouseId?:string;
+  tempReturnNumber?:string;
+  isOfficial?:boolean;
 }
 
 export interface Party {

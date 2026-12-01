@@ -1,3 +1,4 @@
+import {CashierOperationButton} from './pos/CashierOperationButton';
 import {displayDocumentNumber, matchesDocumentNumber, displayDocumentReference} from '../utils/documentNumberDisplay';
 import React, { useState, useMemo } from 'react';
 import { DateInput } from '../components/common/DateInput';
@@ -49,9 +50,11 @@ import {calculateLinkedPurchaseReturn} from '../sync-next/linkedPurchaseReturn';
 
 interface PurchasesViewProps {
   initialTab?: 'suppliers' | 'invoices' | 'returns' | 'vouchers';
+  cashierCycle?:()=>void;
+  cashierClose?:()=>void;
 }
 
-export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'suppliers' }) => {
+export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'suppliers',cashierCycle,cashierClose }) => {
   const {
     purchases,
     purchaseReturns,
@@ -175,18 +178,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
   const previewPurchaseNumber = 'يُعتمد عند المزامنة';
 
   // Next purchase return number preview
-  const previewReturnNumber = useMemo(() => {
-    const currentYear = new Date().getFullYear();
-    const yearPrefix = `PRN-${currentYear}-`;
-    let maxSeq = 0;
-    purchaseReturns.forEach(r => {
-      if (r.returnNumber && r.returnNumber.startsWith(yearPrefix)) {
-        const seq = parseInt(r.returnNumber.substring(yearPrefix.length), 10);
-        if (!isNaN(seq) && seq > maxSeq) maxSeq = seq;
-      }
-    });
-    return `${yearPrefix}${String(Math.max(purchaseReturns.length + 1, maxSeq + 1)).padStart(4, '0')}`;
-  }, [purchaseReturns]);
+  const previewReturnNumber = 'تلقائي عند الاعتماد المركزي';
 
   const handleQuickAddPurchaseItem = async (name:string,index:number,price:number)=>{
     const trimmed=name.trim();if(!trimmed)return;
@@ -275,7 +267,10 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
     cashPurchasePayment.amount!==0||bankPurchasePayment.amount!==0||
     overallPurchaseDiscount!==0||purchaseAdditionalCharges!==0;
   const confirmPurchaseDiscard=()=>!purchaseSaveLock.current&&(!hasPurchaseDraft||window.confirm('هل تريد إلغاء مدخلات فاتورة المشتريات الحالية؟'));
-  const closePurchaseCashier=()=>{if(confirmPurchaseDiscard())setShowNewPurchaseModal(false);};
+  const closePurchaseCashier=()=>{if(confirmPurchaseDiscard()){setShowNewPurchaseModal(false);cashierClose?.();}};
+  const cyclePurchaseCashier=()=>{if(purchaseSaveLock.current)return;if(hasPurchaseDraft){alert('احفظ فاتورة المشتريات أو علّقها أو ألغها أولًا قبل تبديل العملية.');return;}cashierCycle?.();};
+  const cashierOpened=React.useRef(false);
+  React.useEffect(()=>{if(cashierCycle&&!cashierOpened.current){cashierOpened.current=true;handleOpenNewPurchase();}},[cashierCycle]);
   const resetPurchaseCashier=()=>{
     if(confirmPurchaseDiscard())handleOpenNewPurchase(undefined,true);
   };
@@ -569,6 +564,181 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
   const totalReturnsAmount = purchaseReturns.reduce((sum, r) => sum + (r.totalAmount * (r.exchangeRate || 1)), 0);
   const totalCreditorSuppliersDebt = suppliers.reduce((sum, s) => s.balance < 0 ? sum + Math.abs(s.balance) : sum, 0);
 
+  const purchaseCashier=showNewPurchaseModal?(<div className="fixed inset-0 z-[100] flex bg-[#dbe4ef]" dir="rtl" role="dialog" aria-modal="true" aria-label="كاشير المشتريات">
+          <div className="flex h-full w-full min-h-0 flex-col overflow-hidden bg-[#dbe4ef] text-right font-sans">
+            <div className="flex shrink-0 items-center justify-between border-b border-[#143254] bg-[#1f4a7c] px-3 py-1.5 text-white">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+                  <Truck className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-sm text-white flex items-center gap-2">
+                    {cashierCycle?<CashierOperationButton mode="purchase" onCycle={cyclePurchaseCashier} disabled={purchaseSaveBusy}/>:<span>كاشير المشتريات | فاتورة مشتريات</span>}
+                    <span className="font-mono text-xs bg-blue-50 text-blue-800 px-2 py-0.5 rounded border border-blue-200">
+                      {previewPurchaseNumber}
+                    </span>
+                  </h3>
+
+                </div>
+              </div>
+
+              <button
+                onClick={closePurchaseCashier}
+                className="text-white p-1.5 rounded-lg hover:bg-blue-800 transition-colors"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-slate-300 bg-[#eef4fb] px-2.5 py-1.5 text-xs font-bold whitespace-nowrap">
+              <button type="button" disabled={purchaseSaveBusy} onClick={()=>void handleSavePurchase("save")} className="h-8 rounded-lg bg-blue-700 px-3 text-white">حفظ (Ctrl+S)</button>
+
+              <button type="button" disabled={purchaseSaveBusy} onClick={()=>void handleSavePurchase('print')} className="h-8 rounded-lg bg-blue-800 px-3 text-white">حفظ وطباعة (Ctrl+D)</button>
+              <button type="button" disabled={purchaseSaveBusy} onClick={()=>void handleSavePurchase('pay')} className="h-8 rounded-lg bg-emerald-700 px-3 text-white">دفع وحفظ (Alt+S)</button>
+              <button type="button" disabled={purchaseSaveBusy} onClick={()=>void handleSavePurchase('pay-print')} className="h-8 rounded-lg bg-emerald-800 px-3 text-white">دفع وطباعة (Alt+C)</button>
+              <button type="button" disabled={purchaseSaveBusy} onClick={holdPurchase} className="h-8 rounded-lg bg-amber-600 px-3 text-white">تعليق (F9)</button>
+              <button type="button" disabled={purchaseSaveBusy} onClick={()=>setShowHeldPurchases(v=>!v)} className="h-8 rounded-lg border border-amber-400 bg-amber-50 px-3 text-amber-900">المعلقة ({heldPurchases.length})</button>
+              <button type="button" onClick={resetPurchaseCashier} className="h-8 rounded-lg border border-blue-300 bg-white px-3 text-blue-800">فاتورة جديدة (Ctrl+N)</button>
+              <button type="button" onClick={()=>setPurchaseSidebar(v=>v==='daily'?'none':'daily')} className="h-8 rounded-lg bg-[#1f4a7c] px-3 text-white">سجل فواتير اليوم ({dailyPurchaseRecords.length})</button>
+              <button type="button" onClick={()=>setPurchaseSidebar(v=>v==='favorites'?'none':'favorites')} className="h-8 rounded-lg border border-amber-300 bg-amber-100 px-3 text-amber-950">المفضلة</button>
+              <button type="button" onClick={closePurchaseCashier} className="h-8 rounded-lg border border-slate-300 bg-white px-3 text-slate-700">إلغاء</button>
+            </div>
+
+            {purchaseNotice&&<div role="status" className="shrink-0 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800">{purchaseNotice}</div>}
+            {showHeldPurchases&&<div className="shrink-0 max-h-40 overflow-auto border-b border-amber-300 bg-amber-50 p-2 text-xs">
+              {heldPurchases.length===0&&<span>لا توجد فواتير معلقة على هذا الجهاز.</span>}
+              {heldPurchases.map(d=><button type="button" key={d.id} disabled={purchaseSaveBusy} onClick={()=>resumePurchase(d)} className="ml-2 mb-1 rounded border border-amber-300 bg-white px-3 py-1">{(d.purchaseTarget==='employee'?employees:parties).find(p=>p.id===d.supplierId)?.name||'طرف غير محدد'} — {d.purchaseDate} — {d.items.filter(r=>r.itemId).length} بند | استئناف</button>)}
+            </div>}
+            <form ref={purchaseFormRef} onSubmit={e=>{e.preventDefault();void handleSavePurchase();}} className="flex min-h-0 flex-1 flex-col overflow-hidden p-1.5 text-xs">
+              <div className={"flex min-h-0 flex-1 gap-2 overflow-hidden "+(purchaseSaveBusy?"pointer-events-none opacity-70":"")}>
+                {purchaseSidebar==='favorites'&&<aside className="hidden h-full w-72 shrink-0 overflow-hidden rounded-lg border border-slate-300 lg:flex xl:w-80">
+                  <PosFavoritesSidebar purchaseMode onSelectItem={addPurchaseFavorite} className="h-full w-full"/>
+                </aside>}
+                {purchaseSidebar==='daily'&&<aside className="flex h-full w-[min(30%,320px)] shrink-0 flex-col overflow-hidden rounded-lg border border-slate-300 bg-white">
+
+                  <div className="shrink-0 bg-[#1f4a7c] p-2 font-bold text-white">فواتير المشتريات – {purchaseDate}</div>
+                  <div className="flex items-center justify-between gap-1 bg-blue-50 p-1 text-[11px] font-bold">
+                    <button type="button" onClick={()=>navigatePurchase(-1)}>السابق</button><span>{dailyIndex+1} / {dailyPurchaseRecords.length}</span><button type="button" onClick={()=>navigatePurchase(1)}>التالي</button>
+                  </div>
+                  <div className="min-h-0 flex-1 overflow-auto">
+                    {dailyPurchaseRecords.length===0&&<div className="p-3 text-slate-500">لا توجد فواتير لهذا التاريخ</div>}
+                    {dailyPurchaseRecords.map(p=><div key={p.id} className={"flex items-center justify-between gap-1 border-b border-slate-200 p-2 "+(dailySelection===p.id?"bg-blue-100":"")} onClick={()=>setDailySelection(p.id)}>
+                      <div className="min-w-0"><div className="font-bold text-blue-900">{p.invoiceNumber}</div><div className="truncate">{p.supplierName}</div><div>{p.totalAmount.toFixed(2)} {p.currencySymbol||settings.currency}</div></div>
+                      <button type="button" className="rounded border border-blue-300 p-1 text-blue-700" title="طباعة فاتورة محفوظة" onClick={()=>{if(!purchaseSaveLock.current)setSelectedPurchaseForPrint(p);}}><Printer className="h-4 w-4"/></button>
+                    </div>)}
+                  </div>
+                </aside>}
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-300 bg-white">
+              {/* Only identifying information stays above the item table. */}
+              <div className="shrink-0 space-y-1.5 border-b border-slate-200 bg-white px-2.5 py-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex min-w-[270px] flex-[2] items-center gap-1.5">
+                    <div className="flex shrink-0 gap-0.5 rounded border border-blue-300 bg-blue-50 p-0.5">
+                      {(['supplier','customer','employee'] as const).map(type=><button key={type} type="button" onClick={()=>{setPurchaseTarget(type);setSupplierId('');}} className={'rounded px-2 py-1 font-bold '+(purchaseTarget===type?'bg-[#1f4a7c] text-white':'text-blue-900')}>{type==='supplier'?'مورد':type==='customer'?'عميل':'موظف'}</button>)}
+                    </div>
+                    <span className="shrink-0 text-[11px] font-black text-slate-700">{purchaseTargetLabel} <b className="text-rose-600">*</b>:</span>
+                    <div className="min-w-0 flex-1">
+                      <AutocompleteCombobox
+                        items={purchaseCounterparties.map(s=>({
+                          id:s.id,name:s.name,code:s.code,
+                          subText:s.phone?`هاتف: ${s.phone}`:undefined,
+                          badge:'balance' in s&&s.balance?`${Math.abs(s.balance).toFixed(2)} ${settings.currency}`:undefined,
+                          raw:s
+                        }))}
+                        selectedId={supplierId}
+                        entityType={purchaseTarget}
+                        placeholder={`اختر ${purchaseTargetLabel} / ابحث بالاسم أو الرقم...`}
+                        allowQuickAdd={purchaseTarget!=='employee'}
+                        onSelect={opt=>setSupplierId(opt.id)}
+                        onQuickAdd={async name=>{
+                          if(purchaseTarget==='employee')return;
+                          const created=addParty({name,type:purchaseTarget,phone:'',initialBalance:0});
+                          setSupplierId(created.id);
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <label className="flex min-w-[190px] flex-[0.75] items-center gap-1.5">
+                    <span className="shrink-0 whitespace-nowrap text-[10px] font-bold text-slate-600">رقم الفاتورة الخارجية:</span>
+                    <input type="text" value={supplierInvoiceNumber}
+                      onChange={e=>setSupplierInvoiceNumber(e.target.value)}
+                      placeholder="رقم المورد الخارجي" aria-label="رقم الفاتورة الخارجية"
+                      className="h-8 min-w-0 flex-1 rounded border border-slate-300 bg-slate-50 px-2 text-[11px] font-mono"/>
+                  </label>
+                  <label className="flex w-[210px] shrink-0 items-center gap-1.5">
+                    <span className="shrink-0 text-[10px] font-bold text-slate-600">التاريخ:</span>
+                    <DateInput required value={purchaseDate} onChange={e=>setPurchaseDate(e.target.value)}
+                      className="h-8 w-full min-w-0 rounded border border-slate-300 bg-slate-50 px-1 text-xs font-mono"/>
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex min-w-[210px] flex-1 items-center gap-1.5"><span className="font-bold text-blue-900">الفرع المستلم:</span>
+                    <select aria-label="الفرع المستلم" className="h-8 min-w-0 flex-1 rounded border border-slate-300 bg-white px-2" value={purchaseBranchId} onChange={e=>changePurchaseBranch(e.target.value)}><option value="">اختر الفرع</option>{allowedPurchaseBranches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select>
+                  </label>
+                  <label className="flex min-w-[230px] flex-1 items-center gap-1.5"><span className="font-bold text-blue-900">مستودع الاستلام:</span>
+                    <select aria-label="مستودع الاستلام" className="h-8 min-w-0 flex-1 rounded border border-slate-300 bg-white px-2" value={purchaseWarehouseId} onChange={e=>setPurchaseWarehouseId(e.target.value)}><option value="">اختر المستودع</option>{eligiblePurchaseWarehouses.filter(w=>w.companyId===purchaseBranch?.companyId).map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select>
+                  </label>
+                </div>
+                <label className="flex items-center gap-1.5">
+                  <span className="shrink-0 whitespace-nowrap text-[10px] font-black text-blue-800">ملاحظات الفاتورة:</span>
+                  <input type="text" value={notes} onChange={e=>setNotes(e.target.value)}
+                    placeholder="ملاحظات الفاتورة العامة أو شروط التوريد أو التسليم (تظهر على المستند)..."
+                    className="h-7 min-w-0 flex-1 rounded border border-slate-300 bg-slate-50 px-2 text-[11px] outline-none focus:border-blue-500"/>
+                </label>
+              </div>
+
+              {/* Item grid is the only vertically scrolling body. */}
+              <div className="min-h-0 min-w-0 flex-1 overflow-hidden px-1.5 py-1">
+                <PurchaseInvoiceLinesTable rows={items} setRows={setItems}
+                  inventory={inventory} taxRate={taxRate} currency={invoiceCurrency}
+                  exchangeRate={invoiceExchangeRate} onQuickAdd={handleQuickAddPurchaseItem}/>
+              </div>
+
+              {/* Same order and visual structure as the POS bottom console. */}
+              <PurchaseInvoiceFooter
+                lineCount={items.filter(r=>!!r.itemId).length}
+                totalPieces={items.filter(r=>!!r.itemId).reduce((n,r)=>n+(r.hasDimensions?r.count:r.quantity),0)}
+                currency={invoiceCurrency}
+                exchangeRate={invoiceExchangeRate}
+                currencies={currencies}
+                treasuries={treasuries}
+                taxRate={taxRate}
+                discountPercent={overallPurchaseDiscount}
+                additionalCharges={purchaseAdditionalCharges}
+                cash={cashPurchasePayment}
+                bank={bankPurchasePayment}
+                paymentNotes={purchasePaymentNotes}
+                totals={purchaseBreakdown||{
+                  lines:[],gross:0,lineDiscount:0,overallDiscount:0,
+                  additionalCharges:0,subtotal:0,tax:0,total:0
+                }}
+                paidInvoice={purchaseSettlement?.paidInvoice||0}
+                remainingInvoice={purchaseSettlement?.remainingInvoice||grandTotal}
+                paidBase={purchaseSettlement?.paidBase||0}
+                remainingBase={purchaseSettlement?.remainingBase||grandTotal*invoiceExchangeRate}
+                onCurrency={handleCurrencyChange}
+                onExchangeRate={setInvoiceExchangeRate}
+                onTaxRate={setTaxRate}
+                onDiscountPercent={setOverallPurchaseDiscount}
+                onAdditionalCharges={setPurchaseAdditionalCharges}
+                onCash={patch=>setCashPurchasePayment(prev=>({...prev,...patch}))}
+                onBank={patch=>setBankPurchasePayment(prev=>({...prev,...patch}))}
+                onPaymentNotes={setPurchasePaymentNotes}
+                onFullCash={()=>quickPayPurchase('cash')}
+                onFullBank={()=>quickPayPurchase('bank')}
+                onClearPayments={()=>{
+                  setCashPurchasePayment(prev=>({...prev,amount:0}));
+                  setBankPurchasePayment(prev=>({...prev,amount:0}));
+                }}
+                onCancel={closePurchaseCashier}
+                valid={!purchaseSaveBusy&&!!selectedPurchaseCounterparty&&!!purchaseBranch&&!!purchaseWarehouse&&purchaseTotals.valid&&!!purchaseBreakdown&&validPurchasePayment}
+              />
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>):null;
+  if(cashierCycle)return purchaseCashier||<div role="status">جارٍ فتح كاشير المشتريات...</div>;
   return (
     <div className={activeTab === 'suppliers'
       ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden font-sans text-right'
@@ -1222,182 +1392,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
       {/* ========================================================= */}
       {/* --- MODAL: NEW PURCHASE INVOICE (فاتورة مشتريات) --- */}
       {/* ========================================================= */}
-      {showNewPurchaseModal && (
-        <div className="fixed inset-0 z-[100] flex bg-[#dbe4ef]" dir="rtl" role="dialog" aria-modal="true" aria-label="كاشير المشتريات">
-          <div className="flex h-full w-full min-h-0 flex-col overflow-hidden bg-[#dbe4ef] text-right font-sans">
-            <div className="flex shrink-0 items-center justify-between border-b border-[#143254] bg-[#1f4a7c] px-3 py-1.5 text-white">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-                  <Truck className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-sm text-white flex items-center gap-2">
-                    <span>كاشير المشتريات | فاتورة مشتريات</span>
-                    <span className="font-mono text-xs bg-blue-50 text-blue-800 px-2 py-0.5 rounded border border-blue-200">
-                      {previewPurchaseNumber}
-                    </span>
-                  </h3>
-
-                </div>
-              </div>
-
-              <button
-                onClick={closePurchaseCashier}
-                className="text-white p-1.5 rounded-lg hover:bg-blue-800 transition-colors"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-slate-300 bg-[#eef4fb] px-2.5 py-1.5 text-xs font-bold whitespace-nowrap">
-              <button type="button" disabled={purchaseSaveBusy} onClick={()=>void handleSavePurchase("save")} className="h-8 rounded-lg bg-blue-700 px-3 text-white">حفظ (Ctrl+S)</button>
-
-              <button type="button" disabled={purchaseSaveBusy} onClick={()=>void handleSavePurchase('print')} className="h-8 rounded-lg bg-blue-800 px-3 text-white">حفظ وطباعة (Ctrl+D)</button>
-              <button type="button" disabled={purchaseSaveBusy} onClick={()=>void handleSavePurchase('pay')} className="h-8 rounded-lg bg-emerald-700 px-3 text-white">دفع وحفظ (Alt+S)</button>
-              <button type="button" disabled={purchaseSaveBusy} onClick={()=>void handleSavePurchase('pay-print')} className="h-8 rounded-lg bg-emerald-800 px-3 text-white">دفع وطباعة (Alt+C)</button>
-              <button type="button" disabled={purchaseSaveBusy} onClick={holdPurchase} className="h-8 rounded-lg bg-amber-600 px-3 text-white">تعليق (F9)</button>
-              <button type="button" disabled={purchaseSaveBusy} onClick={()=>setShowHeldPurchases(v=>!v)} className="h-8 rounded-lg border border-amber-400 bg-amber-50 px-3 text-amber-900">المعلقة ({heldPurchases.length})</button>
-              <button type="button" onClick={resetPurchaseCashier} className="h-8 rounded-lg border border-blue-300 bg-white px-3 text-blue-800">فاتورة جديدة (Ctrl+N)</button>
-              <button type="button" onClick={()=>setPurchaseSidebar(v=>v==='daily'?'none':'daily')} className="h-8 rounded-lg bg-[#1f4a7c] px-3 text-white">سجل فواتير اليوم ({dailyPurchaseRecords.length})</button>
-              <button type="button" onClick={()=>setPurchaseSidebar(v=>v==='favorites'?'none':'favorites')} className="h-8 rounded-lg border border-amber-300 bg-amber-100 px-3 text-amber-950">المفضلة</button>
-              <button type="button" onClick={closePurchaseCashier} className="h-8 rounded-lg border border-slate-300 bg-white px-3 text-slate-700">إلغاء</button>
-            </div>
-
-            {purchaseNotice&&<div role="status" className="shrink-0 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800">{purchaseNotice}</div>}
-            {showHeldPurchases&&<div className="shrink-0 max-h-40 overflow-auto border-b border-amber-300 bg-amber-50 p-2 text-xs">
-              {heldPurchases.length===0&&<span>لا توجد فواتير معلقة على هذا الجهاز.</span>}
-              {heldPurchases.map(d=><button type="button" key={d.id} disabled={purchaseSaveBusy} onClick={()=>resumePurchase(d)} className="ml-2 mb-1 rounded border border-amber-300 bg-white px-3 py-1">{(d.purchaseTarget==='employee'?employees:parties).find(p=>p.id===d.supplierId)?.name||'طرف غير محدد'} — {d.purchaseDate} — {d.items.filter(r=>r.itemId).length} بند | استئناف</button>)}
-            </div>}
-            <form ref={purchaseFormRef} onSubmit={e=>{e.preventDefault();void handleSavePurchase();}} className="flex min-h-0 flex-1 flex-col overflow-hidden p-1.5 text-xs">
-              <div className={"flex min-h-0 flex-1 gap-2 overflow-hidden "+(purchaseSaveBusy?"pointer-events-none opacity-70":"")}>
-                {purchaseSidebar==='favorites'&&<aside className="hidden h-full w-72 shrink-0 overflow-hidden rounded-lg border border-slate-300 lg:flex xl:w-80">
-                  <PosFavoritesSidebar purchaseMode onSelectItem={addPurchaseFavorite} className="h-full w-full"/>
-                </aside>}
-                {purchaseSidebar==='daily'&&<aside className="flex h-full w-[min(30%,320px)] shrink-0 flex-col overflow-hidden rounded-lg border border-slate-300 bg-white">
-
-                  <div className="shrink-0 bg-[#1f4a7c] p-2 font-bold text-white">فواتير المشتريات – {purchaseDate}</div>
-                  <div className="flex items-center justify-between gap-1 bg-blue-50 p-1 text-[11px] font-bold">
-                    <button type="button" onClick={()=>navigatePurchase(-1)}>السابق</button><span>{dailyIndex+1} / {dailyPurchaseRecords.length}</span><button type="button" onClick={()=>navigatePurchase(1)}>التالي</button>
-                  </div>
-                  <div className="min-h-0 flex-1 overflow-auto">
-                    {dailyPurchaseRecords.length===0&&<div className="p-3 text-slate-500">لا توجد فواتير لهذا التاريخ</div>}
-                    {dailyPurchaseRecords.map(p=><div key={p.id} className={"flex items-center justify-between gap-1 border-b border-slate-200 p-2 "+(dailySelection===p.id?"bg-blue-100":"")} onClick={()=>setDailySelection(p.id)}>
-                      <div className="min-w-0"><div className="font-bold text-blue-900">{p.invoiceNumber}</div><div className="truncate">{p.supplierName}</div><div>{p.totalAmount.toFixed(2)} {p.currencySymbol||settings.currency}</div></div>
-                      <button type="button" className="rounded border border-blue-300 p-1 text-blue-700" title="طباعة فاتورة محفوظة" onClick={()=>{if(!purchaseSaveLock.current)setSelectedPurchaseForPrint(p);}}><Printer className="h-4 w-4"/></button>
-                    </div>)}
-                  </div>
-                </aside>}
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-300 bg-white">
-              {/* Only identifying information stays above the item table. */}
-              <div className="shrink-0 space-y-1.5 border-b border-slate-200 bg-white px-2.5 py-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex min-w-[270px] flex-[2] items-center gap-1.5">
-                    <div className="flex shrink-0 gap-0.5 rounded border border-blue-300 bg-blue-50 p-0.5">
-                      {(['supplier','customer','employee'] as const).map(type=><button key={type} type="button" onClick={()=>{setPurchaseTarget(type);setSupplierId('');}} className={'rounded px-2 py-1 font-bold '+(purchaseTarget===type?'bg-[#1f4a7c] text-white':'text-blue-900')}>{type==='supplier'?'مورد':type==='customer'?'عميل':'موظف'}</button>)}
-                    </div>
-                    <span className="shrink-0 text-[11px] font-black text-slate-700">{purchaseTargetLabel} <b className="text-rose-600">*</b>:</span>
-                    <div className="min-w-0 flex-1">
-                      <AutocompleteCombobox
-                        items={purchaseCounterparties.map(s=>({
-                          id:s.id,name:s.name,code:s.code,
-                          subText:s.phone?`هاتف: ${s.phone}`:undefined,
-                          badge:'balance' in s&&s.balance?`${Math.abs(s.balance).toFixed(2)} ${settings.currency}`:undefined,
-                          raw:s
-                        }))}
-                        selectedId={supplierId}
-                        entityType={purchaseTarget}
-                        placeholder={`اختر ${purchaseTargetLabel} / ابحث بالاسم أو الرقم...`}
-                        allowQuickAdd={purchaseTarget!=='employee'}
-                        onSelect={opt=>setSupplierId(opt.id)}
-                        onQuickAdd={async name=>{
-                          if(purchaseTarget==='employee')return;
-                          const created=addParty({name,type:purchaseTarget,phone:'',initialBalance:0});
-                          setSupplierId(created.id);
-                        }}
-                      />
-                    </div>
-                  </div>
-                  <label className="flex min-w-[190px] flex-[0.75] items-center gap-1.5">
-                    <span className="shrink-0 whitespace-nowrap text-[10px] font-bold text-slate-600">رقم الفاتورة الخارجية:</span>
-                    <input type="text" value={supplierInvoiceNumber}
-                      onChange={e=>setSupplierInvoiceNumber(e.target.value)}
-                      placeholder="رقم المورد الخارجي" aria-label="رقم الفاتورة الخارجية"
-                      className="h-8 min-w-0 flex-1 rounded border border-slate-300 bg-slate-50 px-2 text-[11px] font-mono"/>
-                  </label>
-                  <label className="flex w-[210px] shrink-0 items-center gap-1.5">
-                    <span className="shrink-0 text-[10px] font-bold text-slate-600">التاريخ:</span>
-                    <DateInput required value={purchaseDate} onChange={e=>setPurchaseDate(e.target.value)}
-                      className="h-8 w-full min-w-0 rounded border border-slate-300 bg-slate-50 px-1 text-xs font-mono"/>
-                  </label>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="flex min-w-[210px] flex-1 items-center gap-1.5"><span className="font-bold text-blue-900">الفرع المستلم:</span>
-                    <select aria-label="الفرع المستلم" className="h-8 min-w-0 flex-1 rounded border border-slate-300 bg-white px-2" value={purchaseBranchId} onChange={e=>changePurchaseBranch(e.target.value)}><option value="">اختر الفرع</option>{allowedPurchaseBranches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select>
-                  </label>
-                  <label className="flex min-w-[230px] flex-1 items-center gap-1.5"><span className="font-bold text-blue-900">مستودع الاستلام:</span>
-                    <select aria-label="مستودع الاستلام" className="h-8 min-w-0 flex-1 rounded border border-slate-300 bg-white px-2" value={purchaseWarehouseId} onChange={e=>setPurchaseWarehouseId(e.target.value)}><option value="">اختر المستودع</option>{eligiblePurchaseWarehouses.filter(w=>w.companyId===purchaseBranch?.companyId).map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select>
-                  </label>
-                </div>
-                <label className="flex items-center gap-1.5">
-                  <span className="shrink-0 whitespace-nowrap text-[10px] font-black text-blue-800">ملاحظات الفاتورة:</span>
-                  <input type="text" value={notes} onChange={e=>setNotes(e.target.value)}
-                    placeholder="ملاحظات الفاتورة العامة أو شروط التوريد أو التسليم (تظهر على المستند)..."
-                    className="h-7 min-w-0 flex-1 rounded border border-slate-300 bg-slate-50 px-2 text-[11px] outline-none focus:border-blue-500"/>
-                </label>
-              </div>
-
-              {/* Item grid is the only vertically scrolling body. */}
-              <div className="min-h-0 min-w-0 flex-1 overflow-hidden px-1.5 py-1">
-                <PurchaseInvoiceLinesTable rows={items} setRows={setItems}
-                  inventory={inventory} taxRate={taxRate} currency={invoiceCurrency}
-                  exchangeRate={invoiceExchangeRate} onQuickAdd={handleQuickAddPurchaseItem}/>
-              </div>
-
-              {/* Same order and visual structure as the POS bottom console. */}
-              <PurchaseInvoiceFooter
-                lineCount={items.filter(r=>!!r.itemId).length}
-                totalPieces={items.filter(r=>!!r.itemId).reduce((n,r)=>n+(r.hasDimensions?r.count:r.quantity),0)}
-                currency={invoiceCurrency}
-                exchangeRate={invoiceExchangeRate}
-                currencies={currencies}
-                treasuries={treasuries}
-                taxRate={taxRate}
-                discountPercent={overallPurchaseDiscount}
-                additionalCharges={purchaseAdditionalCharges}
-                cash={cashPurchasePayment}
-                bank={bankPurchasePayment}
-                paymentNotes={purchasePaymentNotes}
-                totals={purchaseBreakdown||{
-                  lines:[],gross:0,lineDiscount:0,overallDiscount:0,
-                  additionalCharges:0,subtotal:0,tax:0,total:0
-                }}
-                paidInvoice={purchaseSettlement?.paidInvoice||0}
-                remainingInvoice={purchaseSettlement?.remainingInvoice||grandTotal}
-                paidBase={purchaseSettlement?.paidBase||0}
-                remainingBase={purchaseSettlement?.remainingBase||grandTotal*invoiceExchangeRate}
-                onCurrency={handleCurrencyChange}
-                onExchangeRate={setInvoiceExchangeRate}
-                onTaxRate={setTaxRate}
-                onDiscountPercent={setOverallPurchaseDiscount}
-                onAdditionalCharges={setPurchaseAdditionalCharges}
-                onCash={patch=>setCashPurchasePayment(prev=>({...prev,...patch}))}
-                onBank={patch=>setBankPurchasePayment(prev=>({...prev,...patch}))}
-                onPaymentNotes={setPurchasePaymentNotes}
-                onFullCash={()=>quickPayPurchase('cash')}
-                onFullBank={()=>quickPayPurchase('bank')}
-                onClearPayments={()=>{
-                  setCashPurchasePayment(prev=>({...prev,amount:0}));
-                  setBankPurchasePayment(prev=>({...prev,amount:0}));
-                }}
-                onCancel={closePurchaseCashier}
-                valid={!purchaseSaveBusy&&!!selectedPurchaseCounterparty&&!!purchaseBranch&&!!purchaseWarehouse&&purchaseTotals.valid&&!!purchaseBreakdown&&validPurchasePayment}
-              />
-                </div>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {purchaseCashier}
 
       {/* ========================================================= */}
       {/* --- MODAL: PURCHASE RETURN (مرتجع مشتريات) --- */}

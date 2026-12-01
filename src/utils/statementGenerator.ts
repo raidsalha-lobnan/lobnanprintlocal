@@ -486,8 +486,8 @@ export function generateAccountStatement(params: {
           total: it.total,
           notes: it.reason
         })),
-        debit: 0,
-        credit: ret.totalAmount
+        debit: ret.postingVersion===2&&ret.settlementType!=='credit_balance'?(ret.baseTotalAmount??ret.totalAmount*(ret.exchangeRate||1)):0,
+        credit: ret.postingVersion===2?(ret.baseTotalAmount??ret.totalAmount*(ret.exchangeRate||1)):ret.totalAmount
       });
     }
   });

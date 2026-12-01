@@ -27,6 +27,7 @@ import { SyncCoordinator, SyncState } from '../sync-next/coordinator';
 import { ProposedChange, EntityName, JsonObject, recordKey } from '../sync-next/types';
 import { buildPurchasePostingChanges } from '../sync-next/atomicPurchaseBuilder';
 import { buildLinkedPurchaseReturn,calculateLinkedPurchaseReturn } from '../sync-next/linkedPurchaseReturn';
+import {buildAtomicLinkedSalesReturn} from '../sync-next/atomicLinkedSalesReturn';
 import type { SyncRecordRef } from '../sync-next/localDb';
 import {reconcileUnexpectedEmployeeLoss} from '../sync-next/employeeProjectionGuard';
 import {
@@ -445,13 +446,14 @@ interface AccountingContextType {
   setSelectedPurchaseForPrint: (purchase: PurchaseInvoice | null) => void;
 
   purchaseReturns: PurchaseReturn[];
-  createPurchaseReturn: (returnData: Omit<PurchaseReturn, 'id' | 'returnNumber' | 'createdAt'>) => Promise<PurchaseReturn>;
+  createPurchaseReturn: (returnData: Omit<PurchaseReturn, 'id' | 'returnNumber' | 'createdAt'>&{requestId?:string}) => Promise<PurchaseReturn>;
   deletePurchaseReturn: (id: string) => void;
   selectedReturnForPrint: PurchaseReturn | null;
   setSelectedReturnForPrint: (ret: PurchaseReturn | null) => void;
 
   salesReturns: SalesReturn[];
   createSalesReturn: (returnData: Omit<SalesReturn, 'id' | 'returnNumber' | 'createdAt'>) => SalesReturn;
+  createLinkedSalesReturnAtomic: (request:{requestId?:string;invoiceId:string;date:string;items:{itemId:string;quantity:number}[];settlementType:SalesReturn['settlementType'];treasuryAccountCode?:string;notes?:string})=>Promise<SalesReturn>;
   deleteSalesReturn: (id: string) => void;
   selectedSalesReturnForPrint: SalesReturn | null;
   setSelectedSalesReturnForPrint: (ret: SalesReturn | null) => void;
@@ -9540,7 +9542,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     alert('لا يجوز حذف فاتورة مشتريات مرحلة؛ استخدم مرتجعًا مرتبطًا بها لعكس القيود والمخزون.');
   };
 
-  const createPurchaseReturn = async (returnData: Omit<PurchaseReturn, 'id' | 'returnNumber' | 'createdAt'>): Promise<PurchaseReturn> => {
+  const createPurchaseReturn = async (returnData: Omit<PurchaseReturn, 'id' | 'returnNumber' | 'createdAt'>&{requestId?:string}): Promise<PurchaseReturn> => {
+    if(!hasPermission('add')||!hasPermission('edit')||!hasPermission('view_accounting')||!hasPermission('view_inventory'))throw Error('RETURN_PERMISSION_DENIED');
     if(purchaseSubmissionInFlightRef.current)throw Error('عملية مشتريات قيد التنفيذ.');
     purchaseSubmissionInFlightRef.current=true;
     try{
@@ -9552,6 +9555,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if(!original)throw Error('اختر فاتورة المشتريات الأصلية.');
       if(original.invoiceNumber.startsWith('TEMP-'))throw Error('انتظر اعتماد رقم المشتريات من السيرفر قبل تسجيل المرتجع.');
       const previous=values<PurchaseReturn>('purchaseReturns');
+      const requestId=returnData.requestId||crypto.randomUUID();if(!/^[a-f0-9-]{36}$/i.test(requestId))throw Error('RETURN_REQUEST_ID_INVALID');
+      const priorRequest=previous.find(r=>r.id==='prn-'+requestId);if(priorRequest)throw Error('RETURN_REQUEST_ALREADY_SAVED');
       const warehouses=values<Warehouse>('warehouses');
       const warehouse=warehouses.find(w=>w.id===original.warehouseId)||
         (!original.warehouseId&&warehouses.length===1?warehouses[0]:undefined);
@@ -9564,12 +9569,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if(type==='employee'&&!values<Employee>('employees').some(e=>e.id===partyId))throw Error('حساب الموظف غير موجود.');
       const calc=calculateLinkedPurchaseReturn(original,previous,returnData.items);
       if(!calc.items.length)throw Error('حدد الأصناف المرتجعة.');
-      const prefix='PRN-'+new Date().getFullYear()+'-';
-      const seq=previous.reduce((max,r)=>r.returnNumber.startsWith(prefix)?Math.max(max,Number(r.returnNumber.slice(prefix.length))||0):max,0)+1;
       const now=new Date().toISOString();
+      const id='prn-'+requestId;
       const treasury=returnData.settlementType==='credit_balance'?undefined:values<Treasury>('treasuries').find(t=>t.accountCode===returnData.treasuryAccountCode&&t.status==='active');
       if(returnData.settlementType!=='credit_balance'&&!treasury)throw Error('حدد صندوق أو حساب الاسترداد الفعلي.');
-      const r:PurchaseReturn={...returnData,id:'prn-'+crypto.randomUUID(),returnNumber:prefix+String(seq).padStart(4,'0'),createdAt:now,
+      if(treasury&&((returnData.settlementType==='cash_refund')!==(treasury.type==='cash_box')||returnData.settlementType==='cash_refund'&&treasury.accountCode!=='CASH-1101'))throw Error('RETURN_TREASURY_INVALID');
+      const r:PurchaseReturn&{postingVersion:2}={id,returnNumber:'TEMP-PRN-'+id,createdAt:now,postingVersion:2,date:returnData.date,settlementType:returnData.settlementType,treasuryAccountCode:treasury?.accountCode,notes:returnData.notes,
         purchaseInvoiceId:original.id,purchaseInvoiceNumber:original.invoiceNumber,
         supplierId:type==='supplier'?partyId:'',supplierName:original.counterpartyName||original.supplierName,counterpartyType:type,counterpartyId:partyId,
         employeeId:type==='employee'?partyId:undefined,branchId:branch.id,branchName:branch.name,warehouseId:warehouse.id,warehouseName:warehouse.name,
@@ -9586,6 +9591,24 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const deletePurchaseReturn = (_id: string) => {
     alert('لا يجوز حذف مرتجع مشتريات مرحل؛ يلزم مستند تصحيحي مرتبط به.');
+  };
+
+  const createLinkedSalesReturnAtomic:AccountingContextType['createLinkedSalesReturnAtomic']=async request=>{
+    if(!hasPermission('add')||!hasPermission('edit')||!hasPermission('view_accounting')||!hasPermission('view_invoices')||!hasPermission('view_inventory'))throw Error('RETURN_PERMISSION_DENIED');
+    if(purchaseSubmissionInFlightRef.current)throw Error('RETURN_POSTING_IN_PROGRESS');
+    purchaseSubmissionInFlightRef.current=true;
+    try{
+      const repo=unifiedRepoRef.current;if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+      const snapshot=await repo.getLocalDb().listVisibleGrouped(['invoices','salesReturns','stockMovements','inventory','parties','treasuries','accounts','warehouses','branches']);
+      const values=<T,>(entity:string)=>snapshot[entity].map(row=>row.value as unknown as T);
+      const original=values<Invoice>('invoices').find(i=>i.id===request.invoiceId);if(!original)throw Error('RETURN_SOURCE_NOT_FOUND');
+      const requestId=request.requestId||crypto.randomUUID();if(!/^[a-f0-9-]{36}$/i.test(requestId))throw Error('RETURN_REQUEST_ID_INVALID');
+      if(values<SalesReturn>('salesReturns').some(r=>r.id==='srn-'+requestId))throw Error('RETURN_REQUEST_ALREADY_SAVED');
+      const result=buildAtomicLinkedSalesReturn({original,previous:values<SalesReturn>('salesReturns'),movements:values<StockMovement>('stockMovements'),inventory:values<InventoryItem>('inventory'),warehouses:values<Warehouse>('warehouses'),accounts:values<Account>('accounts'),accountIds:new Map(snapshot.accounts.map(row=>[String(row.value?.code),String(row.id)])),parties:values<Party>('parties'),treasuries:values<Treasury>('treasuries'),currencies,allowedBranchIds:values<Branch>('branches').filter(b=>b.status==='active'&&canAccessBranch(b.id)).map(b=>b.id),id:'srn-'+requestId,date:request.date,now:new Date().toISOString(),items:request.items,settlementType:request.settlementType,treasuryAccountCode:request.treasuryAccountCode,notes:request.notes});
+      const expectedValues=new Map(result.changes.map(change=>[recordKey(change.entity,change.id),snapshot[change.entity]?.find(row=>row.id===change.id)?.value??null]));
+      await repo.commit(result.changes,'sales-return-'+result.document.id,undefined,expectedValues);
+      return result.document;
+    }finally{purchaseSubmissionInFlightRef.current=false;}
   };
 
   const createSalesReturn = (returnData: Omit<SalesReturn, 'id' | 'returnNumber' | 'createdAt'>): SalesReturn => {
@@ -11094,6 +11117,7 @@ return (
         setSelectedReturnForPrint,
         salesReturns,
         createSalesReturn,
+        createLinkedSalesReturnAtomic,
         deleteSalesReturn,
         selectedSalesReturnForPrint,
         setSelectedSalesReturnForPrint,

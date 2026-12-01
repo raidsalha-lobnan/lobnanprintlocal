@@ -21,7 +21,7 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
 </style>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 
-<link rel="stylesheet" href="/telegram-pos-v2.css?v=barcode-fix-20261201"/>
+<link rel="stylesheet" href="/telegram-pos-v2.css?v=unified-operations-20261201"/>
 </head>
 <body>
 <header class="top">
@@ -101,8 +101,8 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
  <div class="panel">
   <div class="invoice-top">
    <div class="kind-wrap">
-    <button type="button" class="kind-button" id="invoiceTypeButton" aria-expanded="false" aria-haspopup="true">
-     <span><span class="kind-icon">🛒</span> <strong id="currentInvoiceType">مبيعات</strong></span><span class="chev">⌄</span>
+    <button type="button" class="kind-button" id="invoiceTypeButton" title="تبديل العملية؛ ضغط مطول لأمر الطباعة والمصروف" aria-expanded="false" aria-haspopup="true">
+     <span><span class="kind-icon">🛒</span> <strong id="currentInvoiceType">مبيعات</strong></span><span class="chev">↻</span>
     </button>
     <div class="kind-menu hidden" id="invoiceTypeMenu" role="menu">
      <button type="button" data-kind="sale" role="menuitem" aria-current="true"><span class="mode-icon">🛒</span>فاتورة بيع جديدة</button>
@@ -117,7 +117,7 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
   </div>
   <div id="modeNotice" class="hint hidden" role="status"></div>
  </div>
- <div class="panel">
+ <div id="normalInvoiceFields"><div class="panel">
   <div class="invoice-party one-line-party">
    <select class="party-role" id="partyType" aria-label="نوع الجهة">
     <option value="customer">عميل</option>
@@ -215,6 +215,14 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
    <button id="draftButton" type="button" class="secondary">▤ مسودة</button>
    <button id="saveButton" type="button" class="primary">✓ اعتماد البيع</button>
   </div>
+ </div></div>
+ <div id="returnPanel" class="hidden">
+ <div class="panel"><input id="returnSearch" type="search" placeholder="رقم الفاتورة أو اسم الطرف" autocomplete="off"/><select id="returnSource" aria-label="الفاتورة الأصلية"><option value="">اختر الفاتورة الأصلية</option></select><strong id="returnParty"></strong></div>
+ <div class="panel"><div id="returnLines" class="items"></div></div>
+ <div class="panel"><div class="payment-state-row"><span>إجمالي المرتجع</span><strong id="returnTotal">₪ 0.00</strong></div>
+ <select id="returnSettlement"><option value="credit_balance">آجل / تسوية الحساب</option><option id="returnCashOption" value="cash_refund">نقدي</option><option id="returnBankOption" value="bank_refund">بنكي</option></select><select id="returnBank" class="hidden" aria-label="الحساب البنكي"></select>
+ <input id="returnNotes" maxlength="1200" placeholder="ملاحظات المرتجع"/>
+ <div class="action-row"><button id="returnSavePdf" type="button" class="secondary">▤ حفظ PDF</button><button id="returnDraft" type="button" class="secondary">▤ مسودة</button><button id="returnSave" type="button" class="primary">✓ اعتماد المرتجع</button></div></div>
  </div>
 </section>
 
@@ -227,10 +235,10 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
  <div class="actions"><button id="newButton" class="primary">➕ فاتورة أخرى</button><button id="invoicePdf" class="secondary hidden">PDF</button><button id="closeButton" class="secondary">إغلاق</button></div>
 </section>
 </main>
-<script src="/telegram-outbox.js?v=3"></script>
+<script src="/telegram-outbox.js?v=4"></script>
 <script src="/telegram-offline.js?v=3"></script>
 <script src="/vendor/html5-qrcode-2.3.8.min.js"></script>
 <script src="/telegram-barcode.js?v=2"></script>
-<script src="/telegram-pos.js?v=barcode-fix-20261201"></script>
+<script src="/telegram-pos.js?v=unified-operations-20261201"></script>
 </body>
 </html>

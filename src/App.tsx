@@ -33,7 +33,7 @@ import { SettingsView } from './components/SettingsView';
 import { BranchesManagementView } from './components/BranchesManagementView';
 import { UsersPermissionsView } from './components/UsersPermissionsView';
 import { WarehouseOperationsView } from './components/WarehouseOperationsView';
-import { SalesReturnsView } from './components/SalesReturnsView';
+import { SalesReturnsView,SalesReturnPrintModal } from './components/SalesReturnsView';
 import { ReceiptVouchersView } from './components/ReceiptVouchersView';
 import { PaymentVouchersView } from './components/PaymentVouchersView';
 import { ExpensesView } from './components/ExpensesView';
@@ -710,6 +710,7 @@ const MainLayout: React.FC = () => {
       <PayrollPrintModal />
       <AccountStatementModal />
       <PurchasePrintModal />
+      <SalesReturnPrintModal />
       <VoucherPrintModal />
       <TransactionLifecycleModal />
       <TelegramBotIntegration />

@@ -343,3 +343,8 @@ main{padding:5px 5px 10px}
 #cashier .barcode-photo.hidden{display:none!important}
 #cashier #barcodePhoto{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
 #cashier #barcodePhotoReader{position:fixed;left:-20000px;top:0;width:1600px;height:1200px;overflow:hidden;pointer-events:none}
+
+#cashier .kind-button[data-operation="saleReturn"]{background:#bd7b16;color:white}
+#cashier .kind-button[data-operation="purchase"]{background:#16825d;color:white}
+#cashier .kind-button[data-operation="purchaseReturn"]{background:#b33c49;color:white}
+#cashier #returnPanel input,#cashier #returnPanel select{margin-top:3px;min-height:32px}
