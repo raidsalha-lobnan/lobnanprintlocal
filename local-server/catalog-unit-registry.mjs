@@ -9,6 +9,18 @@ const codePrefix=/^[A-Z]{2,8}$/;
 const unitCode=/^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
 const tokens=u=>new Set([u.name,u.symbol].map(normalized).filter(Boolean));
 
+export function allocateRegistrySerials(before,after){
+ const assigned=new Map(),used=new Set();
+ for(const row of before){
+  if(row.serialNumber==null)continue;
+  if(!Number.isSafeInteger(row.serialNumber)||row.serialNumber<1||used.has(row.serialNumber))fail('REGISTRY_SERIAL_INVALID');
+  assigned.set(row.id,row.serialNumber);used.add(row.serialNumber);
+ }
+ let max=Math.max(0,...used);
+ const allocate=id=>{if(max>=Number.MAX_SAFE_INTEGER)fail('REGISTRY_SERIAL_EXHAUSTED');assigned.set(id,++max);};
+ for(const row of before)if(!assigned.has(row.id))allocate(row.id);
+ return after.map(row=>{if(!assigned.has(row.id))allocate(row.id);return {...row,serialNumber:assigned.get(row.id)};});
+}
 export function validateCategoryRegistry(before,after,items,history=[]){
  if(!Array.isArray(before)||!Array.isArray(after)||!after.length)fail('CATALOG_REGISTRY_INVALID');
  const ids=new Set(),prefixes=new Set(),names=new Set();
@@ -96,11 +108,14 @@ export async function prepareRegistryEdit(client,workspace,recordId,oldValue,nex
  const items=rows.map(r=>r.value).filter(i=>i&&i._deleted!==true);
  if(categories){
   const history=approved?(await client.query("SELECT normalized_code FROM sync_catalog_code_history WHERE workspace=$1",[workspace])).rows.map(r=>r.normalized_code):[];
-  validateCategoryRegistry(oldValue?.categories||[],nextValue.categories,items,history);
+  const before=oldValue?.categories||[];
+  validateCategoryRegistry(before,nextValue.categories,items,history);
+  nextValue.categories=allocateRegistrySerials(before,nextValue.categories);
  }
  if(units){
   const before=oldValue?.unitsOfMeasure||[];
   validateUnitRegistry(before,nextValue.unitsOfMeasure,items);
+  nextValue.unitsOfMeasure=allocateRegistrySerials(before,nextValue.unitsOfMeasure);
   return {itemChanges:projectRenamedUnits(rows,before,nextValue.unitsOfMeasure)};
  }
  return {itemChanges:[]};

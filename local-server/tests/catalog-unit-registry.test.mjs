@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateCategoryRegistry,validateUnitRegistry,projectRenamedUnits,resolveItemUnit} from '../catalog-unit-registry.mjs';
+import {validateCategoryRegistry,validateUnitRegistry,projectRenamedUnits,resolveItemUnit,allocateRegistrySerials} from '../catalog-unit-registry.mjs';
 const categories=[{id:'print_raw',name:'Printing',prefix:'PRI'},{id:'stationery',name:'Stationery',prefix:'BOK'},{id:'office_supplies',name:'Accessories',prefix:'ACC'},{id:'category-unused',name:'Other',prefix:'OTH'}];
 const items=[{id:'p1',category:'print_raw',code:'PRI-00001',unit:'EA',stockQuantity:42,purchasePrice:5,sellingPrice:10}];
 const units=[{id:'unit-ea',code:'u_ea',name:'Piece',symbol:'EA',calculationType:'unit'},{id:'unit-area',code:'u_area',name:'Square meter',symbol:'M2',calculationType:'area'}];
@@ -33,4 +33,13 @@ test('reject duplicate unit identity and calculation changes for units assigned 
  assert.throws(()=>validateUnitRegistry(units,units.map(u=>u.id==='unit-ea'?{...u,calculationType:'area'}:u),items),/CALCULATION_IMMUTABLE/);
  assert.throws(()=>validateUnitRegistry(units,[...units,{...units[0],id:'other'}],items),/UNIT_CODE_DUPLICATE/);
  assert.throws(()=>validateUnitRegistry(units,units.slice(1),items),/REMOVAL_BLOCKED/);
+});
+
+test('registry serials are independent, permanent and ignore client guesses',()=>{
+ const legacy=allocateRegistrySerials([],categories);
+ assert.deepEqual(legacy.map(c=>c.serialNumber),[1,2,3,4]);
+ const next=allocateRegistrySerials(legacy,[...legacy.slice().reverse().map(c=>({...c,serialNumber:99})),{id:'new-cat',serialNumber:1}]);
+ assert.deepEqual(next.map(c=>c.serialNumber),[4,3,2,1,5]);
+ assert.deepEqual(allocateRegistrySerials(units,units).map(u=>u.serialNumber),[1,2]);
+ assert.equal(legacy[0].prefix,'PRI');assert.equal(units[0].code,'u_ea');
 });
