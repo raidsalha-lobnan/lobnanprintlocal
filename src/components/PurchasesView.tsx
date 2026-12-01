@@ -1,3 +1,4 @@
+import {displayDocumentNumber, matchesDocumentNumber, displayDocumentReference} from '../utils/documentNumberDisplay';
 import React, { useState, useMemo } from 'react';
 import { DateInput } from '../components/common/DateInput';
 import { useAccounting } from '../context/AccountingContext';
@@ -171,18 +172,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
   const selectedPurchaseCounterparty=purchaseCounterparties.find(p=>p.id===supplierId);
 
   // Next purchase invoice number preview
-  const previewPurchaseNumber = useMemo(() => {
-    const currentYear = new Date().getFullYear();
-    const yearPrefix = `PUR-${currentYear}-`;
-    let maxSeq = 0;
-    purchases.forEach(p => {
-      if (p.invoiceNumber && p.invoiceNumber.startsWith(yearPrefix)) {
-        const seq = parseInt(p.invoiceNumber.substring(yearPrefix.length), 10);
-        if (!isNaN(seq) && seq > maxSeq) maxSeq = seq;
-      }
-    });
-    return `${yearPrefix}${String(maxSeq + 1).padStart(6, '0')}`;
-  }, [purchases]);
+  const previewPurchaseNumber = 'يُعتمد عند المزامنة';
 
   // Next purchase return number preview
   const previewReturnNumber = useMemo(() => {
@@ -542,7 +532,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
     return purchases.filter(p => {
       return (
         !q ||
-        p.invoiceNumber.toLowerCase().includes(q) ||
+        matchesDocumentNumber(p.invoiceNumber,q) ||
         p.supplierName.toLowerCase().includes(q) ||
         (p.supplierInvoiceNumber && p.supplierInvoiceNumber.toLowerCase().includes(q))
       );
@@ -854,7 +844,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                         {/* Unique Sequential Purchase Number */}
                         <td className="p-3">
                           <span className="font-mono font-black text-xs text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                            {p.invoiceNumber}
+                            {displayDocumentNumber(p.invoiceNumber)}
                           </span>
                         </td>
 

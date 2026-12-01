@@ -1,3 +1,4 @@
+import {displayDocumentNumber, matchesDocumentNumber, displayDocumentReference} from '../utils/documentNumberDisplay';
 import React from 'react';
 import { formatNumber } from '../utils/numberFormat';
 import { hasVisibleInvoiceDimensions, displayDimension } from '../utils/invoiceDimensions';
@@ -175,7 +176,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                                 {row.referenceNumber && row.referenceNumber !== 'OPENING' && (
                                   <>
                                     <span className="text-slate-400 font-normal">-</span>
-                                    <bdi dir="ltr" className="inline-block font-mono font-bold text-slate-800">{row.referenceNumber}</bdi>
+                                    <bdi dir="ltr" className="inline-block font-mono font-bold text-slate-800">{displayDocumentReference(row.referenceNumber)}</bdi>
                                   </>
                                 )}
                                 {trimmedNote && (

@@ -356,7 +356,7 @@ export const DraftInvoicesQueueModal: React.FC<DraftInvoicesQueueModalProps> = (
         if (num > maxNum) maxNum = num;
       }
     });
-    return `INV-${String(maxNum + 1 + offset).padStart(4, '0')}`;
+    return `INV-${String(maxNum + 1 + offset).padStart(8, '0')}`;
   };
 
   // 1. Fetch from Live Sheet URL (OneDrive / Google Sheets / Server API)

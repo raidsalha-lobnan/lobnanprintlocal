@@ -106,7 +106,7 @@ test('isolated PostgreSQL server enforces login, branch ACL, no secret leakage, 
   };
   const push=await api('/api/v1/push',{method:'POST',token:worker.data.token,body:accepted});
   assert.equal(push.status,200,'PostgreSQL push response: '+JSON.stringify(push.data));
-  assert.equal(push.data.changes[0].value.invoiceNumber,'INV-0003');
+  assert.equal(push.data.changes[0].value.invoiceNumber,'INV-00000003');
   const replay=await api('/api/v1/push',{method:'POST',token:worker.data.token,body:accepted});
   assert.equal(replay.status,200);
   assert.deepEqual(replay.data,push.data);
@@ -125,7 +125,7 @@ test('isolated PostgreSQL server enforces login, branch ACL, no secret leakage, 
   assert.deepEqual(concurrentlyPosted.map(x=>x.status),[200,200]);
   const official=concurrentlyPosted.map(x=>x.data.changes[0].value.invoiceNumber);
   assert.equal(new Set(official).size,2);
-  assert.deepEqual([...official].sort(),['INV-0004','INV-0005']);
+  assert.deepEqual([...official].sort(),['INV-00000004','INV-00000005']);
   const synced=await api('/api/v1/events?after=0',{token:worker.data.token});
   assert.equal(synced.status,200);
   assert.equal(synced.data.events.length,3);

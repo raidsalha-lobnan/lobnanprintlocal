@@ -1,3 +1,4 @@
+import {displayDocumentNumber, matchesDocumentNumber, displayDocumentReference} from '../../utils/documentNumberDisplay';
 import React, { useState, useMemo } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { Invoice } from '../../types';
@@ -48,7 +49,7 @@ export const DeletedInvoicesModal: React.FC<DeletedInvoicesModalProps> = ({
       const formattedCust = formatInvoiceCustomerDisplay(inv, parties).toLowerCase();
 
       return (
-        (inv.invoiceNumber && inv.invoiceNumber.toLowerCase().includes(term)) ||
+        (inv.invoiceNumber && matchesDocumentNumber(inv.invoiceNumber,term)) ||
         (inv.customerName && inv.customerName.toLowerCase().includes(term)) ||
         (inv.subCustomerName && inv.subCustomerName.toLowerCase().includes(term)) ||
         formattedCust.includes(term) ||
@@ -63,7 +64,7 @@ export const DeletedInvoicesModal: React.FC<DeletedInvoicesModalProps> = ({
 
   // استعادة الفاتورة وإبقائها كنشطة
   const handleRestoreOnly = async (inv: Invoice) => {
-    if (!confirm(`هل ترغب في استعادة ${inv.workflowStatus === "quotation" ? "عرض السعر" : "فاتورة المبيعات"} رقم (${inv.invoiceNumber}) وإعادتها لقائمة الفواتير النشطة؟`)) {
+    if (!confirm(`هل ترغب في استعادة ${inv.workflowStatus === "quotation" ? "عرض السعر" : "فاتورة المبيعات"} رقم (${displayDocumentNumber(inv.invoiceNumber)}) وإعادتها لقائمة الفواتير النشطة؟`)) {
       return;
     }
 

@@ -53,7 +53,7 @@ export function buildPurchasePostingChanges(input:PurchasePostingInput):Proposed
         quantity:match.quantity,balanceBefore:oldQty,balanceAfter:newQty,unitPrice,totalValue,
         branchId:newPur.branchId,warehouseId:newPur.warehouseId,warehouseName:newPur.warehouseName,
         ...(warehouseReceipt?{warehouseBalanceBefore:warehouseReceipt.before,warehouseBalanceAfter:warehouseReceipt.after}:{}),
-        referenceType:'purchase',referenceNumber:invoiceNumber,
+        referenceType:'purchase',referenceNumber:invoiceNumber,referenceId:id,sourcePurchaseId:id,
         reason:'توريد مشتريات من '+newPur.supplierName,performedBy:'قسم المشتريات'
       });
     }

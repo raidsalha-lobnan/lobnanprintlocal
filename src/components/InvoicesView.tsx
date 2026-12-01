@@ -1,3 +1,4 @@
+import {displayDocumentNumber, matchesDocumentNumber, displayDocumentReference} from '../utils/documentNumberDisplay';
 import React, { useState } from 'react';
 import { useAccounting } from '../context/AccountingContext';
 import type {SyncCommand, StoredRecord} from '../sync-next/types';
@@ -175,7 +176,7 @@ export const InvoicesView: React.FC<{ mode?: 'sales' | 'quotations' }> = ({mode=
       const q = searchQuery.trim().toLowerCase();
       const matchSearch =
         !q ||
-        inv.invoiceNumber.toLowerCase().includes(q) ||
+        matchesDocumentNumber(inv.invoiceNumber,q) ||
         inv.customerName.toLowerCase().includes(q) ||
         (inv.subCustomerName && inv.subCustomerName.toLowerCase().includes(q)) ||
         formatInvoiceCustomerDisplay(inv, parties).toLowerCase().includes(q);
@@ -473,7 +474,7 @@ export const InvoicesView: React.FC<{ mode?: 'sales' | 'quotations' }> = ({mode=
               >
                 <span className="font-semibold text-amber-900">بانتظار اعتماد PostgreSQL</span>
                 <span className="font-mono text-slate-500" dir="ltr">
-                  {invoice.invoiceNumber.length > 28 ? invoice.invoiceNumber.slice(0, 24) + '…' : invoice.invoiceNumber}
+                  {displayDocumentNumber(invoice.invoiceNumber).length > 28 ? displayDocumentNumber(invoice.invoiceNumber).slice(0, 24) + '…' : displayDocumentNumber(invoice.invoiceNumber)}
                 </span>
                 <span className="text-slate-700">{formatInvoiceCustomerDisplay(invoice, parties)}</span>
                 <span className="font-semibold tabular-nums">{invoice.totalAmount.toLocaleString('ar-SA')} {invoice.currencySymbol || settings.currency}</span>
@@ -522,7 +523,7 @@ export const InvoicesView: React.FC<{ mode?: 'sales' | 'quotations' }> = ({mode=
                       className="font-mono font-bold text-indigo-600 hover:text-indigo-800 hover:underline flex items-center gap-1 cursor-pointer"
                       title="فتح لتعديل الفاتورة المباشر في شاشة الكاشير"
                     >
-                      {inv.invoiceNumber}
+                      {displayDocumentNumber(inv.invoiceNumber)}
                     </button>
                   </td>
                   <td className="py-0.5 px-3 text-slate-500 whitespace-nowrap font-mono text-[11px] align-middle">{formatDateDisplay(inv.date)}</td>

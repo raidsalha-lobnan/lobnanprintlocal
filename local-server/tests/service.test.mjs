@@ -75,7 +75,7 @@ test('two invoices are allocated globally once and retransmission is idempotent'
  const a=make('testcmd-a',[record('invoices','a',{id:'a',invoiceNumber:'TEMP-a',customer:'A'})]);
  const b=make('testcmd-b',[record('invoices','b',{id:'b',invoiceNumber:'TEMP-b',customer:'B'})]);
  const ar=await svc.push('lobnan_main',a);const br=await svc.push('lobnan_main',b);const again=await svc.push('lobnan_main',a);
- assert.equal(ar.changes[0].value.invoiceNumber,'INV-0001');assert.equal(br.changes[0].value.invoiceNumber,'INV-0002');
+ assert.equal(ar.changes[0].value.invoiceNumber,'INV-00000001');assert.equal(br.changes[0].value.invoiceNumber,'INV-00000002');
  assert.deepEqual(ar,again);assert.equal((await svc.pull('lobnan_main',0)).length,2);assert.equal(await svc.head('lobnan_main'),2);
 });
 test('conflicting update does not overwrite existing invoice or advance cursor',async()=>{
@@ -177,9 +177,9 @@ test('quotations allocate their own durable sequence without advancing sales, an
  const quote1=await svc.push(ws,doc('quotation-first',true));
  const sale2=await svc.push(ws,doc('sale-second'));
  const quote2=await svc.push(ws,doc('quotation-second',true));
- assert.equal(sale1.changes[0].value.invoiceNumber,'INV-0001');
+ assert.equal(sale1.changes[0].value.invoiceNumber,'INV-00000001');
  assert.equal(quote1.changes[0].value.invoiceNumber,'QUO-0001');
- assert.equal(sale2.changes[0].value.invoiceNumber,'INV-0002');
+ assert.equal(sale2.changes[0].value.invoiceNumber,'INV-00000002');
  assert.equal(quote2.changes[0].value.invoiceNumber,'QUO-0002');
  assert.equal(pool.state.workspaces.get(ws).next_invoice,2);
  assert.deepEqual(await svc.push(ws,doc('quotation-first',true)),quote1);

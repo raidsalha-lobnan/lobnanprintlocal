@@ -13,15 +13,17 @@ export const PurchasePrintModal: React.FC = () => {
     setSelectedPurchaseForPrint,
     selectedReturnForPrint,
     setSelectedReturnForPrint,
-    settings
+    settings,purchases
   } = useAccounting();
 
   if (!selectedPurchaseForPrint && !selectedReturnForPrint) return null;
 
   const isReturn = !!selectedReturnForPrint;
-  const data = selectedReturnForPrint || selectedPurchaseForPrint!;
+  const data = selectedReturnForPrint || purchases.find(p=>p.id===selectedPurchaseForPrint?.id) || selectedPurchaseForPrint!;
+  const pendingPurchase=!isReturn&&'invoiceNumber' in data&&data.invoiceNumber.startsWith('TEMP-');
 
   const handlePrint = () => {
+    if(pendingPurchase)return;
     window.print();
   };
 
@@ -54,9 +56,9 @@ export const PurchasePrintModal: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2">
-            <ReportPdfButton filename={invoicePdfFilename((data as any).returnNumber||(data as any).invoiceNumber,data.supplierName,data.counterpartyType==='employee'?'موظف':data.counterpartyType==='customer'?'عميل':'مورد')} selector="[data-pdf-document]" scope="[data-pdf-document]" />
+            {!pendingPurchase&&<ReportPdfButton filename={invoicePdfFilename((data as any).returnNumber||(data as any).invoiceNumber,data.supplierName,data.counterpartyType==='employee'?'موظف':data.counterpartyType==='customer'?'عميل':'مورد')} selector="[data-pdf-document]" scope="[data-pdf-document]" />}
             <button
-              onClick={handlePrint}
+              disabled={pendingPurchase} onClick={handlePrint}
               className="px-4 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
             >
               <Printer className="w-4 h-4" />
@@ -72,6 +74,7 @@ export const PurchasePrintModal: React.FC = () => {
           </div>
         </div>
 
+        {pendingPurchase&&<div role="status" className="p-3 font-bold bg-amber-50 text-amber-800 print:hidden">محفوظة محليًا؛ ينتظر اعتماد الرقم الرسمي قبل الطباعة.</div>}
         {/* Printable Document Area */}
         <div className="p-6 sm:p-8 space-y-5 text-slate-800 text-xs print:p-4 print:space-y-4 font-sans" dir="rtl">
           
