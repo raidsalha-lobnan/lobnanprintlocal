@@ -28,22 +28,23 @@ const show=(name)=>{
  for(const id of ['notTelegram','pairPanel','sessionExpired','cashier','success','voucherPanel','launcherPanel'])
   el(id).classList.toggle('hidden',name!==id);
 };
-const api=async(path,payload={})=>{
+const api=async(path,payload={},timeout)=>{
  if(!initData)throw Error('TELEGRAM_MINI_AUTH_REQUIRED');
  const controller=new AbortController();
- const abort=setTimeout(()=>controller.abort(),path==='document/pdf'?150000: (['commit','voucher/commit','queued/commit'].includes(path))?90000:22000);
+ const abort=setTimeout(()=>controller.abort(),timeout??(path==='document/pdf'?150000: (['commit','voucher/commit','queued/commit'].includes(path))?90000:22000));
  try{
   const response=await fetch(API+path,{
    method:'POST',headers:{'Content-Type':'application/json','skip_zrok_interstitial':'1'},
    body:JSON.stringify({initData,...payload}),signal:controller.signal,cache:'no-store'
   });
   const result=await response.json().catch(()=>null);
-  if(!response.ok){const error=Error(result?.code||'SERVER_HTTP_'+response.status);error.httpStatus=response.status;throw error;}
-  return result;
+  if(!response.ok||!result||typeof result!=='object'){const error=Error(result?.code||'SERVER_HTTP_'+response.status);error.httpStatus=response.status;error.applicationCode=Boolean(result?.code);error.gateway=!result?.code&&[200,404,408,502,503,504].includes(response.status);throw error;}
+   return result;
  }finally{clearTimeout(abort);}
 };
 
-let outbox=null,queueOwner='',queueRunning=false,serverConnected=false,localCatalog=[],catalogRunning=false;
+let outbox=null,queueOwner='',queueRunning=false,serverConnected=false,localCatalog=[],catalogRunning=false,authorizationBlocked=false;
+ const offline=window.TelegramOffline;
 const telegramUserId=(()=>{
  try{return String(JSON.parse(new URLSearchParams(initData).get('user')||'null')?.id||'');}catch{return '';}
 })();
@@ -51,12 +52,15 @@ const cacheKey='lobnan:tg:cache:v1:'+telegramUserId;
 function readCache(){
  if(!/^\d+$/.test(telegramUserId))return null;
  try{const c=JSON.parse(localStorage.getItem(cacheKey)||'null');
- return c?.data?.telegramUserId===telegramUserId&&c.data.appUserId&&Date.now()-c.savedAt<12*3600000?c:null;}catch{return null;}
+ return offline.validCache(c,telegramUserId,Date.now())?c:null;}catch{return null;}
 }
-function saveCache(data,items=localCatalog){
+function saveCache(data,items=localCatalog,verified=false){
  // Cache only authorized lookup data; never store signed Telegram credentials.
- const safe={...data,drafts:[],parties:(data.parties||[]).map(({phone,...p})=>p),suppliers:(data.suppliers||[]).map(({phone,...p})=>p)};
- try{localStorage.setItem(cacheKey,JSON.stringify({data:safe,items,savedAt:Date.now()}));}catch{ /* Cache failure must not touch the outbox. */ }
+ const previous=readCache();
+  const same=previous?.data?.appUserId===data.appUserId;
+  if(!verified&&!same)return;
+  const safe=verified?{...data,drafts:[],parties:(data.parties||[]).map(({phone,...p})=>p),suppliers:(data.suppliers||[]).map(({phone,...p})=>p)}:previous.data;
+  try{localStorage.setItem(cacheKey,JSON.stringify({data:safe,items,savedAt:verified?Date.now():previous.savedAt}));}catch{ /* Cache failure must not touch the outbox. */ }
 }
 async function refreshCatalog(data){
  if(catalogRunning||!serverConnected||!outbox)return;
@@ -116,9 +120,19 @@ async function refreshQueue(){
  }catch(error){msg('تعذر قراءة الحفظ المحلي. لا تمسح بيانات التطبيق: '+error.message,'error');}
 }
 async function flushQueue(){
- if(!outbox||queueRunning)return;
- queueRunning=true;
- try{
+ if(!outbox||queueRunning||authorizationBlocked)return;
+  queueRunning=true;
+  try{
+   if(!serverConnected){
+    try{
+     const data=await api('bootstrap',{},5000);
+     if(!data?.ok||String(data.telegramUserId)+':'+data.appUserId!==queueOwner)throw Error('MINI_QUEUE_OWNER_CHANGED');
+     serverConnected=true;saveCache(data,localCatalog,true);void refreshCatalog(data);
+    }catch(error){
+     if(!offline.isUnavailable(error)){authorizationBlocked=true;try{localStorage.removeItem(cacheKey)}catch{};show('notTelegram');msg('تعذر التحقق من الحساب؛ أعد فتح الكاشير عند الاتصال. العمليات المحلية محفوظة.','error');}
+     return;
+    }
+   }
   for(const r of (await outbox.list()).filter(x=>x.status==='pending')){
    try{
     const receipt=await api('queued/commit',{draftId:r.id,kind:r.kind,body:Object.fromEntries(Object.entries(r.body).filter(([key])=>key!=='_localItems')),expectedOwner:queueOwner});
@@ -137,7 +151,8 @@ async function flushQueue(){
     if(r.kind==='clearing'&&cId===r.id)msg('تم اعتماد المقاصة '+receipt.voucherNumber,'success');
     if(r.kind==='voucher'&&vId===r.id)msg('تم اعتماد '+receipt.voucherNumber+' — '+receipt.partyName,'success');
    }catch(error){
-    serverConnected=Boolean(error.httpStatus&&error.httpStatus<500);
+    serverConnected=!offline.isUnavailable(error);
+     if(error.httpStatus===401||error.httpStatus===403||String(error.message).includes('MINI_QUEUE_OWNER_CHANGED')){authorizationBlocked=true;try{localStorage.removeItem(cacheKey)}catch{};show('notTelegram');}
     msg('العملية محفوظة محليًا ولم يُؤكد ترحيلها: '+String(error.message||error),'error');
     break; // Preserve original order; do not bypass a rejected financial operation.
    }
@@ -160,7 +175,7 @@ async function sendConfirmedPdf(id,button){
  finally{button.disabled=false;}
 }
 async function enqueue(id,kind,body,approved=true){
- if(!outbox)throw Error('الحفظ المحلي غير جاهز؛ لا تغلق الشاشة.');
+ if(!outbox||authorizationBlocked)throw Error('الحفظ المحلي غير جاهز أو الحساب غير مصرح به؛ لا تغلق الشاشة.');
  const record=await outbox.put(id,kind,body,approved);
  refreshQueue();return record;
 }
@@ -173,8 +188,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void flush
 setInterval(()=>{if(!document.hidden)void flushQueue();},15000);
 
 const persistUi=()=>{
- try{localStorage.setItem('telegram_pos_last_customer',el('customer').value);
- localStorage.setItem('telegram_pos_last_cash',el('cashTreasury').value);
+ try{localStorage.setItem('telegram_pos_last_cash',el('cashTreasury').value);
  localStorage.setItem('telegram_pos_last_bank',el('bankTreasury').value);}catch{}
 };
 // A single searchable party field. The hidden select retains the original ID
@@ -207,11 +221,12 @@ const customerOptions=(_filter='')=>{
  const chosen=sel.value;
  sel.replaceChildren(new Option('',''));
  for(const person of state.people)sel.appendChild(new Option(person.name,person.id));
- const fallback=state.partyType==="customer"?state.people.find(p=>p.code==="CUST-0001")?.id:"";
+ const fallback=state.partyType==='customer'&&['sale','print'].includes(state.kind)?offline.cashCustomerId(state.people):'';
  sel.value=state.people.some(p=>p.id===chosen)?chosen:(fallback||"");
  syncPartyText();hidePartyResults();
 };
 const customer=()=>state.people.find(x=>x.id===el('customer').value);
+ const resetCashCustomer=()=>{applyPartyType('customer');el('customer').value=offline.cashCustomerId(state.people);syncPartyText();renderSubCustomers();};
 const renderSubCustomers=(wanted='',newName='')=>{
  const parentId=el('customer').value;
  const children=state.subCustomers.filter(s=>s.parentPartyId===parentId);
@@ -301,13 +316,13 @@ const searchItems=async query=>{
  if(query.trim().length<1){el('results').replaceChildren();return;}
  try{
   let result;
-  try{result=await api('search',{query:query.trim()});serverConnected=true;const map=new Map(localCatalog.map(x=>[x.id,x]));for(const x of result.items||[])map.set(x.id,x);localCatalog=[...map.values()];const c=readCache();if(c)saveCache(c.data);}
-  catch(error){if(error.httpStatus&&error.httpStatus<500)throw error;serverConnected=false;const q=query.trim().toLowerCase();result={items:localCatalog.filter(x=>[x.name,x.code,x.barcode,x.id].some(v=>String(v||'').toLowerCase().includes(q))).slice(0,35)};}
+  try{if(!serverConnected)throw Object.assign(Error('LOCAL_SEARCH'),{unavailable:true});result=await api('search',{query:query.trim()},5000);serverConnected=true;const map=new Map(localCatalog.map(x=>[x.id,x]));for(const x of result.items||[])map.set(x.id,x);localCatalog=[...map.values()];const c=readCache();if(c)saveCache(c.data);}
+  catch(error){if(!offline.isUnavailable(error))throw error;serverConnected=false;result={items:offline.searchCatalog(localCatalog,query)};}
   refreshQueue();
   if(current!==searchEpoch)return;
   const list=el('results');list.replaceChildren();
   const items=result.items||[];
-  if(!items.length){list.textContent='لم يُعثر على صنف مطابق.';return;}
+  if(!items.length){list.textContent=serverConnected?'لم يُعثر على صنف مطابق.':'الصنف غير موجود في النسخة المحلية؛ يلزم الاتصال لتحديث الأصناف.';return;}
   for(const item of items){
    const b=document.createElement('button');b.type='button';b.className='result';
    b.innerHTML='<span><strong>'+escapeHtml(item.name)+'</strong><small>'+
@@ -401,8 +416,8 @@ const startNew=()=>{
  el('discount').value='0';el('paid').value='';el('notes').value='';
  el('cashPaid').value='';el('bankPaid').value='';el('paymentNotes').value='';
  el('invoiceDate').value=todayLocal();
- state.subOpen=false;updateSubVisibility();closeItemPicker();
- renderSubCustomers();renderLines();show('cashier');msg('ابدأ بإضافة الأصناف.','success');
+ state.subOpen=false;selectKind('sale');resetCashCustomer();updateSubVisibility();closeItemPicker();
+  renderSubCustomers();renderLines();show('cashier');msg('ابدأ بإضافة الأصناف.','success');
 };
 const initQuick=async()=>{
  const raw=new URLSearchParams(location.search).get('quick')||'';
@@ -414,7 +429,7 @@ const initQuick=async()=>{
  const match=normalized.match(/^(?:بيع|فاتورة)\s+(.+?)\s+عدد\s+([\d.]+)(?:\s+سعر\s+([\d.]+))?(?:\s+(نقدي|آجل|بنكي))?$/u);
  if(!match){msg('افتح صنفًا من البحث لإكمال الفاتورة.','success');return;}
  try{
-  const result=await api('search',{query:match[1]});
+  const result=serverConnected?await api('search',{query:match[1]},5000):{items:offline.searchCatalog(localCatalog,match[1])};
   const exact=(result.items||[]).filter(x=>
    x.code===match[1]||x.name.trim()===match[1].trim());
   if(exact.length!==1){
@@ -428,16 +443,16 @@ const initQuick=async()=>{
   else if(match[4]==='نقدي'){el('cashPaid').value=String(totals().total);el('bankPaid').value='';}
   else if(match[4]==='بنكي'){el('bankPaid').value=String(totals().total);el('cashPaid').value='';}
   renderLines();msg('تم تجهيز الفاتورة السريعة. راجع التفاصيل واضغط حفظ واعتماد.','success');
- }catch{el('itemSearch').value=match[1];}
+ }catch(error){el('itemSearch').value=match[1];if(offline.isUnavailable(error)){serverConnected=false;await searchItems(match[1]);}}
 };
 const bootstrap=async()=>{
  try{
   let result;const cached=readCache();
-  try{result=await api('bootstrap');serverConnected=true;localCatalog=cached?.data?.appUserId===result.appUserId?cached.items||[]:[];saveCache(result);}
-  catch(error){if(error.httpStatus&&error.httpStatus<500)throw error;if(!cached)throw error;serverConnected=false;result=cached.data;localCatalog=cached.items||[];}
+  try{result=await api('bootstrap',{},cached?5000:12000);if(!result?.ok||String(result.telegramUserId)!==telegramUserId||!result.appUserId)throw Error('OUTBOX_OWNER_UNVERIFIED');serverConnected=true;authorizationBlocked=false;localCatalog=cached?.data?.appUserId===result.appUserId?cached.items||[]:[];saveCache(result,localCatalog,true);}
+   catch(error){if(!offline.isUnavailable(error)){if(error.httpStatus===401||error.httpStatus===403)try{localStorage.removeItem(cacheKey)}catch{};throw error;}if(!cached)throw Error('OFFLINE_CACHE_REQUIRED');serverConnected=false;result=cached.data;localCatalog=cached.items||[];}
   await useQueue(result);
-  if(voucherMode){openVoucher(result);if(!serverConnected)msg('غير متصل: البيانات المخزنة مؤقتًا، والحفظ محلي حتى المزامنة.');void flushQueue();return;}
   if(serverConnected)void refreshCatalog(result);
+  if(voucherMode){openVoucher(result);if(!serverConnected)msg('غير متصل: البيانات المخزنة مؤقتًا، والحفظ محلي حتى المزامنة.');void flushQueue();return;}
   el('invoiceDate').value=todayLocal();
   state.customers=result.parties||[];
   state.suppliers=result.suppliers||[];
@@ -460,9 +475,7 @@ const bootstrap=async()=>{
   if(state.expenseAccounts.length===1)expenseSelect.value=state.expenseAccounts[0].code;
   customerOptions('');
   const sel=el('customer');
-  const remembered=(()=>{try{return localStorage.getItem('telegram_pos_last_customer')}catch{return null}})();
-  const choice=state.people.some(x=>x.id===remembered)?remembered:result.defaultCustomerId;
-   if(choice)sel.value=choice;
+  sel.value=offline.cashCustomerId(state.people);
    syncPartyText();renderSubCustomers();updateSubVisibility();
   const cashBox=el('cashTreasury'),bankBox=el('bankTreasury');
   // The server resolves cash to the authorized default cash-box at commit.
@@ -522,8 +535,8 @@ const bootstrap=async()=>{
    }
    renderLines();
   }
-  if(!serverConnected)msg('غير متصل: البيانات المخزنة مؤقتًا، والحفظ محلي حتى المزامنة.');
-  if(serverConnected)await initQuick();
+  if(!serverConnected)msg(localCatalog.length?'غير متصل: البيانات المخزنة مؤقتًا، والحفظ محلي حتى المزامنة.':'غير متصل: لم تُحمّل الأصناف بعد؛ يلزم فتح الكاشير أثناء الاتصال مرة لتحميلها.');
+  await initQuick();
   void flushQueue();
  }catch(error){
   const code=String(error.message||error);
@@ -533,7 +546,8 @@ const bootstrap=async()=>{
    show('sessionExpired');msg('انتهت جلسة فتح تلجرام فقط. افتح /invoice من البوت مجددًا دون ربط.','error');
   }else if(code.includes('TELEGRAM_MINI_LINKED_USER_UNAVAILABLE')||code.includes('TELEGRAM_POS_PERMISSION_DENIED')){
    show('notTelegram');msg('الربط موجود لكن صلاحية المستخدم غير متاحة. لا تحاول تجاوز الإيقاف بإعادة الربط.','error');
-  }else{show('notTelegram');msg('تعذر فتح الكاشير: '+code,'error');}
+  }else if(code==='OFFLINE_CACHE_REQUIRED'){show('notTelegram');msg('لا يوجد اتصال بالسيرفر ولا توجد بيانات محلية صالحة على هذا الجهاز. افتح الكاشير مرة أثناء الاتصال لتحميل العملاء والأصناف.','error');}
+   else{show('notTelegram');msg('تعذر فتح الكاشير: '+code,'error');}
  }
 };
 const updateSubVisibility=()=>{
@@ -638,7 +652,8 @@ el('pairButton').addEventListener('click',async()=>{
  }catch(error){msg('تعذر الربط: '+String(error.message||error),'error');}
  finally{el('pairButton').disabled=false;}
 });
-el('customerSearch').addEventListener('focus',()=>renderPartyMatches(''));
+el('customerSearch').addEventListener('focus',()=>{offline.selectCustomerText(el('customerSearch'));renderPartyMatches('');});
+ el('customerSearch').addEventListener('click',()=>offline.selectCustomerText(el('customerSearch')));
 el('customerSearch').addEventListener('input',event=>{
  el('customer').value='';renderSubCustomers();
  renderPartyMatches(event.target.value);
