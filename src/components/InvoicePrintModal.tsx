@@ -1,3 +1,4 @@
+import {displayDocumentNumber} from '../utils/documentNumberDisplay';
 import {printReportSurface,requirePdfRoot,invoicePdfFilename} from '../utils/reportPdfEngine';
 import {ReportPdfButton} from './common/ReportPdfButton';
 ﻿import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
@@ -133,6 +134,8 @@ export const InvoicePrintModal: React.FC = () => {
   if (!selectedInvoiceForPrint) return null;
 
   const inv = selectedInvoiceForPrint;
+  const visibleInvoiceNumber=displayDocumentNumber(inv.invoiceNumber);
+  const originalNumberNote=visibleInvoiceNumber!==inv.invoiceNumber?inv.invoiceNumber:null;
   const isDraftPreview = inv.id === 'draft-pos-preview' || inv.invoiceNumber?.includes('مسودة');
   const documentTitle=getInvoicePrintTitle(inv.workflowStatus,!!isDraftPreview);
   const workflow=getInvoiceWorkflowStatusMeta(inv.workflowStatus);
@@ -253,7 +256,7 @@ export const InvoicePrintModal: React.FC = () => {
           )}
 
           <div className="flex items-center gap-2">
-            {printFormat!=='sales' && <ReportPdfButton filename={invoicePdfFilename(inv.invoiceNumber,formattedCustomerDisplayName)} selector="[data-invoice-pdf]" scope="[data-invoice-pdf]" paper={printFormat==='a4-custom'?'a5':printFormat==='thermal'?'thermal':'a4'} compact={salesMargins==='compact'} />}
+            {printFormat!=='sales' && <ReportPdfButton filename={invoicePdfFilename(visibleInvoiceNumber,formattedCustomerDisplayName)} selector="[data-invoice-pdf]" scope="[data-invoice-pdf]" paper={printFormat==='a4-custom'?'a5':printFormat==='thermal'?'thermal':'a4'} compact={salesMargins==='compact'} />}
             <button
               onClick={handlePrint}
               className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-xs transition-colors cursor-pointer"
@@ -281,7 +284,7 @@ export const InvoicePrintModal: React.FC = () => {
               <button type="button" onClick={handlePrint} className="sales-tool-primary" title="طباعة جميع الصفحات">
                 <Printer size={15} /> طباعة الآن
               </button>
-              <ReportPdfButton filename={invoicePdfFilename(inv.invoiceNumber,formattedCustomerDisplayName)} selector="[data-invoice-pdf]" scope="[data-invoice-pdf]" paper={printFormat==='thermal'?'thermal':printFormat==='sales'&&salesOrientation==='landscape'?'a4-landscape':'a4'} compact={salesMargins==='compact'} />
+              <ReportPdfButton filename={invoicePdfFilename(visibleInvoiceNumber,formattedCustomerDisplayName)} selector="[data-invoice-pdf]" scope="[data-invoice-pdf]" paper={printFormat==='thermal'?'thermal':printFormat==='sales'&&salesOrientation==='landscape'?'a4-landscape':'a4'} compact={salesMargins==='compact'} />
               <button type="button" onClick={exportSalesCsv} title="تصدير البنود بحسب ترتيب الكاشير">
                 <Download size={15} /> تصدير CSV
               </button>
@@ -361,7 +364,7 @@ export const InvoicePrintModal: React.FC = () => {
           <div className="invoice-preview-fit-page invoice-preview-a4 p-8 space-y-8 text-slate-800 text-xs font-sans print:p-0" style={{zoom:fittedZoom/100}}>
             {itemChunks.map((chunk, chunkIdx) => {
               const pageNumber = chunkIdx + 1;
-              const printInvoiceNumber = isMultiPage ? `${inv.invoiceNumber}-${pageNumber}` : inv.invoiceNumber;
+              const printInvoiceNumber = isMultiPage ? `${visibleInvoiceNumber}-${pageNumber}` : visibleInvoiceNumber;
               const isLastPage = chunkIdx === totalPages - 1;
 
               return (
@@ -387,7 +390,7 @@ export const InvoicePrintModal: React.FC = () => {
                   {/* Customer Meta Row */}
                   <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 grid grid-cols-2 gap-4 text-xs">
                     <div className="space-y-1">
-                      <div><span className="text-slate-500">رقم الفاتورة:</span> <strong className="font-mono text-slate-900">{printInvoiceNumber}</strong> {isMultiPage && <span className="text-[10px] text-indigo-600 font-semibold">(صفحة {pageNumber} من {totalPages})</span>}</div>
+                      <div><span className="text-slate-500">رقم الفاتورة:</span> <strong className="font-mono text-slate-900">{printInvoiceNumber}</strong>{originalNumberNote&&<span className="block text-[9px]">الرقم الرسمي السابق: {originalNumberNote}</span>} {isMultiPage && <span className="text-[10px] text-indigo-600 font-semibold">(صفحة {pageNumber} من {totalPages})</span>}</div>
                       <div><span className="text-slate-500">تاريخ الإصدار:</span> <span className="font-mono">{formatDateDisplay(inv.date)}</span></div>
                       <div><span className="text-slate-500">طريقة السداد:</span> <strong>{inv.paymentMethod === 'cash' ? 'نقدي' : (inv.paymentMethod === 'card' || inv.paymentMethod === 'bank_transfer') ? (inv.paymentMethod === 'bank_transfer' ? 'تحويل بنكي' : 'بطاقة بنكية / مدى') : 'آجل على الحساب'}</strong></div>
                     </div>
@@ -543,7 +546,7 @@ export const InvoicePrintModal: React.FC = () => {
           <div className="invoice-preview-fit-page invoice-a5-document text-slate-800 text-sm font-sans bg-white" style={{zoom:fittedZoom/100}} dir="rtl" data-invoice-paper="a5">
             {itemChunks.map((chunk, chunkIdx) => {
               const pageNumber = chunkIdx + 1;
-              const printInvoiceNumber = isMultiPage ? `${inv.invoiceNumber}-${pageNumber}` : inv.invoiceNumber;
+              const printInvoiceNumber = isMultiPage ? `${visibleInvoiceNumber}-${pageNumber}` : visibleInvoiceNumber;
               const isLastPage = chunkIdx === totalPages - 1;
 
               return (
@@ -700,7 +703,7 @@ export const InvoicePrintModal: React.FC = () => {
             <div className="border-t border-b border-dashed border-slate-400 py-2 space-y-1 text-[11px] text-right">
               <div className="flex justify-between">
                 <span>رقم الفاتورة:</span>
-                <span className="font-bold">{inv.invoiceNumber}</span>
+                <span className="font-bold">{visibleInvoiceNumber}</span>{originalNumberNote&&<span className="block text-[9px]">الرقم الرسمي السابق: {originalNumberNote}</span>}
               </div>
               <div className="flex justify-between">
                 <span>التاريخ والوقت:</span>

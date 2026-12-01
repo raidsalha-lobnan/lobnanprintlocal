@@ -1,3 +1,4 @@
+import {displayDocumentNumber, matchesDocumentNumber, displayDocumentReference} from '../../utils/documentNumberDisplay';
 import React, { useState, useMemo, useEffect } from 'react';
 import { DateInput } from '../../components/common/DateInput';
 import { useAccounting } from '../../context/AccountingContext';
@@ -264,7 +265,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
         const lowerQ = searchQuery.toLowerCase();
         const formattedCust = formatInvoiceCustomerDisplay(inv, parties).toLowerCase();
         const matches = 
-          inv.invoiceNumber?.toLowerCase().includes(lowerQ) ||
+          matchesDocumentNumber(inv.invoiceNumber,lowerQ) ||
           inv.customerName?.toLowerCase().includes(lowerQ) ||
           inv.subCustomerName?.toLowerCase().includes(lowerQ) ||
           formattedCust.includes(lowerQ) ||
@@ -370,7 +371,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
     setCollectionMethod('cash');
     setCollectionCurrencyCode(inv.currency || settings.baseCurrencyCode || 'ILS');
     setCollectionTreasuryCode('CASH-1101');
-    setCollectionNotes(`دفعة تحصيل إضافية لفاتورة رقم ${inv.invoiceNumber}`);
+    setCollectionNotes(`دفعة تحصيل إضافية لفاتورة رقم ${displayDocumentNumber(inv.invoiceNumber)}`);
   };
 
   // Execute Additional Collection
@@ -886,7 +887,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
                   aria-current={inv.id===markedInvoiceId?"true":undefined}
                   className="bg-white border border-slate-200 hover:border-blue-400 transition-colors rounded-lg p-2 shadow-xs flex flex-col gap-1.5 group"
                 >
-                  {inv.id===markedInvoiceId&&<span className="daily-invoice-marker-label self-start">{inv.invoiceNumber} — {inv.id===editingInvoiceId?'مفتوحة':'آخر تحديد'}</span>}
+                  {inv.id===markedInvoiceId&&<span className="daily-invoice-marker-label self-start">{displayDocumentNumber(inv.invoiceNumber)} — {inv.id===editingInvoiceId?'مفتوحة':'آخر تحديد'}</span>}
                   <div className="flex items-center justify-between gap-2">
                     <div className="font-bold text-slate-800 text-[13px] truncate flex-1 leading-none pt-0.5" title={formatInvoiceCustomerDisplay(inv, parties)}>
                       {formatInvoiceCustomerDisplay(inv, parties)}

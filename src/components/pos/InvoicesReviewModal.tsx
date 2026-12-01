@@ -1,3 +1,4 @@
+import {displayDocumentNumber, matchesDocumentNumber, displayDocumentReference} from '../../utils/documentNumberDisplay';
 import React, { useState, useMemo, useEffect } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { Invoice } from '../../types';
@@ -57,7 +58,7 @@ export const InvoicesReviewModal: React.FC<InvoicesReviewModalProps> = ({
       const formattedCust = formatInvoiceCustomerDisplay(inv, parties).toLowerCase();
       const lowerSearch = searchTerm.toLowerCase();
       const matchesSearch =
-        (inv.invoiceNumber && inv.invoiceNumber.toLowerCase().includes(lowerSearch)) ||
+        (inv.invoiceNumber && matchesDocumentNumber(inv.invoiceNumber,lowerSearch)) ||
         (inv.customerName && inv.customerName.toLowerCase().includes(lowerSearch)) ||
         (inv.subCustomerName && inv.subCustomerName.toLowerCase().includes(lowerSearch)) ||
         formattedCust.includes(lowerSearch) ||
@@ -195,7 +196,7 @@ export const InvoicesReviewModal: React.FC<InvoicesReviewModalProps> = ({
                     const wfMeta = getInvoiceWorkflowStatusMeta(inv.workflowStatus);
                     return (
                       <tr key={`rev-inv-${inv.id || idx}-${idx}`} className="hover:bg-slate-50 transition-colors">
-                        <td className="p-2.5 font-bold text-blue-700">{inv.invoiceNumber}</td>
+                        <td className="p-2.5 font-bold text-blue-700">{displayDocumentNumber(inv.invoiceNumber)}</td>
                         <td className="p-2.5 text-slate-600 font-sans text-[11px]">{formatDateDisplay(inv.date)}</td>
                         <td className="p-2.5 font-sans font-semibold text-slate-800" title={formatInvoiceCustomerDisplay(inv, parties)}>
                           {formatInvoiceCustomerDisplay(inv, parties)}

@@ -440,6 +440,8 @@ export interface PurchaseItem {
 export interface PurchaseInvoice {
   id: string;
   invoiceNumber: string;
+  tempInvoiceNumber?: string;
+  isOfficial?: boolean;
   supplierInvoiceNumber?: string; // رقم فاتورة المورد اليدوية/الخارجية
   date: string;
   supplierId: string;

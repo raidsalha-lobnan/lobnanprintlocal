@@ -62,5 +62,5 @@ export function fingerprint(command) {
   if(command.atomicInvoiceId)payload.atomicInvoiceId=command.atomicInvoiceId;
   return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
-export const makeNumber = seq => 'INV-'+String(seq).padStart(4,'0');
+export const makeNumber = seq => { if(!Number.isSafeInteger(seq)||seq<1||seq>99999999)throw new InputError('SALES_SERIAL_EXHAUSTED',409); return 'INV-'+String(seq).padStart(8,'0'); };
 export const makeCursor = seq => ({sequence:Number(seq),seconds:0,nanoseconds:0,eventId:String(seq)});

@@ -1,5 +1,6 @@
 import {InputError, fingerprint, makeNumber, makeCursor, validateCommand} from './sync-domain.mjs';
 import {preserveOfficialInvoiceFields} from './invoice-amendments.mjs';
+import {claimNewPurchase,applyPurchaseClaim,preserveConfirmedPurchaseTransactionNumbers} from './purchase-numbering.mjs';
 import {telegramRelevantChanges} from './telegram-delivery.mjs';
 import {receiptTelegramOutboxChanges} from './telegram-receipt-format.mjs';
 import {validateAtomicInvoicePosting} from './atomic-invoice-posting.mjs';
@@ -114,6 +115,7 @@ export class SyncService {
       const partyOnlyBulk=command.changes.length>10 &&
         command.changes.every(change=>change.entity==='parties');
       if(partyOnlyBulk) throw new InputError('BULK_PARTY_SNAPSHOT_REJECTED_USE_LEDGER_RECONCILIATION',409);
+      const purchaseClaim=await claimNewPurchase(client,workspace,command);
       let nextInvoice=Number(ws.rows[0].next_invoice);
       const applied=[];
       const hasInventoryUpdate=command.changes.some(change=>change.entity==='inventory');
@@ -148,6 +150,15 @@ export class SyncService {
         let val=isFieldPatch
           ? applySettingsFieldPatch(old?.value,change.value,actual,change.expectedVersion)
           : change.value;
+        if(change.entity==='purchases'&&old?.value?.invoiceNumber&&val?.invoiceNumber!==old.value.invoiceNumber)
+          throw new InputError('OFFICIAL_PURCHASE_NUMBER_IMMUTABLE',409);
+        val=applyPurchaseClaim(change,val,purchaseClaim);
+        if(change.entity==='treasuries')val=preserveConfirmedPurchaseTransactionNumbers(old?.value,val);
+        if(change.entity==='purchaseReturns'&&actual===0&&val?.purchaseInvoiceId){
+          const source=await client.query("SELECT value FROM sync_records WHERE workspace=$1 AND entity='purchases' AND record_id=$2",[workspace,val.purchaseInvoiceId]);
+          if(!source.rows[0]?.value?.invoiceNumber)throw new InputError('PURCHASE_RETURN_SOURCE_NOT_CONFIRMED',409);
+          val={...val,purchaseInvoiceNumber:source.rows[0].value.invoiceNumber};
+        }
         if(command.atomicInvoiceId && ['parties','inventory'].includes(change.entity))
           val=authoritativeAtomicSaleEffect(command,change,old?.value||null);
         if(command.atomicInvoiceId && change.entity==='stockMovements'){

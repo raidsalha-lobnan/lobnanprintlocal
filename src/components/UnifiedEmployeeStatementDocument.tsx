@@ -1,3 +1,4 @@
+import {displayDocumentNumber, matchesDocumentNumber, displayDocumentReference} from '../utils/documentNumberDisplay';
 import React from 'react';
 import { PrintHeader } from './common/PrintHeader';
 import { OfficialStamp } from './common/OfficialStamp';
@@ -118,7 +119,7 @@ export const UnifiedEmployeeStatementDocument: React.FC<Props> = ({
                       <td className="font-sans text-slate-800 border-l border-slate-300">
                         <div className="flex flex-wrap items-center gap-1 leading-tight">
                           <strong className="text-slate-900">{row.typeLabel}</strong>
-                          {row.referenceNumber && <span className="font-semibold text-slate-700">— <bdi dir="ltr" className="inline-block font-mono">{row.referenceNumber}</bdi></span>}
+                          {row.referenceNumber && <span className="font-semibold text-slate-700">— <bdi dir="ltr" className="inline-block font-mono">{displayDocumentReference(row.referenceNumber)}</bdi></span>}
                           {notes && <span className="text-slate-600">— <bdi dir="auto">{notes}</bdi></span>}
                         </div>
                         {(row.period || row.paymentMethod) && (

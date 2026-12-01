@@ -52,7 +52,7 @@ test('real isolated PostgreSQL: atomic financial sale commit, retry and rollback
   });
   const first=sale('inv-pos-real1',1,10,10);first.workspaceId=workspace;
   const receipt=await svc.push(workspace,first);
-  assert.equal(receipt.changes.find(c=>c.entity==='invoices').value.invoiceNumber,'INV-0001');
+  assert.equal(receipt.changes.find(c=>c.entity==='invoices').value.invoiceNumber,'INV-00000001');
   assert.deepEqual(await svc.push(workspace,first),receipt);
   let records=(await svc.bootstrap(workspace)).records;
   assert.equal(records.find(x=>x.entity==='inventory').value.stockQuantity,8);

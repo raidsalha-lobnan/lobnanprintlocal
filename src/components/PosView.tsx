@@ -1449,7 +1449,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       case 'delete_invoice':
         if (editingPosInvoiceId) {
           const invToDelete = invoices.find(inv => inv.id === editingPosInvoiceId);
-          const nameToDisplay = invToDelete ? invToDelete.invoiceNumber : `INV-${invoiceSeqNumber.padStart(4, '0')}`;
+          const nameToDisplay = invToDelete ? invToDelete.invoiceNumber : `INV-${invoiceSeqNumber.padStart(8, '0')}`;
           if (confirm(`هل ترغب في حذف الفاتورة المفتوحة حالياً (${nameToDisplay}) نهائياً؟`)) {
             deleteInvoice(editingPosInvoiceId);
             handleClearInvoiceDirect(true);

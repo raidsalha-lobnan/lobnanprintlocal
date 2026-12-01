@@ -9021,22 +9021,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const purchaseWarehouses=values<Warehouse>('warehouses');
     const accountIds=new Map<string,string>(snapshot.accounts.map(row=>[String(row.value?.code),String(row.id)]));
     const id = 'pur-' + crypto.randomUUID();
-    const curYear = new Date().getFullYear();
-    const purPrefix = `PUR-${curYear}-`;
-    let maxPurSeq = 0;
-    purchases.forEach(p => {
-      if (p.invoiceNumber && p.invoiceNumber.startsWith(purPrefix)) {
-        const seq = parseInt(p.invoiceNumber.substring(purPrefix.length), 10);
-        if (!isNaN(seq) && seq > maxPurSeq) maxPurSeq = seq;
-      }
-    });
-    let nextPurSeq = maxPurSeq + 1;
-    let invoiceNumber = `${purPrefix}${String(nextPurSeq).padStart(6, '0')}`;
-    while (purchases.some(p => p.invoiceNumber === invoiceNumber)) {
-      nextPurSeq++;
-      invoiceNumber = `${purPrefix}${String(nextPurSeq).padStart(6, '0')}`;
-    }
-    
+    const invoiceNumber='TEMP-PUR-'+id;
+
     // Group repeated SKUs before touching inventory. A purchase invoice may
     // contain several lines for the same actual item (different dimensions,
     // costs or notes). The line total is the net cost before input VAT.
@@ -9562,6 +9548,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const values=<T,>(entity:string)=>snapshot[entity].map(row=>row.value as unknown as T);
       const original=values<PurchaseInvoice>('purchases').find(p=>p.id===returnData.purchaseInvoiceId);
       if(!original)throw Error('اختر فاتورة المشتريات الأصلية.');
+      if(original.invoiceNumber.startsWith('TEMP-'))throw Error('انتظر اعتماد رقم المشتريات من السيرفر قبل تسجيل المرتجع.');
       const previous=values<PurchaseReturn>('purchaseReturns');
       const warehouses=values<Warehouse>('warehouses');
       const warehouse=warehouses.find(w=>w.id===original.warehouseId)||

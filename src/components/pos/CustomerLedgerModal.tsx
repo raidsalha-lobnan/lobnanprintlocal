@@ -1,3 +1,4 @@
+import {displayDocumentNumber, matchesDocumentNumber, displayDocumentReference} from '../../utils/documentNumberDisplay';
 import React, { useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { Party } from '../../types';
@@ -225,7 +226,7 @@ export const CustomerLedgerModal: React.FC<CustomerLedgerModalProps> = ({
                   {customerInvoices.map((inv, idx) => (
                     <React.Fragment key={`${inv.id || 'cust-ledger'}-${idx}`}>
                       <tr className="hover:bg-slate-50 transition-colors">
-                        <td className="p-2.5 font-bold text-blue-700">{inv.invoiceNumber}</td>
+                        <td className="p-2.5 font-bold text-blue-700">{displayDocumentNumber(inv.invoiceNumber)}</td>
                         <td className="p-2.5 text-slate-600 font-sans text-[11px]">{formatDateDisplay(inv.date)}</td>
                         <td className="p-2.5 font-sans text-[11px]">
                           {(inv.subCustomerName || inv.customCustomerText) ? (
