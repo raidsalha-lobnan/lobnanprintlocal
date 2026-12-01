@@ -4,8 +4,8 @@ export const APPROVED_CATALOG_MIGRATION_ID='catalog-pri-bok-acc-2026-11-10-v2-10
 /** This SQL safety trigger is a permanent business-rule rejection (409),
  * never a transient HTTP 500 eligible for infinite retries. */
 export function classifyApprovedCatalogError(error){
-  if(error?.message==='APPROVED_CATEGORY_DEFINITIONS_IMMUTABLE')
-    return new InputError('APPROVED_CATEGORY_DEFINITIONS_IMMUTABLE',409);
+  if(['APPROVED_CATEGORY_DEFINITIONS_IMMUTABLE','CATALOG_REGISTRY_INVALID','CATALOG_CATEGORY_DUPLICATE_OR_INVALID','CATALOG_CATEGORY_REMOVAL_BLOCKED','CATALOG_USED_PREFIX_IMMUTABLE','CATALOG_PREFIX_ALREADY_RESERVED','CANONICAL_SETTINGS_REQUIRED','CATALOG_ONLY_APPROVED_GROUPS_AND_FIVE_DIGIT_SKUS_ALLOWED'].includes(error?.message))
+    return new InputError(error.message,409);
   return error;
 }
 

@@ -1,3 +1,4 @@
+import {prepareRegistryEdit,applyRegistryItemChanges,bindRegisteredUnitForWrite} from './catalog-unit-registry.mjs';
 import {InputError, fingerprint, makeNumber, makeCursor, validateCommand} from './sync-domain.mjs';
 import {preserveOfficialInvoiceFields} from './invoice-amendments.mjs';
 import {claimNewPurchase,applyPurchaseClaim,preserveConfirmedPurchaseTransactionNumbers} from './purchase-numbering.mjs';
@@ -179,6 +180,7 @@ export class SyncService {
         assertAppendOnlyAccountingEvidence(
           change.entity,old?.value,val,change.id
         );
+        let registryEdit=null;
         if(change.entity==='settings' && val){
           if(!['global','workspace-settings'].includes(change.id))
             throw new InputError('INVALID_WORKSPACE_SETTINGS_ID',422);
@@ -201,7 +203,16 @@ export class SyncService {
               commandId:command.id,settingsRecordId:change.id
             });
           }
-          val=protectedSettings.value;
+          const explicitRegistry=isFieldPatch&&(Object.hasOwn(change.value.changes,'categories')||Object.hasOwn(change.value.changes,'unitsOfMeasure'));
+          if(explicitRegistry){
+            if(command.changes.length!==1)throw new InputError('REGISTRY_EDIT_REQUIRES_SINGLE_SETTINGS_COMMAND',409);
+            const next=Object.hasOwn(change.value.changes,'categories')?val:protectedSettings.value;
+            registryEdit=await prepareRegistryEdit(client,workspace,change.id,old?.value,next,change.value,approval.rows[0]?.approved===true);
+            val=next;
+          }else{
+            val=protectedSettings.value;
+            if(Array.isArray(old?.value?.unitsOfMeasure)&&old.value.unitsOfMeasure.length&&old.value.unitsOfMeasure.every(u=>u.id&&u.code))val={...val,unitsOfMeasure:old.value.unitsOfMeasure};
+          }
         }
         if (change.entity==='parties' && old?.value) {
           const existingParty=old.value;
@@ -268,6 +279,7 @@ export class SyncService {
         }
         // Enforce business-code identity inside the serialized PostgreSQL commit.
         // A display-name edit cannot change account/customer/item identity.
+        if(change.entity==='inventory'&&val)val=await bindRegisteredUnitForWrite(client,workspace,old?.value,val);
         await assertStableEntitySerial(client,workspace,change.entity,change.id,old?.value,val);
         // Never accept journal/stock correction markers from an ordinary client.
         // Only the authenticated, server-built invoice revision can create them.
@@ -352,6 +364,7 @@ export class SyncService {
         if(actual===0) await client.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,$4,$5)',[workspace,change.entity,change.id,1,val]);
         else await client.query('UPDATE sync_records SET version=$4,value=$5,updated_at=now() WHERE workspace=$1 AND entity=$2 AND record_id=$3',[workspace,change.entity,change.id,actual+1,val]);
         applied.push({entity:change.entity,id:change.id,value:val,version:actual+1});
+        if(registryEdit)await applyRegistryItemChanges(client,workspace,registryEdit.itemChanges,applied);
         if(change.entity==='vouchers'&&actual===0&&val?.type==='receipt')
           await postNewCustomerReceipt(client,workspace,val,applied);
       }

@@ -4,7 +4,6 @@ import React, { useState } from 'react';
 import { useAccounting } from '../context/AccountingContext';
 import { CurrencySettings } from './settings/CurrencySettings';
 import { OfflineSqlSettings } from './settings/OfflineSqlSettings';
-import { UnitsOfMeasureSettings } from './settings/UnitsOfMeasureSettings';
 import { DatabaseZeroingSettings } from './settings/DatabaseZeroingSettings';
 import { TelegramSettings } from './settings/TelegramSettings';
 import { GoogleDriveBackupSettings } from './settings/GoogleDriveBackupSettings';
@@ -131,7 +130,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
 
   const settingsSections: Array<{id: SettingsSection;label: string; icon: React.ComponentType<{className?:string}>;danger?:boolean}> = [
     {id:'general',label:'البيانات الرسمية والضريبة',icon:Building},
-    {id:'units',label:'وحدات القياس وآليات الاحتساب',icon:Scale},
     {id:'currency',label:'العملات وأسعار الصرف',icon:Coins},
     {id:'shortcuts',label:'اختصارات الشاشة الرئيسية',icon:SlidersHorizontal},
     {id:'sql',label:'التشغيل المحلي وربط خادم SQL',icon:Server},
@@ -788,7 +786,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
       )}
 
       {/* Tab: Units of Measure & Calculation */}
-      {activeTab === 'units' && <UnitsOfMeasureSettings />}
+      {activeTab === 'units' && <div className="rounded border bg-white p-4">تم نقل إدارة وحدات القياس إلى قائمة الأصناف.</div>}
 
       {/* Tab: Home Screen Shortcuts Customization */}
       {activeTab === 'shortcuts' && (

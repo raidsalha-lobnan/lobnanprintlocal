@@ -30,12 +30,15 @@ const known = new Set(APPROVED_CATALOG_GROUPS.map(c => c.id));
 export function approvedCatalogCategories(
   configured: readonly CategoryDefinition[] = [],
 ): CategoryDefinition[] {
-  const chosen: CategoryDefinition[] = [...APPROVED_CATALOG_GROUPS];
+  const chosen: CategoryDefinition[] = APPROVED_CATALOG_GROUPS.map(group=>{
+    const saved=configured.find(c=>c.id===group.id&&c.prefix===group.prefix&&c.name?.trim());
+    return saved?{...group,...saved,id:group.id,prefix:group.prefix}:group;
+  });
   const prefixes = new Set(chosen.map(c => c.prefix));
   for (const entry of configured) {
     if (!entry || known.has(entry.id) || !entry.id?.trim() || !entry.name?.trim()) continue;
     const prefix = String(entry.prefix || '').trim().toUpperCase();
-    if (!/^[A-Z][A-Z0-9]{1,7}$/.test(prefix)) continue;
+    if (!/^[A-Z]{2,8}$/.test(prefix)) continue;
     if (prefixes.has(prefix) || LEGACY_PREFIXES.has(prefix)) continue;
     if (entry.id.startsWith('cat_') && /^cat_\d{10,}$/.test(entry.id)) continue; // retired generated categories
     if (chosen.some(c => c.id === entry.id)) continue;

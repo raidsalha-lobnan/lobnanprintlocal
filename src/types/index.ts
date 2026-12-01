@@ -117,6 +117,7 @@ export interface InventoryItem {
   category: ItemCategory;
   unit: string;
   unitId?: string;
+  unitCode?: string;
   unitCalculationType?: UnitCalculationType;
   purchasePrice: number;
   sellingPrice: number; // سعر بيع 1 (الأساسي / الافتراضي)

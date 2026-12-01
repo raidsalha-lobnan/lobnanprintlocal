@@ -1,3 +1,4 @@
+import {bindInventoryUnit} from '../utils/catalogUnitIdentity';
 import { TelegramService } from '../services/TelegramService';
 import { onlineInvoicePostingService } from '../services/onlineInvoicePostingService';
 import React, { createContext, useContext, useState, useEffect } from 'react';
@@ -5499,7 +5500,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     );
     const automaticallySuggested = uniqueCode.toLowerCase() === proposedAutoCode.toLowerCase();
     const explicitlyAuto = (item as any)._serverAutoCode === true;
-    const newItem: InventoryItem = { ...item, id, code: uniqueCode, lastMovementDate: today };
+    const newItem: InventoryItem = bindInventoryUnit({ ...item, id, code: uniqueCode, lastMovementDate: today },settings.unitsOfMeasure||[]);
     const priceParties=mirrorItemPrices(newItem,parties);
     // The transport strips this marker at the server after allocation.
     if (isAutoOrEmpty || isDuplicate || automaticallySuggested || explicitlyAuto) {
@@ -5600,6 +5601,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       merged = { ...updated, id } as InventoryItem;
     }
 
+    if(Object.prototype.hasOwnProperty.call(updated,'unit'))merged=bindInventoryUnit(merged,settings.unitsOfMeasure||[]);
     const hasPriceEdit=Object.prototype.hasOwnProperty.call(updated,'customerSpecialPrices');
     if(hasPriceEdit)merged={...merged,customerSpecialPrices:(updated.customerSpecialPrices||[]).filter(sp=>!isCashCustomerParty(sp.customerId,sp.customerCode,sp.customerName))};
     if(hasPriceEdit){

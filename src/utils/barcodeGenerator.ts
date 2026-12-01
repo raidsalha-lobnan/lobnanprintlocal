@@ -118,7 +118,7 @@ export function generateSequentialSku(
   }
   const prefix = (customDef?.prefix || def?.prefix || (typeof category === 'string' && category.length <= 8 ? category : 'ITEM')).trim().toUpperCase();
   // Approved PRI/BOK/ACC catalog uses five-digit permanent sequences.
-  const serialWidth = ['PRI', 'BOK', 'ACC'].includes(prefix) ? 5 : 4;
+  const serialWidth = customDef || ['PRI', 'BOK', 'ACC'].includes(prefix) ? 5 : 4;
 
   // Normalized set of all existing codes (lowercase trimmed)
   const existingSet = new Set(

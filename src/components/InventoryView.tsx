@@ -1,3 +1,5 @@
+import {UnitsOfMeasureSettings} from './settings/UnitsOfMeasureSettings';
+import {resolveInventoryUnit} from '../utils/catalogUnitIdentity';
 import {itemCustomerPriceRows} from '../utils/customerItemPricing';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
@@ -128,6 +130,7 @@ export const InventoryView: React.FC = () => {
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
   const [showCategoriesModal, setShowCategoriesModal] = useState(false);
+  const [showUnitsModal,setShowUnitsModal]=useState(false);
 
   // Barcode Bank Modal State
   const [showBarcodeBankModal, setShowBarcodeBankModal] = useState(false);
@@ -599,13 +602,12 @@ export const InventoryView: React.FC = () => {
       alert('هذا التصنيف غير معتمد. اختر مجموعة معتمدة من القائمة.');
       return;
     }
-    const unitIsApproved = (settings.unitsOfMeasure || []).some(unit =>
-      unit.symbol === formUnit || unit.name === formUnit
-    );
+    const selectedUnit=resolveInventoryUnit({unit:formUnit},settings.unitsOfMeasure || []);
+    const unitIsApproved=!!selectedUnit;
     // An existing historic unit can remain unchanged while editing other
     // fields. A new item or a changed unit must use Settings-approved units.
     if (!unitIsApproved && (!editingItem || formUnit !== editingItem.unit)) {
-      alert('وحدة الصنف غير معتمدة. أضف الوحدة من إعدادات البرنامج، ثم اخترها من القائمة.');
+      alert('وحدة الصنف غير معتمدة. أضف الوحدة من قائمة الأصناف، ثم اخترها من القائمة.');
       return;
     }
 
@@ -641,7 +643,10 @@ export const InventoryView: React.FC = () => {
         additionalBarcodes: additionalCodes,
         barcodeEntries: cleanedEntries,
         category: formCategory,
-        unit: formUnit,
+        unit: selectedUnit?.name||formUnit,
+        unitId:selectedUnit?.id||editingItem?.unitId,
+        unitCode:selectedUnit?.code||editingItem?.unitCode,
+        unitCalculationType:selectedUnit?.calculationType||editingItem?.unitCalculationType,
         purchasePrice: Number(formPurchasePrice),
         sellingPrice: Number(formSellingPrice),
         sellingPrice2: p2,
@@ -665,7 +670,10 @@ export const InventoryView: React.FC = () => {
         barcodeEntries: cleanedEntries,
         name: formName,
         category: formCategory,
-        unit: formUnit,
+        unit: selectedUnit?.name||formUnit,
+        unitId:selectedUnit?.id||editingItem?.unitId,
+        unitCode:selectedUnit?.code||editingItem?.unitCode,
+        unitCalculationType:selectedUnit?.calculationType||editingItem?.unitCalculationType,
         purchasePrice: Number(formPurchasePrice),
         sellingPrice: Number(formSellingPrice),
         sellingPrice2: p2,
@@ -768,6 +776,7 @@ export const InventoryView: React.FC = () => {
               className="inline-flex h-8 shrink-0 items-center gap-1 rounded border border-slate-200 px-2 text-[11px] font-semibold hover:bg-slate-50">
               <Layers className="h-3.5 w-3.5" /> التصنيفات
             </button>
+            <button type="button" onClick={()=>setShowUnitsModal(true)} className="inline-flex h-8 shrink-0 items-center gap-1 rounded border border-slate-200 px-2 text-[11px] font-semibold hover:bg-slate-50">وحدات القياس</button>
             <button type="button" onClick={()=>handleOpenStockCard(undefined,'card')}
               className="inline-flex h-8 shrink-0 items-center gap-1 rounded border border-slate-200 px-2 text-[11px] font-semibold hover:bg-slate-50">
               <ClipboardList className="h-3.5 w-3.5" /> بطاقة الحركة
@@ -2026,6 +2035,7 @@ export const InventoryView: React.FC = () => {
       )}
 
       
+      {showUnitsModal&&<div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/50 p-4" dir="rtl"><div className="w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-xl bg-white p-3 shadow-xl"><button type="button" className="mb-2 rounded border px-3 py-1 text-xs" onClick={()=>setShowUnitsModal(false)}>إغلاق</button><UnitsOfMeasureSettings/></div></div>}
       {/* Manage Categories Modal */}
       <ManageCategoriesModal
         isOpen={showCategoriesModal}

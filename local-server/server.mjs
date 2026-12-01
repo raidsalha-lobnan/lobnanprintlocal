@@ -61,6 +61,9 @@ if(STRICT_AUTH && (allowedOrigins.has('*')||allowedOrigins.has('null')))
 const pool=new pg.Pool({connectionString:DATABASE_URL,max:12});
 const schema=fs.readFileSync(path.join(dir,'schema.sql'),'utf8');
 await pool.query(schema);
+// Existing audited catalog deployments retain their trigger and evolve only the registry rule.
+const catalogGuard=(await pool.query("SELECT CASE WHEN to_regprocedure('sync_catalog_protect_permanent_identity()') IS NULL THEN false ELSE position('CATALOG_CATEGORY_DUPLICATE_OR_INVALID' in pg_get_functiondef(to_regprocedure('sync_catalog_protect_permanent_identity()')))=0 END AS needs_update")).rows[0]?.needs_update;
+if(catalogGuard)await pool.query(fs.readFileSync(path.join(dir,'catalog-registry-v2.sql'),'utf8'));
 await ensureTelegramReportSchema(pool);
 const service=new SyncService(pool);
 await prepareAttachmentTable(pool);
