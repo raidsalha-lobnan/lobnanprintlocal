@@ -45,7 +45,7 @@ function fixture({type='purchase',employee=false,missingAccount=false}={}){
     code:type==='purchase'?'PUR-2026-0044':'EXP-2026-0003'}]};
    if(sql.startsWith('UPDATE sync_telegram_pos_drafts'))return {rowCount:1};
    if(sql.startsWith('SELECT value FROM sync_records'))return{
-    rows:[{value:{invoiceNumber:type==='purchase'?'PUR-2026-0045':'EXP-2026-0004',
+    rows:[{value:{invoiceNumber:type==='purchase'?'PUR-2026-000045':'EXP-2026-0004',
      totalAmount:14,supplierName:'Vendor',beneficiary:'Vendor'}}]};
    throw Error('UNEXPECTED_PG_SQL '+sql);
   }
@@ -73,7 +73,7 @@ function fixture({type='purchase',employee=false,missingAccount=false}={}){
 test('purchase commit is one draft checkpoint and one authorized SQL command with purchase inventory and journal',async()=>{
  const f=fixture();
  const out=await f.mini.commit('telegram',draftId);
- assert.equal(out.invoiceNumber,'PUR-2026-0045');
+ assert.equal(out.invoiceNumber,'PUR-2026-000045');
  assert.equal(out.documentType,'purchase');
  assert.equal(f.txCalls(),1);
  assert.equal(f.pushes.length,1);

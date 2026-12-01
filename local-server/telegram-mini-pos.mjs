@@ -625,7 +625,7 @@ export class TelegramMiniPos {
    const suffix=str.startsWith(prefix)?str.slice(prefix.length):'';
    return /^[0-9]+$/.test(suffix)?Math.max(num,Number(suffix)):num;
   },0);
-  const documentNumber=prefix+String(maximum+1).padStart(4,'0');
+  const documentNumber=prefix+String(maximum+1).padStart(type==='purchase'?6:4,'0');
   const actor={id:auth.user.id,name:auth.user.name||auth.name,
    branchId:auth.user.allowedBranchIds?.find(x=>x!=='*')||auth.user.branchId};
   const output=miniFinancialChanges({

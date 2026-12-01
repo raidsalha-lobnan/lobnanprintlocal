@@ -54,7 +54,7 @@ export const PurchasePrintModal: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2">
-            <ReportPdfButton filename={invoicePdfFilename((data as any).returnNumber||(data as any).invoiceNumber,data.supplierName,'مورد')} selector="[data-pdf-document]" scope="[data-pdf-document]" />
+            <ReportPdfButton filename={invoicePdfFilename((data as any).returnNumber||(data as any).invoiceNumber,data.supplierName,data.counterpartyType==='employee'?'موظف':data.counterpartyType==='customer'?'عميل':'مورد')} selector="[data-pdf-document]" scope="[data-pdf-document]" />
             <button
               onClick={handlePrint}
               className="px-4 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
@@ -81,7 +81,7 @@ export const PurchasePrintModal: React.FC = () => {
             subtitle={isReturn ? 'Debit Note / Purchase Return' : 'Purchase Invoice / Raw Materials'}
             docNumber={(data as any).returnNumber || (data as any).invoiceNumber}
             docDate={data.date}
-            badge={isReturn ? 'مردودات موردين' : 'فاتورة مشتريات'}
+            badge={isReturn ? 'مردودات مشتريات' : 'فاتورة مشتريات'}
             extraMeta={
               <div>
                 <span className="text-slate-400">العملة: </span>
@@ -93,10 +93,11 @@ export const PurchasePrintModal: React.FC = () => {
             }
           />
 
+          {data.warehouseName&&<div className="border border-slate-200 rounded px-3 py-2">الفرع: {data.branchName} — المستودع: {data.warehouseName}</div>}
           {/* Supplier Info & Reason */}
           <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div>
-              <span className="text-[9px] text-slate-400 font-light font-semibold block">المورد / الجهة الموردة:</span>
+              <span className="text-[9px] text-slate-400 font-light font-semibold block">{data.counterpartyType==='employee'?'الموظف':data.counterpartyType==='customer'?'العميل':'المورد / الجهة الموردة'}:</span>
               <span className="font-bold text-slate-900 text-xs">{data.supplierName}</span>
             </div>
             {isReturn ? (
@@ -108,7 +109,7 @@ export const PurchasePrintModal: React.FC = () => {
                 <div>
                   <span className="text-[9px] text-slate-400 font-light font-semibold block">طريقة التسوية:</span>
                   <span className="font-semibold text-slate-800">
-                    {(data as any).settlementType === 'cash_refund' ? 'استرداد نقدي / بنكي' : 'خصم من رصيد المورد الدائن'}
+                    {(data as any).settlementType === 'cash_refund' ? 'استرداد نقدي / بنكي' : 'تسوية على حساب الطرف'}
                   </span>
                 </div>
               </>
@@ -192,7 +193,7 @@ export const PurchasePrintModal: React.FC = () => {
                     <span>{(data as any).paidAmount.toFixed(2)} {currencySymbol}</span>
                   </div>
                   <div className="flex justify-between text-amber-800 font-bold text-xs">
-                    <span>المتبقي للمورد:</span>
+                    <span>المتبقي للطرف:</span>
                     <span>{(data.totalAmount - (data as any).paidAmount).toFixed(2)} {currencySymbol}</span>
                   </div>
                 </>
@@ -236,7 +237,7 @@ export const PurchasePrintModal: React.FC = () => {
             </div>
 
             <div className="space-y-2">
-              <span className="font-bold text-slate-700 block">مندوب المورد</span>
+              <span className="font-bold text-slate-700 block">الطرف المحاسبي</span>
               <div className="h-16 flex items-end justify-center">
                 <div className="border-b border-dashed border-slate-400 w-24 mx-auto"></div>
               </div>

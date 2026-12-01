@@ -2,6 +2,8 @@ import type {Account,CurrencyInfo,InventoryItem,JournalEntry,Party,PaymentVouche
 import type {EntityName,ProposedChange} from './types';
 import {validateChanges} from './types';
 import {ledgerAccountForTreasury} from '../utils/treasuryCodes';
+import type {Warehouse} from '../types/companyBranchUser';
+import {purchaseWarehouseReceipt} from './purchaseWarehouseReceipt';
 
 export interface PurchasePostingInput {
  newPur:PurchaseInvoice;
@@ -18,10 +20,14 @@ export interface PurchasePostingInput {
  baseTaxAmount:number;
  unpaidBase:number;
  now:string;
+ warehouses?:Warehouse[];
 }
 export function buildPurchasePostingChanges(input:PurchasePostingInput):ProposedChange[]{
  const {newPur,groupedItems,stockValuesBase,inventory,parties,accounts,accountIds,currencies,verifiedPayments,baseTotalAmount,baseSubtotal,baseTaxAmount,unpaidBase,now}=input;
  const {id,invoiceNumber}=newPur;
+ const counterpartyType=newPur.counterpartyType||'supplier';
+ const counterpartyId=newPur.counterpartyId||newPur.supplierId;
+ const counterpartyLedger=counterpartyType==='customer'?'1201':counterpartyType==='employee'?'1104':'2101';
     // One durable command for the entire purchase, not independent optimistic writes.
     if(baseTotalAmount<=0)throw Error('إجمالي فاتورة المشتريات يجب أن يكون أكبر من صفر.');
     const changes:ProposedChange[]=[];
@@ -38,12 +44,15 @@ export function buildPurchasePostingChanges(input:PurchasePostingInput):Proposed
       const totalValue=stockValuesBase.get(itemId)||0;
       const unitPrice=Number((totalValue/match.quantity).toFixed(6));
       const newQty=Number((oldQty+match.quantity).toFixed(6));
-      add('inventory',itemId,{...item,stockQuantity:newQty,purchasePrice:unitPrice,lastMovementDate:newPur.date});
+      const warehouseReceipt=newPur.warehouseId?purchaseWarehouseReceipt(item,newPur.warehouseId,match.quantity,input.warehouses||[]):null;
+      add('inventory',itemId,{...item,...warehouseReceipt?.patch,stockQuantity:newQty,purchasePrice:unitPrice,lastMovementDate:newPur.date});
       const moveId='sm-'+id+'-'+itemId;
       add('stockMovements',moveId,{
         id:moveId,itemId,itemCode:item.code,itemName:item.name,category:item.category,
         date:newPur.date,time:createdAt.slice(11,16),type:'in_purchase',
         quantity:match.quantity,balanceBefore:oldQty,balanceAfter:newQty,unitPrice,totalValue,
+        branchId:newPur.branchId,warehouseId:newPur.warehouseId,warehouseName:newPur.warehouseName,
+        ...(warehouseReceipt?{warehouseBalanceBefore:warehouseReceipt.before,warehouseBalanceAfter:warehouseReceipt.after}:{}),
         referenceType:'purchase',referenceNumber:invoiceNumber,
         reason:'توريد مشتريات من '+newPur.supplierName,performedBy:'قسم المشتريات'
       });
@@ -79,16 +88,19 @@ export function buildPurchasePostingChanges(input:PurchasePostingInput):Proposed
         description,referenceType:'purchase',referenceId:id};
       add('treasuries',t.id,{...t,balance:baseBalance,currencyBalances:balances,transactions:[tx,...(t.transactions||[])]});
       const voucher:PaymentVoucher={id:voucherId,voucherNumber,type:'payment',date:newPur.date,
-        partyId:newPur.supplierId,partyName:newPur.supplierName,amount:leg.base,
-        paymentMethod:leg.kind==='cash'?'cash':'bank_transfer',accountCode:'2101',
+        partyId:counterpartyId,partyName:newPur.supplierName,partyType:counterpartyType,employeeId:counterpartyType==='employee'?counterpartyId:undefined,amount:leg.base,
+        paymentMethod:leg.kind==='cash'?'cash':'bank_transfer',accountCode:counterpartyLedger,
         treasuryAccountCode:leg.treasuryCode,currency:'ILS',currencySymbol:'₪',baseAmount:leg.base,
         relatedDocType:'purchase',relatedDocId:id,description};
-      add('vouchers',voucherId,voucher);
+      add('vouchers',voucherId,{...voucher,branchId:newPur.branchId});
     }
     if(unpaidBase>0){
-      post('2101',0,unpaidBase,'مستحق للمورد '+newPur.supplierName);
-      const supplier=parties.find(p=>p.id===newPur.supplierId)!;
-      add('parties',supplier.id,{...supplier,balance:money(Number(supplier.balance||0)-unpaidBase)});
+      post(counterpartyLedger,0,unpaidBase,'مستحق للطرف '+newPur.supplierName);
+      if(counterpartyType!=='employee'){
+        const party=parties.find(p=>p.id===counterpartyId);
+        if(!party)throw Error('PURCHASE_COUNTERPARTY_NOT_FOUND');
+        add('parties',party.id,{...party,balance:money(Number(party.balance||0)-unpaidBase)});
+      }
     }
     const debit=money(journalLines.reduce((n,l)=>n+l.debit,0));
     const credit=money(journalLines.reduce((n,l)=>n+l.credit,0));
@@ -96,7 +108,7 @@ export function buildPurchasePostingChanges(input:PurchasePostingInput):Proposed
     const journalId='je-'+id;
     add('journalEntries',journalId,{id:journalId,entryNumber:'JE-'+invoiceNumber,date:newPur.date,
       description:'فاتورة مشتريات '+invoiceNumber+' من '+newPur.supplierName,
-      referenceType:'purchase',referenceId:id,createdAt,lines:journalLines});
+      referenceType:'purchase',referenceId:id,createdAt,branchId:newPur.branchId,lines:journalLines});
     const updatedAccounts=new Map<string,Account>();
     for(const line of journalLines){
       const original=accounts.find(a=>a.code===line.accountCode)!;

@@ -30,7 +30,7 @@ const run=(fields,overrides={})=>{
  const b=normalizeMiniSaleBody({...body,...fields});
  return miniFinancialChanges({
   workspace:'lobnan_main',body:b,draftId:id,createdAt:'2026-11-14T14:00:00.000Z',
-  documentNumber:(fields.documentType==='expense'?'EXP':'PUR')+'-2026-0001',
+  documentNumber:(fields.documentType==='expense'?'EXP-2026-0001':'PUR-2026-000001'),
   supplierRow,stockRows:stock,accountRows:accounts,
   treasuryRows:[t('treasury-cash-main','CASH-1101','cash_box'),t('bank','CASH-1102','bank')],
   warehouseId:'main',warehouseName:'الرئيسي',vatRate:0,
@@ -53,7 +53,7 @@ test('purchase is posted to purchases with a balanced journal, actual stock rece
  assert.equal(change(out,'stockMovements')[0].value.type,'in_purchase');
  assert.equal(change(out,'parties')[0].value.balance,-490);
  const doc=change(out,'purchases')[0].value;
- assert.equal(doc.invoiceNumber,'PUR-2026-0001');
+ assert.equal(doc.invoiceNumber,'PUR-2026-000001');
  assert.equal(doc.supplierId,supplier.id);
  assert.equal(doc.totalAmount,480);
  assert.equal(doc.paidAmount,0);

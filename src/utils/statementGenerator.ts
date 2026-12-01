@@ -383,7 +383,7 @@ export function generateAccountStatement(params: {
 
   // 4. Purchases (for suppliers)
   purchases.forEach(pur => {
-    if (pur.supplierId === party.id) {
+    if (pur.counterpartyType!=='employee' && (pur.counterpartyId||pur.supplierId) === party.id) {
       const purItems: StatementItemDetail[] = (pur.items || []).map(it => ({
         itemName: it.itemName,
         quantity: it.quantity,
@@ -415,10 +415,10 @@ export function generateAccountStatement(params: {
         totalAmount: pur.totalAmount,
         items: purItems,
         debit: 0,
-        credit: pur.baseTotalAmount || pur.totalAmount
+        credit: pur.baseTotalAmount ?? pur.totalAmount*(pur.exchangeRate||1)
       });
 
-      const paidInPur = pur.basePaidAmount !== undefined ? pur.basePaidAmount : (pur.paidAmount || 0);
+      const paidInPur = pur.basePaidAmount ?? (pur.paidAmount || 0)*(pur.exchangeRate||1);
       if (paidInPur > 0) {
         allTx.push({
           id: `${pur.id}-pmt`,
@@ -429,7 +429,7 @@ export function generateAccountStatement(params: {
           type: 'payment',
           category: 'disbursement',
           typeLabel: 'سند صرف',
-          description: `سداد مسدد للمورد (${pur.paymentMethod === 'cash' ? 'نقداً' : 'تحويل بنكي'})`,
+          description: `سداد قيمة مشتريات للطرف (${pur.paymentMethod === 'cash' ? 'نقداً' : 'تحويل بنكي'})`,
           paymentMethod: pur.paymentMethod,
           paymentMethodLabel: pur.paymentMethod === 'cash' ? 'نقداً (الصندوق)' : 'تحويل بنكي',
           voucherNotes: pur.notes,
@@ -442,7 +442,7 @@ export function generateAccountStatement(params: {
 
   // 5. Purchase Returns (مردودات المشتريات)
   purchaseReturns.forEach(ret => {
-    if (ret.supplierId === party.id) {
+    if (ret.counterpartyType!=='employee'&&(ret.counterpartyId||ret.supplierId) === party.id) {
       allTx.push({
         id: ret.id,
         date: ret.date,
@@ -451,12 +451,12 @@ export function generateAccountStatement(params: {
         type: 'purchase_return',
         category: 'receipt',
         typeLabel: 'مردودات مشتريات',
-        description: `مرتجع خامات للمورد (${ret.items.map(i => `${i.itemName} × ${i.quantity}`).join('، ')})${ret.notes ? ` - ${ret.notes}` : ''}`,
+        description: `مرتجع خامات للطرف (${ret.items.map(i => `${i.itemName} × ${i.quantity}`).join('، ')})${ret.notes ? ` - ${ret.notes}` : ''}`,
         invoiceNotes: ret.notes,
         subtotal: ret.totalAmount,
         totalAmount: ret.totalAmount,
-        debit: ret.totalAmount,
-        credit: 0
+        debit: ret.baseTotalAmount??ret.totalAmount*(ret.exchangeRate||1),
+        credit: ret.counterpartyType&&ret.settlementType!=='credit_balance'?(ret.baseTotalAmount??ret.totalAmount*(ret.exchangeRate||1)):0
       });
     }
   });
@@ -1065,7 +1065,9 @@ export function generateEmployeeStatement(params: {
 
   // 5. Payment & Receipt Vouchers (سندات الصرف والقبض المرتبطة برقم الموظف)
   vouchers.forEach(vch => {
-    const matches = isMatched(vch.partyId, vch.partyName, vch.description, vch.employeeId);
+    // Linked purchase payments are already represented in the purchase document.
+    if(vch.relatedDocType==='purchase'&&(vch.id.startsWith('vch-pur-')||vch.id.startsWith('vch-mini-'))&&purchases.some(p=>p.id===vch.relatedDocId))return;
+    const matches = vch.partyType ? vch.partyType==='employee'&&(vch.employeeId||vch.partyId)===empId : isMatched(vch.partyId, vch.partyName, vch.description, vch.employeeId);
     if (!matches) return;
 
     const alreadyLogged = allTx.some(t => t.id === vch.id || (t.refNum && t.refNum === vch.voucherNumber));
@@ -1248,7 +1250,7 @@ export function generateEmployeeStatement(params: {
 
   // 7. Purchase Invoices (فواتير المشتريات والتوريدات المرتبطة برقم الموظف)
   purchases.forEach(p => {
-    const isLinked = isMatched(p.supplierId, p.supplierName, p.notes, p.employeeId);
+    const isLinked = p.counterpartyType ? p.counterpartyType==='employee'&&(p.counterpartyId||p.employeeId)===empId : isMatched(p.supplierId, p.supplierName, p.notes, p.employeeId);
     if (!isLinked) return;
 
     const desc = p.notes || '';
@@ -1278,7 +1280,7 @@ export function generateEmployeeStatement(params: {
       type: 'purchase',
       typeLabel: 'فاتورة مشتريات / توريد',
       description: desc,
-      entitlement: p.totalAmount,
+      entitlement: p.baseTotalAmount??p.totalAmount*(p.exchangeRate||1),
       advance: 0,
       deduction: 0,
       disbursement: 0,
@@ -1288,7 +1290,8 @@ export function generateEmployeeStatement(params: {
     });
 
     // Immediate payment reimbursed to employee
-    if ((p.paidAmount || 0) > 0) {
+    const purchasePaid=p.basePaidAmount??(p.paidAmount||0)*(p.exchangeRate||1);
+    if (purchasePaid > 0) {
       allTx.push({
         id: `${p.id}-pmt`,
         date: p.date,
@@ -1299,14 +1302,14 @@ export function generateEmployeeStatement(params: {
         entitlement: 0,
         advance: 0,
         deduction: 0,
-        disbursement: p.paidAmount
+        disbursement: purchasePaid
       });
     }
   });
 
   // 8. Purchase Returns (مردودات المشتريات)
   purchaseReturns.forEach(pr => {
-    const isLinked = isMatched(pr.supplierId, pr.supplierName, pr.notes, (pr as any).employeeId);
+    const isLinked = pr.counterpartyType ? pr.counterpartyType==='employee'&&(pr.counterpartyId||pr.employeeId)===empId : isMatched(pr.supplierId, pr.supplierName, pr.notes, (pr as any).employeeId);
     if (!isLinked) return;
 
     allTx.push({
@@ -1316,9 +1319,9 @@ export function generateEmployeeStatement(params: {
       type: 'purchase',
       typeLabel: 'مردودات مشتريات',
       description: `مردودات مشتريات رقم ${pr.returnNumber} - إجمالي ${pr.totalAmount.toFixed(2)}`,
-      entitlement: 0,
+      entitlement: pr.counterpartyType&&pr.settlementType!=='credit_balance'?(pr.baseTotalAmount??pr.totalAmount*(pr.exchangeRate||1)):0,
       advance: 0,
-      deduction: pr.totalAmount,
+      deduction: pr.baseTotalAmount??pr.totalAmount*(pr.exchangeRate||1),
       disbursement: 0
     });
   });
