@@ -95,25 +95,7 @@ BEGIN
     THEN RAISE EXCEPTION 'CATALOG_REGISTRY_INVALID'; END IF;
     IF EXISTS(SELECT 1 FROM jsonb_array_elements(registry) c
       WHERE nullif(btrim(c->>'id'),'') IS NULL OR nullif(btrim(c->>'name'),'') IS NULL
-       OR COALESCE(c->>'prefix','') !~ '^[A-Z]{2,8}
- END IF;
- IF NEW.entity='printOrders' AND NEW.value IS NOT NULL
-   AND EXISTS (SELECT 1 FROM sync_archived_print_orders a
-     WHERE a.workspace=NEW.workspace AND (
-       a.record_id=NEW.record_id
-       OR (nullif(NEW.value->>'orderNumber','') IS NOT NULL
-         AND a.original_value->>'orderNumber'=NEW.value->>'orderNumber')
-     )) THEN
-   RAISE EXCEPTION 'ARCHIVED_PRINT_ORDER_CANNOT_BE_RESURRECTED';
- END IF;
- RETURN NEW;
-END;
-$guard$;
-DROP TRIGGER IF EXISTS sync_catalog_permanent_identity_guard ON sync_records;
-CREATE TRIGGER sync_catalog_permanent_identity_guard
- BEFORE INSERT OR UPDATE OF value ON sync_records
- FOR EACH ROW EXECUTE FUNCTION sync_catalog_protect_permanent_identity();
-
+       OR COALESCE(c->>'prefix','') !~ '^[A-Z]{2,8}$'
        OR c->>'prefix' IN ('TEX','STA','STAT','CAT','PRA','ITM','COPY','SVC'))
        OR EXISTS(SELECT 1 FROM jsonb_array_elements(registry) c GROUP BY c->>'id' HAVING count(*)>1)
        OR EXISTS(SELECT 1 FROM jsonb_array_elements(registry) c GROUP BY c->>'prefix' HAVING count(*)>1)
