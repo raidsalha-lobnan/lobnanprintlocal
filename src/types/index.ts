@@ -507,6 +507,14 @@ export interface PurchaseReturn {
   purchaseInvoiceNumber?: string;
   supplierId: string;
   supplierName: string;
+  counterpartyType?: 'supplier'|'customer'|'employee';
+  counterpartyId?: string;
+  employeeId?: string;
+  branchId?: string;
+  branchName?: string;
+  warehouseId?: string;
+  warehouseName?: string;
+  baseTotalAmount?: number;
   items: PurchaseReturnItem[];
   subtotal: number;
   taxRate: number;

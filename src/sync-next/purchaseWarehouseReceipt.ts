@@ -4,9 +4,9 @@ import type {Warehouse} from '../types/companyBranchUser';
 type StockItem=InventoryItem&{warehouseStocks?:Record<string,number>};
 const qty=(n:number)=>{if(!Number.isFinite(n))throw Error('INVALID_WAREHOUSE_QUANTITY');return Number(n.toFixed(6));};
 const same=(a:number,b:number)=>Math.abs(a-b)<0.000001;
-export function purchaseWarehouseReceipt(item:StockItem,warehouseId:string,quantity:number,warehouses:readonly Warehouse[]){
+export function purchaseWarehouseReceipt(item:StockItem,warehouseId:string,quantity:number,warehouses:readonly Warehouse[],allowWithdrawal=false){
  const warehouse=warehouses.find(w=>w.id===warehouseId&&w.status==='active');
- if(!warehouse||!Number.isFinite(quantity)||quantity<=0)throw Error('INVALID_PURCHASE_WAREHOUSE');
+ if(!warehouse||!Number.isFinite(quantity)||quantity===0||(!allowWithdrawal&&quantity<0))throw Error('INVALID_PURCHASE_WAREHOUSE');
  const oldTotal=qty(Number(item.stockQuantity));
  const registered=new Map(warehouses.map(w=>[w.id,w]));
  const stock={...(item.warehouseStock||{})};
@@ -26,6 +26,7 @@ export function purchaseWarehouseReceipt(item:StockItem,warehouseId:string,quant
  }
  const before=qty(Number(stock[warehouseId]??0));
  const after=qty(before+quantity);
+ if(allowWithdrawal&&after<0)throw Error("الكمية غير متوفرة في المستودع الأصلي.");
  stock[warehouseId]=after;
  const patch:Partial<StockItem>={warehouseStock:stock};
  const legacyKeys=Object.keys(legacy);

@@ -44,6 +44,7 @@ import { AutocompleteCombobox } from './common/AutocompleteCombobox';
 import { PosFavoritesSidebar } from './pos/PosFavoritesSidebar';
 import { matchKeyboardShortcut } from '../utils/keyboardShortcuts';
 import type { InventoryItem } from '../types';
+import {calculateLinkedPurchaseReturn} from '../sync-next/linkedPurchaseReturn';
 
 interface PurchasesViewProps {
   initialTab?: 'suppliers' | 'invoices' | 'returns' | 'vouchers';
@@ -149,12 +150,13 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
 
   // New Purchase Return Modal State
   const [showReturnModal, setShowReturnModal] = useState(false);
-  const [returnSupplierId, setReturnSupplierId] = useState('');
+  const [returnSaveBusy,setReturnSaveBusy]=useState(false);
+  const returnSaveLock=React.useRef(false);
   const [linkedPurchaseId, setLinkedPurchaseId] = useState('');
   const [returnDate, setReturnDate] = useState(new Date().toISOString().split('T')[0]);
   const [returnReason, setReturnReason] = useState('خامات غير مطابقة للمواصفات');
   const [settlementType, setSettlementType] = useState<'credit_balance' | 'cash_refund'>('credit_balance');
-  const [returnTreasuryCode, setReturnTreasuryCode] = useState('1101');
+  const [returnTreasuryCode, setReturnTreasuryCode] = useState('');
   const [returnItems, setReturnItems] = useState<Array<{ itemId: string; itemName: string; quantity: number; unitPrice: number }>>([]);
   const [returnNotes, setReturnNotes] = useState('');
 
@@ -417,98 +419,50 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
     return ()=>window.removeEventListener('keydown',handler,true);
   });
   // --- Purchase Return Handlers ---
-  const handleOpenNewReturn = (prefillInvoice?: PurchaseInvoice) => {
-    if (prefillInvoice) {
-      if(prefillInvoice.counterpartyType&&prefillInvoice.counterpartyType!=='supplier'){alert('مرتجعات هذا الطرف تحتاج مسارًا مرتبطًا بحسابه.');return;}
-      if(prefillInvoice.warehouseId&&warehouses.length>1){alert('يلزم مرتجع مرتبط بالمستودع الأصلي؛ المسار القديم غير صالح لهذه الفاتورة.');return;}
-      setReturnSupplierId(prefillInvoice.supplierId);
-      setLinkedPurchaseId(prefillInvoice.id);
-      setReturnItems(
-        prefillInvoice.items.map(it => ({
-          itemId: it.itemId,
-          itemName: it.itemName,
-          quantity: 1,
-          unitPrice: it.unitPrice
-        }))
-      );
-    } else {
-      setReturnSupplierId(suppliers[0]?.id || '');
-      setLinkedPurchaseId('');
-      if (inventory.length > 0) {
-        setReturnItems([
-          { itemId: inventory[0].id, itemName: inventory[0].name, quantity: 1, unitPrice: inventory[0].purchasePrice }
-        ]);
-      } else {
-        setReturnItems([]);
-      }
-    }
-    setReturnDate(new Date().toISOString().split('T')[0]);
+  const linkedReturnInvoice=purchases.find(p=>p.id===linkedPurchaseId);
+  const selectReturnInvoice=(id:string)=>{
+    const original=purchases.find(p=>p.id===id);
+    if(!original){setLinkedPurchaseId('');setReturnItems([]);return;}
+    try{
+      const calc=calculateLinkedPurchaseReturn(original,purchaseReturns,[]);
+      setLinkedPurchaseId(id);
+      setReturnItems(calc.available.filter(i=>i.remaining>0).map(i=>({itemId:i.itemId,itemName:i.itemName,quantity:0,unitPrice:i.unitPrice})));
+    }catch(error){alert(String(error));setLinkedPurchaseId('');setReturnItems([]);}
+  };
+  const handleOpenNewReturn=(prefillInvoice?:PurchaseInvoice)=>{
+    selectReturnInvoice(prefillInvoice?.id||'');
+    setReturnDate(new Date().toISOString().slice(0,10));
     setReturnReason('خامات غير مطابقة للمواصفات');
-    setSettlementType('credit_balance');
-    setReturnNotes('');
+    setSettlementType('credit_balance');setReturnTreasuryCode('');setReturnNotes('');
     setShowReturnModal(true);
   };
-
-  const handleReturnItemChange = (idx: number, field: 'quantity' | 'unitPrice', val: number) => {
-    setReturnItems(prev => {
-      const updated = [...prev];
-      updated[idx] = { ...updated[idx], [field]: val };
-      return updated;
-    });
+  const handleReturnItemChange=(idx:number,field:'quantity'|'unitPrice',val:number)=>{
+    if(field!=='quantity')return;
+    setReturnItems(prev=>prev.map((line,i)=>i===idx?{...line,quantity:val}:line));
   };
-
-  const handleAddReturnLine = () => {
-    const it = inventory[0];
-    if (!it) return;
-    setReturnItems(prev => [...prev, { itemId: it.id, itemName: it.name, quantity: 1, unitPrice: it.purchasePrice }]);
-  };
-
-  const handleRemoveReturnLine = (idx: number) => {
-    if (returnItems.length > 1) {
-      setReturnItems(prev => prev.filter((_, i) => i !== idx));
-    }
-  };
-
-  const returnSubtotal = returnItems.reduce((acc, it) => acc + (it.quantity * it.unitPrice), 0);
-  const returnTaxAmount = Number(((returnSubtotal * (settings.vatRate || 0)) / 100).toFixed(2));
-  const returnGrandTotal = Number((returnSubtotal + returnTaxAmount).toFixed(2));
-
-  const handleSaveReturn = (e: React.FormEvent) => {
+  let returnCalc:ReturnType<typeof calculateLinkedPurchaseReturn>|null=null;
+  let returnError='';
+  if(linkedReturnInvoice){try{
+    if(returnItems.some(i=>!Number.isFinite(i.quantity)||i.quantity<0))throw Error('الكمية غير صالحة.');
+    returnCalc=calculateLinkedPurchaseReturn(linkedReturnInvoice,purchaseReturns,returnItems.filter(i=>i.quantity>0));
+  }catch(error){returnError=error instanceof Error?error.message:String(error);}}
+  const handleSaveReturn=async(e:React.FormEvent)=>{
     e.preventDefault();
-    if (!returnSupplierId || returnItems.length === 0) return;
-
-    const supp = suppliers.find(s => s.id === returnSupplierId);
-    if (!supp) return;
-
-    const linkedInvoice = purchases.find(p => p.id === linkedPurchaseId);
-
-    createPurchaseReturn({
-      date: returnDate,
-      purchaseInvoiceId: linkedPurchaseId || undefined,
-      purchaseInvoiceNumber: linkedInvoice?.invoiceNumber || undefined,
-      supplierId: supp.id,
-      supplierName: supp.name,
-      currency: linkedInvoice?.currency || settings.baseCurrencyCode || 'ILS',
-      currencySymbol: linkedInvoice?.currencySymbol || settings.currency || '₪',
-      exchangeRate: linkedInvoice?.exchangeRate || 1.0,
-      items: returnItems.map(i => ({
-        itemId: i.itemId,
-        itemName: i.itemName,
-        quantity: i.quantity,
-        unitPrice: i.unitPrice,
-        total: Number((i.quantity * i.unitPrice).toFixed(2))
-      })),
-      subtotal: returnSubtotal,
-      taxRate: settings.vatRate || 0,
-      taxAmount: returnTaxAmount,
-      totalAmount: returnGrandTotal,
-      reason: returnReason,
-      settlementType,
-      treasuryAccountCode: settlementType === 'cash_refund' ? returnTreasuryCode : undefined,
-      notes: returnNotes
-    });
-
-    setShowReturnModal(false);
+    if(returnSaveLock.current||!linkedReturnInvoice||!returnCalc||!returnCalc.items.length)return;
+    if(settlementType==='cash_refund'&&!returnTreasuryCode){alert('اختر خزينة الاسترداد.');return;}
+    returnSaveLock.current=true;setReturnSaveBusy(true);
+    try{
+      const saved=await createPurchaseReturn({
+        date:returnDate,purchaseInvoiceId:linkedReturnInvoice.id,purchaseInvoiceNumber:linkedReturnInvoice.invoiceNumber,
+        supplierId:linkedReturnInvoice.supplierId,supplierName:linkedReturnInvoice.supplierName,
+        items:returnCalc.items,subtotal:returnCalc.subtotal,taxRate:linkedReturnInvoice.taxRate,
+        taxAmount:returnCalc.taxAmount,totalAmount:returnCalc.totalAmount,settlementType,
+        treasuryAccountCode:settlementType==='cash_refund'?returnTreasuryCode:undefined,
+        notes:[returnReason,returnNotes].filter(Boolean).join(' — ')
+      });
+      setShowReturnModal(false);setSelectedReturnForPrint(saved);
+    }catch(error){alert('تعذر اعتماد المرتجع: '+(error instanceof Error?error.message:String(error)));}
+    finally{returnSaveLock.current=false;setReturnSaveBusy(false);}
   };
 
   // --- Supplier Payment Voucher Handlers ---
@@ -1490,47 +1444,15 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
             <form onSubmit={handleSaveReturn} className="space-y-4 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-slate-700 font-bold mb-1 text-[11px]">المورد:</label>
-                  <AutocompleteCombobox
-                    items={suppliers.map(s => ({
-                      id: s.id,
-                      name: s.name,
-                      code: s.code,
-                      subText: s.phone ? `هاتف: ${s.phone}` : undefined,
-                      badge: s.balance ? `${Math.abs(s.balance).toFixed(2)} ${settings.currency}` : undefined,
-                      raw: s
-                    }))}
-                    selectedId={returnSupplierId}
-                    entityType="supplier"
-                    placeholder="اكتب اسم المورد للبحث والمطابقة..."
-                    onSelect={opt => setReturnSupplierId(opt.id)}
-                    onQuickAdd={async name => {
-                      const created = addParty({
-                        name,
-                        type: 'supplier',
-                        phone: '',
-                        initialBalance: 0
-                      });
-                      setReturnSupplierId(created.id);
-                    }}
-                  />
+                  <label className="block text-slate-700 font-bold mb-1 text-[11px]">الطرف الأصلي:</label>
+                  <div className="rounded border bg-white p-2 text-xs font-bold">{linkedReturnInvoice?.counterpartyName||linkedReturnInvoice?.supplierName||'اختر الفاتورة'}</div>
+                  <div className="text-[10px] text-slate-600">{linkedReturnInvoice?.branchName} / {linkedReturnInvoice?.warehouseName||'المستودع الأصلي'}</div>
                 </div>
-
                 <div>
                   <label className="block text-slate-700 font-medium mb-1 text-[11px]">الفاتورة المرجعية:</label>
-                  <select
-                    value={linkedPurchaseId}
-                    onChange={e => setLinkedPurchaseId(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-mono"
-                  >
-                    <option value="">إرجاع عام مباشر بدون فاتورة</option>
-                    {purchases
-                      .filter(p => (!p.counterpartyType||p.counterpartyType==='supplier')&&(!p.warehouseId||warehouses.length===1)&&(!returnSupplierId || p.supplierId === returnSupplierId))
-                      .map(p => (
-                        <option key={p.id} value={p.id}>
-                          {p.invoiceNumber} - {p.date} ({p.totalAmount} {p.currency})
-                        </option>
-                      ))}
+                  <select required disabled={returnSaveBusy} value={linkedPurchaseId} onChange={e=>selectReturnInvoice(e.target.value)} className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs">
+                    <option value="">اختر الفاتورة الأصلية</option>
+                    {purchases.map(p=><option key={p.id} value={p.id}>{p.invoiceNumber} — {p.counterpartyName||p.supplierName} — {p.date}</option>)}
                   </select>
                 </div>
 
@@ -1555,7 +1477,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                         : 'bg-white border-slate-200 text-slate-700'
                     }`}
                   >
-                    خصم من رصيد ومديونية المورد
+                    تسوية على حساب الطرف
                   </button>
 
                   <button
@@ -1572,6 +1494,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                 </div>
               </div>
 
+              {settlementType==='cash_refund'&&<label className="block text-xs font-bold">خزينة الاسترداد ({linkedReturnInvoice?.currency||'ILS'}):<select required value={returnTreasuryCode} onChange={e=>setReturnTreasuryCode(e.target.value)} className="w-full rounded border p-2"><option value="">اختر الخزينة</option>{treasuries.filter(t=>t.status==='active').map(t=><option key={t.id} value={t.accountCode}>{t.name}</option>)}</select></label>}
               {/* Reason */}
               <div>
                 <label className="block text-slate-700 font-medium mb-1 text-[11px]">سبب الإرجاع:</label>
@@ -1589,27 +1512,20 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-slate-800 text-xs">الخامات المعادة (تخرج من المخزن بالسالب):</span>
-                  <button
-                    type="button"
-                    onClick={handleAddReturnLine}
-                    className="text-amber-600 hover:text-amber-800 font-bold flex items-center gap-1 cursor-pointer text-xs"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>إضافة بند مرتجع</span>
-                  </button>
+
                 </div>
 
                 <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
                   {returnItems.map((line, idx) => (
                     <div key={idx} className="grid grid-cols-12 gap-2 bg-slate-50 p-2 rounded-lg border border-slate-200 items-center">
                       <div className="col-span-5 font-semibold text-slate-900 text-xs truncate">
-                        {line.itemName}
+                        {line.itemName}<span className="block text-[10px] text-slate-500">المتاح للإرجاع: {returnCalc?.available.find(i=>i.itemId===line.itemId)?.remaining??'—'}</span>
                       </div>
 
                       <div className="col-span-3">
                         <input
                           type="number"
-                          min="1"
+                          min="0" step="any" max={returnCalc?.available.find(i=>i.itemId===line.itemId)?.remaining}
                           placeholder="الكمية المعادة"
                           value={line.quantity}
                           onChange={e => handleReturnItemChange(idx, 'quantity', Number(e.target.value))}
@@ -1620,11 +1536,11 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                       <div className="col-span-3">
                         <input
                           type="number"
-                          step="0.01"
+                          step="any" readOnly
                           min="0"
-                          placeholder="سعر الوحدة"
+                          placeholder="سعر الوحدة الأصلي بعد الخصم"
                           value={line.unitPrice}
-                          onChange={e => handleReturnItemChange(idx, 'unitPrice', Number(e.target.value))}
+                          aria-label="سعر الوحدة الأصلي بعد الخصم"
                           className="w-full bg-white border border-slate-300 rounded p-1.5 font-mono text-left text-xs font-bold"
                         />
                       </div>
@@ -1632,8 +1548,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                       <div className="col-span-1 text-center">
                         <button
                           type="button"
-                          onClick={() => handleRemoveReturnLine(idx)}
-                          disabled={returnItems.length <= 1}
+                          onClick={() => handleReturnItemChange(idx,'quantity',0)}
+                          disabled={returnSaveBusy}
                           className="text-slate-400 hover:text-rose-500 disabled:opacity-30 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5 mx-auto" />
@@ -1647,9 +1563,10 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
               {/* Total */}
               <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 flex justify-between font-black text-slate-900 text-sm">
                 <span>إجمالي قيمة المردودات:</span>
-                <span className="font-mono text-amber-800">{returnGrandTotal.toFixed(2)} {settings.currency}</span>
+                <span className="font-mono text-amber-800">{returnCalc?.totalAmount.toFixed(2)||'0.00'} {linkedReturnInvoice?.currencySymbol||settings.currency}</span>
               </div>
 
+              {returnError&&<div role="alert" className="text-xs text-red-700">{returnError}</div>}
               {/* Notes */}
               <div>
                 <label className="block text-slate-700 font-medium mb-1 text-[11px]">ملاحظات إضافية:</label>
@@ -1666,13 +1583,13 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
                 <button
                   type="button"
-                  onClick={() => setShowReturnModal(false)}
+                  disabled={returnSaveBusy} onClick={() => setShowReturnModal(false)}
                   className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
                 >
                   إلغاء
                 </button>
                 <button
-                  type="submit"
+                  type="submit" disabled={returnSaveBusy||!returnCalc?.items.length||!!returnError}
                   className="px-5 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-lg shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <Check className="w-4 h-4" />

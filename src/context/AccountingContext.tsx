@@ -25,6 +25,7 @@ import type {EditableReceipt} from '../utils/receiptAmendment';
 import { SyncCoordinator, SyncState } from '../sync-next/coordinator';
 import { ProposedChange, EntityName, JsonObject, recordKey } from '../sync-next/types';
 import { buildPurchasePostingChanges } from '../sync-next/atomicPurchaseBuilder';
+import { buildLinkedPurchaseReturn,calculateLinkedPurchaseReturn } from '../sync-next/linkedPurchaseReturn';
 import type { SyncRecordRef } from '../sync-next/localDb';
 import {reconcileUnexpectedEmployeeLoss} from '../sync-next/employeeProjectionGuard';
 import {
@@ -443,7 +444,7 @@ interface AccountingContextType {
   setSelectedPurchaseForPrint: (purchase: PurchaseInvoice | null) => void;
 
   purchaseReturns: PurchaseReturn[];
-  createPurchaseReturn: (returnData: Omit<PurchaseReturn, 'id' | 'returnNumber' | 'createdAt'>) => PurchaseReturn;
+  createPurchaseReturn: (returnData: Omit<PurchaseReturn, 'id' | 'returnNumber' | 'createdAt'>) => Promise<PurchaseReturn>;
   deletePurchaseReturn: (id: string) => void;
   selectedReturnForPrint: PurchaseReturn | null;
   setSelectedReturnForPrint: (ret: PurchaseReturn | null) => void;
@@ -5818,7 +5819,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       i.customerId === id || i.subCustomerId === id ||
       ((i as Invoice & { counterpartyId?: string }).counterpartyId === id));
     const hasPurchases = purchases.some(p => p.counterpartyType!=='employee'&&(p.counterpartyId||p.supplierId) === id);
-    const hasReturns = purchaseReturns.some(r => r.supplierId === id) ||
+    const hasReturns = purchaseReturns.some(r => r.counterpartyType!=='employee'&&(r.counterpartyId||r.supplierId) === id) ||
       salesReturns.some(r => r.customerId === id);
     const hasVouchers = vouchers.some(v => v.partyId === id);
     const hasPrintOrders = printOrders.some(po => po.customerId === id);
@@ -9547,170 +9548,55 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
   };
 
-  const deletePurchaseInvoice = (id: string) => {
-    setPurchases(prev => {
-      const next = prev.filter(p => p.id !== id);
-      pushDeltaToServer('purchases', 'delete', { id, _deleted: true });
-      broadcastEntityChange('purchases', next);
-      return next;
-    });
-    registerDeletedDoc('purchases', id);
-    removeLocalRecord(localRecordRef( 'purchases', id)).catch(() => {});
+  const deletePurchaseInvoice = (_id: string) => {
+    alert('لا يجوز حذف فاتورة مشتريات مرحلة؛ استخدم مرتجعًا مرتبطًا بها لعكس القيود والمخزون.');
   };
 
-  const createPurchaseReturn = (returnData: Omit<PurchaseReturn, 'id' | 'returnNumber' | 'createdAt'>): PurchaseReturn => {
-    // Never show an optimistic new مردودات المشتريات record as saved if the local
-    // durable repository has not been opened and verified.
-    if(!unifiedRepoRef.current)throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED: لا يمكن حفظ مردودات المشتريات قبل جاهزية قاعدة الجهاز المحلية.');
-
-    const linked=purchases.find(p=>p.id===returnData.purchaseInvoiceId);
-    if(linked&&((linked.counterpartyType&&linked.counterpartyType!=='supplier')||(linked.warehouseId&&warehouses.length>1)))throw Error('المرتجع يتطلب مسارًا مطابقًا للطرف والمستودع الأصلي.');
-    const id = 'prn-' + Date.now();
-    const curYear = new Date().getFullYear();
-    const prnPrefix = `PRN-${curYear}-`;
-    let maxPrnSeq = 0;
-    purchaseReturns.forEach(r => {
-      if (r.returnNumber && r.returnNumber.startsWith(prnPrefix)) {
-        const seq = parseInt(r.returnNumber.substring(prnPrefix.length), 10);
-        if (!isNaN(seq) && seq > maxPrnSeq) maxPrnSeq = seq;
-      }
-    });
-    let nextPrnSeq = maxPrnSeq + 1;
-    let returnNumber = `${prnPrefix}${String(nextPrnSeq).padStart(4, '0')}`;
-    while (purchaseReturns.some(r => r.returnNumber === returnNumber)) {
-      nextPrnSeq++;
-      returnNumber = `${prnPrefix}${String(nextPrnSeq).padStart(4, '0')}`;
-    }
-    const today = returnData.date || new Date().toISOString().split('T')[0];
-    const exchangeRate = returnData.exchangeRate || 1.0;
-    const baseTotalAmount = Number((returnData.totalAmount * exchangeRate).toFixed(2));
-    const baseSubtotal = Number((returnData.subtotal * exchangeRate).toFixed(2));
-    const baseTaxAmount = Number((returnData.taxAmount * exchangeRate).toFixed(2));
-
-    const newReturn: PurchaseReturn = {
-      ...returnData,
-      id,
-      returnNumber,
-      date: today,
-      createdAt: today,
-      currency: returnData.currency || settings.baseCurrencyCode || 'ILS',
-      currencySymbol: returnData.currencySymbol || settings.currency || '₪',
-      exchangeRate
-    };
-
-    setPurchaseReturns(prev => [newReturn, ...prev]);
-
-    // Direct cloud save
-    persistLocalRecord(localRecordRef( 'purchaseReturns', newReturn.id), sanitizeLocalAccountingRecord(newReturn)).catch(err => {
-      console.warn('Direct cloud save purchase return notice:', err);
-    });
-
-    // 1. Deduct stock quantity from inventory (returning goods to supplier)
-    const retMovementTime = new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' });
-    setInventory(prev => prev.map(it => {
-      const match = returnData.items.find(i => i.itemId === it.id);
-      if (match) {
-        const oldQty = it.stockQuantity;
-        const newQty = Math.max(0, oldQty - match.quantity);
-        addStockMovement({
-          itemId: it.id,
-          itemCode: it.code,
-          itemName: it.name,
-          category: it.category,
-          date: today,
-          time: retMovementTime,
-          type: 'out_return',
-          quantity: match.quantity,
-          balanceBefore: oldQty,
-          balanceAfter: newQty,
-          unitPrice: it.purchasePrice,
-          totalValue: match.quantity * it.purchasePrice,
-          referenceType: 'return',
-          referenceNumber: returnNumber,
-          reason: `مردودات مشتريات إلى المورد (${returnData.supplierName})`,
-          performedBy: 'أمين المستودع'
-        });
-        const updatedItem = {
-          ...it,
-          stockQuantity: newQty,
-          lastMovementDate: today
-        };
-        persistLocalRecord(localRecordRef( 'inventory', it.id), sanitizeLocalAccountingRecord(updatedItem)).catch(() => {});
-        return updatedItem;
-      }
-      return it;
-    }));
-
-    // 2. Adjust supplier balance or treasury
-    const cashBankCode = returnData.settlementType === 'cash_refund' ? '1101' : '1102';
-    const cashBankName = returnData.settlementType === 'cash_refund' ? 'الصندوق النقدي (الكاشير)' : 'الحساب البنكي (شيكات وحوالات)';
-
-    const journalLines = [
-      {
-        accountCode: returnData.settlementType === 'credit_balance' ? '2101' : cashBankCode,
-        accountName: returnData.settlementType === 'credit_balance' ? 'الموردون والذمم الدائنة' : cashBankName,
-        debit: baseTotalAmount,
-        credit: 0,
-        description: returnData.settlementType === 'credit_balance'
-          ? `تخفيض مديونية المورد ${returnData.supplierName} بموجب مردودات مشتريات ${returnNumber}`
-          : `استرداد نقدي/بنكي لقيمة مردودات مشتريات ${returnNumber}`
-      },
-      {
-        accountCode: '1302',
-        accountName: 'مخزون خامات وأوراق المطبعة',
-        debit: 0,
-        credit: baseSubtotal,
-        description: `رد خامات إلى المورد بموجب مرتجع ${returnNumber}`
-      },
-      ...(baseTaxAmount > 0 ? [{
-        accountCode: '2103',
-        accountName: 'أمانات ضريبة القيمة المضافة المستحقة (VAT)',
-        debit: 0,
-        credit: baseTaxAmount,
-        description: `عكس ضريبة مدخلات مشتريات مردودة`
-      }] : [])
-    ];
-
-    if (returnData.settlementType === 'credit_balance') {
-      // Reduce supplier debt (supplier balance is negative, so adding increases it toward 0)
-      setParties(prev => prev.map(p => {
-        if (p.id === returnData.supplierId) {
-          const updatedP = { ...p, balance: p.balance + baseTotalAmount };
-          persistLocalRecord(localRecordRef( 'parties', p.id), sanitizeLocalAccountingRecord(updatedP)).catch(() => {});
-          return updatedP;
-        }
-        return p;
-      }));
-    } else {
-      // Refund to cash/bank treasury
-      adjustTreasuryBalance(
-        returnData.treasuryAccountCode || cashBankCode,
-        baseTotalAmount,
-        `استرداد مرتجع مشتريات ${returnNumber} من المورد ${returnData.supplierName}`,
-        'manual',
-        id
-      );
-    }
-
-    addJournalEntry({
-      date: today,
-      description: `إشعار مدين / مردودات مشتريات رقم ${returnNumber} للمورد ${returnData.supplierName}`,
-      referenceType: 'purchase_return',
-      referenceId: id,
-      lines: journalLines
-    });
-
-    return newReturn;
+  const createPurchaseReturn = async (returnData: Omit<PurchaseReturn, 'id' | 'returnNumber' | 'createdAt'>): Promise<PurchaseReturn> => {
+    if(purchaseSubmissionInFlightRef.current)throw Error('عملية مشتريات قيد التنفيذ.');
+    purchaseSubmissionInFlightRef.current=true;
+    try{
+      if(!unifiedRepoRef.current)throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED: قاعدة الجهاز المحلية غير جاهزة.');
+      const repo=unifiedRepoRef.current;
+      const snapshot=await repo.getLocalDb().listVisibleGrouped(['purchases','purchaseReturns','inventory','parties','treasuries','accounts','warehouses','branches','employees']);
+      const values=<T,>(entity:string)=>snapshot[entity].map(row=>row.value as unknown as T);
+      const original=values<PurchaseInvoice>('purchases').find(p=>p.id===returnData.purchaseInvoiceId);
+      if(!original)throw Error('اختر فاتورة المشتريات الأصلية.');
+      const previous=values<PurchaseReturn>('purchaseReturns');
+      const warehouses=values<Warehouse>('warehouses');
+      const warehouse=warehouses.find(w=>w.id===original.warehouseId)||
+        (!original.warehouseId&&warehouses.length===1?warehouses[0]:undefined);
+      const branch=values<Branch>('branches').find(b=>b.id===warehouse?.branchId);
+      if(!warehouse||warehouse.status!=='active'||!branch||branch.status!=='active'||!canAccessBranch(branch.id)|| (original.branchId&&original.branchId!==branch.id))
+        throw Error('المستودع الأصلي غير معروف أو غير متاح. راجع بيانات الفاتورة الأصلية.');
+      if(!returnData.date||returnData.date<original.date)throw Error('تاريخ المرتجع يجب ألا يسبق تاريخ الفاتورة الأصلية.');
+      const type=original.counterpartyType||'supplier';
+      const partyId=original.counterpartyId||original.supplierId;
+      if(type==='employee'&&!values<Employee>('employees').some(e=>e.id===partyId))throw Error('حساب الموظف غير موجود.');
+      const calc=calculateLinkedPurchaseReturn(original,previous,returnData.items);
+      if(!calc.items.length)throw Error('حدد الأصناف المرتجعة.');
+      const prefix='PRN-'+new Date().getFullYear()+'-';
+      const seq=previous.reduce((max,r)=>r.returnNumber.startsWith(prefix)?Math.max(max,Number(r.returnNumber.slice(prefix.length))||0):max,0)+1;
+      const now=new Date().toISOString();
+      const treasury=returnData.settlementType==='credit_balance'?undefined:values<Treasury>('treasuries').find(t=>t.accountCode===returnData.treasuryAccountCode&&t.status==='active');
+      if(returnData.settlementType!=='credit_balance'&&!treasury)throw Error('حدد صندوق أو حساب الاسترداد الفعلي.');
+      const r:PurchaseReturn={...returnData,id:'prn-'+crypto.randomUUID(),returnNumber:prefix+String(seq).padStart(4,'0'),createdAt:now,
+        purchaseInvoiceId:original.id,purchaseInvoiceNumber:original.invoiceNumber,
+        supplierId:type==='supplier'?partyId:'',supplierName:original.counterpartyName||original.supplierName,counterpartyType:type,counterpartyId:partyId,
+        employeeId:type==='employee'?partyId:undefined,branchId:branch.id,branchName:branch.name,warehouseId:warehouse.id,warehouseName:warehouse.name,
+        currency:original.currency||'ILS',currencySymbol:original.currencySymbol||'₪',exchangeRate:original.exchangeRate||1,
+        items:calc.items,subtotal:calc.subtotal,taxRate:original.taxRate,taxAmount:calc.taxAmount,totalAmount:calc.totalAmount,baseTotalAmount:calc.baseTotalAmount};
+      const accounts=values<Account>('accounts');
+      const accountIds=new Map<string,string>(snapshot.accounts.map(row=>[String(row.value?.code),String(row.id)]));
+      const changes=buildLinkedPurchaseReturn({original,newReturn:r,previous,inventory:values<InventoryItem>('inventory'),warehouses,accounts,accountIds,parties:values<Party>('parties'),treasury,currencies,now});
+      const expectedValues=new Map(changes.map(change=>[recordKey(change.entity,change.id),snapshot[change.entity]?.find(row=>row.id===change.id)?.value??null]));
+      await repo.commit(changes,'purchase-return-'+r.id,undefined,expectedValues);
+      return r;
+    }finally{purchaseSubmissionInFlightRef.current=false;}
   };
 
-  const deletePurchaseReturn = (id: string) => {
-    setPurchaseReturns(prev => {
-      const next = prev.filter(r => r.id !== id);
-      pushDeltaToServer('purchaseReturns', 'delete', { id, _deleted: true });
-      return next;
-    });
-    registerDeletedDoc('purchaseReturns', id);
-    removeLocalRecord(localRecordRef( 'purchaseReturns', id)).catch(() => {});
+  const deletePurchaseReturn = (_id: string) => {
+    alert('لا يجوز حذف مرتجع مشتريات مرحل؛ يلزم مستند تصحيحي مرتبط به.');
   };
 
   const createSalesReturn = (returnData: Omit<SalesReturn, 'id' | 'returnNumber' | 'createdAt'>): SalesReturn => {

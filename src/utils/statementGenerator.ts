@@ -442,7 +442,7 @@ export function generateAccountStatement(params: {
 
   // 5. Purchase Returns (مردودات المشتريات)
   purchaseReturns.forEach(ret => {
-    if (ret.supplierId === party.id) {
+    if (ret.counterpartyType!=='employee'&&(ret.counterpartyId||ret.supplierId) === party.id) {
       allTx.push({
         id: ret.id,
         date: ret.date,
@@ -451,12 +451,12 @@ export function generateAccountStatement(params: {
         type: 'purchase_return',
         category: 'receipt',
         typeLabel: 'مردودات مشتريات',
-        description: `مرتجع خامات للمورد (${ret.items.map(i => `${i.itemName} × ${i.quantity}`).join('، ')})${ret.notes ? ` - ${ret.notes}` : ''}`,
+        description: `مرتجع خامات للطرف (${ret.items.map(i => `${i.itemName} × ${i.quantity}`).join('، ')})${ret.notes ? ` - ${ret.notes}` : ''}`,
         invoiceNotes: ret.notes,
         subtotal: ret.totalAmount,
         totalAmount: ret.totalAmount,
-        debit: ret.totalAmount,
-        credit: 0
+        debit: ret.baseTotalAmount??ret.totalAmount*(ret.exchangeRate||1),
+        credit: ret.counterpartyType&&ret.settlementType!=='credit_balance'?(ret.baseTotalAmount??ret.totalAmount*(ret.exchangeRate||1)):0
       });
     }
   });
@@ -1309,7 +1309,7 @@ export function generateEmployeeStatement(params: {
 
   // 8. Purchase Returns (مردودات المشتريات)
   purchaseReturns.forEach(pr => {
-    const isLinked = isMatched(pr.supplierId, pr.supplierName, pr.notes, (pr as any).employeeId);
+    const isLinked = pr.counterpartyType ? pr.counterpartyType==='employee'&&(pr.counterpartyId||pr.employeeId)===empId : isMatched(pr.supplierId, pr.supplierName, pr.notes, (pr as any).employeeId);
     if (!isLinked) return;
 
     allTx.push({
@@ -1319,9 +1319,9 @@ export function generateEmployeeStatement(params: {
       type: 'purchase',
       typeLabel: 'مردودات مشتريات',
       description: `مردودات مشتريات رقم ${pr.returnNumber} - إجمالي ${pr.totalAmount.toFixed(2)}`,
-      entitlement: 0,
+      entitlement: pr.counterpartyType&&pr.settlementType!=='credit_balance'?(pr.baseTotalAmount??pr.totalAmount*(pr.exchangeRate||1)):0,
       advance: 0,
-      deduction: pr.totalAmount,
+      deduction: pr.baseTotalAmount??pr.totalAmount*(pr.exchangeRate||1),
       disbursement: 0
     });
   });
