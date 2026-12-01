@@ -41,6 +41,9 @@ import {PurchaseInvoiceFooter} from './purchases/PurchaseInvoiceFooter';
 import {calculatePurchaseBreakdown,calculatePurchaseSettlement,purchaseMoney,type PurchasePaymentLeg} from '../utils/purchasePaymentConsole';
 import { PaymentVoucherModal } from './purchases/PaymentVoucherModal';
 import { AutocompleteCombobox } from './common/AutocompleteCombobox';
+import { PosFavoritesSidebar } from './pos/PosFavoritesSidebar';
+import { matchKeyboardShortcut } from '../utils/keyboardShortcuts';
+import type { InventoryItem } from '../types';
 
 interface PurchasesViewProps {
   initialTab?: 'suppliers' | 'invoices' | 'returns' | 'vouchers';
@@ -71,7 +74,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
     setSelectedVoucherForPrint,
     setSelectedPartyForStatement,
     settings,
-    currencies
+    currencies, currentUserId, activeBranchId, selectedPurchaseForPrint, selectedReturnForPrint
   } = useAccounting();
 
   // Top Active Tab: Suppliers vs Invoices vs Returns vs Payment Vouchers
@@ -100,6 +103,17 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
 
   // New Purchase Invoice Modal State
   const [showNewPurchaseModal, setShowNewPurchaseModal] = useState(false);
+  const [purchaseSidebar,setPurchaseSidebar]=useState<'favorites'|'daily'|'none'>('favorites');
+
+  const purchaseFormRef=React.useRef<HTMLFormElement>(null);
+  const purchaseSaveLock=React.useRef(false);
+  const [purchaseSaveBusy,setPurchaseSaveBusy]=useState(false);
+  const [purchaseNotice,setPurchaseNotice]=useState('');
+  const [dailySelection,setDailySelection]=useState('');
+  const [heldRevision,setHeldRevision]=useState(0);
+  const [showHeldPurchases,setShowHeldPurchases]=useState(false);
+  const heldKey='pos_purchase_held_v1:'+currentUserId+':'+activeBranchId;
+
   const [supplierId, setSupplierId] = useState('');
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = useState('');
   const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().split('T')[0]);
@@ -145,7 +159,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
         if (!isNaN(seq) && seq > maxSeq) maxSeq = seq;
       }
     });
-    return `${yearPrefix}${String(Math.max(purchases.length + 1, maxSeq + 1)).padStart(4, '0')}`;
+    return `${yearPrefix}${String(maxSeq + 1).padStart(4, '0')}`;
   }, [purchases]);
 
   // Next purchase return number preview
@@ -183,9 +197,12 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
   };
 
   // Calculations for Purchase Invoice
-  const purchaseTotals=purchaseLineSummary(items,taxRate);
+
+  const nonEmptyPurchaseRow=(r:PurchaseLineDraft)=>!!r.itemId||!!r.notes.trim()||r.unitPrice!==0||r.discount!==0||r.quantity!==1||r.count!==1||r.length!==1||r.width!==1;
+  const postingRows=items.filter(nonEmptyPurchaseRow);
+  const purchaseTotals=purchaseLineSummary(postingRows,taxRate);
   const purchaseBreakdown=(()=>{
-    try{return calculatePurchaseBreakdown(items,taxRate,
+    try{return calculatePurchaseBreakdown(postingRows,taxRate,
       overallPurchaseDiscount,purchaseAdditionalCharges);}
     catch{return null;}
   })();
@@ -217,14 +234,14 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
       treasuryCode:prev.treasuryCode||eligible[0]?.accountCode||''}));
   };
 
-  const handleOpenNewPurchase = (preselectedSupplier?: Party) => {
+  const handleOpenNewPurchase = (preselectedSupplier?: Party, keepDate=false) => {
     if (preselectedSupplier) {
       setSupplierId(preselectedSupplier.id);
-    } else if (suppliers.length > 0) {
-      setSupplierId(suppliers[0].id);
+    } else {
+      setSupplierId('');
     }
     setSupplierInvoiceNumber('');
-    setPurchaseDate(new Date().toISOString().split('T')[0]);
+    if(!keepDate)setPurchaseDate(new Date().toISOString().split('T')[0]);
     setInvoiceCurrency(settings.baseCurrencyCode || 'ILS');
     setInvoiceExchangeRate(1.0);
     setCashPurchasePayment({amount:0,currency:'ILS',rate:1,
@@ -236,22 +253,81 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
     setPurchasePaymentNotes('');
     setNotes('');
     setItems([emptyPurchaseLine()]);
+    setTaxRate(settings.vatRate||0);
     setShowNewPurchaseModal(true);
   };
 
-  const handleSavePurchase=(e:React.FormEvent)=>{
-    e.preventDefault();
+  const hasPurchaseDraft=postingRows.length>0||!!notes.trim()||
+    !!supplierInvoiceNumber.trim()||!!purchasePaymentNotes.trim()||
+    cashPurchasePayment.amount!==0||bankPurchasePayment.amount!==0||
+    overallPurchaseDiscount!==0||purchaseAdditionalCharges!==0;
+  const confirmPurchaseDiscard=()=>!purchaseSaveLock.current&&(!hasPurchaseDraft||window.confirm('هل تريد إلغاء مدخلات فاتورة المشتريات الحالية؟'));
+  const closePurchaseCashier=()=>{if(confirmPurchaseDiscard())setShowNewPurchaseModal(false);};
+  const resetPurchaseCashier=()=>{
+    if(confirmPurchaseDiscard())handleOpenNewPurchase(suppliers.find(s=>s.id===supplierId),true);
+  };
+  const addPurchaseFavorite=(item:InventoryItem)=>{
+    setItems(prev=>{
+      const index=prev.findIndex(row=>!row.itemId&&!row.notes);
+      if(index<0)return [...prev,purchaseDraftForItem(item,undefined,invoiceExchangeRate)];
+      return prev.map((row,i)=>i===index?purchaseDraftForItem(item,row,invoiceExchangeRate):row);
+    });
+  };
+
+  const dailyPurchaseRecords=useMemo(()=>purchases.filter(p=>p.date.slice(0,10)===purchaseDate).sort((a,b)=>a.invoiceNumber.localeCompare(b.invoiceNumber)),
+    [purchases,purchaseDate]);
+  const dailyIndex=dailyPurchaseRecords.findIndex(p=>p.id===dailySelection);
+  const navigatePurchase=(delta:number)=>{
+    if(!dailyPurchaseRecords.length)return;
+    const next=dailyIndex<0?(delta<0?dailyPurchaseRecords.length-1:0):Math.max(0,Math.min(dailyPurchaseRecords.length-1,dailyIndex+delta));
+    setDailySelection(dailyPurchaseRecords[next].id);setPurchaseSidebar('daily');
+  };
+  type HeldPurchase={id:string;createdAt:string;supplierId:string;supplierInvoiceNumber:string;purchaseDate:string;invoiceCurrency:string;invoiceExchangeRate:number;cash:PurchasePaymentLeg;bank:PurchasePaymentLeg;discount:number;charges:number;paymentNotes:string;notes:string;taxRate:number;items:PurchaseLineDraft[]};
+  const heldPurchases=useMemo<HeldPurchase[]>(()=>{
+    try{const data=JSON.parse(localStorage.getItem(heldKey)||'[]');return Array.isArray(data)?data:[];}catch{return [];}
+  },[heldKey,heldRevision]);
+  const holdPurchase=()=>{
+    if(purchaseSaveLock.current||!hasPurchaseDraft)return;
+    try{
+      const draft:HeldPurchase={id:crypto.randomUUID(),createdAt:new Date().toISOString(),supplierId,supplierInvoiceNumber,purchaseDate,invoiceCurrency,invoiceExchangeRate,cash:cashPurchasePayment,bank:bankPurchasePayment,discount:overallPurchaseDiscount,charges:purchaseAdditionalCharges,paymentNotes:purchasePaymentNotes,notes,taxRate,items};
+      const next=[draft,...heldPurchases];
+      localStorage.setItem(heldKey,JSON.stringify(next));setHeldRevision(v=>v+1);
+      handleOpenNewPurchase(suppliers.find(s=>s.id===supplierId),true);setPurchaseNotice('تم تعليق الفاتورة على هذا الجهاز دون ترحيل قيود.');
+    }catch{alert('تعذر حفظ المسودة محليًا. لم تُمسح المدخلات.');}
+  };
+  const resumePurchase=(draft:HeldPurchase)=>{
+    if(!confirmPurchaseDiscard())return;
+    try{
+      localStorage.setItem(heldKey,JSON.stringify(heldPurchases.filter(p=>p.id!==draft.id)));
+      setHeldRevision(v=>v+1);
+      setSupplierId(draft.supplierId);setSupplierInvoiceNumber(draft.supplierInvoiceNumber);
+      setPurchaseDate(draft.purchaseDate);setInvoiceCurrency(draft.invoiceCurrency);setInvoiceExchangeRate(draft.invoiceExchangeRate);
+      setCashPurchasePayment(draft.cash);setBankPurchasePayment(draft.bank);
+      setOverallPurchaseDiscount(draft.discount);setPurchaseAdditionalCharges(draft.charges);
+      setPurchasePaymentNotes(draft.paymentNotes);setNotes(draft.notes);setTaxRate(draft.taxRate);setItems(draft.items);
+      setShowHeldPurchases(false);setPurchaseNotice('تم استئناف المسودة.');
+    }catch{alert('تعذر استئناف المسودة.');}
+  };
+
+
+  const handleSavePurchase=async(mode:'save'|'print'|'pay'|'pay-print'='save')=>{
+    if(purchaseSaveLock.current)return;
     const supplier=suppliers.find(s=>s.id===supplierId);
     if(!supplier){alert('يجب اختيار المورد الصحيح.');return;}
     if(!purchaseDate){alert('يجب تحديد تاريخ الفاتورة.');return;}
-    if(!purchaseTotals.valid||!purchaseBreakdown||!purchaseSettlement){
+    if(!purchaseTotals.valid||!purchaseBreakdown||grandTotal<=0){
       alert('راجع بنود فاتورة المشتريات والخصم والإضافة وضريبة المدخلات وسعر الصرف؛ يجب أن تكون جميع القيم صحيحة.');return;
     }
-    if(!validPurchasePayment){
+    const fullCash=mode==='pay'||mode==='pay-print';
+    const cash=fullCash?{...cashPurchasePayment,amount:purchaseMoney(grandTotal*invoiceExchangeRate/cashPurchasePayment.rate),treasuryCode:cashPurchaseAccounts[0]?.accountCode||''}:cashPurchasePayment;
+    const bank=fullCash?{...bankPurchasePayment,amount:0}:bankPurchasePayment;
+    let settlement;
+    try{settlement=calculatePurchaseSettlement(grandTotal,invoiceExchangeRate,cash,bank);}catch{alert('راجع المبلغ المدفوع وسعر الصرف.');return;}
+    if((cash.amount>0&&!cashPurchaseAccounts.some(t=>t.accountCode===cash.treasuryCode))||(bank.amount>0&&!bankPurchaseAccounts.some(t=>t.accountCode===bank.treasuryCode))||(fullCash&&settlement.remainingBase>0.005)){
       alert('تأكد من عدم تجاوز إجمالي الفاتورة وحدد الصندوق النقدي والحساب البنكي الصحيح لكل دفعة.');return;
     }
     const currencyInfo=currencies.find(curr=>curr.code===invoiceCurrency);
-    const purchaseItems=items.map((line,i)=>{
+    const purchaseItems=postingRows.map((line,i)=>{
       const amount=purchaseLineAmounts(line,taxRate);
       const final=purchaseBreakdown.lines[i];
       return {itemId:line.itemId,itemName:line.itemName,itemCode:line.itemCode,
@@ -262,43 +338,60 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
         discount:final.discount,tax:final.tax,total:final.net,
         totalAfterTax:final.total};
     });
-    const paymentMethod:PaymentMethod=bankPurchasePayment.amount>0?
-      'bank_transfer':cashPurchasePayment.amount>0?'cash':'credit';
+    const paymentMethod:PaymentMethod=bank.amount>0?
+      'bank_transfer':cash.amount>0?'cash':'credit';
+    purchaseSaveLock.current=true;setPurchaseSaveBusy(true);
     try{
-      createPurchaseInvoice({
+      const saved=await createPurchaseInvoice({
         date:purchaseDate,supplierId:supplier.id,supplierName:supplier.name,
         supplierInvoiceNumber:supplierInvoiceNumber.trim()||undefined,
         currency:invoiceCurrency,currencySymbol:currencyInfo?.symbol||settings.currency||'₪',
         exchangeRate:invoiceExchangeRate,items:purchaseItems,
         subtotal,taxRate,taxAmount,totalAmount:grandTotal,
-        paidAmount:purchaseSettlement.paidInvoice,
+        paidAmount:settlement.paidInvoice,
         paymentMethod,
         treasuryAccountCode:paymentMethod==='credit'?undefined:
-          paymentMethod==='cash'?cashPurchasePayment.treasuryCode:
-          bankPurchasePayment.treasuryCode,
+          paymentMethod==='cash'?cash.treasuryCode:
+          bank.treasuryCode,
         notes,overallDiscountPercent:overallPurchaseDiscount,
         overallDiscountAmount:purchaseBreakdown.overallDiscount,
         additionalCharges:purchaseAdditionalCharges,
-        cashPaidAmount:cashPurchasePayment.amount,
-        cashPaymentCurrency:cashPurchasePayment.currency,
-        cashPaymentExchangeRate:cashPurchasePayment.rate,
-        cashTreasuryAccountCode:cashPurchasePayment.treasuryCode,
-        cashBasePaidAmount:purchaseSettlement.cashBase,
-        bankPaidAmount:bankPurchasePayment.amount,
-        bankPaymentCurrency:bankPurchasePayment.currency,
-        bankPaymentExchangeRate:bankPurchasePayment.rate,
-        bankTreasuryAccountCode:bankPurchasePayment.treasuryCode,
-        bankBasePaidAmount:purchaseSettlement.bankBase,
+        cashPaidAmount:cash.amount,
+        cashPaymentCurrency:cash.currency,
+        cashPaymentExchangeRate:cash.rate,
+        cashTreasuryAccountCode:cash.treasuryCode,
+        cashBasePaidAmount:settlement.cashBase,
+        bankPaidAmount:bank.amount,
+        bankPaymentCurrency:bank.currency,
+        bankPaymentExchangeRate:bank.rate,
+        bankTreasuryAccountCode:bank.treasuryCode,
+        bankBasePaidAmount:settlement.bankBase,
         paymentReceiptNote:purchasePaymentNotes
       });
-      setShowNewPurchaseModal(false);
-      setNotes('');
-      setPurchasePaymentNotes('');
+      handleOpenNewPurchase(supplier,true);
+      setPurchaseNotice('حُفظت محليًا: '+saved.invoiceNumber+' — بانتظار المزامنة المركزية.');
+      if(mode==='print'||mode==='pay-print')setSelectedPurchaseForPrint(saved);
     }catch(error){
       alert('تعذر حفظ فاتورة الشراء: '+(error instanceof Error?error.message:String(error)));
-    }
+    }finally{purchaseSaveLock.current=false;setPurchaseSaveBusy(false);}
   };
 
+
+  React.useEffect(()=>{
+    if(!showNewPurchaseModal||selectedPurchaseForPrint||selectedReturnForPrint)return;
+    const handler=(e:KeyboardEvent)=>{
+      const mode=matchKeyboardShortcut(e,'Ctrl+S')?'save':matchKeyboardShortcut(e,'Ctrl+D')?'print':matchKeyboardShortcut(e,'Alt+S')?'pay':matchKeyboardShortcut(e,'Alt+C')||matchKeyboardShortcut(e,'Alt+D')?'pay-print':null;
+      if(mode||matchKeyboardShortcut(e,'Ctrl+N')||matchKeyboardShortcut(e,'F9')){
+        e.preventDefault();e.stopImmediatePropagation();
+        if(e.repeat||purchaseSaveLock.current)return;
+        if(mode)void handleSavePurchase(mode);
+        else if(matchKeyboardShortcut(e,'F9'))holdPurchase();
+        else resetPurchaseCashier();
+      }
+    };
+    window.addEventListener('keydown',handler,true);
+    return ()=>window.removeEventListener('keydown',handler,true);
+  });
   // --- Purchase Return Handlers ---
   const handleOpenNewReturn = (prefillInvoice?: PurchaseInvoice) => {
     if (prefillInvoice) {
@@ -1158,16 +1251,16 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
       {/* --- MODAL: NEW PURCHASE INVOICE (فاتورة مشتريات) --- */}
       {/* ========================================================= */}
       {showNewPurchaseModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/65 p-1.5 backdrop-blur-xs sm:p-3">
-          <div className="flex w-full max-w-[min(1640px,98vw)] max-h-[96vh] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white text-right font-sans shadow-2xl">
-            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-2">
+        <div className="fixed inset-0 z-[100] flex bg-[#dbe4ef]" dir="rtl" role="dialog" aria-modal="true" aria-label="كاشير المشتريات">
+          <div className="flex h-full w-full min-h-0 flex-col overflow-hidden bg-[#dbe4ef] text-right font-sans">
+            <div className="flex shrink-0 items-center justify-between border-b border-[#143254] bg-[#1f4a7c] px-3 py-1.5 text-white">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
                   <Truck className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
-                    <span>فاتورة مشتريات وتوريد خامات جديدة</span>
+                  <h3 className="font-bold text-sm text-white flex items-center gap-2">
+                    <span>كاشير المشتريات | فاتورة مشتريات</span>
                     <span className="font-mono text-xs bg-blue-50 text-blue-800 px-2 py-0.5 rounded border border-blue-200">
                       {previewPurchaseNumber}
                     </span>
@@ -1177,14 +1270,52 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
               </div>
 
               <button
-                onClick={() => setShowNewPurchaseModal(false)}
-                className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-100 transition-colors"
+                onClick={closePurchaseCashier}
+                className="text-white p-1.5 rounded-lg hover:bg-blue-800 transition-colors"
               >
                 ✕
               </button>
             </div>
 
-            <form onSubmit={handleSavePurchase} className="flex min-h-0 flex-1 flex-col overflow-hidden text-xs">
+            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-slate-300 bg-[#eef4fb] px-2.5 py-1.5 text-xs font-bold whitespace-nowrap">
+              <button type="button" disabled={purchaseSaveBusy} onClick={()=>void handleSavePurchase("save")} className="h-8 rounded-lg bg-blue-700 px-3 text-white">حفظ (Ctrl+S)</button>
+
+              <button type="button" disabled={purchaseSaveBusy} onClick={()=>void handleSavePurchase('print')} className="h-8 rounded-lg bg-blue-800 px-3 text-white">حفظ وطباعة (Ctrl+D)</button>
+              <button type="button" disabled={purchaseSaveBusy} onClick={()=>void handleSavePurchase('pay')} className="h-8 rounded-lg bg-emerald-700 px-3 text-white">دفع وحفظ (Alt+S)</button>
+              <button type="button" disabled={purchaseSaveBusy} onClick={()=>void handleSavePurchase('pay-print')} className="h-8 rounded-lg bg-emerald-800 px-3 text-white">دفع وطباعة (Alt+C)</button>
+              <button type="button" disabled={purchaseSaveBusy} onClick={holdPurchase} className="h-8 rounded-lg bg-amber-600 px-3 text-white">تعليق (F9)</button>
+              <button type="button" disabled={purchaseSaveBusy} onClick={()=>setShowHeldPurchases(v=>!v)} className="h-8 rounded-lg border border-amber-400 bg-amber-50 px-3 text-amber-900">المعلقة ({heldPurchases.length})</button>
+              <button type="button" onClick={resetPurchaseCashier} className="h-8 rounded-lg border border-blue-300 bg-white px-3 text-blue-800">فاتورة جديدة (Ctrl+N)</button>
+              <button type="button" onClick={()=>setPurchaseSidebar(v=>v==='daily'?'none':'daily')} className="h-8 rounded-lg bg-[#1f4a7c] px-3 text-white">سجل فواتير اليوم ({dailyPurchaseRecords.length})</button>
+              <button type="button" onClick={()=>setPurchaseSidebar(v=>v==='favorites'?'none':'favorites')} className="h-8 rounded-lg border border-amber-300 bg-amber-100 px-3 text-amber-950">المفضلة</button>
+              <button type="button" onClick={closePurchaseCashier} className="h-8 rounded-lg border border-slate-300 bg-white px-3 text-slate-700">إلغاء</button>
+            </div>
+
+            {purchaseNotice&&<div role="status" className="shrink-0 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800">{purchaseNotice}</div>}
+            {showHeldPurchases&&<div className="shrink-0 max-h-40 overflow-auto border-b border-amber-300 bg-amber-50 p-2 text-xs">
+              {heldPurchases.length===0&&<span>لا توجد فواتير معلقة على هذا الجهاز.</span>}
+              {heldPurchases.map(d=><button type="button" key={d.id} disabled={purchaseSaveBusy} onClick={()=>resumePurchase(d)} className="ml-2 mb-1 rounded border border-amber-300 bg-white px-3 py-1">{suppliers.find(p=>p.id===d.supplierId)?.name||'مورد'} — {d.purchaseDate} — {d.items.filter(r=>r.itemId).length} بند | استئناف</button>)}
+            </div>}
+            <form ref={purchaseFormRef} onSubmit={e=>{e.preventDefault();void handleSavePurchase();}} className="flex min-h-0 flex-1 flex-col overflow-hidden p-1.5 text-xs">
+              <div className={"flex min-h-0 flex-1 gap-2 overflow-hidden "+(purchaseSaveBusy?"pointer-events-none opacity-70":"")}>
+                {purchaseSidebar==='favorites'&&<aside className="hidden h-full w-72 shrink-0 overflow-hidden rounded-lg border border-slate-300 lg:flex xl:w-80">
+                  <PosFavoritesSidebar purchaseMode onSelectItem={addPurchaseFavorite} className="h-full w-full"/>
+                </aside>}
+                {purchaseSidebar==='daily'&&<aside className="flex h-full w-[min(30%,320px)] shrink-0 flex-col overflow-hidden rounded-lg border border-slate-300 bg-white">
+
+                  <div className="shrink-0 bg-[#1f4a7c] p-2 font-bold text-white">فواتير المشتريات – {purchaseDate}</div>
+                  <div className="flex items-center justify-between gap-1 bg-blue-50 p-1 text-[11px] font-bold">
+                    <button type="button" onClick={()=>navigatePurchase(-1)}>السابق</button><span>{dailyIndex+1} / {dailyPurchaseRecords.length}</span><button type="button" onClick={()=>navigatePurchase(1)}>التالي</button>
+                  </div>
+                  <div className="min-h-0 flex-1 overflow-auto">
+                    {dailyPurchaseRecords.length===0&&<div className="p-3 text-slate-500">لا توجد فواتير لهذا التاريخ</div>}
+                    {dailyPurchaseRecords.map(p=><div key={p.id} className={"flex items-center justify-between gap-1 border-b border-slate-200 p-2 "+(dailySelection===p.id?"bg-blue-100":"")} onClick={()=>setDailySelection(p.id)}>
+                      <div className="min-w-0"><div className="font-bold text-blue-900">{p.invoiceNumber}</div><div className="truncate">{p.supplierName}</div><div>{p.totalAmount.toFixed(2)} {p.currencySymbol||settings.currency}</div></div>
+                      <button type="button" className="rounded border border-blue-300 p-1 text-blue-700" title="طباعة فاتورة محفوظة" onClick={()=>{if(!purchaseSaveLock.current)setSelectedPurchaseForPrint(p);}}><Printer className="h-4 w-4"/></button>
+                    </div>)}
+                  </div>
+                </aside>}
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-300 bg-white">
               {/* Only identifying information stays above the item table. */}
               <div className="shrink-0 space-y-1.5 border-b border-slate-200 bg-white px-2.5 py-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1273,9 +1404,11 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                   setCashPurchasePayment(prev=>({...prev,amount:0}));
                   setBankPurchasePayment(prev=>({...prev,amount:0}));
                 }}
-                onCancel={()=>setShowNewPurchaseModal(false)}
-                valid={purchaseTotals.valid&&!!purchaseBreakdown&&validPurchasePayment}
+                onCancel={closePurchaseCashier}
+                valid={!purchaseSaveBusy&&purchaseTotals.valid&&!!purchaseBreakdown&&validPurchasePayment}
               />
+                </div>
+              </div>
             </form>
           </div>
         </div>

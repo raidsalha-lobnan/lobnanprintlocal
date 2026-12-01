@@ -68,12 +68,13 @@ export class UnifiedRepository {
   async commit(
     changes: ProposedChange[],
     commandId?: string,
-    atomicInvoiceId?: string
+    atomicInvoiceId?: string,
+    expectedValues?: ReadonlyMap<string,JsonObject|null>
   ): Promise<string> {
     const command = await this.local.enqueue(
       changes,
       commandId,
-      atomicInvoiceId
+      atomicInvoiceId,undefined,expectedValues
     );
 
     this.sync.requestSync();

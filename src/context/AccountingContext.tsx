@@ -24,6 +24,7 @@ import {buildReceiptAmendment} from '../utils/receiptAmendment';
 import type {EditableReceipt} from '../utils/receiptAmendment';
 import { SyncCoordinator, SyncState } from '../sync-next/coordinator';
 import { ProposedChange, EntityName, JsonObject, recordKey } from '../sync-next/types';
+import { buildPurchasePostingChanges } from '../sync-next/atomicPurchaseBuilder';
 import type { SyncRecordRef } from '../sync-next/localDb';
 import {reconcileUnexpectedEmployeeLoss} from '../sync-next/employeeProjectionGuard';
 import {
@@ -436,7 +437,7 @@ interface AccountingContextType {
   deliverInvoice: (invoiceId: string, notes?: string) => void;
   
   purchases: PurchaseInvoice[];
-  createPurchaseInvoice: (invoice: Omit<PurchaseInvoice, 'id' | 'invoiceNumber'>) => void;
+  createPurchaseInvoice: (invoice: Omit<PurchaseInvoice, 'id' | 'invoiceNumber'>) => Promise<PurchaseInvoice>;
   deletePurchaseInvoice: (id: string) => void;
   selectedPurchaseForPrint: PurchaseInvoice | null;
   setSelectedPurchaseForPrint: (purchase: PurchaseInvoice | null) => void;
@@ -1266,6 +1267,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const renderedEmployeeSnapshotRef = React.useRef<Employee[]>([]);
   // Prevent two click/keyboard submissions from creating two financial sales.
   const posSubmissionInFlightRef = React.useRef(false);
+  const purchaseSubmissionInFlightRef = React.useRef(false);
   const settingsWriteChainRef = React.useRef<Promise<unknown>>(Promise.resolve());
 
   // Initialize unified offline-first data layer (LocalSyncDb + retiredCloudRouteSyncTransport + SyncCoordinator)
@@ -8997,12 +8999,24 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return { success: true, count };
   };
 
-  const createPurchaseInvoice = (invoiceData: Omit<PurchaseInvoice, 'id' | 'invoiceNumber'>) => {
+  const createPurchaseInvoice = async (invoiceData: Omit<PurchaseInvoice, 'id' | 'invoiceNumber'>):Promise<PurchaseInvoice> => {
+    if(purchaseSubmissionInFlightRef.current)throw Error('عملية حفظ مشتريات قيد التنفيذ.');
+    purchaseSubmissionInFlightRef.current=true;
+    try {
     // Never show an optimistic new فواتير المشتريات record as saved if the local
     // durable repository has not been opened and verified.
     if(!unifiedRepoRef.current)throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED: لا يمكن حفظ فواتير المشتريات قبل جاهزية قاعدة الجهاز المحلية.');
 
-    const id = 'pur-' + Date.now();
+    const repo=unifiedRepoRef.current;
+    const snapshot=await repo.getLocalDb().listVisibleGrouped(['purchases','inventory','parties','treasuries','accounts']);
+    const values=<T,>(entity:string)=>snapshot[entity].map(row=>row.value as unknown as T);
+    const purchases=values<PurchaseInvoice>('purchases');
+    const inventory=values<InventoryItem>('inventory');
+    const parties=values<Party>('parties');
+    const treasuries=values<Treasury>('treasuries');
+    const accounts=values<Account>('accounts');
+    const accountIds=new Map<string,string>(snapshot.accounts.map(row=>[String(row.value?.code),String(row.id)]));
+    const id = 'pur-' + crypto.randomUUID();
     const curYear = new Date().getFullYear();
     const purPrefix = `PUR-${curYear}-`;
     let maxPurSeq = 0;
@@ -9145,138 +9159,17 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       status:unpaidBase<0.005?'paid':basePaidAmount>0?'partial':'unpaid'
     };
 
-    setPurchases(prev => [newPur, ...prev]);
 
-    // Direct cloud save
-    persistLocalRecord(localRecordRef( 'purchases', newPur.id), sanitizeLocalAccountingRecord(newPur)).catch(err => {
-      console.warn('Direct cloud save purchase notice:', err);
-    });
+    const changes=buildPurchasePostingChanges({newPur,groupedItems,stockValuesBase,inventory,parties,accounts,accountIds,currencies,verifiedPayments,baseTotalAmount,baseSubtotal,baseTaxAmount,unpaidBase,now:new Date().toISOString()});
+    // Compare the baseline in the same IndexedDB write transaction that enqueues
+    // the command, so a second browser tab cannot silently overwrite a purchase.
+    const expectedValues=new Map(changes.map(change=>[recordKey(change.entity,change.id),
+      snapshot[change.entity]?.find(row=>row.id===change.id)?.value??null]));
+    await repo.commit(changes,'purchase-'+id,undefined,expectedValues);
+    // The canonical repository subscription publishes the durable local snapshot.
+    return newPur;
+    }finally{purchaseSubmissionInFlightRef.current=false;}
 
-    // Increase inventory (convert unit price to base Shekel if foreign currency was used)
-    const purMovementTime = new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' });
-    setInventory(prev => prev.map(it => {
-      const match=groupedItems.get(it.id);
-      if (match) {
-        const effectiveNetValue=stockValuesBase.get(it.id)||0;
-        const unitCostInBase=Number((effectiveNetValue/match.quantity).toFixed(6));
-        const oldQty=Number(it.stockQuantity)||0;
-        const newQty=Number((oldQty+match.quantity).toFixed(6));
-        addStockMovement({
-          itemId: it.id,
-          itemCode: it.code,
-          itemName: it.name,
-          category: it.category,
-          date: invoiceData.date,
-          time: purMovementTime,
-          type: 'in_purchase',
-          quantity: match.quantity,
-          balanceBefore: oldQty,
-          balanceAfter: newQty,
-          unitPrice: unitCostInBase,
-          totalValue: effectiveNetValue,
-          referenceType: 'purchase',
-          referenceNumber: invoiceNumber,
-          reason: `توريد مشتريات من المورد (${invoiceData.supplierName})`,
-          performedBy: 'قسم المشتريات'
-        });
-        const updatedItem = {
-          ...it,
-          stockQuantity: newQty,
-          purchasePrice: unitCostInBase,
-          lastMovementDate: invoiceData.date
-        };
-        persistLocalRecord(localRecordRef( 'inventory', it.id), sanitizeLocalAccountingRecord(updatedItem)).catch(() => {});
-        return updatedItem;
-      }
-      return it;
-    }));
-
-    // Post to Journal in BASE CURRENCY (Palestinian Shekel ₪ / ILS)
-    const remainingToSupplier=Number((sourceTotal-sourcePaid).toFixed(2));
-    const baseRemainingToSupplier=unpaidBase;
-
-    const journalLines = [
-      {
-        accountCode: '1302',
-        accountName: 'مخزون خامات وأوراق المطبعة',
-        debit: baseSubtotal,
-        credit: 0,
-        description: `شراء مواد خام ومستلزمات فاتورة ${invoiceNumber}`
-      },
-      {
-        accountCode: '2103',
-        accountName: 'أمانات ضريبة القيمة المضافة المستحقة (VAT)',
-        debit: baseTaxAmount,
-        credit: 0,
-        description: `ضريبة مدخلات مشتريات (محولة للشيكل)`
-      }
-    ];
-
-    for(const leg of verifiedPayments){
-      journalLines.push({
-        accountCode:ledgerAccountForTreasury(leg.kind==='cash'?'cash':'noncash'),
-        accountName:leg.treasury.name,
-        debit:0,credit:leg.base,
-        description:`سداد فاتورة مشتريات ${invoiceNumber} ${leg.kind==='cash'?'نقدًا':'بنكيًا'} ${leg.amount} ${leg.currency}`
-      });
-
-      adjustTreasuryBalance(
-        leg.treasuryCode,-leg.amount,
-        `سداد مشتريات ${invoiceNumber} من ${leg.treasury.name}`+
-          (invoiceData.paymentReceiptNote?` — ${invoiceData.paymentReceiptNote}`:''),
-        'purchase',id,{
-          currency:leg.currency,currencySymbol:currencies.find(c=>c.code===leg.currency)?.symbol||leg.currency,
-          exchangeRate:leg.rate,date:invoiceData.date,
-          partyName:invoiceData.supplierName
-        }
-      );
-
-      // A single payment voucher is created for each actually paid leg,
-      // preserving the supplier statement and its cash/bank audit trail.
-      const voucherId=`vch-pur-${id}-${leg.kind}`;
-      const voucherNumber=`PAY-PUR-${invoiceNumber.replace('PUR-','')}-${leg.kind==='cash'?'C':'B'}`;
-      const voucher:PaymentVoucher={
-        id:voucherId,voucherNumber,type:'payment',
-        date:invoiceData.date,partyId:invoiceData.supplierId,
-        partyName:invoiceData.supplierName,amount:leg.base,
-        paymentMethod:leg.kind==='cash'?'cash':'bank_transfer',
-        accountCode:'2101',treasuryAccountCode:leg.treasuryCode,
-        currency:'ILS',currencySymbol:'₪',baseAmount:leg.base,
-        relatedDocType:'purchase',relatedDocId:id,
-        description:`سداد فاتورة ${invoiceNumber} — ${leg.amount} ${leg.currency} من ${leg.treasury.name}`+
-          (invoiceData.paymentReceiptNote?` — ${invoiceData.paymentReceiptNote}`:'')
-      };
-      setVouchers(prev=>[voucher,...prev]);
-      persistLocalRecord(localRecordRef('vouchers',voucherId),sanitizeLocalAccountingRecord(voucher)).catch(()=>{});
-    }
-
-    if (baseRemainingToSupplier > 0) {
-      journalLines.push({
-        accountCode: '2101',
-        accountName: 'الموردون والذمم الدائنة',
-        debit: 0,
-        credit: baseRemainingToSupplier,
-        description: `مستحق لمورد ${invoiceData.supplierName} (محول للشيكل)`
-      });
-
-      // Update supplier balance (credit) in BASE CURRENCY
-      setParties(prev => prev.map(p => {
-        if (p.id === invoiceData.supplierId) {
-          const updatedP = { ...p, balance: p.balance - baseRemainingToSupplier };
-          persistLocalRecord(localRecordRef( 'parties', p.id), sanitizeLocalAccountingRecord(updatedP)).catch(() => {});
-          return updatedP;
-        }
-        return p;
-      }));
-    }
-
-    addJournalEntry({
-      date: invoiceData.date,
-      description: `فاتورة مشتريات ${invoiceNumber} من المورد ${invoiceData.supplierName}`,
-      referenceType: 'purchase',
-      referenceId: id,
-      lines: journalLines
-    });
   };
 
   /**

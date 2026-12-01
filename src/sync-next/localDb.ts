@@ -196,7 +196,8 @@ export class LocalSyncDb {
     changes: ProposedChange[],
     commandId: string = crypto.randomUUID(),
     atomicInvoiceId?: string,
-    revisionVersion?: number
+    revisionVersion?: number,
+    expectedValues?: ReadonlyMap<string,JsonObject|null>
   ): Promise<SyncCommand> {
     validateChanges(changes);
     if (revisionVersion !== undefined && (atomicInvoiceId || changes.length !== 1 ||
@@ -302,6 +303,12 @@ export class LocalSyncDb {
         const pendingForRecord = matching.filter(op => op.status === 'pending' && !independent(op));
         // Repeated identical updates while still pending should not generate extra cloud writes.
         const mostRecent = pendingForRecord[pendingForRecord.length - 1];
+        if(expectedValues?.has(key)){
+          const latest=mostRecent?.changes.find(change=>recordKey(change.entity,change.id)===key);
+          const visible=latest&&latest.expectedVersion>=(row?.version??0)?latest.value:row?.value??null;
+          if(JSON.stringify(visible)!==JSON.stringify(expectedValues.get(key)))
+            throw new Error('PURCHASE_CONCURRENT_MODIFICATION_REOPEN');
+        }
         if (mostRecent && safeChanges.length === 1 && mostRecent.changes.length === 1 &&
             JSON.stringify(mostRecent.changes[0].value) === JSON.stringify(c.value)) {
           await done;
