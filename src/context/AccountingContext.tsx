@@ -9030,10 +9030,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     });
     let nextPurSeq = maxPurSeq + 1;
-    let invoiceNumber = `${purPrefix}${String(nextPurSeq).padStart(4, '0')}`;
+    let invoiceNumber = `${purPrefix}${String(nextPurSeq).padStart(6, '0')}`;
     while (purchases.some(p => p.invoiceNumber === invoiceNumber)) {
       nextPurSeq++;
-      invoiceNumber = `${purPrefix}${String(nextPurSeq).padStart(4, '0')}`;
+      invoiceNumber = `${purPrefix}${String(nextPurSeq).padStart(6, '0')}`;
     }
     
     // Group repeated SKUs before touching inventory. A purchase invoice may

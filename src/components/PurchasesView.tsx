@@ -179,7 +179,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
         if (!isNaN(seq) && seq > maxSeq) maxSeq = seq;
       }
     });
-    return `${yearPrefix}${String(maxSeq + 1).padStart(4, '0')}`;
+    return `${yearPrefix}${String(maxSeq + 1).padStart(6, '0')}`;
   }, [purchases]);
 
   // Next purchase return number preview
@@ -295,7 +295,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
     });
   };
 
-  const dailyPurchaseRecords=useMemo(()=>purchases.filter(p=>p.date.slice(0,10)===purchaseDate).sort((a,b)=>a.invoiceNumber.localeCompare(b.invoiceNumber)),
+  const dailyPurchaseRecords=useMemo(()=>purchases.filter(p=>p.date.slice(0,10)===purchaseDate).sort((a,b)=>a.invoiceNumber.localeCompare(b.invoiceNumber,undefined,{numeric:true})),
     [purchases,purchaseDate]);
   const dailyIndex=dailyPurchaseRecords.findIndex(p=>p.id===dailySelection);
   const navigatePurchase=(delta:number)=>{
