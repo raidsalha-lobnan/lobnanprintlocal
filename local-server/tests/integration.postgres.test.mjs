@@ -93,9 +93,10 @@ test('real PostgreSQL: catalog registry evolves without changing SKU identity an
   const patch=(id,field,old,value,version)=>({id,workspaceId:workspace,changes:[{entity:'settings',id:'global',expectedVersion:version,value:{id:'global',_settingsPatchV1:true,changes:{[field]:value},before:{[field]:crypto.createHash('sha256').update(stableJson(old)).digest('hex')}}}]});
   const added=[...cats.map(c=>c.id==='print_raw'?{...c,name:'Print Shop'}:c),{id:'category-books',name:'Books',prefix:'BKS'}];
   const one=await svc.push(workspace,patch('registry-one','categories',cats,added,1));
-  assert.deepEqual(one.changes[0].value.categories,added);
-  const changed=added.map(c=>c.id==='category-books'?{...c,prefix:'LIB'}:c);
-  await svc.push(workspace,patch('registry-two','categories',added,changed,2));
+  const registered=one.changes[0].value.categories;
+  assert.deepEqual(registered,added.map((c,i)=>({...c,serialNumber:i+1})));
+  const changed=registered.map(c=>c.id==='category-books'?{...c,prefix:'LIB'}:c);
+  await svc.push(workspace,patch('registry-two','categories',registered,changed,2));
   const newItem={id:'item-books',name:'Book',category:'category-books',code:'LIB-00001',unit:'EA',stockQuantity:0,purchasePrice:2,sellingPrice:3};
   await svc.push(workspace,{id:'new-book',workspaceId:workspace,changes:[{entity:'inventory',id:newItem.id,expectedVersion:0,value:newItem}]});
   const bad=changed.map(c=>c.id==='category-books'?{...c,prefix:'BKS'}:c);
@@ -104,6 +105,7 @@ test('real PostgreSQL: catalog registry evolves without changing SKU identity an
   const renamed=[{...units[0],name:'Single piece',symbol:'PC'}];
   const receipt=await svc.push(workspace,patch('unit-rename','unitsOfMeasure',units,renamed,3));
   assert.equal(receipt.changes.length,3);
+  assert.equal(receipt.changes[0].value.unitsOfMeasure[0].serialNumber,1);
   const snapshot=(await svc.bootstrap(workspace)).records;
   const current=snapshot.find(r=>r.id===stock.id).value;
   assert.deepEqual(current,{...stock,unit:'Single piece',unitId:'unit-ea',unitCode:'u_ea',unitCalculationType:'unit'});

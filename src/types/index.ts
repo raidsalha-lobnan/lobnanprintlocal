@@ -49,6 +49,7 @@ export type UnitCalculationType =
 
 export interface UnitOfMeasure {
   id: string;
+  serialNumber?: number;
   code: string;
   name: string;
   nameEn?: string;
@@ -88,6 +89,7 @@ export type PosInvoiceWorkflowStatus =
 
 export interface CategoryDefinition {
   id: ItemCategory;
+  serialNumber?: number;
   name: string;
   nameEn: string;
   prefix: string;
