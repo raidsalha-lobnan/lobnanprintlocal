@@ -84,26 +84,59 @@ export async function buildBrowserPrintSnapshot(doc:Document){
  const htmlAttrs={class:doc.documentElement.className,style:doc.documentElement.getAttribute('style')||'',dir:doc.documentElement.dir||'rtl',lang:doc.documentElement.lang||'ar'};
  return {tree,css:css.join('\n'),htmlAttrs};
 }
+// Compress the request, never the PDF or the embedded image quality.
+export async function encodePdfSnapshotTransport(body:string):Promise<string>{
+ if(typeof CompressionStream==='undefined')return body;
+ try{
+  const zipped=await new Response(new Blob([body]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+  if(zipped.size*1.34+100>=new Blob([body]).size*.95)return body;
+  const dataUrl=await asData(zipped);
+  return JSON.stringify({encoding:'gzip-base64-v1',data:dataUrl.slice(dataUrl.indexOf(',')+1)});
+ }catch{return body;}
+}
 export async function renderBrowserPrintPdf(doc:Document):Promise<Uint8Array>{
  const token=getCurrentSessionToken();
  if(!token)throw Error('يرجى تسجيل الدخول قبل حفظ PDF من المتصفح.');
  if(!navigator.onLine)throw Error('الحفظ المباشر من المتصفح يحتاج اتصالًا بخادم البرنامج.');
  const api=publicSyncApiUrl();
+ const start=performance.now();
  const snapshot=await buildBrowserPrintSnapshot(doc);
  const body=JSON.stringify(snapshot);
  if(new Blob([body]).size>64_000_000)throw Error('حجم المستند يتجاوز الحد المسموح للحفظ.');
- const response=await fetch(api+'/api/v1/reports/print-surface-pdf',{
+ const originalBytes=new Blob([body]).size;
+ const preparedAt=performance.now();
+ // Ask the server for its protocol capability so an older server still works.
+ let compressed=false;
+ try{
+  const health=await fetch(api+'/api/v1/health',{cache:'no-store',signal:AbortSignal.timeout(4000),headers:authHeaders(api,'')});
+  compressed=health.ok&&(await health.json())?.features?.pdfSnapshotGzipV1===true;
+ }catch{}
+ const wire=compressed?await encodePdfSnapshotTransport(body):body;
+ const sentAt=performance.now();
+ let response:Response;
+ try{response=await fetch(api+'/api/v1/reports/print-surface-pdf',{
   method:'POST',cache:'no-store',signal:AbortSignal.timeout(120000),
   headers:{...authHeaders(api,token),'Content-Type':'application/json','Accept':'application/pdf'},
-  body
- });
+  body:wire
+ });}catch(error){
+  console.warn('PDF_EXPORT_NETWORK_FAILURE',{prepareMs:Math.round(preparedAt-start),wireBytes:new Blob([wire]).size,requestMs:Math.round(performance.now()-sentAt)});
+  if(error instanceof Error&&(error.name==='TimeoutError'||error.name==='AbortError'))throw Error('\u0627\u0646\u062a\u0647\u062a \u0645\u0647\u0644\u0629 \u0627\u0644\u0627\u062a\u0635\u0627\u0644 \u0628\u062e\u0627\u062f\u0645 PDF. \u064a\u0631\u062c\u0649 \u0627\u0644\u062a\u062d\u0642\u0642 \u0645\u0646 \u0627\u0644\u0627\u062a\u0635\u0627\u0644 \u0623\u0648 \u0627\u0633\u062a\u062e\u062f\u0627\u0645 \u0646\u0633\u062e\u0629 Windows \u0644\u0644\u062d\u0641\u0638 \u0627\u0644\u0645\u062d\u0644\u064a.');
+  throw error;
+ }
  if(!response.ok){
   if(response.status===404)throw Error('خدمة الحفظ المباشر تحتاج تحديث الخادم المحلي.');
   if(response.status===401||response.status===403)throw Error('جلسة الدخول أو صلاحية الحفظ غير متاحة.');
   if(response.status===429)throw Error('الخادم منشغل بإنشاء PDF آخر. أعد المحاولة.');
   throw Error('تعذّر إنشاء PDF من قالب الطباعة ('+response.status+').');
  }
- const bytes=new Uint8Array(await response.arrayBuffer());
+ let bytes:Uint8Array;
+ try{bytes=new Uint8Array(await response.arrayBuffer());}
+ catch(error){
+  console.warn('PDF_EXPORT_DOWNLOAD_FAILURE',{requestMs:Math.round(performance.now()-sentAt)});
+  if(error instanceof Error&&(error.name==='TimeoutError'||error.name==='AbortError'))throw Error('انتهت مهلة تنزيل ملف PDF من الخادم. يرجى إعادة المحاولة.');
+  throw error;
+ }
  if(bytes.length<100||bytes.length>150_000_000||new TextDecoder().decode(bytes.subarray(0,5))!=='%PDF-')throw Error('PRINT_PDF_INVALID');
+ console.info('PDF_EXPORT_TIMING',{prepareMs:Math.round(preparedAt-start),transportMs:Math.round(sentAt-preparedAt),requestMs:Math.round(performance.now()-sentAt),originalBytes,wireBytes:new Blob([wire]).size,pdfBytes:bytes.length});
  return bytes;
 }

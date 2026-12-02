@@ -8,6 +8,7 @@ import {SyncService} from './sync-service.mjs';
 import {revisePostedInvoice} from './invoice-revision-service.mjs';
 import {generateOfficialReportPdf,generateOfficialDocumentPdf} from './official-report-renderer.mjs';
 import {renderPrintSurfacePdf} from './print-surface-pdf.mjs';
+import {decodePdfSnapshot} from './pdf-snapshot-transport.mjs';
 import {TelegramDelivery} from './telegram-delivery.mjs';
 import {TelegramHub} from './telegram-hub.mjs';
 import {TelegramMiniPos} from './telegram-mini-pos.mjs';
@@ -191,7 +192,7 @@ const srv=http.createServer(async(req,res)=>{
     if(workspace!==WORKSPACE)throw new InputError('WRONG_WORKSPACE',403);
     if(req.method==='GET' && url.pathname==='/api/v1/health')
       return json(res,200,{ok:true,workspace,authMode:STRICT_AUTH?'users':'legacy',
-        features:{atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,receiptDiscountV1:true,pushChunksV1:true,recordManifestV1:true}},cors);
+        features:{atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,receiptDiscountV1:true,pushChunksV1:true,recordManifestV1:true}},cors);
     const bearer=(req.headers.authorization||'').replace(/^Bearer /i,'');
     if(STRICT_AUTH && req.method==='POST' && url.pathname==='/api/v1/auth/login'){
       const payload=await parseBody(req,4096);
@@ -408,8 +409,18 @@ const srv=http.createServer(async(req,res)=>{
       if(officialPdfActive>=2)throw new InputError('REPORT_PDF_BUSY',429);
       officialPdfActive++;
       try{
-        const payload=await parseBody(req,64_000_000);
+        const started=Date.now();
+        console.info('PDF_EXPORT_STARTED');
+        let payload=await parseBody(req,64_000_000);
+        const received=Date.now();
+        const wireBytes=Buffer.byteLength(JSON.stringify(payload));
+        try{payload=await decodePdfSnapshot(payload);}
+        catch(error){throw new InputError(error.message,error.message==='PDF_SNAPSHOT_TOO_LARGE'?413:400);}
+        const decoded=Date.now();
+        if(res.destroyed)return;
         const pdf=await renderPrintSurfacePdf(payload);
+        console.info('PDF_EXPORT_TIMING',JSON.stringify({receiveMs:received-started,decodeMs:decoded-received,renderMs:Date.now()-decoded,wireBytes,pdfBytes:pdf.length,clientDisconnected:res.destroyed}));
+        if(res.destroyed)return;
         res.writeHead(200,{
           'content-type':'application/pdf','content-length':pdf.length,
           'content-disposition':'attachment; filename="document.pdf"',

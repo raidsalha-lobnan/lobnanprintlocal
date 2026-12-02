@@ -65,7 +65,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'REPORT_RUNTIME_BUILD_FAILED' }
           $env:LOBNAN_REPORT_RUNTIME_REVISION = $env:GITHUB_SHA
           if (!(Test-Path 'C:/Program Files/Google/Chrome/Application/chrome.exe')) { throw 'PDF_TEST_CHROME_MISSING' }
-          node --test local-server/tests/official-report-renderer.test.mjs local-server/tests/telegram-statement-options.test.mjs local-server/tests/pdf-original-gallery.test.mjs
+          node --test local-server/tests/official-report-renderer.test.mjs local-server/tests/telegram-statement-options.test.mjs local-server/tests/pdf-original-gallery.test.mjs local-server/tests/pdf-snapshot-transport.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'TELEGRAM_PDF_SMOKE_FAILED' }
       - name: Verify SQLite persistence and packaged application assets
         shell: pwsh
