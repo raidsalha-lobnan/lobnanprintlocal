@@ -3,6 +3,7 @@ import {assessWorkspaceRecords} from './operational-health-audit.mjs';
 import {assessFinancialChains} from './financial-chain-audit.mjs';
 import crypto from 'node:crypto';
 import {verifiedRevisionHistory,historicalDateOnly} from './invoice-historical-review.mjs';
+import {verifyRetiredRevisionHistory} from './retired-revision-history.mjs';
 const val=r=>r.value;
 const money=x=>{if(typeof x!=='number'||!Number.isFinite(x)||Math.abs(x*100-Math.round(x*100))>1e-5)throw Error('INVALID_MONEY');return Math.round(x*100)};
 const qty=x=>{if(typeof x!=='number'||!Number.isFinite(x)||x<=0||Math.abs(x*1e6-Math.round(x*1e6))>1e-5)throw Error('INVALID_QUANTITY');return Math.round(x*1e6)};
@@ -26,8 +27,13 @@ export function assessInvoiceCostEvidence(entities){
    if(!Array.isArray(i.items)||!i.items.length)throw Error('EMPTY_LINES');
    if(related.some(r=>val(r).referenceType==='invoice_correction')||i.legacyRepair||i.legacyStockBasis){
     const relevant=[...new Set([...stock,...(byNumber.get('TEMP-'+id)||[]),...(byNumber.get(i.invoiceNumber)||[])])];
-    const proof=verifiedRevisionHistory(i,related,relevant,returns.get(id)||[]);
-    result.category='verified';result.reason=proof.kind==='documentary_basis'?'VERIFIED_DOCUMENTARY_COST_BASIS':'VERIFIED_NET_REVISION_HISTORY';result.historicalProof=proof;cases.push(result);continue;
+    let proof;
+    try{proof=verifiedRevisionHistory(i,related,relevant,returns.get(id)||[]);}catch(error){
+     const retired=entities.retiredRevisionEvidence?.get(id);
+     if(!retired||!String(error.message).startsWith('REVISION_STOCK_BASELINE_MISMATCH:'))throw error;
+     proof=verifyRetiredRevisionHistory({invoice:i,journals:related,movements:relevant,returns:returns.get(id)||[],...retired});
+    }
+    result.category='verified';result.reason=proof.kind==='retired_history_documentary'?'VERIFIED_RETIRED_REVISION_DOCUMENTARY_HISTORY':proof.kind==='documentary_basis'?'VERIFIED_DOCUMENTARY_COST_BASIS':'VERIFIED_NET_REVISION_HISTORY';result.historicalProof=proof;cases.push(result);continue;
    }
    if(sales.length!==1)throw Error('SALES_JOURNAL_COUNT');
    const salesLines=val(sales[0]).lines;
