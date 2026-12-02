@@ -14,6 +14,6 @@ try{
  await client.query('COMMIT');
  fs.mkdirSync(dir,{recursive:true});
  const target=path.join(dir,'invoice-comprehensive-audit-latest.json'),tmp=target+'.'+process.pid+'.tmp';fs.writeFileSync(tmp,JSON.stringify(report,null,2));fs.renameSync(tmp,target);
- console.log(JSON.stringify({target,posted:report.cost.posted,recorded:report.cost.recorded,missing:report.cost.missing,counts:report.cost.counts,reasons:report.cost.reasons,operational:report.operational.byType,financial:report.financial.byType}));
+ console.log(JSON.stringify({target,posted:report.cost.posted,recorded:report.cost.recorded,missing:report.cost.missing,unresolvedMissing:report.cost.unresolvedMissing,verifiedWithoutMarker:report.cost.verifiedWithoutMarker,counts:report.cost.counts,reasons:report.cost.reasons,operational:report.operational.byType,financial:report.financial.byType}));
 }catch(e){if(client)await client.query('ROLLBACK').catch(()=>{});console.error('AUDIT_FAILED '+e.message);process.exitCode=1;}
 finally{client?.release();await pool.end();}

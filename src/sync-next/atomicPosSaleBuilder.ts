@@ -136,6 +136,10 @@ export function buildNewAtomicPosSale(input:Inputs):{posting:AtomicInvoicePostin
   if(baseRevenue<0)throw new Error('POS_DELIVERY_OR_TAX_EXCEEDS_TOTAL');
   const wf=options.workflowStatus||'new';
   const posted=isInvoiceAccountingEligible(wf);
+  if(posted)for(const {item} of sold.values()){
+    if(!Number.isFinite(Number(item.purchasePrice))||Number(item.purchasePrice)<=0)
+      throw new Error('POS_PURCHASE_COST_REQUIRED: يرجى تحديد تكلفة شراء الصنف قبل اعتماد الفاتورة: '+item.name);
+  }
   const quote=wf==='quotation';
   const cash=money(nonnegative(Number(options.cashPaidAmount??0),'CASH_PAID'),'CASH_PAID');
   const bank=money(nonnegative(Number(options.bankPaidAmount??0),'BANK_PAID'),'BANK_PAID');

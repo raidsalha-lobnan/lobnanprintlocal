@@ -2,6 +2,7 @@ import {isPhysical} from './invoice-revision-ledger.mjs';
 import {assessWorkspaceRecords} from './operational-health-audit.mjs';
 import {assessFinancialChains} from './financial-chain-audit.mjs';
 import crypto from 'node:crypto';
+import {verifiedRevisionHistory,historicalDateOnly} from './invoice-historical-review.mjs';
 const val=r=>r.value;
 const money=x=>{if(typeof x!=='number'||!Number.isFinite(x)||Math.abs(x*100-Math.round(x*100))>1e-5)throw Error('INVALID_MONEY');return Math.round(x*100)};
 const qty=x=>{if(typeof x!=='number'||!Number.isFinite(x)||x<=0||Math.abs(x*1e6-Math.round(x*1e6))>1e-5)throw Error('INVALID_QUANTITY');return Math.round(x*1e6)};
@@ -23,7 +24,11 @@ export function assessInvoiceCostEvidence(entities){
   try{
    if(!i.invoiceNumber||numbers.get(i.invoiceNumber)?.length!==1||i.invoiceNumber.startsWith('TEMP-'))throw Error('INVOICE_IDENTITY_REVIEW');
    if(!Array.isArray(i.items)||!i.items.length)throw Error('EMPTY_LINES');
-   if(related.some(r=>val(r).referenceType==='invoice_correction')||i.legacyRepair||i.legacyStockBasis)throw Error('REVISED_HISTORY_REVIEW');
+   if(related.some(r=>val(r).referenceType==='invoice_correction')||i.legacyRepair||i.legacyStockBasis){
+    const relevant=[...new Set([...stock,...(byNumber.get('TEMP-'+id)||[]),...(byNumber.get(i.invoiceNumber)||[])])];
+    const proof=verifiedRevisionHistory(i,related,relevant,returns.get(id)||[]);
+    result.category='verified';result.reason=proof.kind==='documentary_basis'?'VERIFIED_DOCUMENTARY_COST_BASIS':'VERIFIED_NET_REVISION_HISTORY';result.historicalProof=proof;cases.push(result);continue;
+   }
    if(sales.length!==1)throw Error('SALES_JOURNAL_COUNT');
    const salesLines=val(sales[0]).lines;
    const total=money(i.baseTotalAmount??i.totalAmount);
@@ -39,7 +44,8 @@ export function assessInvoiceCostEvidence(entities){
    const owned=stock.filter(r=>val(r).type==='out_sale'&&val(r).referenceType==='pos_invoice'&&val(r).sourceInvoiceId===id);
    const temporary=(byNumber.get('TEMP-'+id)||[]).filter(r=>val(r).type==='out_sale');
    // TEMP-<immutable record ID> is the historical atomic identity, not a reused printable number.
-   const legacyTemp=temporary.filter(r=>!val(r).sourceInvoiceId&&!val(r).referenceId&&val(r).referenceType==='pos_invoice'&&val(r).date===i.date);
+   const priorDate=historicalDateOnly(i,related,temporary);
+   const legacyTemp=temporary.filter(r=>!val(r).sourceInvoiceId&&!val(r).referenceId&&val(r).referenceType==='pos_invoice'&&val(r).date===(priorDate||i.date));
    if(temporary.some(r=>!owned.includes(r)&&!legacyTemp.includes(r))||owned.length&&legacyTemp.length)throw Error('AMBIGUOUS_TEMP_STOCK_HISTORY');
    const linked=owned.length?owned:legacyTemp;
    result.stockIdentity=owned.length?'explicit_id':legacyTemp.length?'immutable_temp_id':'missing';
@@ -60,7 +66,9 @@ export function assessInvoiceCostEvidence(entities){
     if(l.length!==2||l[0].accountCode!=='5101'||l[1].accountCode!=='1301'||money(l[0].debit)!==cost||money(l[1].credit)!==cost||money(l[0].credit??0)!==0||money(l[1].debit??0)!==0)throw Error('COGS_JOURNAL_MISMATCH');
    }else if(costs.length)throw Error('ZERO_COST_JOURNAL_REVIEW');
    const evidence={version:1,kind:cost>0?'posted_cogs':expected.size?'verified_zero_cost':'non_stock_service',physicalItemCount:expected.size,totalCost:cost/100,source:'atomic_pos_stock_movements'};
-   if(marker){
+   if(priorDate&&!marker&&cost>0&&!returns.get(id)?.length&&linked.every(r=>r.record_id===val(r).id)){
+    result.category='verified';result.reason='VERIFIED_HISTORICAL_DATE_CHANGE';result.historicalProof={kind:'date_only',originalDate:priorDate,finalDate:i.date,totalCost:cost/100,movementIds:linked.map(r=>r.record_id)};
+   }else if(marker){
     if(Object.keys(evidence).filter(k=>k!=='source').some(k=>marker[k]!==evidence[k])||!['atomic_pos_stock_movements','verified_legacy_stock_movements'].includes(marker.source))throw Error('EXISTING_MARKER_MISMATCH');
     if(marker.source==='verified_legacy_stock_movements'&&(!marker.recovery||marker.recovery.costJournalId!==costs[0]?.record_id||!Array.isArray(marker.recovery.movementIds)||marker.recovery.movementIds.length!==linked.length||linked.some(r=>!marker.recovery.movementIds.includes(r.record_id))))throw Error('LEGACY_PROOF_MISMATCH');
     result.category='verified';result.reason='EXACT_DOCUMENT_AND_COST_CHAIN';
@@ -76,7 +84,7 @@ export function assessInvoiceCostEvidence(entities){
   cases.push(result);
  }
  const counts={},reasons={};for(const c of cases){counts[c.category]=(counts[c.category]||0)+1;reasons[c.reason]=(reasons[c.reason]||0)+1;}
- return {posted:cases.length,recorded:cases.filter(c=>c.recorded).length,missing:cases.filter(c=>!c.recorded).length,counts,reasons,cases};
+ return {posted:cases.length,recorded:cases.filter(c=>c.recorded).length,missing:cases.filter(c=>!c.recorded).length,unresolvedMissing:cases.filter(c=>!c.recorded&&c.category!=='verified').length,verifiedWithoutMarker:cases.filter(c=>!c.recorded&&c.category==='verified').length,counts,reasons,cases};
 }
 export function comprehensiveInvoiceAudit(entities){
  const cost=assessInvoiceCostEvidence(entities);

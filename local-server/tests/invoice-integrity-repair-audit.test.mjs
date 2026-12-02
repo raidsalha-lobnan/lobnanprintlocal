@@ -31,3 +31,13 @@ test('legacy TEMP-id matches only immutable owner and original date, never publi
  delete m.referenceId;m.referenceNumber='INV-1';assert.notEqual(assessInvoiceCostEvidence(a).cases[0].category,'metadata_candidate');
  m.referenceNumber='TEMP-i';m.date='2026-12-01';assert.notEqual(assessInvoiceCostEvidence(a).cases[0].category,'metadata_candidate');
 });
+
+test('date-only historical revision closes only with exact original date, journal and quantity',()=>{
+ const a=fixture(),i=a.invoices[0].value,m=a.stockMovements[0].value;
+ i.tempInvoiceNumber='TEMP-i';i.postedAt='2026-12-01T10:00:00Z';i.paidAmount=0;i.basePaidAmount=0;
+ i.statusHistory=[{id:'revision-1',revisionChanges:{date:{previous:'2026-12-01',current:'2026-12-02'}}}];
+ delete m.sourceInvoiceId;m.referenceNumber='TEMP-i';m.date='2026-12-01';
+ for(const j of a.journalEntries)j.value.date='2026-12-01';
+ let r=assessInvoiceCostEvidence(a);assert.equal(r.cases[0].reason,'VERIFIED_HISTORICAL_DATE_CHANGE');assert.equal(r.unresolvedMissing,0);
+ m.quantity=1;r=assessInvoiceCostEvidence(a);assert.equal(r.cases[0].category,'review');assert.equal(r.unresolvedMissing,1);
+});

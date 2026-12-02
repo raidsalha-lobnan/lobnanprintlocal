@@ -1,5 +1,6 @@
 // Evidence-based, read-only audit across the accounting document lifecycle.
 // Invoices, stock, AR, receipts, GL cards, suppliers and payroll. No write path.
+import {verifiedEmployeeReclassification,verifiedZeroCostSnapshot} from './invoice-historical-review.mjs';
 const val=r=>r?.value??r??{};
 const id=r=>r?.record_id??val(r).id;
 const cents=n=>{
@@ -101,7 +102,7 @@ export function assessFinancialChains(data){
   if(payerId&&!partiesById.has(payerId)&&!employeeIds.has(payerId))
    report('INVOICE_COUNTERPARTY_NOT_FOUND','invoices',invoiceId,
     {invoice:i.invoiceNumber,payerId},'high');
-  if(!i.counterpartyType&&employeeIds.has(i.customerId))
+  if(!i.counterpartyType&&employeeIds.has(i.customerId)&&!verifiedEmployeeReclassification(i,related))
    report('INVOICE_EMPLOYEE_TYPE_IMPLICIT','invoices',invoiceId,
     {invoice:i.invoiceNumber,employeeId:i.customerId});
   for(const item of i.items||[]){
@@ -115,6 +116,7 @@ export function assessFinancialChains(data){
     !['services','copy_scan'].includes(x.category));
   if(i.isAccountingPosted===true&&physical.length&&costs.length===0){
    const linked=stockByInvoice.get(invoiceId)||[];
+   if(verifiedZeroCostSnapshot(i,linked,costs))continue;
    const costFromStock=linked.reduce((n,row)=>n+Number(val(row).totalValue||0),0);
    report(linked.length&&Math.abs(costFromStock)<0.005?
     'ZERO_COST_PHYSICAL_INVOICE':'HISTORICAL_COGS_EVIDENCE_INCOMPLETE',

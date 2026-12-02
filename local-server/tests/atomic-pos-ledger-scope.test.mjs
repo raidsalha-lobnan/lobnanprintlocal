@@ -118,3 +118,15 @@ test('atomic financial quantity and balance changes retain unrelated identity fi
  assert.equal(party.balance,35);
  assert.equal(party.creditLimit,250);
 });
+
+test('unpriced physical items cannot post, even if a client supplies consistent zero evidence',()=>{
+ const cmd=bundle(),stock=cmd.changes.find(c=>c.entity==='inventory'),movement=cmd.changes.find(c=>c.entity==='stockMovements');
+ movement.value.unitPrice=0;movement.value.totalValue=0;
+ const current={...oldItem,purchasePrice:0};
+ assert.throws(()=>authoritativeAtomicSaleEffect(cmd,stock,current),/ATOMIC_POS_PURCHASE_COST_REQUIRED/);
+ assert.throws(()=>authoritativeAtomicStockMovement(cmd,movement,current),/ATOMIC_POS_PURCHASE_COST_REQUIRED/);
+});
+test('server verifies total stock value against locked unit cost',()=>{
+ const cmd=bundle(),movement=cmd.changes.find(c=>c.entity==='stockMovements');movement.value.totalValue=0;
+ assert.throws(()=>authoritativeAtomicStockMovement(cmd,movement,oldItem),/ATOMIC_POS_STOCK_VALUE_MISMATCH/);
+});

@@ -21,7 +21,8 @@ export function authoritativeAtomicSaleEffect(command,change,oldValue){
     const movement=movements[0].value, qty=Number(movement.quantity);
     if(!Number.isFinite(qty)||qty<=0)fail('ATOMIC_POS_STOCK_QTY_INVALID');
     const cost=Number(oldValue.purchasePrice||0);
-    if(!Number.isFinite(cost)||Math.abs(cost-Number(movement.unitPrice||0))>0.000001)
+    if(!Number.isFinite(cost)||cost<=0)fail('ATOMIC_POS_PURCHASE_COST_REQUIRED:'+change.id,422);
+    if(Math.abs(cost-Number(movement.unitPrice||0))>0.000001)
       fail('ATOMIC_POS_COST_CHANGED_REFRESH_SALE',409);
     const before=Number(oldValue.stockQuantity??0);
     if(!Number.isFinite(before))fail('ATOMIC_POS_SERVER_STOCK_BALANCE_INVALID',409);
@@ -75,8 +76,11 @@ export function authoritativeAtomicStockMovement(command,change,authoritativeIte
   const cost=Number(authoritativeItem.purchasePrice??0);
   if(!Number.isFinite(before)||!Number.isFinite(qty)||qty<=0)
     fail('ATOMIC_POS_SERVER_STOCK_BALANCE_INVALID',409);
-  if(!Number.isFinite(cost)||Math.abs(cost-Number(movement.unitPrice))>0.000001)
+  if(!Number.isFinite(cost)||cost<=0)fail('ATOMIC_POS_PURCHASE_COST_REQUIRED:'+movement.itemId,422);
+  if(Math.abs(cost-Number(movement.unitPrice))>0.000001)
     fail('ATOMIC_POS_COST_CHANGED_REFRESH_SALE',409);
+  if(!Number.isFinite(movement.totalValue)||Math.abs(rounded(qty*cost)-movement.totalValue)>0.000001)
+    fail('ATOMIC_POS_STOCK_VALUE_MISMATCH',422);
   const after=rounded(before-qty,1000000);
   if(!Number.isFinite(after))fail('ATOMIC_POS_SERVER_STOCK_BALANCE_INVALID',409);
   const sourceIsService=['services','copy_scan'].includes(String(movement.category||''));

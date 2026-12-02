@@ -87,14 +87,14 @@ test('retry keeps exact financial command bytes and official number stays tempor
   assert.equal(command(a.posting).changes.length,6);
 });
 
-test('zero-cost goods require stock movement but do not fabricate COGS journal',()=>{
-  const {posting}=builder({items:[{item:item('free-stock',12,0,3),quantity:1}],
-    inventory:[snapshot('inventory',item('free-stock',12,0,3))],
-    options:{subCustomerName:'',paidAmount:12},
-  });
-  assert.equal(posting.stockMovements.length,1);
-  assert.equal(posting.journals.length,1);
-  assert.equal(validateAtomicInvoicePosting(command(posting)),true);
+test('unpriced physical goods cannot be posted; quotation can remain unposted',()=>{
+  const goods=item('free-stock',12,0,3);
+  const input={items:[{item:goods,quantity:1}],inventory:[snapshot('inventory',goods)]};
+  assert.throws(()=>builder({...input,options:{subCustomerName:'',paidAmount:12}}),/POS_PURCHASE_COST_REQUIRED/);
+  const {posting,invoice}=builder({...input,options:{subCustomerName:'',paidAmount:0,workflowStatus:'quotation'}});
+  assert.equal(invoice.isAccountingPosted,false);
+  assert.equal(posting.stockMovements.length,0);
+  assert.equal(posting.journals.length,0);
 });
 
 test('different parent with identical transient customer name never reuses another debtor record',()=>{

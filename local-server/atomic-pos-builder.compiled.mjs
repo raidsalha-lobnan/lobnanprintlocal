@@ -213,6 +213,10 @@ function buildNewAtomicPosSale(input) {
   if (baseRevenue < 0) throw new Error("POS_DELIVERY_OR_TAX_EXCEEDS_TOTAL");
   const wf = options.workflowStatus || "new";
   const posted = isInvoiceAccountingEligible(wf);
+  if (posted) for (const { item } of sold.values()) {
+    if (!Number.isFinite(Number(item.purchasePrice)) || Number(item.purchasePrice) <= 0)
+      throw new Error("POS_PURCHASE_COST_REQUIRED: \u064A\u0631\u062C\u0649 \u062A\u062D\u062F\u064A\u062F \u062A\u0643\u0644\u0641\u0629 \u0634\u0631\u0627\u0621 \u0627\u0644\u0635\u0646\u0641 \u0642\u0628\u0644 \u0627\u0639\u062A\u0645\u0627\u062F \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629: " + item.name);
+  }
   const quote = wf === "quotation";
   const cash = money(nonnegative(Number(options.cashPaidAmount ?? 0), "CASH_PAID"), "CASH_PAID");
   const bank = money(nonnegative(Number(options.bankPaidAmount ?? 0), "BANK_PAID"), "BANK_PAID");
