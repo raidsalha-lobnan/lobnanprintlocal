@@ -1,3 +1,4 @@
+import {ItemNameWithNote} from './common/ItemNameWithNote';
 import {displayDocumentNumber, matchesDocumentNumber, displayDocumentReference} from '../utils/documentNumberDisplay';
 import React from 'react';
 import { formatNumber } from '../utils/numberFormat';
@@ -302,10 +303,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                                           <td className="text-center font-mono font-bold text-slate-700 border-l border-slate-200 py-1">{iIdx + 1}</td>
                                           <td className="font-bold text-slate-900 border-l border-slate-200">
                                             <div>
-                                              <bdi dir="auto">{it.itemName}</bdi>
-                                              {(it.notes || it.description) && (it.notes !== it.itemName) && (
-                                                <bdi dir="auto" className="text-slate-600 font-medium"> / {it.notes || it.description}</bdi>
-                                              )}
+                                              <ItemNameWithNote name={it.itemName} notes={it.notes} description={it.description} noteClassName="text-slate-600 font-medium"/>
                                               
                                             </div>
                                           </td>

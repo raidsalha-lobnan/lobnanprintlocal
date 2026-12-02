@@ -1,4 +1,4 @@
-import {jsPDF} from 'jspdf';
+import {saveReportPdf} from './reportPdfEngine';
 
 const TEMPLATE_WIDTH=1024,TEMPLATE_HEIGHT=1455;
 export const ORIGINAL_LABEL_RECT={x:122,y:272,width:178,height:33} as const;
@@ -44,12 +44,28 @@ export async function prepareTaxInvoiceTwoUpImages(original:string){
  ctx.fillStyle='#ffffff';ctx.fillRect(mask.x,mask.y,mask.width,mask.height);
  return {copy,width,height};
 }
-export async function buildTaxInvoiceTwoUpPdf(original:string){
+export const taxPdfPrintCss='@page lobnanTaxA4{size:A4 landscape;margin:0} @media print{body[data-lobnan-tax-pdf] {margin:0!important;padding:0!important;} #lobnan-tax-pdf-sheet{page:lobnanTaxA4;position:relative!important;left:0!important;top:0!important;width:297mm!important;height:209.9mm!important;min-height:0!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;display:block!important;overflow:visible!important;transform:none!important;zoom:1!important;box-shadow:none!important;background:white!important;} #lobnan-tax-pdf-sheet img{position:absolute!important;display:block!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;box-shadow:none!important;object-fit:fill!important;print-color-adjust:exact!important;-webkit-print-color-adjust:exact!important;}}';
+/** Use the same mounted print surface as ordinary PDFs, retaining the committed raster and copy mask. */
+export async function mountTaxPdfSheet(original:string){
  const {copy,width,height}=await prepareTaxInvoiceTwoUpImages(original);
- const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4',compress:true});
- const layout=taxTwoUpLayout(width,height,pdf.internal.pageSize.getWidth(),pdf.internal.pageSize.getHeight());
- const a=layout.original,b=layout.copy;
- pdf.addImage(original,'PNG',a.x,a.y,a.width,a.height,'tax-original');
- pdf.addImage(copy.toDataURL('image/png'),'PNG',b.x,b.y,b.width,b.height,'tax-copy');
- return pdf;
+ const layout=taxTwoUpLayout(width,height);
+ const doc=document,root=doc.createElement('section'),style=doc.createElement('style');
+ if(doc.getElementById('lobnan-tax-pdf-sheet'))throw Error('PRINT_DOCUMENT_BUSY');
+ root.id='lobnan-tax-pdf-sheet';
+ root.style.cssText='position:fixed;left:-12000px;top:0;width:297mm;height:209.9mm;pointer-events:none';
+ style.textContent=taxPdfPrintCss;
+ const add=(src:string,pos:typeof layout.original)=>{
+  const img=doc.createElement('img');
+  img.style.cssText='position:absolute;left:'+pos.x+'mm;top:'+pos.y+'mm;width:'+pos.width+'mm!important;height:'+pos.height+'mm!important';
+  img.src=src;root.appendChild(img);
+ };
+ add(original,layout.original);
+ add(copy.toDataURL('image/png'),layout.copy);
+ doc.head.appendChild(style);doc.body.setAttribute('data-lobnan-tax-pdf','true');doc.body.appendChild(root);
+ return {root,restore:()=>{root.remove();style.remove();doc.body.removeAttribute('data-lobnan-tax-pdf');}};
+}
+export async function saveTaxInvoiceTwoUpPdf(original:string,filename:string){
+ const sheet=await mountTaxPdfSheet(original);
+ try{await saveReportPdf(sheet.root,{filename,paper:'a4-landscape'});}
+ finally{sheet.restore();}
 }

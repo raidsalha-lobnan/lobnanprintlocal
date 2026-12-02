@@ -1,7 +1,6 @@
-import {downloadOriginalPdf} from '../utils/reportPdfEngine';
 import {documentPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import React, { useEffect, useRef, useState } from 'react';
-import { buildTaxInvoiceTwoUpPdf, prepareTaxInvoiceTwoUpImages, taxTwoUpLayout, taxStampTemplateSize } from '../utils/taxInvoiceTwoUpPdf';
+import { saveTaxInvoiceTwoUpPdf, prepareTaxInvoiceTwoUpImages, taxTwoUpLayout, taxStampTemplateSize } from '../utils/taxInvoiceTwoUpPdf';
 import { tafqeet } from '../utils/tafqeet';
 import templateUrl from '../assets/tax-invoice/original-clean.png?url';
 import { useAccounting } from '../context/AccountingContext';
@@ -249,8 +248,7 @@ async function taxRecordImage(record:TaxPrintRecord):Promise<string>{
 
 async function downloadTaxPdf(record:TaxPrintRecord){
  const dataUrl=await taxRecordImage(record);
- const pdf=await buildTaxInvoiceTwoUpPdf(dataUrl);
- await downloadOriginalPdf(new Uint8Array(pdf.output('arraybuffer')),documentPdfFilename('فاتورة ضريبية',record.serial,record.data.customer,record.data.date));
+ await saveTaxInvoiceTwoUpPdf(dataUrl,documentPdfFilename('فاتورة ضريبية',record.serial,record.data.customer,record.data.date));
 }
 
 export const TaxInvoicePrintView: React.FC = () => {

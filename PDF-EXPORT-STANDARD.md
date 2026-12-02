@@ -15,3 +15,8 @@
 
 ## 2026-12-03 ? Original Chromium renderer restored
 The approved default is direct original print output without an export-time gallery compression pass. Keep flat colors, no decorative shadows, optional PDF tagging disabled, shared naming, automatic save and original photo quality. Do not promise a size or timing improvement without measuring actual statements. This supersedes the earlier proposed automatic photo compression.
+
+## Pending native Chromium parity update ? 2026-12-03
+Windows desktop and the Windows private API use Electron 44.0.0 / Chromium 152 and native webContents.printToPDF. Provision the pinned runtime with scripts/prepare-pdf-chromium-windows.ps1 before restart. A configured native runtime must not silently fall back to a different browser; the unconfigured development/CDP path remains available for existing non-Windows tests. Preserve direct downloads, file naming, flat colors, no decorative card shadows, original images, and separate RTL item-name/note runs. No changes to accounting records. Release is pending explicit approval and actual report timing/size verification.
+
+Tax invoice PDF also uses the shared Chromium print surface, with its existing two committed A5 raster copies and unchanged label mask in a single landscape A4 page. It no longer uses a separate jsPDF generator.

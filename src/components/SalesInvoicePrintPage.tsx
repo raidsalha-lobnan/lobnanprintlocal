@@ -1,3 +1,4 @@
+import {ItemNameWithNote} from './common/ItemNameWithNote';
 import React from 'react';
 import type { Invoice, InvoiceItem } from '../types';
 import { PrintHeader } from './common/PrintHeader';
@@ -81,14 +82,12 @@ export const SalesInvoicePrintPage: React.FC<SalesInvoicePrintPageProps> = ({
         </thead>
         <tbody>
           {items.map((it, i) => {
-            const note = String(it.notes || it.description || '').trim();
             const showDimensions = hasVisibleInvoiceDimensions(it);
             return (
               <tr key={`${startIndex + i}-${it.itemId}`}>
                 <td className="sales-invoice-cell-center">{startIndex + i + 1}</td>
                 <td className="sales-invoice-item-name">
-                  <strong>{it.itemName}</strong>
-                  {note && note !== it.itemName && <span> / {note}</span>}
+                  <ItemNameWithNote name={it.itemName} notes={it.notes} description={it.description} boldName/>
                 </td>
                 <td className="sales-invoice-cell-center">{displayDimension(it.length, showDimensions)}</td>
                 <td className="sales-invoice-cell-center">{displayDimension(it.width, showDimensions)}</td>

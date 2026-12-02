@@ -77,7 +77,7 @@ test('one colored invoice heading; table, totals, and payment remain white compa
  assert.match(html,/\.lines th,\.lines td\{[^}]+background:white/);
  assert.match(html,/\bwidth:41%/);
  assert.match(html,/\bwidth:7%/);
- assert.match(html,/<b>مطبوعات جلدية - جلد<\/b><span class="item-note"> — المسلم 1180 ابو المسلم<\/span>/);
+ assert.match(html,/<b><bdi dir="auto">مطبوعات جلدية - جلد<\/bdi><\/b><span dir="rtl" style="unicode-bidi:isolate" class="item-note"> — <bdi dir="auto">المسلم 1180 ابو المسلم<\/bdi><\/span>/);
  assert.doesNotMatch(html,/ملاحظة غير موجودة/);
  assert.doesNotMatch(html,/حالة السداد/);
 });

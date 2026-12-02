@@ -33,6 +33,12 @@ $pwd=$credential.GetNetworkCredential().Password
 try{
   $env:DATABASE_URL='postgres://lobnan_pg_admin:'+([Uri]::EscapeDataString($pwd))+'@127.0.0.1:5432/lobnan_main'
   $env:SYNC_WORKSPACE='lobnan_main'
+  # PDF uses the same pinned Electron Chromium release as the desktop installer.
+  # A missing runtime fails PDF explicitly rather than reverting to another browser.
+  $pdfRuntime=Join-Path $pgRoot 'pdf-runtime\electron-44.0.0\electron.exe'
+  $env:LOBNAN_PDF_ELECTRON_PATH=$pdfRuntime
+  if(!(Test-Path -LiteralPath $pdfRuntime)){Write-Warning 'PDF Chromium runtime missing; run prepare-pdf-chromium-windows.ps1 before deployment.'}
+
   # Do not silently render reports using templates from a different revision.
   $revision=(& git.exe -C $root rev-parse HEAD 2>$null)
   if($LASTEXITCODE -eq 0 -and $revision){$env:LOBNAN_REPORT_RUNTIME_REVISION=$revision.Trim()}
@@ -72,6 +78,7 @@ try{
   $pwd=$null
   $env:DATABASE_URL=$null
   Remove-Item Env:LOBNAN_REPORT_RUNTIME_REVISION -ErrorAction SilentlyContinue
+  Remove-Item Env:LOBNAN_PDF_ELECTRON_PATH -ErrorAction SilentlyContinue
 }
 Write-Host 'API is private and has not yet been published through zrok.'
 Write-Host 'Do not point the public tunnel at API until role tests, snapshot import and browser CORS tests are complete.'

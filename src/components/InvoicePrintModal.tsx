@@ -1,3 +1,4 @@
+import {ItemNameWithNote} from './common/ItemNameWithNote';
 import {documentPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import {displayDocumentNumber} from '../utils/documentNumberDisplay';
 import {printReportSurface,requirePdfRoot,invoicePdfFilename} from '../utils/reportPdfEngine';
@@ -446,10 +447,7 @@ export const InvoicePrintModal: React.FC = () => {
                             <td className="p-2 text-slate-400 font-mono text-center">{overallIndex}</td>
                             <td className="p-2 font-bold text-slate-900">
                               <div>
-                                <span>{it.itemName}</span>
-                                {(it.notes || it.description) && (it.notes !== it.itemName) && (
-                                  <span className="text-slate-600 font-normal text-xs"> / {it.notes || it.description}</span>
-                                )}
+                                <ItemNameWithNote name={it.itemName} notes={it.notes} description={it.description} noteClassName="text-slate-600 font-normal text-xs"/>
                               </div>
                               {it.imageThumbnail && (
                                 <div className="mt-1 flex items-center gap-1.5 flex-wrap">
@@ -751,10 +749,7 @@ export const InvoicePrintModal: React.FC = () => {
                   <div key={idx} className="border-b border-dotted border-slate-300 pb-1">
                     <div className="flex justify-between font-bold text-slate-900">
                       <span className="max-w-[190px] leading-tight">
-                        {it.itemName}
-                        {(it.notes || it.description) && (it.notes !== it.itemName) && (
-                          <span className="text-slate-600 font-normal text-[10px]"> / {it.notes || it.description}</span>
-                        )}
+                        <ItemNameWithNote name={it.itemName} notes={it.notes} description={it.description} noteClassName="text-slate-600 font-normal text-[10px]"/>
                       </span>
                       <span className="font-mono">{it.total.toFixed(2)}</span>
                     </div>

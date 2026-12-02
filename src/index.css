@@ -1256,7 +1256,8 @@ fieldset legend, .vb-groupbox legend {
   font-size: 13px !important;
 }
 
-/* 6. Desktop Window Cards / Panels */
+/* 6. Desktop Window Cards / Panels — screen decoration only. */
+@media screen {
 .bg-white.rounded-xl,
 .bg-white.rounded-2xl,
 .bg-white.rounded-3xl,
@@ -1265,6 +1266,7 @@ fieldset legend, .vb-groupbox legend {
   border-radius: 4px !important;
   border: 1px solid #cbd5e1 !important;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06) !important;
+}
 }
 
 /* 7. Classic Windows Thin Scrollbars */
@@ -3297,5 +3299,18 @@ div.a4-notes-box {
  [data-lobnan-pdf-ancestor], [data-lobnan-pdf-surface], [data-lobnan-pdf-surface] * {
   box-shadow: none !important;
   text-shadow: none !important;
+ }
+}
+
+/* Do not let rounded desktop card chrome become a page-sized PDF soft mask. */
+@media print {
+ .report-a4-container.bg-white.rounded-xl,
+ .report-a4-container.bg-white.rounded-2xl,
+ .report-a4-container.bg-white.rounded-3xl,
+ .report-a4-container.bg-slate-50.rounded-xl,
+ .report-a4-container.bg-slate-50.rounded-2xl {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
  }
 }

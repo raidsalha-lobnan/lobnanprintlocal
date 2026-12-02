@@ -11,6 +11,7 @@ try{
  if(!tableRules.includes('#DCE8F2')||!tableRules.includes('@media screen'))throw Error('FLAT_PRINT_RULE_MISSING');
  fs.writeFileSync(path.join(dir,'index.html'),'<!doctype html><html dir="rtl" lang="ar"><meta charset="utf-8"><body><main><aside>NOT PART OF REPORT</aside><section id="report"><h1>كشف حساب عربي</h1><p>125.50</p><table><thead><tr><th>الصنف</th><th>السعر</th></tr></thead><tbody><tr><td>ورق</td><td>125.50</td></tr></tbody></table></section></main><script type="module" src="./fixture.ts"></script></body></html>');
  fs.writeFileSync(path.join(dir,'fixture.ts'),[
+  "import {mountTaxPdfSheet} from '../src/utils/taxInvoiceTwoUpPdf';",
   "import {scopeOriginalPrint} from '../src/utils/reportPdfEngine';",
   "const report=document.getElementById('report')!;",
   "const headingStyle=document.createElement('style');headingStyle.textContent="+JSON.stringify(tableRules)+";document.head.appendChild(headingStyle);",
@@ -24,6 +25,9 @@ try{
   " active=scopeOriginalPrint(report);",
   " return {excluded:document.querySelector('aside')?.getAttribute('data-lobnan-pdf-exclude'),title:report.querySelector('h1')?.textContent};",
   "};",
+  "let taxSheet:any;",
+  "(window as any).prepareTax=async()=>{const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=1455;const ctx=canvas.getContext('2d')!;ctx.fillStyle='#fff';ctx.fillRect(0,0,1024,1455);ctx.fillStyle='#000';ctx.fillRect(100,100,100,100);ctx.fillRect(130,280,100,10);taxSheet=await mountTaxPdfSheet(canvas.toDataURL('image/png'));active=scopeOriginalPrint(taxSheet.root);await Promise.all(Array.from(taxSheet.root.querySelectorAll('img') as NodeListOf<HTMLImageElement>).map(img=>img.decode()));return true;};",
+  "(window as any).restoreTax=()=>{active?.restore();taxSheet?.restore();return !document.getElementById('lobnan-tax-pdf-sheet');};",
   "(window as any).restore=()=>{active?.restore();return !document.querySelector('[data-lobnan-pdf-active]')&&!document.querySelector('[data-lobnan-pdf-exclude]');};"
  ].join('\n'));
  await build({configFile:false,root:dir,base:'./',logLevel:'warn',build:{outDir:'out',target:'es2022'}});
@@ -50,6 +54,12 @@ try{
  "   for(const [,width,height] of sizes){assert.ok(Math.abs(Number(width)-(landscape?842:595))<3);assert.ok(Math.abs(Number(height)-(landscape?595:842))<3);}",
  "   assert.equal(await w.webContents.executeJavaScript('window.restore()'),true);",
  "  }",
+ "  await w.webContents.executeJavaScript('window.prepareTax()');",
+ "  const tax=assertPdf(await w.webContents.printToPDF(nativePdfOptions()));const raw=tax.toString('latin1');",
+ "  const pages=[...raw.matchAll(/\\/Type\\s*\\/Page\\b/g)];assert.equal(pages.length,1);",
+ "  const size=raw.match(/\\/MediaBox\\s*\\[\\s*0\\s+0\\s+([\\d.]+)\\s+([\\d.]+)\\s*\\]/);assert.ok(size&&Math.abs(+size[1]-842)<3&&Math.abs(+size[2]-595)<3);",
+ "  assert.ok((raw.match(/\\/Subtype\\s*\\/Image\\b/g)||[]).length>=2);",
+ "  assert.equal(await w.webContents.executeJavaScript('window.restoreTax()'),true);",
  "  console.log('ORIGINAL_PRINT_PDF_SMOKE_OK');app.exit(0);",
  " }catch(e){console.error(e);app.exit(1);}",
  "}).catch(e=>{console.error(e);app.exit(1);});"

@@ -4,10 +4,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 
 // Accept only a bounded, inert document tree. No script, frames, links,
 // credentials, local files or external network requests are needed.
-const tags=new Set('html body main section article header footer aside div span p h1 h2 h3 h4 h5 h6 table thead tbody tfoot tr th td colgroup col br hr b strong i em small label ul ol li dl dt dd figure figcaption address pre code sup sub input textarea select option img svg g path rect circle ellipse line polyline polygon text tspan defs clipPath linearGradient radialGradient stop use symbol title desc a form button'.split(' ').map(x=>x.toLowerCase()));
+const tags=new Set('html body main section article header footer aside div span p h1 h2 h3 h4 h5 h6 table thead tbody tfoot tr th td colgroup col br hr b bdi strong i em small label ul ol li dl dt dd figure figcaption address pre code sup sub input textarea select option img svg g path rect circle ellipse line polyline polygon text tspan defs clipPath linearGradient radialGradient stop use symbol title desc a form button'.split(' ').map(x=>x.toLowerCase()));
 const voids=new Set(['img','input','br','hr','col']);
 const svgNames={clippath:'clipPath',lineargradient:'linearGradient',radialgradient:'radialGradient'};
 const attrs=/^(?:id|class|style|dir|lang|role|title|alt|width|height|colspan|rowspan|span|type|value|checked|selected|disabled|readonly|hidden|name|xmlns|viewbox|preserveaspectratio|x|y|x1|y1|x2|y2|cx|cy|r|rx|ry|d|points|fill|fill-rule|fill-opacity|stroke|stroke-width|stroke-linecap|stroke-linejoin|stroke-opacity|opacity|transform|clip-path|offset|stop-color|stop-opacity|gradientunits|gradienttransform|font-size|text-anchor|dominant-baseline|data-[a-z0-9_-]+|aria-[a-z0-9_-]+)$/i;
@@ -47,8 +48,37 @@ export function buildInertPrintHtml(payload){
 export async function renderPrintSurfacePdf(payload){
  return renderTrustedPrintHtml(buildInertPrintHtml(payload));
 }
-/** Shared CDP PDF backend. Only internally generated HTML may enable scripts. */
+/** Same native Chromium printToPDF module as the Windows application. */
+async function renderElectronPdf(html,{trustedScripts,waitForReady}){
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'lobnan-native-pdf-'));
+ let child;
+ try{
+  await fs.writeFile(path.join(dir,'document.html'),html,{flag:'wx'});
+  // Do not pass database passwords, API tokens or application session credentials to the renderer.
+  const env={};
+  for(const [k,v] of Object.entries(process.env))if(/^(?:path|systemroot|windir|systemdrive|temp|tmp|userprofile|appdata|localappdata|homedrive|homepath|username|computername|comspec|programfiles(?:\(x86\))?|programdata|public|processor_architecture|number_of_processors|home|lang|lc_all|display|xdg_runtime_dir)$/i.test(k))env[k]=v;
+  const worker=fileURLToPath(new URL('./electron-pdf-worker.cjs',import.meta.url));
+  child=spawn(process.env.LOBNAN_PDF_ELECTRON_PATH,[worker,dir,trustedScripts?'trusted':'inert',waitForReady?'ready':'direct'],{env,windowsHide:true,stdio:['ignore','pipe','pipe']});
+  await new Promise((resolve,reject)=>{
+   let done=false;
+   const finish=error=>{if(done)return;done=true;clearTimeout(timer);error?reject(error):resolve();};
+   const timer=setTimeout(()=>{child.kill();finish(Error('PRINT_ELECTRON_TIMEOUT'));},90000);
+   child.stdout.on('data',chunk=>{const line=String(chunk).trim();if(/^PDF_ENGINE \{/.test(line))console.info(line);});
+   child.stderr.resume();
+   child.once('error',()=>finish(Error('PRINT_ELECTRON_UNAVAILABLE')));
+   child.once('exit',code=>finish(code===0?null:Error('PRINT_ELECTRON_FAILED')));
+  });
+  return assertPdf(await fs.readFile(path.join(dir,'result.pdf')));
+ }finally{
+  if(child&&child.exitCode===null){child.kill();await new Promise(resolve=>{const timer=setTimeout(resolve,3000);child.once('exit',()=>{clearTimeout(timer);resolve();});});}
+  await fs.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:300}).catch(()=>{});
+ }
+}
+/** Shared PDF backend. Only internally generated HTML may enable scripts.
+ * The configured native Chromium runtime never silently falls back to Chrome.
+ */
 export async function renderTrustedPrintHtml(html,{trustedScripts=false,waitForReady=false}={}){
+ if(process.env.LOBNAN_PDF_ELECTRON_PATH)return renderElectronPdf(html,{trustedScripts,waitForReady});
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'lobnan-print-surface-'));
  let child;
  try{

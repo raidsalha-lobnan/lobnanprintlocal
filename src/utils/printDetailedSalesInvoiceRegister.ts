@@ -123,8 +123,8 @@ function invoiceMarkup(invoice:Invoice,index:number,options:DetailedSalesReportO
     const note=noteFor(item);
     const showDimensions=hasVisibleInvoiceDimensions(item);
     return '<tr><td>'+escapeHtml(i+1)+'</td><td class="sku">'+escapeHtml(item.itemCode || item.itemId || '—')+
-      '</td><td class="item-cell"><b>'+escapeHtml(item.itemName || '—')+'</b>'+
-      (note?'<span class="item-note"> — '+escapeHtml(note)+'</span>':'')+'</td>'+
+      '</td><td class="item-cell"><span dir="rtl" style="unicode-bidi:isolate"><b><bdi dir="auto">'+escapeHtml(item.itemName || '\u2014')+'</bdi></b>'+
+      (note?'<span dir="rtl" style="unicode-bidi:isolate" class="item-note"> \u2014 <bdi dir="auto">'+escapeHtml(note)+'</bdi></span>':'')+'</span></td>'+
       '<td class="num">'+escapeHtml(displayDimension(item.length,showDimensions))+'</td>'+
       '<td class="num">'+escapeHtml(displayDimension(item.width,showDimensions))+'</td>'+
       '<td class="num">'+escapeHtml(displayDimension(item.count,showDimensions))+'</td>'+

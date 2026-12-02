@@ -2,7 +2,7 @@ import {authHeaders,getCurrentSessionToken,publicSyncApiUrl} from '../services/s
 
 type PrintNode=string|{tag:string;attrs:Record<string,string>;children:PrintNode[]};
 const omit='[data-lobnan-pdf-exclude],script,style,link,iframe,object,embed,meta,base,template,noscript,.print\\:hidden,.no-print,[data-no-print="true"],[data-pdf-action]';
-const safeTags=new Set('body main section article header footer aside div span p h1 h2 h3 h4 h5 h6 table thead tbody tfoot tr th td colgroup col br hr b strong i em small label ul ol li dl dt dd figure figcaption address pre code sup sub input textarea select option img svg g path rect circle ellipse line polyline polygon text tspan defs clippath lineargradient radialgradient stop use symbol title desc a form button'.split(' '));
+const safeTags=new Set('body main section article header footer aside div span p h1 h2 h3 h4 h5 h6 table thead tbody tfoot tr th td colgroup col br hr b bdi strong i em small label ul ol li dl dt dd figure figcaption address pre code sup sub input textarea select option img svg g path rect circle ellipse line polyline polygon text tspan defs clippath lineargradient radialgradient stop use symbol title desc a form button'.split(' '));
 const imgData=/^data:image\/(?:png|jpeg|gif|webp);base64,/i;
 function asData(blob:Blob):Promise<string>{
  return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result));r.onerror=()=>reject(Error('PRINT_IMAGE_READ_FAILED'));r.readAsDataURL(blob);});

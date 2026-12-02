@@ -1,3 +1,4 @@
+import {ItemNameWithNote} from './common/ItemNameWithNote';
 import React, { useState } from 'react';
 import { useAccounting } from '../context/AccountingContext';
 import { Invoice, InvoiceItem, LineAttachment, PosInvoiceWorkflowStatus } from '../types';
@@ -505,10 +506,7 @@ export const PrintOrdersView: React.FC = () => {
                       <tr key={it.itemId || idx} className="hover:bg-slate-50/80 transition-colors">
                         <td className="p-2 align-top">
                           <div className="font-bold text-slate-900 text-xs leading-tight">
-                            <span>{it.itemName}</span>
-                            {(it.notes || it.description) && (it.notes !== it.itemName) && (
-                              <span className="text-slate-600 font-normal"> / {it.notes || it.description}</span>
-                            )}
+                            <ItemNameWithNote name={it.itemName} notes={it.notes} description={it.description} noteClassName="text-slate-600 font-normal"/>
                           </div>
                           {it.dimensions && (
                             <div className="text-[9px] text-slate-400 font-light font-mono mt-0.5">

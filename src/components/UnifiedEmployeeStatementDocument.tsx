@@ -1,3 +1,4 @@
+import {ItemNameWithNote} from './common/ItemNameWithNote';
 import {displayDocumentNumber, matchesDocumentNumber, displayDocumentReference} from '../utils/documentNumberDisplay';
 import React from 'react';
 import { PrintHeader } from './common/PrintHeader';
@@ -134,8 +135,7 @@ export const UnifiedEmployeeStatementDocument: React.FC<Props> = ({
                                   <tr key={ii}>
                                     <td className="text-center border-l border-slate-200 font-mono">{ii + 1}</td>
                                     <td className="border-l border-slate-200">
-                                      <strong><bdi dir="auto">{item.itemName}</bdi></strong>
-                                      {(item.notes || item.description) && <bdi dir="auto" className="font-medium text-slate-600"> / {item.notes || item.description}</bdi>}
+                                      <ItemNameWithNote name={item.itemName} notes={item.notes} description={item.description} boldName noteClassName="font-medium text-slate-600"/>
                                     </td>
                                     <td className="text-center font-mono border-l border-slate-200">{displayDimension(item.length, hasVisibleInvoiceDimensions(item))}</td>
                                     <td className="text-center font-mono border-l border-slate-200">{displayDimension(item.width, hasVisibleInvoiceDimensions(item))}</td>
