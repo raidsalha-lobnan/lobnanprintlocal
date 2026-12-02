@@ -6,11 +6,13 @@ const css=read('src/index.css');
 test('document palette covers nested items, statement records, all A4 report table headers and totals',()=>{
  assert.match(css,/--report-heading-bg: #c1d1e3/);
  assert.match(css,/--report-heading-ink: #172b45/);
- assert.match(css,/--report-rule: #64748b/);
- assert.ok(css.includes('.report-a4-container table > thead > tr > :is(th, td)'));
+ assert.match(css,/--report-rule: #475569/);
+ assert.ok(css.includes('.report-a4-container table:not(.report-sub-table):not(.sub-table) > thead > tr > :is(th, td)'));
+ assert.match(css,/--report-table-header-bg: #dce8f2/);
+ assert.ok(css.includes('.report-table td.print-allow-break .invoice-financial-strip'));
  assert.ok(css.includes('.report-table .invoice-financial-strip'));
  assert.ok(css.includes('.report-a4-container table > tfoot'));
- assert.match(css,/invoice-financial-strip,\s*\.report-table \.report-receipt-detail-row > td \{[^}]*border-top: 1px solid var\(--report-rule\)[^}]*border-bottom: 1px solid var\(--report-rule\)/);
+ assert.match(css,/invoice-financial-strip,\s*\.report-table \.report-receipt-detail-row > td \{[^}]*border-top: 2px solid var\(--report-rule\)[^}]*border-bottom: 2px solid var\(--report-rule\)/);
  const party=read('src/components/UnifiedPartyStatementDocument.tsx');
  for(const type of ['invoice','receipt','purchase','payment','sales_return','purchase_return'])
   assert.ok(party.includes("'"+type+"'"));

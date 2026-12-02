@@ -3212,7 +3212,8 @@ div.a4-notes-box {
 :root {
   --report-heading-bg: #c1d1e3;
   --report-heading-ink: #172b45;
-  --report-rule: #64748b;
+  --report-rule: #475569;
+  --report-table-header-bg: #dce8f2;
 }
 .report-table tbody > tr.statement-invoice-title,
 .report-table tbody > tr.statement-invoice-title > td,
@@ -3229,39 +3230,59 @@ div.a4-notes-box {
   color: var(--report-heading-ink) !important;
   -webkit-text-fill-color: var(--report-heading-ink) !important;
 }
-:is(.report-table, .report-sub-table) > thead,
-:is(.report-table, .report-sub-table) > thead > tr,
-:is(.report-table, .report-sub-table) > thead > tr > :is(th, td),
-.report-a4-container table > thead,
-.report-a4-container table > thead > tr,
-.report-a4-container table > thead > tr > :is(th, td) {
+/* The outer report header is distinct from the white item headings. */
+.report-table > thead,
+.report-table > thead > tr,
+.report-table > thead > tr > :is(th, td),
+.report-a4-container table:not(.report-sub-table):not(.sub-table) > thead,
+.report-a4-container table:not(.report-sub-table):not(.sub-table) > thead > tr,
+.report-a4-container table:not(.report-sub-table):not(.sub-table) > thead > tr > :is(th, td) {
+  background: var(--report-table-header-bg) !important;
+  color: var(--report-heading-ink) !important;
+  border-color: #9db3ca !important;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+  -webkit-text-fill-color: var(--report-heading-ink) !important;
+}
+:is(.report-sub-table, .sub-table) > thead,
+:is(.report-sub-table, .sub-table) > thead > tr,
+:is(.report-sub-table, .sub-table) > thead > tr > :is(th, td),
+.report-a4-container :is(.report-sub-table, .sub-table) > thead > tr > :is(th, td) {
   background: #ffffff !important;
-  color: #172b45 !important;
+  color: var(--report-heading-ink) !important;
   border-color: #cbd5e1 !important;
-  -webkit-text-fill-color: #172b45 !important;
+  -webkit-text-fill-color: var(--report-heading-ink) !important;
 }
-:is(.report-table, .report-sub-table) > thead > tr > :is(th,td) *,
-.report-a4-container table > thead > tr > :is(th,td) * {
-  color: #172b45 !important;
-  -webkit-text-fill-color: #172b45 !important;
+.report-table > thead > tr > :is(th, td) *,
+.report-a4-container table > thead > tr > :is(th, td) * {
+  color: var(--report-heading-ink) !important;
+  -webkit-text-fill-color: var(--report-heading-ink) !important;
 }
+/* The generic print-allow-break reset strips borders from descendant divs.
+   Use an explicit, higher-specificity rule for the totals strip. */
 .report-table .invoice-financial-strip,
+.report-table td.report-subtable-cell .invoice-financial-strip,
+.report-table td.print-allow-break .invoice-financial-strip,
 .report-table .report-receipt-detail-row > td {
   background: #ffffff !important;
-  border-top: 1px solid var(--report-rule) !important;
-  border-bottom: 1px solid var(--report-rule) !important;
+  border-top: 2px solid var(--report-rule) !important;
+  border-bottom: 2px solid var(--report-rule) !important;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
 }
 :is(.report-table, .report-sub-table) > tfoot,
 .report-a4-container table > tfoot {
   background: #ffffff !important;
-  border-top: 1px solid var(--report-rule) !important;
-  border-bottom: 1px solid var(--report-rule) !important;
+  border-top: 2px solid var(--report-rule) !important;
+  border-bottom: 2px solid var(--report-rule) !important;
 }
 :is(.report-table, .report-sub-table) > tfoot > tr > :is(td, th),
 .report-a4-container table > tfoot > tr > :is(td, th) {
   background: #ffffff !important;
-  border-top: 1px solid var(--report-rule) !important;
-  border-bottom: 1px solid var(--report-rule) !important;
+  border-top: 2px solid var(--report-rule) !important;
+  border-bottom: 2px solid var(--report-rule) !important;
 }
 @media print {
   .report-table tbody > tr.employee-sales-invoice-heading {
