@@ -12,3 +12,6 @@
 - محرك مشترك وسياسة موحدة؛ Windows يحتفظ بالتصدير المحلي حتى دون إنترنت، والويب وتلغرام يستخدمان مسار الخادم. لا يقتضي التوحيد إرسال كل مستند محلي إلى الإنترنت.
 - معيار القبول: مقارنة كشف 4TDK من 01-11-2026 إلى 30-11-2026 بالصور وبدونها، على النسخة الحالية والتجريبية. قياس زمن النقر إلى اكتمال الحفظ، حجم الملف، الصفحات، تطابق المبالغ وعدد البنود والصور، وضوح الطباعة. أهداف تقريبية: 2–5 ثوان للملف الطويل بلا صور و5–10 ثوان مع صور محلية؛ 300–600 KB بلا صور و2–4 MB بالصور. لا ضمان قبل القياس.
 - لا نشر إن تدهور زمن التصدير أو الحجم دون مبرر جودة مقبول. نقطة الرجوع e559015؛ لا استعادة لقاعدة البيانات.
+
+## 2026-12-03 ? Original Chromium renderer restored
+The approved default is direct original print output without an export-time gallery compression pass. Keep flat colors, no decorative shadows, optional PDF tagging disabled, shared naming, automatic save and original photo quality. Do not promise a size or timing improvement without measuring actual statements. This supersedes the earlier proposed automatic photo compression.

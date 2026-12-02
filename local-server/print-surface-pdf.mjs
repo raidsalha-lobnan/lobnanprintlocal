@@ -1,6 +1,5 @@
 import pdfPolicy from './pdf-render-policy.cjs';
 const {serverPdfOptions,assertPdf}=pdfPolicy;
-import {preparePdfGallery,encodePdfGalleryBitmap} from './pdf-gallery-optimization.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -101,16 +100,7 @@ export async function renderTrustedPrintHtml(html,{trustedScripts=false,waitForR
    });
    if(readiness.exceptionDetails||readiness.result?.value!==true)throw Error('PRINT_REPORT_RESOURCES_NOT_READY');
   }
-  // Browser submissions are already optimized on the client. Never enable
-  // page scripts for an untrusted print snapshot. Trusted SSR uses the same
-  // gallery policy as the Windows and web export paths.
-  if(trustedScripts&&process.env.LOBNAN_PDF_GALLERY_OPTIMIZE!=='0'){
-   const optimized=await call('Runtime.evaluate',{
-    expression:'(async()=>{const encodePdfGalleryBitmap='+encodePdfGalleryBitmap.toString()+';const prepare='+preparePdfGallery.toString()+';try{return (await prepare(document)).stats}catch{return {fallbackToOriginal:true}}})()',
-    awaitPromise:true,returnByValue:true
-   });
-   if(optimized.exceptionDetails||!optimized.result?.value)throw Error('PRINT_GALLERY_OPTIMIZATION_FAILED');
-  }
+  // Original Chromium print path: no gallery recompression or DOM image replacement.
   const result=await call('Page.printToPDF',serverPdfOptions());
   const pdf=Buffer.from(result.data||'','base64');
   return assertPdf(pdf);

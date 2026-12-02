@@ -125,7 +125,7 @@ export async function renderReportSurfacePdf(root:HTMLElement):Promise<Blob>{
  return new Blob([new Uint8Array(bytes)],{type:'application/pdf'});
 }
 export async function saveReportPdf(root:HTMLElement,options:ReportPdfOptions):Promise<void>{
- const name=(options.filename||'?????').replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').replace(/\.pdf$/i,'')+'.pdf';
+ const name=(options.filename||'مستند').replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').replace(/\.pdf$/i,'')+'.pdf';
  const bytes=await renderOriginalReportBytes(root,name.replace(/\.pdf$/i,''));
  await downloadOriginalPdf(bytes,name);
 }
