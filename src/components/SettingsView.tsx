@@ -1,3 +1,4 @@
+import {LocalPdfSettings} from './settings/LocalPdfSettings';
 import { resizeAndCompressImage } from '../utils/imageCompress';
 import {preparePrintLetterhead} from '../utils/printQualityAssets';
 import React, { useState } from 'react';
@@ -489,6 +490,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
           </button>
         </div>
       )}
+      {activeTab === 'general' && <LocalPdfSettings />}
       {/* Compact official identity, print assets and taxation: all existing values remain editable. */}
       {activeTab === 'general' && (
         <form

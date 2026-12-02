@@ -1,3 +1,4 @@
+import {localPdfKey,renderPairedLocalPdf} from './localPdfBridge';
 import {authHeaders,getCurrentSessionToken,publicSyncApiUrl} from '../services/secureAuth';
 
 type PrintNode=string|{tag:string;attrs:Record<string,string>;children:PrintNode[]};
@@ -95,6 +96,16 @@ export async function encodePdfSnapshotTransport(body:string):Promise<string>{
  }catch{return body;}
 }
 export async function renderBrowserPrintPdf(doc:Document):Promise<Uint8Array>{
+ const pairedKey=localPdfKey();
+ if(pairedKey){
+  // Local mode is intentional. No central login refresh, internet check,
+  // remote health probe, or silent upload if the local helper fails.
+  const start=performance.now();
+  const body=JSON.stringify(await buildBrowserPrintSnapshot(doc));
+  if(new Blob([body]).size>64_000_000)throw Error('LOCAL_PDF_TOO_LARGE');
+  console.info('LOCAL_PDF_PREPARE_MS',Math.round(performance.now()-start));
+  return renderPairedLocalPdf(body,pairedKey);
+ }
  const token=getCurrentSessionToken();
  if(!token)throw Error('يرجى تسجيل الدخول قبل حفظ PDF من المتصفح.');
  if(!navigator.onLine)throw Error('الحفظ المباشر من المتصفح يحتاج اتصالًا بخادم البرنامج.');
