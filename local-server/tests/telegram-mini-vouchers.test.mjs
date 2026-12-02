@@ -14,7 +14,7 @@ test('native command menu has exact four choices, main menu expands report list,
 test('voucher amounts, discount, date and treasury route are validated server side',()=>{
  assert.equal(normalizeMiniVoucher(body).treasuryCode,'CASH-1101');
  assert.equal(normalizeMiniVoucher({...body,method:'bank_transfer',treasuryCode:'CASH-1103'}).treasuryCode,'CASH-1103');
- for(const invalid of [{amount:0},{amount:1.001},{date:'2026-11-31'},{type:'payment'},{method:'bank_transfer'},{method:'bank_transfer',treasuryCode:'CASH-1101'},{currency:'USD'}])assert.throws(()=>normalizeMiniVoucher({...body,...invalid}));
+ for(const invalid of [{amount:0},{amount:1.001},{date:'2026-11-31'},{type:'payment',partyType:'customer'},{method:'bank_transfer'},{method:'bank_transfer',treasuryCode:'CASH-1101'},{currency:'USD'}])assert.throws(()=>normalizeMiniVoucher({...body,...invalid}));
 });
 test('payment has balanced journal and consistent supplier and treasury balances',()=>{
  const row=(id,value)=>({record_id:id,version:4,value});
@@ -58,3 +58,5 @@ test('customer payment accepts exact subcustomer, unsupported receipt types fail
  assert.throws(()=>normalizeMiniVoucher({...body,partyType:'employee'}),/MINI_VOUCHER_PARTY_TYPE_NOT_SUPPORTED/);
  assert.throws(()=>normalizeMiniVoucher({...body,partyType:'supplier'}),/MINI_VOUCHER_PARTY_TYPE_NOT_SUPPORTED/);
 });
+
+test('supplier voucher allows settlement discount, other payment parties cannot claim it',()=>{assert.equal(normalizeMiniVoucher({...body,type:'payment',partyType:'supplier'}).discount,10);assert.throws(()=>normalizeMiniVoucher({...body,type:'payment',partyType:'employee'}),/MINI_VOUCHER_DISCOUNT_SUPPLIER_ONLY/);});

@@ -11,7 +11,7 @@ export function normalizeMiniVoucher(input){
  if(!['receipt','payment'].includes(type)||typeof partyId!=='string'||!/^[a-zA-Z0-9_-]{1,180}$/.test(partyId))fail('MINI_VOUCHER_PARTY_OR_TYPE_INVALID');
  if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date+'T00:00:00Z'))||new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date)fail('MINI_VOUCHER_DATE_INVALID');
  const amount=input.amount,discount=input.discount??0;
- if(!finite(amount)||amount<=0||amount>1e8||Math.abs(round(amount)-amount)>1e-7||!finite(discount)||discount<0||discount>1e8||Math.abs(round(discount)-discount)>1e-7||(type==='payment'&&discount!==0))fail('MINI_VOUCHER_AMOUNT_INVALID');
+ if(!finite(amount)||amount<=0||amount>1e8||Math.abs(round(amount)-amount)>1e-7||!finite(discount)||discount<0||discount>1e8||Math.abs(round(discount)-discount)>1e-7)fail('MINI_VOUCHER_AMOUNT_INVALID');
  const method=input.method;
  if(!['cash','bank_transfer'].includes(method))fail('MINI_VOUCHER_METHOD_INVALID');
  const treasuryCode=method==='cash'?'CASH-1101':input.treasuryCode;
@@ -19,6 +19,7 @@ export function normalizeMiniVoucher(input){
  // This mini entry initially shares the existing Telegram cashier's ILS-only currency.
  if(input.currency&&input.currency!=='ILS')fail('MINI_VOUCHER_CURRENCY_NOT_SUPPORTED');
  const defaultPartyType=type==='receipt'?'customer':'supplier',partyType=input.partyType||defaultPartyType;
+ if(type==='payment'&&discount>0&&partyType!=='supplier')fail('MINI_VOUCHER_DISCOUNT_SUPPLIER_ONLY');
  if(!Object.hasOwn(TRANSFER_ACCOUNTS,partyType)||(type==='receipt'&&partyType!=='customer'))fail('MINI_VOUCHER_PARTY_TYPE_NOT_SUPPORTED');
  const subCustomerId=input.subCustomerId;
  if(subCustomerId&&(partyType!=='customer'||typeof subCustomerId!=='string'||!/^[-a-zA-Z0-9_]{1,180}$/.test(subCustomerId)))fail('MINI_VOUCHER_SUBCUSTOMER_INVALID');
@@ -70,7 +71,8 @@ export async function commitMiniVoucher(service,auth,draftId,input){
   }
   const now=new Date().toISOString();
   let voucherNumber='AUTO-RECEIPT';
-  if(body.type==='payment'){
+  if(body.type==='payment'&&partyType==='supplier')voucherNumber='AUTO-PAYMENT';
+  else if(body.type==='payment'){
    const prefix='PAY-'+body.date.slice(0,4)+'-';
    const seq=await client.query("SELECT COALESCE(MAX(CAST(substring(value->>'voucherNumber' FROM '^PAY-[0-9]{4}-([0-9]+)$') AS bigint)),0) AS max_seq FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND value->>'voucherNumber' LIKE $2",[workspace,prefix+'%']);
    const next=Number(seq.rows[0]?.max_seq??0)+1;
@@ -78,12 +80,12 @@ export async function commitMiniVoucher(service,auth,draftId,input){
    voucherNumber=prefix+String(next).padStart(4,'0');
   }
   const voucher={id,voucherNumber,type:body.type,date:body.date,partyId:party.record_id,partyName:party.value.name,partyType,...(partyType==='employee'?{employeeId:party.record_id}:{}),amount:body.amount,baseAmount:body.amount,discountAmount:body.discount,baseDiscountAmount:body.discount,currency:'ILS',currencySymbol:'₪',exchangeRate:1,paymentMethod:body.method==='cash'?'cash':treasury.value.type==='digital_wallet'?'e_wallet':'bank_transfer',treasuryAccountCode:body.treasuryCode,accountCode:partyAccountCode,description:body.description||(body.type==='receipt'?'دفعة على الحساب':partyType==='employee'?'سند صرف للموظف':partyType==='customer'?'سند صرف للعميل':'سداد دفعة للمورد'),transferReference:body.method==='bank_transfer'?body.paymentNotes||undefined:undefined,paymentNotes:body.paymentNotes||undefined,...(subCustomer?{subCustomerId:body.subCustomerId,subCustomerName:subCustomer.name}:{}),source:'telegram-mini-voucher',miniVoucherActor:auth.user.id,miniVoucherRequestHash:requestHash};
-  const changes=body.type==='receipt'?[{entity:'vouchers',id,expectedVersion:0,value:voucher}]:miniPaymentChanges({voucher,party,treasury,liquid,payable:partyAccount,now});
+  const changes=body.type==='receipt'||partyType==='supplier'?[{entity:'vouchers',id,expectedVersion:0,value:voucher}]:miniPaymentChanges({voucher,party,treasury,liquid,payable:partyAccount,now});
   const command={id:'mini-voucher-'+draftId,workspaceId:workspace,actorId:auth.user.id,createdAt:Date.parse(now),attempts:0,retryAt:0,status:'pending',changes};
   await authorizeCommand(client,workspace,auth.access,command);
   const result=await service.syncService.pushInTx(workspace,command,auth.user.id,client);
   const official=result.changes.find(c=>c.entity==='vouchers'&&c.id===id)?.value;
-  if(!official||official.voucherNumber==='AUTO-RECEIPT')fail('MINI_VOUCHER_COMMIT_MISSING',503);
+  if(!official||['AUTO-RECEIPT','AUTO-PAYMENT'].includes(official.voucherNumber))fail('MINI_VOUCHER_COMMIT_MISSING',503);
   return {ok:true,voucherId:id,voucherNumber:official.voucherNumber,partyName:official.partyName,amount:official.amount,discount:official.discountAmount||0};
  });
 }

@@ -461,6 +461,7 @@ interface AccountingContextType {
   vouchers: PaymentVoucher[];
   createPaymentVoucher: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => PaymentVoucher;
   createReceiptVoucherAtomic: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => Promise<PaymentVoucher>;
+  createSupplierPaymentAtomic: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => Promise<PaymentVoucher>;
   updatePaymentVoucher: (id: string, updates: Partial<PaymentVoucher>) => void;
   amendReceiptVoucher: (id: string, baseline: PaymentVoucher, updates: EditableReceipt) => Promise<{success:boolean;message?:string}>;
   deletePaymentVoucher: (id: string) => void;
@@ -9195,17 +9196,16 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
    * The server owns the journal, treasury movement and card balances; never
    * derive additional independent browser writes for the same receipt.
    */
-  const createReceiptVoucherAtomic = async (
-    draft:Omit<PaymentVoucher,'id'|'voucherNumber'>
+  const postSettlementVoucherAtomic = async (
+    draft:Omit<PaymentVoucher,'id'|'voucherNumber'>,kind:'receipt'|'payment'
   ):Promise<PaymentVoucher>=>{
-    if(draft.type!=='receipt')throw Error('هذه العملية مخصصة لسندات القبض فقط.');
-    if(draft.partyType==='supplier'||draft.partyType==='employee')
-      throw Error('قبض الموردين والموظفين يحتاج حساب تسوية معتمدًا مختلفًا.');
+    if(draft.type!==kind)throw Error('VOUCHER_KIND_MISMATCH');
+    if(kind==='receipt'&&(draft.partyType==='supplier'||draft.partyType==='employee')||kind==='payment'&&draft.partyType!=='supplier')throw Error('VOUCHER_PARTY_TYPE_INVALID');
     const config=getLocalSyncConfig();
     const remote=new LocalHttpSyncTransport(config.url,config.token,config.workspace);
     // The final serial is allocated by PostgreSQL in the voucher transaction.
     // Do not load the entire database snapshot before saving one receipt.
-    const serial='AUTO-RECEIPT';
+    const serial=kind==='receipt'?'AUTO-RECEIPT':'AUTO-PAYMENT';
     const treasuryCode=draft.paymentMethod==='cash'
       ?MAIN_CASH_TREASURY_CODE:canonicalTreasuryCode(draft.treasuryAccountCode);
     const target=treasuries.find(t=>t.accountCode===treasuryCode);
@@ -9224,7 +9224,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       throw Error('مبلغ القبض أو سعر الصرف غير صحيح.');
     // Keep the same PostgreSQL command ID when a network reply is ambiguous.
     // A retry of the same draft cannot double-post the ledger.
-    const attemptKey='lobnan_receipt_atomic_attempt_v3';
+    const attemptKey=kind==='receipt'?'lobnan_receipt_atomic_attempt_v3':'lobnan_supplier_payment_atomic_attempt_v1';
     // The modal supplies temporary IDs which change on every click;
     // exclude them so a transport retry truly reuses the same operation.
     const {id:_ignoredId,voucherNumber:_ignoredSerial,...stableDraft}=
@@ -9250,8 +9250,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
     const voucher:PaymentVoucher={
       ...draft,id,voucherNumber:serial,
-      partyType:'customer',partyName:String(party.name),
-      accountCode:'1201',treasuryAccountCode:treasuryCode,
+      partyType:kind==='receipt'?'customer':'supplier',partyName:String(party.name),
+      accountCode:kind==='receipt'?'1201':'2101',treasuryAccountCode:treasuryCode,
       currency:draft.currency||'ILS',exchangeRate:rate,baseAmount:base
     };
     let receipt;
@@ -9285,7 +9285,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if(row.entity==='journalEntries')setJournalEntries(prev=>[row.value as unknown as JournalEntry,...prev.filter(v=>v.id!==row.id)]);
       if(row.entity==='treasuries')setTreasuries(prev=>prev.map(t=>t.id===row.id?row.value as unknown as Treasury:t));
       if(row.entity==='parties')setParties(prev=>prev.map(p=>p.id===row.id?row.value as unknown as Party:p));
-      if(row.entity==='accounts')setAccounts(prev=>prev.map(a=>a.code===row.value?.code?row.value as unknown as Account:a));
+      if(row.entity==='accounts')setAccounts(prev=>prev.some(a=>a.code===row.value?.code)?prev.map(a=>a.code===row.value?.code?row.value as unknown as Account:a):[...prev,row.value as unknown as Account]);
       if(row.entity==='invoices')setInvoices(prev=>prev.map(inv=>inv.id===row.id?row.value as unknown as Invoice:inv));
     }
     try{
@@ -9296,11 +9296,15 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return saved.value as unknown as PaymentVoucher;
   };
 
+  const createReceiptVoucherAtomic=(draft:Omit<PaymentVoucher,'id'|'voucherNumber'>)=>postSettlementVoucherAtomic(draft,'receipt');
+  const createSupplierPaymentAtomic=(draft:Omit<PaymentVoucher,'id'|'voucherNumber'>)=>postSettlementVoucherAtomic(draft,'payment');
+
   const createPaymentVoucher = (voucherData: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => {
     // Never show an optimistic new سندات الصرف record as saved if the local
     // durable repository has not been opened and verified.
     if(!unifiedRepoRef.current)throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED: لا يمكن حفظ سندات الصرف قبل جاهزية قاعدة الجهاز المحلية.');
 
+    if(Number(voucherData.discountAmount||0)!==0||Number(voucherData.baseDiscountAmount||0)!==0)throw Error('يجب ترحيل الخصم عبر السند الذري.');
     if(String(voucherData.type)==='receipt')throw Error('استخدم الترحيل الذري لسند القبض؛ الحفظ المنفصل ممنوع.');
     const id = 'vch-' + Date.now();
     const prefix = voucherData.type === 'receipt' ? 'RCT' : 'PAY';
@@ -9520,6 +9524,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
   const deletePaymentVoucher = (id: string) => {
+    if(vouchers.some(v=>v.id===id&&v.type==='payment'&&(v as PaymentVoucher&{postingVersion?:number}).postingVersion===2)){alert('يتطلب إلغاء سند الصرف المعتمد قيد عكس محاسبي؛ لا يمكن حذفه مباشرة.');return;}
     let remainingVouchers: PaymentVoucher[] = [];
     setVouchers(prev => {
       remainingVouchers = prev.filter(v => v.id !== id);
@@ -11129,6 +11134,7 @@ return (
         vouchers,
         createPaymentVoucher,
         createReceiptVoucherAtomic,
+        createSupplierPaymentAtomic,
         updatePaymentVoucher,
         amendReceiptVoucher,
         deletePaymentVoucher,

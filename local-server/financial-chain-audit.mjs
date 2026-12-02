@@ -147,6 +147,13 @@ export function assessFinancialChains(data){
    if(discount===null||discount<0||discountDebit!==discount||ar!==amount+discount)report('RECEIPT_AR_MISMATCH','vouchers',voucherId,
     {voucher:v.voucherNumber,amount:money(amount),discount:discount===null?null:money(discount),arCredit:money(ar)},'high');
   }
+  if(v.type==='payment'&&v.partyType==='supplier'&&matched.length===1&&amount!==null){
+   const discount=cents(v.baseDiscountAmount??((v.discountAmount||0)*(v.exchangeRate||1)));
+   const ap=lines(matched[0]).reduce((n,l)=>n+(l.accountCode==='2101'?(cents(l.debit??0)||0)-(cents(l.credit??0)||0):0),0);
+   const earned=lines(matched[0]).reduce((n,l)=>n+(l.accountCode==='4299'?(cents(l.credit??0)||0)-(cents(l.debit??0)||0):0),0);
+   const cash=lines(matched[0]).reduce((n,l)=>n+(['1101','1102'].includes(l.accountCode)?(cents(l.credit??0)||0)-(cents(l.debit??0)||0):0),0);
+   if(discount===null||discount<0||ap!==amount+discount||earned!==discount||cash!==amount)report('PAYMENT_SETTLEMENT_MISMATCH','vouchers',voucherId,{voucher:v.voucherNumber,amount:money(amount),discount:discount===null?null:money(discount),apDebit:money(ap),cashCredit:money(cash),discountCredit:money(earned)},'high');
+  }
   if(v.partyId&&v.partyId!=='payroll-batch'&&
     !partiesById.has(v.partyId)&&!employeeIds.has(v.partyId))
    report('VOUCHER_PARTY_MISSING','vouchers',voucherId,

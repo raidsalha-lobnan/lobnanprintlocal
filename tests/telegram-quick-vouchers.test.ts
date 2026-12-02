@@ -17,7 +17,7 @@ test('compact receipt uses atomic posting and noncash selection while payment re
  assert.match(receipt,/paymentRoute==='bank'&&<>/);
  assert.match(receipt,/createReceiptVoucherAtomic\(newVoucher\)/);
  assert.match(payment,/if\(quickTelegram\)return <QuickVoucherFrame/);
- assert.match(payment,/const voucher=createPaymentVoucher\(\{/);
+ assert.match(payment,/const voucher=await createSupplierPaymentAtomic\(\{/);
  assert.match(payment,/amount,baseAmount:Number\(\(amount\*exchangeRate\)\.toFixed\(2\)\)/);
  assert.match(payment,/if\(print\)setSelectedVoucherForPrint\(voucher\)/);
 });

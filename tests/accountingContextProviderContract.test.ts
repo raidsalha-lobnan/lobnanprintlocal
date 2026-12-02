@@ -57,7 +57,7 @@ test('AccountingProvider exposes every required AccountingContextType member',()
 
 test('atomic receipt callback has one implementation and is wired as that same function',()=>{
  const definitions=descendants(source,ts.isVariableDeclaration)
-  .filter(n=>n.name.getText(source)==='createReceiptVoucherAtomic');
+  .filter(n=>n.name.getText(source)==='postSettlementVoucherAtomic');
  assert.equal(definitions.length,1,
   'Avoid silently assigning an unresolved or duplicated receipt callback');
  const functionValue=definitions[0].initializer;

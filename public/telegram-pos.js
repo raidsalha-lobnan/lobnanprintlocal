@@ -948,7 +948,7 @@ const vfields=['vReceipt','vPayment','vClearing','vDate','vPartyType','vParty','
 function vParties(){return vPartyType==='customer'?vData?.parties||[]:vPartyType==='supplier'?vData?.suppliers||[]:vData?.employees||[];}
 function vSummary(){
  const party=vParties().find(p=>p.id===vPartyId);
- const amount=Number(el('vAmount').value)||0,discount=vKind==='receipt'?(Number(el('vDiscount').value)||0):0;
+ const amount=Number(el('vAmount').value)||0,discount=(vKind==='receipt'||vPartyType==='supplier')?(Number(el('vDiscount').value)||0):0;
  el('vSummary').textContent=(party&&Number.isFinite(party.balance)?'الرصيد المسجل: '+format(party.balance)+' · ':'')+'التسوية: '+format(amount+discount)+(vMethod==='cash'?' · الصندوق الرئيسي':'');
 }
 function vSetMethod(method){
@@ -969,7 +969,7 @@ function vSetKind(kind){
  vSetPartyType(el('vPartyType').value);
  el('vNoteLabel').textContent=kind==='receipt'?'ملاحظة القبض':'ملاحظة الصرف';
  el('vNote').placeholder=kind==='receipt'?'دفعة على الحساب':'سداد دفعة للمورد';
- el('vDiscountField').classList.toggle('hidden',kind==='payment');el('vDiscount').value='0';vSubOptions();vSummary();
+ el('vDiscountField').classList.toggle('hidden',kind==='payment'&&vPartyType!=='supplier');el('vDiscount').value='0';vSubOptions();vSummary();
 }
 async function restoreInvoiceDraft(id,b){
   void stopBarcodeCamera();
@@ -992,6 +992,7 @@ function vSetPartyType(type){
  el('vPartyLabel').textContent=type==='employee'?'الموظف':type==='supplier'?'المورد':'العميل';
  el('vParty').placeholder='اسم '+el('vPartyLabel').textContent+' أو الكود';
  vSubOptions();vSummary();
+ el('vDiscountField').classList.toggle('hidden',vKind==='payment'&&vPartyType!=='supplier');if(vKind==='payment'&&vPartyType!=='supplier')el('vDiscount').value='0';vSummary();
 }
 function vSubOptions(){
  const children=vPartyType==='customer'?(vData?.subCustomers||[]).filter(p=>p.parentPartyId===vPartyId):[];
@@ -1023,7 +1024,7 @@ function openVoucher(result){
 async function vSave(){
  if(vBusy)return;
  if(!vPending){
-  const amount=Number(el('vAmount').value),discount=vKind==='receipt'?Number(el('vDiscount').value||0):0;
+  const amount=Number(el('vAmount').value),discount=(vKind==='receipt'||vPartyType==='supplier')?Number(el('vDiscount').value||0):0;
   if(!vPartyId||!el('vDate').value||!Number.isFinite(amount)||amount<=0||!Number.isFinite(discount)||discount<0||(vMethod!=='cash'&&!el('vTreasury').value)){msg('أكمل بيانات السند واختر الجهة والصندوق.','error');return;}
   vPending={type:vKind,date:el('vDate').value,partyId:vPartyId,partyType:vPartyType,...(vPartyType==='customer'&&el('vSub').value?{subCustomerId:el('vSub').value}:{}),amount,discount,method:vMethod,treasuryCode:el('vTreasury').value,description:el('vNote').value,paymentNotes:el('vReference').value};
  }

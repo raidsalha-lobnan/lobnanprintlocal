@@ -110,6 +110,7 @@ export async function resolveAccess(pool,workspace,profile,initialAdminId=''){
     const isNew=previous==null;
     if(!can(isNew?'add':'edit'))return false;
     if(entity==='vouchers' && !can('create_receipt')&&!can('create_payment'))return false;
+    if(entity==='vouchers' && value?.voucherNumber==='AUTO-PAYMENT'&&!can('create_payment'))return false;
     if(entity==='treasuryTransactions'&&!can('transfer_funds')&&!can('create_receipt')&&!can('create_payment'))return false;
     if(entity==='settings'&&!can('view_settings'))return false;
     return true;

@@ -18,6 +18,7 @@ import {applySettingsFieldPatch,isSettingsFieldPatch} from './settings-field-pat
 import {assertTreasuryCodeIdentity,assertUniqueTreasuryCode} from './treasury-code-guard.mjs';
 import {validateNewFinancialTreasuries} from './treasury-routing-guard.mjs';
 import {postNewCustomerReceipt} from './atomic-receipt-posting.mjs';
+import {postNewSupplierPayment} from './atomic-supplier-payment.mjs';
 import {synchronizeAtomicSaleAccountCards} from './atomic-pos-account-cache.mjs';
 import {settleAtomicPosPaymentTreasuries} from './atomic-pos-treasury-settlement.mjs';
 import {forbidRetiredLegacyPrintResurrection} from './retired-legacy-print-guard.mjs';
@@ -361,8 +362,13 @@ export class SyncService {
             } else val=preserveOfficialInvoiceFields(old?.value,val);
           }
         }
+        if(change.entity==='vouchers'&&actual===0&&val?.type==='payment'){
+          if(val.voucherNumber==='AUTO-PAYMENT'&&command.changes.length!==1)throw new InputError('PAYMENT_SINGLE_DOCUMENT_REQUIRED',409);
+          if(val.voucherNumber!=='AUTO-PAYMENT'&&(Number(val.discountAmount||0)!==0||Number(val.baseDiscountAmount||0)!==0))throw new InputError('PAYMENT_DISCOUNT_REQUIRES_ATOMIC_POSTING',409);
+        }
+        if(change.entity==='vouchers'&&old?.value?.type==='payment'&&old.value.postingVersion===2&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_PAYMENT_REQUIRES_LEDGER_REVISION',409);
         if(change.entity==='vouchers' && old?.value?.type==='receipt' &&
-          ['amount','baseAmount','currency','exchangeRate','partyId','subCustomerId','subCustomerName','treasuryAccountCode','accountCode'].some(key=>
+          ['amount','baseAmount','discountAmount','baseDiscountAmount','currency','exchangeRate','partyId','subCustomerId','subCustomerName','treasuryAccountCode','accountCode'].some(key=>
             JSON.stringify(old.value[key]??null)!==JSON.stringify(val?.[key]??null))){
           const posted=await client.query(
             "SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=$2 LIMIT 1",
@@ -380,6 +386,7 @@ export class SyncService {
         if(registryEdit)await applyRegistryItemChanges(client,workspace,registryEdit.itemChanges,applied);
         if(change.entity==='vouchers'&&actual===0&&val?.type==='receipt')
           await postNewCustomerReceipt(client,workspace,val,applied);
+        if(change.entity==='vouchers'&&actual===0&&val?.type==='payment'&&val.voucherNumber==='AUTO-PAYMENT')await postNewSupplierPayment(client,workspace,val,applied);
       }
       // Project the four (or more) GL account cards from authoritative posted
       // journal lines before recording the one atomic sync event.

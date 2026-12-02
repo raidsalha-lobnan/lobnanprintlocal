@@ -45,7 +45,7 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
     currencies,
     settings,
     vouchers,
-    createPaymentVoucher,
+    createSupplierPaymentAtomic,
     updatePaymentVoucher,
     setSelectedVoucherForPrint
   } = useAccounting();
@@ -55,6 +55,8 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
   const [supplierId, setSupplierId] = useState<string>('');
   const [voucherDate, setVoucherDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [amount, setAmount] = useState<number>(0);
+  const [discount,setDiscount]=useState(0);
+  const [saving,setSaving]=useState(false);
   const [currencyCode, setCurrencyCode] = useState<string>(settings.baseCurrencyCode || 'ILS');
   const [exchangeRate, setExchangeRate] = useState<number>(1.0);
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'bank_transfer' | 'cheque'>('bank_transfer');
@@ -79,7 +81,7 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
       if (voucherToEdit) {
         setSupplierId(voucherToEdit.partyId);
         setVoucherDate(voucherToEdit.date);
-        setAmount(voucherToEdit.amount);
+        setAmount(voucherToEdit.amount);setDiscount(voucherToEdit.discountAmount||0);
         setCurrencyCode(voucherToEdit.currency || settings.baseCurrencyCode || 'ILS');
         setExchangeRate(voucherToEdit.exchangeRate || 1.0);
         setPaymentMethod(voucherToEdit.paymentMethod || 'bank_transfer');
@@ -91,6 +93,7 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
         setTransferReference(voucherToEdit.transferReference || '');
         setPreviewVoucherNumber(voucherToEdit.voucherNumber);
       } else {
+        setDiscount(0);
         const initSupp = defaultSupplier || (quickTelegram?undefined:suppliers[0]);
         setSupplierId(initSupp?.id || '');
         setVoucherDate(new Date().toISOString().split('T')[0]);
@@ -107,7 +110,7 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
         setCurrencyCode(settings.baseCurrencyCode || 'ILS');
         setExchangeRate(1.0);
         setPaymentMethod(quickTelegram?'cash':'bank_transfer');
-        setTreasuryCode(quickTelegram?MAIN_CASH_TREASURY_CODE:'1102'); // Default to Bank for suppliers
+        setTreasuryCode(quickTelegram?MAIN_CASH_TREASURY_CODE:''); // Default to Bank for suppliers
         setDescription(initSupp ? `سداد دفعة للمورد ${initSupp.name} مقابل فواتير خامات ومستلزمات` : '');
         setChequeNumber('');
         setChequeBank('بنك فلسطين');
@@ -147,96 +150,37 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!supplierId || amount <= 0) return;
-
-    const supp = suppliers.find(s => s.id === supplierId);
-    if (!supp) return;
-
-    const finalAmountBase = Number((amount * exchangeRate).toFixed(2));
-    const currSymbol = currencies.find(c => c.code === currencyCode)?.symbol || settings.currency || '₪';
-
-    if (voucherToEdit) {
-      updatePaymentVoucher(voucherToEdit.id, {
-        date: voucherDate,
-        amount: finalAmountBase,
-        currency: currencyCode,
-        currencySymbol: currSymbol,
-        exchangeRate,
-        paymentMethod,
-        treasuryAccountCode: treasuryCode,
-        accountCode: '2101',
-        description: description.trim() || `سداد دفعة للمورد ${supp.name}`,
-        chequeNumber: paymentMethod === 'cheque' ? chequeNumber : undefined,
-        chequeBank: paymentMethod === 'cheque' ? chequeBank : undefined,
-        chequeDueDate: paymentMethod === 'cheque' ? chequeDueDate : undefined,
-        transferReference: paymentMethod === 'bank_transfer' ? transferReference : undefined
-      });
-      onClose();
-    } else {
-      const newVoucherData = {
-        date: voucherDate,
-        type: 'payment' as const,
-        partyId: supp.id,
-        partyName: supp.name,
-        amount: finalAmountBase,
-        currency: currencyCode,
-        currencySymbol: currSymbol,
-        exchangeRate,
-        paymentMethod,
-        treasuryAccountCode: treasuryCode,
-        accountCode: '2101',
-        description: description.trim() || `سداد دفعة للمورد ${supp.name} مقابل توريدات خامات`,
-        chequeNumber: paymentMethod === 'cheque' ? chequeNumber : undefined,
-        chequeBank: paymentMethod === 'cheque' ? chequeBank : undefined,
-        chequeDueDate: paymentMethod === 'cheque' ? chequeDueDate : undefined,
-        transferReference: paymentMethod === 'bank_transfer' ? transferReference : undefined
-      };
-
-      createPaymentVoucher(newVoucherData);
-
-      if (autoPrint) {
-        // Construct printable voucher object for instant preview
-        setSelectedVoucherForPrint({
-          id: 'vch-temp',
-          voucherNumber: previewVoucherNumber,
-          ...newVoucherData
-        });
-      }
-
-      onClose();
-    }
-  };
-
-  const quickSubmit=(print:boolean)=>{
+  const quickSubmit=async(print:boolean)=>{
    if(quickBusy.current)return;
    setQuickError('');
-   if(!selectedSupplier||!voucherDate||!Number.isFinite(amount)||amount<=0||!Number.isFinite(exchangeRate)||exchangeRate<=0){setQuickError('اختر المورد وأدخل التاريخ والمبلغ وسعر الصرف الصحيح.');return;}
+   if(voucherToEdit){setQuickError('تعديل سند الصرف المعتمد يتطلب تسوية محاسبية موثقة.');return;}
+   if(!selectedSupplier||!voucherDate||!Number.isFinite(amount)||amount<=0||!Number.isFinite(exchangeRate)||exchangeRate<=0||!Number.isFinite(discount)||discount<0){setQuickError('اختر المورد وأدخل التاريخ والمبلغ والخصم وسعر الصرف الصحيح.');return;}
    if(paymentMethod==='cheque'&&(!chequeNumber.trim()||!chequeDueDate||!chequeBank.trim())){setQuickError('أكمل بيانات الشيك.');return;}
    const code=paymentMethod==='cash'?MAIN_CASH_TREASURY_CODE:treasuryCode;
-   const treasury=treasuries.find(t=>t.accountCode===code&&t.status!=='inactive'&&(!t.currency||t.currency===currencyCode));
+   const treasury=treasuries.find(t=>t.accountCode===code&&t.status==='active'&&(!t.currency||t.currency===currencyCode));
    if(!treasury||(paymentMethod!=='cash'&&(treasury.type==='cash_box'||treasury.accountCode===MAIN_CASH_TREASURY_CODE))){setQuickError('اختر صندوقًا صالحًا ومطابقًا للعملة.');return;}
-   quickBusy.current=true;
+   quickBusy.current=true;setSaving(true);
    try{
-    const voucher=createPaymentVoucher({date:voucherDate,type:'payment',partyId:selectedSupplier.id,partyName:selectedSupplier.name,amount,baseAmount:Number((amount*exchangeRate).toFixed(2)),currency:currencyCode,currencySymbol:currencies.find(c=>c.code===currencyCode)?.symbol||settings.currency,exchangeRate,paymentMethod,treasuryAccountCode:code,accountCode:'2101',description:description.trim()||'سداد دفعة للمورد '+selectedSupplier.name,chequeNumber:paymentMethod==='cheque'?chequeNumber:undefined,chequeBank:paymentMethod==='cheque'?chequeBank:undefined,chequeDueDate:paymentMethod==='cheque'?chequeDueDate:undefined,transferReference:paymentMethod==='bank_transfer'?transferReference:undefined});
+    const voucher=await createSupplierPaymentAtomic({date:voucherDate,type:'payment',partyType:'supplier',partyId:selectedSupplier.id,partyName:selectedSupplier.name,amount,baseAmount:Number((amount*exchangeRate).toFixed(2)),discountAmount:discount,baseDiscountAmount:Number((discount*exchangeRate).toFixed(2)),currency:currencyCode,currencySymbol:currencies.find(c=>c.code===currencyCode)?.symbol||settings.currency,exchangeRate,paymentMethod,treasuryAccountCode:code,accountCode:'2101',description:description.trim()||'سداد دفعة للمورد '+selectedSupplier.name,chequeNumber:paymentMethod==='cheque'?chequeNumber:undefined,chequeBank:paymentMethod==='cheque'?chequeBank:undefined,chequeDueDate:paymentMethod==='cheque'?chequeDueDate:undefined,transferReference:paymentMethod==='bank_transfer'?transferReference:undefined});
     if(print)setSelectedVoucherForPrint(voucher);
     onClose();
    }catch(error){setQuickError(error instanceof Error?error.message:'تعذر تسجيل السند. تحقق من السجل قبل إعادة المحاولة.');}
-   finally{quickBusy.current=false;}
+   finally{quickBusy.current=false;setSaving(false);}
   };
-  if(quickTelegram)return <QuickVoucherFrame kind="payment" onClose={onClose} onSwitch={onSwitchVoucherType} footer={<><button type="button" className="qv-save" onClick={()=>quickSubmit(false)}>حفظ</button><button type="button" className="qv-pdf" onClick={()=>quickSubmit(true)}>حفظ ومعاينة PDF</button></>}>
+  const handleSubmit=(e:React.FormEvent)=>{e.preventDefault();void quickSubmit(autoPrint);};
+  if(quickTelegram)return <QuickVoucherFrame kind="payment" onClose={onClose} onSwitch={onSwitchVoucherType} footer={<><button type="button" className="qv-save" disabled={saving} onClick={()=>quickSubmit(false)}>حفظ</button><button type="button" className="qv-pdf" disabled={saving} onClick={()=>quickSubmit(true)}>حفظ ومعاينة PDF</button></>}>
    <Q label="التاريخ"><DateInput aria-label="تاريخ السند" value={voucherDate} onChange={e=>setVoucherDate(e.target.value)}/></Q>
    <Q label="العملة"><select aria-label="العملة" value={currencyCode} onChange={e=>{handleCurrencyChange(e.target.value);if(paymentMethod!=='cash')setTreasuryCode('')}}>{currencies.map(c=><option key={c.code} value={c.code}>{c.code}</option>)}</select></Q>
    <Q wide label="المورد"><AutocompleteCombobox items={suppliers.map(s=>({id:s.id,name:s.name,code:s.code}))} value={selectedSupplier?.name||''} selectedId={supplierId} onSelect={s=>handleSupplierChange(s.id)} entityType="supplier" placeholder="اسم المورد أو الكود"/></Q>
    <Q label="المبلغ"><input aria-label="المبلغ" type="number" inputMode="decimal" min=".01" step=".01" value={amount||''} placeholder="0.00" onChange={e=>setAmount(Number(e.target.value)||0)}/></Q>
+   <Q label="خصم التسوية"><input aria-label="خصم التسوية" type="number" min="0" step=".01" value={discount} onChange={e=>setDiscount(Number(e.target.value))}/></Q>
    {currencyCode!==(settings.baseCurrencyCode||'ILS')&&<Q label="الصرف"><input aria-label="سعر الصرف" type="number" inputMode="decimal" min=".0001" step="any" value={exchangeRate} onChange={e=>setExchangeRate(Number(e.target.value))}/></Q>}
    <Q wide label="الدفع"><div className="qv-choice">{(['cash','bank_transfer','cheque'] as const).map((v,i)=><button key={v} type="button" aria-pressed={paymentMethod===v} onClick={()=>{setPaymentMethod(v);setTreasuryCode(v==='cash'?MAIN_CASH_TREASURY_CODE:'')}}>{['نقدي','بنكي','شيك'][i]}</button>)}</div></Q>
    {paymentMethod!=='cash'&&<Q wide label="الصندوق"><select aria-label="الصندوق" value={treasuryCode} onChange={e=>setTreasuryCode(e.target.value)}><option value="">اختر الصندوق</option>{treasuries.filter(t=>t.status!=='inactive'&&t.type!=='cash_box'&&t.accountCode!==MAIN_CASH_TREASURY_CODE&&(!t.currency||t.currency===currencyCode)).map(t=><option key={t.id} value={t.accountCode}>{t.name}</option>)}</select></Q>}
    {paymentMethod==='bank_transfer'&&<Q wide label="المرجع"><input aria-label="رقم الحوالة" value={transferReference} onChange={e=>setTransferReference(e.target.value)} placeholder="اختياري"/></Q>}
    {paymentMethod==='cheque'&&<><Q label="الشيك"><input aria-label="رقم الشيك" value={chequeNumber} onChange={e=>setChequeNumber(e.target.value)}/></Q><Q label="استحقاق"><DateInput aria-label="تاريخ الاستحقاق" value={chequeDueDate} onChange={e=>setChequeDueDate(e.target.value)}/></Q><Q wide label="البنك"><input aria-label="البنك" value={chequeBank} onChange={e=>setChequeBank(e.target.value)}/></Q></>}
    <Q wide label="البيان"><input aria-label="البيان" value={description} onChange={e=>setDescription(e.target.value)} placeholder="سداد دفعة للمورد"/></Q>
-   <div className="qv-wide qv-summary">المبلغ: <b>{amount.toFixed(2)} {currencyCode}</b> · رصيد المورد: <b>{selectedSupplier?.balance.toFixed(2)??'—'} ₪</b>{paymentMethod==='cash'&&' · الصندوق الرئيسي'}</div>
+   <div className="qv-wide qv-summary">المبلغ: <b>{amount.toFixed(2)} {currencyCode}</b> · الخصم: <b>{discount.toFixed(2)}</b> · التسوية: <b>{(amount+discount).toFixed(2)}</b> · رصيد المورد: <b>{selectedSupplier?.balance.toFixed(2)??'—'} ₪</b>{paymentMethod==='cash'&&' · الصندوق الرئيسي'}</div>
    {quickError&&<div role="alert" className="qv-wide qv-error">{quickError}</div>}
   </QuickVoucherFrame>;
   return (
@@ -407,6 +351,8 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
             )}
           </div>
 
+          <div className="grid grid-cols-2 gap-2 text-xs"><label>خصم تسوية المورد (غير مرتبط بصنف)<input type="number" min="0" step=".01" value={discount} onChange={e=>setDiscount(Number(e.target.value))} className="w-full rounded border p-2"/></label><div>إجمالي تخفيض الذمة: <b>{((amount+discount)*exchangeRate).toFixed(2)} ₪</b></div></div>
+          {quickError&&<div role="alert" className="text-red-700 text-xs">{quickError}</div>}
           {/* Payment Method Selection */}
           <div className="space-y-2 text-xs">
             <label className="block text-slate-700 font-bold mb-1">طريقة الصرف والدفع للمورد:</label>
@@ -572,7 +518,7 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
               إلغاء
             </button>
             <button
-              type="submit"
+              type="submit" disabled={saving}
               className="px-5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Check className="w-4 h-4" />

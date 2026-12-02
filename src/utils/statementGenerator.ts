@@ -579,7 +579,7 @@ export function generateAccountStatement(params: {
           transferReference: vch.transferReference,
           accountCode: vch.treasuryAccountCode || vch.accountCode,
           subCustomerName: vch.subCustomerName,
-          debit: vch.amount,
+          debit: Number(((vch.baseAmount??vch.amount)+Number(vch.baseDiscountAmount??(Number(vch.discountAmount||0)*Number(vch.exchangeRate||1)))).toFixed(2)),
           credit: 0
         });
       }
