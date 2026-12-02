@@ -9273,7 +9273,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const saved=changed.find(row=>row.entity==='vouchers'&&row.id===id&&row.value);
     const journal=changed.find(row=>row.entity==='journalEntries'&&row.value?.referenceId===id);
     const treasuryChanged=changed.some(row=>row.entity==='treasuries'&&row.value?.accountCode===treasuryCode);
-    const partyChanged=changed.some(row=>row.entity==='parties'&&row.id===draft.partyId);
+    const debtorId=String(saved?.value?.subCustomerId||draft.partyId);
+    const partyChanged=changed.some(row=>row.entity==='parties'&&row.id===debtorId);
     const accountsChanged=changed.filter(row=>row.entity==='accounts');
     const expectedAccounts=Number(voucher.baseDiscountAmount||0)>0?3:2;
     if(!saved||!journal||!treasuryChanged||!partyChanged||accountsChanged.length!==expectedAccounts)

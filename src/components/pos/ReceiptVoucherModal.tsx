@@ -1,3 +1,4 @@
+import {normalizeSubCustomerName,subCustomerParentId} from '../../utils/subCustomerIdentity';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {QuickVoucherField as Q,QuickVoucherFrame} from '../TelegramVoucherFields';
 import {DateInput} from '../common/DateInput';
@@ -75,7 +76,9 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
  },[parties,employees,targetType]);
  const selected=partyChoices.find(p=>p.id===partyId);
  const selectedParty=parties.find(p=>p.id===partyId);
- const subCustomers=parties.filter(p=>p.isSubCustomer&&p.parentPartyId===partyId);
+ const subCustomers=parties.filter(p=>p.isSubCustomer&&subCustomerParentId(p)===partyId&&!p.id.startsWith('invoice-sub:'));
+ const subMatches=subName.trim()?subCustomers.filter(p=>normalizeSubCustomerName(p.name)===normalizeSubCustomerName(subName)):[];
+ const selectedSub=subMatches.length===1?subMatches[0]:undefined;
  const verifiedBalance=useMemo(()=>{
   if(!selectedParty||targetType!=='customer')return null;
   const pid=selectedParty.id;
@@ -95,6 +98,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
  const storedBalance=selectedParty&&targetType!=='employee'?
   Number(selectedParty.balance):null;
  const displayBalance=targetType==='employee'?null:
+  subName.trim()?selectedSub?Number(selectedSub.balance):null:
   verifiedBalance!==null?verifiedBalance:storedBalance;
  const hasCachedBalanceMismatch=storedBalance!==null&&verifiedBalance!==null&&
   Math.abs(storedBalance-verifiedBalance)>0.005;
@@ -106,7 +110,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
  const settlement=receiptSettlementPreview({
   currentBalance:displayBalance,
   selectedPartyId:partyId,
-  existingReceipt:currentVoucher,
+  existingReceipt:currentVoucher&&((currentVoucher.subCustomerId||'')===(selectedSub?.id||'')||!currentVoucher.subCustomerId&&normalizeSubCustomerName(currentVoucher.subCustomerName)===normalizeSubCustomerName(subName))?currentVoucher:null,
   amount:entered,
   exchangeRate:Number(rate),
   discount:rebate
@@ -223,6 +227,8 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
    ))){
    setError('تغيير جهة سند معتمد يتطلب تسوية مصدّقة للمستند الأصلي.');return;
   }
+  if(!current&&targetType==='customer'&&(subName.trim()||selected.code==='CUST-0001')&&!selectedSub){setError('اختر حسابًا فرعيًا مسجلًا وتابعًا للعميل المحدد.');return;}
+  if(current?.subCustomerId&&(partyId!==current.partyId||selectedSub?.id!==current.subCustomerId)){setError('تغيير الحساب الفرعي لسند معتمد يتطلب تسوية محاسبية.');return;}
   const appliedRate=Number(rate);
   const newVoucher:PaymentVoucher={
    id:current?.id||('vch-'+Date.now()),
@@ -233,7 +239,8 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
    paymentMethod:method,accountCode:targetType==='supplier'?'2101':'1201',
    treasuryAccountCode:typeCode,description:note.trim()||'قبض وتسديد حساب',
    currency,currencySymbol:symbol,exchangeRate:appliedRate,
-   subCustomerName:subName||undefined,
+   subCustomerId:selectedSub?.id,
+   subCustomerName:selectedSub?.name||subName||undefined,
    paymentNotes:paymentNote.trim()||undefined,
    transferReference:paymentRoute==='bank'?paymentNote.trim()||undefined:undefined
   };
@@ -347,7 +354,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
      <div><label className={field}>الاسم الفرعي</label>
       <AutocompleteCombobox
        items={subCustomers.map(p=>({id:p.id,name:p.name,code:p.code}))}
-       value={subName} selectedId={subCustomers.find(p=>p.name===subName)?.id}
+       value={subName} selectedId={selectedSub?.id}
        onChangeText={setSubName}
        onSelect={item=>setSubName(item.name)}
        onQuickAdd={name=>setSubName(name.trim())}

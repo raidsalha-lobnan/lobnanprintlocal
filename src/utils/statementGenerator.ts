@@ -499,23 +499,10 @@ export function generateAccountStatement(params: {
       return;
     }
 
-    const matchesVchSubCust = (!subCustomerId || subCustomerId === 'all')
-      ? true
-      : vch.subCustomerId ? vch.subCustomerId === subCustomerId || vch.subCustomerId === targetSubCustObj?.id : (
-          vch.partyId === subCustomerId ||
-          (targetSubCustObj && vch.partyId === targetSubCustObj.id) ||
-          (targetSubCustName && vch.partyName && vch.partyName.trim().toLowerCase().includes(targetSubCustName)) ||
-          (targetSubCustName && vch.description && vch.description.trim().toLowerCase().includes(targetSubCustName)) ||
-          (targetSubCustName && (vch as any).subCustomerName && (vch as any).subCustomerName.trim().toLowerCase().includes(targetSubCustName))
-        );
-
-    const isTarget = party.isSubCustomer
-      ? (
-          vch.partyId === party.id ||
-          (vch.description && vch.description.includes(party.name)) ||
-          (vch.partyName && vch.partyName.includes(party.name))
-        )
-      : (vch.partyId === party.id && matchesVchSubCust);
+    const subTarget=party.isSubCustomer?party:targetSubCustObj;
+    const parentId=party.isSubCustomer?subCustomerParentId(party):party.id;
+    const matchSub=!!subTarget&&(vch.partyId===subTarget.id||(vch.partyId===parentId&&(vch.subCustomerId?vch.subCustomerId===subTarget.id:!!vch.subCustomerName&&normalizeSubCustomerName(vch.subCustomerName)===normalizeSubCustomerName(subTarget.name))));
+    const isTarget=party.isSubCustomer?matchSub:vch.partyId===party.id&&(!subCustomerId||subCustomerId==='all'||matchSub);
 
     if (isTarget) {
       const vchNote = (vch as any).notes || vch.description;

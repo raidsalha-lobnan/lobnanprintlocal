@@ -21,6 +21,8 @@ function discountCents(value){
 const bankMethods=new Set(['bank_transfer','e_wallet','cheque','card','pos','electronic']);
 const safeArray=value=>Array.isArray(value)?value:[];
 const plus=(a,b)=>round(Number(a||0)+b);
+const normalizedName=v=>String(v||'').normalize('NFKC').replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/\s+/g,' ').trim().toLocaleLowerCase('ar');
+const validSub=(r,parent)=>r?.value&&!r.value._deleted&&!r.value.deletedAt&&r.value.status!=='inactive'&&r.value.isSubCustomer===true&&['customer','both'].includes(r.value.type)&&(r.value.parentPartyId||r.value.parentCustomerId)===parent;
 
 /**
  * A receipt is an indivisible PostgreSQL transaction: voucher, balanced
@@ -95,7 +97,20 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
   client.query("SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='accounts' AND value->>'code'='1201' FOR UPDATE",[workspace])
  ]);
  if(rows.some(x=>x.rows.length!==1))throw new InputError('RECEIPT_LINKED_RECORD_NOT_UNIQUE',409);
- const [party,treasury,liquid,receivable]=rows.map(x=>x.rows[0]);
+ const [parent,treasury,liquid,receivable]=rows.map(x=>x.rows[0]);
+ if(!['customer','both'].includes(parent.value.type)||parent.value.isSubCustomer||parent.value._deleted||parent.value.deletedAt||parent.value.name!==voucher.partyName)throw new InputError('RECEIPT_CUSTOMER_NOT_AUTHORIZED',409);
+ let party=parent;
+ const name=normalizedName(voucher.subCustomerName);
+ if(voucher.subCustomerId||name){
+  const children=(await client.query("SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='parties' AND (value->>'parentPartyId'=$2 OR value->>'parentCustomerId'=$2) FOR UPDATE",[workspace,parent.record_id])).rows;
+  const matches=children.filter(r=>validSub(r,parent.record_id)&&(voucher.subCustomerId?r.record_id===voucher.subCustomerId&&(!name||normalizedName(r.value.name)===name):normalizedName(r.value.name)===name));
+  if(matches.length!==1)throw new InputError('RECEIPT_SUBCUSTOMER_NOT_AUTHORIZED',409);
+  party=matches[0];
+  voucher={...voucher,subCustomerId:party.record_id,subCustomerName:party.value.name};
+  const updated=await client.query("UPDATE sync_records SET value=$4,updated_at=now() WHERE workspace=$1 AND entity=$2 AND record_id=$3 AND version=1",[workspace,'vouchers',voucher.id,voucher]);
+  if(updated.rowCount!==1)throw new InputError('RECEIPT_SUBCUSTOMER_UPDATE_FAILED',409);
+  const appliedVoucher=applied.find(x=>x.entity==='vouchers'&&x.id===voucher.id);if(!appliedVoucher)throw new InputError('RECEIPT_APPLIED_RECORD_MISSING',409);appliedVoucher.value=voucher;
+ }else if(parent.value.code==='CUST-0001')throw new InputError('RECEIPT_SUBCUSTOMER_REQUIRED',409);
  let discountAccount=null;
  if(baseDiscountMinor>0){
   const accounts=await client.query(
@@ -120,14 +135,11 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
   const total=Number(inv.totalAmount),paid=Number(inv.paidAmount||0);
   const remaining=Number(inv.remainingAmount??round(total-paid));
   if(!Number.isFinite(total)||!Number.isFinite(paid)||!Number.isFinite(remaining)||
-     inv.customerId!==voucher.partyId||String(inv.currency||'ILS')!==String(voucher.currency||'ILS')||
+     inv.customerId!==voucher.partyId||(inv.subCustomerId||'')!==(voucher.subCustomerId||'')||String(inv.currency||'ILS')!==String(voucher.currency||'ILS')||
      Math.abs(round(total-paid)-remaining)>0.01||
      amountMinor/100>remaining+0.005||remaining<=0)
    throw new InputError('RECEIPT_LINKED_INVOICE_AMOUNT_OR_PARTY_MISMATCH',409);
  }
- if(!['customer','both'].includes(party.value.type)||party.value.isSubCustomer||
-  party.value.code==='CUST-0001'||party.value.name!==voucher.partyName)
-   throw new InputError('RECEIPT_CUSTOMER_NOT_AUTHORIZED',409);
  if(treasury.value.status!=='active'||
    (cash&&treasury.value.type!=='cash_box')||
    (!cash&&treasury.value.type==='cash_box')||
@@ -135,7 +147,7 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
    throw new InputError('RECEIPT_TARGET_ACCOUNT_INVALID',409);
  const oldBalance=Number(treasury.value.balance);
  const cachedPartyBalance=Number(party.value.balance);
- const provenPartyBalance=await proveCustomerBalanceBeforeReceipt(client,workspace,party,voucher.id);
+ const provenPartyBalance=party===parent?await proveCustomerBalanceBeforeReceipt(client,workspace,party,voucher.id):null;
  const partyBalance=provenPartyBalance===null?cachedPartyBalance:provenPartyBalance;
  if(!Number.isFinite(oldBalance)||!Number.isFinite(partyBalance))
   throw new InputError('RECEIPT_BALANCE_BASELINE_INVALID',422);
@@ -154,6 +166,7 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
   balanceAfter:balance,balanceAfterCurrency:currencyBalance,
   referenceType:'receipt',referenceId:voucher.id,
   voucherNumber:voucher.voucherNumber,partyName:voucher.partyName,
+  ...(voucher.subCustomerId?{subCustomerId:voucher.subCustomerId,subCustomerName:voucher.subCustomerName}:{}),
   description:'سند قبض '+voucher.voucherNumber+' من '+voucher.partyName,
   paymentMethod:voucher.paymentMethod};
  const existingTx=safeArray(treasury.value.transactions);
@@ -173,6 +186,7 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
     accountName:DISCOUNT_ACCOUNT_NAME,debit:baseDiscount,credit:0,
     description:'خصم تسوية ممنوح للعميل بموجب '+voucher.voucherNumber}]:[]),
    {accountCode:'1201',accountName:receivable.value.name,debit:0,credit:receivableRelief,
+    counterpartyType:'customer',counterpartyId:parent.record_id,...(voucher.subCustomerId?{subCustomerId:voucher.subCustomerId,subCustomerName:voucher.subCustomerName}:{}),
     description:'تسديد من '+voucher.partyName+' بموجب '+voucher.voucherNumber}
   ]};
  const updates=[
@@ -219,6 +233,7 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
  await client.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',
  [workspace,'journalEntries',journalId,journal]);
  applied.push({entity:'journalEntries',id:journalId,version:1,value:journal});
+ if(party!==parent)applied.push({entity:'parties',id:parent.record_id,version:Number(parent.version),value:parent.value});
  for(const change of updates){
   const nextVersion=Number(change.row.version)+1;
   await client.query('UPDATE sync_records SET version=$4,value=$5,updated_at=now() WHERE workspace=$1 AND entity=$2 AND record_id=$3',

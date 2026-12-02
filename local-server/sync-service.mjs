@@ -355,7 +355,7 @@ export class SyncService {
           }
         }
         if(change.entity==='vouchers' && old?.value?.type==='receipt' &&
-          ['amount','baseAmount','currency','exchangeRate','partyId','treasuryAccountCode','accountCode'].some(key=>
+          ['amount','baseAmount','currency','exchangeRate','partyId','subCustomerId','subCustomerName','treasuryAccountCode','accountCode'].some(key=>
             JSON.stringify(old.value[key]??null)!==JSON.stringify(val?.[key]??null))){
           const posted=await client.query(
             "SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=$2 LIMIT 1",

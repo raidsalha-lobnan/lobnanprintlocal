@@ -91,6 +91,7 @@ export function buildReceiptAmendment(records:StoredRecord[],
   chequeBank:method==='cheque'?draft.chequeBank?.trim()||undefined:undefined,
   chequeDueDate:method==='cheque'?roundDates(draft.chequeDueDate||date):undefined
  };
+ if(old.subCustomerId&&(draft.partyId!==old.partyId||String(draft.subCustomerName||'').trim()!==String(old.subCustomerName||'').trim()))throw Error('تغيير الحساب الفرعي لسند معتمد يتطلب تسوية محاسبية.');
  const financial=amount!==c(old.amount)||newBase!==oldBase||
   oldCode!==newCode||old.partyId!==draft.partyId;
  if(financial&&(old.relatedDocId||old.relatedDocType||old.referenceInvoiceId))
