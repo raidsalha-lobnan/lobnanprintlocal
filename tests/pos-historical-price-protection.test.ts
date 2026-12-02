@@ -20,3 +20,17 @@ test('posting honors explicitly supplied prices including zero',()=>{
  assert.match(context,/Number\(line.unitPrice\?\?line.item\?\.sellingPrice\?\?0\)/);
  assert.doesNotMatch(context,/isNaN\(unitPrice\) \|\| unitPrice <= 0/);
 });
+
+test('reopening and posting old rows resolves exact inventory identity instead of reused code or barcode',()=>{
+ assert.match(pos,/const invItem = it\.itemId \? inventory\.find\(i=>i\.id===it\.itemId\)/);
+ assert.match(pos,/sourceInvoiceLineIndex: idx/);
+ assert.match(pos,/sourceInvoiceLineIndex: line\.sourceInvoiceLineIndex/);
+ assert.match(context,/const prior=sourceIndex===undefined\?undefined:original\.items\[sourceIndex\]/);
+ assert.match(context,/const same=prior\?\.itemId===it\.itemId\?prior:undefined/);
+ assert.match(context,/itemCode:same\?same\.itemCode:it\.itemCode/);
+ assert.match(context,/barcode:same\?same\.barcode:it\.barcode/);
+});
+test('reopening old invoice does not borrow VAT from prior screen or turn a saved zero quantity into one',()=>{
+ assert.match(pos,/setTaxRate\(0\);\s*setTaxEnabled\(effectiveTaxAmount > 0\)/);
+ assert.match(pos,/const qtyVal = Number\(it\.quantity \?\? it\.qty \?\? 1\)/);
+});

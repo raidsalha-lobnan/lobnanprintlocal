@@ -42,9 +42,9 @@ const fixture=(options={})=>{
    }]:originalJournals,
   stockMovements:options.unprovenStock?[]:movements,
   parties:[{id:'cust',version:31,value:{id:'cust',balance:1246.4}}],
-  inventory:[{id:'paper',version:1,value:{id:'paper',stockQuantity:400,
+  inventory:[{id:'paper',version:1,value:{id:'paper',purchasePrice:options.catalogCost??1,stockQuantity:400,
    warehouseStocks:{main:options.ambiguous?760:400}}},
-   {id:'card',version:1,value:{id:'card',stockQuantity:15,warehouseStocks:{main:15}}}]
+   {id:'card',version:1,value:{id:'card',purchasePrice:options.catalogCost??1,stockQuantity:15,warehouseStocks:{main:15}}}]
  };
  let commands=0;
  const client={async query(sql,values){
@@ -218,4 +218,31 @@ test('old Telegram invoice rejects an unverified explicit warehouse, even when o
    {...req,commandId:'telegram-fake-warehouse',proposed:{...req.proposed,warehouse:'not-registered'}},
    'admin',access),/INVOICE_REVISION_LEGACY_WAREHOUSE_MISMATCH/);
  assert.equal(f.commands,0);
+});
+test('manual sale-price edit ignores changed catalog purchase prices and leaves untouched lines and stock intact',async()=>{
+ const f=fixture({catalogCost:99});
+ const proposed={...invoice,subtotal:57.2,totalAmount:57.2,baseTotalAmount:57.2,items:[
+  {...invoice.items[0],unitPrice:.3,total:20.4},invoice.items[1],invoice.items[2]]};
+ const result=await revisePostedInvoice(f.svc,'lobnan_main',
+  {...req,commandId:'revision-historical-price-only',proposed},'admin',access);
+ const saved=result.changes.find(c=>c.entity==='invoices').value;
+ assert.equal(saved.items[0].unitPrice,.3);
+ assert.deepEqual(saved.items.slice(1),invoice.items.slice(1));
+ assert.equal(result.changes.filter(c=>c.entity==='inventory'||c.entity==='stockMovements'||c.value.correctionKind==='cogs').length,0);
+ assert.equal(f.commands,1);
+});
+test('manual quantity edit uses posted unit cost instead of current purchase price',async()=>{
+ const f=fixture({catalogCost:99});
+ const proposed={...invoice,subtotal:50.6,totalAmount:50.6,baseTotalAmount:50.6,items:[
+  {...invoice.items[0],quantity:69,total:13.8},invoice.items[1],invoice.items[2]]};
+ const result=await revisePostedInvoice(f.svc,'lobnan_main',
+  {...req,commandId:'revision-historical-quantity-only',proposed},'admin',access);
+ const saved=result.changes.find(c=>c.entity==='invoices').value;
+ assert.equal(saved.items[0].unitPrice,.2);
+ assert.deepEqual(saved.items.slice(1),invoice.items.slice(1));
+ const movement=result.changes.find(c=>c.entity==='stockMovements').value;
+ assert.equal(movement.quantity,1);
+ assert.equal(movement.unitPrice,1);
+ assert.equal(movement.totalValue,1);
+ assert.equal(result.changes.find(c=>c.value.correctionKind==='cogs').value.lines[0].debit,1);
 });

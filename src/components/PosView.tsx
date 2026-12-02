@@ -158,6 +158,7 @@ export interface PosTableLine {
   total: number;           // الإجمالي
   attachments: LineAttachment[]; // المرفقات
   inventoryItemId?: string;
+  sourceInvoiceLineIndex?: number;
   imageThumbnail?: string; // الصورة المصغرة للبند
 }
 
@@ -2769,7 +2770,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     // into a new sale or skip verification of the edited source invoice.
     const intendedEditingInvoiceId=currentEditingInvoiceIdRef.current||editingPosInvoiceId||null;
     // 0. Active non-empty lines filter
-    const activeLines = tableLines.filter(l => (l.itemName && l.itemName.trim() !== '') || l.unitPrice > 0 || l.quantity > 0);
+    const activeLines = activeTableLines;
     if (activeLines.length === 0 || calculatedTotalAmount <= 0) {
       alert('الرجاء إدراج أصناف في الفاتورة قبل الحفظ.');
       return;
@@ -2779,11 +2780,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const invalidLine = activeLines.find(line => {
       const isDelivery = line.inventoryItemId === 'srv-delivery' || line.barcode === 'DELIVERY' || line.itemName === 'خدمة توصيل' || line.itemName?.trim().startsWith('توصيل');
       if (isDelivery) return false;
-      const matched = inventory.find(i => 
-        (line.inventoryItemId && i.id === line.inventoryItemId) || 
-        (line.itemCode && i.code && i.code.toLowerCase() === line.itemCode.trim().toLowerCase()) ||
-        (line.barcode && i.barcode === line.barcode)
-      );
+      const matched = (line.inventoryItemId ? inventory.find(i=>i.id===line.inventoryItemId) : inventory.find(i=>(line.itemCode && i.code && i.code.toLowerCase()===line.itemCode.trim().toLowerCase()) || (line.barcode && i.barcode===line.barcode)));
       return !matched;
     });
 
@@ -2831,11 +2828,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
     const itemsForContext = activeLines.map(line => {
       const isDelivery = line.inventoryItemId === 'srv-delivery' || line.barcode === 'DELIVERY' || line.itemName === 'خدمة توصيل' || line.itemName?.trim().startsWith('توصيل');
-      const matchedInv: InventoryItem = inventory.find(i => 
-        (line.inventoryItemId && i.id === line.inventoryItemId) || 
-        (line.itemCode && i.code && i.code.toLowerCase() === line.itemCode.trim().toLowerCase()) ||
-        (line.barcode && i.barcode === line.barcode)
-      ) || {
+      const foundInv = (line.inventoryItemId ? inventory.find(i=>i.id===line.inventoryItemId) : inventory.find(i=>(line.itemCode && i.code && i.code.toLowerCase()===line.itemCode.trim().toLowerCase()) || (line.barcode && i.barcode===line.barcode)));
+      const matchedInv: InventoryItem = foundInv ? {...foundInv} : {
         id: line.inventoryItemId || (isDelivery ? 'srv-delivery' : 'custom-' + Date.now()),
         code: line.itemCode || (isDelivery ? 'DELIVERY' : ('ITM-' + line.id)),
         name: line.itemName,
@@ -2856,6 +2850,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
       return {
         item: matchedInv,
+        sourceInvoiceLineIndex: line.sourceInvoiceLineIndex,
         itemName: line.itemName,
         quantity: line.quantity,
         unitPrice: line.unitPrice,
@@ -3633,10 +3628,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     if (typeof inv.taxRate === 'number') {
       setTaxRate(inv.taxRate);
       setTaxEnabled(inv.taxRate > 0 || effectiveTaxAmount > 0);
-    } else if (effectiveTaxAmount === 0) {
-      setTaxEnabled(false);
     } else {
-      setTaxEnabled(true);
+      // Never inherit the VAT rate of a different open invoice.
+      setTaxRate(0);
+      setTaxEnabled(effectiveTaxAmount > 0);
     }
 
     const rawItems = Array.isArray(inv.items) ? inv.items : [];
@@ -3670,12 +3665,12 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     }
 
     const loadedLines: PosTableLine[] = rawItems.map((it: any, idx) => {
-      const invItem = inventory.find(i => (it.itemId && i.id === it.itemId) || (it.itemCode && i.code === it.itemCode));
+      const invItem = it.itemId ? inventory.find(i=>i.id===it.itemId) : inventory.find(i=>it.itemCode && i.code===it.itemCode);
       const hasDims = isDimensionalInvoiceItem(it);
       const lengthVal = Number(it.length) || (hasDims ? 1 : 0);
       const widthVal = Number(it.width) || (hasDims ? 1 : 0);
       const countVal = Number(it.count) || 1;
-      const qtyVal = Number(it.quantity !== undefined ? it.quantity : it.qty) || 1;
+      const qtyVal = Number(it.quantity ?? it.qty ?? 1);
       const unitPriceVal = Number(it.unitPrice !== undefined ? it.unitPrice : it.price) || 0;
       const discountVal = Number(it.discount) || 0;
       const taxVal = Number(it.tax) || 0;
@@ -3687,6 +3682,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
       return {
         id: 'loaded-' + (it.id || idx),
+        sourceInvoiceLineIndex: idx,
         itemCode: it.itemCode || invItem?.code || '',
         barcode: it.barcode || invItem?.barcode || '',
         itemName: it.itemName || invItem?.name || '',

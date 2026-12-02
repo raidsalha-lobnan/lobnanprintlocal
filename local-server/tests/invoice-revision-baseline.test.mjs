@@ -204,3 +204,23 @@ test('legacy missing-cost price-only path never bypasses invalid original AR or 
   invoice:old,proposed:edited,journals:bad,movements:[]
  }),/REVISION_POSTED_ACCOUNT_MISMATCH/);
 });
+
+test('historical fractional cost stays exactly posted on price-only edit, even with split lines',()=>{
+ const original={...inv,subtotal:4,totalAmount:4,baseTotalAmount:4,items:[
+  {itemId:'paper',category:'print_raw',quantity:1,unitPrice:2,total:2},
+  {itemId:'paper',category:'print_raw',quantity:1,unitPrice:2,total:2}]};
+ const proposed={...original,subtotal:5,totalAmount:5,baseTotalAmount:5,
+  items:[{...original.items[0],unitPrice:3,total:3},original.items[1]]};
+ const history=[journal('sales','pos_invoice',4),journal('cogs','cogs',.67)];
+ const stock=[{value:{id:'fractional',date:original.date,referenceNumber:original.invoiceNumber,
+  itemId:'paper',quantity:2,unitPrice:.335,totalValue:.67,type:'out_sale'}}];
+ const result=verifyInvoiceRevisionBaseline({invoice:original,proposed,journals:history,movements:stock});
+ assert.equal(result.expectedNextCOGSMinor,67);
+ assert.equal(result.currentCOGSMinor,67);
+ assert.deepEqual(result.stockDeltas,[]);
+ const quantityEdit={...original,subtotal:6,totalAmount:6,baseTotalAmount:6,
+  items:[{...original.items[0],quantity:2,total:4},original.items[1]]};
+ const next=verifyInvoiceRevisionBaseline({invoice:original,proposed:quantityEdit,journals:history,movements:stock});
+ assert.equal(next.expectedNextCOGSMinor,101);
+ assert.equal(next.costByItem.paper,.335);
+});

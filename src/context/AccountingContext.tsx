@@ -360,6 +360,7 @@ interface AccountingContextType {
       discount?: number;
       unitPrice?: number;
       itemName?: string;
+      sourceInvoiceLineIndex?: number;
       description?: string;
       notes?: string;
       hasDimensions?: boolean;
@@ -6473,6 +6474,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       discount?: number;
       unitPrice?: number;
       itemName?: string;
+      sourceInvoiceLineIndex?: number;
       description?: string;
       notes?: string;
       hasDimensions?: boolean;
@@ -7157,7 +7159,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const invItems=(items||[]).map((line,idx)=>{
       const quantity=Number(line.quantity),unitPrice=Number(line.unitPrice??line.item?.sellingPrice??0);
       const discount=Number(line.discount||0),lineTaxRate=Number(line.taxRate??taxRate);
-      const before=round(quantity*unitPrice),tax=round(Math.max(0,before-discount)*lineTaxRate/100);
+      const before=round(quantity*unitPrice),tax=lineTaxRate===0&&extraOptions?.editingInvoiceId
+        ?round(Number(line.tax||0)):round(Math.max(0,before-discount)*lineTaxRate/100);
       gross+=before;lineDiscounts+=discount;lineTaxes+=tax;
       return {id:`line-${idx}`,itemId:line.item?.id||`itm-${idx}`,
         itemCode:line.item?.code||'',itemName:line.itemName||line.item?.name||'صنف',
@@ -7287,13 +7290,19 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           invoiceNumber:original.invoiceNumber,
           date:extraOptions.date||original.date,
           notes,
-          items:draft.items.map((it,index)=>({
-            ...(original.items[index]?.itemId===it.itemId?original.items[index]:{}),
-            ...it,
-            id:(original.items[index]?.itemId===it.itemId?(original.items[index] as any)?.id:undefined)||`line-${original.id}-${index}`,
-            category:items[index]?.item?.category||original.items[index]?.category,
-            itemId:items[index]?.item?.id||it.itemId
-          })),
+          items:draft.items.map((it,index)=>{
+            const sourceIndex=items[index]?.sourceInvoiceLineIndex;
+            const prior=sourceIndex===undefined?undefined:original.items[sourceIndex];
+            const same=prior?.itemId===it.itemId?prior:undefined;
+            return {
+              ...same,...it,
+              id:(same as (typeof same & {id?:string}))?.id||`revision-line-${original.id}-${index}-${crypto.randomUUID()}`,
+              category:same?.category??items[index]?.item?.category,
+              itemCode:same?same.itemCode:it.itemCode,
+              barcode:same?same.barcode:it.barcode,
+              itemId:it.itemId
+            };
+          }),
           baseTotalAmount:Number((draft.totalAmount*currencyRate).toFixed(2)),
           basePaidAmount:rateOnlyPayment?historicalBasePaid:draft.basePaidAmount,
           ...(rateOnlyPayment?{

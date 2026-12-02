@@ -81,3 +81,21 @@ test('legacy single warehouse cache is reconciled and traceable on next real ame
  assert.equal(value.inventoryBalanceReconciliations[0].priorWarehouseCache,756);
  assert.equal(value.inventoryBalanceReconciliations[0].priorAggregate,400);
 });
+
+test('quantity correction posts rounded historical cost once, not current catalog price',()=>{
+ const data=setup();
+ data.plan.preserveHistoricalCOGS=true;
+ data.plan.costByItem.paper=.335;
+ data.plan.currentCOGSMinor=4422;
+ data.plan.expectedNextCOGSMinor=67;
+ data.inventoryRecords[0].value.purchasePrice=99;
+ data.proposed.items[0]=paper(131,.2,26.2);
+ const cmd=buildVerifiedInvoiceRevisionBundle(data);
+ const movement=cmd.changes.find(c=>c.entity==='stockMovements').value;
+ const cogs=cmd.changes.find(c=>c.value.correctionKind==='cogs').value;
+ assert.equal(movement.quantity,1);
+ assert.equal(movement.unitPrice,.335);
+ assert.equal(movement.totalValue,.34);
+ assert.equal(cogs.lines[0].accountCode,'1301');
+ assert.equal(cogs.lines[0].debit,.34);
+});

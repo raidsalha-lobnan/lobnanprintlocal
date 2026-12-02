@@ -50,6 +50,9 @@ test('cashier cancellation restores live field focus and pauses scanner while co
  assert.match(pos,/selectedInvoiceForPrint \|\| leaveTargetTab \|\| newInvoiceConfirmation/);
  assert.match(dialog,/event.key==='Escape'/);
  assert.match(dialog,/setConfirmDiscard\(true\)/);
- assert.doesNotMatch(pos.slice(pos.indexOf('const resolveCashierDeparture='),pos.indexOf('if (isPhone && !forceDesktopMode) {\n    return (',pos.indexOf('const resolveCashierDeparture='))),/window\.confirm/);
+ const departureStart=pos.indexOf('const resolveCashierDeparture=');
+ const departureEnd=pos.indexOf('const cycleCashierOperation=',departureStart);
+ assert.ok(departureStart>=0&&departureEnd>departureStart,'Locate the departure handler independently of CRLF/LF');
+ assert.doesNotMatch(pos.slice(departureStart,departureEnd),/window\.confirm/);
  assert.match(app,/document.querySelector\('\[aria-modal="true"\]'\)\)return true/);
 });

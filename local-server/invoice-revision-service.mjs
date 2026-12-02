@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import {InputError,validId} from './sync-domain.mjs';
-import {verifyInvoiceRevisionBaseline} from './invoice-revision-baseline.mjs';
+import {verifyInvoiceRevisionBaseline,historicalRevisionCostMinor} from './invoice-revision-baseline.mjs';
 import {buildVerifiedInvoiceRevisionBundle} from './invoice-revision-bundle.mjs';
 import {planFailedInvoiceEditRecovery} from './invoice-legacy-recovery.mjs';
 import {isUnchangedPosInvoice,descriptionOnlyInvoiceAmendment} from './invoice-revision-noop.mjs';
@@ -356,8 +356,10 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
       throw new InputError('INVOICE_REVISION_NEW_ITEM_COST_NOT_VERIFIED',409,{itemId:id});
      plan.costByItem[id]=price;
     }
-    plan.expectedNextCOGSMinor=proposed.items.filter(isPhysical).reduce(
-     (sum,item)=>sum+minor(Number(item.quantity)*plan.costByItem[item.itemId]),0);
+    plan.expectedNextCOGSMinor=historicalRevisionCostMinor(plan);
+    // In a warehouse transfer the actual two rounded movements determine
+    // the cost delta. The bundle uses the same values for stock and COGS.
+    plan.preserveHistoricalCOGS=true;
    }
   }
   const treasuryCodes=Object.keys(plan.paymentDeltas||{}).filter(

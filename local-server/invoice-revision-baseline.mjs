@@ -1,6 +1,16 @@
 import {validateJournal} from './sync-domain.mjs';
 import {planInvoiceRevision} from './invoice-revision-plan.mjs';
 import {accountMap,financialDelta,isPhysical,minor} from './invoice-revision-ledger.mjs';
+// Preserve the proven posted COGS; round only the value of an actual
+// quantity adjustment, not every surviving invoice line at today's layout.
+export function historicalRevisionCostMinor(plan){
+ return plan.currentCOGSMinor+(plan.stockDeltas||[]).reduce((sum,row)=>{
+  const price=Number(plan.costByItem[row.itemId]);
+  if(!Number.isFinite(price)||price<0)throw new Error('REVISION_COST_UNAVAILABLE:'+row.itemId);
+  const delta=Number(row.inventoryChange);
+  return sum-Math.sign(delta)*Math.round(Math.abs(delta)*price*100);
+ },0);
+}
 const value=row=>row.value||row;
 const sumAccount=(journals,account)=>[...accountMap(journals)].find(([a])=>a===account)?.[1]||0;
 const originalMovement=(movement,invoice)=>{
@@ -262,7 +272,7 @@ export function verifyInvoiceRevisionBaseline({invoice,journals,movements,propos
  for(const row of [...originalMovements,...correctedMovements]){
   const v=value(row),q=Number(v.quantity),price=Number(v.unitPrice);
   if(!v.itemId||!Number.isFinite(q)||q<0||!Number.isFinite(price)||price<0||
-     minor(v.totalValue||0)!==minor(q*price))
+     minor(v.totalValue||0)!==Math.round(q*price*100))
    throw new Error('REVISION_INVALID_STOCK_HISTORY');
   const prior=costs.get(v.itemId);
   if(prior!==undefined&&Math.abs(prior-price)>0.000001)
@@ -284,8 +294,7 @@ export function verifyInvoiceRevisionBaseline({invoice,journals,movements,propos
  const unpricedPhysicalIds=[...quantities(proposed.items).keys()].filter(id=>!costs.has(id));
  const calculateNextCost=()=>{
   if(unpricedPhysicalIds.length)return null;
-  return (proposed.items||[]).filter(isPhysical).reduce(
-   (s,it)=>s+minor(Number(it.quantity)*costs.get(it.itemId)),0);
+  return historicalRevisionCostMinor({...plan,currentCOGSMinor:cogsMinor,costByItem:Object.fromEntries(costs)});
  };
  return {...plan,...finance,currentCOGSMinor:cogsMinor,
   expectedNextCOGSMinor:calculateNextCost(),costByItem:Object.fromEntries(costs),

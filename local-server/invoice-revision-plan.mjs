@@ -8,7 +8,7 @@
  * reconcile historical duplications, create reversing journal entries,
  * change balances, and write the amended invoice together.
  */
-const round=(v)=>Math.round(Number(v)*100)/100;
+const round=(v)=>Number(Number(v).toFixed(6));
 const validMoney=(v)=>Number.isFinite(v)&&Math.abs(v)<=1e12;
 const asMoney=(v,field)=>{
  const n=Number(v??0);

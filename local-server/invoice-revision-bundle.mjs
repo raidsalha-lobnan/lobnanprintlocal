@@ -90,11 +90,7 @@ export function buildVerifiedInvoiceRevisionBundle({
   changes.push({entity:'journalEntries',id:financial.id,
    expectedVersion:0,value:financial});
  }
- const costDelta=plan.expectedNextCOGSMinor-plan.currentCOGSMinor;
- const cogs=journal('je-'+commandId+'-cogs',invoice,group,'cogs',
-  '5101','1301',costDelta,
-  'صافي تعديل تكلفة المبيعات '+invoice.invoiceNumber,now);
- if(cogs)changes.push({...cogs,expectedVersion:0});
+ const costJournalIndex=changes.length;
  // A warehouse correction restocks the wrong source and issues from the
  // correct warehouse. Overall stock changes only by the quantity difference.
  const warehouseChanged=invoice.warehouse!==proposed.warehouse;
@@ -138,7 +134,7 @@ export function buildVerifiedInvoiceRevisionBundle({
    const id='sm-'+commandId+'-'+itemId+'-'+suffix;
    changes.push({entity:'stockMovements',id,expectedVersion:0,value:{
     id,date:String(now).slice(0,10),type:kind,itemId,
-    quantity:qty,unitPrice,totalValue:money(minor(unitPrice*qty)),
+    quantity:qty,unitPrice,totalValue:money(Math.round(unitPrice*qty*100)),
     referenceType:'invoice_correction',referenceNumber:invoice.invoiceNumber,
     sourceInvoiceId:invoice.id,correctionGroupId:group,
     internalCorrection:true,approvedRevision:true,
@@ -187,6 +183,17 @@ export function buildVerifiedInvoiceRevisionBundle({
     ]}:{})
    }});
  }
+ const costDelta=plan.preserveHistoricalCOGS
+  ? changes.filter(c=>c.entity==='stockMovements').reduce((sum,c)=>
+      sum+(c.value.type==='out_adjustment'?1:-1)*minor(c.value.totalValue),0)
+  : plan.expectedNextCOGSMinor-plan.currentCOGSMinor;
+ // Never post a cost reversal that exceeds the verified original cost.
+ if(plan.preserveHistoricalCOGS&&plan.currentCOGSMinor+costDelta<0)
+  throw new Error('REVISION_HISTORICAL_COST_ROUNDING_REVIEW_REQUIRED');
+ const cogs=journal('je-'+commandId+'-cogs',invoice,group,'cogs',
+  '5101','1301',costDelta,
+  'صافي تعديل تكلفة المبيعات '+invoice.invoiceNumber,now);
+ if(cogs)changes.splice(costJournalIndex,0,{...cogs,expectedVersion:0});
  // Record settlement differences without rewriting original receipts.
  // A negative delta is a refund/reallocation, never an unrecorded cash disappearance.
  for(const [accountCode,amountMinor] of Object.entries(plan.paymentDeltas||{})){
