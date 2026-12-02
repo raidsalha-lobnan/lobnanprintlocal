@@ -31,6 +31,7 @@ try{
  fs.writeFileSync(main,[
  "const {app,BrowserWindow}=require('electron');",
  "const assert=require('node:assert/strict');",
+ "const {nativePdfOptions,assertPdf}=require('../local-server/pdf-render-policy.cjs');",
  "app.whenReady().then(async()=>{",
  " const w=new BrowserWindow({show:false,webPreferences:{contextIsolation:true,sandbox:true,nodeIntegration:false}});",
  " try{",
@@ -40,8 +41,8 @@ try{
  "  for(const landscape of [false,true]){",
  "   const result=await w.webContents.executeJavaScript('window.prepare('+landscape+')');",
  "   assert.equal(result.excluded,'true');assert.equal(result.title,'كشف حساب عربي');",
- "   const pdf=await w.webContents.printToPDF({pageSize:'A4',preferCSSPageSize:true,printBackground:true,displayHeaderFooter:false,scale:1});",
- "   assert.equal(pdf.subarray(0,5).toString(),'%PDF-');",
+ "   const pdf=await w.webContents.printToPDF(nativePdfOptions());",
+ "   assertPdf(pdf);assert.doesNotMatch(pdf.toString('latin1'),/\\/StructTreeRoot\\b/);",
  "   assert.doesNotMatch(pdf.toString('latin1'),/\\/Subtype\\s*\\/Image\\b/,'text-only table must not contain rasterized heading backgrounds');",
  "   assert.ok(pdf.length<250000,'text-only fixture exceeds PDF size budget');",
  "   const sizes=[...pdf.toString('latin1').matchAll(/\\/MediaBox\\s*\\[\\s*0\\s+0\\s+([\\d.]+)\\s+([\\d.]+)\\s*\\]/g)];",
@@ -54,6 +55,6 @@ try{
  "}).catch(e=>{console.error(e);app.exit(1);});"
  ].join('\n'));
  const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
- const result=spawnSync(require('electron'),[main],{stdio:'inherit',timeout:120000,env});
+ const result=spawnSync(process.env.LOBNAN_TEST_ELECTRON_EXE||require('electron'),[main],{stdio:'inherit',timeout:120000,env});
  if(result.error||result.status!==0)throw Error('ORIGINAL_PRINT_PDF_SMOKE_FAILED: '+(result.error||result.status));
 }finally{fs.rmSync(dir,{recursive:true,force:true});}

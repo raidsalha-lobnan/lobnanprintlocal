@@ -33,6 +33,7 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
+      "local-server/pdf-render-policy.cjs",
       "!electron/LobnanUpdateHelper.exe",
       "!electron/native-update-helper.cs"
     ],

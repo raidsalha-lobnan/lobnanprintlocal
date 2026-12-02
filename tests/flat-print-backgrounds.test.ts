@@ -13,10 +13,10 @@ test('shared table background is a solid fill in print and the original gradient
  assert.doesNotMatch(rule.slice(0,screen),/linear-gradient/);
  assert.match(rule.slice(screen),/:where\(html:not\(\[data-lobnan-flat-print\]\)\) table thead th \{[\s\S]*?linear-gradient/);
 });
-test('raster report capture opts out of table gradients only in its detached clone',()=>{
+test('report capture uses original print media without rasterizing whole pages',()=>{
  const capture=read('src/utils/captureOfficialPrintSurface.ts');
- assert.match(capture,/onclone:clonedDocument=>\{clonedDocument.documentElement.setAttribute\('data-lobnan-flat-print','true'\);\}/);
- assert.match(capture,/canvas.toDataURL\('image\/jpeg',\.94\)/);
+ assert.match(capture,/renderReportSurfacePdf\(root\)/);
+ assert.doesNotMatch(capture,/html2canvas|new jsPDF|toDataURL/);
 });
 
 test('checked-in server report stylesheet uses the same lightweight solid table fill',()=>{

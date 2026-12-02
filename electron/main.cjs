@@ -1,6 +1,7 @@
 'use strict';
 const {app,BrowserWindow,Menu,shell,ipcMain,dialog}=require('electron');
 const fs=require('node:fs');
+const {nativePdfOptions,assertPdf}=require('../local-server/pdf-render-policy.cjs');
 const path=require('node:path');
 const {selectPinnedStorage,openPinnedSQLite}=require('./storage.cjs');
 const {createDesktopUpdateService}=require('./update-manager.cjs');
@@ -74,8 +75,8 @@ function registerIpc(){
   if(generatingReportPdf)throw Error('REPORT_PREVIEW_BUSY');
   generatingReportPdf=true;
   try{
-   const data=await mainWindow.webContents.printToPDF({pageSize:'A4',preferCSSPageSize:true,printBackground:true,scale:1});
-   if(!data.length||data.length>60_000_000)throw Error('REPORT_PREVIEW_SIZE_INVALID');
+   const data=await mainWindow.webContents.printToPDF(nativePdfOptions());
+   assertPdf(data,60_000_000);
    return new Uint8Array(data);
   }finally{generatingReportPdf=false;}
  });
@@ -89,8 +90,8 @@ function registerIpc(){
   generatingReportPdf=true;
   try{
    // Original DOM + @media print + named @page rules. No reconstruction.
-   const data=await target.webContents.printToPDF({pageSize:'A4',preferCSSPageSize:true,printBackground:true,displayHeaderFooter:false,scale:1});
-   if(data.length<100||data.length>150_000_000||data.subarray(0,5).toString()!=='%PDF-')throw Error('PRINT_PDF_INVALID');
+   const data=await target.webContents.printToPDF(nativePdfOptions());
+   assertPdf(data);
    return new Uint8Array(data);
   }finally{generatingReportPdf=false;}
  });

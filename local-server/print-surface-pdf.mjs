@@ -1,3 +1,5 @@
+import pdfPolicy from './pdf-render-policy.cjs';
+const {serverPdfOptions,assertPdf}=pdfPolicy;
 import {preparePdfGallery,encodePdfGalleryBitmap} from './pdf-gallery-optimization.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -109,10 +111,9 @@ export async function renderTrustedPrintHtml(html,{trustedScripts=false,waitForR
    });
    if(optimized.exceptionDetails||!optimized.result?.value)throw Error('PRINT_GALLERY_OPTIMIZATION_FAILED');
   }
-  const result=await call('Page.printToPDF',{preferCSSPageSize:true,printBackground:true,displayHeaderFooter:false,generateTaggedPDF:false,generateDocumentOutline:false,scale:1,paperWidth:210/25.4,paperHeight:297/25.4,marginTop:0,marginBottom:0,marginLeft:0,marginRight:0});
+  const result=await call('Page.printToPDF',serverPdfOptions());
   const pdf=Buffer.from(result.data||'','base64');
-  if(pdf.length<100||pdf.length>150_000_000||pdf.subarray(0,5).toString()!=='%PDF-')throw Error('PRINT_PDF_INVALID');
-  return pdf;
+  return assertPdf(pdf);
  }finally{
   if(child&&child.exitCode===null){child.kill();await new Promise(resolve=>{const timer=setTimeout(resolve,3000);child.once('exit',()=>{clearTimeout(timer);resolve();});});}
   await fs.rm(dir,{recursive:true,force:true,maxRetries:3,retryDelay:200}).catch(()=>{});

@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+const require=createRequire(import.meta.url);
+const {nativePdfOptions,serverPdfOptions,assertPdf}=require('../local-server/pdf-render-policy.cjs');
+const read=(p:string)=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+test('native and server PDF share flat searchable print policy and CSS paper sizes',()=>{
+ const native=nativePdfOptions(),server=serverPdfOptions();
+ for(const key of ['preferCSSPageSize','printBackground','displayHeaderFooter','generateTaggedPDF','generateDocumentOutline','scale'])assert.equal(native[key],server[key]);
+ assert.equal(native.generateTaggedPDF,false);
+ assert.equal(native.preferCSSPageSize,true);
+ assert.equal(native.pageSize,'A4');assert.equal(server.paperWidth,210/25.4);
+ const valid=Buffer.concat([Buffer.from('%PDF-'),Buffer.alloc(100)]);
+ assert.equal(assertPdf(valid),valid);assert.throws(()=>assertPdf(Buffer.alloc(200)),/PRINT_PDF_INVALID/);
+ assert.throws(()=>assertPdf(valid,100),/PRINT_PDF_INVALID/);
+ assert.ok(JSON.parse(read('package.json')).build.files.includes('local-server/pdf-render-policy.cjs'));
+ assert.match(read('local-server/Dockerfile'),/pdf-render-policy\.cjs/);
+});
+test('all report download and Telegram paths delegate to a common engine, including old sales register',()=>{
+ const engine=read('src/utils/reportPdfEngine.ts');
+ assert.equal((engine.match(/await renderOriginalReportBytes\(/g)||[]).length,2);
+ const sales=read('src/utils/captureOfficialSalesRegisterPdf.ts');
+ assert.match(sales,/renderReportSurfacePdf\(doc.body\)/);
+ assert.match(sales,/openReportPrintWindow\(\)/);
+ assert.doesNotMatch(sales,/html2canvas|jsPDF|addImage/);
+ assert.match(read('src/utils/useOfficialAppReportPdf.tsx'),/renderReportSurfacePdf\(report\)/);
+ assert.match(read('local-server/official-report-renderer.mjs'),/renderTrustedPrintHtml\(document/);
+ assert.match(read('local-server/telegram-report-worker.mjs'),/generateOfficialReportPdf/);
+});

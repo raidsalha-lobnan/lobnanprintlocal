@@ -102,33 +102,30 @@ async function renderScopedPdf(doc:Document):Promise<Uint8Array>{
  const {renderBrowserPrintPdf}=await import('./browserPrintSurfacePdf');
  return renderBrowserPrintPdf(doc);
 }
-/** Same original-print PDF bytes for non-download consumers such as Telegram. */
-export async function renderReportSurfacePdf(root:HTMLElement):Promise<Blob>{
- if(savingPrintDocument)throw Error('هناك مستند قيد الحفظ حاليًا.');
- if(!root.isConnected)throw Error('لا يوجد مستند مفتوح للحفظ.');
+// Single PDF export lifecycle for download, preview consumers and Telegram relay.
+async function renderOriginalReportBytes(root:HTMLElement,title?:string):Promise<Uint8Array>{
+ if(savingPrintDocument)throw Error('PRINT_DOCUMENT_BUSY');
+ if(!root.isConnected)throw Error('PRINT_DOCUMENT_NOT_MOUNTED');
  savingPrintDocument=true;
  let scoped:ReturnType<typeof scopeOriginalPrint>|undefined;
  try{
   scoped=scopeOriginalPrint(root);
   await waitOriginalPrintResources(scoped.surface);
+  if(title)scoped.doc.title=title;
   const bytes=await renderScopedPdf(scoped.doc);
   if(bytes.length<100||new TextDecoder().decode(bytes.subarray(0,5))!=='%PDF-')throw Error('PRINT_PDF_INVALID');
-  return new Blob([new Uint8Array(bytes)],{type:'application/pdf'});
+  return bytes;
  }finally{scoped?.restore();savingPrintDocument=false;}
 }
+/** Same original-print PDF bytes for non-download consumers such as Telegram. */
+export async function renderReportSurfacePdf(root:HTMLElement):Promise<Blob>{
+ const bytes=await renderOriginalReportBytes(root);
+ return new Blob([new Uint8Array(bytes)],{type:'application/pdf'});
+}
 export async function saveReportPdf(root:HTMLElement,options:ReportPdfOptions):Promise<void>{
- if(savingPrintDocument)throw Error('هناك مستند قيد الحفظ حاليًا.');
- if(!root.isConnected)throw Error('لا يوجد مستند مفتوح للحفظ.');
- savingPrintDocument=true;
- const name=(options.filename||'مستند').replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').replace(/\.pdf$/i,'')+'.pdf';
- let scoped:ReturnType<typeof scopeOriginalPrint>|undefined;
- try{
-  scoped=scopeOriginalPrint(root);
-  await waitOriginalPrintResources(scoped.surface);
-  scoped.doc.title=name.replace(/\.pdf$/i,'');
-  const bytes=await renderScopedPdf(scoped.doc);
-  downloadOriginalPdf(bytes,name);
- }finally{scoped?.restore();savingPrintDocument=false;}
+ const name=(options.filename||'?????').replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').replace(/\.pdf$/i,'')+'.pdf';
+ const bytes=await renderOriginalReportBytes(root,name.replace(/\.pdf$/i,''));
+ downloadOriginalPdf(bytes,name);
 }
 export function requirePdfRoot(selector:string,scope:ParentNode=document):HTMLElement{
  const roots=Array.from(scope.querySelectorAll<HTMLElement>(selector));

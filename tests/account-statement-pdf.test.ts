@@ -75,51 +75,14 @@ test('Modal Save PDF uses original print PDF with current live statement values 
  assert.ok(!helper.includes("window.print()"));
 });
 
-test('PDF renderer supports Tailwind CSS4 color functions and keeps capture in the viewport',()=>{
- const capture=readFileSync(
-   new URL('../src/utils/captureOfficialPrintSurface.ts',import.meta.url),'utf8');
- const helper=readFileSync(
-   new URL('../src/utils/accountStatementPdf.ts',import.meta.url),'utf8');
- const pkg=JSON.parse(readFileSync(
-   new URL('../package.json',import.meta.url),'utf8'));
- const lock=JSON.parse(readFileSync(
-   new URL('../package-lock.json',import.meta.url),'utf8'));
- assert.equal(pkg.dependencies['html2canvas-pro'],'2.4.3');
- assert.equal(lock.packages[''].dependencies['html2canvas-pro'],'2.4.3');
- assert.equal(lock.packages['node_modules/html2canvas-pro'].version,'2.4.3');
- assert.ok(capture.includes("import html2canvas from 'html2canvas-pro'"));
- assert.ok(capture.includes('OFFICIAL_REPORT_EMPTY_CAPTURE'));
- assert.ok(helper.includes('position:fixed;left:0;top:0;width:748px'));
- assert.equal(helper.includes('left:-12000px;top:0;width:794px'),false);
- assert.ok(helper.includes("holder.dir='rtl'"));
- assert.ok(helper.includes("copy.dir='rtl'"));
- assert.ok(helper.includes('scopedStatementPrintCss()'));
- assert.ok(helper.includes('copyLoadedReportImages(report,copy)'));
- assert.ok(helper.includes("copy.dataset.statementPdf='true'"));
- assert.ok(helper.includes('STATEMENT_PDF_IMAGE_CORS_BLOCKED'));
- assert.ok(helper.includes('STATEMENT_PDF_IMAGE_UNAVAILABLE'));
-
-});
-
-test('PDF export never silently saves a report with missing letterhead or thumbnails',()=>{
+test('legacy statement export delegates to original print PDF instead of rebuilding pages',()=>{
  const helper=readFileSync(new URL('../src/utils/accountStatementPdf.ts',import.meta.url),'utf8');
- assert.ok(helper.includes('copyLoadedReportImages(report,copy)'));
- assert.ok(helper.includes('image.naturalWidth<1'));
- assert.ok(helper.includes('context.drawImage(image'));
- assert.ok(helper.includes('bitmap.toDataURL'));
- assert.ok(helper.includes('clone.decode()'));
- assert.ok(helper.includes('scopedStatementPrintCss()'));
- assert.ok(helper.includes('copy.dataset.statementPdf'));
- const message=explainStatementPdfError(new Error('STATEMENT_PDF_IMAGE_CORS_BLOCKED'));
- assert.ok(message.includes('صور'));
- assert.ok(message.includes('طباعة التقرير'));
-});
-
-test('PDF pagination keeps invoice title attached to the next item/photo row when it fits',()=>{
  const capture=readFileSync(new URL('../src/utils/captureOfficialPrintSurface.ts',import.meta.url),'utf8');
- assert.ok(capture.includes('statement-invoice-title'));
- assert.ok(capture.includes("row.classList.contains('invoice-heading')"));
- assert.ok(capture.includes('majorBreaks'));
- assert.ok(capture.includes('minorBreaks'));
- assert.ok(capture.includes('if(completed)end=completed'));
+ const engine=readFileSync(new URL('../src/utils/reportPdfEngine.ts',import.meta.url),'utf8');
+ assert.match(helper,/await saveReportPdf\(report,\{filename,paper:'a4',numberPages:true\}\)/);
+ assert.match(capture,/await renderReportSurfacePdf\(root\)/);
+ assert.doesNotMatch(helper+capture,/html2canvas|new jsPDF|toDataURL/);
+ assert.match(engine,/await waitOriginalPrintResources\(scoped.surface\)/);
+ assert.match(engine,/images.some\(img=>!img.complete\|\|!img.naturalWidth\)/);
+ assert.match(engine,/finally\{scoped\?\.restore\(\);savingPrintDocument=false;\}/);
 });

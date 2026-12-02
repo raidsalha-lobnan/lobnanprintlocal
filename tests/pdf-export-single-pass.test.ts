@@ -13,7 +13,7 @@ test('native print uses original source; browser compresses once when serializin
 });
 test('server PDF disables optional tagging without altering print layout, and untrusted snapshots never execute scripts',()=>{
  const server=read('local-server/print-surface-pdf.mjs');
- assert.match(server,/generateTaggedPDF:false,generateDocumentOutline:false/);
+ assert.match(read('local-server/pdf-render-policy.cjs'),/generateTaggedPDF:false,generateDocumentOutline:false/);
  assert.match(server,/if\(trustedScripts&&process.env.LOBNAN_PDF_GALLERY_OPTIMIZE/);
- assert.match(server,/preferCSSPageSize:true,printBackground:true/);
+ assert.match(server,/call\('Page.printToPDF',serverPdfOptions\(\)\)/);
 });

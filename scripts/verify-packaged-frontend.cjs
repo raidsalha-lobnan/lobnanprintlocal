@@ -19,4 +19,6 @@ for(const file of files){
  const actual=extractFile(archive,relative);
  if(hash(actual)!==hash(fs.readFileSync(file)))throw Error('PACKAGED_FRONTEND_MISMATCH: '+relative);
 }
+const policy='local-server/pdf-render-policy.cjs';
+if(hash(extractFile(archive,policy))!==hash(fs.readFileSync(path.join(root,policy))))throw Error('PACKAGED_PDF_POLICY_MISMATCH');
 console.log('WINDOWS_PACKAGED_FRONTEND_VERIFIED: '+sha+' ('+files.length+' assets)');
