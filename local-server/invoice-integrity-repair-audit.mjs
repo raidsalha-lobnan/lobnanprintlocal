@@ -36,7 +36,13 @@ export function assessInvoiceCostEvidence(entities){
     if(!isPhysical(line))continue;
     expected.set(line.itemId,(expected.get(line.itemId)||0)+qty(line.quantity));
    }
-   const linked=stock.filter(r=>val(r).type==='out_sale'&&val(r).referenceType==='pos_invoice'&&val(r).sourceInvoiceId===id);
+   const owned=stock.filter(r=>val(r).type==='out_sale'&&val(r).referenceType==='pos_invoice'&&val(r).sourceInvoiceId===id);
+   const temporary=(byNumber.get('TEMP-'+id)||[]).filter(r=>val(r).type==='out_sale');
+   // TEMP-<immutable record ID> is the historical atomic identity, not a reused printable number.
+   const legacyTemp=temporary.filter(r=>!val(r).sourceInvoiceId&&!val(r).referenceId&&val(r).referenceType==='pos_invoice'&&val(r).date===i.date);
+   if(temporary.some(r=>!owned.includes(r)&&!legacyTemp.includes(r))||owned.length&&legacyTemp.length)throw Error('AMBIGUOUS_TEMP_STOCK_HISTORY');
+   const linked=owned.length?owned:legacyTemp;
+   result.stockIdentity=owned.length?'explicit_id':legacyTemp.length?'immutable_temp_id':'missing';
    if(stock.some(r=>!linked.includes(r)&&['out_sale','out_adjustment','in_adjustment'].includes(val(r).type)))throw Error('NON_ATOMIC_STOCK_HISTORY');
    if((byNumber.get(i.invoiceNumber)||[]).some(r=>val(r).type==='out_sale'&&!val(r).sourceInvoiceId&&!val(r).referenceId))throw Error('UNOWNED_STOCK_WITH_SAME_NUMBER');
    result.warehouseEvidence=linked.every(r=>!!val(r).warehouseId)?'explicit':'requires_branch_or_single_warehouse_resolution';

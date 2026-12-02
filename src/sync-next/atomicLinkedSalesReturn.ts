@@ -1,6 +1,6 @@
 import type {Account,CurrencyInfo,Invoice,InventoryItem,JournalEntry,Party,SalesReturn,StockMovement,Treasury,TreasuryTransaction} from '../types';
 import type {Warehouse} from '../types/companyBranchUser';
-import {quoteLinkedSalesReturn} from './linkedSalesReturnQuote';
+import {quoteLinkedSalesReturn,originalSaleStockMovements} from './linkedSalesReturnQuote';
 import {purchaseWarehouseReceipt} from './purchaseWarehouseReceipt';
 import {ledgerAccountForTreasury,requiredTreasury} from '../utils/treasuryCodes';
 import {validateChanges,type ProposedChange,type EntityName} from './types';
@@ -28,7 +28,7 @@ export function buildAtomicLinkedSalesReturn(input:ReturnInput){
  if(input.settlementType==='credit_balance'&&(party.code==='CUST-0001'||original.subCustomerId))throw Error('SALE_RETURN_CASH_OR_SUBCUSTOMER_REVIEW');
  const branchId=original.branchId;
  if(!branchId||!input.allowedBranchIds.includes(branchId))throw Error('SALE_RETURN_BRANCH_NOT_ALLOWED');
- const sourceMovements=movements.filter(m=>m.sourceInvoiceId===original.id&&m.type==='out_sale'&&m.referenceType==='pos_invoice');
+ const sourceMovements=originalSaleStockMovements(original,movements);
  const sourceWarehouses=new Set(sourceMovements.map(m=>m.warehouseId).filter(Boolean));
  if(sourceWarehouses.size>1||sourceWarehouses.size===1&&sourceMovements.some(m=>!m.warehouseId))throw Error('SALE_RETURN_WAREHOUSE_REVIEW');
  const warehouse=sourceWarehouses.size===1?warehouses.find(w=>w.id===[...sourceWarehouses][0]):warehouses.length===1?warehouses[0]:undefined;

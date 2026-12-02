@@ -20,3 +20,11 @@ test('cannot silently use unposted documents, legacy cost guesses or mismatched 
  assert.throws(()=>quoteLinkedSalesReturn({...invoice,costPostingEvidence:undefined},[],movements,[]),/COST_EVIDENCE_REQUIRED/);
  assert.throws(()=>quoteLinkedSalesReturn(invoice,[],movements.slice(0,1),[]),/COST_EVIDENCE_MISMATCH/);
 });
+
+test('recovered immutable TEMP stock supports return only with exact proof IDs',()=>{
+ const old={...invoice,date:'2026-12-02',costPostingEvidence:{...invoice.costPostingEvidence!,source:'verified_legacy_stock_movements' as const,recovery:{proofHash:'a'.repeat(64),costJournalId:'cost',movementIds:['m1','m2'],recoveredAt:'2026-12-02'}}};
+ const stock=movements.map((m,n)=>({...m,id:'m'+(n+1),sourceInvoiceId:undefined,referenceNumber:'TEMP-'+old.id,date:old.date}));
+ assert.equal(quoteLinkedSalesReturn(old,[],stock,[{itemId:'a',quantity:2}]).originalCost,10);
+ assert.throws(()=>quoteLinkedSalesReturn(old,[],stock.map(m=>({...m,referenceNumber:old.invoiceNumber})),[]),/LEGACY_PROOF_INVALID/);
+ assert.throws(()=>quoteLinkedSalesReturn(old,[],stock.map(m=>({...m,id:'unverified-'+m.id})),[]),/LEGACY_PROOF_INVALID/);
+});

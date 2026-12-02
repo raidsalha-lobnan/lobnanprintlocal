@@ -52,3 +52,20 @@ test('operational scan is restricted to a PostgreSQL read-only transaction',asyn
  assert.equal(queries.at(-1),'COMMIT');
  assert.ok(queries.every(s=>/^(BEGIN|SELECT|COMMIT)$/.test(s.trim().split(' ')[0])));
 });
+
+test('line-level discount is reconciled against gross subtotal and header total',()=>{
+ const invoice={invoiceNumber:'INV-00000923',subtotal:1931.25,discountTotal:12.5,taxAmount:0,additionalCharges:0,totalAmount:1918.75,items:[{total:1200,discount:0},{total:500,discount:6.25},{total:225,discount:0}]};
+ const inspect=v=>assessWorkspaceRecords({invoices:[item('i',v)]}).byType;
+ assert.equal(inspect(invoice).INVOICE_ITEM_SUM_DIFFERS_FROM_SUBTOTAL,undefined);
+ assert.equal(inspect({...invoice,totalAmount:1919}).INVOICE_HEADER_TOTAL_MISMATCH,1);
+ assert.equal(inspect({...invoice,items:invoice.items.map((l,i)=>i===1?{...l,total:490}:l)}).INVOICE_ITEM_SUM_DIFFERS_FROM_SUBTOTAL,1);
+});
+test('receipt discount is recognized only when the matching discount journal line exists',async()=>{
+ const {assessFinancialChains}=await import('../financial-chain-audit.mjs');
+ const voucher={voucherNumber:'RCT-2026-0006',type:'receipt',amount:860,baseAmount:860,baseDiscountAmount:9};
+ const j={referenceId:'v',referenceType:'receipt',lines:[{accountCode:'1102',debit:860,credit:0},{accountCode:'5299',debit:9,credit:0},{accountCode:'1201',debit:0,credit:869}]};
+ const inspect=journal=>assessFinancialChains({vouchers:[item('v',voucher)],journalEntries:[item('j',journal)]}).byType;
+ assert.equal(inspect(j).RECEIPT_AR_MISMATCH,undefined);
+ assert.equal(inspect({...j,lines:j.lines.map(l=>l.accountCode==='5299'?{...l,accountCode:'9999'}:l)}).RECEIPT_AR_MISMATCH,1);
+ assert.equal(inspect({...j,lines:j.lines.map(l=>l.accountCode==='1201'?{...l,credit:860}:l)}).RECEIPT_AR_MISMATCH,1);
+});

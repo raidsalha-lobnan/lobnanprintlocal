@@ -44,8 +44,14 @@ export function assessWorkspaceRecords(entities){
       add('high','INVALID_INVOICE_SUBTOTAL','invoices',rec);
     if(Number.isFinite(Number(v.subtotal))&&Array.isArray(v.items)){
       const total=v.items.reduce((sum,item)=>sum+Number(item.total||0),0);
-      if(Math.abs(cents(total)-cents(v.subtotal))>1)
-        add('high','INVOICE_ITEM_SUM_DIFFERS_FROM_SUBTOTAL','invoices',rec,{differenceCents:cents(total)-cents(v.subtotal)});
+      const lineDiscount=v.items.reduce((sum,item)=>sum+Number(item.discount||0),0);
+      const difference=cents(total)-cents(v.subtotal);
+      // Legacy rows may store gross line totals; newer rows may store net line totals.
+      // Accept the net convention only when the line discount and header arithmetic agree.
+      const headerOk=Number.isFinite(Number(v.totalAmount))&&Math.abs(cents(v.subtotal)-cents(v.discountTotal||0)+cents(v.taxAmount||0)+cents(v.additionalCharges||0)-cents(v.totalAmount))<=1;
+      if(Math.abs(difference)>1&&!(headerOk&&lineDiscount>=0&&lineDiscount<=Number(v.discountTotal||0)&&Math.abs(difference+cents(lineDiscount))<=1))
+        add('high','INVOICE_ITEM_SUM_DIFFERS_FROM_SUBTOTAL','invoices',rec,{differenceCents:difference});
+      if(!headerOk)add('high','INVOICE_HEADER_TOTAL_MISMATCH','invoices',rec);
     }
     if(v.customerId&&!partyIds.has(v.customerId)&&!employeeIds.has(v.customerId)){
       add('review','INVOICE_PARTY_REFERENCE_NOT_IN_PARTIES_OR_EMPLOYEES','invoices',rec,{relatedId:v.customerId});

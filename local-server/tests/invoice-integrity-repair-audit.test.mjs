@@ -23,3 +23,11 @@ test('wrong ownership, quantity, COGS, revisions and returns never become repair
   x=>x.stockMovements[0].value.date='2026-12-01'
  ]){const a=fixture();change(a);assert.notEqual(assessInvoiceCostEvidence(a).cases[0].category,'metadata_candidate');}
 });
+
+test('legacy TEMP-id matches only immutable owner and original date, never public invoice number',()=>{
+ const a=fixture(),m=a.stockMovements[0].value;delete m.sourceInvoiceId;m.referenceNumber='TEMP-i';
+ assert.equal(assessInvoiceCostEvidence(a).cases[0].category,'metadata_candidate');
+ m.referenceId='other';assert.notEqual(assessInvoiceCostEvidence(a).cases[0].category,'metadata_candidate');
+ delete m.referenceId;m.referenceNumber='INV-1';assert.notEqual(assessInvoiceCostEvidence(a).cases[0].category,'metadata_candidate');
+ m.referenceNumber='TEMP-i';m.date='2026-12-01';assert.notEqual(assessInvoiceCostEvidence(a).cases[0].category,'metadata_candidate');
+});

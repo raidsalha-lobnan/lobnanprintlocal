@@ -4,6 +4,13 @@ type Request={itemId:string;quantity:number};
 const money=(n:number)=>{if(!Number.isFinite(n))throw Error('SALE_RETURN_VALUE_INVALID');return Math.round((n+Number.EPSILON)*100)/100;};
 const qty=(n:number)=>Math.round(n*1e6)/1e6;
 const valid=(n:number)=>Number.isFinite(n)&&n>=0;
+export function originalSaleStockMovements(original:Invoice,movements:StockMovement[]){
+ const owned=movements.filter(m=>m.sourceInvoiceId===original.id&&m.type==='out_sale'&&m.referenceType==='pos_invoice');
+ if(original.costPostingEvidence?.source!=='verified_legacy_stock_movements')return owned;
+ const temp=movements.filter(m=>m.referenceNumber==='TEMP-'+original.id&&m.type==='out_sale'&&!m.sourceInvoiceId&&!(m as StockMovement&{referenceId?:string}).referenceId&&m.referenceType==='pos_invoice'&&m.date===original.date);
+ if(owned.length&&temp.length)throw Error('SALE_RETURN_AMBIGUOUS_LEGACY_STOCK');
+ return owned.length?owned:temp;
+}
 export function quoteLinkedSalesReturn(original:Invoice,previous:SalesReturn[],movements:StockMovement[],requested:Request[]){
  if(original.isAccountingPosted!==true||original.workflowStatus==='quotation'||original.deletedAt||original.invoiceNumber.startsWith('TEMP-'))throw Error('SALE_RETURN_SOURCE_NOT_POSTED');
  if(Number(original.additionalCharges||0)!==0)throw Error('SALE_RETURN_ADDITIONAL_CHARGES_REVIEW');
@@ -21,7 +28,7 @@ export function quoteLinkedSalesReturn(original:Invoice,previous:SalesReturn[],m
  if(!groups.length||!valid(net)||!valid(tax)||money(original.subtotal)!==gross||net>lineNet||money(net+tax)!==money(original.totalAmount))throw Error('SALE_RETURN_SOURCE_TOTAL_INVALID');
  const evidence=original.costPostingEvidence;
  if(!evidence||evidence.version!==1||!['atomic_pos_stock_movements','verified_legacy_stock_movements'].includes(evidence.source))throw Error('SALE_RETURN_COST_EVIDENCE_REQUIRED');
- const stock=movements.filter(m=>m.sourceInvoiceId===original.id&&m.type==='out_sale'&&m.referenceType==='pos_invoice');
+ const stock=originalSaleStockMovements(original,movements);
  if(evidence.source==='verified_legacy_stock_movements'){
   const proof=evidence.recovery;
   if(!proof||!proof.costJournalId||! /^[a-f0-9]{64}$/.test(proof.proofHash)||!Array.isArray(proof.movementIds)||proof.movementIds.length!==stock.length||new Set(proof.movementIds).size!==stock.length||stock.some(m=>!proof.movementIds.includes(m.id)))throw Error('SALE_RETURN_LEGACY_PROOF_INVALID');

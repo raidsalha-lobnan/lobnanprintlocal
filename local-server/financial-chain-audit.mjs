@@ -142,8 +142,10 @@ export function assessFinancialChains(data){
   if(v.type==='receipt'&&matched.length===1&&amount!==null){
    const ar=lines(matched[0]).reduce((n,l)=>n+
     (l.accountCode==='1201'?(cents(l.credit??0)||0)-(cents(l.debit??0)||0):0),0);
-   if(ar!==amount)report('RECEIPT_AR_MISMATCH','vouchers',voucherId,
-    {voucher:v.voucherNumber,amount:money(amount),arCredit:money(ar)},'high');
+   const discount=cents(v.baseDiscountAmount??((v.discountAmount||0)*(v.exchangeRate||1)));
+   const discountDebit=lines(matched[0]).reduce((n,l)=>n+(l.accountCode==='5299'?(cents(l.debit??0)||0)-(cents(l.credit??0)||0):0),0);
+   if(discount===null||discount<0||discountDebit!==discount||ar!==amount+discount)report('RECEIPT_AR_MISMATCH','vouchers',voucherId,
+    {voucher:v.voucherNumber,amount:money(amount),discount:discount===null?null:money(discount),arCredit:money(ar)},'high');
   }
   if(v.partyId&&v.partyId!=='payroll-batch'&&
     !partiesById.has(v.partyId)&&!employeeIds.has(v.partyId))
@@ -204,11 +206,13 @@ export function assessFinancialChains(data){
    if(matched.length!==1){verified=false;break}
    const ar=lines(matched[0]).reduce((n,l)=>n+
     (l.accountCode==='1201'?(cents(l.credit??0)||0)-(cents(l.debit??0)||0):0),0);
-   if(ar!==amount){verified=false;break}
+   const discount=cents(v.baseDiscountAmount??((v.discountAmount||0)*(v.exchangeRate||1)));
+   const discountDebit=lines(matched[0]).reduce((n,l)=>n+(l.accountCode==='5299'?(cents(l.debit??0)||0)-(cents(l.credit??0)||0):0),0);
+   if(discount===null||discount<0||discountDebit!==discount||ar!==amount+discount){verified=false;break}
    const tx=treasuryMovements.get(id(r))||[];
    if(tx.length!==1||val(tx[0].treasury).accountCode!==v.treasuryAccountCode||
      cents(tx[0].movement.baseAmount??tx[0].movement.amount)!==amount){verified=false;break}
-   due-=amount;
+   due-=amount+discount;
   }
   if(!verified)continue;
   const stored=cents(p.balance);

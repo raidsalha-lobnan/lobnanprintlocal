@@ -5,6 +5,13 @@ var money = (n) => {
 };
 var qty = (n) => Math.round(n * 1e6) / 1e6;
 var valid = (n) => Number.isFinite(n) && n >= 0;
+function originalSaleStockMovements(original, movements) {
+  const owned = movements.filter((m) => m.sourceInvoiceId === original.id && m.type === "out_sale" && m.referenceType === "pos_invoice");
+  if (original.costPostingEvidence?.source !== "verified_legacy_stock_movements") return owned;
+  const temp = movements.filter((m) => m.referenceNumber === "TEMP-" + original.id && m.type === "out_sale" && !m.sourceInvoiceId && !m.referenceId && m.referenceType === "pos_invoice" && m.date === original.date);
+  if (owned.length && temp.length) throw Error("SALE_RETURN_AMBIGUOUS_LEGACY_STOCK");
+  return owned.length ? owned : temp;
+}
 function quoteLinkedSalesReturn(original, previous, movements, requested) {
   if (original.isAccountingPosted !== true || original.workflowStatus === "quotation" || original.deletedAt || original.invoiceNumber.startsWith("TEMP-")) throw Error("SALE_RETURN_SOURCE_NOT_POSTED");
   if (Number(original.additionalCharges || 0) !== 0) throw Error("SALE_RETURN_ADDITIONAL_CHARGES_REVIEW");
@@ -25,7 +32,7 @@ function quoteLinkedSalesReturn(original, previous, movements, requested) {
   if (!groups.length || !valid(net) || !valid(tax) || money(original.subtotal) !== gross || net > lineNet || money(net + tax) !== money(original.totalAmount)) throw Error("SALE_RETURN_SOURCE_TOTAL_INVALID");
   const evidence = original.costPostingEvidence;
   if (!evidence || evidence.version !== 1 || !["atomic_pos_stock_movements", "verified_legacy_stock_movements"].includes(evidence.source)) throw Error("SALE_RETURN_COST_EVIDENCE_REQUIRED");
-  const stock = movements.filter((m) => m.sourceInvoiceId === original.id && m.type === "out_sale" && m.referenceType === "pos_invoice");
+  const stock = originalSaleStockMovements(original, movements);
   if (evidence.source === "verified_legacy_stock_movements") {
     const proof = evidence.recovery;
     if (!proof || !proof.costJournalId || !/^[a-f0-9]{64}$/.test(proof.proofHash) || !Array.isArray(proof.movementIds) || proof.movementIds.length !== stock.length || new Set(proof.movementIds).size !== stock.length || stock.some((m) => !proof.movementIds.includes(m.id))) throw Error("SALE_RETURN_LEGACY_PROOF_INVALID");
@@ -206,7 +213,7 @@ function buildAtomicLinkedSalesReturn(input) {
   if (input.settlementType === "credit_balance" && (party.code === "CUST-0001" || original.subCustomerId)) throw Error("SALE_RETURN_CASH_OR_SUBCUSTOMER_REVIEW");
   const branchId = original.branchId;
   if (!branchId || !input.allowedBranchIds.includes(branchId)) throw Error("SALE_RETURN_BRANCH_NOT_ALLOWED");
-  const sourceMovements = movements.filter((m) => m.sourceInvoiceId === original.id && m.type === "out_sale" && m.referenceType === "pos_invoice");
+  const sourceMovements = originalSaleStockMovements(original, movements);
   const sourceWarehouses = new Set(sourceMovements.map((m) => m.warehouseId).filter(Boolean));
   if (sourceWarehouses.size > 1 || sourceWarehouses.size === 1 && sourceMovements.some((m) => !m.warehouseId)) throw Error("SALE_RETURN_WAREHOUSE_REVIEW");
   const warehouse = sourceWarehouses.size === 1 ? warehouses.find((w) => w.id === [...sourceWarehouses][0]) : warehouses.length === 1 ? warehouses[0] : void 0;
