@@ -1,3 +1,4 @@
+import {encodePdfGalleryBitmap} from '../../local-server/pdf-gallery-optimization.mjs';
 import {authHeaders,getCurrentSessionToken,publicSyncApiUrl} from '../services/secureAuth';
 
 type PrintNode=string|{tag:string;attrs:Record<string,string>;children:PrintNode[]};
@@ -7,22 +8,33 @@ const imgData=/^data:image\/(?:png|jpeg|gif|webp);base64,/i;
 function asData(blob:Blob):Promise<string>{
  return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result));r.onerror=()=>reject(Error('PRINT_IMAGE_READ_FAILED'));r.readAsDataURL(blob);});
 }
-async function inlineImage(img:HTMLImageElement):Promise<string>{
+type EmbeddedImage={src:string;originalWidth?:number;originalHeight?:number};
+function compactGalleryEnabled(){
+ if(import.meta.env.VITE_PDF_GALLERY_OPTIMIZE==='0')return false;
+ try{return localStorage.getItem('lobnan.pdf.gallery.original')!=='1';}catch{return true;}
+}
+async function inlineImage(img:HTMLImageElement,compact:boolean):Promise<EmbeddedImage>{
  const url=img.currentSrc||img.src;
- if(imgData.test(url))return url;
- if(!img.naturalWidth||!img.naturalHeight)throw Error('لم تكتمل إحدى صور المستند.');
+ const compress=(bytes:number):EmbeddedImage|null=>{
+  if(!compact)return null;
+  const candidate=encodePdfGalleryBitmap(img,bytes);
+  return candidate?{src:candidate.data,originalWidth:candidate.w,originalHeight:candidate.h}:null;
+ };
+ if(imgData.test(url))return compress(Math.floor((url.length-url.indexOf(',')-1)*.75))||{src:url};
+ if(!img.naturalWidth||!img.naturalHeight)throw Error('PRINT_IMAGE_NOT_READY');
  try{
   const res=await fetch(url,{signal:AbortSignal.timeout(15000)});
   if(res.ok){
    const blob=await res.blob();
-   if(/^image\/(png|jpeg|gif|webp)$/i.test(blob.type)&&blob.size<=24_000_000)return await asData(blob);
+   if(/^image\/(png|jpeg|gif|webp)$/i.test(blob.type)&&blob.size<=24_000_000)
+    return compress(blob.size)||{src:await asData(blob)};
   }
  }catch{}
  // Normalize only the individual image, never the page.
  if(img.naturalWidth*img.naturalHeight>40_000_000)throw Error('PRINT_IMAGE_TOO_LARGE');
  const canvas=img.ownerDocument.createElement('canvas');
  canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;
- try{const ctx=canvas.getContext('2d');if(!ctx)throw Error('PRINT_IMAGE_CONTEXT');ctx.drawImage(img,0,0);return canvas.toDataURL('image/png');}
+ try{const ctx=canvas.getContext('2d');if(!ctx)throw Error('PRINT_IMAGE_CONTEXT');ctx.drawImage(img,0,0);return {src:canvas.toDataURL('image/png')};}
  finally{canvas.width=0;canvas.height=0;}
 }
 export async function buildBrowserPrintSnapshot(doc:Document){
@@ -41,7 +53,7 @@ export async function buildBrowserPrintSnapshot(doc:Document){
   }
  }
  for(const sheet of doc.adoptedStyleSheets||[])css.push(Array.from(sheet.cssRules).map(rule=>rule.cssText).join('\n'));
- const imageCache=new Map<string,Promise<string>>();
+ const imageCache=new Map<string,Promise<EmbeddedImage>>();
  let nodes=0;
  const visit=async(node:Node):Promise<PrintNode|null>=>{
   if(++nodes>150000)throw Error('PRINT_TREE_LIMIT');
@@ -59,9 +71,14 @@ export async function buildBrowserPrintSnapshot(doc:Document){
    attrs[attr.name]=attr.value;
   }
   if(raw==='img'){
-   const img=el as HTMLImageElement,key=img.currentSrc||img.src;
-   if(!imageCache.has(key))imageCache.set(key,inlineImage(img));
-   attrs.src=await imageCache.get(key)!;
+   const img=el as HTMLImageElement;
+   const compact=compactGalleryEnabled()&&img.hasAttribute('data-statement-photo-status');
+   const key=(compact?'compact:':'original:')+(img.currentSrc||img.src);
+   if(!imageCache.has(key))imageCache.set(key,inlineImage(img,compact));
+   const embedded=await imageCache.get(key)!;
+   attrs.src=embedded.src;
+   if(embedded.originalWidth&&!attrs.width)attrs.width=String(embedded.originalWidth);
+   if(embedded.originalHeight&&!attrs.height)attrs.height=String(embedded.originalHeight);
   }else if(raw==='canvas'){
    const canvas=el as HTMLCanvasElement;
    attrs.src=canvas.toDataURL('image/png');attrs.width=String(canvas.width);attrs.height=String(canvas.height);

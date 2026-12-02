@@ -1,4 +1,4 @@
-import {preparePdfGallery} from './pdf-gallery-optimization.mjs';
+import {preparePdfGallery,encodePdfGalleryBitmap} from './pdf-gallery-optimization.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -104,12 +104,12 @@ export async function renderTrustedPrintHtml(html,{trustedScripts=false,waitForR
   // gallery policy as the Windows and web export paths.
   if(trustedScripts&&process.env.LOBNAN_PDF_GALLERY_OPTIMIZE!=='0'){
    const optimized=await call('Runtime.evaluate',{
-    expression:'(async()=>{const prepare='+preparePdfGallery.toString()+';try{return (await prepare(document)).stats}catch{return {fallbackToOriginal:true}}})()',
+    expression:'(async()=>{const encodePdfGalleryBitmap='+encodePdfGalleryBitmap.toString()+';const prepare='+preparePdfGallery.toString()+';try{return (await prepare(document)).stats}catch{return {fallbackToOriginal:true}}})()',
     awaitPromise:true,returnByValue:true
    });
    if(optimized.exceptionDetails||!optimized.result?.value)throw Error('PRINT_GALLERY_OPTIMIZATION_FAILED');
   }
-  const result=await call('Page.printToPDF',{preferCSSPageSize:true,printBackground:true,displayHeaderFooter:false,scale:1,paperWidth:210/25.4,paperHeight:297/25.4,marginTop:0,marginBottom:0,marginLeft:0,marginRight:0});
+  const result=await call('Page.printToPDF',{preferCSSPageSize:true,printBackground:true,displayHeaderFooter:false,generateTaggedPDF:false,generateDocumentOutline:false,scale:1,paperWidth:210/25.4,paperHeight:297/25.4,marginTop:0,marginBottom:0,marginLeft:0,marginRight:0});
   const pdf=Buffer.from(result.data||'','base64');
   if(pdf.length<100||pdf.length>150_000_000||pdf.subarray(0,5).toString()!=='%PDF-')throw Error('PRINT_PDF_INVALID');
   return pdf;

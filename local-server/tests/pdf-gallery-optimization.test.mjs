@@ -83,6 +83,8 @@ test('actual Chromium PDF export reduces gallery bitmap size and keeps pages; ro
   process.env.LOBNAN_PDF_GALLERY_OPTIMIZE='1';start=performance.now();
   const compact=await renderTrustedPrintHtml(html,{trustedScripts:true});const compactMs=Math.round(performance.now()-start);
   assert.equal(compact.subarray(0,5).toString(),'%PDF-');
+  assert.doesNotMatch(compact.toString('latin1'),/\/StructTreeRoot\b/);
+  assert.doesNotMatch(baseline.toString('latin1'),/\/StructTreeRoot\b/);
   const count=pdf=>(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length;
   assert.ok(count(baseline)>0);assert.equal(count(compact),count(baseline));
   assert.ok(compact.length<baseline.length*.7,'expected useful reduction');
