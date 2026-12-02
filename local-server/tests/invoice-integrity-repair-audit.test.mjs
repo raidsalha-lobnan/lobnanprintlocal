@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {assessInvoiceCostEvidence} from '../invoice-integrity-repair-audit.mjs';
+const row=(record_id,value)=>({record_id,version:1,value:{id:record_id,...value}});
+function fixture(){
+ const invoice=row('i',{invoiceNumber:'INV-1',isAccountingPosted:true,isOfficial:true,date:'2026-12-02',items:[{itemId:'paper',category:'print_raw',quantity:2}],totalAmount:100,baseTotalAmount:100});
+ return {invoices:[invoice],journalEntries:[row('sale',{referenceId:'i',referenceType:'pos_invoice',lines:[{accountCode:'1201',debit:100,credit:0},{accountCode:'4101',debit:0,credit:100}]}),row('cost',{referenceId:'i',referenceType:'cogs',lines:[{accountCode:'5101',debit:30,credit:0},{accountCode:'1301',debit:0,credit:30}]})],stockMovements:[row('sm',{sourceInvoiceId:'i',referenceNumber:'INV-1',referenceType:'pos_invoice',type:'out_sale',date:'2026-12-02',itemId:'paper',quantity:2,balanceBefore:7,balanceAfter:5,totalValue:30})]};
+}
+test('strict repair proposal derives cost only from owned movement and COGS journal',()=>{
+ const a=fixture(),r=assessInvoiceCostEvidence(a).cases[0];
+ assert.equal(r.category,'metadata_candidate');assert.equal(r.proposal.costPostingEvidence.totalCost,30);assert.equal(r.proposal.costJournalId,'cost');assert.deepEqual(r.proposal.movementIds,['sm']);
+ assert.equal(a.invoices[0].value.costPostingEvidence,undefined);
+ a.invoices[0].value.costPostingEvidence={...r.proposal.costPostingEvidence,source:'verified_legacy_stock_movements',recovery:{proofHash:r.proposal.proofHash,costJournalId:'cost',movementIds:['sm'],recoveredAt:'2026-12-02'}};
+ assert.equal(assessInvoiceCostEvidence(a).cases[0].category,'verified');
+});
+test('wrong ownership, quantity, COGS, revisions and returns never become repair candidates',()=>{
+ for(const change of [
+  x=>delete x.stockMovements[0].value.sourceInvoiceId,
+  x=>x.stockMovements[0].value.quantity=1,
+  x=>x.journalEntries[1].value.lines[0].debit=29,
+  x=>x.journalEntries.push(row('revision',{referenceId:'i',referenceType:'invoice_correction'})),
+  x=>x.salesReturns=[row('return',{invoiceId:'i'})],
+  x=>x.stockMovements[0].value.date='2026-12-01'
+ ]){const a=fixture();change(a);assert.notEqual(assessInvoiceCostEvidence(a).cases[0].category,'metadata_candidate');}
+});

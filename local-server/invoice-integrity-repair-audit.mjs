@@ -1,0 +1,80 @@
+import {isPhysical} from './invoice-revision-ledger.mjs';
+import {assessWorkspaceRecords} from './operational-health-audit.mjs';
+import {assessFinancialChains} from './financial-chain-audit.mjs';
+import crypto from 'node:crypto';
+const val=r=>r.value;
+const money=x=>{if(typeof x!=='number'||!Number.isFinite(x)||Math.abs(x*100-Math.round(x*100))>1e-5)throw Error('INVALID_MONEY');return Math.round(x*100)};
+const qty=x=>{if(typeof x!=='number'||!Number.isFinite(x)||x<=0||Math.abs(x*1e6-Math.round(x*1e6))>1e-5)throw Error('INVALID_QUANTITY');return Math.round(x*1e6)};
+const by=(rows,key)=>{const map=new Map();for(const r of rows){const k=key(r);if(k){if(!map.has(k))map.set(k,[]);map.get(k).push(r)}}return map};
+const digest=x=>crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex');
+export function assessInvoiceCostEvidence(entities){
+ const invoices=(entities.invoices||[]).filter(r=>r.value&&!r.value._deleted&&!r.value.deletedAt&&r.value.isAccountingPosted===true&&r.value.workflowStatus!=='quotation');
+ const journals=by(entities.journalEntries||[],r=>val(r)?.referenceId);
+ const movements=by(entities.stockMovements||[],r=>val(r)?.sourceInvoiceId||val(r)?.referenceId);
+ const byNumber=by(entities.stockMovements||[],r=>val(r)?.referenceNumber);
+ const returns=by(entities.salesReturns||[],r=>val(r)?.invoiceId);
+ const numbers=by(invoices,r=>val(r).invoiceNumber);
+ const cases=[];
+ for(const r of invoices){
+  const i=val(r),id=r.record_id,related=journals.get(id)||[],stock=movements.get(id)||[];
+  const sales=related.filter(r=>val(r).referenceType==='pos_invoice'),costs=related.filter(r=>val(r).referenceType==='cogs');
+  const marker=i.costPostingEvidence;
+  const result={id,number:i.invoiceNumber,version:r.version,recorded:!!marker,category:'review',reason:'',journalIds:related.map(r=>r.record_id),movementIds:stock.map(r=>r.record_id)};
+  try{
+   if(!i.invoiceNumber||numbers.get(i.invoiceNumber)?.length!==1||i.invoiceNumber.startsWith('TEMP-'))throw Error('INVOICE_IDENTITY_REVIEW');
+   if(!Array.isArray(i.items)||!i.items.length)throw Error('EMPTY_LINES');
+   if(related.some(r=>val(r).referenceType==='invoice_correction')||i.legacyRepair||i.legacyStockBasis)throw Error('REVISED_HISTORY_REVIEW');
+   if(sales.length!==1)throw Error('SALES_JOURNAL_COUNT');
+   const salesLines=val(sales[0]).lines;
+   const total=money(i.baseTotalAmount??i.totalAmount);
+   if(!Array.isArray(salesLines)||salesLines.reduce((n,l)=>n+money(l.debit??0)-money(l.credit??0),0)!==0||
+     salesLines.reduce((n,l)=>n+money(l.debit??0),0)!==total||
+     salesLines.reduce((n,l)=>n+money(l.credit??0),0)!==total)throw Error('SALES_JOURNAL_TOTAL');
+   const expected=new Map();
+   for(const line of i.items){
+    if(!line.itemId||!line.category)throw Error('ITEM_CLASSIFICATION_UNPROVEN');
+    if(!isPhysical(line))continue;
+    expected.set(line.itemId,(expected.get(line.itemId)||0)+qty(line.quantity));
+   }
+   const linked=stock.filter(r=>val(r).type==='out_sale'&&val(r).referenceType==='pos_invoice'&&val(r).sourceInvoiceId===id);
+   if(stock.some(r=>!linked.includes(r)&&['out_sale','out_adjustment','in_adjustment'].includes(val(r).type)))throw Error('NON_ATOMIC_STOCK_HISTORY');
+   if((byNumber.get(i.invoiceNumber)||[]).some(r=>val(r).type==='out_sale'&&!val(r).sourceInvoiceId&&!val(r).referenceId))throw Error('UNOWNED_STOCK_WITH_SAME_NUMBER');
+   result.warehouseEvidence=linked.every(r=>!!val(r).warehouseId)?'explicit':'requires_branch_or_single_warehouse_resolution';
+   result.dateDifferences=linked.filter(r=>val(r).date!==i.date).length;
+   const actual=new Map();let cost=0;
+   for(const r of linked){
+    const m=val(r);
+    if(!expected.has(m.itemId)||actual.has(m.itemId)||!Number.isFinite(m.balanceBefore)||!Number.isFinite(m.balanceAfter)||Math.abs(m.balanceBefore-m.balanceAfter-m.quantity)>1e-5)throw Error('STOCK_LINE_UNPROVEN');
+    actual.set(m.itemId,qty(m.quantity));const n=money(m.totalValue);if(n<0)throw Error('NEGATIVE_COST');cost+=n;
+   }
+   if(expected.size!==actual.size||[...expected].some(([id,q])=>actual.get(id)!==q))throw Error('STOCK_QUANTITY_MISMATCH');
+   if(cost>0){
+    if(costs.length!==1)throw Error('COGS_JOURNAL_COUNT');
+    const l=val(costs[0]).lines;
+    if(l.length!==2||l[0].accountCode!=='5101'||l[1].accountCode!=='1301'||money(l[0].debit)!==cost||money(l[1].credit)!==cost||money(l[0].credit??0)!==0||money(l[1].debit??0)!==0)throw Error('COGS_JOURNAL_MISMATCH');
+   }else if(costs.length)throw Error('ZERO_COST_JOURNAL_REVIEW');
+   const evidence={version:1,kind:cost>0?'posted_cogs':expected.size?'verified_zero_cost':'non_stock_service',physicalItemCount:expected.size,totalCost:cost/100,source:'atomic_pos_stock_movements'};
+   if(marker){
+    if(Object.keys(evidence).filter(k=>k!=='source').some(k=>marker[k]!==evidence[k])||!['atomic_pos_stock_movements','verified_legacy_stock_movements'].includes(marker.source))throw Error('EXISTING_MARKER_MISMATCH');
+    if(marker.source==='verified_legacy_stock_movements'&&(!marker.recovery||marker.recovery.costJournalId!==costs[0]?.record_id||!Array.isArray(marker.recovery.movementIds)||marker.recovery.movementIds.length!==linked.length||linked.some(r=>!marker.recovery.movementIds.includes(r.record_id))))throw Error('LEGACY_PROOF_MISMATCH');
+    result.category='verified';result.reason='EXACT_DOCUMENT_AND_COST_CHAIN';
+   }else if(!expected.size){
+    result.category='service_review';result.reason='NO_PHYSICAL_STOCK_REQUIRES_HISTORICAL_CLASSIFICATION';
+   }else if(result.dateDifferences||cost<=0||linked.some(r=>r.record_id!==val(r).id)||returns.get(id)?.length){
+    result.reason='LEGACY_EVIDENCE_EXTRA_REVIEW';
+   }else{
+    result.category='metadata_candidate';result.reason='EXACT_ID_QUANTITY_COST_AND_JOURNAL_MATCH';
+    result.proposal={costPostingEvidence:evidence,proofHash:digest({invoice:r,journals:related,stock:linked}),costJournalId:costs[0]?.record_id,movementIds:linked.map(r=>r.record_id)};
+   }
+  }catch(e){result.reason=e.message;}
+  cases.push(result);
+ }
+ const counts={},reasons={};for(const c of cases){counts[c.category]=(counts[c.category]||0)+1;reasons[c.reason]=(reasons[c.reason]||0)+1;}
+ return {posted:cases.length,recorded:cases.filter(c=>c.recorded).length,missing:cases.filter(c=>!c.recorded).length,counts,reasons,cases};
+}
+export function comprehensiveInvoiceAudit(entities){
+ const cost=assessInvoiceCostEvidence(entities);
+ const operational=assessWorkspaceRecords(entities);
+ const financial=assessFinancialChains(entities);
+ return {readOnly:true,createdAt:new Date().toISOString(),cost,operational,financial,disclaimer:'Indicators require reconciliation; no financial or stock corrections are performed by this audit.'};
+}

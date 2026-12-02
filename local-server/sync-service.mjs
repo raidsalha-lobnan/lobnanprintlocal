@@ -312,6 +312,13 @@ export class SyncService {
           // migration, never supplied or changed by a device sync command.
           if(val.legacyStockBasis&&!old?.value?.legacyStockBasis)
             throw new InputError('LEGACY_STOCK_BASIS_SERVER_ONLY',409);
+          // Older clients still send valid atomic posting bundles without the summary.
+          // Derive it only from the already validated atomic movement evidence.
+          if(actual===0&&val.isAccountingPosted===true&&command.atomicInvoiceId===change.id&&!val.costPostingEvidence){
+            const stock=command.changes.filter(c=>c.entity==='stockMovements').map(c=>c.value);
+            const totalCost=Math.round(stock.reduce((sum,m)=>sum+Math.round(Number(m.totalValue??0)*100),0))/100;
+            val={...val,costPostingEvidence:{version:1,kind:totalCost>0?'posted_cogs':stock.length?'verified_zero_cost':'non_stock_service',physicalItemCount:new Set(stock.map(m=>m.itemId)).size,totalCost,source:'atomic_pos_stock_movements'}};
+          }
           if(val.costPostingEvidence&&actual===0&&
              command.atomicInvoiceId!==change.id)
             throw new InputError('COST_POSTING_EVIDENCE_REQUIRES_ATOMIC_SALE',409);

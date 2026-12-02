@@ -394,7 +394,8 @@ export interface Invoice {
     kind: 'posted_cogs' | 'verified_zero_cost' | 'non_stock_service';
     physicalItemCount: number;
     totalCost: number;
-    source: 'atomic_pos_stock_movements';
+    source: 'atomic_pos_stock_movements' | 'verified_legacy_stock_movements';
+    recovery?: {proofHash:string;costJournalId:string;movementIds:string[];recoveredAt:string};
   };
   isAccountingPosted?: boolean; // هل تم ترحيل القيود وحركات المخزون؟
   postedAt?: string;
