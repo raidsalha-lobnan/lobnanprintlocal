@@ -1,3 +1,4 @@
+import {statementPdfFilename,periodReportPdfFilename} from './pdf-filename-policy.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -61,11 +62,7 @@ async function settingsAndRecords(pool,workspace,access){
  finally{client.release();}
 }
 export function officialStatementFilename(type,partyName,subName,fromDate,toDate,showItemDetails,showImages){
- const clean=v=>String(v??'').replace(/[\\/:*?"<>|\u0000-\u001f]/g,' - ').replace(/\s+/g,' ').trim().replace(/[ .]+$/g,'');
- const label=showImages?'تفصيلي بصور':showItemDetails?'تفصيلي':'مجمل';
- const date=v=>v?v.split('-').reverse().join('-'):'';
- const period=fromDate||toDate?(fromDate?'من '+date(fromDate):'من البداية')+' '+(toDate?'إلى '+date(toDate):'إلى اليوم'):'كامل الفترة';
- return 'كشف حساب '+label+' ('+clean(partyName+(subName?' - '+subName:'')).slice(0,130)+') - '+period+'.pdf';
+ return statementPdfFilename({kind:type==='employee_statement'?'employee':'party',primaryName:partyName,secondaryName:subName,fromDate,toDate,showItemDetails,showImages:type!=='employee_statement'&&showImages});
 }
 export async function generateOfficialReportPdf({pool,workspace,access,driveStorage,type,partyId,subPartyId='all',employeeId,fromDate,toDate,showItemDetails=true,showImages=true}){
  if(!supported.has(type))throw new Error('OFFICIAL_REPORT_TYPE_UNSUPPORTED');
@@ -129,7 +126,7 @@ export async function generateOfficialReportPdf({pool,workspace,access,driveStor
     throw new Error('OFFICIAL_REPORT_PDF_INVALID');
   const party=['customer_statement','supplier_statement'].includes(type)?snapshot.parties.find(p=>p.id===partyId):type==='employee_statement'?snapshot.employees.find(p=>p.id===employeeId):null;
   const sub=subPartyId&&subPartyId!=='all'?(snapshot.parties.find(p=>p.id===subPartyId)?.name||snapshot.invoices.find(inv=>inv.customerId===partyId&&inv.subCustomerId===subPartyId)?.subCustomerName||(subPartyId.startsWith('synth-sub-')?subPartyId.slice(10):'')):'';
-  return {pdf,filename:party?officialStatementFilename(type,party.name,sub,fromDate,toDate,showItemDetails,showImages):type+'_'+(fromDate||'all')+'_'+(toDate||'now')+'.pdf'};
+  return {pdf,filename:party?officialStatementFilename(type,party.name,sub,fromDate,toDate,showItemDetails,showImages):periodReportPdfFilename(type,{fromDate,toDate})};
  }finally{await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});}
 }
 

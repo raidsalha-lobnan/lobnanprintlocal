@@ -10,7 +10,7 @@ export function invoicePdfFilename(number:unknown,partyName:unknown,fallbackPart
  const party=clean(partyName)||fallbackParty;
  return (id+' - '+party).slice(0,180).replace(/[ .]+$/g,'')+'.pdf';
 }
-type NativePrintApi={renderPrintPdf?:(request:{windowName?:string})=>Promise<Uint8Array>;isElectron?:boolean};
+type NativePrintApi={savePdfDownload?:(request:{filename:string;bytes:Uint8Array})=>Promise<string>;renderPrintPdf?:(request:{windowName?:string})=>Promise<Uint8Array>;isElectron?:boolean};
 const nativePrintApi=()=> (globalThis as unknown as {electronAPI?:NativePrintApi}).electronAPI;
 let savingPrintDocument=false;
 
@@ -58,8 +58,10 @@ async function waitOriginalPrintResources(surface:HTMLElement){
  }));
  if(images.some(img=>!img.complete||!img.naturalWidth))throw Error('لم تكتمل إحدى صور المستند. أعد المحاولة بعد تحميلها.');
 }
-function downloadOriginalPdf(bytes:Uint8Array,filename:string){
+export async function downloadOriginalPdf(bytes:Uint8Array,filename:string){
  if(bytes.length<100||new TextDecoder().decode(bytes.subarray(0,5))!=='%PDF-')throw Error('PRINT_PDF_INVALID');
+ const api=nativePrintApi();
+ if(api?.savePdfDownload){await api.savePdfDownload({filename,bytes});return;}
  const url=URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:'application/pdf'}));
  const a=document.createElement('a');a.href=url;a.download=filename;
  document.body.appendChild(a);a.click();a.remove();
@@ -125,7 +127,7 @@ export async function renderReportSurfacePdf(root:HTMLElement):Promise<Blob>{
 export async function saveReportPdf(root:HTMLElement,options:ReportPdfOptions):Promise<void>{
  const name=(options.filename||'?????').replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').replace(/\.pdf$/i,'')+'.pdf';
  const bytes=await renderOriginalReportBytes(root,name.replace(/\.pdf$/i,''));
- downloadOriginalPdf(bytes,name);
+ await downloadOriginalPdf(bytes,name);
 }
 export function requirePdfRoot(selector:string,scope:ParentNode=document):HTMLElement{
  const roots=Array.from(scope.querySelectorAll<HTMLElement>(selector));

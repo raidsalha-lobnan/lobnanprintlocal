@@ -38,7 +38,7 @@ test('Official sales register HTML is exported without opening browser accountin
  });
  assert.equal(report.pdf.toString('ascii',0,5),'%PDF-');
  assert.ok(report.pdf.length>2000);
- assert.match(report.filename,/sales_report/);
+ assert.match(report.filename,/^تقرير المبيعات - من /);
 });
 test('Missing or unauthorized customer is rejected before any PDF generation',async()=>{
  await assert.rejects(generateOfficialReportPdf({
@@ -53,8 +53,8 @@ test('Security gate denies official PDF generation without accounting privilege'
 });
 
 test('statement filenames contain real name, type, child and selected period',()=>{
- assert.equal(officialStatementFilename('customer_statement','مطبعة','فرع 1','2026-11-01','2026-11-30',true,false),'كشف حساب تفصيلي (مطبعة - فرع 1) - من 01-11-2026 إلى 30-11-2026.pdf');
- assert.match(officialStatementFilename('customer_statement','عميل',null,'','',false,false),/كشف حساب مجمل/);
+ assert.equal(officialStatementFilename('customer_statement','مطبعة','فرع 1','2026-11-01','2026-11-30',true,false),'كشف حساب تفصيلي - مطبعة - فرع 1 - من 01-11-2026 إلى 30-11-2026.pdf');
+ assert.match(officialStatementFilename('customer_statement','عميل',null,'','',false,false),/كشف حساب إجمالي/);
 });
 test('official document PDF rejects unknown records before opening the PDF engine',async()=>{
  await assert.rejects(generateOfficialDocumentPdf({pool,workspace:'lobnan_main',access,kind:'voucher',id:'unknown'}),/OFFICIAL_DOCUMENT_NOT_AUTHORIZED/);

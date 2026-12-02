@@ -1,3 +1,4 @@
+import {statementPdfFilename,periodReportPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import React, { useEffect, useRef } from 'react';
 import { useAccounting } from '../context/AccountingContext';
 import { TelegramService, TelegramIncomingAction } from '../services/TelegramService';
@@ -377,7 +378,7 @@ ${salaryText ? `💰 الراتب: <b>${salaryText}</b>\n` : ''}${best.phone ? `
         const { blob, filename } = await createReportPdf({
           reportType:requestedReport,
           partyId:party.id,fromDate,toDate,
-          filename:'account_statement_'+party.code+'_'+(fromDate||'all')+'_'+(toDate||'now')+'.pdf'
+          filename:statementPdfFilename({primaryName:party.name,fromDate,toDate,showItemDetails:true,showImages:true})
         });
 
         const caption = 'كشف حساب تفصيلي: '+party.name+' — '+periodLabel;
@@ -434,7 +435,7 @@ ${salaryText ? `💰 الراتب: <b>${salaryText}</b>\n` : ''}${best.phone ? `
       try {
         const { blob, filename } = await createReportPdf({
           reportType:'customer_items',partyId:party.id,fromDate,toDate,
-          filename:'customer_items_'+party.code+'_'+(fromDate||'all')+'_'+(toDate||'now')+'.pdf'
+          filename:periodReportPdfFilename('customer_items',{name:party.name,fromDate,toDate})
         });
 
         const caption = `
@@ -489,7 +490,7 @@ ${salaryText ? `💰 الراتب: <b>${salaryText}</b>\n` : ''}${best.phone ? `
       try {
         const { blob, filename } = await createReportPdf({
           reportType:'treasuries_movement',fromDate,toDate,
-          filename:'treasuries_movement_'+(fromDate||'all')+'_'+(toDate||'now')+'.pdf'
+          filename:periodReportPdfFilename('treasuries_movement',{fromDate,toDate})
         });
 
         await TelegramService.sendDocument(
@@ -545,7 +546,7 @@ ${salaryText ? `💰 الراتب: <b>${salaryText}</b>\n` : ''}${best.phone ? `
           treasuries:treasuriesRef.current,autoPrint:false,
         });
         const blob=await captureOfficialSalesRegisterPdf(officialHtml);
-        const filename='sales_invoice_register_'+(fromDate||'all')+'_'+(toDate||'now')+'.pdf';
+        const filename=periodReportPdfFilename('sales_report',{fromDate,toDate});
 
         await TelegramService.sendDocument(
           blob,
@@ -592,7 +593,7 @@ ${salaryText ? `💰 الراتب: <b>${salaryText}</b>\n` : ''}${best.phone ? `
       try {
         const { blob, filename } = await createReportPdf({
           reportType:'purchases_report',fromDate,toDate,
-          filename:'purchases_register_'+(fromDate||'all')+'_'+(toDate||'now')+'.pdf',
+          filename:periodReportPdfFilename('purchases_report',{fromDate,toDate}),
         });
 
         await TelegramService.sendDocument(
@@ -632,7 +633,7 @@ ${salaryText ? `💰 الراتب: <b>${salaryText}</b>\n` : ''}${best.phone ? `
       try {
         const { blob, filename } = await createReportPdf({
           reportType:'inventory_report',
-          filename:'inventory_shortages_'+new Date().toISOString().slice(0,10)+'.pdf',
+          filename:periodReportPdfFilename('inventory_report'),
         });
 
         await TelegramService.sendDocument(
@@ -680,7 +681,7 @@ ${salaryText ? `💰 الراتب: <b>${salaryText}</b>\n` : ''}${best.phone ? `
       try {
         const { blob, filename } = await createReportPdf({
           reportType:'expenses_report',fromDate,toDate,
-          filename:'expense_register_'+(fromDate||'all')+'_'+(toDate||'now')+'.pdf',
+          filename:periodReportPdfFilename('expenses_report',{fromDate,toDate}),
         });
 
         await TelegramService.sendDocument(
@@ -735,7 +736,7 @@ ${salaryText ? `💰 الراتب: <b>${salaryText}</b>\n` : ''}${best.phone ? `
       try {
         const { blob, filename } = await createReportPdf({
           reportType:'employee_statement',employeeId:employee.id,fromDate,toDate,
-          filename:'employee_statement_'+employee.code+'_'+(fromDate||'all')+'_'+(toDate||'now')+'.pdf'
+          filename:statementPdfFilename({kind:'employee',primaryName:employee.name,fromDate,toDate,showItemDetails:true,showImages:false})
         });
 
         await TelegramService.sendDocument(

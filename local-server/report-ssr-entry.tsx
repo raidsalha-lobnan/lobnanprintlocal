@@ -1,3 +1,4 @@
+import {documentPdfFilename} from './pdf-filename-policy.mjs';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {ReportsView} from '../src/components/ReportsView';
@@ -43,14 +44,14 @@ export function renderReport(snapshot,options={}){
 export function renderDocument(snapshot:any,kind:string,record:any){
  globalThis.__reportSnapshot={...snapshot,selectedVoucherForPrint:kind==='voucher'?record:null,selectedPurchaseForPrint:kind==='purchase'?record:null,selectedReturnForPrint:kind==='purchaseReturn'?record:null,selectedSalesReturnForPrint:kind==='saleReturn'?record:null};
  try{
-  if(kind==='voucher')return {html:renderToStaticMarkup(React.createElement(VoucherPrintModal)),filename:(record.type==='payment'?'سند صرف - ':'سند قبض - ')+record.voucherNumber+'.pdf',script:"document.documentElement.dataset.printReady='true';",css:''};
+  if(kind==='voucher')return {html:renderToStaticMarkup(React.createElement(VoucherPrintModal)),filename:documentPdfFilename(record.type==='payment'?'سند صرف':'سند قبض',record.voucherNumber,undefined,record.date),script:"document.documentElement.dataset.printReady='true';",css:''};
   if(kind==='clearing'){
    const reversed=snapshot.debtClearings.some((r:any)=>r.reversesId===record.id);
    const status=record.reversesId?'قيد عكسي':reversed?(snapshot.debtClearings.some((r:any)=>r.replacesId===record.id)?'معدّل':'ملغى'):'معتمد';
    const html=renderToStaticMarkup(<div id="clearing-print-document" className="clearing-paper"><PrintHeader showBorder={false}/><div dangerouslySetInnerHTML={{__html:renderClearingBody(record,snapshot.settings.currency,status)}}/><div className="clr-sign"><div>توقيع الطرف الأول<span className="clr-line"/></div><div>توقيع الطرف الثاني<span className="clr-line"/></div><div>الختم والتوقيع<span className="clr-line"/><div className="clr-stamp"><OfficialStamp size="3.5cm"/></div></div></div><div className="clr-foot">تسوية محاسبية دون حركة نقدية أو بنكية.</div></div>);
    return {html,filename:clearingPdfFilename(record),script:"document.documentElement.dataset.printReady='true';",css:CLEARING_PRINT_CSS};
   }
-  if(['purchase','purchaseReturn','saleReturn'].includes(kind))return {html:renderToStaticMarkup(React.createElement(kind==='saleReturn'?SalesReturnPrintModal:PurchasePrintModal)),filename:invoicePdfFilename(record.returnNumber||record.invoiceNumber,record.customerName||record.supplierName),script:"document.documentElement.dataset.printReady='true';",css:''};
+  if(['purchase','purchaseReturn','saleReturn'].includes(kind))return {html:renderToStaticMarkup(React.createElement(kind==='saleReturn'?SalesReturnPrintModal:PurchasePrintModal)),filename:documentPdfFilename(kind==='saleReturn'?'مرتجع مبيعات':kind==='purchaseReturn'?'مرتجع مشتريات':'فاتورة مشتريات',record.returnNumber||record.invoiceNumber,record.customerName||record.supplierName,record.date),script:"document.documentElement.dataset.printReady='true';",css:''};
   if(kind!=='invoice')throw Error('OFFICIAL_DOCUMENT_KIND_INVALID');
   const html=renderToStaticMarkup(<div className="sales-invoice-print-root sales-invoice-portrait" dir="rtl"><div className="sales-invoice-print-wrap"><SalesInvoicePrintPage invoice={record} items={record.items||[]} startIndex={0} pageIndex={0} pageCount={1} currency={record.currencySymbol||snapshot.settings.currency} treasuries={snapshot.treasuries} compact={false} isDraft={false}/></div></div>);
   // Measure the same component's rows at physical A4 width after fonts load.
@@ -79,6 +80,6 @@ export function renderDocument(snapshot:any,kind:string,record:any){
    document.documentElement.dataset.printReady='true';
   })();
 `;
-  return {html,filename:invoicePdfFilename(record.invoiceNumber,formatInvoiceCustomerDisplay(record,snapshot.parties||[])),script,css:''};
+  return {html,filename:documentPdfFilename(record.workflowStatus==='quotation'?'عرض سعر':'فاتورة مبيعات',record.invoiceNumber,formatInvoiceCustomerDisplay(record,snapshot.parties||[]),record.date),script,css:''};
  }finally{globalThis.__reportSnapshot=null;}
 }

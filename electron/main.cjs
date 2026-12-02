@@ -60,9 +60,15 @@ function trusted(event){
   !sender||!sender.url.startsWith('file://'))
   throw Error('DESKTOP_UNTRUSTED_RENDERER');
 }
+const {savePdfToDownloads}=require('./pdf-download.cjs');
 const reportPrintWindows=new Map();
 function registerIpc(){
  let generatingReportPdf=false;
+ ipcMain.handle('lobnan:save-pdf-download',async(event,request)=>{
+  trusted(event);
+  if(typeof request?.filename!=='string'||!(request.bytes instanceof Uint8Array))throw Error('INVALID_PDF_SAVE_REQUEST');
+  return savePdfToDownloads(app.getPath('downloads'),request.filename,Buffer.from(request.bytes));
+ });
  // Restore Chromium keyboard ownership only for the already active main window.
  // Never activate a background window or expose arbitrary window control.
  ipcMain.handle('lobnan:restore-keyboard-focus',event=>{

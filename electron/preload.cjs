@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('electronAPI',{
  isElectron:true,
  sqliteLocalStorage:true,
  platform:process.platform,
+ savePdfDownload:(request)=>ipcRenderer.invoke('lobnan:save-pdf-download',request),
  renderPrintPdf:(request)=>ipcRenderer.invoke('lobnan:render-print-pdf',request),
  getReportA4Preview:()=>ipcRenderer.invoke('lobnan:report-a4-preview'),
  controlWindow:(action)=>ipcRenderer.invoke('lobnan:window-control',action),

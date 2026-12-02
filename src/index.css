@@ -3290,3 +3290,12 @@ div.a4-notes-box {
     page-break-after: avoid !important;
   }
 }
+
+/* PDF policy: do not rasterize decorative screen shadows. */
+@media print {
+ .report-a4-container, .report-a4-container *,
+ [data-lobnan-pdf-ancestor], [data-lobnan-pdf-surface], [data-lobnan-pdf-surface] * {
+  box-shadow: none !important;
+  text-shadow: none !important;
+ }
+}

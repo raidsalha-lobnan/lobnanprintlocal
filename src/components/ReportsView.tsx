@@ -1,3 +1,4 @@
+import {periodReportPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import {saveReportPdf,requirePdfRoot,printReportSurface} from '../utils/reportPdfEngine';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {accountStatementPdfFilename} from '../utils/accountStatementPdf';
@@ -298,14 +299,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
   const serverPdfInFlight=useRef(false);
   const handleDownloadDetailedStatementPdf = async () => {
     if(serverPdfInFlight.current)return;
-    let filename='تقرير محاسبي - '+activeReport+' - '+fromDate+' - '+toDate+'.pdf';
+    let filename=periodReportPdfFilename(activeReport,{fromDate,toDate});
     if(activeReport==='customer_statement'&&customerStatementData.party){
-      filename=accountStatementPdfFilename({primaryName:customerStatementData.party.name,secondaryName:selectedSubCustObj?.name,fromDate,toDate});
+      filename=accountStatementPdfFilename({primaryName:customerStatementData.party.name,secondaryName:selectedSubCustObj?.name,fromDate,toDate,showItemDetails:showStatementItemDetails,showImages:showStatementImageThumbnails});
     }else if(activeReport==='supplier_statement'&&supplierStatementData.party){
-      filename=accountStatementPdfFilename({primaryName:supplierStatementData.party.name,secondaryName:selectedSubSuppObj?.name,fromDate,toDate});
+      filename=accountStatementPdfFilename({primaryName:supplierStatementData.party.name,secondaryName:selectedSubSuppObj?.name,fromDate,toDate,showItemDetails:showStatementItemDetails,showImages:showStatementImageThumbnails});
     }else if(activeReport==='employee_statement'){
       const employee=employees.find(e=>e.id===selectedEmpId);
-      if(employee)filename=accountStatementPdfFilename({primaryName:employee.name,fromDate,toDate,kind:'employee'});
+      if(employee)filename=accountStatementPdfFilename({primaryName:employee.name,fromDate,toDate,kind:'employee',showItemDetails:showStatementItemDetails,showImages:false});
     }
     serverPdfInFlight.current=true;
     setServerPdfDownloading(true);

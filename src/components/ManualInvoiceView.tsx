@@ -1,3 +1,4 @@
+import {documentPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import {invoicePdfFilename} from '../utils/reportPdfEngine';
 import {ReportPdfButton} from './common/ReportPdfButton';
 import React, { useState, useRef, useEffect } from 'react';
@@ -286,7 +287,7 @@ export const ManualInvoiceView: React.FC = () => {
             <Save className="w-4 h-4" />
             <span>حفظ بالسجل</span>
           </button>
-          <ReportPdfButton filename={invoicePdfFilename(invoiceNumber,customerName)} selector="[data-pdf-document]" scope="[data-pdf-document]" includeFormValues />
+          <ReportPdfButton filename={documentPdfFilename('فاتورة يدوية',invoiceNumber,customerName,date)} selector="[data-pdf-document]" scope="[data-pdf-document]" includeFormValues />
             <button
             onClick={handlePrint}
             className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-sm shadow-sm transition-colors"

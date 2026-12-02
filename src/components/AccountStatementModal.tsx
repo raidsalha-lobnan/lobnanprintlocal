@@ -255,7 +255,7 @@ export const AccountStatementModal: React.FC = () => {
       ? currentParty?.name : undefined;
     const filename=accountStatementPdfFilename({
       primaryName,secondaryName,fromDate,toDate,
-      kind:statementMode==='employee'?'employee':'party'
+      kind:statementMode==='employee'?'employee':'party',showItemDetails,showImages:statementMode==='party'&&showImageThumbnailsInStatement
     });
     pdfInFlight.current=true;
     setServerPdfDownloading(true);

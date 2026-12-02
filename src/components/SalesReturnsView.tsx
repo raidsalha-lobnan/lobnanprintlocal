@@ -1,3 +1,4 @@
+import {documentPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import {invoicePdfFilename} from '../utils/reportPdfEngine';
 import {ReportPdfButton} from './common/ReportPdfButton';
 import React, { useState, useMemo } from 'react';
@@ -823,7 +824,7 @@ export const SalesReturnPrintModal:React.FC=()=>{
               </div>
 
               <div className="flex items-center gap-2">
-                {!pending&&<ReportPdfButton filename={invoicePdfFilename(selectedSalesReturnForPrint.returnNumber,selectedSalesReturnForPrint.customerName)} selector="[data-pdf-document]" scope="[data-pdf-document]" />}
+                {!pending&&<ReportPdfButton filename={documentPdfFilename('مرتجع مبيعات',selectedSalesReturnForPrint.returnNumber,selectedSalesReturnForPrint.customerName,selectedSalesReturnForPrint.date)} selector="[data-pdf-document]" scope="[data-pdf-document]" />}
                 <button
                   disabled={pending} onClick={() => {if(!pending)window.print();}}
                   className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
