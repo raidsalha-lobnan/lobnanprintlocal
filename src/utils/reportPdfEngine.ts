@@ -1,3 +1,4 @@
+import {preparePdfGallery} from '../../local-server/pdf-gallery-optimization.mjs';
 /** Save the original print document; HTML/CSS are the source of truth.
  * This module never recalculates totals, retypesets or rasterizes pages. */
 export type PdfPaper='a4'|'a4-landscape'|'a5'|'a5-landscape'|'thermal';
@@ -102,6 +103,19 @@ async function renderScopedPdf(doc:Document):Promise<Uint8Array>{
  const {renderBrowserPrintPdf}=await import('./browserPrintSurfacePdf');
  return renderBrowserPrintPdf(doc);
 }
+/** Local rollback applies without a new installer; physical printing stays untouched. */
+function compactPdfEnabled(){
+ if(import.meta.env.VITE_PDF_GALLERY_OPTIMIZE==='0')return false;
+ try{return localStorage.getItem('lobnan.pdf.gallery.original')!=='1';}catch{return true;}
+}
+async function renderCompactScopedPdf(scoped:ReturnType<typeof scopeOriginalPrint>){
+ if(!compactPdfEnabled())return renderScopedPdf(scoped.doc);
+ let prepared:Awaited<ReturnType<typeof preparePdfGallery>>;
+ try{prepared=await preparePdfGallery(scoped.surface);}
+ catch{return renderScopedPdf(scoped.doc);} // Original images have been restored.
+ try{return await renderScopedPdf(scoped.doc);}
+ finally{await prepared.restore();}
+}
 /** Same original-print PDF bytes for non-download consumers such as Telegram. */
 export async function renderReportSurfacePdf(root:HTMLElement):Promise<Blob>{
  if(savingPrintDocument)throw Error('هناك مستند قيد الحفظ حاليًا.');
@@ -111,7 +125,7 @@ export async function renderReportSurfacePdf(root:HTMLElement):Promise<Blob>{
  try{
   scoped=scopeOriginalPrint(root);
   await waitOriginalPrintResources(scoped.surface);
-  const bytes=await renderScopedPdf(scoped.doc);
+  const bytes=await renderCompactScopedPdf(scoped);
   if(bytes.length<100||new TextDecoder().decode(bytes.subarray(0,5))!=='%PDF-')throw Error('PRINT_PDF_INVALID');
   return new Blob([new Uint8Array(bytes)],{type:'application/pdf'});
  }finally{scoped?.restore();savingPrintDocument=false;}
@@ -126,7 +140,7 @@ export async function saveReportPdf(root:HTMLElement,options:ReportPdfOptions):P
   scoped=scopeOriginalPrint(root);
   await waitOriginalPrintResources(scoped.surface);
   scoped.doc.title=name.replace(/\.pdf$/i,'');
-  const bytes=await renderScopedPdf(scoped.doc);
+  const bytes=await renderCompactScopedPdf(scoped);
   downloadOriginalPdf(bytes,name);
  }finally{scoped?.restore();savingPrintDocument=false;}
 }
