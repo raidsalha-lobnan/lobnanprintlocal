@@ -163,7 +163,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                         return (
                         <React.Fragment key={`${row.id || 'party-row'}-${idx}`}>
                           <tr
-                            className={row.type === 'invoice' || row.type === 'receipt'
+                            className={['invoice', 'receipt', 'purchase', 'payment', 'sales_return', 'purchase_return'].includes(row.type)
                               ? 'statement-invoice-title font-bold'
                               : 'bg-white print:bg-white'}
                           >

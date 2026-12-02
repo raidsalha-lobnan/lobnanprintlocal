@@ -1418,18 +1418,6 @@ div.a4-notes-box {
   }
 }
 
-/* Dark blue invoice heading; keep every datum readable on screen and in print. */
-.report-table tbody > tr.statement-invoice-title,
-.report-table tbody > tr.statement-invoice-title > td {
-  background-color: #315779 !important;
-  color: #ffffff !important;
-  -webkit-print-color-adjust: exact !important;
-  print-color-adjust: exact !important;
-}
-.report-table tbody > tr.statement-invoice-title > td,
-.report-table tbody > tr.statement-invoice-title > td :is(div, span, b, strong, small) {
-  color: #ffffff !important;
-}
 @media print {
   .statement-stamp-only {
     direction: ltr !important;
@@ -2203,21 +2191,6 @@ div.a4-notes-box {
   .reports-header-title h1 { font-size: 9px !important; }
   .reports-pager-toolbar .report-pager-controls button { width: 18px !important; }
   .reports-pager-toolbar .reports-page-label { min-width: 55px !important; font-size: 9px !important; }
-}
-
-/* Statement invoice heading: every nested label, code, note and amount must
-   remain WHITE on the dark blue row in the live preview and printed PDF. */
-.report-table tbody > tr.statement-invoice-title,
-.report-table tbody > tr.statement-invoice-title > td,
-.report-table tbody > tr.statement-invoice-title > td * {
-  color: #fff !important;
-  -webkit-text-fill-color: #fff !important;
-}
-.report-table tbody > tr.statement-invoice-title,
-.report-table tbody > tr.statement-invoice-title > td {
-  background-color: #315779 !important;
-  -webkit-print-color-adjust: exact !important;
-  print-color-adjust: exact !important;
 }
 
 /* Readable reports sidebar: grow downwards, never wider than its existing grid
@@ -3233,4 +3206,66 @@ div.a4-notes-box {
   }
   .invoice-a5-paper:not(:last-child){break-after:page;page-break-after:always;}
   .invoice-a5-template{zoom:.7!important;}
+}
+
+/* Shared document palette: screen, native print, PDF and Telegram SSR. */
+:root {
+  --report-heading-bg: #c1d1e3;
+  --report-heading-ink: #172b45;
+  --report-rule: #64748b;
+}
+.report-table tbody > tr.statement-invoice-title,
+.report-table tbody > tr.statement-invoice-title > td,
+.report-table tbody > tr.employee-sales-invoice-heading,
+.report-table tbody > tr.employee-sales-invoice-heading > td {
+  background-color: var(--report-heading-bg) !important;
+  color: var(--report-heading-ink) !important;
+  border-color: #9db3ca !important;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+}
+.report-table tbody > tr.statement-invoice-title > td *,
+.report-table tbody > tr.employee-sales-invoice-heading > td * {
+  color: var(--report-heading-ink) !important;
+  -webkit-text-fill-color: var(--report-heading-ink) !important;
+}
+:is(.report-table, .report-sub-table) > thead,
+:is(.report-table, .report-sub-table) > thead > tr,
+:is(.report-table, .report-sub-table) > thead > tr > :is(th, td),
+.report-a4-container table > thead,
+.report-a4-container table > thead > tr,
+.report-a4-container table > thead > tr > :is(th, td) {
+  background: #ffffff !important;
+  color: #172b45 !important;
+  border-color: #cbd5e1 !important;
+  -webkit-text-fill-color: #172b45 !important;
+}
+:is(.report-table, .report-sub-table) > thead > tr > :is(th,td) *,
+.report-a4-container table > thead > tr > :is(th,td) * {
+  color: #172b45 !important;
+  -webkit-text-fill-color: #172b45 !important;
+}
+.report-table .invoice-financial-strip,
+.report-table .report-receipt-detail-row > td {
+  background: #ffffff !important;
+  border-top: 1px solid var(--report-rule) !important;
+  border-bottom: 1px solid var(--report-rule) !important;
+}
+:is(.report-table, .report-sub-table) > tfoot,
+.report-a4-container table > tfoot {
+  background: #ffffff !important;
+  border-top: 1px solid var(--report-rule) !important;
+  border-bottom: 1px solid var(--report-rule) !important;
+}
+:is(.report-table, .report-sub-table) > tfoot > tr > :is(td, th),
+.report-a4-container table > tfoot > tr > :is(td, th) {
+  background: #ffffff !important;
+  border-top: 1px solid var(--report-rule) !important;
+  border-bottom: 1px solid var(--report-rule) !important;
+}
+@media print {
+  .report-table tbody > tr.employee-sales-invoice-heading {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
 }

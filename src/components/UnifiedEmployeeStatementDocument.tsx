@@ -44,28 +44,7 @@ export const UnifiedEmployeeStatementDocument: React.FC<Props> = ({
   ] as const;
   return (
     <>
-      <style>{`
-        /* Highlight the entire sales invoice heading, on screen and A4 print. */
-        .employee-sales-invoice-heading,
-        .employee-sales-invoice-heading > td {
-          background-color: #173b50 !important;
-          color: #ffffff !important;
-          font-weight: 700;
-          -webkit-print-color-adjust: exact !important;
-          print-color-adjust: exact !important;
-        }
-        .employee-sales-invoice-heading * {
-          color: #ffffff !important;
-          -webkit-print-color-adjust: exact !important;
-          print-color-adjust: exact !important;
-        }
-        .employee-sales-invoice-heading > td {
-          border-color: #68829a !important;
-        }
-        @media print {
-          .employee-sales-invoice-heading { break-inside: avoid; }
-        }
-      `}</style>
+
       <PrintHeader />
       <div className="border-b-2 border-slate-900 pb-2">
         <div className="statement-document-heading text-center font-bold text-base mb-1.5 mt-2 text-slate-900 leading-relaxed">
@@ -113,7 +92,7 @@ export const UnifiedEmployeeStatementDocument: React.FC<Props> = ({
                   .filter(Boolean).join(' — ');
                 return (
                   <React.Fragment key={row.id + '-' + index}>
-                    <tr className={row.type === 'invoice' ? 'employee-sales-invoice-heading' : index % 2 ? 'bg-slate-50/40' : 'bg-white'}>
+                    <tr className={['invoice', 'purchase', 'receipt', 'payment', 'payroll_sheet'].includes(row.type) ? 'employee-sales-invoice-heading' : index % 2 ? 'bg-slate-50/40' : 'bg-white'}>
                       <td className="text-center text-slate-500 font-sans border-l border-slate-300">{index + 1}</td>
                       <td className="text-center text-slate-700 whitespace-nowrap border-l border-slate-300">{formatDateDisplay(row.date)}</td>
                       <td className="font-sans text-slate-800 border-l border-slate-300">

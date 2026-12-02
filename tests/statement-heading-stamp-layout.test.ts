@@ -5,10 +5,10 @@ import { readFileSync } from 'node:fs';
 const document = readFileSync(new URL('../src/components/UnifiedPartyStatementDocument.tsx', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
 
-test('invoice header row has dark print shading with readable white text', () => {
+test('invoice header row has light print shading with readable dark text', () => {
   assert.match(document, /statement-invoice-title font-bold/);
-  assert.match(css, /tr\.statement-invoice-title[\s\S]*?background-color:\s*#315779\s*!important/);
-  assert.match(css, /tr\.statement-invoice-title[\s\S]*?color:\s*#ffffff\s*!important/);
+  assert.match(css, /tr\.statement-invoice-title[\s\S]*?background-color:\s*var\(--report-heading-bg\)\s*!important/);
+  assert.match(css, /tr\.statement-invoice-title[\s\S]*?color:\s*var\(--report-heading-ink\)\s*!important/);
   assert.match(css, /-webkit-print-color-adjust:\s*exact\s*!important/);
 });
 

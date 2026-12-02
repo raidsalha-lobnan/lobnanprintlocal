@@ -72,7 +72,7 @@ test('one colored invoice heading; table, totals, and payment remain white compa
  const totals=html.indexOf('class="invoice-totals"');
  const meta=html.indexOf('class="invoice-meta"');
  assert.ok(heading>=0 && rows>heading && totals>rows && meta>totals);
- assert.match(html,/invoice-heading\{[^}]+background:#123f72/);
+ assert.match(html,/invoice-heading\{[^}]+background:#c1d1e3/);
  assert.match(html,/\.invoice-tail\{[^}]+background:white/);
  assert.match(html,/\.lines th,\.lines td\{[^}]+background:white/);
  assert.match(html,/\bwidth:41%/);

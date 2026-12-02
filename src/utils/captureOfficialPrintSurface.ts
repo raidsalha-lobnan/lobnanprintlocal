@@ -44,6 +44,7 @@ export async function captureOfficialPrintSurface(root: HTMLElement,signal?:Abor
       if(row.closest('thead')||row.closest('table.report-sub-table'))return false;
       const next=row.nextElementSibling as HTMLElement|null;
       if((row.classList.contains('statement-invoice-title')||
+          row.classList.contains('employee-sales-invoice-heading')||
           row.classList.contains('invoice-heading'))&&next?.tagName==='TR'&&
           (next.classList.contains('print-allow-break')||
            Boolean(next.querySelector('.report-subtable-cell,.report-images,.report-sub-table'))))
