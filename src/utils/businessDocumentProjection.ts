@@ -1,3 +1,4 @@
+import {isInvoicePaymentEvidence} from './invoicePaymentEvidence';
 import type {DebtClearingRecord,PaymentVoucher,ExpenseItem,PayrollSheet,Treasury,TreasuryTransaction} from '../types';
 
 const cents=(v:number)=>Math.round(v*100);
@@ -24,6 +25,11 @@ export function businessVouchers(rows:readonly PaymentVoucher[],expenses:readonl
  return rows.filter(v=>v.relatedDocType!=='invoice_revision'&&
   !(v.relatedDocType==='payroll_reversal'||v.relatedDocType==='payroll'&&cancelledPayroll.has(v.relatedDocId||''))&&
   !(v.relatedDocType==='expense_error_reversal'||v.relatedDocType==='expense_settlement'&&correctedExpense.has(v.relatedDocId||'')));
+}
+
+/** Registers only; keep full evidence available for audits and treasury history. */
+export function independentVouchers(rows:readonly PaymentVoucher[],expenses:readonly ExpenseItem[]=[],payrolls:readonly PayrollSheet[]=[]){
+ return businessVouchers(rows,expenses,payrolls).filter(v=>!isInvoicePaymentEvidence(v));
 }
 
 type Tx=TreasuryTransaction&{originalTransactionId?:string;cashierRevisionId?:string};

@@ -1,4 +1,5 @@
-import {businessVouchers,businessPayrolls,projectBusinessTreasury} from '../utils/businessDocumentProjection';
+import {invoiceVoucherOrigin} from '../utils/invoicePaymentEvidence';
+import {businessVouchers,independentVouchers,businessPayrolls,projectBusinessTreasury} from '../utils/businessDocumentProjection';
 import {financialStatementTotals} from '../utils/financialStatementTotals';
 import {isCashSupplier} from '../utils/cashSupplier';
 import {periodReportPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
@@ -123,6 +124,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
   } = useAccounting();
 
   const vouchers=React.useMemo(()=>businessVouchers(rawVouchers,expenses,payrollSheets),[rawVouchers,expenses,payrollSheets]);
+  const registerVouchers=React.useMemo(()=>independentVouchers(rawVouchers,expenses,payrollSheets),[rawVouchers,expenses,payrollSheets]);
   const invoices=React.useMemo(()=>allInvoices.filter(inv=>inv.workflowStatus!=='quotation'),[allInvoices]);
   const [activeReport, setActiveReport] = useState<ReportType>(initialReport || 'customer_statement');
   const reportsConsoleRef = useRef<HTMLDivElement>(null);
@@ -604,7 +606,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
   // REPORT 5: Detailed Receipt Vouchers (كشف تفصيلي سندات القبض)
   // -------------------------------------------------------------
   const receiptVouchersData = useMemo(() => {
-    return vouchers.filter(v => {
+    return registerVouchers.filter(v => {
       if (v.type !== 'receipt') return false;
       if (receiptTreasuryFilter !== 'all' && v.accountCode !== receiptTreasuryFilter && v.treasuryAccountCode !== receiptTreasuryFilter) return false;
       if (fromDate && v.date < fromDate) return false;
@@ -619,13 +621,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       }
       return true;
     }).sort((a, b) => b.date.localeCompare(a.date));
-  }, [vouchers, receiptTreasuryFilter, fromDate, toDate, searchQuery]);
+  }, [registerVouchers, receiptTreasuryFilter, fromDate, toDate, searchQuery]);
 
   // -------------------------------------------------------------
   // REPORT 6: Detailed Payment Vouchers (كشف تفصيلي سندات الصرف)
   // -------------------------------------------------------------
   const paymentVouchersData = useMemo(() => {
-    return vouchers.filter(v => {
+    return registerVouchers.filter(v => {
       if (v.type !== 'payment') return false;
       if (paymentTreasuryFilter !== 'all' && v.accountCode !== paymentTreasuryFilter && v.treasuryAccountCode !== paymentTreasuryFilter) return false;
       if (fromDate && v.date < fromDate) return false;
@@ -640,7 +642,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       }
       return true;
     }).sort((a, b) => b.date.localeCompare(a.date));
-  }, [vouchers, paymentTreasuryFilter, fromDate, toDate, searchQuery]);
+  }, [registerVouchers, paymentTreasuryFilter, fromDate, toDate, searchQuery]);
 
   // -------------------------------------------------------------
   // REPORT 7: Detailed Employee Statement (كشف حساب تفصيلي موظف)
@@ -769,8 +771,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
           opLabel = 'إلغاء سداد مشتريات';
         } else if ((tx.referenceType as string) === 'invoice_delete') {
           opLabel = 'إلغاء تحصيل فاتورة';
-        } else if (tx.referenceType === 'pos_sale' || tx.referenceType === 'invoice') {
-          opLabel = 'تحصيل مبيعات';
+        } else if (['pos_sale','sale','invoice'].includes(String(tx.referenceType))) {
+          opLabel = 'دفعة ضمن فاتورة مبيعات';
+        } else if (tx.referenceType === 'purchase') {
+          opLabel = 'دفعة ضمن فاتورة مشتريات';
         } else if (tx.type === 'transfer_in') {
           opLabel = 'تحويل وارد';
         } else if (tx.type === 'transfer_out') {
@@ -781,8 +785,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
           opLabel = 'سند صرف';
         } else if (tx.referenceType === 'expense') {
           opLabel = 'مصروفات نقدية';
-        } else if (tx.referenceType === 'purchase') {
-          opLabel = 'سداد مشتريات';
         } else if (tx.referenceType === 'payroll') {
           opLabel = 'صرف رواتب';
         } else if (tx.referenceType === 'advance') {
@@ -791,7 +793,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
           opLabel = isIncome ? 'إيداع نقدي' : 'سحب نقدي';
         }
 
-        const docNum = tx.voucherNumber || tx.referenceId || tx.id.slice(0, 10);
+        const linkedDoc=['pos_sale','sale','invoice'].includes(String(tx.referenceType))?invoices.find(i=>i.id===tx.referenceId)?.invoiceNumber:tx.referenceType==='purchase'?purchases.find(p=>p.id===tx.referenceId)?.invoiceNumber:undefined;
+        const docNum = linkedDoc || tx.voucherNumber || tx.referenceId || tx.id.slice(0, 10);
         const party = tx.partyName || (tx.targetTreasuryName ? `إلى/من: ${tx.targetTreasuryName}` : '-');
 
         // Deduplication tracking: Ensure an invoice is never duplicated across treasuries unless paid via two distinct receipts/vouchers
@@ -858,7 +861,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       rows.push({
         date: cleanDate,
         treasuryName: tObj?.name || 'الصندوق',
-        type: 'تحصيل مبيعات (كاشير)',
+        type: 'دفعة ضمن فاتورة مبيعات',
         docNumber: docNum,
         partyName: formatInvoiceCustomerDisplay(inv, parties),
         actualCurrency: curr,
@@ -877,7 +880,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       const isMatch = selectedTreasuryCode === 'all' || selectedTreasuryCode === vTreasuryCode;
       if (!isMatch) return;
 
-      const docNum = v.voucherNumber;
+      const origin=invoiceVoucherOrigin(v);
+      if(origin==='revision')return;
+      if(origin==='sale'&&(seenInvoiceNumbers.has(v.relatedDocId||'')||seenTxKeys.has(vTreasuryCode+'_'+(v.relatedDocId||''))))return;
+      if(origin==='purchase'&&seenTxKeys.has(vTreasuryCode+'_'+(v.relatedDocId||'')))return;
+      const docNum = origin==='sale'?invoices.find(i=>i.id===v.relatedDocId)?.invoiceNumber||v.voucherNumber:origin==='purchase'?purchases.find(p=>p.id===v.relatedDocId)?.invoiceNumber||v.voucherNumber:v.voucherNumber;
       if (seenTxKeys.has(`${vTreasuryCode}_${docNum}`)||seenTxKeys.has(vTreasuryCode+"_"+v.id)) return;
 
       const tObj = treasuries.find(t => t.accountCode === vTreasuryCode);
@@ -891,7 +898,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       rows.push({
         date: cleanDate,
         treasuryName: tObj?.name || 'الخزينة',
-        type: isReceipt ? 'سند قبض' : 'سند صرف',
+        type: origin==='sale'?'دفعة ضمن فاتورة مبيعات':origin==='purchase'?'دفعة ضمن فاتورة مشتريات':isReceipt ? 'سند قبض' : 'سند صرف',
         docNumber: docNum,
         partyName: v.partyName || '-',
         actualCurrency: curr,
@@ -953,7 +960,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       targetHoldings,
       currencyMovements
     };
-  }, [treasuries, selectedTreasuryCode, vouchers, rawVouchers,expenses,payrollSheets,invoices,fromDate,toDate]);
+  }, [treasuries, selectedTreasuryCode, vouchers, rawVouchers,expenses,payrollSheets,invoices,purchases,fromDate,toDate]);
 
   // -------------------------------------------------------------
   // Financial Statements Data (Income & Balance Sheet)

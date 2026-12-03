@@ -1,3 +1,4 @@
+import {isInvoicePaymentEvidence} from '../utils/invoicePaymentEvidence';
 import {buildFinancialOpening,financialOpeningCommandId,type FinancialOpeningRequest} from '../sync-next/financialOpeningPosting';
 import {buildPartyOpeningPosting,partyOpeningCommandId,signedPartyOpening,type OpeningRequest} from '../sync-next/partyOpeningPosting';
 import {nativeBalances} from '../utils/treasuryCurrencyBook';
@@ -8534,6 +8535,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const updatePaymentVoucher = (id: string, updates: Partial<PaymentVoucher>) => {
+    if(vouchers.some(v=>v.id===id&&isInvoicePaymentEvidence(v))){alert('هذه دفعة داخل الفاتورة، يتم تعديلها من الفاتورة نفسها.');return;}
     let finalVoucher: PaymentVoucher | null = null;
     setVouchers(prev => prev.map(v => {
       if (v.id !== id) return v;
@@ -8579,6 +8581,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
   const deletePaymentVoucher = (id: string) => {
+    if(vouchers.some(v=>v.id===id&&isInvoicePaymentEvidence(v))){alert('هذه دفعة داخل الفاتورة، لا يمكن حذفها كسند مستقل.');return;}
     if(vouchers.some(v=>v.id===id&&v.type==='payment'&&(v as PaymentVoucher&{postingVersion?:number}).postingVersion===2)){alert('يتطلب إلغاء سند الصرف المعتمد قيد عكس محاسبي؛ لا يمكن حذفه مباشرة.');return;}
     let remainingVouchers: PaymentVoucher[] = [];
     setVouchers(prev => {

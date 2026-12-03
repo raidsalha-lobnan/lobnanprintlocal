@@ -161,6 +161,50 @@ export function assessFinancialChains(data){
   if(['1101','1102'].some(code=>j.filter(l=>l.accountCode===code).reduce((n,l)=>n+(cents(l.credit??0)||0)-(cents(l.debit??0)||0),0)!==(amounts.get(code)||0)))continue;
   for(const r of related){embedded.add(id(r));verifiedEmbeddedPurchaseVouchers.push({id:id(r),purchaseId:pid,amount:val(r).baseAmount??val(r).amount});}
  }
+ // Embedded sales receipts require the exact source journal and treasury leg,
+ // not a second receipt journal. Any unmatched or duplicated evidence stays flagged.
+ for(const row of invoices){
+  const i=val(row),iid=id(row);
+  const related=vouchers.filter(r=>val(r).relatedDocType==='sale'&&val(r).relatedDocId===iid);
+  if(!related.length||!iid.startsWith('inv-pos-'))continue;
+  const js=(journalsByReference.get(iid)||[]).filter(r=>val(r).referenceType==='pos_invoice');
+  if(js.length!==1)continue;
+  const totals=new Map();let valid=true;
+  for(const r of related){
+   const v=val(r),vid=id(r),kind=v.paymentMethod==='cash'?'cash':'bank',code=kind==='cash'?'1101':'1102';
+   const n=cents(v.baseAmount??v.amount);
+   if(v.type!=='receipt'||v.partyId!==i.customerId||v.accountCode!=='4101'||v.currency!=='ILS'||Number(v.exchangeRate??1)!==1||n===null||n<=0||cents(v.amount)!==n||totals.has(code)||vid!=='vch-mini-'+iid.slice(8)+'-'+kind||(journalsByReference.get(vid)||[]).length){valid=false;break;}
+   const legs=(treasuryMovements.get(iid)||[]).filter(({treasury,movement:m})=>val(treasury).accountCode===v.treasuryAccountCode&&m.id==='tx-mini-'+iid.slice(8)+'-'+kind&&m.referenceType==='sale');
+   if(legs.length!==1){valid=false;break;}
+   const {treasury,movement:m}=legs[0];
+   if((val(treasury).type==='cash_box')!==(kind==='cash')||m.type!=='deposit'||m.currency!=='ILS'||cents(m.baseAmount)!==n||cents(m.amount)!==n){valid=false;break;}
+   totals.set(code,n);
+  }
+  const j=lines(js[0]);
+  if(!valid||j.reduce((n,l)=>n+(cents(l.debit??0)||0)-(cents(l.credit??0)||0),0)!==0)continue;
+  if(['1101','1102'].some(code=>j.filter(l=>l.accountCode===code).reduce((n,l)=>n+(cents(l.debit??0)||0)-(cents(l.credit??0)||0),0)!==(totals.get(code)||0)))continue;
+  for(const r of related)embedded.add(id(r));
+ }
+ // Invoice-revision receipt/payment evidence must match its exact correction
+ // group and the signed change in the selected treasury. Never hide a missing ledger.
+ for(const r of vouchers){
+  const v=val(r),vid=id(r),iid=v.relatedDocId;
+  if(v.relatedDocType!=='invoice_revision'||!iid||!invoicesById.has(iid)||(journalsByReference.get(vid)||[]).length)continue;
+  const suffix='-'+v.treasuryAccountCode;
+  if(!vid.startsWith('vch-revision-')||!vid.endsWith(suffix))continue;
+  const command=vid.slice('vch-revision-'.length,-suffix.length),group='revision-'+command;
+  const n=cents(v.baseAmount??v.amount),signed=v.type==='receipt'?n:v.type==='payment'?-n:null;
+  if(n===null||n<=0||signed===null||v.currency!=='ILS'||Number(v.exchangeRate??1)!==1||cents(v.amount)!==n)continue;
+  const legs=(treasuryMovements.get(iid)||[]).filter(({treasury,movement:m})=>val(treasury).accountCode===v.treasuryAccountCode&&m.id==='tt-'+command+suffix&&m.referenceType==='invoice'&&m.notes===group);
+  const js=(journalsByReference.get(iid)||[]).filter(x=>val(x).referenceType==='invoice_correction'&&val(x).correctionGroupId===group&&val(x).correctionKind==='financial'&&val(x).approvedRevision===true&&val(x).internalCorrection===true);
+  if(legs.length!==1||js.length!==1)continue;
+  const {treasury,movement:m}=legs[0],code=val(treasury).type==='cash_box'?'1101':'1102';
+  if(m.type!==(signed>0?'deposit':'withdrawal')||cents(m.amount)!==n||Math.abs(cents(m.baseAmount))!==n||m.currency!=='ILS')continue;
+  const siblings=vouchers.filter(x=>val(x).relatedDocType==='invoice_revision'&&val(x).relatedDocId===iid&&id(x).startsWith('vch-revision-'+command+'-')&&val(x).treasuryAccountCode===v.treasuryAccountCode);
+  if(siblings.length!==1)continue;
+  const ledger=lines(js[0]).filter(l=>l.accountCode===code).reduce((a,l)=>a+(cents(l.debit??0)||0)-(cents(l.credit??0)||0),0);
+  if(ledger===signed)embedded.add(vid);
+ }
  for(const vrow of vouchers){
   const v=val(vrow),voucherId=id(vrow),related=journalsByReference.get(voucherId)||[];
   const matched=related.filter(j=>val(j).referenceType===v.type);

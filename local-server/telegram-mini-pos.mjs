@@ -527,7 +527,7 @@ export class TelegramMiniPos {
    validateAtomicInvoicePosting(command);
    // authorization checks original user access and constrains derived ledger effects
    await authorizeCommand(this.pool,this.workspace,auth.access,command,{trustedTelegramMiniSale:true});
-   const receipt=await this.syncService.pushInTx(this.workspace,command,auth.user.id,client);
+   const receipt=await this.syncService.pushInTx(this.workspace,command,auth.user.id,client,null,false,null,null,null,true);
    const invoice=receipt.changes.find(x=>x.entity==='invoices'&&x.id===invoiceId)?.value;
    if(!invoice||!/^INV-\d+$/.test(invoice.invoiceNumber))
     fail('MINI_POS_OFFICIAL_RECEIPT_MISSING',503);

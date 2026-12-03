@@ -1,3 +1,4 @@
+import {isInvoicePaymentEvidence} from './invoice-payment-evidence.compiled.mjs';
 // Receipt Telegram messages are constructed strictly from the PostgreSQL
 // transaction snapshot saved in sync_telegram_outbox.changes. Never read a
 // party's *later* balance: a delayed/retried message must show the balance
@@ -40,7 +41,7 @@ const asOfDate=(value)=>{
  * Otherwise a delayed Telegram retry could show a later customer balance.
  */
 export async function receiptTelegramOutboxChanges(client,workspace,changes){
- const revisions=changes.filter(x=>x.entity==='vouchers'&&
+ const revisions=changes.filter(x=>x.entity==='vouchers'&&!isInvoicePaymentEvidence(x.value)&&
   x.value?.type==='receipt'&&x.value?.employeePostingVersion!==3&&x.value?.expensePostingVersion!==1&&Number(x.version)>1);
  if(!revisions.length)return changes;
  if(revisions.length!==1)throw Error('TELEGRAM_RECEIPT_MULTIPLE_DOCUMENTS');
@@ -80,7 +81,7 @@ export async function receiptTelegramOutboxChanges(client,workspace,changes){
 export function approvedReceiptTelegramText(row){
  const changes=Array.isArray(row?.changes)?row.changes:[];
  const receipts=changes.filter(x=>
-  x.entity==='vouchers'&&x.value?.type==='receipt'&&x.value?.employeePostingVersion!==3&&x.value?.expensePostingVersion!==1&&Number(x.version)>=1);
+  x.entity==='vouchers'&&!isInvoicePaymentEvidence(x.value)&&x.value?.type==='receipt'&&x.value?.employeePostingVersion!==3&&x.value?.expensePostingVersion!==1&&Number(x.version)>=1);
  if(!receipts.length)return null;
  if(receipts.length!==1)throw Error('TELEGRAM_RECEIPT_MULTIPLE_DOCUMENTS');
  const voucher=receipts[0].value;

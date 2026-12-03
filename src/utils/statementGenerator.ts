@@ -1,4 +1,4 @@
-import {businessClearings,businessVouchers} from './businessDocumentProjection';
+import {businessClearings,independentVouchers} from './businessDocumentProjection';
 import {
   Party,
   Invoice,
@@ -302,12 +302,12 @@ export function generateAccountStatement(params: {
         allTx.push({
           id: `${inv.id}-pmt`,
           date: inv.date,
-          refNum: `PAY-${inv.invoiceNumber}`,
+          refNum: inv.invoiceNumber,
           createdAt: inv.createdAt,
           sourceInvoiceId: inv.id,
           type: 'receipt',
           category: 'receipt',
-          typeLabel: 'سند قبض',
+          typeLabel: 'دفعة ضمن فاتورة مبيعات',
           description: `سداد قيمة الفاتورة (${pmtMethodLabel})`,
           paymentMethod: inv.paymentMethod,
           paymentMethodLabel: pmtMethodLabel,
@@ -432,12 +432,12 @@ export function generateAccountStatement(params: {
         allTx.push({
           id: `${pur.id}-pmt`,
           date: pur.date,
-          refNum: `DISB-${pur.invoiceNumber}`,
+          refNum: pur.invoiceNumber,
           createdAt: (pur as PurchaseInvoice & {createdAt?:string}).createdAt,
           sourceInvoiceId: pur.id,
           type: 'payment',
           category: 'disbursement',
-          typeLabel: 'سند صرف',
+          typeLabel: 'دفعة ضمن فاتورة مشتريات',
           description: `سداد قيمة مشتريات للطرف (${pur.paymentMethod === 'cash' ? 'نقداً' : 'تحويل بنكي'})`,
           paymentMethod: pur.paymentMethod,
           paymentMethodLabel: pur.paymentMethod === 'cash' ? 'نقداً (الصندوق)' : 'تحويل بنكي',
@@ -502,11 +502,7 @@ export function generateAccountStatement(params: {
   });
 
   // 6. Payment & Receipt Vouchers (سندات القبض والصرف)
-  businessVouchers(vouchers).forEach(vch => {
-    // Avoid double-counting invoice-generated immediate payment receipts or purchase payments
-    if (vch.id.startsWith('vch-inv-') || vch.id.startsWith('vch-pur-') || (vch.relatedDocType==='sale'&&invoices.some(i=>i.id===vch.relatedDocId)) || (vch.relatedDocType==='purchase'&&purchases.some(p=>p.id===vch.relatedDocId))) {
-      return;
-    }
+  independentVouchers(vouchers).forEach(vch => {
 
     const subTarget=party.isSubCustomer?party:targetSubCustObj;
     const parentId=party.isSubCustomer?subCustomerParentId(party):party.id;
@@ -1061,10 +1057,8 @@ export function generateEmployeeStatement(params: {
   });
 
   // 5. Payment & Receipt Vouchers (سندات الصرف والقبض المرتبطة برقم الموظف)
-  businessVouchers(vouchers).forEach(vch => {
-    if(vch.relatedDocType==='payroll'||vch.relatedDocType==='payroll_reversal'||vch.relatedDocType==='sale'&&invoices.some(i=>i.id===vch.relatedDocId))return;
-    // Linked purchase payments are already represented in the purchase document.
-    if(vch.relatedDocType==='purchase'&&purchases.some(p=>p.id===vch.relatedDocId))return;
+  independentVouchers(vouchers).forEach(vch => {
+    if(vch.relatedDocType==='payroll'||vch.relatedDocType==='payroll_reversal')return;
     const matches = vch.partyType ? vch.partyType==='employee'&&(vch.employeeId||vch.partyId)===empId : isMatched(vch.partyId, vch.partyName, vch.description, vch.employeeId);
     if (!matches) return;
 
@@ -1188,7 +1182,7 @@ export function generateEmployeeStatement(params: {
         allTx.push({
           id: `${inv.id}-pmt`,
           date: inv.date,
-          refNum: `PAY-${inv.invoiceNumber}`,
+          refNum: inv.invoiceNumber,
           type: 'receipt',
           typeLabel: 'سداد فاتورة مبيعات',
           description: `سداد فوري على فاتورة مبيعات ${inv.invoiceNumber} (${inv.paymentMethod === 'cash' ? 'نقداً' : 'تحويل'})`,
@@ -1293,7 +1287,7 @@ export function generateEmployeeStatement(params: {
       allTx.push({
         id: `${p.id}-pmt`,
         date: p.date,
-        refNum: `PAY-${p.invoiceNumber}`,
+        refNum: p.invoiceNumber,
         type: 'payment_disbursement',
         typeLabel: 'سداد قيمة مشتريات للموظف',
         description: `سداد وصرف قيمة مشتريات ${p.invoiceNumber}`,

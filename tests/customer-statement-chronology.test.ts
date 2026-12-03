@@ -63,7 +63,7 @@ test('an immediate invoice payment stays after its parent invoice on the same da
  const later=invoice(13,'2026-11-17');
  const actual=statement([later,paid]);
  assert.deepEqual(actual.rows.map(r=>r.referenceNumber),
-   ['INV-0012','PAY-INV-0012','INV-0013']);
+   ['INV-0012','INV-0012','INV-0013']);
  assert.deepEqual(actual.rows.map(r=>r.runningBalance),[12,0,13]);
  assert.equal(actual.totalDebit,25);
  assert.equal(actual.totalCredit,12);

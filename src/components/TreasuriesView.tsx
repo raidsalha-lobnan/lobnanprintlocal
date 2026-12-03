@@ -1,3 +1,4 @@
+import {isInvoicePaymentEvidence} from '../utils/invoicePaymentEvidence';
 import {projectBusinessTreasury} from '../utils/businessDocumentProjection';
 import {verifiedCurrencyIssueMinor,nativeBalances} from '../utils/treasuryCurrencyBook';
 import React, { useState, useMemo } from 'react';
@@ -42,7 +43,7 @@ export const TreasuriesView: React.FC = () => {
     transferBetweenTreasuries,
     executeTreasuryOperation,
     setSelectedVoucherForPrint,
-    vouchers,expenses,payrollSheets,
+    vouchers,expenses,payrollSheets,invoices,purchases,
     settings,
     journalEntries,
     currencies
@@ -1216,6 +1217,10 @@ export const TreasuriesView: React.FC = () => {
                         const actualAmt = tx.actualAmount ?? tx.amount;
                         const rate = tx.exchangeRate || 1.0;
                         const baseAmt = Math.abs(tx.baseAmount ?? tx.amount);
+                        const source=String(tx.referenceType);
+                        const sale=['pos_sale','sale','invoice'].includes(source),purchase=source==='purchase';
+                        const linkedNumber=sale?invoices.find(i=>i.id===tx.referenceId)?.invoiceNumber:purchase?purchases.find(p=>p.id===tx.referenceId)?.invoiceNumber:undefined;
+                        const printableVoucher=vouchers.find(v=>v.voucherNumber===tx.voucherNumber&&!isInvoicePaymentEvidence(v));
 
                         return (
                           <tr key={`tr-tx-${tx.id || idx}-${idx}`} className="hover:bg-slate-50 transition-colors">
@@ -1223,12 +1228,12 @@ export const TreasuriesView: React.FC = () => {
                             <td className="p-2 font-sans whitespace-nowrap">
                               {tx.type === 'deposit' && (
                                 <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                  إيداع
+                                  {sale?'دفعة ضمن فاتورة مبيعات':'إيداع'}
                                 </span>
                               )}
                               {tx.type === 'withdrawal' && (
                                 <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                                  صرف / سحب
+                                  {purchase?'دفعة ضمن فاتورة مشتريات':'صرف / سحب'}
                                 </span>
                               )}
                               {tx.type === 'transfer_in' && (
@@ -1245,12 +1250,11 @@ export const TreasuriesView: React.FC = () => {
                             <td className="p-2 font-sans text-slate-800">
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 <span className="line-clamp-1">{tx.description}</span>
-                                {tx.voucherNumber && (
+                                {(sale||purchase)?<span className="font-mono text-[10px] text-slate-600">{linkedNumber||tx.voucherNumber||tx.referenceId}</span>:printableVoucher && (
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      const v = vouchers.find(vch => vch.voucherNumber === tx.voucherNumber);
-                                      if (v) setSelectedVoucherForPrint(v);
+                                      setSelectedVoucherForPrint(printableVoucher);
                                     }}
                                     className="font-mono text-[10px] text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-1.5 py-0.5 rounded border border-indigo-200 flex items-center gap-1 transition-colors cursor-pointer"
                                     title="معاينة وطباعة السند المالي"

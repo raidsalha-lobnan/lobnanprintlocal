@@ -1,3 +1,4 @@
+import {isInvoicePaymentEvidence} from './invoice-payment-evidence.compiled.mjs';
 import {invoiceTelegramReceipt,splitInvoiceTelegramReceipt} from './telegram-invoice-format.mjs';
 import {approvedReceiptTelegramText} from './telegram-receipt-format.mjs';
 import {cashierDocumentChanges,cashierDocumentTelegramReceipt} from './telegram-cashier-document.mjs';
@@ -19,6 +20,7 @@ export const telegramRelevantChanges=(changes)=>{
   ['purchases','expenses'].includes(c.entity)&&(c.value?.source==='telegram-mini'||c.entity==='expenses'&&c.value?.expensePostingVersion===1));
  return changes.filter(c=>{
  if(!ENTITIES.has(c.entity))return false;
+ if(c.entity==='vouchers'&&isInvoicePaymentEvidence(c.value))return false;
  // One concise business notice for a mini purchase/expense: linked journals,
  // stock receipts, vouchers and treasury activity belong to that one action.
  if(isMiniFinancial&&!['purchases','expenses'].includes(c.entity))return false;

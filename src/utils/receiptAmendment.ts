@@ -1,3 +1,4 @@
+import {isInvoicePaymentEvidence} from './invoicePaymentEvidence';
 import type {PaymentVoucher,Party,Treasury,TreasuryTransaction} from '../types';
 import type {StoredRecord,SyncCommand,JsonObject} from '../sync-next/types';
 import {MAIN_CASH_TREASURY_CODE} from './treasuryCodes';
@@ -47,6 +48,7 @@ export function buildReceiptAmendment(records:StoredRecord[],
  voucherId:string,localBaseline:PaymentVoucher,draft:EditableReceipt,
  commandId:string):SyncCommand {
  const {row:vr,value:old}=getRow<PaymentVoucher>(records,'vouchers',voucherId);
+ if(isInvoicePaymentEvidence(old))throw Error('هذه دفعة داخل الفاتورة؛ يتم تعديلها من الفاتورة نفسها.');
  if(old.type!=='receipt'||old.voucherNumber!==localBaseline.voucherNumber||
     old.amount!==localBaseline.amount||
     old.partyId!==localBaseline.partyId||

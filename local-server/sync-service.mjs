@@ -1,3 +1,5 @@
+import {validateNewPurchasePaymentEvidence} from './purchase-payment-evidence.mjs';
+import {invoiceVoucherOrigin,isInvoicePaymentEvidence} from './invoice-payment-evidence.compiled.mjs';
 import {validateFinancialOpeningCommand} from './financial-opening-validation.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {validatePartyOpeningCommand} from './party-opening-validation.mjs';
@@ -101,9 +103,11 @@ export class SyncService {
     return this.withTx(client=>this.pushInTx(workspace,command,actorId,client));
   }
   // Internal only: must be called inside an open PostgreSQL transaction.
-  async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null,trustedCashierRevision=null) {
+  async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null,trustedCashierRevision=null,trustedMiniSale=false) {
     validateCommand(command,workspace,trustedInvoiceDeletion);
     validateAtomicInvoicePosting(command);
+    if(command.miniSaleSettlement===true&&trustedMiniSale!==true)throw new InputError('MINI_SALE_SETTLEMENT_REQUIRES_SERVER',403);
+    const internalReceipt=c=>c?.entity==='vouchers'&&((trustedMiniSale===true&&command.miniSaleSettlement===true&&invoiceVoucherOrigin(c.value)==='sale'&&c.value.relatedDocId===command.atomicInvoiceId)||(authorizedRevisionInvoiceId&&invoiceVoucherOrigin(c.value)==='revision'&&c.value.relatedDocId===authorizedRevisionInvoiceId));
     const hash=fingerprint(command);
     // Only the internal, already-authorized Telegram purchase worker may
     // reconcile legacy warehouse presentation maps after a true stock receipt.
@@ -132,13 +136,14 @@ export class SyncService {
       await validatePartyOpeningCommand(client,workspace,command);
       await validateFinancialOpeningCommand(client,workspace,command);
       const employeeFinancial=await validateEmployeeFinancialCommand(client,workspace,command);
-      if(!expenseFinancial&&!employeeFinancial&&command.changes.some(c=>c.entity==='vouchers'&&c.expectedVersion===0&&c.value?.type==='receipt') && command.changes.length!==1)
+      if(!expenseFinancial&&!employeeFinancial&&command.changes.some(c=>c.entity==='vouchers'&&c.expectedVersion===0&&c.value?.type==='receipt'&&!internalReceipt(c)) && command.changes.length!==1)
         throw new InputError('RECEIPT_SERVER_ATOMIC_POSTING_REQUIRES_SINGLE_VOUCHER',422);
       const partyOnlyBulk=command.changes.length>10 &&
         command.changes.every(change=>change.entity==='parties');
       if(partyOnlyBulk) throw new InputError('BULK_PARTY_SNAPSHOT_REJECTED_USE_LEDGER_RECONCILIATION',409);
       await validateAtomicReturnFromSnapshot(client,workspace,command);
       const returnClaim=await claimAtomicReturn(client,workspace,command);
+      validateNewPurchasePaymentEvidence(command);
       const purchaseClaim=await claimNewPurchase(client,workspace,command);
       let nextInvoice=Number(ws.rows[0].next_invoice);
       const applied=[];
@@ -150,6 +155,15 @@ export class SyncService {
       for(const change of command.changes) {
         const previous=await client.query('SELECT version,value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',[workspace,change.entity,change.id]);
         const old=previous.rows[0]; const actual=old?Number(old.version):0;
+        if(change.entity==='vouchers'){
+          if(actual>0&&isInvoicePaymentEvidence(old?.value)&&!isDeepStrictEqual(old.value,change.value)&&!isTrustedDeletion(trustedInvoiceDeletion,change))throw new InputError('INVOICE_PAYMENT_EVIDENCE_REQUIRES_SOURCE_DOCUMENT',409);
+          const origin=invoiceVoucherOrigin(change.value);
+          if(actual>0&&origin&&!isInvoicePaymentEvidence(old?.value))throw new InputError('VOUCHER_ORIGIN_IMMUTABLE',409);
+          if(actual===0&&origin){
+            const purchase=origin==='purchase'&&((command.changes.some(c=>c.entity==='purchases'&&c.id===change.value.relatedDocId&&c.expectedVersion===0&&c.value))||(trustedCashierRevision?.entity==='purchases'&&trustedCashierRevision.id===change.value.relatedDocId));
+            if(!purchase&&!internalReceipt(change))throw new InputError('INVOICE_PAYMENT_EVIDENCE_REQUIRES_SOURCE_DOCUMENT',409);
+          }
+        }
         if(['invoices','purchases','vouchers'].includes(change.entity) && old && old.value===null && change.value!==null)throw new InputError('DELETED_INVOICE_CANNOT_BE_RESURRECTED',409);
         if(change.entity==='debtClearings'&&(old?.value?.transferVersion===2||change.value?.transferVersion===2)&&
           (authorizedAccountTransferId!==change.id||actual!==0))
@@ -431,7 +445,7 @@ export class SyncService {
         applied.push({entity:change.entity,id:change.id,value:val,version:actual+1,...(isTrustedDeletion(trustedInvoiceDeletion,change)?{deletionScope:{branchId:old.value.branchId||trustedInvoiceDeletion.branchId||null,companyId:old.value.companyId||trustedInvoiceDeletion.companyId||null}}:{})});
         if(registryEdit)await applyRegistryItemChanges(client,workspace,registryEdit.itemChanges,applied);
         if(change.entity==='vouchers'&&actual===0&&val?.type==='receipt'){
-          if(!expenseFinancial&&!employeeFinancial)await postNewCustomerReceipt(client,workspace,val,applied);
+          if(!expenseFinancial&&!employeeFinancial&&!internalReceipt(change))await postNewCustomerReceipt(client,workspace,val,applied);
         }
         if(change.entity==='vouchers'&&actual===0&&val?.type==='payment'&&val.voucherNumber==='AUTO-PAYMENT')await postNewSupplierPayment(client,workspace,val,applied);
       }

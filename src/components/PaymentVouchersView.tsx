@@ -1,4 +1,4 @@
-import {businessVouchers} from '../utils/businessDocumentProjection';
+import {independentVouchers} from '../utils/businessDocumentProjection';
 import React, { useState, useMemo } from 'react';
 import { DateInput } from '../components/common/DateInput';
 import { useAccounting } from '../context/AccountingContext';
@@ -34,7 +34,7 @@ export const PaymentVouchersView: React.FC = () => {
 
   // Payment vouchers only
   const paymentVouchers = useMemo(() => {
-    return businessVouchers(vouchers,expenses,payrollSheets).filter(v => v.type === 'payment');
+    return independentVouchers(vouchers,expenses,payrollSheets).filter(v => v.type === 'payment');
   }, [vouchers,expenses,payrollSheets]);
 
   // Filters & Search
