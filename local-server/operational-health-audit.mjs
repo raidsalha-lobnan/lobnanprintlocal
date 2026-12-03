@@ -31,6 +31,8 @@ export function assessWorkspaceRecords(entities){
   const employeeIds=new Set(get('employees').map(id));
   const inventoryIds=new Set(get('inventory').map(id));
   const invoiceIds=new Set(invoices.map(id));
+  const provedJournals=new Set((entities.verifiedDeletedInvoices||[]).flatMap(p=>p.journalIds));
+  const provedMovements=new Set((entities.verifiedDeletedInvoices||[]).flatMap(p=>p.movementIds));
   const invoiceNumbers=new Map(),journalByInvoice=new Map();
   for(const row of invoices){
     const v=record(row),num=code(v.invoiceNumber),rec=id(row);
@@ -73,7 +75,7 @@ export function assessWorkspaceRecords(entities){
       add('high','UNBALANCED_JOURNAL','journalEntries',rec,{differenceCents:cents(debit)-cents(credit)});
     if(['pos_invoice','cogs'].includes(j.referenceType)){
       if(!j.referenceId||!invoiceIds.has(j.referenceId))
-        add('review','JOURNAL_INVOICE_ID_NOT_FOUND','journalEntries',rec,{referenceType:j.referenceType,relatedId:j.referenceId});
+        {if(!provedJournals.has(rec))add('review','JOURNAL_INVOICE_ID_NOT_FOUND','journalEntries',rec,{referenceType:j.referenceType,relatedId:j.referenceId});}
       else{
         const current=journalByInvoice.get(j.referenceId)||{pos_invoice:0,cogs:0};
         current[j.referenceType]++;
@@ -94,7 +96,7 @@ export function assessWorkspaceRecords(entities){
       add('review','STOCK_ITEM_REFERENCE_MISSING','stockMovements',rec,{relatedId:v.itemId});
     if(!Number.isFinite(Number(v.quantity))||Number(v.quantity)<0)
       add('high','INVALID_STOCK_QUANTITY','stockMovements',rec);
-    if(v.sourceInvoiceId&&!invoiceIds.has(v.sourceInvoiceId))
+    if(v.sourceInvoiceId&&!invoiceIds.has(v.sourceInvoiceId)&&!provedMovements.has(rec))
       add('review','EXPLICIT_STOCK_INVOICE_REFERENCE_MISSING','stockMovements',rec,{relatedId:v.sourceInvoiceId});
   }
   const byType={};const bySeverity={};

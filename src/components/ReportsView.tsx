@@ -1,3 +1,4 @@
+import {financialStatementTotals} from '../utils/financialStatementTotals';
 import {isCashSupplier} from '../utils/cashSupplier';
 import {periodReportPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import {saveReportPdf,requirePdfRoot,printReportSurface} from '../utils/reportPdfEngine';
@@ -945,49 +946,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
   // -------------------------------------------------------------
   // Financial Statements Data (Income & Balance Sheet)
   // -------------------------------------------------------------
-  const revBookstore = accounts.find(a => a.code === '4101')?.balance || 0;
-  const revPrinting = accounts.find(a => a.code === '4102')?.balance || 0;
-  const revServices = accounts.find(a => a.code === '4103')?.balance || 0;
-  const totalRevenues = revBookstore + revPrinting + revServices;
-
-  const cogsBookstore = accounts.find(a => a.code === '5101')?.balance || 0;
-  const cogsPrinting = accounts.find(a => a.code === '5102')?.balance || 0;
-  const totalCogs = cogsBookstore + cogsPrinting;
-
-  const grossProfit = totalRevenues - totalCogs;
-
-  const expSalaries = accounts.find(a => a.code === '5201')?.balance || 0;
-  const expRent = accounts.find(a => a.code === '5202')?.balance || 0;
-  const expMaintenance = accounts.find(a => a.code === '5203')?.balance || 0;
-  const expUtilities = accounts.find(a => a.code === '5204')?.balance || 0;
-  const expGeneral = accounts.find(a => a.code === '5205')?.balance || 0;
-  const totalExpenses = expSalaries + expRent + expMaintenance + expUtilities + expGeneral;
-
-  const fxGains=accounts.find(a=>a.code==='4198')?.balance||0;
-  const fxLosses=accounts.find(a=>a.code==='5298')?.balance||0;
-  const netProfit = grossProfit - totalExpenses + fxGains - fxLosses;
-
-  const assetCash = accounts.find(a => a.code === '1101')?.balance || 0;
-  const assetBank = accounts.find(a => a.code === '1102')?.balance || 0;
-  const assetReceivables = accounts.find(a => a.code === '1201')?.balance || 0;
-  const assetInventoryBooks = accounts.find(a => a.code === '1301')?.balance || 0;
-  const assetInventoryPrint = accounts.find(a => a.code === '1302')?.balance || 0;
-  const assetMachines = accounts.find(a => a.code === '1501')?.balance || 0;
-
-  const assetInventoryTotal=assetInventoryBooks+assetInventoryPrint;
-  const totalCurrentAssets = assetCash + assetBank + assetReceivables + assetInventoryTotal;
-  const totalFixedAssets = assetMachines;
-  const totalAssets = totalCurrentAssets + totalFixedAssets;
-
-  const liabPayables = accounts.find(a => a.code === '2101')?.balance || 0;
-  const liabVat = accounts.find(a => a.code === '2103')?.balance || 0;
-  const liabDelivery = accounts.find(a => a.code === '2104')?.balance || 0;
-  const liabAccruedExpenses=accounts.find(a=>a.code==='2190')?.balance||0;
-  const totalLiabilities = liabPayables + liabVat + liabDelivery + liabAccruedExpenses;
-
-  const eqCapital = accounts.find(a => a.code === '3101')?.balance || 0;
-  const eqRetained = accounts.find(a => a.code === '3201')?.balance || 0;
-  const totalEquity = eqCapital + eqRetained + netProfit;
+  const financialTotals=financialStatementTotals(accounts);
+  const {grossProfit,netProfit,totalAssets,totalLiabilities,totalEquity}=financialTotals;
+  const totalRevenues=financialTotals.salesRevenue;
+  const totalCogs=financialTotals.cogsTotal;
+  const totalExpenses=financialTotals.operatingTotal;
+  const fxGains=financialTotals.fxGainTotal,fxLosses=financialTotals.fxLossTotal;
+  const totalCurrentAssets=financialTotals.currentAssets,totalFixedAssets=financialTotals.fixedAssets;
+  const renderFinancialRows=(rows:readonly {code:string;name:string;balance:number}[])=>rows.map(a=><div key={a.code} className="flex justify-between gap-2"><span>{a.name} ({a.code})</span><span className="font-mono font-semibold">{a.balance.toLocaleString('ar-SA',{minimumFractionDigits:2,maximumFractionDigits:2})}</span></div>);
 
   // VAT calculations
   // A local TEMP sale has not posted in PostgreSQL; never include it in tax reports.
@@ -2003,20 +1969,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
                 <span>أولاً: الإيرادات التشغيلية (Revenues)</span>
                 <span className="font-mono text-blue-700 font-black">{totalRevenues.toLocaleString('ar-SA')} {settings.currency}</span>
               </div>
-              <div className="space-y-1 px-2 text-xs">
-                <div className="flex justify-between text-slate-700">
-                  <span>إيرادات أعمال ومطبوعات المطبعة:</span>
-                  <span className="font-mono font-semibold">{revPrinting.toLocaleString('ar-SA')} {settings.currency}</span>
-                </div>
-                <div className="flex justify-between text-slate-700">
-                  <span>إيرادات مبيعات المكتبة والقرطاسية:</span>
-                  <span className="font-mono font-semibold">{revBookstore.toLocaleString('ar-SA')} {settings.currency}</span>
-                </div>
-                <div className="flex justify-between text-slate-700">
-                  <span>إيرادات خدمات التصوير والتجليد:</span>
-                  <span className="font-mono font-semibold">{revServices.toLocaleString('ar-SA')} {settings.currency}</span>
-                </div>
-              </div>
+              <div className="space-y-1 px-2 text-xs">{renderFinancialRows(financialTotals.sales)}</div>
             </div>
 
             <div>
@@ -2024,16 +1977,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
                 <span>ثانياً: تكلفة المبيعات والخامات (Cost of Goods Sold)</span>
                 <span className="font-mono text-rose-600 font-black">({totalCogs.toLocaleString('ar-SA')}) {settings.currency}</span>
               </div>
-              <div className="space-y-1 px-2 text-xs">
-                <div className="flex justify-between text-slate-700">
-                  <span>تكلفة خامات وأحبار ومستهلكات الطباعة:</span>
-                  <span className="font-mono font-semibold">{cogsPrinting.toLocaleString('ar-SA')} {settings.currency}</span>
-                </div>
-                <div className="flex justify-between text-slate-700">
-                  <span>تكلفة بضاعة مبيعات القرطاسية والكتب:</span>
-                  <span className="font-mono font-semibold">{cogsBookstore.toLocaleString('ar-SA')} {settings.currency}</span>
-                </div>
-              </div>
+              <div className="space-y-1 px-2 text-xs">{renderFinancialRows(financialTotals.cogs)}</div>
             </div>
 
             <div className="bg-emerald-50 border border-emerald-300 p-2 rounded flex justify-between text-xs font-bold text-emerald-900">
@@ -2046,33 +1990,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
                 <span>ثالثاً: المصروفات التشغيلية والعمومية (Operating Expenses)</span>
                 <span className="font-mono text-rose-600 font-black">({totalExpenses.toLocaleString('ar-SA')}) {settings.currency}</span>
               </div>
-              <div className="space-y-1 px-2 text-xs">
-                <div className="flex justify-between text-slate-700">
-                  <span>مصروفات الرواتب والأجور:</span>
-                  <span className="font-mono font-semibold">{expSalaries.toLocaleString('ar-SA')} {settings.currency}</span>
-                </div>
-                <div className="flex justify-between text-slate-700">
-                  <span>إيجار المعرض والمطبعة:</span>
-                  <span className="font-mono font-semibold">{expRent.toLocaleString('ar-SA')} {settings.currency}</span>
-                </div>
-                <div className="flex justify-between text-slate-700">
-                  <span>مصروفات صيانة ماكينات الطباعة:</span>
-                  <span className="font-mono font-semibold">{expMaintenance.toLocaleString('ar-SA')} {settings.currency}</span>
-                </div>
-                <div className="flex justify-between text-slate-700">
-                  <span>فواتير الكهرباء والمياه:</span>
-                  <span className="font-mono font-semibold">{expUtilities.toLocaleString('ar-SA')} {settings.currency}</span>
-                </div>
-                <div className="flex justify-between text-slate-700">
-                  <span>مصروفات عمومية وتسويق:</span>
-                  <span className="font-mono font-semibold">{expGeneral.toLocaleString('ar-SA')} {settings.currency}</span>
-                </div>
-              </div>
+              <div className="space-y-1 px-2 text-xs">{renderFinancialRows(financialTotals.operating)}</div>
             </div>
 
-                          <div className="flex justify-between text-xs"><span>أرباح فروق الصرف</span><span>{fxGains.toFixed(2)}</span></div>
-              <div className="flex justify-between text-xs"><span>خسائر فروق الصرف</span><span>{fxLosses.toFixed(2)}</span></div>
-<div className="bg-slate-900 text-white p-2.5 rounded flex justify-between text-xs font-bold">
+            <div className="space-y-1 px-2 text-xs">
+              <div className="font-bold border-b py-1">??????? ???? ??????? ??????? ????? ?????</div>
+              {renderFinancialRows(financialTotals.otherRevenue)}
+              {renderFinancialRows(financialTotals.settlementDiscounts)}
+              <div className="flex justify-between"><span>????? ???? ?????</span><span>{fxGains.toFixed(2)}</span></div>
+              <div className="flex justify-between"><span>????? ???? ?????</span><span>{fxLosses.toFixed(2)}</span></div>
+            </div>
+            <div className="bg-slate-900 text-white p-2.5 rounded flex justify-between text-xs font-bold">
               <span>صافي الربح للفترة (Net Profit):</span>
               <span className="font-mono font-black text-emerald-400">{netProfit.toLocaleString('ar-SA')} {settings.currency}</span>
             </div>
@@ -2099,38 +2027,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
                 الجانب الأيمن: الأصول (Assets)
               </h4>
               <div className="space-y-1 text-xs">
-                <div className="flex justify-between">
-                  <span>نقدية بالصندوق (الكاشير):</span>
-                  <span className="font-mono font-semibold">{assetCash.toLocaleString('ar-SA')}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>أرصدة البنوك:</span>
-                  <span className="font-mono font-semibold">{assetBank.toLocaleString('ar-SA')}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>العملاء والذمم المدينة:</span>
-                  <span className="font-mono font-semibold">{assetReceivables.toLocaleString('ar-SA')}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>مخزون المستودع (الإجمالي):</span>
-                  <span className="font-mono font-semibold">{assetInventoryTotal.toLocaleString('ar-SA')}</span>
-                </div>
-                {assetInventoryPrint!==0&&<div className="flex justify-between text-xs text-slate-500">
-                  <span>منه رصيد حساب المخزون السابق (1302):</span>
-                  <span className="font-mono">{assetInventoryPrint.toLocaleString('ar-SA')}</span>
-                </div>}
-                <div className="flex justify-between pt-1 border-t font-bold">
-                  <span>إجمالي الأصول المتداولة:</span>
-                  <span className="font-mono text-blue-700">{totalCurrentAssets.toLocaleString('ar-SA')}</span>
-                </div>
-                <div className="flex justify-between pt-1">
-                  <span>آلات ومعدات الطباعة (أصول ثابتة):</span>
-                  <span className="font-mono font-semibold">{totalFixedAssets.toLocaleString('ar-SA')}</span>
-                </div>
-                <div className="flex justify-between bg-blue-50 border border-blue-200 p-1.5 rounded font-bold text-blue-900 mt-1">
-                  <span>مجموع الأصول:</span>
-                  <span className="font-mono">{totalAssets.toLocaleString('ar-SA')} {settings.currency}</span>
-                </div>
+                {renderFinancialRows(financialTotals.assetCurrent)}
+                <div className="flex justify-between border-t font-bold"><span>?????? ?????????</span><span>{totalCurrentAssets.toFixed(2)}</span></div>
+                {renderFinancialRows(financialTotals.assetFixed)}
+                <div className="flex justify-between border-t font-bold"><span>?????? ???????</span><span>{totalFixedAssets.toFixed(2)}</span></div>
+                {financialTotals.otherAssets.length>0&&<><div className="font-bold border-t">???? ????</div>{renderFinancialRows(financialTotals.otherAssets)}</>}
+                <div className="flex justify-between bg-blue-50 border p-2 rounded font-bold"><span>?????? ??????</span><span>{totalAssets.toFixed(2)} {settings.currency}</span></div>
               </div>
             </div>
 
@@ -2139,42 +2041,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
                 الجانب الأيسر: الخصوم وحقوق الملكية
               </h4>
               <div className="space-y-1 text-xs">
-                <div className="flex justify-between">
-                  <span>الموردون والذمم الدائنة:</span>
-                  <span className="font-mono font-semibold">{liabPayables.toLocaleString('ar-SA')}</span>
-                </div>
-                {liabAccruedExpenses!==0&&<div className="flex justify-between"><span>مصروفات مستحقة:</span><span className="font-mono">{liabAccruedExpenses.toLocaleString('ar-SA')}</span></div>}
-
-                <div className="flex justify-between">
-                  <span>أمانات ضريبة القيمة المضافة:</span>
-                  <span className="font-mono font-semibold">{liabVat.toLocaleString('ar-SA')}</span>
-                </div>
-                {liabDelivery > 0 && (
-                  <div className="flex justify-between text-amber-800">
-                    <span>أمانات ومستحقات عمال التوصيل:</span>
-                    <span className="font-mono font-semibold">{liabDelivery.toLocaleString('ar-SA')}</span>
-                  </div>
-                )}
-                <div className="flex justify-between pt-1 border-t font-bold">
-                  <span>إجمالي الخصوم والالتزامات:</span>
-                  <span className="font-mono text-rose-700">{totalLiabilities.toLocaleString('ar-SA')}</span>
-                </div>
-                <div className="flex justify-between pt-1">
-                  <span>رأس المال المدفوع:</span>
-                  <span className="font-mono font-semibold">{eqCapital.toLocaleString('ar-SA')}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>الأرباح المبقاة / المحتجزة:</span>
-                  <span className="font-mono font-semibold">{eqRetained.toLocaleString('ar-SA')}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>أرباح الفترة الحالية:</span>
-                  <span className="font-mono font-semibold text-emerald-600">{netProfit.toLocaleString('ar-SA')}</span>
-                </div>
-                <div className="flex justify-between bg-blue-50 border border-blue-200 p-1.5 rounded font-bold text-blue-900 mt-1">
-                  <span>مجموع الخصوم وحقوق الملكية:</span>
-                  <span className="font-mono">{totalEquity.toLocaleString('ar-SA')} {settings.currency}</span>
-                </div>
+                {renderFinancialRows(financialTotals.liabilities)}
+                <div className="flex justify-between border-t font-bold"><span>?????? ??????????</span><span>{totalLiabilities.toFixed(2)}</span></div>
+                {renderFinancialRows(financialTotals.equity)}
+                <div className="flex justify-between"><span>????? ?????? ?????????</span><span>{netProfit.toFixed(2)}</span></div>
+                <div className="flex justify-between border-t font-bold"><span>?????? ???? ???????</span><span>{totalEquity.toFixed(2)}</span></div>
+                <div className="flex justify-between bg-blue-50 border p-2 rounded font-bold"><span>?????????? ????? ???????</span><span>{(totalLiabilities+totalEquity).toFixed(2)} {settings.currency}</span></div>
+                <div className={'flex justify-between font-bold '+(Math.abs(financialTotals.balanceDifference)>.005?'text-rose-700':'text-emerald-700')}><span>??? ?????????</span><span>{financialTotals.balanceDifference.toFixed(2)}</span></div>
               </div>
             </div>
           </div>

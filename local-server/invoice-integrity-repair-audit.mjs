@@ -103,5 +103,5 @@ export function comprehensiveInvoiceAudit(entities){
   const journalNet=(entities.journalEntries||[]).flatMap(r=>val(r).lines||[]).filter(l=>l.accountCode===code).reduce((n,l)=>n+Math.round(Number(l.debit||0)*100)-Math.round(Number(l.credit||0)*100),0)/100;
   return {code,name:a?.name??null,balance:a?.balance??null,journalNet};
  }),purchases:(entities.purchases||[]).map(val).map(p=>({number:p.invoiceNumber,date:p.date,inventoryLedgerAccountCode:p.inventoryLedgerAccountCode??null,inventoryLines:(entities.journalEntries||[]).map(val).filter(j=>j.referenceId===p.id&&j.referenceType==='purchase').flatMap(j=>j.lines||[]).filter(l=>codes.includes(l.accountCode)).map(l=>({code:l.accountCode,debit:l.debit,credit:l.credit}))}))};
- return {readOnly:true,createdAt:new Date().toISOString(),cost,operational,financial,inventoryLedgerReview,disclaimer:'Indicators require reconciliation; no financial or stock corrections are performed by this audit.'};
+ return {readOnly:true,createdAt:new Date().toISOString(),cost,operational,financial,inventoryLedgerReview,verifiedDeletedInvoices:entities.verifiedDeletedInvoices||[],disclaimer:'Indicators require reconciliation; no financial or stock corrections are performed by this audit.'};
 }

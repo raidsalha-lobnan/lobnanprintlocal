@@ -1,3 +1,4 @@
+import {loadDeletedInvoiceAuditProof} from './deleted-invoice-audit-proof.mjs';
 import pg from 'pg';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,6 +13,7 @@ try{
  const rows=(await client.query("SELECT entity,record_id,version,value FROM sync_records WHERE workspace=$1 AND value IS NOT NULL AND entity=ANY($2::text[]) ORDER BY entity,record_id",[workspace,['invoices','journalEntries','stockMovements','parties','inventory','printOrders','employees','accounts','treasuries','vouchers','warehouses','payrollSheets','employeeAdvances','employeeDeductions','employeeIncentives','purchases','expenses','purchaseReturns','salesReturns','debtClearings']])).rows;
  for(const {entity,...r} of rows)(data[entity]??=[]).push(r);
  data.retiredRevisionEvidence=await loadRetiredRevisionEvidence(client,workspace,data,assessInvoiceCostEvidence(data));
+ data.verifiedDeletedInvoices=await loadDeletedInvoiceAuditProof(client,workspace,data);
  const report={workspace,...comprehensiveInvoiceAudit(data)};
  await client.query('COMMIT');
  fs.mkdirSync(dir,{recursive:true});

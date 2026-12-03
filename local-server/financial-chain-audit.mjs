@@ -29,6 +29,8 @@ export function assessFinancialChains(data){
   advances=read('employeeAdvances'),deductions=read('employeeDeductions'),
   incentives=read('employeeIncentives');
  const problems=[];
+ const provedMovements=new Set((data.verifiedDeletedInvoices||[]).flatMap(p=>p.movementIds));
+ const verifiedEmbeddedPurchaseVouchers=[];
  const report=(kind,entity,recordId,detail,level='review')=>
    problems.push({kind,level,entity,recordId,detail});
  const invoicesById=new Map(invoices.map(r=>[id(r),r])),
@@ -72,9 +74,9 @@ export function assessFinancialChains(data){
   if(m.itemId&&!inventoryIds.has(m.itemId))
    report('STOCK_ITEM_MISSING','stockMovements',id(movement),m.itemId,'high');
   if(m.sourceInvoiceId){
-   if(!invoicesById.has(m.sourceInvoiceId))
-    report('STOCK_SOURCE_INVOICE_MISSING','stockMovements',id(movement),
-     m.sourceInvoiceId,'high');
+   if(!invoicesById.has(m.sourceInvoiceId)){
+    if(!provedMovements.has(id(movement)))report('STOCK_SOURCE_INVOICE_MISSING','stockMovements',id(movement),
+     m.sourceInvoiceId,'high');}
    else {
     const list=stockByInvoice.get(m.sourceInvoiceId)||[];
     list.push(movement);stockByInvoice.set(m.sourceInvoiceId,list);
@@ -132,11 +134,38 @@ export function assessFinancialChains(data){
    treasuryMovements.set(m.referenceId,arr);
   }
  }
+ // An immediate purchase payment is part of the purchase journal, not a
+ // second AP settlement. Verify the entire bundle before accepting it.
+ const embedded=new Set();
+ for(const prow of purchases){
+  const p=val(prow),pid=id(prow),related=vouchers.filter(r=>val(r).relatedDocType==='purchase'&&val(r).relatedDocId===pid);
+  if(!related.length)continue;
+  const js=(journalsByReference.get(pid)||[]).filter(r=>val(r).referenceType==='purchase');
+  if(js.length!==1)continue;
+  const totalPaid=cents(p.basePaidAmount??Number(p.paidAmount||0)*Number(p.exchangeRate||1)),laterPaid=cents(p.paymentVoucherTotalBase??0);
+  const paid=totalPaid===null||laterPaid===null||laterPaid<0?null:totalPaid-laterPaid;
+  if(paid===null||paid<=0)continue;
+  const amounts=new Map();let total=0,valid=true;
+  for(const r of related){
+   const v=val(r),vid=id(r),kind=v.paymentMethod==='cash'?'cash':'bank',code=kind==='cash'?'1101':'1102';
+   const n=cents(v.baseAmount??v.amount),partyId=p.counterpartyId||p.supplierId;
+   if(v.type!=='payment'||v.partyId!==partyId||v.postingVersion===2||v.employeePostingVersion===3||n===null||n<=0||amounts.has(code)||!['cash','bank_transfer','e_wallet','cheque'].includes(v.paymentMethod)||!(vid==='vch-'+pid+'-'+kind||pid.startsWith('pur-mini-')&&vid==='vch-mini-'+pid.slice(9)+'-'+kind)|| (journalsByReference.get(vid)||[]).length){valid=false;break}
+   const legs=(treasuryMovements.get(pid)||[]).filter(({treasury,movement:m})=>val(treasury).accountCode===v.treasuryAccountCode&&m.voucherNumber===v.voucherNumber);
+   if(legs.length!==1){valid=false;break}
+   const {treasury,movement:m}=legs[0];
+   if((val(treasury).type==='cash_box')!==(kind==='cash')||m.referenceType!=='purchase'||m.type!=='withdrawal'||cents(m.baseAmount)!==-n||cents(m.actualAmount??m.amount)!==cents(v.amount)||m.currency!==v.currency||Number(m.exchangeRate)!==Number(v.exchangeRate)){valid=false;break}
+   amounts.set(code,n);total+=n;
+  }
+  const j=lines(js[0]);
+  if(!valid||total!==paid||j.reduce((n,l)=>n+(cents(l.debit??0)||0)-(cents(l.credit??0)||0),0)!==0)continue;
+  if(['1101','1102'].some(code=>j.filter(l=>l.accountCode===code).reduce((n,l)=>n+(cents(l.credit??0)||0)-(cents(l.debit??0)||0),0)!==(amounts.get(code)||0)))continue;
+  for(const r of related){embedded.add(id(r));verifiedEmbeddedPurchaseVouchers.push({id:id(r),purchaseId:pid,amount:val(r).baseAmount??val(r).amount});}
+ }
  for(const vrow of vouchers){
   const v=val(vrow),voucherId=id(vrow),related=journalsByReference.get(voucherId)||[];
   const matched=related.filter(j=>val(j).referenceType===v.type);
   const movements=treasuryMovements.get(voucherId)||[];
-  if(matched.length!==1)report('VOUCHER_JOURNAL_CARDINALITY','vouchers',voucherId,
+  if(matched.length!==1&&!embedded.has(voucherId))report('VOUCHER_JOURNAL_CARDINALITY','vouchers',voucherId,
    {voucher:v.voucherNumber,type:v.type,count:matched.length},'high');
   if(movements.length!==1&&(!v.relatedDocId||v.employeePostingVersion===3))report('VOUCHER_TREASURY_CARDINALITY','vouchers',voucherId,
    {voucher:v.voucherNumber,count:movements.length},'high');
@@ -292,5 +321,5 @@ export function assessFinancialChains(data){
  return {counts:{invoices:invoices.length,journals:journals.length,stock:stock.length,
   parties:parties.length,vouchers:vouchers.length,treasuries:treasuries.length,
   employees:employees.length,payrolls:payrolls.length,purchases:purchases.length,
-  expenses:expenses.length},issueCount:problems.length,byType,byLevel,problems};
+  expenses:expenses.length},verifiedEmbeddedPurchaseVouchers,issueCount:problems.length,byType,byLevel,problems};
 }
