@@ -33,7 +33,7 @@ jobs:
       - name: Test pinned database identity and Windows local storage
         run: node --test tests/desktop-storage.test.cjs
       - name: Test desktop mirror and existing browser financial storage
-        run: node --import tsx --test tests/desktop-sqlite-mirror.test.ts tests/pos-attempt-indexeddb.test.ts
+        run: node --import tsx --test tests/desktop-sqlite-mirror.test.ts tests/pos-attempt-indexeddb.test.ts tests/offline-auth-sqlite.test.ts tests/offline-login-transport.test.ts
       - name: Test SHA256-verified unattended updates and strict next-start install guard
         run: node --test tests/desktop-auto-update.test.cjs
       - name: Compile standalone Windows update helper

@@ -84,7 +84,8 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
       if(secureLoginEnabled()){
         let matched:SystemUser;
         try {
-          matched=await loginOnline(identifier,password);
+          if(navigator.onLine===false){matched=await loginOffline(identifier,password);setDirectoryNotice("تم فتح الحساب أوفلاين باستخدام بيانات الدخول المحلية.");}
+          else matched=await loginOnline(identifier,password);
         }catch(onlineErr){
           // Only network unavailability qualifies for offline credential unlock.
           // Invalid remote passwords and server-side rejections MUST NOT fall back.
@@ -143,6 +144,8 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
           ? 'لا يمكن تسجيل الدخول أوفلاين قبل تسجيل الدخول مرة واحدة بالإنترنت على هذا الجهاز.'
           : message === 'OFFLINE_LOGIN_EXPIRED'
           ? 'انتهت صلاحية الدخول دون اتصال. يلزم الاتصال بالخادم لتجديد الجلسة.'
+          : message === 'OFFLINE_LOCAL_STORAGE_UNAVAILABLE' || message === 'OFFLINE_CACHE_INVALID'
+          ? 'تعذر قراءة بيانات التحقق المحلية. يلزم إصلاح التخزين أو تجديد تسجيل الدخول عند توفر الاتصال.'
           : message === 'OFFLINE_CRYPTO_UNAVAILABLE'
           ? 'هذا الجهاز لا يدعم فتح بيانات الدخول المشفرة محليًا. يلزم مراجعة إعدادات نسخة ويندوز.'
           : message.startsWith('AUTH_HTTP_')

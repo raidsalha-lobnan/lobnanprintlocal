@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('electronAPI',{
  rememberLogin:(credentials)=>ipcRenderer.invoke('lobnan:remember-login',credentials),
  readRememberedLogin:()=>ipcRenderer.invoke('lobnan:read-remembered-login'),
  forgetLogin:()=>ipcRenderer.invoke('lobnan:forget-login'),
+ readOfflineAuth:(key)=>ipcRenderer.invoke('lobnan:read-offline-auth',key),
+ writeOfflineAuth:(key,value)=>ipcRenderer.invoke('lobnan:write-offline-auth',key,value),
  getStorageInfo:()=>ipcRenderer.invoke('lobnan:storage-info'),
  readStores:(name)=>ipcRenderer.invoke('lobnan:read-stores',name),
  writeStores:(name,rows)=>ipcRenderer.invoke('lobnan:write-stores',name,rows),

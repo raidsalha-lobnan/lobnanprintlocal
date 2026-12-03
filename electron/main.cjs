@@ -149,22 +149,26 @@ function registerIpc(){
    !credentials.identifier.trim()||!credentials.password||credentials.identifier.length>512||credentials.password.length>4096)
    throw Error('INVALID_REMEMBERED_LOGIN');
   const encrypted=safeStorage.encryptString(JSON.stringify({identifier:credentials.identifier,password:credentials.password}));
-  fs.writeFileSync(credentialFile+'.tmp',encrypted);
-  fs.renameSync(credentialFile+'.tmp',credentialFile);
+  nativeDb.writeAuth('remembered-login',encrypted.toString('base64'));
+  fs.rmSync(credentialFile,{force:true});
   return true;
  });
  ipcMain.handle('lobnan:read-remembered-login',event=>{
   trusted(event);
-  if(!fs.existsSync(credentialFile))return null;
+  const stored=nativeDb.readAuth('remembered-login');
+  if(!stored&&!fs.existsSync(credentialFile))return null;
   if(process.platform!=='win32'||!safeStorage.isEncryptionAvailable())throw Error('CREDENTIAL_ENCRYPTION_UNAVAILABLE');
-  const value=JSON.parse(safeStorage.decryptString(fs.readFileSync(credentialFile)));
+  const encrypted=stored?Buffer.from(stored,'base64'):fs.readFileSync(credentialFile);
+  const value=JSON.parse(safeStorage.decryptString(encrypted));
   if(typeof value.identifier!=='string'||typeof value.password!=='string')throw Error('INVALID_REMEMBERED_LOGIN');
+  if(!stored){nativeDb.writeAuth('remembered-login',encrypted.toString('base64'));fs.rmSync(credentialFile,{force:true});}
   return value;
  });
  ipcMain.handle('lobnan:forget-login',event=>{
   trusted(event);
   fs.rmSync(credentialFile,{force:true});
   fs.rmSync(credentialFile+'.tmp',{force:true});
+  nativeDb.deleteAuth('remembered-login');
   return true;
  });
 
@@ -244,6 +248,8 @@ function registerIpc(){
   return {installed:true,pinned:true,persistent:true,root:storage.root,
    databasePath:storage.databaseFile};
  });
+ ipcMain.handle('lobnan:read-offline-auth',(event,key)=>{trusted(event);if(!/^offline:[a-f0-9]{64}$/.test(key))throw Error('DESKTOP_INVALID_AUTH_KEY');return nativeDb.readAuth(key);});
+ ipcMain.handle('lobnan:write-offline-auth',(event,key,value)=>{trusted(event);if(!/^offline:[a-f0-9]{64}$/.test(key))throw Error('DESKTOP_INVALID_AUTH_KEY');return nativeDb.writeAuth(key,value);});
  ipcMain.handle('lobnan:read-stores',(event,name)=>{
   trusted(event);return nativeDb.readStores(name);
  });
@@ -279,11 +285,13 @@ function registerIpc(){
   if(request.body!=null&&!(request.body instanceof Uint8Array))
    throw Error('DESKTOP_API_INVALID_BODY');
   if(request.body?.byteLength>MAX_API_BYTES)throw Error('DESKTOP_API_BODY_TOO_LARGE');
-  const response=await fetch(url,{
+  let response,body;
+  try{response=await fetch(url,{
    method,headers,body:['GET','HEAD'].includes(method)?undefined:request.body,
    redirect:'error',signal:AbortSignal.timeout(60000)
   });
-  const body=new Uint8Array(await response.arrayBuffer());
+  body=new Uint8Array(await response.arrayBuffer());
+  }catch(error){if(error instanceof TypeError||['AbortError','TimeoutError'].includes(error?.name))throw Error('DESKTOP_API_TRANSPORT_UNAVAILABLE');throw error;}
   if(body.byteLength>MAX_API_BYTES)throw Error('DESKTOP_API_RESPONSE_TOO_LARGE');
   const responseHeaders={};
   for(const [key,value] of response.headers)

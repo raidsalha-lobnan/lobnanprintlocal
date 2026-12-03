@@ -105,6 +105,9 @@ function requireWorkspace(name){
 class NativeStore{
  constructor(db){
   this.db=db;
+  this.authRead=db.prepare('SELECT encrypted_data FROM local_auth WHERE key=?');
+  this.authWrite=db.prepare('INSERT INTO local_auth(key,encrypted_data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET encrypted_data=excluded.encrypted_data');
+  this.authDelete=db.prepare('DELETE FROM local_auth WHERE key=?');
   this.write=db.prepare('INSERT INTO idb_store_snapshots(database_name,store_name,data_json,saved_at) VALUES(?,?,?,?) ON CONFLICT(database_name,store_name) DO UPDATE SET data_json=excluded.data_json,saved_at=excluded.saved_at');
   this.list=db.prepare('SELECT store_name,data_json FROM idb_store_snapshots WHERE database_name=?');
   this.attemptRead=db.prepare('SELECT data_json FROM pos_attempts WHERE key=?');
@@ -151,6 +154,10 @@ class NativeStore{
   this.attemptRemove.run(key);
   return true;
  }
+ validAuthKey(key){if(typeof key!=='string'||! /^(?:remembered-login|offline:[a-f0-9]{64})$/.test(key))throw Error('DESKTOP_INVALID_AUTH_KEY');}
+ readAuth(key){this.validAuthKey(key);return this.authRead.get(key)?.encrypted_data||null;}
+ writeAuth(key,value){this.validAuthKey(key);if(typeof value!=='string'||value.length>250000||! /^[a-zA-Z0-9+/=]+$/.test(value))throw Error('DESKTOP_INVALID_AUTH_DATA');this.authWrite.run(key,value);return true;}
+ deleteAuth(key){this.validAuthKey(key);this.authDelete.run(key);return true;}
  close(){this.db.close();}
 }
 function openPinnedSQLite(root,identity,Driver){
@@ -167,6 +174,7 @@ function openPinnedSQLite(root,identity,Driver){
   db.exec([
    'CREATE TABLE IF NOT EXISTS desktop_identity (singleton INTEGER PRIMARY KEY CHECK(singleton=1),installation_id TEXT NOT NULL,schema_version INTEGER NOT NULL);',
    'CREATE TABLE IF NOT EXISTS idb_store_snapshots (database_name TEXT NOT NULL,store_name TEXT NOT NULL,data_json TEXT NOT NULL,saved_at TEXT NOT NULL,PRIMARY KEY(database_name,store_name));',
+   'CREATE TABLE IF NOT EXISTS local_auth (key TEXT PRIMARY KEY,encrypted_data TEXT NOT NULL);',
    'CREATE TABLE IF NOT EXISTS pos_attempts (key TEXT PRIMARY KEY,data_json TEXT NOT NULL,saved_at TEXT NOT NULL);'
   ].join('\n'));
   const current=db.prepare('SELECT installation_id,schema_version FROM desktop_identity WHERE singleton=1').get();

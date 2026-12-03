@@ -10,6 +10,12 @@ const FALLBACK_API='https://lobnan-api.shares.zrok.io';
 const LOCAL_CREDENTIAL_MAX_AGE=7*24*60*60*1000;
 const encode=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes)));
 const decode=value=>Uint8Array.from(atob(value),c=>c.charCodeAt(0));
+type OfflineBridge={readOfflineAuth?:(key:string)=>Promise<string|null>;writeOfflineAuth?:(key:string,value:string)=>Promise<boolean>};
+const offlineBridge=()=> (globalThis as unknown as {electronAPI?:OfflineBridge}).electronAPI;
+const normalizeIdentity=(v:string)=>v.trim().toLowerCase();
+async function offlineKey(identifier:string){const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(normalizeIdentity(identifier)));return 'offline:'+Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');}
+async function writeOfflineEnvelope(identifier:string,serialized:string){const key=await offlineKey(identifier),bridge=offlineBridge();if(bridge?.writeOfflineAuth){if(await bridge.writeOfflineAuth(key,encode(new TextEncoder().encode(serialized)))!==true)throw Error('OFFLINE_SQLITE_WRITE_FAILED');}else localStorage.setItem(STORED_LOGIN_KEY+':'+key,serialized);}
+async function readOfflineEnvelope(identifier:string){const key=await offlineKey(identifier),bridge=offlineBridge();if(bridge?.readOfflineAuth){const data=await bridge.readOfflineAuth(key);if(data)return new TextDecoder().decode(decode(data));}return localStorage.getItem(STORED_LOGIN_KEY+':'+key)||localStorage.getItem(STORED_LOGIN_KEY);}
 
 export function secureLoginEnabled():boolean {
   return import.meta.env?.VITE_SYNC_LOGIN_MODE==='users';
@@ -85,9 +91,8 @@ async function cacheOfflineLogin(password:string,user:SystemUser,token:string,ex
   const body=JSON.stringify({user,token,expiresAt});
   const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,
     new TextEncoder().encode(body));
-  localStorage.setItem(STORED_LOGIN_KEY,JSON.stringify({
-    salt:encode(salt),iv:encode(iv),data:encode(encrypted),lastVerified:Date.now()
-  }));
+  const serialized=JSON.stringify({salt:encode(salt),iv:encode(iv),data:encode(encrypted),lastVerified:Date.now()});
+  for(const identity of new Set([user.username,user.email].filter(Boolean).map(x=>normalizeIdentity(String(x)))))await writeOfflineEnvelope(identity,serialized);
 }
 export async function loginOnline(identifier:string,password:string):Promise<SystemUser>{
   const base=publicSyncApiUrl();
@@ -120,13 +125,14 @@ export async function loginOnline(identifier:string,password:string):Promise<Sys
  * Never treat authentication denial, rate limiting or unexpected replies as offline.
  */
 export function isOfflineLoginTransportFailure(error:unknown):boolean{
-  return error instanceof TypeError ||
+  return error instanceof TypeError || (error instanceof Error&& /^(?:Error invoking remote method 'lobnan:sync-api-fetch': (?:Error: )?DESKTOP_API_TRANSPORT_UNAVAILABLE|Error invoking remote method 'lobnan:sync-api-fetch': TypeError: fetch failed|Error invoking remote method 'lobnan:sync-api-fetch': TimeoutError: The operation was aborted due to timeout|DESKTOP_API_TRANSPORT_UNAVAILABLE)$/.test(error.message)) ||
     (error instanceof Error && /^(LOCAL_SYNC_HTTP_TIMEOUT|AUTH_HTTP_(502|503|504))$/.test(error.message));
 }
 export async function loginOffline(identifier:string,password:string):Promise<SystemUser>{
-  const serialized=localStorage.getItem(STORED_LOGIN_KEY);
+  if(!globalThis.crypto?.subtle)throw Error('OFFLINE_CRYPTO_UNAVAILABLE');
+  let serialized;try{serialized=await readOfflineEnvelope(identifier);}catch{throw Error("OFFLINE_LOCAL_STORAGE_UNAVAILABLE");}
   if(!serialized)throw Error('OFFLINE_LOGIN_NOT_ENROLLED');
-  const cached=JSON.parse(serialized);
+  let cached;try{cached=JSON.parse(serialized);}catch{throw Error("OFFLINE_CACHE_INVALID");}
   if(!Number.isFinite(cached.lastVerified)||Date.now()-cached.lastVerified>LOCAL_CREDENTIAL_MAX_AGE)
     throw Error('OFFLINE_LOGIN_EXPIRED');
   if(!crypto?.subtle)throw Error('OFFLINE_CRYPTO_UNAVAILABLE');
@@ -143,11 +149,14 @@ export async function loginOffline(identifier:string,password:string):Promise<Sy
     throw Error('BAD_USERNAME_OR_PASSWORD');
   if(Date.now()>=payload.expiresAt)throw Error('OFFLINE_LOGIN_EXPIRED');
   const seconds=Math.floor((payload.expiresAt-Date.now())/1000);
+  if(seconds<=0||!payload.token)throw Error("OFFLINE_LOGIN_EXPIRED");
   if(seconds>0 && payload.token){
     storeSession(payload.token,seconds);
     sessionStorage.setItem(SESSION_ACTOR_KEY,user.id);
     bindCurrentSessionProfile(user);
   }
+  // Migrate a successfully decrypted legacy cache without extending its lifetime.
+  try{for(const identity of identities)await writeOfflineEnvelope(identity,serialized);}catch(error){console.warn('OFFLINE_CACHE_MIGRATION_FAILED',error);}
   return user;
 }
 export function clearSession(){
