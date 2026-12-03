@@ -9,7 +9,7 @@ let voucherMode=launchMode==='voucher';
 if(voucherMode)document.body.classList.add('voucher-mode');
 const API='https://lobnan-api.shares.zrok.io/api/v1/telegram/mini/';
 const el=id=>document.getElementById(id);
-const format=v=>'₪ '+Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const format=v=>(revisionTarget?(el('revisionCurrency')?.value||revisionTarget.currency||'ILS')+' ':'₪ ')+Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const round=n=>Math.round((n+Number.EPSILON)*100)/100;
 const todayLocal=()=>{
  const d=new Date();
@@ -23,6 +23,7 @@ const state={people:[],partyType:'customer',customers:[],suppliers:[],employees:
   busy:false,saved:false,lastReceipt:null,quickDone:false,kind:'sale',subOpen:false,
   canPrint:false,canPurchases:false,canExpenses:false,canSalesReturns:false,canPurchaseReturns:false};
 let searchTimer=0,searchEpoch=0;
+let revisionTarget=null,revisionPending=null,revisionKinds=[],revisionEpoch=0,revisionReceipt=null;
 const msg=(text,kind='')=>{
  const x=el('status');x.textContent=text;x.className='status '+kind;
 };
@@ -34,7 +35,7 @@ const msg=(text,kind='')=>{
 const api=async(path,payload={},timeout)=>{
  if(!initData)throw Error('TELEGRAM_MINI_AUTH_REQUIRED');
  const controller=new AbortController();
- const abort=setTimeout(()=>controller.abort(),timeout??(path==='document/pdf'?150000: (['commit','voucher/commit','queued/commit'].includes(path))?90000:22000));
+ const abort=setTimeout(()=>controller.abort(),timeout??(path==='document/pdf'?150000: (['commit','voucher/commit','queued/commit','revision/commit'].includes(path))?90000:22000));
  try{
   const response=await fetch(API+path,{
    method:'POST',headers:{'Content-Type':'application/json','skip_zrok_interstitial':'1'},
@@ -245,7 +246,7 @@ const customerOptions=(_filter='')=>{
  const chosen=sel.value;
  sel.replaceChildren(new Option('',''));
  for(const person of state.people)sel.appendChild(new Option(person.name,person.id));
- const fallback=state.partyType==='customer'&&['sale','print'].includes(state.kind)?offline.cashCustomerId(state.people):'';
+ const fallback=state.partyType==='customer'&&['sale','print'].includes(state.kind)?offline.cashCustomerId(state.people):state.kind==='purchase'&&state.partyType==='supplier'?'pt-cash-supplier':'';
  sel.value=state.people.some(p=>p.id===chosen)?chosen:(fallback||"");
  syncPartyText();hidePartyResults();
 };
@@ -270,11 +271,12 @@ const lineQty=l=>l.hasDimensions?Number(((Number(l.length)||0)*
  (l.unitCalculationType==='linear'?1:(Number(l.width)||0))*(Number(l.count)||0)).toFixed(3)):(Number(l.quantity)||0);
 const paidValue=id=>{const v=el(id).value.trim();return v===''?0:Number(v);};
 const totals=()=>{
+ if(revisionTarget&&state.kind==='purchase')return revisionPurchaseTotals();
  if(isReturnKind(state.kind)){
   const t=miniReturnTotals(),cash=paidValue('cashPaid'),bank=paidValue('bankPaid'),paid=round(cash+bank),remaining=round(t.total-paid);
   el('subtotal').textContent=format(t.subtotal);el('discountSummary').textContent=format(0);el('vatSummary').textContent=format(t.vat);el('grand').textContent=format(t.total);el('paidSummary').textContent=format(paid);el('remainingSummary').textContent=format(remaining);
   el('paymentState').textContent=paid<=0?'آجل':remaining===0?(bank>0?'بنكي':'نقدي'):'تسوية غير مكتملة';
-  el('saveButton').disabled=state.busy||!returnEnabled(state.kind)||!t.valid;el('savePdfButton').disabled=el('saveButton').disabled;el('draftButton').disabled=el('saveButton').disabled;
+  el('saveButton').disabled=state.busy||!returnEnabled(state.kind)||!t.valid||!!revisionPending||!!revisionTarget?.paymentUnproven;el('savePdfButton').disabled=el('saveButton').disabled;el('draftButton').disabled=!!revisionTarget||el('saveButton').disabled;
   return {...t,discount:0,cash,bank,paid,remaining};
  }
  const subtotal=round(state.lines.reduce((sum,l)=>sum+round(lineQty(l)*Number(l.unitPrice||0)),0));
@@ -315,6 +317,7 @@ const renderLines=()=>{
    (line.hasDimensions?field('العدد','count',line.count||1,'min="1" step="1"'):'')+
    (line.hasDimensions?'<div class="line-field"><label>الكمية</label><div class="line-value line-quantity">'+qty+'</div></div>':field('الكمية','quantity',line.quantity,isReturnKind(state.kind)?'min="0" step=".000001" max="'+escapeHtml(line.returnMax)+'"':'min=".001" step=".001"'))+
    field('السعر','unitPrice',line.unitPrice,'min="0" step=".01"'+(isReturnKind(state.kind)?' readonly':''))+
+   (revisionTarget&&state.kind==='purchase'?field('خصم البند','discount',line.discount||0,'min="0" step=".01"'):'')+
    '<div class="line-field"><label>الإجمالي</label><div class="line-value line-row-total">'+format(round(qty*Number(line.unitPrice)))+'</div></div></div>'+
    '';
   container.appendChild(panel);
@@ -469,6 +472,7 @@ const setBusy=on=>{
 };
 const draft=async (commit,withPdf=false)=>{
  if(state.busy||state.saved)return;
+ if(revisionTarget){if(!commit){msg('استخدم زر اعتماد التعديل أو حفظ الملاحظات فقط.','error');return;}return saveRevision(false,false,withPdf);}
  if(isReturnKind(state.kind))return saveMiniReturn(commit,withPdf);
  try{
   if(withPdf&&!pdfKind(state.kind))throw Error('حفظ PDF متاح لفاتورة المبيعات فقط.');
@@ -495,6 +499,7 @@ const draft=async (commit,withPdf=false)=>{
 };
 const startNew=()=>{
  if(state.busy)return;
+ resetRevision();revisionReceipt=null;
  void stopBarcodeCamera();
  el('invoicePdf').classList.add('hidden');
  state.lines=[];miniReturnQty={};miniReturnSource=null;state.draftId=crypto.randomUUID();state.saved=false;state.lastReceipt=null;
@@ -551,6 +556,8 @@ const bootstrap=async()=>{
   state.treasuries=result.treasuries||[];
   state.canPrint=result.canPrintOrders===true;
   state.canPurchases=result.canPurchases===true;
+  revisionKinds=Array.isArray(result.revisionKinds)?result.revisionKinds.filter(k=>['purchase','saleReturn','purchaseReturn'].includes(k)):[];
+  el('revisionLauncher').hidden=!revisionKinds.length;el('revisionKind').replaceChildren(...revisionKinds.map(k=>new Option(kindLabels[k][1],k)));
   state.canExpenses=result.canExpenses===true;state.canSalesReturns=result.canSalesReturns===true;state.canPurchaseReturns=result.canPurchaseReturns===true;
   state.vatRate=Number(result.vatRate||0);
   const expenseSelect=el('expenseAccount');
@@ -649,7 +656,7 @@ const updateSubVisibility=()=>{
 const isReturnKind=k=>k==='saleReturn'||k==='purchaseReturn';
 const pdfKind=k=>['sale','purchase','saleReturn','purchaseReturn'].includes(k||'sale');
 let miniReturnSources=[],miniReturnSource=null,miniReturnQty={},returnEpoch=0;
-const returnEnabled=k=>k==='saleReturn'?state.canSalesReturns:state.canPurchaseReturns;
+const returnEnabled=k=>revisionTarget?.kind===k|| (k==='saleReturn'?state.canSalesReturns:state.canPurchaseReturns);
 const returnCacheKey=k=>'lobnan:tg:return:v1:'+queueOwner+':'+k;
 function miniReturnTotals(){
  if(!miniReturnSource)return {items:[],subtotal:0,vat:0,total:0,valid:false};
@@ -707,7 +714,7 @@ function selectReturnKind(kind){
  el('discount').value='0';el('discount').disabled=true;el('purchaseMetaPanel').classList.add('hidden');el('expenseMetaPanel').classList.add('hidden');
  el('settlementPanel').dataset.flow=kind==='saleReturn'?'payment':'receipt';el('settlementPanel').classList.remove('hidden');
  el('cashPaid').setAttribute('aria-label',kind==='saleReturn'?'مبلغ الصرف النقدي':'مبلغ القبض النقدي');el('bankPaid').setAttribute('aria-label',kind==='saleReturn'?'مبلغ الصرف البنكي':'مبلغ القبض البنكي');
- el('modeNotice').classList.add('hidden');el('saveButton').textContent='✓ اعتماد المرتجع';el('savePdfButton').classList.remove('hidden');void loadReturnSources(kind);
+ el('modeNotice').classList.add('hidden');el('saveButton').textContent='✓ اعتماد المرتجع';el('savePdfButton').classList.remove('hidden');if(!revisionTarget)void loadReturnSources(kind);
 }
 async function saveMiniReturn(commit,withPdf=false){
  if(state.busy||state.saved||!returnEnabled(state.kind))return;
@@ -736,7 +743,7 @@ function restoreReturnDraft(id,b){
 }
 el('returnSearch').addEventListener('input',renderReturnSources);
 el('returnSource').addEventListener('change',()=>{
- if(state.busy)return;
+ if(state.busy||revisionTarget)return;
  if(state.lines.some(l=>Number(l.quantity)>0)&&!window.confirm('تغيير الفاتورة الأصلية وإلغاء الكميات المدخلة؟')){el('returnSource').value=miniReturnSource?.id||'';return;}
  miniReturnSource=miniReturnSources.find(s=>s.id===el('returnSource').value)||null;miniReturnQty={};state.draftId=crypto.randomUUID();el('cashPaid').value='';el('bankPaid').value='';renderReturnLines();
 });
@@ -767,6 +774,7 @@ const applyPartyType=(kind=el('partyType').value)=>{
  el('newCustomerPanel').classList.add('hidden');
 };
 const selectKind=kind=>{
+ if(revisionTarget&&kind!==revisionTarget.kind){msg('ألغِ التعديل أو احفظه أولًا.','error');return;}
  if(!Object.hasOwn(kindLabels,kind))return;
  const changed=state.kind!==kind;
  if(changed&&((isReturnKind(state.kind)?state.lines.some(l=>Number(l.quantity)>0):state.lines.length)||el('notes').value.trim()||el('paymentNotes').value.trim()||Number(el('cashPaid').value||0)||Number(el('bankPaid').value||0))&&!state.saved){msg('احفظ أو علّق العملية الحالية أولًا قبل التبديل.','error');return;}
@@ -786,7 +794,7 @@ if(changed)void stopBarcodeCamera();
  const sale=kind==='sale',print=kind==='print',
   purchase=kind==='purchase',expense=kind==='expense';
  const enabled=sale||(print&&state.canPrint)||
-  (purchase&&state.canPurchases)||(expense&&state.canExpenses&&state.expenseAccounts.length>0);
+  (purchase&&(state.canPurchases||revisionTarget?.kind==='purchase'))||(expense&&state.canExpenses&&state.expenseAccounts.length>0);
  el('purchaseMetaPanel').classList.toggle('hidden',!purchase&&!expense);
  el('purchaseWarehouseInfo').classList.toggle('hidden',!purchase);
  el('expenseMetaPanel').classList.toggle('hidden',!expense);
@@ -815,11 +823,132 @@ if(changed)void stopBarcodeCamera();
  else applyPartyType(state.partyType);
  renderLines();
 };
+
+function resetRevision(){
+ revisionEpoch++;revisionTarget=null;revisionPending=null;
+ for(const id of ['revisionBanner','revisionFields','revisionPicker','revisionRetry'])el(id).classList.add('hidden');
+ el('revisionListButton').disabled=false;el('returnSource').disabled=false;el('returnSearch').disabled=false;
+ el('normalInvoiceFields').inert=false;el('revisionFields').inert=false;el('invoiceDate').disabled=false;
+ el('revisionCancel').disabled=false;el('revisionNotes').disabled=false;el('savePdfButton').classList.remove('hidden');
+}
+const revisionDirty=()=>state.lines.some(l=>!isReturnKind(state.kind)||Number(l.quantity)>0)||['notes','paymentNotes','cashPaid','bankPaid'].some(id=>el(id).value.trim())||Number(el('discount').value||0)!==0;
+const revNum=id=>Number(el(id).value||0);
+const revCurrency=id=>el(id).value.trim().toUpperCase();
+function revisionPurchaseTotals(){
+ let valid=true,gross=0,net=0,vat=0,total=0;
+ const tax=revNum('revisionTax'),extra=revNum('revisionExtra'),discount=revNum('discount');
+ const lines=state.lines.map(l=>{const g=round(lineQty(l)*Number(l.unitPrice)),d=Number(l.discount||0);if(!Number.isFinite(g)||!Number.isFinite(d)||d<0||d>g||lineQty(l)<=0||Number(l.unitPrice)<0)valid=false;gross=round(gross+g);net=round(net+round(g-d));return round(g-d);});
+ if(![tax,extra,discount].every(Number.isFinite)||tax<0||tax>100||extra<0||discount<0||discount>net)valid=false;
+ let allocated=0;
+ lines.forEach((n,i)=>{const share=i===lines.length-1?round(discount-allocated):net?round(discount*n/net):0;allocated=round(allocated+share);const lineNet=round(n-share);vat=round(vat+round(lineNet*tax/100));});
+ const subtotal=round(net-discount+extra);total=round(subtotal+vat);
+ const cash=paidValue('cashPaid'),bank=paidValue('bankPaid'),rate=revNum('revisionRate'),cr=revNum('revisionCashRate'),br=revNum('revisionBankRate');
+ const basePaid=round(round(cash*cr)+round(bank*br)),baseTotal=round(total*rate),paid=rate>0?round(basePaid/rate):0,remaining=rate>0?round((baseTotal-basePaid)/rate):0;
+ valid=valid&&state.lines.length>0&&total>0&&[cash,bank,rate,cr,br].every(Number.isFinite)&&rate>0&&cr>0&&br>0&&cash>=0&&bank>=0&&basePaid<=baseTotal&&(!bank||!!el('bankTreasury').value);
+ for(const [id,value] of Object.entries({subtotal,discountSummary:round(gross-net+discount),vatSummary:vat,grand:total,paidSummary:paid,remainingSummary:remaining}))el(id).textContent=format(value);
+ el('paymentState').textContent=basePaid<=0?'آجل':remaining>0?'سداد جزئي':cash>0&&bank>0?'نقدي + بنكي':bank>0?'بنكي':'نقدي';
+ el('saveButton').disabled=state.busy||!!revisionPending||!!revisionTarget?.paymentUnproven||!valid;el('savePdfButton').disabled=el('saveButton').disabled;return {subtotal,total,cash,bank,paid,remaining,valid};
+}
+async function searchRevisions(){
+ if(revisionTarget||state.busy)return;
+ const kind=el('revisionKind').value,epoch=++revisionEpoch;
+ const box=el('revisionResults');box.textContent='جارٍ البحث في المستندات المعتمدة...';
+ try{const r=await api('revision/list',{kind,query:el('revisionQuery').value});if(epoch!==revisionEpoch||revisionTarget)return;
+ box.replaceChildren();for(const d of r.documents||[]){const b=document.createElement('button');b.type='button';b.className='result';b.textContent=d.number+' — '+d.partyName+' — '+d.date+' — '+d.totalAmount+' '+d.currency;b.addEventListener('click',()=>openRevision(kind,d.id));box.appendChild(b);}
+ if(!box.children.length)box.textContent='لا توجد مستندات متاحة مطابقة.';
+ }catch(e){if(epoch===revisionEpoch)box.textContent='تعذر جلب المستندات: '+e.message;}
+}
+async function openRevision(kind,id){
+ if(state.busy||revisionTarget)return;
+ if(!state.saved&&revisionDirty()){msg('احفظ أو علّق الإدخال الحالي قبل فتح مستند للتعديل.','error');return;}
+ state.busy=true;el('normalInvoiceFields').inert=true;el('revisionListButton').disabled=true;
+ try{
+  const r=await api('revision/open',{kind,documentId:id});
+  if(!r.ok||r.id!==id||!Number.isSafeInteger(r.version)||!r.document)throw Error('REVISION_BASELINE_INVALID');
+  const d=r.document;
+  // Build the original snapshot before changing the shared cashier controls.
+  const purchase=kind==='purchase';
+  const oldLines=purchase?d.items.map(i=>({...i,name:i.itemName||i.itemId,code:i.itemCode||i.itemId,unit:i.unit||'',discount:Number(i.discount||0),hasDimensions:false,originalDimensions:!!i.hasDimensions?{hasDimensions:true,length:i.length,width:i.width,count:i.count,quantity:i.quantity}:null,quantity:i.quantity,notes:i.notes||''})):[];
+  if(!purchase&&!r.source)throw Error('RETURN_SOURCE_NOT_AVAILABLE');
+  revisionTarget={...r,kind,commandId:'tg-rev-'+crypto.randomUUID(),owner:queueOwner};
+  returnEpoch++;searchEpoch++;state.draftId=crypto.randomUUID();state.lines=[];miniReturnQty={};miniReturnSource=null;state.saved=false;state.lastReceipt=null;
+  for(const f of ['notes','paymentNotes','cashPaid','bankPaid'])el(f).value='';
+  el('discount').value='0';selectKind(kind);setInvoiceDate(d.date);
+  el('revisionCurrency').value=d.currency||'ILS';el('revisionRate').value=d.exchangeRate||1;
+  el('revisionCurrency').readOnly=!purchase;el('revisionRate').readOnly=!purchase;
+  el('revisionPurchaseFields').classList.toggle('hidden',!purchase);
+  if(purchase){
+   applyPartyType(d.counterpartyType||'supplier');const partyId=d.counterpartyId||d.supplierId||d.customerId;
+   el('customer').value=partyId||'';syncPartyText();state.lines=oldLines;
+   el('revisionWarehouse').replaceChildren(new Option('اختر المخزن',''),...state.warehouses.map(w=>new Option(w.name,w.id)));el('revisionWarehouse').value=d.warehouseId||'';
+   el('revisionTax').value=d.taxRate||0;el('revisionExtra').value=d.additionalCharges||0;
+   el('supplierInvoiceNumber').value=d.supplierInvoiceNumber||'';el('paymentNotes').value=d.paymentReceiptNote||'';
+   const cash=d.cashPaidAmount??(d.paymentMethod==='cash'?d.paidAmount:0),bank=d.bankPaidAmount??(d.paymentMethod==='bank_transfer'?d.paidAmount:0);
+   el('cashPaid').value=cash||'';el('bankPaid').value=bank||'';
+   el('revisionCashCurrency').value=d.cashPaymentCurrency||d.currency||'ILS';el('revisionBankCurrency').value=d.bankPaymentCurrency||d.currency||'ILS';
+   el('revisionCashRate').value=d.cashPaymentExchangeRate||d.exchangeRate||1;el('revisionBankRate').value=d.bankPaymentExchangeRate||d.exchangeRate||1;
+   el('bankTreasury').value=d.bankTreasuryAccountCode||(bank?d.treasuryAccountCode:'')||'';
+   const reconstructed=round(round(Number(cash||0)*revNum('revisionCashRate'))+round(Number(bank||0)*revNum('revisionBankRate')));
+   revisionTarget.paymentUnproven=Math.abs(reconstructed-Number(d.basePaidAmount??round(Number(d.paidAmount||0)*Number(d.exchangeRate||1))))>.005||!!cash&&!!d.cashTreasuryAccountCode&&d.cashTreasuryAccountCode!=='CASH-1101'||!!bank&&!el('bankTreasury').value;
+  }else{
+   returnEpoch++;miniReturnSource=r.source;miniReturnSources=[r.source];miniReturnQty=Object.fromEntries(d.items.map(i=>[i.itemId,i.quantity]));
+   renderReturnSources();renderReturnLines();el('returnSource').disabled=true;el('returnSearch').disabled=true;
+   el('cashPaid').value=d.settlementType==='cash_refund'?d.totalAmount:'';
+   el('bankPaid').value=d.settlementType==='bank_refund'?d.totalAmount:'';
+   el('bankTreasury').value=d.treasuryAccountCode||'';
+   revisionTarget.paymentUnproven=d.settlementType==='bank_refund'&&!el('bankTreasury').value;
+  }
+  el('notes').value=d.notes||'';el('revisionTitle').textContent='تعديل '+kindLabels[kind][1]+' — '+r.number+' — '+r.partyName+(r.source?' | الأصل: '+r.source.number:'');
+  el('revisionBanner').classList.remove('hidden');el('revisionFields').classList.remove('hidden');el('revisionPicker').classList.add('hidden');
+  el('saveButton').textContent='✓ اعتماد التعديل';el('savePdfButton').classList.remove('hidden');el('draftButton').disabled=true;
+  show('cashier');renderLines();msg(revisionTarget.paymentUnproven?'تعذر إثبات بعض تفاصيل السداد السابقة؛ يمكنك حفظ الملاحظات فقط.':'تم فتح المستند المعتمد للتعديل.','success');
+ }catch(e){if(revisionTarget){state.busy=false;startNew();}msg('تعذر فتح التعديل: '+e.message,'error');}
+ finally{state.busy=false;el('normalInvoiceFields').inert=false;if(revisionTarget){totals();el('saveButton').textContent='✓ اعتماد التعديل';el('draftButton').disabled=true;el('savePdfButton').classList.remove('hidden');el('savePdfButton').disabled=el('saveButton').disabled;if(revisionTarget.paymentUnproven)el('saveButton').disabled=true;}else el('revisionListButton').disabled=false;}
+}
+function revisionProposal(notesOnly){
+ if(notesOnly)return {mode:'notes',notes:el('notes').value,...(state.kind==='purchase'?{paymentNotes:el('paymentNotes').value,supplierInvoiceNumber:el('supplierInvoiceNumber').value}:{})};
+ if(revisionTarget.paymentUnproven)throw Error('بيانات السداد الأصلية تحتاج مراجعة؛ حفظ الملاحظات فقط متاح.');
+ const date=el('invoiceDate').value;if(!/^\d{4}-\d{2}-\d{2}$/.test(date))throw Error('حدد التاريخ الصحيح.');
+ if(state.kind==='purchase'){
+  const t=revisionPurchaseTotals(),person=customer();if(!t.valid||!person||!el('revisionWarehouse').value)throw Error('راجع الأصناف والمورد والمخزن والمبالغ.');
+  const currency=revCurrency('revisionCurrency'),cc=revCurrency('revisionCashCurrency'),bc=revCurrency('revisionBankCurrency');
+  if(![currency,cc,bc].every(c=>/^[A-Z]{3}$/.test(c)))throw Error('أدخل رمز عملة صحيحًا.');
+  return {date,counterpartyType:state.partyType,counterpartyId:person.id,warehouseId:el('revisionWarehouse').value,currency,exchangeRate:revNum('revisionRate'),taxRate:revNum('revisionTax'),overallDiscount:revNum('discount'),discountType:'amount',additionalCharges:revNum('revisionExtra'),items:state.lines.map(l=>({itemId:l.itemId,quantity:lineQty(l),unitPrice:Number(l.unitPrice),discount:Number(l.discount||0),notes:l.notes||'',...(l.hasDimensions?{hasDimensions:true,length:l.length,width:l.width,count:l.count}:l.originalDimensions&&l.quantity===l.originalDimensions.quantity?l.originalDimensions:{})})),cash:{amount:t.cash,currency:cc,rate:revNum('revisionCashRate'),code:'CASH-1101'},bank:{amount:t.bank,currency:bc,rate:revNum('revisionBankRate'),code:el('bankTreasury').value},notes:el('notes').value,paymentNotes:el('paymentNotes').value,supplierInvoiceNumber:el('supplierInvoiceNumber').value,expectedTotal:t.total};
+ }
+ const t=miniReturnTotals(),cash=paidValue('cashPaid'),bank=paidValue('bankPaid');if(!t.valid||date<miniReturnSource.date||![cash,bank].every(Number.isFinite)||cash<0||bank<0||cash&&bank||cash+bank>0&&round(cash+bank)!==t.total||bank&&!el('bankTreasury').value)throw Error('راجع كمية المرتجع والتسوية.');
+ return {date,items:t.items,settlementType:cash?'cash_refund':bank?'bank_refund':'credit_balance',treasuryAccountCode:cash?'CASH-1101':bank?el('bankTreasury').value:undefined,notes:[el('notes').value,el('paymentNotes').value].filter(Boolean).join(' — '),expectedTotal:t.total};
+}
+function freezeRevision(on){el('normalInvoiceFields').inert=on;el('revisionFields').inert=on;el('invoiceDate').disabled=on;el('revisionCancel').disabled=on;el('revisionNotes').disabled=on;}
+async function saveRevision(notesOnly,retry=false,withPdf=false){
+ if(state.busy||!revisionTarget||(!retry&&revisionPending))return;
+ try{
+  if(!retry){const proposed=revisionProposal(notesOnly);if(!window.confirm((notesOnly?'حفظ الملاحظات فقط':'اعتماد تعديل المستند بنفس الرقم')+' '+revisionTarget.number+(notesOnly?'؟':' — الإجمالي '+format(proposed.expectedTotal)+'؟')))return;
+   revisionPending={kind:revisionTarget.kind,documentId:revisionTarget.id,commandId:revisionTarget.commandId,expectedVersion:revisionTarget.version,expectedOwner:revisionTarget.owner,confirmed:true,proposed};
+  }
+  state.busy=true;freezeRevision(true);el('revisionRetry').classList.add('hidden');
+  const r=await api('revision/commit',revisionPending);
+  if(!r.ok||r.commandId!==revisionPending.commandId||r.documentId!==revisionTarget.id||r.version!==revisionTarget.version+1||r.number!==revisionTarget.number)throw Error('REVISION_RECEIPT_MISMATCH');
+  revisionReceipt={commandId:r.commandId,documentId:r.documentId,kind:revisionTarget.kind,version:r.version};resetRevision();state.saved=true;state.lines=[];el('receiptNumber').textContent=r.number;el('receiptDetails').textContent=r.partyName+' — '+r.totalAmount+' '+r.currency;
+  el('success').querySelector('h2').textContent='تم اعتماد التعديل في PostgreSQL';el('success').querySelector('.hint').textContent='تم حفظ المستند بنفس رقمه، ومزامنة التصحيح مركزيًا.';el('invoicePdf').classList.remove('hidden');show('success');msg('تم اعتماد التعديل.','success');if(withPdf)void sendRevisionPdf();
+ }catch(e){
+  if(revisionPending&&(!e.applicationCode||e.httpStatus>=500)){el('revisionRetry').classList.remove('hidden');msg('لم يصل تأكيد نهائي. أعد تأكيد الطلب نفسه دون تغييره؛ لن يتكرر القيد.','error');}
+  else{revisionPending=null;freezeRevision(false);msg('لم يعتمد التعديل: '+e.message+' — إذا تغير إصدار المستند، افتحه من جديد.','error');}
+ }finally{state.busy=false;if(revisionTarget&&!revisionPending){freezeRevision(false);totals();el('saveButton').textContent='✓ اعتماد التعديل';el('draftButton').disabled=true;el('savePdfButton').classList.remove('hidden');el('savePdfButton').disabled=el('saveButton').disabled;if(revisionTarget.paymentUnproven)el('saveButton').disabled=true;}}
+}
+el('revisionListButton').addEventListener('click',()=>{if(state.busy||revisionTarget)return;el('revisionPicker').classList.toggle('hidden');if(!el('revisionPicker').classList.contains('hidden'))void searchRevisions();});
+el('revisionSearchButton').addEventListener('click',searchRevisions);
+el('revisionKind').addEventListener('change',searchRevisions);
+el('revisionQuery').addEventListener('keydown',e=>{if(e.key==='Enter')void searchRevisions();});
+el('revisionCancel').addEventListener('click',()=>{if(!state.busy&&!revisionPending&&window.confirm('إلغاء التعديل دون اعتماد؟'))startNew();});
+el('revisionNotes').addEventListener('click',()=>saveRevision(true));
+el('revisionRetry').addEventListener('click',()=>saveRevision(false,true));
+for(const id of ['revisionCurrency','revisionRate','revisionTax','revisionExtra','revisionCashCurrency','revisionCashRate','revisionBankCurrency','revisionBankRate'])el(id).addEventListener('input',()=>{if(revisionTarget)totals();});
+
 el('partyType').addEventListener('change',event=>{
  applyPartyType(event.target.value);persistUi();
 });
 el('invoiceTypeButton').addEventListener('click',async()=>{
- if(state.busy||state.saved)return;
+ if(state.busy||state.saved||revisionTarget)return;
  const dirty=isReturnKind(state.kind)?state.lines.some(l=>Number(l.quantity)>0)||!!el('notes').value.trim()||!!el('paymentNotes').value.trim()||Number(el('cashPaid').value||0)||Number(el('bankPaid').value||0):state.lines.length||!!el('notes').value.trim()||!!el('paymentNotes').value.trim()||Number(el('cashPaid').value||0)||Number(el('bankPaid').value||0);
  if(dirty){if(!window.confirm('حفظ العملية الحالية كمسودة قبل التبديل؟'))return;const ok=isReturnKind(state.kind)?await saveMiniReturn(false):await draft(false);if(ok!==true)return;state.lines=[];miniReturnQty={};miniReturnSource=null;for(const id of ['notes','paymentNotes','cashPaid','bankPaid'])el(id).value='';el('discount').value='0';renderLines();}
  const order=['sale','saleReturn','purchase','purchaseReturn'],allowed=k=>k==='sale'||k==='purchase'&&state.canPurchases||isReturnKind(k)&&returnEnabled(k);
@@ -972,6 +1101,7 @@ function vSetKind(kind){
  el('vDiscountField').classList.toggle('hidden',kind==='payment'&&vPartyType!=='supplier');el('vDiscount').value='0';vSubOptions();vSummary();
 }
 async function restoreInvoiceDraft(id,b){
+  if(revisionTarget){msg('أغلق التعديل الحالي قبل استعادة مسودة.','error');return;}
   void stopBarcodeCamera();
   try{
   if(state.busy)return;
@@ -1117,7 +1247,11 @@ async function cSave(){
 }
 el('vClearing').onclick=()=>{if(!vBusy&&(!vPending||!el('vNew').classList.contains('hidden')))openClearing();};
 el('cSave').onclick=cSave;el('cNew').onclick=openClearing;el('cClose').onclick=()=>{if(!cBusy)telegram?.close?.();};
-el('invoicePdf').onclick=()=>sendConfirmedPdf(state.draftId,el('invoicePdf'));
+async function sendRevisionPdf(){
+ if(!revisionReceipt||el('invoicePdf').disabled)return;el('invoicePdf').disabled=true;
+ try{const r=await api('revision/pdf',revisionReceipt,150000);if(!r.ok)throw Error('PDF_NOT_CONFIRMED');msg('تم إرسال PDF المستند المعدل إلى تلجرام.','success');}catch(e){msg('التعديل معتمد، لكن إرسال PDF لم يتأكد: '+e.message,'error');}finally{el('invoicePdf').disabled=false;}
+}
+el('invoicePdf').onclick=()=>revisionReceipt?sendRevisionPdf():sendConfirmedPdf(state.draftId,el('invoicePdf'));
 el('voucherPdf').onclick=()=>sendConfirmedPdf(vId,el('voucherPdf'));
 el('clearingPdf').onclick=()=>sendConfirmedPdf(cId,el('clearingPdf'));
 let launchBusy=false;

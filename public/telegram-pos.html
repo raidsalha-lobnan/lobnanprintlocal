@@ -117,7 +117,31 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
   </div>
   <div id="modeNotice" class="hint hidden" role="status"></div>
  </div>
- <div id="normalInvoiceFields"><div class="panel">
+ <div class="panel" id="revisionLauncher" hidden>
+ <button type="button" class="secondary" id="revisionListButton">✎ تعديل مستند سابق</button>
+ <div id="revisionPicker" class="hidden" style="margin-top:8px">
+  <label for="revisionKind">نوع المستند</label><select id="revisionKind"></select>
+  <input id="revisionQuery" type="search" maxlength="120" placeholder="رقم المستند أو اسم الطرف" autocomplete="off"/>
+  <button type="button" id="revisionSearchButton" class="secondary">بحث</button>
+  <div id="revisionResults" class="results"></div>
+ </div>
+ <div id="revisionBanner" class="hidden" role="status" style="margin-top:8px">
+  <strong id="revisionTitle"></strong><p class="hint">يحفظ التعديل بنفس الرقم بعد اعتماد السيرفر. لا يُنشأ مستند جديد.</p>
+  <button type="button" class="secondary" id="revisionCancel">إلغاء التعديل</button>
+  <button type="button" class="secondary" id="revisionNotes">حفظ الملاحظات فقط</button>
+  <button type="button" class="secondary hidden" id="revisionRetry">إعادة تأكيد الطلب نفسه</button>
+ </div>
+ <div id="revisionFields" class="hidden" style="margin-top:8px">
+  <div class="compact-mode-row"><label for="revisionCurrency">عملة الفاتورة</label><input id="revisionCurrency" maxlength="3" autocapitalize="characters"/><label for="revisionRate">سعر الصرف</label><input id="revisionRate" type="number" min=".000001" step="any"/></div>
+  <div id="revisionPurchaseFields"><div class="compact-mode-row"><label for="revisionWarehouse">المخزن</label><select id="revisionWarehouse"></select></div>
+   <div class="compact-mode-row"><label for="revisionTax">الضريبة %</label><input id="revisionTax" type="number" min="0" max="100" step="any"/><label for="revisionExtra">إضافات</label><input id="revisionExtra" type="number" min="0" step=".01"/></div>
+   <div class="compact-mode-row"><label for="revisionCashCurrency">عملة النقد</label><input id="revisionCashCurrency" maxlength="3"/><label for="revisionCashRate">صرف النقد</label><input id="revisionCashRate" type="number" min=".000001" step="any"/></div>
+   <div class="compact-mode-row"><label for="revisionBankCurrency">عملة البنك</label><input id="revisionBankCurrency" maxlength="3"/><label for="revisionBankRate">صرف البنك</label><input id="revisionBankRate" type="number" min=".000001" step="any"/></div>
+   <p class="hint">الخصم السابق موزع على البنود؛ خانة الخصم الإجمالي تخص أي خصم إضافي.</p>
+  </div>
+ </div>
+</div>
+<div id="normalInvoiceFields"><div class="panel">
   <div class="invoice-party one-line-party">
    <select class="party-role" id="partyType" aria-label="نوع الجهة">
     <option value="customer">عميل</option>
@@ -233,6 +257,6 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
 <script src="/telegram-offline.js?v=3"></script>
 <script src="/vendor/html5-qrcode-2.3.8.min.js"></script>
 <script src="/telegram-barcode.js?v=2"></script>
-<script src="/telegram-pos.js?v=settlement-discount-20261202"></script>
+<script src="/telegram-pos.js?v=revision-20261203"></script>
 </body>
 </html>

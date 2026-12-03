@@ -1,3 +1,4 @@
+import {listMiniRevisions,openMiniRevision,commitMiniRevision} from '../telegram-mini-revisions.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -116,5 +117,28 @@ test('PostgreSQL purchase and sales return revisions enforce original quantities
  assert.equal((await f.get('parties','customer')).balance,100);
  assert.equal((await f.get('treasuries','treasury-cash-main')).balance,440);
  assert.equal((await f.get('accounts','a-5101')).balance,20);
+ }finally{await pool.end();}
+});
+
+test('Telegram uses linked actor, confirmed total, version, same document number and idempotent revision', {skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url});try{
+ const f=await fixture(pool),id='pur-tg-test';
+ await f.postPurchase(id,2,50,40);
+ const service={workspace:f.workspace,pool,syncService:f.svc},auth={telegramUserId:'123',user:{id:'tester'},access};
+ const list=await listMiniRevisions(service,auth,'purchase','PUR');assert.ok(list.documents.some(r=>r.id===id));
+ const original=await openMiniRevision(service,auth,'purchase',id);
+ const req={kind:'purchase',documentId:id,commandId:'tg-rev-'+crypto.randomUUID(),expectedVersion:original.version,expectedOwner:'123:tester',confirmed:true,proposed:{...purProposal(3,60,70),expectedTotal:180}};
+ const head=await f.svc.head(f.workspace);
+ await assert.rejects(commitMiniRevision(service,auth,{...req,expectedOwner:'other:tester'}),/OWNER_CHANGED/);
+ await assert.rejects(commitMiniRevision(service,auth,{...req,proposed:{...req.proposed,expectedTotal:179}}),/TOTAL_CHANGED/);
+ assert.equal(await f.svc.head(f.workspace),head);
+ const receipt=await commitMiniRevision(service,auth,req);assert.equal(receipt.number,original.number);assert.equal(receipt.totalAmount,180);
+ assert.deepEqual(await commitMiniRevision(service,auth,req),receipt);assert.equal(await f.svc.head(f.workspace),head+1);
+ await assert.rejects(commitMiniRevision(service,auth,{...req,commandId:'tg-rev-'+crypto.randomUUID()}),/VERSION_CONFLICT/);
+ await f.postReturn('purchaseReturns','tg-prn','pur-tg-test',3,'credit_balance');
+ const ret=await openMiniRevision(service,auth,'purchaseReturn','tg-prn');assert.equal(ret.source.items[0].remaining,3);
+ const rr={kind:'purchaseReturn',documentId:ret.id,commandId:'tg-rev-'+crypto.randomUUID(),expectedVersion:ret.version,expectedOwner:'123:tester',confirmed:true,proposed:{date,items:[{itemId:'paper',quantity:2}],settlementType:'credit_balance',notes:'updated',expectedTotal:120}};
+ assert.equal((await commitMiniRevision(service,auth,rr)).number,ret.number);
+ assert.equal((await f.get('inventory','paper')).stockQuantity,11);
  }finally{await pool.end();}
 });

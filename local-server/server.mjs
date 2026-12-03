@@ -1,3 +1,4 @@
+import {listMiniRevisions,openMiniRevision,commitMiniRevision} from './telegram-mini-revisions.mjs';
 import {reviseCashierDocument} from './cashier-document-revision.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -194,7 +195,7 @@ const srv=http.createServer(async(req,res)=>{
     if(workspace!==WORKSPACE)throw new InputError('WRONG_WORKSPACE',403);
     if(req.method==='GET' && url.pathname==='/api/v1/health')
       return json(res,200,{ok:true,workspace,authMode:STRICT_AUTH?'users':'legacy',
-        features:{atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true}},cors);
+        features:{atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true}},cors);
     const bearer=(req.headers.authorization||'').replace(/^Bearer /i,'');
     if(STRICT_AUTH && req.method==='POST' && url.pathname==='/api/v1/auth/login'){
       const payload=await parseBody(req,4096);
@@ -219,11 +220,30 @@ const srv=http.createServer(async(req,res)=>{
        }
        if(method==='bootstrap')return json(res,200,await telegramMiniPos.bootstrap(data?.initData),cors);
       if(method==='search')return json(res,200,await telegramMiniPos.search(data?.initData,data?.query),cors);
+      if(method==='revision/list'||method==='revision/open'||method==='revision/commit'){
+       const auth=await telegramMiniPos.session(data?.initData);
+       const result=method==='revision/list'?await listMiniRevisions(telegramMiniPos,auth,data?.kind,data?.query):method==='revision/open'?await openMiniRevision(telegramMiniPos,auth,data?.kind,data?.documentId):await commitMiniRevision(telegramMiniPos,auth,data);
+       return json(res,200,result,cors);
+      }
       if(method==='return/sources')return json(res,200,await telegramMiniPos.returnSources(data?.initData,data?.documentType),cors);
       if(method==='catalog')return json(res,200,await telegramMiniPos.offlineCatalog(data?.initData,data?.cursor,data?.expectedOwner),cors);
       if(method==='customer/create')return json(res,200,await telegramMiniPos.createCustomer(data?.initData,data?.customer),cors);
       if(method==='draft')return json(res,200,await telegramMiniPos.saveDraft(data?.initData,data?.draftId,data?.body),cors);
       if(method==='commit')return json(res,200,await telegramMiniPos.commit(data?.initData,data?.draftId),cors);
+      if(method==='revision/pdf'){
+       const auth=await telegramMiniPos.session(data?.initData),kind=data?.kind,id=data?.documentId;
+       const entity=({purchase:'purchases',saleReturn:'salesReturns',purchaseReturn:'purchaseReturns'})[kind];
+       if(!entity||typeof id!=='string'||!/^tg-rev-[0-9a-f-]{36}$/i.test(data?.commandId||'')||!Number.isSafeInteger(data?.version))throw new InputError('MINI_REVISION_PDF_INVALID',422);
+       const own=(await pool.query("SELECT receipt FROM sync_invoice_revision_requests WHERE workspace=$1 AND request_id=$2 AND actor_id=$3 AND invoice_id=$4 AND receipt->'cashierRevisionAudit'->>'entity'=$5",[WORKSPACE,data.commandId,auth.user.id,id,entity])).rows[0];
+       const applied=own?.receipt?.changes?.find(c=>c.entity===entity&&c.id===id);
+       const current=(await pool.query('SELECT version,value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',[WORKSPACE,entity,id])).rows[0];
+       if(!applied||applied.version!==data.version||Number(current?.version)!==data.version||!current.value||!auth.access.canRead(entity,current.value,id))throw new InputError('MINI_REVISION_PDF_NOT_AUTHORIZED_OR_CHANGED',403);
+       const {pdf,filename}=await generateOfficialDocumentPdf({pool,workspace:WORKSPACE,access:auth.access,kind,id});
+       const {botToken}=await telegramReportGateway.config();
+       const form=new FormData();form.append('chat_id',String(auth.telegramUserId));form.append('document',new Blob([pdf],{type:'application/pdf'}),filename);
+       await telegramReportGateway.telegramRequest(botToken,'sendDocument',form,75000);
+       return json(res,200,{ok:true,filename},cors);
+      }
       if(method==='document/pdf'){
        const auth=await telegramMiniPos.session(data?.initData),kind=data?.kind,draftId=data?.draftId;
        if(typeof draftId!=='string'||!/^[0-9a-f-]{36}$/i.test(draftId)||!['invoice','purchase','saleReturn','purchaseReturn','voucher','clearing'].includes(kind))throw new InputError('MINI_PDF_DOCUMENT_INVALID',422);

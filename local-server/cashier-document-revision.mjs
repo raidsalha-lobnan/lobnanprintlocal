@@ -196,6 +196,7 @@ export async function buildCashierRevisionPlan({row,rows,proposed,effectivePosti
  });
  const virtual=virtualRows(rows,reverse);
  const next=entity==='purchases'?newPurchase(doc,proposed,virtual,now,access):await newReturn(entity,doc,proposed,virtual,now);
+ if(proposed.expectedTotal!==undefined&&(!Number.isFinite(proposed.expectedTotal)||minor(proposed.expectedTotal)!==minor(next.document.totalAmount)))fail('TOTAL_CHANGED');
  if(!access.canRead(entity,next.document,id))fail('DOCUMENT_PERMISSION_DENIED',403);
  const newJournal=next.effects.filter(c=>c.entity==='journalEntries');
  if(newJournal.length!==1)fail('NEW_JOURNAL_NOT_UNIQUE');

@@ -1,3 +1,4 @@
+import {miniRevisionCapabilities} from './telegram-mini-revisions.mjs';
 import {peekPurchaseNumber} from './purchase-numbering.mjs';
 import {returnType,normalizeMiniReturnBody,commitMiniReturn,listMiniReturnSources} from './telegram-mini-returns.mjs';
 import crypto from 'node:crypto';
@@ -269,6 +270,7 @@ export class TelegramMiniPos {
    [this.workspace,auth.telegramUserId]);
   return {ok:true,linked:true,linkExpires:false,appUserId:auth.user.id,telegramUserId:auth.telegramUserId,displayName:auth.user.name||auth.name,
    parties,subCustomers,suppliers,employees,expenseAccounts,treasuries,warehouses,
+   revisionKinds:miniRevisionCapabilities(auth.access),
    canPurchases:auth.access.can('view_inventory')&&auth.access.can('view_accounting')&&auth.access.can('add')&&warehouses.length===1,
    canSalesReturns:auth.access.can('view_invoices')&&auth.access.can('view_inventory')&&auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('edit'),
    canPurchaseReturns:auth.access.can('view_inventory')&&auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('edit'),
