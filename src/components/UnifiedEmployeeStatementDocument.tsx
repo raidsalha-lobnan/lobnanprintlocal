@@ -51,6 +51,7 @@ export const UnifiedEmployeeStatementDocument: React.FC<Props> = ({
         <div className="statement-document-heading text-center font-bold text-base mb-1.5 mt-2 text-slate-900 leading-relaxed">
           كشف حساب موظف تفصيلي: <span className="text-purple-900">{statement.employee.name}</span>
           <div className="text-xs text-slate-600 mt-0.5 font-semibold">
+            <span className="text-[9px] text-slate-500 block">الكشف بحسب آخر نسخة معتمدة للمستندات</span>
             من تاريخ: <span className="font-mono">{fromDate || 'بداية العمل'}</span>{' '}
             إلى تاريخ: <span className="font-mono">{toDate || 'تاريخ اليوم'}</span>
           </div>

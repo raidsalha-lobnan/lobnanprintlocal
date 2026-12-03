@@ -26,7 +26,7 @@ import { useAccounting } from '../context/AccountingContext';
 import { CATEGORY_DEFINITIONS } from '../utils/barcodeGenerator';
 import { posSound } from '../utils/audio';
 import { PrintHeader } from './common/PrintHeader';
-import { projectBusinessStockMovements } from '../utils/stockMovementProjection';
+import { projectBusinessStockMovements,businessStockRunningBalance } from '../utils/stockMovementProjection';
 
 interface StockMovementModalProps {
   isOpen: boolean;
@@ -82,7 +82,7 @@ export const StockMovementModal: React.FC<StockMovementModalProps> = ({
 
   // Business-facing consolidated stock movements. Correction entries remain
   // intact in PostgreSQL's audit ledger and are never deleted.
-  const businessMovements = useMemo(() => projectBusinessStockMovements(
+  const businessMovements = useMemo(() => projectBusinessStockMovements<StockMovement>(
     stockMovements,invoices.map(i=>({id:i.id,invoiceNumber:i.invoiceNumber,
       date:i.date,tempInvoiceNumber:(i as any).tempInvoiceNumber}))
   ),[stockMovements,invoices]);
@@ -91,8 +91,7 @@ export const StockMovementModal: React.FC<StockMovementModalProps> = ({
   const itemMovements = useMemo(() => {
     if (!selectedItem) return [];
 
-    return businessMovements
-      .filter(m => m.itemId === selectedItem.id)
+    return businessStockRunningBalance<StockMovement>(businessMovements.filter(m => m.itemId === selectedItem.id),selectedItem.stockQuantity)
       .filter(m => {
         if (movementTypeFilter === 'all') return true;
         if (movementTypeFilter === 'in') return m.type.startsWith('in_');

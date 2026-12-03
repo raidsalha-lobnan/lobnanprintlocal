@@ -1,3 +1,4 @@
+import {businessClearings,businessVouchers} from './businessDocumentProjection';
 import {
   Party,
   Invoice,
@@ -501,9 +502,9 @@ export function generateAccountStatement(params: {
   });
 
   // 6. Payment & Receipt Vouchers (سندات القبض والصرف)
-  vouchers.forEach(vch => {
+  businessVouchers(vouchers).forEach(vch => {
     // Avoid double-counting invoice-generated immediate payment receipts or purchase payments
-    if (vch.id.startsWith('vch-inv-') || vch.id.startsWith('vch-pur-') || (vch.relatedDocType==='purchase'&&purchases.some(p=>p.id===vch.relatedDocId))) {
+    if (vch.id.startsWith('vch-inv-') || vch.id.startsWith('vch-pur-') || (vch.relatedDocType==='sale'&&invoices.some(i=>i.id===vch.relatedDocId)) || (vch.relatedDocType==='purchase'&&purchases.some(p=>p.id===vch.relatedDocId))) {
       return;
     }
 
@@ -629,7 +630,7 @@ export function generateAccountStatement(params: {
     if(parentId!==party.id)return false;
     return !subCustomerId||subCustomerId==='all'||subId===(targetSubCustObj?.id||subCustomerId);
   };
-  debtClearings.forEach(clr => {
+  businessClearings(debtClearings).forEach(clr => {
     // إذا كان الطرف هو العميل: مقاصة تسوية دائنة (بمثابة سداد/قبض يقلل مديونية العميل)
     if (clearingLegMatches(clr.customerId,clr.creditSubCustomerId) && clr.creditPartyType !== 'employee') {
       allTx.push({
@@ -1060,10 +1061,10 @@ export function generateEmployeeStatement(params: {
   });
 
   // 5. Payment & Receipt Vouchers (سندات الصرف والقبض المرتبطة برقم الموظف)
-  vouchers.forEach(vch => {
-    if(vch.relatedDocType==='payroll'||vch.relatedDocType==='payroll_reversal')return;
+  businessVouchers(vouchers).forEach(vch => {
+    if(vch.relatedDocType==='payroll'||vch.relatedDocType==='payroll_reversal'||vch.relatedDocType==='sale'&&invoices.some(i=>i.id===vch.relatedDocId))return;
     // Linked purchase payments are already represented in the purchase document.
-    if(vch.relatedDocType==='purchase'&&(vch.id.startsWith('vch-pur-')||vch.id.startsWith('vch-mini-'))&&purchases.some(p=>p.id===vch.relatedDocId))return;
+    if(vch.relatedDocType==='purchase'&&purchases.some(p=>p.id===vch.relatedDocId))return;
     const matches = vch.partyType ? vch.partyType==='employee'&&(vch.employeeId||vch.partyId)===empId : isMatched(vch.partyId, vch.partyName, vch.description, vch.employeeId);
     if (!matches) return;
 
@@ -1326,7 +1327,7 @@ export function generateEmployeeStatement(params: {
   // 9. Only approved salary sheets are financial evidence. A draft cannot
   // create a payable balance in an official employee statement.
   (payrollSheets || []).forEach(sheet => {
-    if (sheet.status !== 'approved'&&sheet.status!=='reversed') return;
+    if (sheet.status !== 'approved') return;
     const sheetItems = (sheet as any).items || (sheet as any).lines || [];
     const line = sheetItems.find((l: any) =>
       l.employeeId === empId || (empCode && l.employeeCode?.toLowerCase() === empCode.toLowerCase())
@@ -1368,14 +1369,12 @@ export function generateEmployeeStatement(params: {
         status: 'approved'
       }
     });
-    if(sheet.status==='reversed'&&sheet.reversedAt){
-      allTx.push({id:'payroll-reversal-'+sheet.id+'-'+empId,date:sheet.reversedAt,refNum:sheet.reversalVoucherNumber||('REV-'+sheet.sheetNumber),type:'journal_entry',typeLabel:'عكس كشف راتب',description:'عكس '+sheet.sheetNumber,entitlement:netSalary,advance:0,deduction:Math.round((gross-payrollDeductions)*100)/100,disbursement:0});
-    }
+
 
   });
 
   // 10. Debt Clearings (تسويات الديون ومقاصة الحسابات)
-  (debtClearings || []).forEach(dc => {
+  businessClearings(debtClearings || []).forEach(dc => {
     if(dc.transferVersion===2){
       const credit=dc.creditPartyType==='employee'&&dc.customerId===empId;
       const debit=dc.debitPartyType==='employee'&&dc.supplierId===empId;

@@ -1,3 +1,4 @@
+import {businessVouchers} from '../utils/businessDocumentProjection';
 import React, { useState, useMemo } from 'react';
 import { DateInput } from '../components/common/DateInput';
 import { useAccounting } from '../context/AccountingContext';
@@ -46,7 +47,7 @@ const receiptNumberDescending = (a: PaymentVoucher, b: PaymentVoucher): number =
 
 export const ReceiptVouchersView: React.FC = () => {
   const {
-    vouchers,
+    vouchers,expenses,payrollSheets,
     deletePaymentVoucher,
     setSelectedVoucherForPrint,
     parties,
@@ -56,8 +57,8 @@ export const ReceiptVouchersView: React.FC = () => {
 
   // Receipt vouchers only
   const receiptVouchers = useMemo(() => {
-    return vouchers.filter(v => v.type === 'receipt');
-  }, [vouchers]);
+    return businessVouchers(vouchers,expenses,payrollSheets).filter(v => v.type === 'receipt');
+  }, [vouchers,expenses,payrollSheets]);
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('');

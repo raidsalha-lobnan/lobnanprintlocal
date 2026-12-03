@@ -9,5 +9,5 @@ test('expense report converts currency and preserves recognition and reversal da
  assert.equal(expenseNetForPeriod(expense,'2026-11-01','2026-11-30'),350);
  assert.equal(expenseNetForPeriod(expense,'2026-12-01','2026-12-31'),-350);
  assert.equal(expenseNetForPeriod(expense),0);
- assert.equal(expensesForReport([expense],'2026-12-01','2026-12-31').length,1);
+ assert.equal(expensesForReport([expense],'2026-12-01','2026-12-31').length,0);
 });

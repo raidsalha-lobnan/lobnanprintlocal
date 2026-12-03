@@ -1,3 +1,4 @@
+import {projectBusinessTreasury} from '../utils/businessDocumentProjection';
 import {verifiedCurrencyIssueMinor,nativeBalances} from '../utils/treasuryCurrencyBook';
 import React, { useState, useMemo } from 'react';
 import { DateInput } from '../components/common/DateInput';
@@ -41,7 +42,7 @@ export const TreasuriesView: React.FC = () => {
     transferBetweenTreasuries,
     executeTreasuryOperation,
     setSelectedVoucherForPrint,
-    vouchers,
+    vouchers,expenses,payrollSheets,
     settings,
     journalEntries,
     currencies
@@ -105,6 +106,7 @@ export const TreasuriesView: React.FC = () => {
 
   const [showTransactionsModal, setShowTransactionsModal] = useState(false);
   const [selectedTreasuryForLedger, setSelectedTreasuryForLedger] = useState<Treasury | null>(null);
+  const projectedLedger=useMemo(()=>selectedTreasuryForLedger?projectBusinessTreasury(treasuries.find(t=>t.id===selectedTreasuryForLedger.id)||selectedTreasuryForLedger,vouchers,expenses,payrollSheets):[],[selectedTreasuryForLedger,treasuries,vouchers,expenses,payrollSheets]);
 
   // Form state for add/edit
   const [formName, setFormName] = useState('');
@@ -1184,7 +1186,7 @@ export const TreasuriesView: React.FC = () => {
               </div>
 
               {/* Transactions List */}
-              {selectedTreasuryForLedger.transactions && selectedTreasuryForLedger.transactions.length > 0 ? (
+              {projectedLedger.length > 0 ? (
                 <div className="border border-slate-200 rounded-lg overflow-hidden">
                   <table className="w-full text-right text-xs">
                     <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
@@ -1199,14 +1201,14 @@ export const TreasuriesView: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-mono">
-                      {selectedTreasuryForLedger.transactions.map((tx, idx) => {
+                      {projectedLedger.map((tx, idx) => {
                         const isIncome = tx.type === 'deposit' || tx.type === 'transfer_in';
-                        const currCode = tx.actualCurrency || 'ILS';
+                        const currCode = tx.currency || tx.actualCurrency || 'ILS';
                         const currObj = currencies.find(c => c.code === currCode);
                         const sym = currCode === 'ILS' ? '₪' : (currObj?.symbol || currCode);
                         const actualAmt = tx.actualAmount ?? tx.amount;
                         const rate = tx.exchangeRate || 1.0;
-                        const baseAmt = tx.baseAmount ?? tx.amount;
+                        const baseAmt = Math.abs(tx.baseAmount ?? tx.amount);
 
                         return (
                           <tr key={`tr-tx-${tx.id || idx}-${idx}`} className="hover:bg-slate-50 transition-colors">

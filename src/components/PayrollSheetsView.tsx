@@ -1,3 +1,4 @@
+import {businessPayrolls} from '../utils/businessDocumentProjection';
 import React, { useState } from 'react';
 import { useAccounting } from '../context/AccountingContext';
 import { PayrollSheet } from '../types';
@@ -31,7 +32,7 @@ export const PayrollSheetsView: React.FC<PayrollSheetsViewProps> = ({
   onOpenEditModal
 }) => {
   const {
-    payrollSheets,
+    payrollSheets:allPayrollSheets,
     accounts,
     treasuries,
     deleteDraftPayrollSheet,
@@ -42,6 +43,7 @@ export const PayrollSheetsView: React.FC<PayrollSheetsViewProps> = ({
     settings
   } = useAccounting();
 
+  const payrollSheets=businessPayrolls(allPayrollSheets);
   // State to inspect details of a specific sheet
   const [selectedSheetForDetails, setSelectedSheetForDetails] = useState<PayrollSheet | null>(null);
 

@@ -43,6 +43,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
           {isCustomer ? 'كشف حساب عميل تفصيلي:' : 'كشف حساب مورد تفصيلي:'}{' '}
           <span className={isCustomer ? 'text-blue-900' : 'text-rose-900'}><bdi dir="auto">{clientDisplayName}</bdi></span>
           <div className="text-xs text-slate-600 mt-0.5 font-semibold">
+            <span className="text-[9px] text-slate-500 block">الكشف بحسب آخر نسخة معتمدة للمستندات</span>
             من تاريخ: <span className="font-mono">{fromDate || 'بداية التعامل'}</span>{' '}
             إلى تاريخ: <span className="font-mono">{toDate || 'تاريخ اليوم'}</span>
           </div>

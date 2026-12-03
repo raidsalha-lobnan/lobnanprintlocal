@@ -1,3 +1,4 @@
+import {businessExpenses} from '../utils/businessDocumentProjection';
 import {ReportPdfButton} from './common/ReportPdfButton';
 import React, { useState, useMemo } from 'react';
 import { DateInput } from '../components/common/DateInput';
@@ -23,7 +24,7 @@ import {
 } from 'lucide-react';
 
 import type {ExpenseItem} from '../types';
-import {expenseNetForPeriod,expenseBaseAmount} from '../utils/expenseReportAmounts';
+import {expenseBaseAmount} from '../utils/expenseReportAmounts';
 export const ExpensesView: React.FC = () => {
   const {
     accounts,
@@ -106,7 +107,7 @@ export const ExpensesView: React.FC = () => {
 
   // Filtered Expenses
   const filteredExpenses = useMemo(() => {
-    return expenses.filter(item => {
+    return businessExpenses(expenses).filter(item => {
       if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
       if (fromDate && item.date < fromDate) return false;
       if (toDate && item.date > toDate) return false;
@@ -127,10 +128,10 @@ export const ExpensesView: React.FC = () => {
   const todayIso = new Date().toISOString().split('T')[0];
   const thisMonthPrefix = todayIso.substring(0, 7);
 
-  const totalExpensesSum = expenses.reduce((s,e)=>s+expenseNetForPeriod(e),0);
-  const thisMonthExpensesSum = expenses.reduce((s,e)=>s+expenseNetForPeriod(e,thisMonthPrefix+'-01',todayIso),0);
-  const todayExpensesSum = expenses.reduce((s,e)=>s+expenseNetForPeriod(e,todayIso,todayIso),0);
-  const maintenanceExpensesSum = expenses.filter(e=>e.category==='maintenance').reduce((s,e)=>s+expenseNetForPeriod(e),0);
+  const totalExpensesSum = businessExpenses(expenses).reduce((s,e)=>s+expenseBaseAmount(e),0);
+  const thisMonthExpensesSum = businessExpenses(expenses).filter(e=>e.date>=thisMonthPrefix+'-01'&&e.date<=todayIso).reduce((s,e)=>s+expenseBaseAmount(e),0);
+  const todayExpensesSum = businessExpenses(expenses).filter(e=>e.date===todayIso).reduce((s,e)=>s+expenseBaseAmount(e),0);
+  const maintenanceExpensesSum = businessExpenses(expenses).filter(e=>e.category==='maintenance').reduce((s,e)=>s+expenseBaseAmount(e),0);
 
   const handleCreateExpense = async(e: React.FormEvent) => {
     e.preventDefault();
@@ -218,7 +219,7 @@ export const ExpensesView: React.FC = () => {
             </strong>
             <span className="text-xs text-slate-400">{settings.currency}</span>
           </div>
-          <span className="text-[10px] text-slate-400 mt-1 block">{expenses.length} عملية صرف مسجلة</span>
+          <span className="text-[10px] text-slate-400 mt-1 block">{businessExpenses(expenses).length} عملية صرف مسجلة</span>
         </div>
 
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">

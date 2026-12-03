@@ -1,3 +1,4 @@
+import {businessVouchers} from '../../utils/businessDocumentProjection';
 import {ReportPdfButton} from '../common/ReportPdfButton';
 import React, { useState, useMemo } from 'react';
 import { DateInput } from '../../components/common/DateInput';
@@ -30,7 +31,7 @@ export const CustomerReceiptsLedgerModal: React.FC<CustomerReceiptsLedgerModalPr
 
   // Filter vouchers for this party of type 'receipt'
   const partyReceipts = useMemo(() => {
-    return vouchers.filter(v => {
+    return businessVouchers(vouchers).filter(v => {
       if (v.type !== 'receipt') return false;
       const isTarget = party.isSubCustomer
         ? (v.subCustomerId === party.id || (v.subCustomerName && v.subCustomerName.trim() === party.name.trim()))

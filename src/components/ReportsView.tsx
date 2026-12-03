@@ -1,3 +1,4 @@
+import {businessVouchers,businessPayrolls,projectBusinessTreasury} from '../utils/businessDocumentProjection';
 import {financialStatementTotals} from '../utils/financialStatementTotals';
 import {isCashSupplier} from '../utils/cashSupplier';
 import {periodReportPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
@@ -105,7 +106,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     salesReturns,
     purchases,
     purchaseReturns,
-    vouchers,
+    vouchers:rawVouchers,expenses,
     printOrders,
     parties,
     inventory,
@@ -121,6 +122,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     reconcilePartyOpenings,currentUser,roles
   } = useAccounting();
 
+  const vouchers=React.useMemo(()=>businessVouchers(rawVouchers,expenses,payrollSheets),[rawVouchers,expenses,payrollSheets]);
   const invoices=React.useMemo(()=>allInvoices.filter(inv=>inv.workflowStatus!=='quotation'),[allInvoices]);
   const [activeReport, setActiveReport] = useState<ReportType>(initialReport || 'customer_statement');
   const reportsConsoleRef = useRef<HTMLDivElement>(null);
@@ -703,7 +705,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
   // REPORT 8: Payroll Sheets Report (كشف رواتب الموظفين)
   // -------------------------------------------------------------
   const payrollSheetsData = useMemo(() => {
-    return (payrollSheets || []).filter(sheet => {
+    return businessPayrolls(payrollSheets || []).filter(sheet => {
       const sheetDate = sheet.createdAt || sheet.disbursedAt || (sheet as any).periodMonth || '';
       if (fromDate && sheetDate < fromDate) return false;
       if (toDate && sheetDate > toDate) return false;
@@ -744,8 +746,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     };
 
     // 1. Primary Source: All transactions recorded on the target treasuries (t.transactions)
+    for(const t of treasuries)for(const tx of t.transactions||[]){
+      const num=tx.voucherNumber||tx.referenceId||tx.id;
+      seenTxKeys.add(t.accountCode+'_'+num);
+      if(tx.referenceId)seenTxKeys.add(t.accountCode+'_'+tx.referenceId);
+      if(['pos_sale','sale','invoice','invoice_delete'].includes(String(tx.referenceType))){
+        if(tx.referenceId)seenInvoiceNumbers.add(tx.referenceId);
+        if(tx.voucherNumber)seenInvoiceNumbers.add(tx.voucherNumber);
+      }
+    }
     targetTreasuries.forEach(t => {
-      (t.transactions || []).forEach(tx => {
+      projectBusinessTreasury(t,rawVouchers,expenses,payrollSheets).forEach(tx => {
         const cleanDate = getCleanDate(tx.date);
         const actualCurr = tx.currency || tx.actualCurrency || 'ILS';
         const rate = Number(tx.exchangeRate) || 1.0;
@@ -814,7 +825,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
 
     // 2. Secondary Source: Sales Invoices with cash/card payment linked to target treasuries
     invoices.forEach(inv => {
-      if ((inv.paidAmount || 0) <= 0) return;
+      if ((inv.paidAmount || 0) <= 0 || Number(inv.basePaidAmount??inv.paidAmount)-Number(inv.receiptVoucherTotalBase||0)<=0) return;
 
       const docNum = inv.invoiceNumber;
 
@@ -841,8 +852,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       const cleanDate = getCleanDate(inv.date || inv.createdAt);
       const curr = inv.currency || 'ILS';
       const rate = Number(inv.exchangeRate) || 1.0;
-      const actualAmt = Number(inv.paidAmount) || 0;
-      const baseAmt = Number(inv.basePaidAmount) || (actualAmt * rate);
+      const baseAmt=Math.max(0,Number(inv.basePaidAmount??(Number(inv.paidAmount||0)*rate))-Number(inv.receiptVoucherTotalBase||0));
+      const actualAmt=baseAmt/rate;
 
       rows.push({
         date: cleanDate,
@@ -867,7 +878,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       if (!isMatch) return;
 
       const docNum = v.voucherNumber;
-      if (seenTxKeys.has(`${vTreasuryCode}_${docNum}`)) return;
+      if (seenTxKeys.has(`${vTreasuryCode}_${docNum}`)||seenTxKeys.has(vTreasuryCode+"_"+v.id)) return;
 
       const tObj = treasuries.find(t => t.accountCode === vTreasuryCode);
       const cleanDate = getCleanDate(v.date);
@@ -942,7 +953,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       targetHoldings,
       currencyMovements
     };
-  }, [treasuries, selectedTreasuryCode, vouchers, invoices, fromDate, toDate]);
+  }, [treasuries, selectedTreasuryCode, vouchers, rawVouchers,expenses,payrollSheets,invoices,fromDate,toDate]);
 
   // -------------------------------------------------------------
   // Financial Statements Data (Income & Balance Sheet)

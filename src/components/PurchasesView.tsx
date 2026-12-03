@@ -1,3 +1,4 @@
+import {businessVouchers} from '../utils/businessDocumentProjection';
 import {requestCashier} from '../utils/cashierNavigation';
 import {purchaseTreasuryLabels} from '../utils/purchaseTreasuryLabels';
 import {sortPartiesByCode} from '../utils/partyUtils';
@@ -555,7 +556,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
   }, [purchaseReturns, searchQuery]);
 
   const supplierVouchers = useMemo(() => {
-    return vouchers.filter(v => v.type === 'payment' && suppliers.some(s => s.id === v.partyId));
+    return businessVouchers(vouchers).filter(v => v.type === 'payment' && suppliers.some(s => s.id === v.partyId));
   }, [vouchers, suppliers]);
 
   const filteredVouchers = useMemo(() => {

@@ -1,3 +1,4 @@
+import {businessExpenses} from './businessDocumentProjection';
 import type {ExpenseItem,InventoryItem,PurchaseInvoice} from '../types';
 
 export type OperationalReportKind='purchases_report'|'inventory_report'|'expenses_report';
@@ -14,7 +15,7 @@ export function inventoryShortagesForReport(rows:readonly InventoryItem[]){
     .sort((a,b)=>a.code.localeCompare(b.code));
 }
 export function expensesForReport(rows:readonly ExpenseItem[],fromDate?:string,toDate?:string){
-  return rows.filter(r=>inReportPeriod(r.date,fromDate,toDate)||r.status==='reversed'&&!!r.reversedAt&&inReportPeriod(r.reversedAt,fromDate,toDate))
+  return businessExpenses(rows).filter(r=>inReportPeriod(r.date,fromDate,toDate))
     .sort((a,b)=>b.date.localeCompare(a.date));
 }
 export const sumReportAmounts=<T>(rows:readonly T[],amount:(row:T)=>number):number=>
