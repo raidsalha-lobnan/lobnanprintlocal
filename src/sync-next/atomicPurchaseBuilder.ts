@@ -1,3 +1,4 @@
+import {INVENTORY_LEDGER} from '../utils/inventoryLedger';
 import type {Account,CurrencyInfo,InventoryItem,JournalEntry,Party,PaymentVoucher,PurchaseInvoice,Treasury,TreasuryTransaction} from '../types';
 import type {EntityName,ProposedChange} from './types';
 import {validateChanges} from './types';
@@ -34,7 +35,7 @@ export function buildPurchasePostingChanges(input:PurchasePostingInput):Proposed
     const add=(entity:EntityName,id:string,value:unknown)=>{
       changes.push({entity,id,value:JSON.parse(JSON.stringify(value))});
     };
-    add('purchases',id,newPur);
+    add('purchases',id,{...newPur,inventoryLedgerAccountCode:INVENTORY_LEDGER});
     const money=(n:number)=>{if(!Number.isFinite(n))throw Error('INVALID_PURCHASE_AMOUNT');return Number(n.toFixed(2));};
     const createdAt=now;
     for(const [itemId,match] of groupedItems){
@@ -64,7 +65,7 @@ export function buildPurchasePostingChanges(input:PurchasePostingInput):Proposed
       if(!account)throw Error('الحساب المحاسبي غير معرّف: '+code);
       journalLines.push({accountCode:code,accountName:account.name,debit,credit,description});
     };
-    post('1302',baseSubtotal,0,'شراء خامات ومستلزمات');
+    post(INVENTORY_LEDGER,baseSubtotal,0,'شراء خامات ومستلزمات');
     post('2103',baseTaxAmount,0,'ضريبة مدخلات مشتريات');
     for(const leg of verifiedPayments){
       const t=leg.treasury;

@@ -593,7 +593,7 @@ export class TelegramMiniPos {
   const accountRows=rows.filter(r=>r.entity==='accounts');
   const treasuryRows=rows.filter(r=>r.entity==='treasuries');
   body=resolveMiniCashBox(body,treasuryRows,auth.access);
-  const accountCodes=new Set(['1302','2101','2103',body.expenseAccountCode,
+  const accountCodes=new Set(['1301','2101','2103',body.expenseAccountCode,
    body.cashPaidAmount>0?'1101':null,
    body.bankPaidAmount>0?'1102':null].filter(Boolean));
   for(const code of accountCodes){

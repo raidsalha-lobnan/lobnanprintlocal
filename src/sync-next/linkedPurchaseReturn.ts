@@ -1,3 +1,4 @@
+import {purchaseReturnInventoryLedger} from '../utils/inventoryLedger';
 import type {Account,CurrencyInfo,InventoryItem,JournalEntry,Party,PurchaseInvoice,PurchaseReturn,Treasury,TreasuryTransaction} from '../types';
 import type {Warehouse} from '../types/companyBranchUser';
 import {purchaseWarehouseReceipt} from './purchaseWarehouseReceipt';
@@ -111,7 +112,7 @@ export function buildLinkedPurchaseReturn(input:Input):ProposedChange[]{
   add('treasuries',treasury.id,{...treasury,balance,currencyBalances:balances,transactions:[tx,...(treasury.transactions||[])]});
   post(ledgerAccountForTreasury(treasury.type==='cash_box'?'cash':'noncash'),baseTotalAmount,0);
  }
- post('1302',0,baseSubtotal);post('2103',0,baseTaxAmount);
+ post(purchaseReturnInventoryLedger(original),0,baseSubtotal);post('2103',0,baseTaxAmount);
  if(money(lines.reduce((n,l)=>n+l.debit-l.credit,0))!==0)throw Error('قيد المرتجع غير متوازن.');
  const journalId='je-'+r.id;
  add('journalEntries',journalId,{id:journalId,entryNumber:'JE-'+r.returnNumber,date:r.date,createdAt:now,description:'مردودات مشتريات '+r.returnNumber,referenceType:'purchase_return',referenceId:r.id,branchId:r.branchId,lines});

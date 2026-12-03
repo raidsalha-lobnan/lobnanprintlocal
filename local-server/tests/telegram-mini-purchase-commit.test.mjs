@@ -17,7 +17,7 @@ const records=[
    balance:600,currencyBalances:{ILS:600},transactions:[]}},
  {entity:'warehouses',record_id:'main',version:2,value:{id:'main',name:'الرئيسي'}},
  {entity:'settings',record_id:'global',version:2,value:{vatRate:0}},
- account('1302'),account('2101','liability'),account('2103'),
+ account('1301'),account('2101','liability'),account('2103'),
  account('1101'),account('5105','expense')
 ];
 const body={
@@ -30,7 +30,7 @@ function fixture({type='purchase',employee=false,missingAccount=false}={}){
  const calls=[],pushes=[];
  const value={...body,documentType:type,expenseAccountCode:type==='expense'?'5105':'',
   expenseCategory:'utilities'};
- const data=missingAccount?records.filter(r=>r.record_id!=='acct-1302'):records;
+ const data=missingAccount?records.filter(r=>r.record_id!=='acct-1301'):records;
  const draft={body:value,status:'draft',created_at:date+'T14:00:00Z'};
  const pg={
   async query(sql,args){
@@ -107,7 +107,7 @@ test('expense commit creates one official expense-purchase invoice and does not 
 test('missing accounts reject the entire purchase before any record or draft is marked posted',async()=>{
  const f=fixture({missingAccount:true});
  await assert.rejects(f.mini.commit('telegram',draftId),
-  /MINI_FINANCIAL_ACCOUNT_NOT_CONFIGURED_1302/);
+  /MINI_FINANCIAL_ACCOUNT_NOT_CONFIGURED_1301/);
  assert.equal(f.pushes.length,0);
  assert.equal(f.calls.filter(x=>x.sql.startsWith('UPDATE sync_telegram_pos_drafts')).length,0);
 });

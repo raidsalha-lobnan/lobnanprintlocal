@@ -156,6 +156,8 @@ export class SyncService {
         let val=isFieldPatch
           ? applySettingsFieldPatch(old?.value,change.value,actual,change.expectedVersion)
           : change.value;
+        if(change.entity==='purchases'&&old?.value&&val?.inventoryLedgerAccountCode!==old.value.inventoryLedgerAccountCode)
+          throw new InputError('PURCHASE_INVENTORY_LEDGER_IMMUTABLE',409);
         if(change.entity==='purchases'&&old?.value?.invoiceNumber&&val?.invoiceNumber!==old.value.invoiceNumber)
           throw new InputError('OFFICIAL_PURCHASE_NUMBER_IMMUTABLE',409);
         val=applyPurchaseClaim(change,val,purchaseClaim);

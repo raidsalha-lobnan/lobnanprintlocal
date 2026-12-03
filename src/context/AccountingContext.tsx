@@ -1,3 +1,4 @@
+import {INVENTORY_LEDGER} from '../utils/inventoryLedger';
 import {invoiceLevelDiscount} from '../utils/salesDiscount';
 import {bindInventoryUnit} from '../utils/catalogUnitIdentity';
 import { TelegramService } from '../services/TelegramService';
@@ -9172,6 +9173,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       ...persistedInvoiceData,
       id,
       invoiceNumber,
+      inventoryLedgerAccountCode:INVENTORY_LEDGER,
       counterpartyType,counterpartyId,counterpartyName:counterparty.name,
       supplierId:counterpartyType==='supplier'?counterpartyId:'',
       supplierName:counterparty.name,

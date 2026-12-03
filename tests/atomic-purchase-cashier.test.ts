@@ -11,8 +11,8 @@ const fixture=()=>({
  stockValuesBase:new Map([['sku',100]]),
  inventory:[{id:'sku',name:'Paper',code:'PRI-1',stockQuantity:3,purchasePrice:40,category:'paper'}],
  parties:[{id:'supplier',name:'Supplier',balance:-20}],
- accounts:[{code:'1302',name:'Inventory',type:'asset',balance:120},{code:'2101',name:'Suppliers',type:'liability',balance:20},{code:'2103',name:'VAT',type:'liability',balance:0},{code:'1101',name:'Cash',type:'asset',balance:300},{code:'1102',name:'Bank',type:'asset',balance:500}],
- accountIds:new Map([['1302','1302'],['2101','2101'],['2103','2103'],['1101','1101'],['1102','1102']]),
+ accounts:[{code:'1301',name:'Inventory',type:'asset',balance:120},{code:'2101',name:'Suppliers',type:'liability',balance:20},{code:'2103',name:'VAT',type:'liability',balance:0},{code:'1101',name:'Cash',type:'asset',balance:300},{code:'1102',name:'Bank',type:'asset',balance:500}],
+ accountIds:new Map([['1301','1301'],['2101','2101'],['2103','2103'],['1101','1101'],['1102','1102']]),
  currencies:[{code:'ILS',symbol:'₪',rateAgainstBase:1},{code:'USD',symbol:'$',rateAgainstBase:4}],
  verifiedPayments:[],baseTotalAmount:100,baseSubtotal:100,baseTaxAmount:0,unpaidBase:100,now:'2026-12-01T10:00:00Z'
 } as unknown as PurchasePostingInput);
@@ -23,7 +23,7 @@ test('zero-tax credit purchase increases stock, credits supplier, omits zero VAT
  assert.equal(get(rows,'inventory').purchasePrice,50);
  assert.equal(get(rows,'stockMovements').type,'in_purchase');
  assert.equal(get(rows,'parties').balance,-120);
- assert.equal(get(rows,'accounts','1302').balance,220);
+ assert.equal(get(rows,'accounts','1301').balance,220);
  assert.equal(get(rows,'accounts','2101').balance,120);
  assert.equal(get(rows,'journalEntries').lines.length,2);
  assert.equal(input.inventory[0].stockQuantity,3);
@@ -59,4 +59,12 @@ test('stale local snapshot rejects the entire purchase command',async()=>{
   assert.equal((await db.pending()).length,1);
   assert.equal((await db.listVisibleGrouped(['purchases'])).purchases.length,0);
  }finally{await db.close();}
+});
+
+test('new purchase posts inventory to the same control account used by sales',()=>{
+ const rows=buildPurchasePostingChanges(fixture());
+ assert.equal(get(rows,'purchases').inventoryLedgerAccountCode,'1301');
+ const lines=get(rows,'journalEntries').lines;
+ assert.equal(lines.find((l:any)=>l.accountCode==='1301').debit,100);
+ assert.ok(!lines.some((l:any)=>l.accountCode==='1302'));
 });

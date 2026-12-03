@@ -24,9 +24,9 @@ const doc=(type:'supplier'|'customer'|'employee'):PurchaseInvoice=>({
 const fixture=(type:'supplier'|'customer'|'employee')=>({
  newPur:doc(type), groupedItems:new Map([['sku',{quantity:2,netCost:100}]]),
  stockValuesBase:new Map([['sku',100]]),inventory:[sku],parties:[party],
- accounts:[{code:'1302',name:'Inventory',type:'asset',balance:120},{code:'2101',name:'Suppliers',type:'liability',balance:20},
+ accounts:[{code:'1301',name:'Inventory',type:'asset',balance:120},{code:'2101',name:'Suppliers',type:'liability',balance:20},
  {code:'1201',name:'Customers',type:'asset',balance:120},{code:'1104',name:'Employee current account',type:'asset',balance:80},{code:'1101',name:'Cash',type:'asset',balance:300}],
- accountIds:new Map([['1302','1302'],['2101','2101'],['1201','1201'],['1104','1104'],['1101','1101']]),
+ accountIds:new Map([['1301','1301'],['2101','2101'],['1201','1201'],['1104','1104'],['1101','1101']]),
  currencies:[{code:'ILS',symbol:'₪',rateAgainstBase:1}],warehouses,
  verifiedPayments:[{kind:'cash',amount:40,rate:1,currency:'ILS',treasuryCode:'CASH-1101',base:40,treasury:{id:'cash',name:'Cash',balance:300,currencyBalances:{ILS:300},transactions:[]}}],
  baseTotalAmount:100,baseSubtotal:100,baseTaxAmount:0,unpaidBase:60,now:'2026-12-01T10:00:00Z'

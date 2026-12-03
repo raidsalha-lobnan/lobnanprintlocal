@@ -10,7 +10,7 @@ const sku={id:'item-a',name:'ورق مقوى',code:'PRI-00002',category:'printin
  unit:'م²',stockQuantity:100,purchasePrice:60,sellingPrice:120,warehouseStock:{main:100}};
 const acc=(code,type='asset')=>({record_id:'account-'+code,version:1,
  value:{code,name:'حساب '+code,type,balance:0}});
-const accounts=[acc('1302'),acc('2101','liability'),acc('2103','asset'),
+const accounts=[acc('1301'),acc('2101','liability'),acc('2103','asset'),
  acc('1101'),acc('1102'),acc('5105','expense')];
 const t=(id,code,type)=>({record_id:id,version:2,
  value:{id,name:'صندوق '+code,type,accountCode:code,status:'active',balance:800,

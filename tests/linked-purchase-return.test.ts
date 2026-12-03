@@ -56,3 +56,15 @@ test('immediate refund deposits actual cash and leaves net party balance unchang
  const result=generateAccountStatement({party,invoices:[],purchases:[original],purchaseReturns:[f.newReturn],vouchers:[]});
  assert.equal(result.rows.at(-1)?.runningBalance,-110);
 });
+
+test('new purchase returns credit unified inventory, historical receipts credit their original legacy ledger',()=>{
+ const f=fixture();
+ const old=buildLinkedPurchaseReturn(f);
+ assert.equal(get(old,'journalEntries').lines.find((l:any)=>l.accountCode==='1302').credit,24);
+ const modern={...f,original:{...f.original,inventoryLedgerAccountCode:'1301' as const},accounts:[...f.accounts,{...f.accounts[0],code:'1301',name:'Unified inventory',balance:100}],accountIds:new Map([...f.accountIds,['1301','1301']])};
+ const rows=buildLinkedPurchaseReturn(modern);
+ const lines=get(rows,'journalEntries').lines;
+ assert.equal(lines.find((l:any)=>l.accountCode==='1301').credit,24);
+ assert.ok(!lines.some((l:any)=>l.accountCode==='1302'));
+ assert.equal(get(rows,'accounts','1301').balance,76);
+});

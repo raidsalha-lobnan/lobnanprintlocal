@@ -16,7 +16,7 @@ test('claims use all historical years and permanent claims, reject an unlinked n
  if(sql.includes('SELECT invoice_number'))return {rows:[{code:'PUR-00000007'}]};
  return {rows:[]};
  }};
- const changes=[{entity:'purchases',id:'pur-a',expectedVersion:0,value:{invoiceNumber:'TEMP-PUR-pur-a'}},{entity:'journalEntries',id:'je-a',expectedVersion:0,value:{referenceType:'purchase',referenceId:'pur-a'}}];
+ const changes=[{entity:'purchases',id:'pur-a',expectedVersion:0,value:{invoiceNumber:'TEMP-PUR-pur-a'}},{entity:'journalEntries',id:'je-a',expectedVersion:0,value:{referenceType:'purchase',referenceId:'pur-a',lines:[{accountCode:'1301',debit:10,credit:0},{accountCode:'2101',debit:0,credit:10}]}}];
  const claim=await claimNewPurchase(client,'lobnan_main',{changes});
  assert.equal(claim.number,'PUR-00000008');
  assert.deepEqual(calls.at(-1).args,['lobnan_main','PUR-00000008','pur-a']);
@@ -40,4 +40,12 @@ test('only purchase-linked new evidence is rewritten; UUIDs, amounts, earlier sn
  const next={balance:80,transactions:[{...tx,voucherNumber:'PAY-TEMP-PUR-pur-b',description:'Old offline text'},newer]};
  const restored=preserveConfirmedPurchaseTransactionNumbers({transactions:[tx]},next);
  assert.deepEqual(restored,{balance:80,transactions:[tx,newer]});
+});
+
+test('obsolete device cannot create a new purchase on the retired inventory ledger',async()=>{
+ const changes=[{entity:'purchases',id:'pur-old',expectedVersion:0,value:{invoiceNumber:'TEMP-PUR-pur-old'}},{entity:'journalEntries',id:'je-old',expectedVersion:0,value:{referenceType:'purchase',referenceId:'pur-old',lines:[{accountCode:'1302',debit:100,credit:0},{accountCode:'2101',debit:0,credit:100}]}}];
+ const client={query:async()=>{throw Error('UNEXPECTED_SQL_BEFORE_VALIDATION')}};
+ await assert.rejects(claimNewPurchase(client,'ci-inventory',{changes}),/PURCHASE_INVENTORY_LEDGER_UPDATE_REQUIRED/);
+ changes[1].value.lines[0].accountCode='5201';
+ await assert.rejects(claimNewPurchase(client,'ci-inventory',{changes}),/PURCHASE_INVENTORY_DEBIT_REQUIRED/);
 });

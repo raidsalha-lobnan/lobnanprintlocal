@@ -283,6 +283,15 @@ function buildAtomicLinkedSalesReturn(input) {
   return { document, changes };
 }
 
+// src/utils/inventoryLedger.ts
+var INVENTORY_LEDGER = "1301";
+var LEGACY_PURCHASE_LEDGER = "1302";
+function purchaseReturnInventoryLedger(original) {
+  const code = original.inventoryLedgerAccountCode ?? LEGACY_PURCHASE_LEDGER;
+  if (code !== INVENTORY_LEDGER && code !== LEGACY_PURCHASE_LEDGER) throw Error("PURCHASE_INVENTORY_LEDGER_UNKNOWN");
+  return code;
+}
+
 // src/sync-next/linkedPurchaseReturn.ts
 var money3 = (n) => {
   if (!Number.isFinite(n)) throw Error("\u0642\u064A\u0645\u0629 \u0627\u0644\u0645\u0631\u062A\u062C\u0639 \u063A\u064A\u0631 \u0635\u062D\u064A\u062D\u0629.");
@@ -398,7 +407,7 @@ function buildLinkedPurchaseReturn(input) {
     add("treasuries", treasury.id, { ...treasury, balance, currencyBalances: balances, transactions: [tx, ...treasury.transactions || []] });
     post(ledgerAccountForTreasury(treasury.type === "cash_box" ? "cash" : "noncash"), baseTotalAmount, 0);
   }
-  post("1302", 0, baseSubtotal);
+  post(purchaseReturnInventoryLedger(original), 0, baseSubtotal);
   post("2103", 0, baseTaxAmount);
   if (money3(lines.reduce((n, l) => n + l.debit - l.credit, 0)) !== 0) throw Error("\u0642\u064A\u062F \u0627\u0644\u0645\u0631\u062A\u062C\u0639 \u063A\u064A\u0631 \u0645\u062A\u0648\u0627\u0632\u0646.");
   const journalId = "je-" + r.id;

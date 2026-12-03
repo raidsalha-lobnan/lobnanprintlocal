@@ -134,7 +134,7 @@ export function miniFinancialChanges(input){
  };
  const journalId='je-mini-'+draftId;
  if(type==='purchase'){
-  Object.assign(value,{invoiceNumber:documentNumber,
+  Object.assign(value,{invoiceNumber:documentNumber,inventoryLedgerAccountCode:'1301',
    supplierId:body.counterpartyKind==='supplier'?supplierRow?.record_id:undefined,
    customerId:body.counterpartyKind==='customer'?supplierRow?.record_id:undefined,
    supplierName:counterpartyName,warehouse:warehouseName,
@@ -169,7 +169,7 @@ export function miniFinancialChanges(input){
    debit:money(debit),credit:money(credit),description});
  };
  const subtotal=cents(amount.subtotal),tax=cents(amount.taxAmount);
- push(type==='purchase'?'1302':expAccount.value.code,subtotal,0,
+ push(type==='purchase'?'1301':expAccount.value.code,subtotal,0,
   type==='purchase'?'مشتريات مخزنية':'فاتورة مصروف');
  if(tax>0)push('2103',tax,0,'ضريبة مدخلات');
  for(const leg of legs)push(leg.kind==='cash'?'1101':'1102',0,cents(leg.amount),
@@ -244,7 +244,7 @@ export function miniFinancialChanges(input){
    id:voucherId,voucherNumber:'PAY-'+documentNumber+'-'+leg.kind.toUpperCase(),
    type:'payment',date:value.date,partyId:employeeRow?.record_id||supplierRow.record_id,
    partyName:counterpartyName,amount:leg.amount,paymentMethod:leg.kind==='cash'?'cash':'bank_transfer',
-   accountCode:type==='purchase'?'1302':expAccount.value.code,
+   accountCode:type==='purchase'?'1301':expAccount.value.code,
    treasuryAccountCode:leg.code,currency:'ILS',
    currencySymbol:'₪',baseAmount:leg.amount,relatedDocType:type,
    relatedDocId:id,description:documentNumber+' — '+(body.paymentNotes||'سداد')

@@ -965,7 +965,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
   const assetInventoryPrint = accounts.find(a => a.code === '1302')?.balance || 0;
   const assetMachines = accounts.find(a => a.code === '1501')?.balance || 0;
 
-  const totalCurrentAssets = assetCash + assetBank + assetReceivables + assetInventoryBooks + assetInventoryPrint;
+  const assetInventoryTotal=assetInventoryBooks+assetInventoryPrint;
+  const totalCurrentAssets = assetCash + assetBank + assetReceivables + assetInventoryTotal;
   const totalFixedAssets = assetMachines;
   const totalAssets = totalCurrentAssets + totalFixedAssets;
 
@@ -2099,13 +2100,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
                   <span className="font-mono font-semibold">{assetReceivables.toLocaleString('ar-SA')}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>مخزون الكتب والقرطاسية:</span>
-                  <span className="font-mono font-semibold">{assetInventoryBooks.toLocaleString('ar-SA')}</span>
+                  <span>مخزون المستودع (الإجمالي):</span>
+                  <span className="font-mono font-semibold">{assetInventoryTotal.toLocaleString('ar-SA')}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span>مخزون الورق وخامات الطباعة:</span>
-                  <span className="font-mono font-semibold">{assetInventoryPrint.toLocaleString('ar-SA')}</span>
-                </div>
+                {assetInventoryPrint!==0&&<div className="flex justify-between text-xs text-slate-500">
+                  <span>منه رصيد حساب المخزون السابق (1302):</span>
+                  <span className="font-mono">{assetInventoryPrint.toLocaleString('ar-SA')}</span>
+                </div>}
                 <div className="flex justify-between pt-1 border-t font-bold">
                   <span>إجمالي الأصول المتداولة:</span>
                   <span className="font-mono text-blue-700">{totalCurrentAssets.toLocaleString('ar-SA')}</span>

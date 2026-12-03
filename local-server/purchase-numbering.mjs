@@ -33,7 +33,7 @@ export function applyPurchaseClaim(change,val,claim){
  if(!claim||!val)return val;
  const {id,oldNumber,number}=claim;
  if(change.entity==='purchases'&&change.id===id)
-  return {...val,invoiceNumber:number,tempInvoiceNumber:oldNumber,isOfficial:true};
+  return {...val,inventoryLedgerAccountCode:'1301',invoiceNumber:number,tempInvoiceNumber:oldNumber,isOfficial:true};
  if(change.entity==='journalEntries'&&val.referenceType==='purchase'&&val.referenceId===id){
   const updated=changeFields(val,['entryNumber','description'],oldNumber,number);
   if(Array.isArray(val.lines))updated.lines=val.lines.map(l=>changeFields(l,['description'],oldNumber,number));
@@ -59,6 +59,13 @@ export async function claimNewPurchase(client,workspace,command){
  const c=candidates[0],id=c.id,oldNumber=String(c.value.invoiceNumber||'');
  if(!oldNumber||!command.changes.some(j=>j.entity==='journalEntries'&&j.expectedVersion===0&&j.value?.referenceType==='purchase'&&j.value?.referenceId===id))
   throw new InputError('PURCHASE_NUMBER_REQUIRES_LINKED_POSTING',422);
+ const journal=command.changes.filter(j=>j.entity==='journalEntries'&&j.expectedVersion===0&&j.value?.referenceType==='purchase'&&j.value?.referenceId===id);
+ if(journal.length!==1)throw new InputError('PURCHASE_SINGLE_LINKED_JOURNAL_REQUIRED',422);
+ const lines=journal[0].value.lines||[];
+ if(lines.some(l=>l.accountCode==='1302')||c.value.inventoryLedgerAccountCode&&c.value.inventoryLedgerAccountCode!=='1301')
+  throw new InputError('PURCHASE_INVENTORY_LEDGER_UPDATE_REQUIRED',409);
+ if(!lines.some(l=>l.accountCode==='1301'&&Number(l.debit)>0&&Number(l.credit||0)===0))
+  throw new InputError('PURCHASE_INVENTORY_DEBIT_REQUIRED',422);
  const number=await peekPurchaseNumber(client,workspace);
  await client.query('INSERT INTO invoice_claims(workspace,invoice_number,invoice_id) VALUES($1,$2,$3)',[workspace,number,id]);
  return {id,oldNumber,number};

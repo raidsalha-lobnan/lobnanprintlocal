@@ -443,6 +443,8 @@ export interface PurchaseItem {
 
 export interface PurchaseInvoice {
   id: string;
+  /** Immutable inventory control ledger used at posting. Missing denotes legacy posting. */
+  inventoryLedgerAccountCode?: '1301' | '1302';
   invoiceNumber: string;
   tempInvoiceNumber?: string;
   isOfficial?: boolean;

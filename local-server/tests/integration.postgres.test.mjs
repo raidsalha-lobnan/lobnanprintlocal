@@ -46,7 +46,7 @@ test('real PostgreSQL: purchase numbers share a central lock with sales; retries
    const id='pur-'+i,n='TEMP-PUR-'+id;
    return {id:'purchase-'+i,workspaceId:workspace,changes:[
     {entity:'purchases',id,expectedVersion:0,value:{id,invoiceNumber:n,totalAmount:10,paidAmount:0}},
-    {entity:'journalEntries',id:'je-'+id,expectedVersion:0,value:{id:'je-'+id,entryNumber:'JE-'+n,referenceType:'purchase',referenceId:id,description:'Purchase '+n,lines:[{accountCode:'1302',debit:10,credit:0},{accountCode:'2101',debit:0,credit:10}]}},
+    {entity:'journalEntries',id:'je-'+id,expectedVersion:0,value:{id:'je-'+id,entryNumber:'JE-'+n,referenceType:'purchase',referenceId:id,description:'Purchase '+n,lines:[{accountCode:'1301',debit:10,credit:0},{accountCode:'2101',debit:0,credit:10}]}},
     {entity:'stockMovements',id:'sm-'+id+'-sku',expectedVersion:0,value:{id:'sm-'+id+'-sku',referenceType:'purchase',referenceNumber:n,itemId:'sku',type:'in_purchase',quantity:1}}
    ]};
   };
