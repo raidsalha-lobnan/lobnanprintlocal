@@ -273,12 +273,14 @@ export const PrintHeader: React.FC<PrintHeaderProps> = ({
 interface ThermalReceiptHeaderProps {
   overrideSettings?: Partial<BusinessSettings>;
   receiptTitle?: string;
+  contactBeforeTitle?: boolean;
   className?: string;
 }
 
 export const ThermalReceiptHeader: React.FC<ThermalReceiptHeaderProps> = ({
   overrideSettings,
   receiptTitle,
+  contactBeforeTitle=false,
   className = ''
 }) => {
   const { settings: contextSettings } = useAccounting();
@@ -341,7 +343,7 @@ export const ThermalReceiptHeader: React.FC<ThermalReceiptHeaderProps> = ({
         </div>
       </div>
 
-      {receiptTitle && (
+      {!contactBeforeTitle && receiptTitle && (
         <div className="inline-block bg-slate-900 text-white font-bold text-[11px] px-2.5 py-0.5 rounded my-1">
           {receiptTitle}
         </div>
@@ -359,6 +361,11 @@ export const ThermalReceiptHeader: React.FC<ThermalReceiptHeaderProps> = ({
           {pairedContactLines.map((line, idx) => (
             <div key={idx} className="leading-tight">{line}</div>
           ))}
+        </div>
+      )}
+      {contactBeforeTitle && receiptTitle && (
+        <div className="inline-block bg-slate-900 text-white font-bold text-[11px] px-2.5 py-0.5 rounded my-1">
+          {receiptTitle}
         </div>
       )}
     </div>

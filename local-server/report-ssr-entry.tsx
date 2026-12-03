@@ -55,7 +55,7 @@ export function renderDocument(snapshot:any,kind:string,record:any){
   }
   if(['purchase','purchaseReturn','saleReturn'].includes(kind))return {html:renderToStaticMarkup(React.createElement(kind==='saleReturn'?SalesReturnPrintModal:PurchasePrintModal)),filename:documentPdfFilename(kind==='saleReturn'?'مرتجع مبيعات':kind==='purchaseReturn'?'مرتجع مشتريات':'فاتورة مشتريات',record.returnNumber||record.invoiceNumber,record.customerName||record.supplierName,record.date),script:"document.documentElement.dataset.printReady='true';",css:''};
   if(kind!=='invoice')throw Error('OFFICIAL_DOCUMENT_KIND_INVALID');
-  const qrParts=buildInvoiceQrParts(record,snapshot.settings,formatInvoiceCustomerDisplay(record,snapshot.parties||[]));
+  const qrParts=buildInvoiceQrParts(record,snapshot.settings,formatInvoiceCustomerDisplay(record,snapshot.parties||[]),false,snapshot.treasuries||[]);
   const html=renderToStaticMarkup(<div className="sales-invoice-print-root sales-invoice-portrait" dir="rtl"><div className="sales-invoice-print-wrap"><SalesInvoicePrintPage invoice={record} items={record.items||[]} startIndex={0} pageIndex={0} pageCount={1} currency={record.currencySymbol||snapshot.settings.currency} treasuries={snapshot.treasuries} compact={false} isDraft={false} qrParts={qrParts} customerDisplayName={formatInvoiceCustomerDisplay(record,snapshot.parties||[])}/></div><InvoiceQrAppendix parts={qrParts} number={record.invoiceNumber}/></div>);
   // Measure the same component's rows at physical A4 width after fonts load.
   const script="const paginate="+paginateSalesInvoice.toString()+";"+String.raw`

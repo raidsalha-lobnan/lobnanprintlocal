@@ -1,3 +1,4 @@
+import {receiptCalculation,receiptMoney,receiptPayment} from '../utils/thermalReceipt';
 import {buildInvoiceQrParts} from '../utils/invoiceQr';
 import {InvoiceQrCode,InvoiceQrAppendix,InvoiceQrReference} from './common/InvoiceQrCode';
 import {ItemNameWithNote} from './common/ItemNameWithNote';
@@ -140,8 +141,8 @@ export const InvoicePrintModal: React.FC = () => {
     const record=selectedInvoiceForPrint;
     if(!record)return [];
     const draft=record.id==='draft-pos-preview'||record.invoiceNumber?.includes('مسودة');
-    return buildInvoiceQrParts(record,settings,formatInvoiceCustomerDisplay(record,parties),!!draft);
-  },[selectedInvoiceForPrint,settings,parties]);
+    return buildInvoiceQrParts(record,settings,formatInvoiceCustomerDisplay(record,parties),!!draft,treasuries);
+  },[selectedInvoiceForPrint,settings,parties,treasuries]);
 
   if (!selectedInvoiceForPrint) return null;
 
@@ -268,7 +269,7 @@ export const InvoicePrintModal: React.FC = () => {
           )}
 
           <div className="flex items-center gap-2">
-            {qrParts.length>1&&<button type="button" className="border border-slate-300 rounded-md px-3 py-1 text-xs font-bold" onClick={()=>setShowQrAppendix(v=>!v)}>{showQrAppendix?'عرض الفاتورة':'عرض رموز QR'}</button>}
+            {printFormat!=='thermal'&&qrParts.length>1&&<button type="button" className="border border-slate-300 rounded-md px-3 py-1 text-xs font-bold" onClick={()=>setShowQrAppendix(v=>!v)}>{showQrAppendix?'عرض الفاتورة':'عرض رموز QR'}</button>}
             {printFormat!=='sales' && <ReportPdfButton filename={documentPdfFilename(inv.workflowStatus==='quotation'?'عرض سعر':'فاتورة مبيعات',visibleInvoiceNumber,formattedCustomerDisplayName,inv.date)} selector="[data-invoice-pdf]" scope="[data-invoice-pdf]" paper={printFormat==='a4-custom'?'a5':printFormat==='thermal'?'thermal':'a4'} compact={salesMargins==='compact'} />}
             <button
               onClick={handlePrint}
@@ -694,114 +695,50 @@ export const InvoicePrintModal: React.FC = () => {
             })}
           </div>
         ) : (
-          /* Thermal 80mm Receipt Format */
-          <div className="invoice-preview-fit-page invoice-preview-thermal p-6 max-w-xs mx-auto space-y-4 text-slate-900 font-mono text-xs text-center print:p-0" style={{zoom:fittedZoom/100}}>
-            <ThermalReceiptHeader receiptTitle={hasWorkflowTitle ? documentTitle : isDraftPreview ? "مسودة مراجعة الفاتورة" : "فاتورة ضريبية مبسطة"} />
-
-            {isDraftPreview && (
-              <div className="border border-dashed border-amber-600 bg-amber-50 text-amber-950 font-bold p-1 rounded text-[11px]">
-                *** مسودة مراجعة الحساب قبل السداد ***
-              </div>
-            )}
-
-            <div className="border-t border-b border-dashed border-slate-400 py-2 space-y-1 text-[11px] text-right">
-              <div className="flex justify-between">
-                <span>رقم الفاتورة:</span>
-                <span className="font-bold">{visibleInvoiceNumber}</span>{originalNumberNote&&<span className="block text-[9px]">الرقم الرسمي السابق: {originalNumberNote}</span>}
-              </div>
-              <div className="flex justify-between">
-                <span>التاريخ والوقت:</span>
-                <span>{formatDateDisplay(inv.date)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>العميل:</span>
-                <span className="font-bold">{formattedCustomerDisplayName}</span>
-              </div>
-              {(inv.customerPhone || inv.subCustomerPhone) && (
-                <div className="flex justify-between">
-                  <span>هاتف العميل:</span>
-                  <span>{inv.customerPhone || inv.subCustomerPhone}</span>
+          /* Approved thermal receipt, using saved numbers only. */
+          <div className="invoice-preview-fit-page invoice-preview-thermal receipt-approved" style={{zoom:fittedZoom/100}} dir="rtl">
+            <ThermalReceiptHeader contactBeforeTitle className="receipt-approved-header" receiptTitle={hasWorkflowTitle ? documentTitle : isDraftPreview ? "مسودة معاينة الفاتورة" : "فاتورة مبسطة"} />
+            {isDraftPreview&&<div className="receipt-draft">مسودة غير معتمدة</div>}
+            <section className="receipt-meta">
+              <div className="receipt-row"><span>رقم الفاتورة:</span><bdi dir="ltr">{visibleInvoiceNumber}</bdi></div>
+              {originalNumberNote&&<div className="receipt-row"><span>الرقم الأصلي:</span><bdi dir="ltr">{originalNumberNote}</bdi></div>}
+              <div className="receipt-row"><span>التاريخ:</span><bdi dir="ltr">{formatDateDisplay(inv.date)}</bdi></div>
+              <div className="receipt-row"><span>العميل:</span><strong><bdi dir="auto">{formattedCustomerDisplayName}</bdi></strong></div>
+              {(inv.customerPhone||inv.subCustomerPhone)&&<div className="receipt-row"><span>هاتف العميل:</span><bdi dir="ltr">{inv.customerPhone||inv.subCustomerPhone}</bdi></div>}
+            </section>
+            {inv.notes?.trim()&&<div className="receipt-notes">ملاحظة الفاتورة: <bdi dir="auto">{inv.notes}</bdi></div>}
+            <section className="receipt-items">
+              {inv.items.map((it,idx)=><div key={idx} className="receipt-item">
+                <div className="receipt-item-name"><bdi dir="ltr">{idx+1}-</bdi>{' '}<ItemNameWithNote name={it.itemName} notes={it.notes} description={it.description} boldName noteClassName="receipt-item-note"/></div>
+                <div className="receipt-calculation" dir="rtl">
+                  <div className="receipt-factors" dir="rtl">{receiptCalculation(it).map((v,i)=><bdi key={i} dir="ltr">{v}</bdi>)}</div>
+                  <strong className="receipt-line-total" dir="ltr">{receiptMoney(it.total)}</strong>
                 </div>
-              )}
-              <div className="flex justify-between">
-                <span>حالة السداد:</span>
-                <span className="font-bold">
-                  {isDraftPreview
-                    ? 'مسودة قبل الحفظ'
-                    : inv.paymentMethod === 'cash'
-                    ? 'نقدي'
-                    : inv.paymentMethod === 'bank_transfer'
-                    ? 'تحويل بنكي'
-                    : inv.paymentMethod === 'card'
-                    ? 'شبكة مدى'
-                    : 'آجل على الحساب'}
-                </span>
-              </div>
-            </div>
-
-            {/* Invoice Notes */}
-            {inv.notes && (
-              <div className="bg-amber-50 border border-amber-300 rounded p-1.5 text-right text-[10px] font-sans">
-                <span className="font-bold text-amber-900 block">📝 ملاحظات الفاتورة:</span>
-                <span className="text-slate-800 font-medium">{inv.notes}</span>
-              </div>
-            )}
-
-            <div className="space-y-2 text-right text-[11px]">
-              {inv.items.map((it, idx) => {
-                const hasDimensions = hasVisibleInvoiceDimensions(it);
-                return (
-                  <div key={idx} className="border-b border-dotted border-slate-300 pb-1">
-                    <div className="flex justify-between font-bold text-slate-900">
-                      <span className="max-w-[190px] leading-tight">
-                        <ItemNameWithNote name={it.itemName} notes={it.notes} description={it.description} noteClassName="text-slate-600 font-normal text-[10px]"/>
-                      </span>
-                      <span className="font-mono">{it.total.toFixed(2)}</span>
-                    </div>
-
-                    <div className="flex justify-between text-[9px] text-slate-400 font-light font-mono mt-0.5">
-                      <span>
-                        {hasDimensions
-                          ? `[${displayDimension(it.length, hasDimensions)}×${displayDimension(it.width, hasDimensions)}م × ${displayDimension(it.count, hasDimensions)} = ${it.quantity} ${it.unit || 'م²'}] `
-                          : `الكمية: ${it.quantity} ${it.unit || 'حبة'} `
-                        }× {it.unitPrice.toFixed(2)}
-                        {it.discount && it.discount > 0 ? ` (خصم: ${it.discount})` : ''}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="border-t border-dashed border-slate-400 pt-2 space-y-1 text-right text-[11px]">
-              <div className="flex justify-between">
-                <span>المجموع غير شامل:</span>
-                <span>{(inv.subtotal - inv.discountTotal).toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>ضريبة القيمة المضافة 15%:</span>
-                <span>{inv.taxAmount.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between font-black text-sm border-t border-slate-800 pt-1">
-                <span>الإجمالي الصافي:</span>
-                <span>{inv.totalAmount.toFixed(2)} {inv.currencySymbol || settings.currency}</span>
-              </div>
-              {inv.currency && inv.currency !== 'ILS' && inv.baseTotalAmount && (
-                <div className="flex justify-between text-[10px] text-slate-600 font-bold pt-0.5">
-                  <span>المعادل بالشيكل:</span>
-                  <span>{inv.baseTotalAmount.toFixed(2)} ₪</span>
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-col items-center justify-center pt-2">
-              {qrParts.length===1?<InvoiceQrCode part={qrParts[0]}/>:<InvoiceQrReference/>}
-              <p className="text-[9px] text-slate-400 font-light mt-1">{settings.invoiceFooter}</p>
+                {Number(it.discount)>0&&<div className="receipt-adjustment">خصم البند: <bdi dir="ltr">{receiptMoney(it.discount)}</bdi></div>}
+              </div>)}
+            </section>
+            <section className="receipt-summary">
+              <div className="receipt-row"><span>عدد البنود:</span><bdi dir="ltr">{inv.items.length}</bdi></div>
+              <div className="receipt-row"><span>الإجمالي:</span><bdi dir="ltr">{receiptMoney(inv.subtotal)}</bdi></div>
+              <div className="receipt-row"><span>الخصم:</span><bdi dir="ltr">{receiptMoney(inv.discountTotal)}</bdi></div>
+              {Number(inv.taxAmount)!==0&&Number.isFinite(Number(inv.taxAmount))&&<div className="receipt-row"><span>الصافي:</span><bdi dir="ltr">{receiptMoney(inv.totalAmount)}</bdi></div>}
+              <div className="receipt-row"><span>المدفوع:</span><bdi dir="ltr">{receiptMoney(inv.paidAmount)}</bdi></div>
+              <div className="receipt-row receipt-balance"><strong>الباقي:</strong><bdi dir="ltr">{inv.currencySymbol||settings.currency} {receiptMoney(inv.remainingAmount)}</bdi></div>
+              {inv.currency&&inv.currency!=='ILS'&&inv.baseTotalAmount!=null&&<div className="receipt-row"><span>المقابل بالشيكل:</span><bdi dir="ltr">₪ {receiptMoney(inv.baseTotalAmount)}</bdi></div>}
+            </section>
+            {(()=>{const payment=receiptPayment(inv,treasuries);return payment&&<section className="receipt-payment">
+              {payment.method&&<div>الدفع: {payment.method}</div>}
+              {payment.bankOnly&&payment.note&&<div>ملاحظة الإيصال: <bdi dir="auto">{payment.note}</bdi></div>}
+              {payment.bankOnly&&payment.treasury&&<div>الصندوق: <bdi dir="auto">{payment.treasury}</bdi></div>}
+            </section>;})()}
+            <div className="receipt-qr-footer">
+              <div className="receipt-qr-list">{qrParts.map(part=><InvoiceQrCode key={part.index} part={part} size={Math.max(26,(part.modules+8)*.36)+'mm'}/>)}</div>
+              {settings.invoiceFooter&&<p>{settings.invoiceFooter}</p>}
             </div>
           </div>
         )}
-        {showQrAppendix&&qrParts.length>1&&<div className="invoice-qr-preview-overlay print:hidden" data-no-print="true"><InvoiceQrAppendix parts={qrParts} number={visibleInvoiceNumber}/></div>}
-        <InvoiceQrAppendix parts={qrParts} number={visibleInvoiceNumber} paper={printFormat==='a4-custom'?'a5':printFormat==='thermal'?'thermal':'a4'}/>
+        {printFormat!=='thermal'&&showQrAppendix&&qrParts.length>1&&<div className="invoice-qr-preview-overlay print:hidden" data-no-print="true"><InvoiceQrAppendix parts={qrParts} number={visibleInvoiceNumber}/></div>}
+        {printFormat!=='thermal'&&<InvoiceQrAppendix parts={qrParts} number={visibleInvoiceNumber} paper={printFormat==='a4-custom'?'a5':'a4'}/>}
         </div>
       </div>
     </div>

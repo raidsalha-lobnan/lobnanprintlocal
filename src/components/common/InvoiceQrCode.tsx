@@ -1,8 +1,8 @@
 import React from 'react';
 import type {InvoiceQrPart} from '../../utils/invoiceQr';
-export function InvoiceQrCode({part,size='38mm'}:{part:InvoiceQrPart;size?:string;key?:number}){
+export function InvoiceQrCode({part,size}:{part:InvoiceQrPart;size?:string;key?:number}){
  const n=part.modules+8;
- return <div className="invoice-data-qr" data-invoice-qr-part={part.index} data-invoice-qr-count={part.count} dir="ltr" style={{width:size,flexShrink:0}}>
+ return <div className="invoice-data-qr" data-invoice-qr-part={part.index} data-invoice-qr-count={part.count} dir="ltr" style={{width:size||Math.max(26,(part.modules+8)*.36)+'mm',flexShrink:0}}>
   <svg role="img" aria-label={'QR '+part.index+'/'+part.count} viewBox={'0 0 '+n+' '+n} width="100%" height="100%" style={{display:'block',aspectRatio:'1 / 1',background:'#ffffff'}} xmlns="http://www.w3.org/2000/svg">
    <rect x="0" y="0" width={n} height={n} fill="#ffffff"/>
    <path d={part.path} fill="#000000"/>

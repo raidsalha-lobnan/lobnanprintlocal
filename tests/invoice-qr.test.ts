@@ -46,12 +46,12 @@ test('actual single invoice QR decodes as approved text with exact amounts and s
  assert.doesNotMatch(html,/data:image|https?:\/\/[^" ]+\.(?:png|jpg)/);
 });
 test('full detail preserves dimensions, notes, actual tax, partial payment and non-ILS totals',()=>{
- const inv={...fixture,items:[{...fixture.items[0],itemName:'مطبوعات جلدية',notes:'100*200 - ABC',hasDimensions:true,length:100,width:200,count:2,quantity:4,unitPrice:120,total:480}],subtotal:480,discountTotal:20,taxRate:15,taxAmount:69,totalAmount:529,paidAmount:300,remainingAmount:229,currency:'USD',currencySymbol:'$',baseTotalAmount:1957.3,notes:'ملاحظات الفاتورة',paymentNotes:'حوالة 123'};
+ const inv={...fixture,items:[{...fixture.items[0],itemName:'مطبوعات جلدية',notes:'100*200 - ABC',hasDimensions:true,length:100,width:200,count:2,quantity:4,unitPrice:120,total:480}],subtotal:480,discountTotal:20,taxRate:15,taxAmount:69,totalAmount:529,paidAmount:300,remainingAmount:229,currency:'USD',currencySymbol:'$',baseTotalAmount:1957.3,notes:'ملاحظات الفاتورة',paymentMethod:'bank_transfer' as const,paymentNotes:'حوالة 123'};
  const text=plain(invoiceQrText(inv,settings,'رئيسي / فرعي'));
  assert.match(text,/1- مطبوعات جلدية \/ 100\*200 - ABC\n100 \| 200 \| 2 \| 4 \| 120\.00 \| 480\.00/);
  assert.match(text,/الإجمالي: 480\.00 \$ \| الخصم: 20\.00/);
  assert.match(text,/المدفوع: 300\.00 \| الباقي: 229\.00/);
- assert.match(text,/الضريبة \(15%\): 69\.00 \| الصافي: 529\.00 \$/);
+ assert.match(text,/الضريبة: 69\.00 \| الصافي: 529\.00 \$/);
  assert.match(text,/المقابل بالشيكل: 1957\.30/);
  assert.match(text,/ملاحظات الفاتورة/);assert.match(text,/حوالة 123/);
 });
@@ -80,4 +80,32 @@ test('all sales layouts and Telegram share the same builder; no dummy tax QR or 
  assert.match(ssr,/qrParts=\{qrParts\}/);
  assert.match(plain(invoiceQrText({...fixture,workflowStatus:'quotation'},settings,'عميل')),/^عرض سعر /m);
  assert.match(plain(invoiceQrText(fixture,settings,'عميل',true)),/مسودة/);
+});
+
+import {receiptCalculation,receiptPayment} from '../src/utils/thermalReceipt';
+test('thermal calculations retain stored values, including unequal dimensions, and omit fake dimensions',()=>{
+ const item={...fixture.items[0],hasDimensions:true,length:1.5,width:1,count:2,quantity:3,unitPrice:50,total:150};
+ assert.deepEqual(receiptCalculation(item),['1.5','\u00d7','1','\u00d7','2','=','3','\u00d7','50.00']);
+ assert.deepEqual(receiptCalculation({...item,hasDimensions:false}),['3','\u00d7','50.00']);
+});
+test('only positive bank-only receipts show the bank treasury and receipt note',()=>{
+ const treasuries=[{accountCode:'BANK-1',name:'Bank 1'}];
+ const inv={...fixture,bankTreasuryCode:'BANK-1',paymentNotes:'ref 123'};
+ assert.equal(receiptPayment({...inv,paymentMethod:'bank_transfer'},treasuries),null);
+ const paid={...inv,paidAmount:10,remainingAmount:0};
+ assert.deepEqual(receiptPayment({...paid,paymentMethod:'bank_transfer',bankPaidAmount:10},treasuries),{bankOnly:true,method:'\u0628\u0646\u0643\u064a',treasury:'Bank 1',note:'ref 123'});
+ for(const x of [{...paid,paymentMethod:'cash' as const,cashPaidAmount:10},{...paid,paymentMethod:'bank_transfer' as const,cashPaidAmount:5,bankPaidAmount:5}]){
+  const result=receiptPayment(x,treasuries);
+  assert.equal(result?.bankOnly,false);assert.equal(result?.note,'');assert.equal(result?.treasury,'');
+ }
+});
+test('ordinary three-line mixed-language invoice uses one readable code, RTL field isolates',()=>{
+ const inv={...fixture,items:[{...fixture.items[0],itemName:'\u062c\u0627\u0644\u064a\u0647 \u0633\u064a\u0644\u064a\u0643\u0648\u0646',notes:'Blue DTF',quantity:2,unitPrice:180,total:360},{...fixture.items[0],itemName:'\u0631\u0648\u0644 \u0648\u0631\u0642',hasDimensions:true,length:1.5,width:1,count:1,quantity:1.5,unitPrice:50,total:75},{...fixture.items[0],itemName:'A4 \u0645\u0644\u0635\u0642',quantity:15,unitPrice:3,total:45}],subtotal:480,totalAmount:480,remainingAmount:480,taxRate:15};
+ const parts=buildInvoiceQrParts(inv,settings,inv.customerName);
+ assert.equal(parts.length,1);
+ const text=decode(parts[0]);assert.equal(text,parts[0].text);
+ assert.ok(text.includes('\u2067\u20661.5\u2069 | \u20661\u2069 | \u20661\u2069 | \u20661.5\u2069 | \u206650.00\u2069 | \u206675.00\u2069\u2069'));
+ assert.ok(plain(text).includes('15 | 3.00 | 45.00'));
+ assert.doesNotMatch(text,/15%/);
+ console.log('THREE_ITEM_QR',parts[0].modules,Buffer.byteLength(text));
 });

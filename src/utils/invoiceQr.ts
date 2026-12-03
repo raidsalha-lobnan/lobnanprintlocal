@@ -1,4 +1,5 @@
 import QRCode from 'qrcode';
+import {receiptPayment} from './thermalReceipt';
 import type {Invoice,BusinessSettings} from '../types';
 import {displayDimension,hasVisibleInvoiceDimensions} from './invoiceDimensions';
 import {displayDocumentNumber} from './documentNumberDisplay';
@@ -8,24 +9,25 @@ const clean=(value:unknown)=>String(value??'').replace(/[\r\n\t]+/g,' ').trim();
 const money=(value:unknown)=>value!=null&&Number.isFinite(Number(value))?Number(value).toFixed(2):'-';
 const isolate=(text:string)=>'\u2066'+text+'\u2069';
 const auto=(text:string)=>'\u2068'+text+'\u2069';
-export const INVOICE_QR_MAX_VERSION=17;
+const rtlFields=(fields:string[])=>'\u2067'+fields.map(isolate).join(' | ')+'\u2069';
+export const INVOICE_QR_MAX_VERSION=23;
 const CHUNK_BYTES=500;
 const encoder=new TextEncoder();
 export const INVOICE_QR_QUIET_ZONE=4;
 export type InvoiceQrPart={text:string;path:string;modules:number;index:number;count:number};
-export function invoiceQrText(invoice:Invoice,settings:Partial<BusinessSettings>,customerName:string,isDraft=false):string{
+export function invoiceQrText(invoice:Invoice,settings:Partial<BusinessSettings>,customerName:string,isDraft=false,treasuries:readonly {accountCode?:string;name?:string}[]=[]):string{
  const inv=invoice;
  const currency=clean(inv.currencySymbol||inv.currency||settings.currency);
  const total=money(inv.totalAmount),subtotal=money(inv.subtotal),discount=money(inv.discountTotal),paid=money(inv.paidAmount),remaining=money(inv.remainingAmount);
  const line=(name:string,value:unknown)=>clean(value)?name+clean(value):'';
  const addresses=(settings.addresses?.length?settings.addresses:[settings.address]).filter(Boolean).map(clean).join(' / ');
  const phones=(settings.phones?.length?settings.phones:[settings.phone]).filter(Boolean).map(clean).join(' / ');
- const method:Record<string,string>={cash:'نقدًا',credit:'آجل على الحساب',card:'دفع إلكتروني',bank_transfer:'تحويل بنكي',electronic:'دفع إلكتروني',e_wallet:'محفظة إلكترونية',cheque:'شيك',pos:'بطاقة'};
+ const payment=receiptPayment(inv,treasuries);
  const title=getInvoicePrintTitle(inv.workflowStatus,isDraft,'فاتورة');
  const items=(inv.items||[]).flatMap((it,i)=>{
   const name=clean(it.itemName),note=clean(it.notes)||clean(it.description);
   const dim=hasVisibleInvoiceDimensions(it);
-  return [String(i+1)+'- '+name+' / '+(note&&note!==name?auto(note):'-'),isolate([displayDimension(it.length,dim),displayDimension(it.width,dim),displayDimension(it.count,dim),clean(it.quantity),money(it.unitPrice),money(it.total)].join(' | ')),
+  return [String(i+1)+'- '+name+' / '+(note&&note!==name?auto(note):'-'),rtlFields([displayDimension(it.length,dim),displayDimension(it.width,dim),displayDimension(it.count,dim),clean(it.quantity),money(it.unitPrice),money(it.total)]),
    ...((Number(it.discount)||Number(it.tax))?['خصم البند: '+money(it.discount)+' | ضريبته: '+money(it.tax)]:[])];
  });
  return [
@@ -39,8 +41,8 @@ export function invoiceQrText(invoice:Invoice,settings:Partial<BusinessSettings>
   ...items,'----','عدد البنود: '+(inv.items||[]).length,
   'الإجمالي: '+subtotal+' '+currency+' | الخصم: '+discount,
   'المدفوع: '+paid+' | الباقي: '+remaining,
-  ...(Number(inv.taxRate)||Number(inv.taxAmount)||total!==subtotal?['الضريبة'+(Number(inv.taxRate)?' ('+inv.taxRate+'%)':'')+': '+money(inv.taxAmount)+' | الصافي: '+total+' '+currency]:[]),
-  clean(method[inv.paymentMethod]||inv.paymentMethod),line('ملاحظة الدفع: ',inv.paymentNotes),
+  ...(Number(inv.taxAmount)||total!==subtotal?['الضريبة: '+money(inv.taxAmount)+' | الصافي: '+total+' '+currency]:[]),
+  payment?.method?line('الدفع: ',payment.method):'',payment?.bankOnly?line('ملاحظة الإيصال: ',payment.note):'',payment?.bankOnly?line('الصندوق: ',payment.treasury):'',
   ...(inv.currency&&inv.currency!=='ILS'&&inv.baseTotalAmount!=null?['المقابل بالشيكل: '+money(inv.baseTotalAmount)]:[])
  ].filter(Boolean).join('\n');
 }
@@ -64,9 +66,9 @@ function makePart(text:string,index:number,count:number):InvoiceQrPart{
  }
  return {text,path,modules:m.size,index,count};
 }
-export function buildInvoiceQrParts(invoice:Invoice,settings:Partial<BusinessSettings>,customerName:string,isDraft=false):InvoiceQrPart[]{
- const text=invoiceQrText(invoice,settings,customerName,isDraft);
- if(encoder.encode(text).length<=800&&fits(text))return [makePart(text,1,1)];
+export function buildInvoiceQrParts(invoice:Invoice,settings:Partial<BusinessSettings>,customerName:string,isDraft=false,treasuries:readonly {accountCode?:string;name?:string}[]=[]):InvoiceQrPart[]{
+ const text=invoiceQrText(invoice,settings,customerName,isDraft,treasuries);
+ if(fits(text))return [makePart(text,1,1)];
  const prefix=(i:number,n:number)=>'فاتورة '+displayDocumentNumber(invoice.invoiceNumber)+' | '+i+'/'+n+'\n';
  // Split at line boundaries when possible, otherwise at Unicode code points.
  // Reserve generous numbering capacity without dropping any text.

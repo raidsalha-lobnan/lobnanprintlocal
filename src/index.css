@@ -3346,3 +3346,31 @@ div.a4-notes-box {
 .invoice-a5-signatures .invoice-data-qr {margin-top:0!important;}
 
 @media screen { .invoice-fit-viewport {position:relative;} .invoice-qr-preview-overlay {position:absolute;inset:0;z-index:3;overflow:auto;background:#fff;padding:8px;} }
+
+/* Compact approved thermal receipt, using explicit RTL flex order for factors. */
+.receipt-approved {box-sizing:border-box;width:80mm;max-width:80mm!important;padding:3mm 3mm 4mm;background:#fff;color:#111;font-family:inherit;font-size:10px;line-height:1.45;text-align:right;}
+.receipt-approved-header {font-family:inherit!important;border-bottom:1px solid #202020!important;padding-bottom:2mm!important;}
+.receipt-approved-header h2 {font-size:13px!important;color:#111!important;}
+.receipt-approved-header img {max-height:10mm!important;max-width:20mm!important;}
+.receipt-approved-header .bg-slate-900 {background:#10271e!important;color:white!important;border-radius:2mm!important;font-size:12px!important;padding:1mm 5mm!important;}
+.receipt-meta {padding:1.5mm 0;border-bottom:1px solid #333;}
+.receipt-row {display:flex;direction:rtl;justify-content:space-between;gap:2mm;align-items:baseline;padding:1mm 0;border-bottom:1px solid #ddd;}
+.receipt-row:last-child {border-bottom:0;}
+.receipt-row bdi {font-variant-numeric:tabular-nums;}
+.receipt-notes,.receipt-payment,.receipt-draft {padding:1.5mm 0;overflow-wrap:anywhere;}
+.receipt-item {padding:1.7mm 0;border-bottom:1px dashed #888;break-inside:avoid;}
+.receipt-item-name {font-size:11px;font-weight:600;overflow-wrap:anywhere;margin-bottom:1mm;}
+.receipt-item-note {font-weight:400;font-size:10px;}
+.receipt-calculation {display:flex;align-items:center;justify-content:space-between;gap:1mm;background:#eee;border-radius:1mm;padding:1mm;direction:rtl;}
+.receipt-factors {display:flex;flex:1;min-width:0;direction:rtl;flex-wrap:wrap;justify-content:flex-start;align-items:center;gap:.55mm;font-size:10px;font-variant-numeric:tabular-nums;}
+.receipt-factors bdi {flex:none;white-space:nowrap;}
+.receipt-line-total {border-right:1px solid #999;padding-right:1.5mm;min-width:15mm;text-align:center;flex:none;font-size:12px;}
+.receipt-adjustment {font-size:9px;}
+.receipt-summary {margin-top:2mm;border-top:1.5px solid #111;}
+.receipt-balance {background:#e9e9e9;border-radius:1mm;padding:1.5mm!important;font-size:13px;font-weight:800;}
+.receipt-payment {font-size:10px;}
+.receipt-qr-footer {padding-top:2mm;text-align:center;}
+.receipt-qr-footer p {font-size:9px;margin:2mm 0 0;color:#333;}
+.receipt-qr-list {display:flex;flex-wrap:wrap;justify-content:center;gap:2mm;}
+.receipt-qr-list .invoice-data-qr-caption {background:#10271e;color:white;border-radius:3mm;padding:.5mm 2mm;font-size:9px!important;}
+@media print {.receipt-approved {width:80mm!important;max-width:80mm!important;zoom:1!important;margin:0 auto!important;padding:2mm!important;print-color-adjust:exact;-webkit-print-color-adjust:exact;}}
