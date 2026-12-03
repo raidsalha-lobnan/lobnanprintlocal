@@ -3,8 +3,8 @@ import {minor,isDelivery} from './invoice-revision-ledger.mjs';
  * Verify the intended invoice arithmetically before deriving any accounting
  * delta. Monetary values are always checked at the smallest currency unit.
  */
-export function validateProposedInvoice(invoice,{original=null}={}){
- if(!Array.isArray(invoice.items)||invoice.items.length===0)
+export function validateProposedInvoice(invoice,{original=null,allowEmpty=false}={}){
+ if(!Array.isArray(invoice.items)||(!allowEmpty&&invoice.items.length===0))
   throw new Error('REVISION_ITEMS_REQUIRED');
  const rate=Number(invoice.exchangeRate||1);
  if(!Number.isFinite(rate)||rate<=0)throw new Error('REVISION_INVALID_RATE');

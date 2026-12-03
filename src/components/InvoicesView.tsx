@@ -72,7 +72,7 @@ export const InvoicesView: React.FC<{ mode?: 'sales' | 'quotations' }> = ({mode=
     setActiveTab,
     setEditingPosInvoiceId,
     openConflictModal,
-    unifiedRepository, currentUser,
+    unifiedRepository, currentUser, hasPermission,
     deleteInvoice
   } = useAccounting();
 
@@ -654,18 +654,14 @@ export const InvoicesView: React.FC<{ mode?: 'sales' | 'quotations' }> = ({mode=
                         <Printer className="w-3 h-3 text-indigo-600" />
                         <span>طباعة</span>
                       </button>
-                      <button
-                        onClick={() => {
-                          if (confirm(`هل أنت متأكد من حذف الفاتورة رقم (${inv.invoiceNumber}) ونقلها لسلة المحذوفات؟\n(يمكنك استعادتها وتعديلها في أي وقت لاحقاً)`)) {
-                            deleteInvoice(inv.id);
-                          }
-                        }}
+                      {hasPermission('soft_delete') && <button
+                        onClick={() => { void deleteInvoice(inv.id); }}
                         className="flex items-center gap-0.5 px-1.5 py-0.5 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded text-[10.5px] font-semibold cursor-pointer transition-colors border border-rose-200"
-                        title="حذف الفاتورة ونقلها إلى سلة المحذوفات"
+                        title="حذف الفاتورة بعد الاعتماد المحاسبي"
                       >
                         <Trash2 className="w-3 h-3 text-rose-600" />
                         <span>حذف</span>
-                      </button>
+                      </button>}
                     </div>
                   </td>
                 </tr>

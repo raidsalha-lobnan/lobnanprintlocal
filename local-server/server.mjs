@@ -545,6 +545,13 @@ const srv=http.createServer(async(req,res)=>{
       const result=await postAccountTransfer(service,workspace,request,user.id,access);
       return json(res,200,result,cors);
     }
+    if(req.method==='POST' && url.pathname==='/api/v1/invoices/delete'){
+      if(process.env.SYNC_ENABLE_INVOICE_REVISIONS==='0')throw new InputError('INVOICE_REVISION_MAINTENANCE_MODE',503);
+      if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
+      const request=await parseBody(req,16000);
+      const receipt=await revisePostedInvoice(service,workspace,request,user.id,access,{deleteConfirmed:true});
+      return json(res,200,{commandId:receipt.commandId,changes:safeEvent(filterEvents([{changes:receipt.changes}],access)[0],access).changes},cors);
+    }
     if(req.method==='POST' && url.pathname==='/api/v1/invoices/revise'){
       // Financial amendments are routed through the authenticated, auditable
       // PostgreSQL correction engine instead of the legacy browser repost.

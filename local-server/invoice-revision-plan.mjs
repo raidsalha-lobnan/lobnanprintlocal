@@ -34,15 +34,15 @@ const byStock=(invoice)=>{
  }
  return result;
 };
-const totalItems=invoice=>{
- if(!Array.isArray(invoice?.items)||!invoice.items.length)
+const totalItems=(invoice,allowEmpty=false)=>{
+ if(!Array.isArray(invoice?.items)||(!allowEmpty&&!invoice.items.length))
   throw new Error('INVOICE_REVISION_ITEMS_REQUIRED');
  return invoice.items.reduce((sum,item)=>{
   if(!item||typeof item!=='object')throw new Error('INVOICE_REVISION_INVALID_ITEM');
   return sum+asMoney(item.total,'item.total');
  },0);
 };
-export function planInvoiceRevision(original,edited){
+export function planInvoiceRevision(original,edited,{allowEmptyProposed=false}={}){
  if(!original||!edited||
    !(original.isOfficial===true || (original.isAccountingPosted===true && original.postedAt && /^INV-[0-9]+$/.test(original.invoiceNumber)))||
    !original.id||original.id!==edited.id||
@@ -54,7 +54,7 @@ export function planInvoiceRevision(original,edited){
  const newPaid=asMoney(edited.paidAmount,'edited.paidAmount');
  for(const invoice of [original,edited]){
   const subtotal=asMoney(invoice.subtotal,'subtotal');
-  const itemTotal=totalItems(invoice);
+  const itemTotal=totalItems(invoice,allowEmptyProposed&&invoice===edited);
   // Many legacy invoice subtotals include taxable and discount-free line
   // totals, so do not assume item totals equal final invoice amount.
   if(!Number.isSafeInteger(subtotal)||!Number.isSafeInteger(itemTotal))

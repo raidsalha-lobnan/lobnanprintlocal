@@ -47,8 +47,8 @@ const quantities=items=>{
  * entries remain immutable; only their net debit/credit effects are summed.
  * Legacy duplicates are not assumed to be safe to reverse automatically.
  */
-export function verifyInvoiceRevisionBaseline({invoice,journals,movements,proposed}){
- const plan=planInvoiceRevision(invoice,proposed);
+export function verifyInvoiceRevisionBaseline({invoice,journals,movements,proposed,allowEmptyProposed=false}){
+ const plan=planInvoiceRevision(invoice,proposed,{allowEmptyProposed});
  const linked=journals.filter(j=>value(j).referenceId===invoice.id);
  const sales=linked.filter(j=>value(j).referenceType==='pos_invoice');
  const cogs=linked.filter(j=>value(j).referenceType==='cogs');

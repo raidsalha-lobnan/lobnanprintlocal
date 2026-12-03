@@ -19,7 +19,7 @@ const signFor=type=>type==='asset'||type==='expense'?1:
  * idempotent at the journal level because SyncService enforces command IDs.
  * Telegram mini receipts manage their account cards separately.
  */
-export async function synchronizeAtomicSaleAccountCards(client,workspace,command,applied,authorizedRevisionInvoiceId=null){
+export async function synchronizeAtomicSaleAccountCards(client,workspace,command,applied,authorizedRevisionInvoiceId=null,verifiedPostedDeletion=false){
  // A posted invoice revision is a trusted, server-only transaction. It
  // creates delta journals rather than a second sale, but the same GL cards
  // must be reprojected before publishing the atomic sync event.
@@ -27,7 +27,7 @@ export async function synchronizeAtomicSaleAccountCards(client,workspace,command
  const invoiceId=revision?authorizedRevisionInvoiceId:command?.atomicInvoiceId;
  if(!invoiceId||command?.miniSaleSettlement===true)return 0;
  const sale=applied.find(x=>x.entity==='invoices'&&x.id===invoiceId);
- if(!sale?.value?.isAccountingPosted)return 0;
+ if(!sale?.value?.isAccountingPosted&&!(revision&&verifiedPostedDeletion&&sale?.value===null))return 0;
  const entries=applied.filter(x=>x.entity==='journalEntries'&&
   x.value?.referenceId===invoiceId&&
   (revision?x.value?.referenceType==='invoice_correction':

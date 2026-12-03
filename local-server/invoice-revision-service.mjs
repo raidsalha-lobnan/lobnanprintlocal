@@ -7,19 +7,20 @@ import {isUnchangedPosInvoice,descriptionOnlyInvoiceAmendment} from './invoice-r
 import {isPhysical,isDelivery,minor,invoiceAmounts} from './invoice-revision-ledger.mjs';
 import {validateProposedInvoice} from './invoice-revision-arithmetic.mjs';
 import {proveInvoiceOnlyPartyBalance} from './invoice-party-balance.mjs';
+import {buildVerifiedInvoiceDeletionPayments} from './invoice-deletion-payments.mjs';
 
 /**
  * Authenticated server-side invoice correction. There are no client-provided
  * journals or stock movements. The source document, ledger and versions are
  * loaded and locked in one PostgreSQL transaction.
  */
-export async function revisePostedInvoice(service,workspace,request,actorId,access){
+export async function revisePostedInvoice(service,workspace,request,actorId,access,{deleteConfirmed=false}={}){
  if(!request||!validId(request.commandId)||!validId(request.invoiceId)||
    !Number.isSafeInteger(request.expectedVersion)||request.expectedVersion<1||
-   !request.proposed||typeof request.proposed!=='object'||Array.isArray(request.proposed))
+   (deleteConfirmed ? (request.confirmed!==true || request.proposed!==undefined) : (!request.proposed||typeof request.proposed!=='object'||Array.isArray(request.proposed))))
   throw new InputError('INVALID_INVOICE_REVISION_REQUEST',422);
  const hash=crypto.createHash('sha256').update(JSON.stringify({
-  invoiceId:request.invoiceId,expectedVersion:request.expectedVersion,proposed:request.proposed
+  invoiceId:request.invoiceId,expectedVersion:request.expectedVersion,proposed:request.proposed,...(deleteConfirmed?{deleteConfirmed:true}:{})
  })).digest('hex');
  return service.withTx(async client=>{
   await client.query('INSERT INTO sync_workspaces(id) VALUES($1) ON CONFLICT(id) DO NOTHING',[workspace]);
@@ -31,19 +32,33 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
    const d=duplicate.rows[0];
    if(d.request_fingerprint!==hash)throw new InputError('INVOICE_REVISION_ID_REUSED',409);
    if(d.actor_id!==actorId)throw new InputError('INVOICE_REVISION_WRONG_OWNER',403);
-   return d.receipt;
+   const {deletionAudit,...receipt}=d.receipt;
+   return receipt;
   }
   const result=await client.query(
    "SELECT version,value FROM sync_records WHERE workspace=$1 AND entity='invoices' AND record_id=$2",
    [workspace,request.invoiceId]);
   const stored=result.rows[0];
-  if(!stored)throw new InputError('INVOICE_REVISION_NOT_FOUND',404);
+  if(!stored?.value)throw new InputError('INVOICE_REVISION_NOT_FOUND',404);
   const actual=Number(stored.version);
   if(actual!==request.expectedVersion)
    throw new InputError('VERSION_CONFLICT',409,
     {entity:'invoices',id:request.invoiceId,expectedVersion:request.expectedVersion,actualVersion:actual});
   let invoice=stored.value,proposed=request.proposed;
-  if(!access?.canReviseInvoice?.(invoice,proposed))
+  const originalSnapshot=invoice;
+  if(deleteConfirmed){
+   if(!access?.canDeleteInvoice?.(invoice))throw new InputError('INVOICE_DELETE_PERMISSION_DENIED',403);
+   const refs=(await client.query("SELECT entity,record_id FROM sync_records WHERE workspace=$1 AND entity IN ('salesReturns','vouchers','printOrders','debtClearings','treasuryTransactions') AND value IS NOT NULL AND (value->>'invoiceId'=$2 OR value->>'referenceInvoiceId'=$2 OR value->>'sourceInvoiceId'=$2 OR value->>'associatedInvoiceId'=$2 OR value->>'relatedDocId'=$2 OR value->>'referenceId'=$2) LIMIT 1",[workspace,invoice.id])).rows;
+   if(refs.length)throw new InputError('INVOICE_DELETE_LINKED_DOCUMENT_REVIEW_REQUIRED',409);
+   proposed={...invoice,items:[],subtotal:0,discountTotal:0,taxRate:0,taxAmount:0,additionalCharges:0,totalAmount:0,baseTotalAmount:0,paidAmount:0,basePaidAmount:0,remainingAmount:0,baseRemainingAmount:0,cashPaidAmount:0,bankPaidAmount:0,cashBaseAmount:0,bankBaseAmount:0};
+  }
+  const saveDeletion=async(command,posted)=>{
+   const receipt=await service.pushInTx(workspace,command,actorId,client,invoice.id,false,null,{id:invoice.id,posted});
+   const deletionAudit={invoice:originalSnapshot,actorId,deletedAt:new Date().toISOString(),reason:'user-confirmed deletion'};
+   await client.query('INSERT INTO sync_invoice_revision_requests(workspace,request_id,invoice_id,request_fingerprint,actor_id,receipt) VALUES($1,$2,$3,$4,$5,$6)',[workspace,request.commandId,invoice.id,hash,actorId,JSON.stringify({...receipt,deletionAudit})]);
+   return receipt;
+  };
+  if(!deleteConfirmed&&!access?.canReviseInvoice?.(invoice,proposed))
    throw new InputError('INVOICE_REVISION_PERMISSION_DENIED',403);
   if(invoice.id!==request.invoiceId||proposed.id!==invoice.id||
      proposed.invoiceNumber!==invoice.invoiceNumber)
@@ -63,6 +78,7 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
     "SELECT entity,record_id FROM sync_records WHERE workspace=$1 AND entity IN ('journalEntries','stockMovements','vouchers','treasuryTransactions') AND (value->>'referenceId'=$2 OR value->>'sourceInvoiceId'=$2 OR value->>'referenceInvoiceId'=$2 OR value->>'invoiceId'=$2 OR value->>'referenceNumber'=ANY($3::text[])) LIMIT 1",
     [workspace,invoice.id,[invoice.invoiceNumber,invoice.tempInvoiceNumber,'TEMP-'+invoice.id].filter(Boolean)])).rows;
    if(evidence.length)throw new InputError('QUOTATION_FINANCIAL_HISTORY_NEEDS_REVIEW',409);
+   if(deleteConfirmed)return saveDeletion({id:request.commandId,workspaceId:workspace,changes:[{entity:'invoices',id:invoice.id,expectedVersion:actual,value:null}]},false);
    const now=new Date().toISOString();
    // Allow only form-editable quotation fields. Preserve server identity and
    // historical metadata; never accept a client's posted flag or payment.
@@ -99,7 +115,7 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
   // A review/save without business changes must never re-post or repair accounting.
   // Confirm the authoritative invoice version and permissions first; return its
   // existing row as an acknowledgement without touching journals, balances or stock.
-  if(isUnchangedPosInvoice(invoice,proposed)){
+  if(!deleteConfirmed&&isUnchangedPosInvoice(invoice,proposed)){
    const receipt={commandId:request.commandId,changes:[{
     entity:'invoices',id:invoice.id,version:actual,value:invoice
    }]};
@@ -109,7 +125,7 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
    return receipt;
   }
   const descriptionAmendment=descriptionOnlyInvoiceAmendment(invoice,proposed);
-  if(descriptionAmendment){
+  if(!deleteConfirmed&&descriptionAmendment){
    if(invoice.isAccountingPosted!==true &&
       proposed.workflowStatus!==invoice.workflowStatus)
     throw new InputError('INVOICE_REQUIRES_INITIAL_POSTING_WORKFLOW',422);
@@ -178,8 +194,8 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
     reason:'Foreign currency rate change for a settled payment requires verified FX settlement and gain/loss accounting'
    });
   const distinctTender=v=>((v.cashPaidAmount||0)>0&&v.cashCurrency&&v.cashCurrency!==(v.currency||'ILS'))||((v.bankPaidAmount||0)>0&&v.bankCurrency&&v.bankCurrency!==(v.currency||'ILS'));
-  if(distinctTender(invoice)||distinctTender(proposed))throw new InputError('INVOICE_REVISION_MULTICURRENCY_TENDER_REQUIRES_REVIEW',409,{invoiceNumber:invoice.invoiceNumber,manualReviewRequired:true});
-  try{validateProposedInvoice(proposed,{original:invoice});}
+  if(!deleteConfirmed&&(distinctTender(invoice)||distinctTender(proposed)))throw new InputError('INVOICE_REVISION_MULTICURRENCY_TENDER_REQUIRES_REVIEW',409,{invoiceNumber:invoice.invoiceNumber,manualReviewRequired:true});
+  try{validateProposedInvoice(proposed,{original:invoice,allowEmpty:deleteConfirmed});}
   catch(error){throw new InputError('INVOICE_REVISION_INVALID_ARITHMETIC',422,
    {reason:String(error.message)});}
   const journalRows=(await client.query(
@@ -190,8 +206,9 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
    [workspace,invoice.invoiceNumber,'TEMP-'+invoice.id,invoice.id])).rows;
   let plan,legacyRecovery=null;
   try{
-   plan=verifyInvoiceRevisionBaseline({invoice,proposed,journals:journalRows,movements:movementRows});
+   plan=verifyInvoiceRevisionBaseline({invoice,proposed,journals:journalRows,movements:movementRows,allowEmptyProposed:deleteConfirmed});
   }catch(error){
+   if(deleteConfirmed)throw new InputError('INVOICE_DELETE_BASELINE_REVIEW_REQUIRED',409,{reason:String(error.message)});
    // Recover only fully evidenced failed historical edits. A recent customer
    // balance event must prove that the old-to-new debit was ALREADY applied.
    // Otherwise the legacy duplicate remains quarantined for accounting review.
@@ -244,13 +261,14 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
     });
    }
   }
+  if(deleteConfirmed&&(plan.legacyCostReviewRequired || plan.expectedNextCOGSMinor!==0))throw new InputError('INVOICE_DELETE_BASELINE_REVIEW_REQUIRED',409);
   const counterpartyType=inv=>inv.counterpartyType||
    ((inv.employeeId&&inv.employeeId===inv.customerId)||
     /^emp-/.test(inv.customerId||'')?'employee':'customer');
   const originalType=counterpartyType(invoice),nextType=counterpartyType(proposed);
   // Employee and supplier settlement requires the dedicated counterparty
   // payment workflow. Never generate a customer receipt against account 1201.
-  if((originalType!=='customer'||nextType!=='customer')&&
+  if(!deleteConfirmed&&(originalType!=='customer'||nextType!=='customer')&&
       Object.keys(plan.paymentDeltas||{}).length>0)
    throw new InputError('NON_CUSTOMER_INVOICE_PAYMENT_REQUIRES_COUNTERPARTY_SETTLEMENT',409);
   // Employee receivables are computed by the employee subledger. Never
@@ -362,6 +380,12 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
     plan.preserveHistoricalCOGS=true;
    }
   }
+  let deletionPaymentChanges=[];
+  if(deleteConfirmed){
+   const treasuryRows=(await client.query("SELECT record_id AS id,version,value FROM sync_records WHERE workspace=$1 AND entity='treasuries' AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(value->'transactions')='array' THEN value->'transactions' ELSE '[]'::jsonb END) tx WHERE tx->>'referenceId'=$2 OR ((tx->>'referenceId' IS NULL OR tx->>'referenceId'='') AND tx->>'voucherNumber'=ANY($3::text[])))",[workspace,invoice.id,[invoice.invoiceNumber,invoice.tempInvoiceNumber,'TEMP-'+invoice.id].filter(Boolean)])).rows;
+   deletionPaymentChanges=buildVerifiedInvoiceDeletionPayments({invoice,paymentDeltas:plan.paymentDeltas,treasuryRows,commandId:request.commandId,now:new Date().toISOString()});
+   plan={...plan,paymentDeltas:{}};
+  }
   const treasuryCodes=Object.keys(plan.paymentDeltas||{}).filter(
    code=>plan.paymentDeltas[code]!==0);
   const treasuryRecords=treasuryCodes.length?(await client.query(
@@ -387,6 +411,7 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
    };
   }
   command.workspaceId=workspace;
+  if(deleteConfirmed){command.changes[0].value=null;command.changes.push(...deletionPaymentChanges);return saveDeletion(command,true);}
   // The server is the only caller allowed to approve this revision bypass.
   const receipt=await service.pushInTx(workspace,command,actorId,client,invoice.id);
   await client.query(

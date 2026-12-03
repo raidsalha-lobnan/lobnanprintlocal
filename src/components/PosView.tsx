@@ -1416,7 +1416,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   };
 
   // Dynamic Button Action Dispatcher
-  const handleExecuteButtonAction = (button: PosCustomButton) => {
+  const handleExecuteButtonAction = async (button: PosCustomButton) => {
     switch (button.actionType) {
       case 'save_invoice':
         handleSaveInvoice('none', true);
@@ -1464,24 +1464,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         handleNavLast();
         break;
       case 'delete_invoice':
-        if (editingPosInvoiceId) {
-          const invToDelete = invoices.find(inv => inv.id === editingPosInvoiceId);
-          const nameToDisplay = invToDelete ? invToDelete.invoiceNumber : `INV-${invoiceSeqNumber.padStart(8, '0')}`;
-          if (confirm(`هل ترغب في حذف الفاتورة المفتوحة حالياً (${nameToDisplay}) نهائياً؟`)) {
-            deleteInvoice(editingPosInvoiceId);
-            handleClearInvoiceDirect(true);
-            posSound.beep();
-          }
-        } else {
-          if (invoices.length > 0) {
-            const lastInv = invoices[0];
-            if (confirm(`هل ترغب في حذف آخر فاتورة مسجلة في النظام (${lastInv.invoiceNumber})؟`)) {
-              deleteInvoice(lastInv.id);
-              posSound.beep();
-            }
-          } else {
-            alert('لا توجد فواتير مسجلة لحذفها.');
-          }
+        if(!hasPermission('soft_delete')){alert('لا تملك صلاحية حذف الفواتير.');break;}
+        if(!editingPosInvoiceId){alert('افتح الفاتورة المطلوب حذفها أولاً.');break;}
+        if(await deleteInvoice(editingPosInvoiceId)){
+          handleClearInvoiceDirect(true);
+          posSound.beep();
         }
         break;
       case 'refresh_data':

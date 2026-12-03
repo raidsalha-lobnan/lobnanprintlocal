@@ -106,6 +106,18 @@ export class UnifiedRepository {
     return {id:invoiceId,value:record.value,version:record.version,pending:false};
   }
 
+  /** Do not optimistically change invoice, stock or balances. The server performs the reversal. */
+  async deleteConfirmedInvoice(invoiceId:string):Promise<void>{
+    const baseline=await this.getAuthoritativeInvoiceBaseline(invoiceId);
+    const remote=(this.sync as any).remote;
+    if(typeof remote?.deleteConfirmedInvoice!=='function')throw new Error('INVOICE_DELETE_SERVER_UNAVAILABLE');
+    const commandId='delete-invoice-'+crypto.randomUUID();
+    const receipt=await remote.deleteConfirmedInvoice({commandId,invoiceId,expectedVersion:baseline.version,confirmed:true});
+    const row=receipt?.changes?.find((c:any)=>c.entity==='invoices'&&c.id===invoiceId);
+    if(receipt?.commandId!==commandId||!row||row.value!==null||row.version!==baseline.version+1)throw new Error('INVOICE_DELETE_RECEIPT_MISMATCH');
+    await this.local.ack(commandId,receipt.changes);
+    this.sync.requestSync();
+  }
   async getConflicts() {
     return this.local.getConflicts();
   }

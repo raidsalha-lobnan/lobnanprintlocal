@@ -249,6 +249,9 @@ export class LocalHttpSyncTransport implements SyncTransport {
     const r=await this.request<{events:ServerEvent[]}>(`events?workspace=${encodeURIComponent(this.workspaceId)}&after=${after}&limit=${pageSize}`);
     return r.events;
   }
+  async deleteConfirmedInvoice(request:{commandId:string;invoiceId:string;expectedVersion:number;confirmed:true}):Promise<CommitReceipt>{
+    return this.request('invoices/delete?workspace='+encodeURIComponent(this.workspaceId),{method:'POST',body:JSON.stringify(request)});
+  }
   /** Read the single versioned invoice before an edit; no full ledger snapshot. */
   async fetchAuthoritativeInvoiceRecord(invoiceId:string):Promise<StoredRecord>{
     const data=await this.request<{record:StoredRecord}>(

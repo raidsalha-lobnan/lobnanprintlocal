@@ -434,7 +434,7 @@ interface AccountingContextType {
     updates: Partial<Invoice>,
     statusMeta?: { notes?: string; userName?: string; userId?: string }
   ) => void;
-  deleteInvoice: (id: string, reason?: string) => void;
+  deleteInvoice: (id: string, reason?: string) => Promise<boolean>;
   deleteAllSalesInvoicesAndRelatedData: (options?: DeleteAllSalesInvoicesOptions) => DeleteAllSalesInvoicesResult;
   resetInvoicesAndKeepTreasury1101: () => { success: boolean; message: string };
   renumberInvoicesToOne: () => { success: boolean; message: string };
@@ -7208,225 +7208,29 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }, 100);
   };
 
-  const deleteInvoice = (id: string, reason?: string) => {
-    const target = invoices.find(inv => inv.id === id);
-    if (target) {
-      purgeAndTransferInvoiceTreasury(target, null);
-    }
-    const now = new Date();
-    const nowStr = now.toLocaleDateString('ar-EG') + ' ' + now.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
-    
-    const deletedSnapshot: Invoice = target ? {
-      ...target,
-      deletedAt: nowStr,
-      deletedBy: currentUser?.fullName || currentUser?.username || 'مستخدم النظام',
-      deletedByUserId: currentUser?.id,
-      deletionReason: reason || 'حذف يدوي من قبل المستخدم'
-    } : {
-      id,
-      invoiceNumber: `INV-${id}`,
-      date: new Date().toISOString().split('T')[0],
-      customerName: 'عميل',
-      type: 'pos',
-      items: [],
-      subtotal: 0,
-      discountTotal: 0,
-      taxRate: 0,
-      taxAmount: 0,
-      totalAmount: 0,
-      paidAmount: 0,
-      remainingAmount: 0,
-      paymentMethod: 'cash',
-      status: 'unpaid',
-      deletedAt: nowStr,
-      deletedBy: currentUser?.fullName || currentUser?.username || 'مستخدم النظام',
-      deletionReason: reason || 'حذف يدوي'
-    };
-
-    // 1. حفظ في سلة المحذوفات في retiredCloudRoute
-    if (!isLocalOnlyMode) {
-      persistLocalRecord(localRecordRef( 'deletedInvoices', id), sanitizeLocalAccountingRecord(deletedSnapshot)).catch(err => {
-        if (err?.code === 'resource-exhausted' || err?.message?.includes('Quota limit exceeded')) {
-          console.warn('Legacy cloud quota notice; canonical queue retains pending data');
-        } else {
-          console.warn('Notice saving to deletedInvoices collection:', err);
-        }
-      });
-    }
-    setDeletedInvoices(prev => [deletedSnapshot, ...prev.filter(d => d.id !== id)]);
-
-    // 2. الحذف من الفواتير النشطة في retiredCloudRoute
-    setInvoices(prev => {
-      const next = prev.filter(inv => inv.id !== id);
-      pushToServerSync('invoices', { id, _deleted: true });
-      broadcastEntityChange('invoices', next);
-      return next;
-    });
-    registerDeletedDoc('invoices', id);
-    if (!isLocalOnlyMode) {
-      removeLocalRecord(localRecordRef( 'invoices', id)).catch(err => {
-        if (err?.code === 'resource-exhausted' || err?.message?.includes('Quota limit exceeded')) {
-          console.warn('Legacy cloud quota notice; canonical queue retains pending data');
-        }
-      });
-    }
-
-    // 3. التوثيق في مجموعة auditLog بقاعدة بيانات retiredCloudRoute
-    try {
-      const auditEntry: AuditLogEntry = {
-        id: 'audit-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-        action: 'delete',
-        entityType: 'invoice',
-        invoiceId: id,
-        invoiceNumber: target?.invoiceNumber || id,
-        user: currentUser?.fullName || currentUser?.username || 'مستخدم النظام',
-        userId: currentUser?.id,
-        timestamp: nowStr,
-        reason: reason || 'حذف الفاتورة من قبل المستخدم',
-        details: target ? {
-          customerName: target.customerName,
-          totalAmount: target.totalAmount,
-          itemsCount: target.items?.length || 0,
-          date: target.date
-        } : undefined,
-        createdAt: now.toISOString()
-      };
-      if (!isLocalOnlyMode) {
-        persistLocalRecord(localRecordRef( 'auditLog', auditEntry.id), sanitizeLocalAccountingRecord(auditEntry)).catch(e => {
-          if (e?.code === 'resource-exhausted' || e?.message?.includes('Quota limit exceeded')) {
-            console.warn('Legacy cloud quota notice; canonical queue retains pending data');
-          }
-        });
-      }
-    } catch (e) {
-      console.warn('Audit log write exception:', e);
-    }
-
-    // 4. استرجاع الكميات المباعة وإعادتها لمخزون الأصناف في المستودع
-    if (target && Array.isArray(target.items) && target.items.length > 0) {
-      const itemQtyMap: Record<string, number> = {};
-      target.items.forEach(it => {
-        const rawId = it.itemId || (it as any).id || (it as any).item?.id;
-        const q = Number(it.quantity) || 0;
-        if (rawId && q > 0) {
-          itemQtyMap[rawId] = (itemQtyMap[rawId] || 0) + q;
-        }
-      });
-
-      if (Object.keys(itemQtyMap).length > 0) {
-        setInventory(prev => {
-          const wh = target.warehouse || 'المخزن الرئيسي';
-          const updated = prev.map(invItem => {
-            const addQ = itemQtyMap[invItem.id] || (invItem.code ? itemQtyMap[invItem.code] : 0) || 0;
-            if (addQ > 0) {
-              const newQty = (invItem.stockQuantity || 0) + addQ;
-              const updatedWh = { ...(invItem.warehouseStocks || {}) };
-              updatedWh[wh] = (updatedWh[wh] || 0) + addQ;
-              return {
-                ...invItem,
-                stockQuantity: newQty,
-                warehouseStocks: updatedWh,
-                lastMovementDate: new Date().toISOString().split('T')[0]
-              };
-            }
-            return invItem;
-          });
-          try { localStorage.setItem(`${STORAGE_KEY}_inventory`, JSON.stringify(updated)); } catch {}
-          pushToServerSync('inventory', updated);
-          broadcastEntityChange('inventory', updated);
-          return updated;
-        });
-      }
-    }
-
-    // 5. حذف حركات المخزون المرتبطة بهذه الفاتورة
-    setStockMovements(prev => {
-      const kept = prev.filter(sm => {
-        const isMatch = sm.referenceId === id ||
-                        (target && sm.referenceNumber === target.invoiceNumber) ||
-                        sm.id.includes(id);
-        if (isMatch) {
-          registerDeletedDoc('stockMovements', sm.id);
-          removeLocalRecord(localRecordRef( 'stockMovements', sm.id)).catch(() => {});
-          return false;
-        }
-        return true;
-      });
-      try { localStorage.setItem(`${STORAGE_KEY}_stockMovements`, JSON.stringify(kept)); } catch {}
-      pushToServerSync('stockMovements', kept);
-      broadcastEntityChange('stockMovements', kept);
-      return kept;
-    });
-
-    // 6. حذف سندات القبض والدفع المرتبطة بالفاتورة
-    setVouchers(prev => {
-      const kept = prev.filter(v => {
-        const isMatch = v.id === `vch-inv-${id}` ||
-                        v.id.includes(id) ||
-                        (target && v.voucherNumber === `RCT-INV-${target.invoiceNumber.replace('INV-', '')}`) ||
-                        (target && v.description?.includes(target.invoiceNumber));
-        if (isMatch) {
-          registerDeletedDoc('vouchers', v.id);
-          removeLocalRecord(localRecordRef( 'vouchers', v.id)).catch(() => {});
-          return false;
-        }
-        return true;
-      });
-      try { localStorage.setItem(`${STORAGE_KEY}_vouchers`, JSON.stringify(kept)); } catch {}
-      pushToServerSync('vouchers', kept);
-      broadcastEntityChange('vouchers', kept);
-      return kept;
-    });
-
-    // 7. حذف القيود المحاسبية المرتبطة بالفاتورة
-    setJournalEntries(prev => {
-      const kept = prev.filter(je => {
-        const isMatch = je.referenceId === id || (target && je.description?.includes(target.invoiceNumber));
-        if (isMatch) {
-          registerDeletedDoc('journalEntries', je.id);
-          removeLocalRecord(localRecordRef( 'journalEntries', je.id)).catch(() => {});
-          return false;
-        }
-        return true;
-      });
-      try { localStorage.setItem(`${STORAGE_KEY}_journalEntries`, JSON.stringify(kept)); } catch {}
-      pushToServerSync('journalEntries', kept);
-      broadcastEntityChange('journalEntries', kept);
-      return kept;
-    });
-
-    // 8. تسوية ذمة ودين العميل إن كانت الفاتورة بالأجل
-    if (target && target.remainingAmount && target.remainingAmount > 0) {
-      const custId = target.subCustomerId || target.customerId;
-      if (custId) {
-        setParties(prev => {
-          const updated = prev.map(p => {
-            if (p.id === custId) {
-              const newBal = Number(Math.max(0, (p.balance || 0) - target.remainingAmount).toFixed(2));
-              return { ...p, balance: newBal };
-            }
-            return p;
-          });
-          try { localStorage.setItem(`${STORAGE_KEY}_parties`, JSON.stringify(updated)); } catch {}
-          pushToServerSync('parties', updated);
-          broadcastEntityChange('parties', updated);
-          return updated;
-        });
-      }
-    }
-
-    // 9. تسوية وتطهير حركات الخزنات والصناديق التابعة للفاتورة المحذوفة وإعادة احتساب الأرصدة بدقة
-    setTreasuries(prevTreasuries => {
-      const remainingInvoices = invoices.filter(inv => inv.id !== id);
-      const auditedTreasuries = auditAndRecalculateTreasuries(prevTreasuries, remainingInvoices, vouchers, undefined, purchases, expenses);
-      try { localStorage.setItem(`${STORAGE_KEY}_treasuries`, JSON.stringify(auditedTreasuries)); } catch {}
-      pushToServerSync('treasuries', auditedTreasuries);
-      broadcastEntityChange('treasuries', auditedTreasuries);
-      auditedTreasuries.forEach(t => {
-        persistLocalRecord(localRecordRef( 'treasuries', t.id), sanitizeLocalAccountingRecord(t)).catch(() => {});
-      });
-      return auditedTreasuries;
-    });
+  const invoiceDeletionInFlight = React.useRef(new Set<string>());
+  const deleteInvoice = async (id: string, _reason?: string): Promise<boolean> => {
+    if(!hasPermission('soft_delete')){alert('لا تملك صلاحية حذف الفواتير.');return false;}
+    const target=invoices.find(inv=>inv.id===id);
+    if(!target || invoiceDeletionInFlight.current.has(id))return false;
+    if(!confirm('هل أنت متأكد من حذف الفاتورة رقم ('+target.invoiceNumber+')؟ سيتم عكس الأثر المحاسبي والمخزون والدفعات المرتبطة بعد اعتماد السيرفر. تأكد من أن الدفعات الفعلية قد أُلغيت أو أُعيدت قبل تأكيد حذف فاتورة مدفوعة.'))return false;
+    invoiceDeletionInFlight.current.add(id);
+    try{
+      const repo=unifiedRepoRef.current;
+      if(!repo)throw new Error('INVOICE_DELETE_SERVER_UNAVAILABLE');
+      await repo.deleteConfirmedInvoice(id);
+      return true;
+    }catch(error){
+      const raw=String(error);
+      const message=raw.includes('INVOICE_DELETE_PERMISSION_DENIED')?'لا تملك صلاحية حذف هذه الفاتورة أو الوصول إلى فرعها.':
+        raw.includes('INVOICE_DELETE_PAYMENT_REVIEW_REQUIRED')?'توجد دفعات على الفاتورة؛ يلزم اعتماد تسوية التحصيل قبل الحذف.':
+        raw.includes('INVOICE_DELETE_LINKED_DOCUMENT_REVIEW_REQUIRED')?'توجد مستندات مرتبطة بالفاتورة؛ يلزم مراجعتها قبل الحذف.':
+        raw.includes('INVOICE_DELETE_BASELINE_REVIEW_REQUIRED')?'تعذر إثبات القيود أو حركة المخزون الأصلية. لم يُنفّذ الحذف.':
+        raw.includes('INVOICE_HAS_PENDING_LOCAL_CHANGES')?'توجد عملية محلية معلقة على الفاتورة؛ راجع طابور المزامنة أولاً.':
+        'تعذر تأكيد الحذف من السيرفر. لم تُغيّر البيانات محليًا. تحقق من الاتصال والمزامنة قبل المحاولة مجددًا.';
+      alert(message);
+      return false;
+    }finally{invoiceDeletionInFlight.current.delete(id);}
   };
 
   /**

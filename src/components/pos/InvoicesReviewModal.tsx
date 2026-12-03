@@ -22,7 +22,7 @@ export const InvoicesReviewModal: React.FC<InvoicesReviewModalProps> = ({
   onClose,
   onLoadInvoiceToScreen
 }) => {
-  const { invoices, setSelectedInvoiceForPrint, deleteInvoice, settings, deletedInvoices, parties } = useAccounting();
+  const { invoices, setSelectedInvoiceForPrint, deleteInvoice, settings, deletedInvoices, parties, hasPermission } = useAccounting();
   const [searchTerm, setSearchTerm] = useState('');
   const [filterPayment, setFilterPayment] = useState<string>('all');
   const [viewInvoiceDetails, setViewInvoiceDetails] = useState<Invoice | null>(null);
@@ -249,17 +249,13 @@ export const InvoicesReviewModal: React.FC<InvoicesReviewModalProps> = ({
                                 <ArrowRight className="w-3.5 h-3.5" />
                               </button>
                             )}
-                            <button
-                              onClick={() => {
-                                if (confirm(`هل أنت متأكد من حذف الفاتورة ${inv.invoiceNumber}؟`)) {
-                                  deleteInvoice(inv.id);
-                                }
-                              }}
+                            {hasPermission('soft_delete') && <button
+                              onClick={() => { void deleteInvoice(inv.id); }}
                               title="حذف الفاتورة"
                               className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            </button>}
                           </div>
                         </td>
                       </tr>
