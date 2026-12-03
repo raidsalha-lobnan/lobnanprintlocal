@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {expenseCategories,normalizeExpenseDetails,expenseDetailsTotal} from '../src/utils/expenseForm';
+import {buildExpensePosting} from '../src/sync-next/expensePosting';
+const now='2026-12-03T12:00:00.000Z',id='exp-details-test';
+const rows={accounts:[{id:'a5205',value:{code:'5205',name:'General',type:'expense',balance:0}},{id:'a5202',value:{code:'5202',name:'Rent',type:'expense',balance:0}}],expenses:[],treasuries:[],journalEntries:[],vouchers:[]};
+test('hospitality detail lines are frozen, aggregated and posted to configured account',()=>{
+ const details=normalizeExpenseDetails([{description:'Coffee',quantity:2,unitPrice:10},{description:'Tea',quantity:3,unitPrice:2.5}]);
+ assert.equal(expenseDetailsTotal(details),27.5);
+ const category=expenseCategories.hospitality;
+ const data={date:'2026-12-03',expenseFormVersion:1 as const,expenseDetails:details,expenseAccountCode:category.code,expenseAccountName:'General',category:'hospitality' as const,categoryName:category.label,amount:27.5,beneficiary:'Office',notes:'',treasuryAccountCode:'',treasuryName:'',paymentMethod:'credit' as const,currency:'ILS',exchangeRate:1};
+ const changes=buildExpensePosting(rows,{kind:'create',id,data},now);
+ const expense=changes.find(c=>c.entity==='expenses')?.value;
+ assert.deepEqual(expense?.expenseDetails,details);
+ assert.equal(changes.find(c=>c.entity==='accounts'&&c.id==='a5205')?.value?.balance,27.5);
+ assert.throws(()=>buildExpensePosting(rows,{kind:'create',id,data:{...data,expenseAccountCode:'5202'}},now),/CATEGORY_OR_DETAILS_MISMATCH/);
+ assert.throws(()=>buildExpensePosting(rows,{kind:'create',id,data:{...data,amount:28}},now),/CATEGORY_OR_DETAILS_MISMATCH/);
+ assert.throws(()=>normalizeExpenseDetails([{description:'',quantity:1,unitPrice:1}]),/DETAIL_INVALID/);
+ assert.throws(()=>normalizeExpenseDetails([{description:'Coffee',quantity:-1,unitPrice:10}]),/DETAIL_INVALID/);
+ assert.equal(rows.accounts[0].value.balance,0);
+});

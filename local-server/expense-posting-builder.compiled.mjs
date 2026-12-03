@@ -1,3 +1,23 @@
+// src/utils/expenseForm.ts
+var expenseCategories = {
+  maintenance: { label: "\u0635\u064A\u0627\u0646\u0629 \u0648\u0642\u0637\u0639 \u063A\u064A\u0627\u0631", code: "5203" },
+  rent: { label: "\u0625\u064A\u062C\u0627\u0631\u0627\u062A \u0648\u0645\u0642\u0631\u0627\u062A", code: "5202" },
+  utilities: { label: "\u0643\u0647\u0631\u0628\u0627\u0621 \u0648\u0645\u064A\u0627\u0647 \u0648\u0625\u0646\u062A\u0631\u0646\u062A \u0648\u0648\u0642\u0648\u062F", code: "5204" },
+  marketing: { label: "\u062A\u0633\u0648\u064A\u0642 \u0648\u062F\u0639\u0627\u064A\u0629", code: "5205" },
+  hospitality: { label: "\u0636\u064A\u0627\u0641\u0629 \u0648\u0628\u0648\u0641\u064A\u0647", code: "5205" },
+  supplies: { label: "\u0623\u062F\u0648\u0627\u062A \u0648\u0645\u0647\u0645\u0627\u062A \u0645\u0643\u062A\u0628\u064A\u0629", code: "5205" },
+  other: { label: "\u0645\u0635\u0631\u0648\u0641\u0627\u062A \u0645\u062A\u0646\u0648\u0639\u0629", code: "5205" }
+};
+function normalizeExpenseDetails(lines) {
+  if (!Array.isArray(lines) || lines.length > 200) throw Error("EXPENSE_DETAILS_INVALID");
+  return lines.map((l) => {
+    const description = String(l.description || "").trim(), q = l.quantity, p = l.unitPrice;
+    if (!description || description.length > 300 || !Number.isFinite(q) || q <= 0 || !Number.isFinite(p) || p < 0 || Math.abs(p * 100 - Math.round(p * 100)) > 1e-5 || !Number.isSafeInteger(Math.round(q * p * 100))) throw Error("EXPENSE_DETAIL_INVALID");
+    return { description, quantity: q, unitPrice: p, total: Math.round(q * p * 100) / 100 };
+  });
+}
+var expenseDetailsTotal = (lines) => lines.reduce((n, l) => n + Math.round(l.total * 100), 0) / 100;
+
 // src/utils/treasuryCurrencyBook.ts
 function nativeBalances(t) {
   if (t.currencyBalances && Object.keys(t.currencyBalances).length) {
@@ -208,11 +228,13 @@ function buildExpensePosting(rows, op, now) {
     fresh("expenses", op.id);
     const d = op.data, n = pos(d.amount), date = dateValid(d.date, now), curr = d.currency || "ILS", rate = d.exchangeRate ?? 1;
     if (!/^[A-Z]{3}$/.test(curr) || !Number.isFinite(rate) || rate <= 0 || curr === "ILS" && rate !== 1 || !String(d.beneficiary || "").trim() || !["maintenance", "rent", "utilities", "marketing", "hospitality", "supplies", "other"].includes(d.category)) fail("EXPENSE_FIELDS_INVALID");
+    const details = d.expenseFormVersion === 1 ? normalizeExpenseDetails(d.expenseDetails || []) : void 0;
+    if (d.expenseFormVersion === 1 && (d.expenseAccountCode !== expenseCategories[d.category].code || d.categoryName !== expenseCategories[d.category].label || details?.length && expenseDetailsTotal(details) !== d.amount)) fail("EXPENSE_CATEGORY_OR_DETAILS_MISMATCH");
     const a = ledger(d.expenseAccountCode, "expense");
     if (!a.value.code.startsWith("52") || ["5201", "5298", "5299"].includes(a.value.code)) fail("EXPENSE_OPERATING_ACCOUNT_REQUIRED");
     const base = Math.round(n * rate);
     if (base <= 0) fail("EXPENSE_ZERO_BASE");
-    const e = { id: op.id, date, expenseAccountCode: a.value.code, expenseAccountName: a.value.name, category: d.category, categoryName: d.categoryName, beneficiary: d.beneficiary, notes: d.notes || "", taxInvoiceNumber: d.taxInvoiceNumber, amount: m(n), totalAmount: m(n), paidAmount: 0, remainingAmount: m(n), baseAmount: m(base), basePaidAmount: 0, baseRemainingAmount: m(base), currency: curr, currencySymbol: d.currencySymbol || curr, exchangeRate: rate, paymentMethod: "credit", treasuryAccountCode: "", treasuryName: "", createdAt: now, journalEntryId: "je-" + op.id, expensePostingVersion: 1, settlements: [], status: "unpaid" };
+    const e = { id: op.id, date, ...d.expenseFormVersion === 1 ? { expenseFormVersion: 1, expenseDetails: details } : {}, expenseAccountCode: a.value.code, expenseAccountName: a.value.name, category: d.category, categoryName: d.categoryName, beneficiary: d.beneficiary, notes: d.notes || "", taxInvoiceNumber: d.taxInvoiceNumber, amount: m(n), totalAmount: m(n), paidAmount: 0, remainingAmount: m(n), baseAmount: m(base), basePaidAmount: 0, baseRemainingAmount: m(base), currency: curr, currencySymbol: d.currencySymbol || curr, exchangeRate: rate, paymentMethod: "credit", treasuryAccountCode: "", treasuryName: "", createdAt: now, journalEntryId: "je-" + op.id, expensePostingVersion: 1, settlements: [], status: "unpaid" };
     journal(e.journalEntryId, e.id, "expense", date, e.expenseAccountName + " - " + e.beneficiary, [cost(e.expenseAccountCode, base, 0), payable(0, base)]);
     put("expenses", e.id, { ...op.payment ? applyPayment(e, op.payment, date, e.id) : e, ...marker });
   } else {

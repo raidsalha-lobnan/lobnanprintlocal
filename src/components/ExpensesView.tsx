@@ -1,3 +1,4 @@
+import {expenseCategories,normalizeExpenseDetails,expenseDetailsTotal,type ExpenseDetail} from '../utils/expenseForm';
 import {businessExpenses} from '../utils/businessDocumentProjection';
 import {ReportPdfButton} from './common/ReportPdfButton';
 import React, { useState, useMemo } from 'react';
@@ -54,8 +55,9 @@ export const ExpensesView: React.FC = () => {
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalDate, setModalDate] = useState(new Date().toISOString().split('T')[0]);
-  const [modalAccountCode, setModalAccountCode] = useState(expenseAccounts[0]?.code || '5205');
-  const [modalCategory, setModalCategory] = useState<ExpenseItem['category']>('maintenance');
+  const [detailMode,setDetailMode]=useState(false);
+  const [detailRows,setDetailRows]=useState<Omit<ExpenseDetail,'total'>[]>([]);
+  const [modalCategory, setModalCategory] = useState<ExpenseItem['category']>('other');
   const [modalAmount, setModalAmount] = useState<number>(0);
   const [modalMethod, setModalMethod] = useState<'cash' | 'bank_transfer'>('cash');
   const [modalTreasuryCode, setModalTreasuryCode] = useState('CASH-1101');
@@ -95,15 +97,11 @@ export const ExpensesView: React.FC = () => {
   const [modalNotes, setModalNotes] = useState('');
 
   // Categories dictionary
-  const categoriesMap: Record<string, string> = {
-    maintenance: 'صيانة وقطع غيار',
-    rent: 'إيجارات ومقرات',
-    utilities: 'كهرباء وماء ومرافق',
-    marketing: 'تسويق ودعاية',
-    hospitality: 'ضيافة وبوفيه ونظافة',
-    supplies: 'أدوات ومهمات مكتبية',
-    other: 'مصروفات متنوعة'
-  };
+  const categoriesMap=Object.fromEntries(Object.entries(expenseCategories).map(([k,v])=>[k,v.label]));
+  const detailTotal=detailRows.reduce((n,r)=>n+Math.round((r.quantity||0)*(r.unitPrice||0)*100),0)/100;
+  const expenseAmount=detailMode?detailTotal:modalAmount;
+  const allExpenseTreasuries=(currency:string)=>treasuries.filter(t=>t.status==='active'&&(t.type==='cash_box'?t.accountCode==='CASH-1101':!t.currency||t.currency===currency));
+  const chooseTreasury=(code:string)=>{setModalTreasuryCode(code);setModalMethod(treasuries.find(t=>t.accountCode===code)?.type==='cash_box'?'cash':'bank_transfer');};
 
   // Filtered Expenses
   const filteredExpenses = useMemo(() => {
@@ -118,7 +116,7 @@ export const ExpensesView: React.FC = () => {
         const matchBeneficiary = item.beneficiary.toLowerCase().includes(q);
         const matchNotes = item.notes.toLowerCase().includes(q);
         const matchInv = item.taxInvoiceNumber && item.taxInvoiceNumber.toLowerCase().includes(q);
-        if (!matchName && !matchBeneficiary && !matchNotes && !matchInv) return false;
+        if (!matchName && !matchBeneficiary && !matchNotes && !matchInv && !String(item.invoiceNumber||'').toLowerCase().includes(q) && !item.expenseDetails?.some(l=>l.description.toLowerCase().includes(q))) return false;
       }
       return true;
     }).sort((a, b) => b.date.localeCompare(a.date));
@@ -135,16 +133,16 @@ export const ExpensesView: React.FC = () => {
 
   const handleCreateExpense = async(e: React.FormEvent) => {
     e.preventDefault();
-    if (modalAmount <= 0) {
+    if (expenseAmount <= 0) {
       alert('يرجى إدخال مبلغ المصروف بشكل صحيح');
       return;
     }
 
-    const selectedAcc = expenseAccounts.find(a => a.code === modalAccountCode) || {
-      code: modalAccountCode,
-      name: 'مصروفات عامة'
-    };
-
+    let details:ExpenseDetail[]=[];
+    try{if(detailMode)details=normalizeExpenseDetails(detailRows);}catch{alert('تحقق من اسم كل بند والكمية وسعر الوحدة.');return;}
+    const selectedAcc=expenseAccounts.find(a=>a.code===expenseCategories[modalCategory].code);
+    if(!selectedAcc){alert('حساب نوع المصروف غير موجود في دليل الحسابات.');return;}
+    if(paymentState!=='unpaid'&&!allExpenseTreasuries(modalCurrency).some(t=>t.accountCode===modalTreasuryCode)){alert('اختر صندوق الصرف المناسب للعملة.');return;}
     const selectedTreasury = treasuries.find(t => t.accountCode === modalTreasuryCode) || {
       name: modalMethod === 'cash' ? 'الصندوق الرئيسي' : 'الحساب البنكي'
     };
@@ -157,11 +155,12 @@ export const ExpensesView: React.FC = () => {
       expenseAccountName: selectedAcc.name,
       category: modalCategory,
       categoryName: categoriesMap[modalCategory] || 'مصروفات عامة',
-      amount: modalAmount,
+      amount: expenseAmount,
+      expenseFormVersion:1,expenseDetails:details,
       currency:modalCurrency,
       currencySymbol:currencies.find(c=>c.code===modalCurrency)?.symbol||modalCurrency,
       exchangeRate:modalCurrency==='ILS'?1:modalRate,
-      paidAmount:paymentState==='paid'?modalAmount:paymentState==='partial'?modalPaid:0,
+      paidAmount:paymentState==='paid'?expenseAmount:paymentState==='partial'?modalPaid:0,
       paymentMethod: paymentState==='unpaid'?'credit':modalMethod,
       treasuryAccountCode: modalTreasuryCode,
       treasuryName: selectedTreasury.name,
@@ -176,7 +175,7 @@ export const ExpensesView: React.FC = () => {
     // Keep the expense's own PV-EXP voucherNumber / journalEntryId as evidence.
 
     setIsModalOpen(false);
-    setModalAmount(0);
+    setModalAmount(0);setDetailRows([]);setDetailMode(false);
     setModalNotes('');
     setModalBeneficiary('');
     setModalTaxInvoiceNumber('');setModalPaid(0);setPaymentState('paid');
@@ -280,9 +279,9 @@ export const ExpensesView: React.FC = () => {
               <option value="all">كل تصنيفات المصروفات</option>
               <option value="maintenance">صيانة وقطع غيار</option>
               <option value="rent">إيجارات ومقرات</option>
-              <option value="utilities">كهرباء وماء ومرافق</option>
+              <option value="utilities">كهرباء ومياه وإنترنت ووقود</option>
               <option value="marketing">تسويق ودعاية</option>
-              <option value="hospitality">ضيافة وبوفيه ونظافة</option>
+              <option value="hospitality">ضيافة وبوفيه</option>
               <option value="supplies">أدوات ومهمات مكتبية</option>
               <option value="other">مصروفات متنوعة</option>
             </select>
@@ -320,7 +319,7 @@ export const ExpensesView: React.FC = () => {
           <table className="w-full text-right text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
               <tr>
-                <th className="p-3">التاريخ</th>
+                <th className="p-3">رقم المصروف</th><th className="p-3">التاريخ</th>
                 <th className="p-3">بند المصروف</th>
                 <th className="p-3">التصنيف</th>
                 <th className="p-3">المستفيد / الجهة</th>
@@ -333,7 +332,7 @@ export const ExpensesView: React.FC = () => {
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredExpenses.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-8 text-center text-slate-400">
+                  <td colSpan={9} className="p-8 text-center text-slate-400">
                     <DollarSign className="w-10 h-10 mx-auto mb-2 opacity-30" />
                     <p className="font-medium">لا توجد مصروفات مسجلة مطابقة لمعايير البحث</p>
                   </td>
@@ -341,7 +340,7 @@ export const ExpensesView: React.FC = () => {
               ) : (
                 filteredExpenses.map(exp => (
                   <tr key={exp.id} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="p-3 text-slate-600 font-mono">{exp.date}</td>
+                    <td className="p-3 font-mono font-bold text-amber-700">{exp.invoiceNumber||"—"}</td><td className="p-3 text-slate-600 font-mono">{exp.date}</td>
                     <td className="p-3 font-semibold text-slate-900">
                       <div>{exp.expenseAccountName}</div>
                       <span className="text-[10px] text-slate-400 font-mono">كود: {exp.expenseAccountCode}</span>
@@ -358,7 +357,7 @@ export const ExpensesView: React.FC = () => {
                       )}
                     </td>
                     <td className="p-3 text-slate-600 max-w-[240px] truncate" title={exp.notes}>
-                      {exp.notes}
+                      {exp.expenseDetails?.map(l=>l.description).join("، ")||exp.notes}
                     </td>
                     <td className="p-3 text-slate-600 text-[11px]">
                       <div className="font-medium">{exp.treasuryName}</div>
@@ -432,6 +431,7 @@ export const ExpensesView: React.FC = () => {
               {!!selectedInvoice.settlements?.length&&<table className="w-full border-collapse text-right"><thead><tr className="bg-slate-100"><th className="p-2">التاريخ</th><th>السند</th><th>الحساب</th><th>المدفوع</th><th>بالشيكل</th></tr></thead><tbody>{selectedInvoice.settlements.map(st=><tr key={st.id} className="border-b"><td className="p-2">{st.date}</td><td>{st.voucherNumber}</td><td>{st.treasuryName}</td><td>{st.amount.toFixed(2)} {selectedInvoice.currency}</td><td>{st.baseAmount.toFixed(2)}</td></tr>)}</tbody></table>}
               {selectedInvoice.status==='reversed'&&<div className="rounded border border-rose-200 bg-rose-50 p-2">معكوس في {selectedInvoice.reversedAt} | {selectedInvoice.reversalReason}</div>}
             </div>}
+            {!!selectedInvoice.expenseDetails?.length&&<table className="w-full text-xs border-collapse"><thead><tr className="bg-slate-100"><th className="p-2">التفصيل</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th></tr></thead><tbody>{selectedInvoice.expenseDetails.map((l,i)=><tr key={i} className="border-b"><td className="p-2">{l.description}</td><td>{l.quantity}</td><td>{l.unitPrice.toFixed(2)}</td><td>{l.total.toFixed(2)}</td></tr>)}</tbody></table>}
             {!!selectedInvoice.items?.length&&<div className="overflow-x-auto">
               <table className="w-full min-w-[560px] text-xs text-right border-collapse">
                 <thead className="bg-slate-100"><tr>
@@ -457,7 +457,7 @@ export const ExpensesView: React.FC = () => {
       {/* New Expense Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95">
+          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[94vh] overflow-y-auto shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95">
             <div className="p-4 bg-amber-600 text-white flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <DollarSign className="w-5 h-5" />
@@ -473,81 +473,21 @@ export const ExpensesView: React.FC = () => {
 
             <form onSubmit={handleCreateExpense} className="p-5 space-y-4 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">تاريخ المصروف</label>
-                  <DateInput required value={modalDate} onChange={e => setModalDate(e.target.value)}
-                    className="w-full p-2 border border-slate-200 rounded-lg text-xs"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">المبلغ المطلوب صرفه ({settings.currency})</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    required
-                    value={modalAmount || ''}
-                    onChange={e => setModalAmount(parseFloat(e.target.value) || 0)}
-                    placeholder="0.00"
-                    className="w-full p-2 border border-amber-300 rounded-lg font-mono font-bold text-amber-700 text-sm focus:ring-2 focus:ring-amber-500"
-                  />
-                </div>
+                <label className="font-semibold">نوع المصروف<select required value={modalCategory} onChange={e=>setModalCategory(e.target.value as ExpenseItem['category'])} className="block w-full rounded border p-2 font-normal">{Object.entries(expenseCategories).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></label>
+                <label className="font-semibold">تاريخ المصروف<DateInput required value={modalDate} onChange={e=>setModalDate(e.target.value)} className="block w-full rounded border p-2 font-normal"/></label>
               </div>
-
-              <div>
-                <label className="block text-slate-700 font-semibold mb-1">بند المصروف (دليل الحسابات)</label>
-                <select
-                  value={modalAccountCode}
-                  onChange={e => setModalAccountCode(e.target.value)}
-                  className="w-full p-2 border border-slate-200 rounded-lg text-xs"
-                >
-                  {expenseAccounts.map(acc => (
-                    <option key={acc.code} value={acc.code}>
-                      {acc.code} - {acc.name}
-                    </option>
-                  ))}
-                </select>
+              <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+                <div className="flex flex-wrap justify-between items-center gap-2"><strong>بيان المصروف والمبلغ</strong><label className="flex gap-2 items-center"><input type="checkbox" checked={detailMode} onChange={e=>{setDetailMode(e.target.checked);if(e.target.checked&&!detailRows.length)setDetailRows([{description:'',quantity:1,unitPrice:0}]);}}/>إضافة تفاصيل متعددة</label></div>
+                {detailMode?<><div className="grid grid-cols-[2fr_1fr_1fr_1fr_auto] gap-1 text-xs font-bold"><span>البند</span><span>الكمية</span><span>سعر الوحدة</span><span>الإجمالي</span><span/></div>{detailRows.map((row,i)=><div key={i} className="grid grid-cols-[2fr_1fr_1fr_1fr_auto] gap-1 items-center"><input required aria-label="البند" value={row.description} onChange={e=>setDetailRows(r=>r.map((x,j)=>j===i?{...x,description:e.target.value}:x))} className="w-full min-w-0 border rounded p-2" placeholder="مثال: قهوة"/><input required aria-label="الكمية" type="number" min=".001" step="any" value={row.quantity} onChange={e=>setDetailRows(r=>r.map((x,j)=>j===i?{...x,quantity:Number(e.target.value)}:x))} className="w-full min-w-0 border rounded p-2"/><input required aria-label="سعر الوحدة" type="number" min="0" step=".01" value={row.unitPrice} onChange={e=>setDetailRows(r=>r.map((x,j)=>j===i?{...x,unitPrice:Number(e.target.value)}:x))} className="w-full min-w-0 border rounded p-2"/><span className="font-mono">{(Math.round(row.quantity*row.unitPrice*100)/100).toFixed(2)}</span><button type="button" onClick={()=>setDetailRows(r=>r.filter((_,j)=>j!==i))} className="text-rose-700">حذف</button></div>)}<button type="button" className="text-amber-700 font-bold" onClick={()=>setDetailRows(r=>[...r,{description:'',quantity:1,unitPrice:0}])}>+ إضافة بند</button></>:<label>مبلغ المصروف<input required type="number" min=".01" step=".01" value={modalAmount||''} onChange={e=>setModalAmount(Number(e.target.value))} className="block w-full border rounded p-2"/></label>}
+                <div className="font-bold text-amber-700">إجمالي المصروف: {expenseAmount.toFixed(2)} {modalCurrency}</div>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">تصنيف المصروف</label>
-                  <select
-                    value={modalCategory}
-                    onChange={e => setModalCategory(e.target.value as any)}
-                    className="w-full p-2 border border-slate-200 rounded-lg text-xs"
-                  >
-                    <option value="maintenance">صيانة وقطع غيار</option>
-                    <option value="rent">إيجارات ومقرات</option>
-                    <option value="utilities">كهرباء وماء ومرافق</option>
-                    <option value="marketing">تسويق ودعاية</option>
-                    <option value="hospitality">ضيافة وبوفيه ونظافة</option>
-                    <option value="supplies">أدوات ومهمات مكتبية</option>
-                    <option value="other">مصروفات متنوعة</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">طريقة الصرف</label>
-                  <select
-                    value={modalMethod}
-                    onChange={e=>{const method=e.target.value as 'cash'|'bank_transfer';setModalMethod(method);setModalTreasuryCode(availableTreasuries(method,modalCurrency)[0]?.accountCode||'');}}
-                    className="w-full p-2 border border-slate-200 rounded-lg text-xs"
-                  >
-                    <option value="cash">نقداً (من الصندوق)</option>
-                    <option value="bank_transfer">تحويل بنكي (من الحساب)</option>
-                  </select>
-                </div>
-              </div>
-
               <div className="grid grid-cols-2 gap-2">
-                <label>العملة<select value={modalCurrency} onChange={e=>{const c=e.target.value;setModalCurrency(c);setModalRate(c==='ILS'?1:currencies.find(x=>x.code===c)?.rateAgainstBase||0);setModalTreasuryCode(availableTreasuries(modalMethod,c)[0]?.accountCode||'');}} className="block w-full rounded border p-2">{currencies.filter(c=>c.isActive!==false).map(c=><option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}</select></label>
+                <label>العملة<select value={modalCurrency} onChange={e=>{const c=e.target.value;setModalCurrency(c);setModalRate(c==='ILS'?1:currencies.find(x=>x.code===c)?.rateAgainstBase||0);chooseTreasury(allExpenseTreasuries(c)[0]?.accountCode||'');}} className="block w-full rounded border p-2">{currencies.filter(c=>c.isActive!==false).map(c=><option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}</select></label>
                 <label>سعر الصرف<input type="number" required min=".000001" step="any" disabled={modalCurrency==='ILS'} value={modalRate} onChange={e=>setModalRate(Number(e.target.value))} className="block w-full rounded border p-2"/></label>
                 <label>حالة الدفع<select value={paymentState} onChange={e=>setPaymentState(e.target.value as typeof paymentState)} className="block w-full rounded border p-2"><option value="paid">مدفوع بالكامل</option><option value="partial">مدفوع جزئياً</option><option value="unpaid">آجل / غير مدفوع</option></select></label>
-                {paymentState==='partial'&&<label>المدفوع الآن<input required type="number" min=".01" max={Math.max(0,modalAmount-.01)} step=".01" value={modalPaid||''} onChange={e=>setModalPaid(Number(e.target.value))} className="block w-full rounded border p-2"/></label>}
-                {paymentState!=='unpaid'&&<label className="col-span-2">الصندوق أو البنك<select required value={modalMethod==='cash'?'CASH-1101':modalTreasuryCode} onChange={e=>setModalTreasuryCode(e.target.value)} className="block w-full rounded border p-2"><option value="">اختر الحساب</option>{availableTreasuries(modalMethod,modalCurrency).map(t=><option key={t.id} value={t.accountCode}>{t.name}</option>)}</select></label>}
-                <div className="col-span-2 text-xs text-slate-600">المعادل بالشيكل: {(modalAmount*modalRate).toFixed(2)} | المتبقي: {(modalAmount-(paymentState==='paid'?modalAmount:paymentState==='partial'?modalPaid:0)).toFixed(2)} {modalCurrency}</div>
+                {paymentState==='partial'&&<label>المدفوع الآن<input required type="number" min=".01" max={Math.max(0,expenseAmount-.01)} step=".01" value={modalPaid||''} onChange={e=>setModalPaid(Number(e.target.value))} className="block w-full rounded border p-2"/></label>}
+                {paymentState!=='unpaid'&&<label className="col-span-2">الصندوق أو البنك<select required value={modalTreasuryCode} onChange={e=>chooseTreasury(e.target.value)} className="block w-full rounded border p-2"><option value="">اختر الحساب</option>{allExpenseTreasuries(modalCurrency).map(t=><option key={t.id} value={t.accountCode}>{t.name} — {t.type==='cash_box'?'نقدي':'بنكي / محفظة'}</option>)}</select></label>}
+                <div className="col-span-2 text-xs text-slate-600">المعادل بالشيكل: {(expenseAmount*modalRate).toFixed(2)} | المتبقي: {(expenseAmount-(paymentState==='paid'?expenseAmount:paymentState==='partial'?modalPaid:0)).toFixed(2)} {modalCurrency}</div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -555,7 +495,6 @@ export const ExpensesView: React.FC = () => {
                   <label className="block text-slate-700 font-semibold mb-1">المستفيد / الجهة المستلمة</label>
                   <input
                     type="text"
-                    required
                     placeholder="مثال: شركة الكهرباء / فني الصيانة..."
                     value={modalBeneficiary}
                     onChange={e => setModalBeneficiary(e.target.value)}
@@ -579,7 +518,6 @@ export const ExpensesView: React.FC = () => {
                 <label className="block text-slate-700 font-semibold mb-1">البيان والشرح التفصيلي</label>
                 <textarea
                   rows={2}
-                  required
                   placeholder="اكتب شرحاً وافياً لسبب المصروف وما تم إنجازه..."
                   value={modalNotes}
                   onChange={e => setModalNotes(e.target.value)}
@@ -590,7 +528,7 @@ export const ExpensesView: React.FC = () => {
               <div className="bg-amber-50 p-3 rounded-lg border border-amber-200 text-amber-800 text-[11px] flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
                 <span>
-                  عند حفظ المصروف سيتم تلقائياً إصدار سند صرف رسمي (Payment Voucher) وقيد محاسبي متوازن يخصم من رصيد الخزينة المحددة ويثبت في حساب المصروفات.
+                  يحدد البرنامج الحساب من نوع المصروف تلقائيًا. عند الاعتماد يخصص رقم المصروف من الخادم ويثبت القيد، ويخصم المدفوع فقط من الصندوق المحدد.
                 </span>
               </div>
 

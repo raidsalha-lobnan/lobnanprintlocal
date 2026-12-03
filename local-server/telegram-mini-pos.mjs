@@ -1,3 +1,4 @@
+import {peekExpenseNumber} from './expense-numbering.mjs';
 import {miniRevisionCapabilities} from './telegram-mini-revisions.mjs';
 import {peekPurchaseNumber} from './purchase-numbering.mjs';
 import {returnType,normalizeMiniReturnBody,commitMiniReturn,listMiniReturnSources} from './telegram-mini-returns.mjs';
@@ -627,17 +628,7 @@ export class TelegramMiniPos {
   const settings=rows.find(r=>r.entity==='settings'&&r.record_id==='global')?.
     value||rows.find(r=>r.entity==='settings')?.value||{};
   const vatRate=Number(settings.vatRate||0);
-  const year=(body.date||new Date(draft.created_at).toISOString().slice(0,10)).slice(0,4);
-  const prefix='EXP-'+year+'-';
-  const existing=type==='purchase'?{rows:[]}:await client.query(
-   "SELECT value->>'invoiceNumber' AS code FROM sync_records WHERE workspace=$1 AND entity=$2 AND value->>'invoiceNumber' LIKE $3",
-   [this.workspace,entity,prefix+'%']);
-  const maximum=existing.rows.reduce((num,r)=>{
-   const str=String(r.code||'');
-   const suffix=str.startsWith(prefix)?str.slice(prefix.length):'';
-   return /^[0-9]+$/.test(suffix)?Math.max(num,Number(suffix)):num;
-  },0);
-  const documentNumber=type==='purchase'?await peekPurchaseNumber(client,this.workspace):prefix+String(maximum+1).padStart(4,'0');
+  const documentNumber=type==='purchase'?await peekPurchaseNumber(client,this.workspace):await peekExpenseNumber(client,this.workspace);
   const actor={id:auth.user.id,name:auth.user.name||auth.name,
    branchId:auth.user.allowedBranchIds?.find(x=>x!=='*')||auth.user.branchId};
   const output=miniFinancialChanges({

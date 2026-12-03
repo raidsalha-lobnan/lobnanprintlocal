@@ -1,3 +1,4 @@
+import {claimNewExpense} from './expense-numbering.mjs';
 import {postNewCustomerPayment} from './atomic-customer-payment.mjs';
 import {validateNewPurchasePaymentEvidence} from './purchase-payment-evidence.mjs';
 import {invoiceVoucherOrigin,isInvoicePaymentEvidence} from './invoice-payment-evidence.compiled.mjs';
@@ -146,6 +147,7 @@ export class SyncService {
       const returnClaim=await claimAtomicReturn(client,workspace,command);
       validateNewPurchasePaymentEvidence(command);
       const purchaseClaim=await claimNewPurchase(client,workspace,command);
+      const expenseClaim=await claimNewExpense(client,workspace,command,expenseFinancial,trustedMiniExpense);
       let nextInvoice=Number(ws.rows[0].next_invoice);
       const applied=[];
       const hasInventoryUpdate=command.changes.some(change=>change.entity==='inventory');
@@ -202,6 +204,9 @@ export class SyncService {
           throw new InputError('OFFICIAL_PURCHASE_NUMBER_IMMUTABLE',409);
         await guardSupplierHierarchy(client,workspace,change,old?.value,val,actorId);
         val=applyPurchaseClaim(change,val,purchaseClaim);
+        if(change.entity==="expenses"&&expenseClaim?.id===change.id&&val)val={...val,invoiceNumber:expenseClaim.number};
+        if(change.entity==="expenses"&&expenseFinancial&&old?.value?.invoiceNumber&&val&&val.invoiceNumber===undefined)val={...val,invoiceNumber:old.value.invoiceNumber};
+        if(change.entity==="expenses"&&old?.value?.invoiceNumber&&val?.invoiceNumber!==old.value.invoiceNumber)throw new InputError("EXPENSE_NUMBER_IMMUTABLE",409);
         val=applyReturnClaim(change,val,returnClaim);
         if(['salesReturns','purchaseReturns'].includes(change.entity)&&old?.value?.postingVersion===2&&!cashierRevisionDoc&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_RETURN_IMMUTABLE',409);
         if(change.entity==='treasuries'){

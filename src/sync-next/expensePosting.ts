@@ -1,3 +1,4 @@
+import {expenseCategories,normalizeExpenseDetails,expenseDetailsTotal} from '../utils/expenseForm';
 import {verifiedCurrencyIssueMinor,nativeBalances,fxJournalEffect,FX_GAIN_CODE,FX_LOSS_CODE,FX_GAIN_NAME,FX_LOSS_NAME} from '../utils/treasuryCurrencyBook';
 import type {Account,ExpenseItem,ExpenseSettlement,Treasury} from '../types';
 import {requiredTreasury,ledgerAccountForTreasury,supportsTreasuryCurrency} from '../utils/treasuryCodes';
@@ -103,9 +104,11 @@ export function buildExpensePosting(rows:ExpenseRows,op:ExpenseOperation,now:str
   fresh('expenses',op.id);
   const d=op.data,n=pos(d.amount),date=dateValid(d.date,now),curr=d.currency||'ILS',rate=d.exchangeRate??1;
   if(!/^[A-Z]{3}$/.test(curr)||!Number.isFinite(rate)||rate<=0||curr==='ILS'&&rate!==1||!String(d.beneficiary||'').trim()||!['maintenance','rent','utilities','marketing','hospitality','supplies','other'].includes(d.category))fail('EXPENSE_FIELDS_INVALID');
+  const details=d.expenseFormVersion===1?normalizeExpenseDetails(d.expenseDetails||[]):undefined;
+  if(d.expenseFormVersion===1&&(d.expenseAccountCode!==expenseCategories[d.category].code||d.categoryName!==expenseCategories[d.category].label||details?.length&&expenseDetailsTotal(details)!==d.amount))fail('EXPENSE_CATEGORY_OR_DETAILS_MISMATCH');
   const a=ledger(d.expenseAccountCode,'expense');if(!a.value.code.startsWith('52')||['5201','5298','5299'].includes(a.value.code))fail('EXPENSE_OPERATING_ACCOUNT_REQUIRED');
   const base=Math.round(n*rate);if(base<=0)fail('EXPENSE_ZERO_BASE');
-  const e:ExpenseItem={id:op.id,date,expenseAccountCode:a.value.code,expenseAccountName:a.value.name,category:d.category,categoryName:d.categoryName,beneficiary:d.beneficiary,notes:d.notes||'',taxInvoiceNumber:d.taxInvoiceNumber,amount:m(n),totalAmount:m(n),paidAmount:0,remainingAmount:m(n),baseAmount:m(base),basePaidAmount:0,baseRemainingAmount:m(base),currency:curr,currencySymbol:d.currencySymbol||curr,exchangeRate:rate,paymentMethod:'credit',treasuryAccountCode:'',treasuryName:'',createdAt:now,journalEntryId:'je-'+op.id,expensePostingVersion:1,settlements:[],status:'unpaid'};
+  const e:ExpenseItem={id:op.id,date,...(d.expenseFormVersion===1?{expenseFormVersion:1 as const,expenseDetails:details}:{}),expenseAccountCode:a.value.code,expenseAccountName:a.value.name,category:d.category,categoryName:d.categoryName,beneficiary:d.beneficiary,notes:d.notes||'',taxInvoiceNumber:d.taxInvoiceNumber,amount:m(n),totalAmount:m(n),paidAmount:0,remainingAmount:m(n),baseAmount:m(base),basePaidAmount:0,baseRemainingAmount:m(base),currency:curr,currencySymbol:d.currencySymbol||curr,exchangeRate:rate,paymentMethod:'credit',treasuryAccountCode:'',treasuryName:'',createdAt:now,journalEntryId:'je-'+op.id,expensePostingVersion:1,settlements:[],status:'unpaid'};
   journal(e.journalEntryId!,e.id,'expense',date,e.expenseAccountName+' - '+e.beneficiary,[cost(e.expenseAccountCode,base,0),payable(0,base)]);
   put('expenses',e.id,{...(op.payment?applyPayment(e,op.payment,date,e.id):e),...marker});
  }else{

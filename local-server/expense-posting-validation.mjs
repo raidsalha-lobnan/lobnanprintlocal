@@ -21,7 +21,9 @@ export async function validateExpensePostingCommand(client,workspace,command,{tr
  if(expected.length!==command.changes.length)fail('EXPENSE_EFFECT_COUNT');
  for(const c of expected){
   const actual=command.changes.find(x=>x.entity===c.entity&&x.id===c.id),version=rows[c.entity].find(x=>x.id===c.id)?.version||0;
-  if(!actual||actual.expectedVersion!==version||!equal(actual.value,c.value))fail('EXPENSE_EFFECT_MISMATCH',{entity:c.entity,id:c.id});
+  const previous=rows[c.entity].find(x=>x.id===c.id)?.value;
+  const normalized=actual?.value&&c.entity==='expenses'&&previous?.invoiceNumber&&actual.value.invoiceNumber===undefined?{...actual.value,invoiceNumber:previous.invoiceNumber}:actual?.value;
+  if(!actual||actual.expectedVersion!==version||!equal(normalized,c.value))fail('EXPENSE_EFFECT_MISMATCH',{entity:c.entity,id:c.id});
  }
  return true;
 }

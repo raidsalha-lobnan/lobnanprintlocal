@@ -46,7 +46,7 @@ function fixture({type='purchase',employee=false,missingAccount=false}={}){
     code:type==='purchase'?'PUR-2026-0044':'EXP-2026-0003'}]};
    if(sql.startsWith('UPDATE sync_telegram_pos_drafts'))return {rowCount:1};
    if(sql.startsWith('SELECT value FROM sync_records'))return{
-    rows:[{value:{invoiceNumber:type==='purchase'?'PUR-00000045':'EXP-2026-0004',
+    rows:[{value:{invoiceNumber:type==='purchase'?'PUR-00000045':'EXP-00000004',
      totalAmount:14,supplierName:'Vendor',beneficiary:'Vendor'}}]};
    throw Error('UNEXPECTED_PG_SQL '+sql);
   }
@@ -93,7 +93,7 @@ test('purchase commit is one draft checkpoint and one authorized SQL command wit
 test('expense commit creates one official expense-purchase invoice and does not alter stock',async()=>{
  const f=fixture({type:'expense'});
  const out=await f.mini.commit('telegram',draftId);
- assert.equal(out.invoiceNumber,'EXP-2026-0004');
+ assert.equal(out.invoiceNumber,'EXP-00000004');
  assert.equal(out.documentType,'expense');
  assert.equal(f.pushes.length,1);
  const changes=f.pushes[0].changes;

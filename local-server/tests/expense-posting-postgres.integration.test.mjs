@@ -35,6 +35,7 @@ test('PostgreSQL expense lifecycle, settlement, reclassification, refund, replay
  const bad=await build(create);bad.changes.find(c=>c.entity==='accounts'&&c.id==='a5202').value.balance=999;
  await assert.rejects(svc.push(w,bad),/EXPENSE_EFFECT_MISMATCH/);assert.equal(await get('expenses',id),undefined);
  await post(create);
+ assert.equal((await get('expenses',id)).invoiceNumber,'EXP-00000001');
  assert.equal((await get('accounts','a5202')).balance,350);
  assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,210);
  await assert.rejects(build({kind:'settle',id,requestId:'bad-rate',date,payment:{...payment(60,'CASH-1102','bank_transfer'),actualRate:0}}),/EXPENSE_ACTUAL_RATE_REQUIRED/);
@@ -60,7 +61,7 @@ test('PostgreSQL expense lifecycle, settlement, reclassification, refund, replay
  assert.equal(historical.value.lines[0].debit,350);
  await assert.rejects(svc.push(w,{id:'legacy-change',workspaceId:w,changes:[{entity:'expenses',id,expectedVersion:(await snapshot()).find(r=>r.entity==='expenses'&&r.id===id).version,value:{...(await get('expenses',id)),amount:0}}]}),/EXPENSE_REQUIRES_UPDATED_ATOMIC_CLIENT/);
  const unpaid={...create,id:'exp-unpaid',data:{...create.data,amount:200},payment:undefined};
- await post(unpaid);assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,700);
+ await post(unpaid);assert.equal((await get('expenses','exp-unpaid')).invoiceNumber,'EXP-00000002');assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,700);
  await post({kind:'reverse',id:'exp-unpaid',requestId:'reverse-unpaid',date,reason:'erroneous bill',reversalKind:'entry_error',confirmed:true});
  assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,0);
  assert.equal((await get('accounts','a5202')).balance,0);
@@ -80,7 +81,7 @@ test('existing authenticated Telegram supplier expense is accepted while public 
   for(const [entity,id,value] of values)await pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[w,entity,id,value]);
   const draftId=crypto.randomUUID();
   const body={documentType:'expense',date,customerId:supplier.id,counterpartyKind:'supplier',expenseAccountCode:'5202',expenseCategory:'maintenance',paymentMethod:'credit',paidAmount:0,cashPaidAmount:0,bankPaidAmount:0,overallDiscount:0,notes:'Test maintenance',items:[{itemId:item.id,quantity:1,unitPrice:50,hasDimensions:false,notes:''}]};
-  const {command,id}=miniFinancialChanges({workspace:w,body,draftId,createdAt:at,documentNumber:'EXP-2026-0001',supplierRow:row('parties',supplier.id,supplier),stockRows:[row('inventory',item.id,item)],accountRows:values.filter(v=>v[0]==='accounts').map(v=>row(...v)),treasuryRows:values.filter(v=>v[0]==='treasuries').map(v=>row(...v)),vatRate:0,actor:{id:'admin'}});
+  const {command,id}=miniFinancialChanges({workspace:w,body,draftId,createdAt:at,documentNumber:'EXP-00000001',supplierRow:row('parties',supplier.id,supplier),stockRows:[row('inventory',item.id,item)],accountRows:values.filter(v=>v[0]==='accounts').map(v=>row(...v)),treasuryRows:values.filter(v=>v[0]==='treasuries').map(v=>row(...v)),vatRate:0,actor:{id:'admin'}});
   await assert.rejects(svc.push(w,command),/EXPENSE_REQUIRES_UPDATED_ATOMIC_CLIENT/);
   const r=await svc.withTx(client=>svc.pushInTx(w,command,'admin',client,null,true));
   assert.equal(r.changes.find(x=>x.entity==='expenses'&&x.id===id).value.amount,50);

@@ -935,6 +935,8 @@ export interface ExpenseSettlement {
   id:string;date:string;amount:number;baseAmount:number;treasuryAccountCode:string;treasuryName:string;paymentMethod:'cash'|'bank_transfer';voucherNumber:string;
 }
 export interface ExpenseItem {
+  expenseFormVersion?:1;
+  expenseDetails?: import("../utils/expenseForm").ExpenseDetail[];
   expensePostingVersion?:1;
   baseAmount?:number;
   basePaidAmount?:number;

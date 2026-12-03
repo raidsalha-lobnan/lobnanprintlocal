@@ -22,7 +22,7 @@ export const OperationalReportDocument:React.FC<Props>=({kind,fromDate,toDate})=
   ? ['م','التاريخ','رقم الفاتورة','المورد','الأصناف','الإجمالي','المدفوع','المتبقي']
   :kind==='inventory_report'
    ? ['م','كود الصنف','الصنف','الوحدة','الرصيد','الحد الأدنى','العجز','سعر التكلفة']
-   : ['م','التاريخ','التصنيف','الحساب','المستفيد','البيان / الملاحظات','الصندوق','المبلغ'];
+   : ['رقم المصروف','التاريخ','التصنيف','الحساب','المستفيد','البيان / الملاحظات','الصندوق','المبلغ'];
  const len=kind==='purchases_report'?purchasesRows.length:kind==='inventory_report'?stocks.length:expenseRows.length;
  return <div className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 space-y-3" dir="rtl" data-official-report-type={kind}>
   <PrintHeader title={titles[kind]} subtitle={period}/>
@@ -48,9 +48,9 @@ export const OperationalReportDocument:React.FC<Props>=({kind,fromDate,toDate})=
      <td className={td}>{money(r.purchasePrice)}</td>
     </tr>)}
     {kind==='expenses_report'&&expenseRows.map((r,i)=><tr key={r.id} className="break-inside-avoid">
-     <td className={td}>{i+1}</td><td className={td}>{r.date}</td><td className={td}>{r.categoryName}</td>
+     <td className={td}>{r.invoiceNumber||i+1}</td><td className={td}>{r.date}</td><td className={td}>{r.categoryName}</td>
      <td className={td}>{r.expenseAccountName}</td><td className={td}>{r.beneficiary}</td>
-     <td className={td}>{r.notes||'-'}</td><td className={td}>{r.treasuryName}</td><td className={td}>{money(expenseBaseAmount(r))}</td>
+     <td className={td}>{r.expenseDetails?.map(l=>l.description+' × '+l.quantity+' × '+money(l.unitPrice)).join('، ')||r.notes||'-'}</td><td className={td}>{r.treasuryName}</td><td className={td}>{money(expenseBaseAmount(r))}</td>
     </tr>)}
    </tbody>
    <tfoot><tr className="break-inside-avoid bg-slate-100 font-bold">
