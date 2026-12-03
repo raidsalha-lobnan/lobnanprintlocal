@@ -8,6 +8,7 @@ import {composeLocalSettingsDraft,type SettingsFieldPatch,type VerifiedSettingsR
 import {getCurrentSessionActorId,secureLoginEnabled} from '../services/secureAuth';
 import {isProtectedRejectedBulkPartySnapshot,isVerifiedRejectedBulkBystander,rejectedBulkBystanderKey} from './rejectedBulkBystanders';
 import {planBlockedCommandQuarantine} from './blockedQueueQuarantine';
+import {planExactReceiptReplay} from './safeQueueRecovery';
 import {canIndependentSaleBypassKey,isNewAtomicPosSale} from './atomicRecoveryPolicy';
 import {hydrateFromPinnedSqlite,mirrorCompletedTransaction} from './desktopSqliteMirror';
 import {durableWriteTransaction} from './durableWriteTransaction';
@@ -985,7 +986,8 @@ export class LocalSyncDb {
     try {
       const outbox=tx.objectStore(OUTBOX);
       const cmd=await request(outbox.get(commandId)) as SyncCommand|undefined;
-      if(!cmd || !['conflict','rejected'].includes(cmd.status)){
+      const exactPending=reason==='EXACT_PENDING_VOUCHER_STATE_VERIFIED';
+      if(!cmd || (exactPending?!planExactReceiptReplay(cmd,authoritative,getCurrentSessionActorId(),false):!['conflict','rejected'].includes(cmd.status))){
         await done;return false;
       }
       const other=await request(outbox.getAll()) as SyncCommand[];

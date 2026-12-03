@@ -838,7 +838,7 @@ export const SyncAuditStatementView: React.FC = () => {
                       </td>
                       <td className="p-2.5">
                         {item.status === 'success' ? (
-                          <span className="font-bold text-emerald-700 text-[10px]">ناجح بحسب السجل المحلي</span>
+                          <span className="font-bold text-amber-700 text-[10px]">مسجل محليًا — لا يثبت اعتماد الخادم</span>
                         ) : item.status === 'pending' ? (
                           <span className="font-bold text-amber-700 text-[10px]">بانتظار التأكيد</span>
                         ) : (

@@ -122,6 +122,10 @@ export class LocalHttpSyncTransport implements SyncTransport {
     }
     return data as T;
   }
+  async supportsLegacyInvoiceDeleteRecovery():Promise<boolean>{
+    const state=await this.request<{ok?:boolean;features?:{legacyInvoiceDeleteRecoveryV1?:boolean}}>('health');
+    return state.ok===true && state.features?.legacyInvoiceDeleteRecoveryV1===true;
+  }
   async supportsAtomicPosRebase():Promise<boolean>{
     const state=await this.request<{ok?:boolean;features?:{atomicPosRebaseV1?:boolean}}>('health');
     return state.ok===true && state.features?.atomicPosRebaseV1===true;
@@ -249,7 +253,7 @@ export class LocalHttpSyncTransport implements SyncTransport {
     const r=await this.request<{events:ServerEvent[]}>(`events?workspace=${encodeURIComponent(this.workspaceId)}&after=${after}&limit=${pageSize}`);
     return r.events;
   }
-  async deleteConfirmedInvoice(request:{commandId:string;invoiceId:string;expectedVersion:number;confirmed:true},entity:'invoices'|'purchases'='invoices'):Promise<CommitReceipt>{
+  async deleteConfirmedInvoice(request:{commandId:string;invoiceId:string;expectedVersion:number;confirmed:true;recoverLegacy?:true},entity:'invoices'|'purchases'='invoices'):Promise<CommitReceipt>{
     return this.request(entity+'/delete?workspace='+encodeURIComponent(this.workspaceId),{method:'POST',body:JSON.stringify(request)});
   }
   /** Read the single versioned invoice before an edit; no full ledger snapshot. */

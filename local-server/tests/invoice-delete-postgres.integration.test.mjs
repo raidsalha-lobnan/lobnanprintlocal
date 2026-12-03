@@ -38,7 +38,20 @@ test('isolated PostgreSQL: deletion preserves immutable audit, reverses sale sto
   ...(paid===20?[]:[record('parties','p',{...debtor.value,balance:debtor.value.balance+20-paid},debtor.version)]),
   record('inventory','paper',{...item.value,stockQuantity:8,warehouseStocks:{main:8},warehouseStock:{wh:8}},item.version)
  ],{atomicInvoiceId:id});
- const request={commandId:'delete-'+id,invoiceId:id,expectedVersion:1,confirmed:true};
+ const request={commandId:'delete-'+id,invoiceId:id,expectedVersion:1,confirmed:true,...(id==='credit-sale'?{recoverLegacy:true}:{})};
+ if(id==='credit-sale'){
+  // Construct an old invoice without cost metadata, then use the same immutable server metadata migration as production.
+  const row=posted.changes.find(x=>x.entity==='invoices'),{costPostingEvidence,...old}=row.value;
+  await pool.query("UPDATE sync_records SET value=$3 WHERE workspace=$1 AND entity='invoices' AND record_id=$2",[workspace,id,JSON.stringify(old)]);
+  await pool.query("UPDATE sync_events SET changes=(SELECT jsonb_agg(CASE WHEN x->>'entity'='invoices' AND x->>'id'=$3 THEN jsonb_set(x,'{value}',$4::jsonb) ELSE x END ORDER BY n) FROM jsonb_array_elements(changes) WITH ORDINALITY AS t(x,n)) WHERE workspace=$1 AND command_id=$2",[workspace,'post-'+id,id,JSON.stringify(old)]);
+  const proof='a'.repeat(64),migration={...old,costPostingEvidence:{...costPostingEvidence,source:'verified_legacy_stock_movements',recovery:{proofHash:proof,costJournalId:'cost-'+id,movementIds:['move-'+id]}}};
+  await svc.withTx(client=>svc.pushInTx(workspace,{id:'recover-cost-'+proof,workspaceId:workspace,changes:[record('invoices',id,migration,1)]},null,client,id));
+  await assert.rejects(revisePostedInvoice(svc,workspace,{...request,recoverLegacy:undefined},'u1',access,{deleteConfirmed:true}),/VERSION_CONFLICT/);
+  // Changing business content invalidates recovery, even if the cost proof remains.
+  await pool.query("UPDATE sync_records SET value=jsonb_set(value,'{notes}','\"changed\"'::jsonb) WHERE workspace=$1 AND entity='invoices' AND record_id=$2",[workspace,id]);
+  await assert.rejects(revisePostedInvoice(svc,workspace,request,'u1',access,{deleteConfirmed:true}),/VERSION_CONFLICT/);
+  await pool.query("UPDATE sync_records SET value=$3 WHERE workspace=$1 AND entity='invoices' AND record_id=$2",[workspace,id,JSON.stringify(migration)]);
+ }
  const del=(r,a=access,actor='u1')=>revisePostedInvoice(svc,workspace,r,actor,a,{deleteConfirmed:true});
  const head=await svc.head(workspace);
  await assert.rejects(del({...request,confirmed:false}),/INVALID_INVOICE_REVISION_REQUEST/);

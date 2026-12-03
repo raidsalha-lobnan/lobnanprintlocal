@@ -1,5 +1,6 @@
 import { LocalSyncDb } from './localDb';
 import {planConflictResolution,planAtomicCommandAlreadyConfirmed} from './conflictResolution';
+import {isLegacyInvoiceDelete,planExactReceiptReplay} from './safeQueueRecovery';
 import {recordKey,type StoredRecord,type RecordVersion} from './types';
 import {getCurrentSessionActorId,getCurrentSessionToken,secureLoginEnabled} from '../services/secureAuth';
 import {isSafeAutoCodeRetryCandidate} from './catalogAutoRecovery';
@@ -29,6 +30,8 @@ export interface SyncTransport {
     cursor: ServerCursor;
   }>>;
 
+  supportsLegacyInvoiceDeleteRecovery?():Promise<boolean>;
+  deleteConfirmedInvoice?(request:{commandId:string;invoiceId:string;expectedVersion:number;confirmed:true;recoverLegacy?:true},entity?:'invoices'|'purchases'):Promise<{commandId:string;changes:AppliedChange[]}>;
   fetchAuthoritativeBootstrap?():Promise<{records:StoredRecord[];cursor:ServerCursor}>;
   /** Read-only PostgreSQL identity/version audit (NOT a full bootstrap). */
   fetchRecordManifest?():Promise<{records:RecordVersion[];cursor:ServerCursor}>;
@@ -349,6 +352,7 @@ export class SyncCoordinator {
         if(this.remote.fetchAuthoritativeBootstrap) await this.pullAllPages();
         await this.confirmCommittedSettingsReceipts();
         await this.confirmCommittedAtomicPosReceipts();
+        await this.recoverLegacyQueue();
         await this.reconcileConflicts();
         await this.pushPending();
         await this.pullAllPages();
@@ -466,6 +470,46 @@ export class SyncCoordinator {
    * disjoint non-financial contact edits are rebased using their saved base;
    * monetary, same-field and unknown-base differences stay visible for review.
    */
+  private async recoverLegacyQueue():Promise<void>{
+    if(!this.remote.fetchRecordsById)return;
+    const actor=getCurrentSessionActorId();
+    if(!secureLoginEnabled()||!actor)return;
+    const queued=await this.local.pending();
+    let legacySupported:boolean|undefined;
+    for(const cmd of queued){
+      if(!this.started||cmd.actorId!==actor)continue;
+      const dependent=queued.some(other=>other.id!==cmd.id&&other.changes.some(c=>cmd.changes.some(x=>x.entity===c.entity&&x.id===c.id)));
+      if(dependent)continue;
+      try{
+        if(this.remote.deleteConfirmedInvoice&&isLegacyInvoiceDelete(cmd,actor)&&cmd.retryAt<=Date.now()){
+          if(legacySupported===undefined)legacySupported=await this.remote.supportsLegacyInvoiceDeleteRecovery?.()===true;
+          if(!legacySupported)continue;
+          const c=cmd.changes[0];
+          const receipt=await this.remote.deleteConfirmedInvoice({commandId:cmd.id,invoiceId:c.id,expectedVersion:c.expectedVersion,confirmed:true,recoverLegacy:true},'invoices');
+          const tombstone=receipt.changes?.find(r=>r.entity==='invoices'&&r.id===c.id);
+          if(receipt.commandId!==cmd.id||!tombstone||tombstone.value!==null||tombstone.version<=c.expectedVersion)throw new Error('LEGACY_DELETE_RECEIPT_MISMATCH');
+          await this.local.ack(cmd.id,receipt.changes,cmd);
+          this.emitApplied(receipt.changes);
+          continue;
+        }
+        if(cmd.status!=='pending'||!cmd.error||!cmd.changes.length||cmd.changes.length>80||
+           cmd.changes.some(c=>c.entity!=='vouchers'||!c.value||c.expectedVersion<1))continue;
+        const rows=await this.remote.fetchRecordsById(cmd.changes.map(c=>({entity:c.entity,id:c.id,version:c.expectedVersion})));
+        const confirmed=planExactReceiptReplay(cmd,rows,actor,dependent);
+        if(confirmed&&await this.local.reconcileAlreadyConfirmed(cmd.id,confirmed,'EXACT_PENDING_VOUCHER_STATE_VERIFIED')){
+          this.emitApplied(confirmed.map(r=>({entity:r.entity,id:r.id,version:r.version,value:r.value})));
+        }
+      }catch(error){
+        if(isLegacyInvoiceDelete(cmd,actor)){
+          // Permanent authorization, version or accounting errors stay visible; do not retry indefinitely.
+          const permanent=error instanceof PermanentSyncError||error instanceof VersionConflict;
+          await this.local.markError(cmd.id,'rejected',permanent?('LEGACY_DELETE_RECOVERY_REVIEW: '+String(error)):String(cmd.error||'FINANCIAL_RECORD_REQUIRES_REVERSAL'),permanent?Number.MAX_SAFE_INTEGER:Date.now()+60000);
+        }
+        this.report({lastError:'LEGACY_QUEUE_RECOVERY: '+String(error)});
+      }
+    }
+  }
+
   private async reconcileConflicts():Promise<void>{
     const queued=await this.local.pending();
     const unresolved=queued.filter(c=>!c.invoiceRevision && (c.status==='conflict'||c.status==='rejected'));

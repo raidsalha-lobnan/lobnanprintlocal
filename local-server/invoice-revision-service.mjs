@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import {InputError,validId} from './sync-domain.mjs';
 import {verifyInvoiceRevisionBaseline,historicalRevisionCostMinor} from './invoice-revision-baseline.mjs';
 import {buildVerifiedInvoiceRevisionBundle} from './invoice-revision-bundle.mjs';
@@ -20,7 +21,7 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
    (deleteConfirmed ? (request.confirmed!==true || request.proposed!==undefined) : (!request.proposed||typeof request.proposed!=='object'||Array.isArray(request.proposed))))
   throw new InputError('INVALID_INVOICE_REVISION_REQUEST',422);
  const hash=crypto.createHash('sha256').update(JSON.stringify({
-  invoiceId:request.invoiceId,expectedVersion:request.expectedVersion,proposed:request.proposed,...(deleteConfirmed?{deleteConfirmed:true}:{})
+  invoiceId:request.invoiceId,expectedVersion:request.expectedVersion,proposed:request.proposed,...(deleteConfirmed?{deleteConfirmed:true,...(request.recoverLegacy===true?{recoverLegacy:true}:{})}:{})
  })).digest('hex');
  return service.withTx(async client=>{
   await client.query('INSERT INTO sync_workspaces(id) VALUES($1) ON CONFLICT(id) DO NOTHING',[workspace]);
@@ -41,7 +42,18 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
   const stored=result.rows[0];
   if(!stored?.value)throw new InputError('INVOICE_REVISION_NOT_FOUND',404);
   const actual=Number(stored.version);
-  if(actual!==request.expectedVersion)
+  if(deleteConfirmed&&!access?.canDeleteInvoice?.(stored.value))throw new InputError('INVOICE_DELETE_PERMISSION_DENIED',403);
+  let metadataOnlyRecovery=false;
+  if(deleteConfirmed&&request.recoverLegacy===true&&actual===request.expectedVersion+1&&stored.value.costPostingEvidence?.source==='verified_legacy_stock_movements'){
+   const proof=stored.value.costPostingEvidence.recovery?.proofHash;
+   if(typeof proof==='string'&&/^[a-f0-9]{64}$/.test(proof)){
+    const history=(await client.query("SELECT e.command_id, c->'value' AS value,c->>'version' AS version FROM sync_events e CROSS JOIN LATERAL jsonb_array_elements(e.changes) c WHERE e.workspace=$1 AND c->>'entity'='invoices' AND c->>'id'=$2 AND c->>'version'=ANY($3::text[])",[workspace,request.invoiceId,[String(request.expectedVersion),String(actual)]])).rows;
+    const before=history.filter(r=>Number(r.version)===request.expectedVersion),after=history.filter(r=>Number(r.version)===actual);
+    const {costPostingEvidence,...rest}=stored.value;
+    metadataOnlyRecovery=before.length===1&&after.length===1&&after[0].command_id==='recover-cost-'+proof&&isDeepStrictEqual(after[0].value,stored.value)&&isDeepStrictEqual(before[0].value,rest);
+   }
+  }
+  if(actual!==request.expectedVersion&&!metadataOnlyRecovery)
    throw new InputError('VERSION_CONFLICT',409,
     {entity:'invoices',id:request.invoiceId,expectedVersion:request.expectedVersion,actualVersion:actual});
   let invoice=stored.value,proposed=request.proposed;
@@ -61,7 +73,7 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
   }
   const saveDeletion=async(command,posted)=>{
    const receipt=await service.pushInTx(workspace,command,actorId,client,invoice.id,false,null,{entity:'invoices',id:invoice.id,posted,voucherIds:deletionVoucherIds,branchId:invoice.branchId,companyId:invoice.companyId});
-   const deletionAudit={invoice:originalSnapshot,vouchers:deletionVouchers.map(v=>v.value),actorId,actorName:access.profile?.fullName||access.profile?.username||actorId,deletedAt:new Date().toISOString(),reason:'user-confirmed deletion'};
+   const deletionAudit={invoice:originalSnapshot,vouchers:deletionVouchers.map(v=>v.value),actorId,actorName:access.profile?.fullName||access.profile?.username||actorId,deletedAt:new Date().toISOString(),reason:request.recoverLegacy===true?'recovered original user-confirmed deletion':'user-confirmed deletion',requestedVersion:request.expectedVersion,metadataOnlyRecovery};
    await client.query('INSERT INTO sync_invoice_revision_requests(workspace,request_id,invoice_id,request_fingerprint,actor_id,receipt) VALUES($1,$2,$3,$4,$5,$6)',[workspace,request.commandId,invoice.id,hash,actorId,JSON.stringify({...receipt,deletionAudit})]);
    return receipt;
   };
