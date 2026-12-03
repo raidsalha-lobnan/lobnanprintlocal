@@ -39,7 +39,8 @@ test('login issues a server session only after verifying an active imported prof
   assert.equal(result.user.id,'u1');
   assert.equal('password' in result.user,false);
   assert.ok(result.token.length>=40);
-  assert.equal(result.expiresInSeconds,7*24*3600);
+  assert.equal(result.expiresInSeconds,30*24*3600);
+  assert.equal(queries.find(q=>q.sql.includes('INSERT INTO sync_auth_sessions')).params[3],'720 hours');
   assert.equal(queries.some(q=>q.sql.includes('INSERT INTO sync_auth_sessions')),true);
 });
 test('unknown, inactive or unimported users do not authenticate',async()=>{
