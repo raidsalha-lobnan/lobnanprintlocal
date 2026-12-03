@@ -1,3 +1,4 @@
+import {nativeBalances} from './treasury-currency-book.compiled.mjs';
 // Server-only Telegram mini purchase/expense posting. All values are computed
 // from authoritative SQL records and become one atomic sync command.
 import {validateCommand,validateJournal,InputError} from './sync-domain.mjs';
@@ -222,7 +223,9 @@ export function miniFinancialChanges(input){
  for(const leg of legs){
   const row=leg.row,t=row.value;
   const paid=cents(leg.amount);
-  const original=Number(t.currencyBalances?.ILS??t.balance??0);
+  const balances=nativeBalances(t);
+  if(leg.kind==='bank'&&t.currency&&t.currency!=='ILS')fail('MINI_FINANCIAL_TREASURY_BALANCE_INVALID');
+  const original=Number(balances.ILS??0);
   const base=Number(t.balance||0);
   if(!Number.isFinite(original)||!Number.isFinite(base))
    fail('MINI_FINANCIAL_TREASURY_BALANCE_INVALID');
@@ -237,7 +240,7 @@ export function miniFinancialChanges(input){
    referenceType:type,referenceId:id};
   accountingChanges.push({entity:'treasuries',id:row.record_id,
    expectedVersion:Number(row.version),
-   value:{...t,balance,currencyBalances:{...(t.currencyBalances||{}),ILS:currencyBalance},
+   value:{...t,balance,currencyBalances:{...balances,ILS:currencyBalance},
     transactions:[tx,...(Array.isArray(t.transactions)?t.transactions:[])]}});
   const voucherId='vch-mini-'+draftId+'-'+leg.kind;
   accountingChanges.push({entity:'vouchers',id:voucherId,expectedVersion:0,value:{

@@ -1,3 +1,4 @@
+import {nativeBalances} from './treasury-currency-book.compiled.mjs';
 // Server-generated receipt evidence for a posted Telegram Mini sale.
 // Never creates another journal: existing atomic POS journal already debits
 // 1101/1102 and credits revenue; vouchers are evidence, not second postings.
@@ -35,7 +36,9 @@ export function miniSaleReceiptChanges({invoice,postings,draftId,treasuryRows,ac
    :/^CASH-\d{4,}$/.test(leg.code)&&leg.code!=='CASH-1101'&&t.type!=='cash_box';
   if(!proper)fail('MINI_RECEIPT_SELECTED_TREASURY_TYPE_INVALID');
   const previous=Number(t.balance??0);
-  const currencyPrevious=Number(t.currencyBalances?.ILS??previous);
+  const balances=nativeBalances(t);
+  if(leg.kind==='bank'&&t.currency&&t.currency!=='ILS')fail('MINI_RECEIPT_SELECTED_TREASURY_TYPE_INVALID');
+  const currencyPrevious=Number(balances.ILS??0);
   if(!Number.isFinite(previous)||!Number.isFinite(currencyPrevious))
    fail('MINI_RECEIPT_TREASURY_BALANCE_INVALID');
   const amount=cents(leg.amount),next=money(cents(previous)+amount);
@@ -52,7 +55,7 @@ export function miniSaleReceiptChanges({invoice,postings,draftId,treasuryRows,ac
    referenceType:'sale',referenceId:invoice.id
   };
   changes.push({entity:'treasuries',id:row.record_id,expectedVersion:Number(row.version),
-   value:{...t,balance:next,currencyBalances:{...(t.currencyBalances||{}),ILS:nextIls},
+   value:{...t,balance:next,currencyBalances:{...balances,ILS:nextIls},
     transactions:[transaction,...(Array.isArray(t.transactions)?t.transactions:[])]}});
   const voucherId='vch-mini-'+draftId+'-'+leg.kind;
   changes.push({entity:'vouchers',id:voucherId,expectedVersion:0,value:{
@@ -137,8 +140,10 @@ export function authoritativeMiniSaleSettlementEffect(command,change,previous){
   if(!leg||change.value.accountCode!==previous.accountCode||
      change.value.type!==previous.type||!Number.isFinite(before)||
      cents(after-before)!==cents(leg.amount)||
-     cents(Number(change.value.currencyBalances?.ILS)-Number(previous.currencyBalances?.ILS??before))!==cents(leg.amount))
+     cents(Number(change.value.currencyBalances?.ILS)-Number(nativeBalances(previous).ILS??0))!==cents(leg.amount))
    fail('MINI_RECEIPT_TREASURY_BALANCE_MISMATCH');
+  const expectedBalances={...nativeBalances(previous),ILS:money(cents(Number(nativeBalances(previous).ILS??0))+cents(leg.amount))};
+  if(Object.keys({...expectedBalances,...change.value.currencyBalances}).some(k=>expectedBalances[k]!==change.value.currencyBalances?.[k]))fail('MINI_RECEIPT_TREASURY_BALANCE_MISMATCH');
   if(JSON.stringify((change.value.transactions||[]).slice(1))!==
      JSON.stringify(previous.transactions||[]))
    fail('MINI_RECEIPT_TREASURY_HISTORY_MISMATCH');

@@ -1,3 +1,4 @@
+import {nativeBalances} from './treasury-currency-book.compiled.mjs';
 import {InputError} from './sync-domain.mjs';
 
 const money=n=>Number((n/100).toFixed(2));
@@ -79,8 +80,9 @@ export async function settleAtomicPosPaymentTreasuries(client,workspace,command,
   const currency=leg.currency;
   const rate=leg.rate===undefined?money(leg.base)/leg.amount:Number(leg.rate);
   if(!Number.isFinite(rate)||rate<=0||Math.abs(Math.round(leg.amount*rate*100)-leg.base)>1)fail('POS_TREASURY_EXCHANGE_RATE_MISMATCH');
-  const held=minor(v.currencyBalances?.[currency]??
-    (currency==='ILS'?v.balance:0));
+  const balances=nativeBalances(v);
+  if(leg.kind==='bank'&&v.currency&&v.currency!==currency)fail('POS_TREASURY_CURRENCY_INVALID');
+  const held=minor(balances[currency]??0);
   if(previous===null||held===null||received===null)
    fail('POS_TREASURY_BALANCE_INVALID');
   const transactions=Array.isArray(v.transactions)?v.transactions:[];
@@ -103,7 +105,7 @@ export async function settleAtomicPosPaymentTreasuries(client,workspace,command,
    paymentMethod:invoice.paymentMethod
   };
   const value={...v,balance:nextBase,
-   currencyBalances:{...(v.currencyBalances||{}),[currency]:nextCurrency},
+   currencyBalances:{...balances,[currency]:nextCurrency},
    transactions:[transaction,...transactions]};
   const version=Number(row.version)+1;
   await client.query(

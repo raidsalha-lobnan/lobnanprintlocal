@@ -1,3 +1,4 @@
+import {nativeBalances} from '../utils/treasuryCurrencyBook';
 import {INVENTORY_LEDGER} from '../utils/inventoryLedger';
 import type {Account,CurrencyInfo,InventoryItem,JournalEntry,Party,PaymentVoucher,PurchaseInvoice,Treasury,TreasuryTransaction} from '../types';
 import type {EntityName,ProposedChange} from './types';
@@ -71,12 +72,13 @@ export function buildPurchasePostingChanges(input:PurchasePostingInput):Proposed
       const t=leg.treasury;
       const code=ledgerAccountForTreasury(leg.kind==='cash'?'cash':'noncash');
       post(code,0,leg.base,'سداد فاتورة مشتريات '+invoiceNumber);
-      const oldBalance=Number(t.currencyBalances?.[leg.currency]??(leg.currency==='ILS'?t.balance:0));
+      const held=nativeBalances(t);
+      const oldBalance=Number(held[leg.currency]??0);
       if(!Number.isFinite(oldBalance))throw Error('رصيد الخزينة غير صالح.');
+      if(leg.currency!=='ILS'&&oldBalance<leg.amount)throw Error('FX_INSUFFICIENT_NATIVE_BALANCE');
       const newBalance=money(oldBalance-leg.amount);
-      const balances={...(t.currencyBalances||{ILS:t.balance||0}),[leg.currency]:newBalance};
-      const baseBalance=money(Object.entries(balances).reduce((sum,[currency,amount])=>
-        sum+Number(amount)*(currency==='ILS'?1:currencies.find(c=>c.code===currency)?.rateAgainstBase||1),0));
+      const balances={...held,[leg.currency]:newBalance};
+      const baseBalance=money(Number(t.balance)-leg.base);
       const txId='tx-'+id+'-'+leg.kind;
       const voucherId='vch-'+id+'-'+leg.kind;
       const voucherNumber='PAY-'+invoiceNumber+'-'+(leg.kind==='cash'?'C':'B');
@@ -89,9 +91,9 @@ export function buildPurchasePostingChanges(input:PurchasePostingInput):Proposed
         description,referenceType:'purchase',referenceId:id};
       add('treasuries',t.id,{...t,balance:baseBalance,currencyBalances:balances,transactions:[tx,...(t.transactions||[])]});
       const voucher:PaymentVoucher={id:voucherId,voucherNumber,type:'payment',date:newPur.date,
-        partyId:counterpartyId,partyName:newPur.supplierName,partyType:counterpartyType,employeeId:counterpartyType==='employee'?counterpartyId:undefined,amount:leg.base,
+        partyId:counterpartyId,partyName:newPur.supplierName,partyType:counterpartyType,employeeId:counterpartyType==='employee'?counterpartyId:undefined,amount:leg.amount,
         paymentMethod:leg.kind==='cash'?'cash':'bank_transfer',accountCode:counterpartyLedger,
-        treasuryAccountCode:leg.treasuryCode,currency:'ILS',currencySymbol:'₪',baseAmount:leg.base,
+        treasuryAccountCode:leg.treasuryCode,currency:leg.currency,exchangeRate:leg.rate,currencySymbol:currencies.find(c=>c.code===leg.currency)?.symbol||leg.currency,baseAmount:leg.base,
         relatedDocType:'purchase',relatedDocId:id,description};
       add('vouchers',voucherId,{...voucher,branchId:newPur.branchId});
     }

@@ -1,3 +1,4 @@
+import {nativeBalances} from './treasury-currency-book.compiled.mjs';
 import {InputError} from './sync-domain.mjs';
 import {proveCustomerBalanceBeforeReceipt} from './verified-receipt-balance.mjs';
 
@@ -36,6 +37,7 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
  const amountMinor=cents(voucher.amount,'AMOUNT');
  const baseMinor=cents(voucher.baseAmount,'BASE_AMOUNT');
  const rate=Number(voucher.exchangeRate??1);
+ if(!/^[A-Z]{3}$/.test(voucher.currency||'ILS')||(voucher.currency||'ILS')==='ILS'&&rate!==1)throw new InputError('RECEIPT_CURRENCY_CONVERSION_MISMATCH',422);
  const discountMinor=discountCents(voucher.discountAmount);
  const baseDiscountMinor=discountCents(voucher.baseDiscountAmount);
  if(!Number.isFinite(rate)||rate<=0||
@@ -134,6 +136,7 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
   const inv=linkedInvoice.value;
   const total=Number(inv.totalAmount),paid=Number(inv.paidAmount||0);
   const remaining=Number(inv.remainingAmount??round(total-paid));
+  if((inv.currency||'ILS')!=='ILS'&&Number(inv.exchangeRate||1)!==rate)throw new InputError('RECEIPT_LINKED_FX_ALLOCATION_REQUIRED',409);
   if(!Number.isFinite(total)||!Number.isFinite(paid)||!Number.isFinite(remaining)||
      inv.customerId!==voucher.partyId||(inv.subCustomerId||'')!==(voucher.subCustomerId||'')||String(inv.currency||'ILS')!==String(voucher.currency||'ILS')||
      Math.abs(round(total-paid)-remaining)>0.01||
@@ -152,8 +155,9 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
  if(!Number.isFinite(oldBalance)||!Number.isFinite(partyBalance))
   throw new InputError('RECEIPT_BALANCE_BASELINE_INVALID',422);
  const currency=String(voucher.currency||'ILS');
- const held={...(treasury.value.currencyBalances||{})};
- const local=Number(held[currency]??(currency==='ILS'?treasury.value.balance:0));
+ const held=nativeBalances(treasury.value);
+ if(!cash&&treasury.value.currency&&treasury.value.currency!==currency)throw new InputError('RECEIPT_TREASURY_CURRENCY_MISMATCH',409);
+ const local=Number(held[currency]??0);
  if(!Number.isFinite(local))throw new InputError('RECEIPT_CURRENCY_BALANCE_INVALID',422);
  const amount=amountMinor/100,base=baseMinor/100;
  const baseDiscount=baseDiscountMinor/100;

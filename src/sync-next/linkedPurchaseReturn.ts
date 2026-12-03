@@ -1,3 +1,4 @@
+import {nativeBalances} from '../utils/treasuryCurrencyBook';
 import {purchaseReturnInventoryLedger} from '../utils/inventoryLedger';
 import type {Account,CurrencyInfo,InventoryItem,JournalEntry,Party,PurchaseInvoice,PurchaseReturn,Treasury,TreasuryTransaction} from '../types';
 import type {Warehouse} from '../types/companyBranchUser';
@@ -105,9 +106,9 @@ export function buildLinkedPurchaseReturn(input:Input):ProposedChange[]{
  }else{
   if(!treasury||treasury.status!=='active')throw Error('حدد خزينة الاسترداد.');
   const currency=r.currency||'ILS',rate=Number(r.exchangeRate||1);
-  const balances={...(treasury.currencyBalances||{ILS:treasury.balance||0})};
+  const balances=nativeBalances(treasury);
   balances[currency]=money(Number(balances[currency]||0)+calc.totalAmount);
-  const balance=money(Object.entries(balances).reduce((sum,[code,amount])=>sum+amount*(code==='ILS'?1:currencies.find(c=>c.code===code)?.rateAgainstBase||1),0));
+  const balance=money(Number(treasury.balance)+baseTotalAmount);
   const tx:TreasuryTransaction={id:'tx-'+r.id,treasuryId:treasury.id,treasuryName:treasury.name,date:r.date,type:'deposit',amount:calc.totalAmount,currency,currencySymbol:r.currencySymbol||currency,exchangeRate:rate,baseCurrency:'ILS',baseAmount:baseTotalAmount,balanceAfter:balance,balanceAfterCurrency:balances[currency],partyName:r.supplierName,description:'استرداد مرتجع '+r.returnNumber,referenceType:'purchase_return',referenceId:r.id,voucherNumber:r.returnNumber};
   add('treasuries',treasury.id,{...treasury,balance,currencyBalances:balances,transactions:[tx,...(treasury.transactions||[])]});
   post(ledgerAccountForTreasury(treasury.type==='cash_box'?'cash':'noncash'),baseTotalAmount,0);

@@ -1,3 +1,4 @@
+import {nativeBalances} from '../utils/treasuryCurrencyBook';
 import {buildExpensePosting,expenseCommandId,type ExpenseOperation} from '../sync-next/expensePosting';
 import {buildTreasuryTransferPosting,treasuryTransferCommandId,type TreasuryTransferRequest} from '../sync-next/treasuryTransferPosting';
 import {buildEmployeeFinancialPosting,EMPLOYEE_POSTING_ENTITIES,employeePostingCommandId,type EmployeeOperation} from '../sync-next/employeeFinancialPosting';
@@ -1868,7 +1869,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       // Treasury balances are authoritative; never replace them with an
       // unrelated ledger account balance while normalizing a display code.
       const targetBal = t.balance;
-      const curBal = { ...(t.currencyBalances || {}) };
+      const curBal = nativeBalances(t);
 
       let foreignVal = 0;
       Object.entries(curBal).forEach(([cCode, cAmt]) => {
@@ -4290,20 +4291,15 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setTreasuries(prev =>
       prev.map(t => {
         if (t.id === target.id) {
-          const currentBalances = { ...(t.currencyBalances || {}) };
+          const currentBalances = nativeBalances(t);
           if (currentBalances[curr] === undefined) {
-            currentBalances[curr] = curr === 'ILS' ? (t.balance || 0) : 0;
+            currentBalances[curr] = 0;
           }
           const prevBal = currentBalances[curr];
           const newCurrBal = Number((prevBal + amount).toFixed(2));
           currentBalances[curr] = newCurrBal;
 
-          let totalEstimatedBase = 0;
-          for (const [cCode, cAmt] of Object.entries(currentBalances)) {
-            const cRate = cCode === 'ILS' ? 1.0 : (currencies.find(c => c.code === cCode)?.rateAgainstBase || 1.0);
-            totalEstimatedBase += (cAmt as number) * cRate;
-          }
-          totalEstimatedBase = Number(totalEstimatedBase.toFixed(2));
+          const totalEstimatedBase = Number((t.balance + (baseEquivalent)).toFixed(2));
 
           const tx: TreasuryTransaction = {
             id: txId,
@@ -4406,8 +4402,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const txDate = date || new Date().toISOString().split('T')[0];
 
     // Check available balance in the specified currency
-    const currentBalances = { ...(target.currencyBalances || {}) };
-    const currBal = currentBalances[curr] !== undefined ? currentBalances[curr] : (curr === 'ILS' ? (target.balance || 0) : 0);
+    const currentBalances = nativeBalances(target);
+    const currBal = currentBalances[curr] ?? 0;
     if (!allowNegativeBalance && currBal < amount) {
       return {
         success: false,
@@ -4479,20 +4475,15 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setTreasuries(prev =>
       prev.map(t => {
         if (t.id === target.id) {
-          const curBal = { ...(t.currencyBalances || {}) };
+          const curBal = nativeBalances(t);
           if (curBal[curr] === undefined) {
-            curBal[curr] = curr === 'ILS' ? (t.balance || 0) : 0;
+            curBal[curr] = 0;
           }
           const prevBal = curBal[curr];
           const newCurrBal = Number((prevBal - amount).toFixed(2));
           curBal[curr] = newCurrBal;
 
-          let totalEstimatedBase = 0;
-          for (const [cCode, cAmt] of Object.entries(curBal)) {
-            const cRate = cCode === 'ILS' ? 1.0 : (currencies.find(c => c.code === cCode)?.rateAgainstBase || 1.0);
-            totalEstimatedBase += (cAmt as number) * cRate;
-          }
-          totalEstimatedBase = Number(totalEstimatedBase.toFixed(2));
+          const totalEstimatedBase = Number((t.balance + (-baseEquivalent)).toFixed(2));
 
           const tx: TreasuryTransaction = {
             id: txId,
@@ -4827,21 +4818,14 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       const nextTrs = prev.map(t => {
         if (t.id === target!.id) {
-          const prevCurrBal = (t.currencyBalances && t.currencyBalances[curr] !== undefined)
-            ? t.currencyBalances[curr]
-            : (curr === 'ILS' ? (t.balance || 0) : 0);
+          const prevCurrBal = nativeBalances(t)[curr] ?? 0;
           const newCurrBal = Number((prevCurrBal + delta).toFixed(2));
           const updatedBalances = {
-            ...(t.currencyBalances || { ILS: t.balance || 0 }),
+            ...nativeBalances(t),
             [curr]: newCurrBal
           };
 
-          let totalEstimatedBase = 0;
-          for (const [cCode, cAmt] of Object.entries(updatedBalances)) {
-            const cRate = cCode === 'ILS' ? 1.0 : (currencies.find(c => c.code === cCode)?.rateAgainstBase || 1.0);
-            totalEstimatedBase += (cAmt as number) * cRate;
-          }
-          totalEstimatedBase = Number(totalEstimatedBase.toFixed(2));
+          const totalEstimatedBase = Number((t.balance + (baseDelta)).toFixed(2));
 
           const tx: TreasuryTransaction = {
             id: `tx-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -4940,18 +4924,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               removedBaseAmt += Math.abs(tx.baseAmount !== undefined ? tx.baseAmount : amt * (tx.exchangeRate || 1));
             });
 
-            const newCurrBalances = { ...(updatedT.currencyBalances || { ILS: updatedT.balance || 0 }) };
+            const newCurrBalances = nativeBalances(updatedT);
             for (const [cCode, cAmt] of Object.entries(currDeltas)) {
               newCurrBalances[cCode] = Number(((newCurrBalances[cCode] || 0) - cAmt).toFixed(2));
             }
 
-            let newEstimatedBase = 0;
-            for (const [cCode, cAmt] of Object.entries(newCurrBalances)) {
-              const cRate = cCode === 'ILS' ? 1.0 : (currencies.find(c => c.code === cCode)?.rateAgainstBase || 1.0);
-              newEstimatedBase += (cAmt as number) * cRate;
-            }
-
-            updatedT.balance = Number(newEstimatedBase.toFixed(2));
+            updatedT.balance = Number((updatedT.balance-removedBaseAmt).toFixed(2));
             updatedT.currencyBalances = newCurrBalances;
           }
         }
@@ -4998,18 +4976,13 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               const baseAmt = Number((depositAmt * rate).toFixed(2));
               const today = newInv.date || new Date().toISOString().split('T')[0];
 
-              const newCurrBal = Number(((updatedT.currencyBalances?.[curr] || 0) + depositAmt).toFixed(2));
+              const newCurrBal = Number(((nativeBalances(updatedT)[curr] || 0) + depositAmt).toFixed(2));
               const updatedCurrBalances = {
-                ...(updatedT.currencyBalances || { ILS: updatedT.balance || 0 }),
+                ...nativeBalances(updatedT),
                 [curr]: newCurrBal
               };
 
-              let totalEstimatedBase = 0;
-              for (const [cCode, cAmt] of Object.entries(updatedCurrBalances)) {
-                const cRate = cCode === 'ILS' ? 1.0 : (currencies.find(c => c.code === cCode)?.rateAgainstBase || 1.0);
-                totalEstimatedBase += (cAmt as number) * cRate;
-              }
-              totalEstimatedBase = Number(totalEstimatedBase.toFixed(2));
+              const totalEstimatedBase = Number((updatedT.balance + (baseAmt)).toFixed(2));
 
               const cleanTx: TreasuryTransaction = {
                 id: `tx-pos-${newInv.id}-${Date.now()}`,

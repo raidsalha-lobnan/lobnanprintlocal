@@ -1,3 +1,4 @@
+import {nativeBalances} from '../utils/treasuryCurrencyBook';
 import type {Account,Treasury,TreasuryTransaction} from '../types';
 import {ledgerAccountForTreasury,canonicalTreasuryCode} from '../utils/treasuryCodes';
 import {validateChanges,type ProposedChange} from './types';
@@ -29,7 +30,7 @@ export function buildTreasuryTransferPosting(rows:TreasuryTransferRows,r:Treasur
  if((rows.journalEntries||[]).some(x=>x.id===jid))fail('TREASURY_TRANSFER_ALREADY_POSTED');
  const description='\u062a\u062d\u0648\u064a\u0644 '+src.value.name+' / '+dst.value.name+(r.notes?' - '+r.notes:'');
  for(const [entry,other,sign] of [[src,dst,-1],[dst,src,1]] as const){
-  const t=entry.value, balances={...(t.currencyBalances||{[t.currency||'ILS']:t.balance})};
+  const t=entry.value, balances=nativeBalances(t);
   const old=money(Number(balances[curr]??0));
   if(sign<0&&old<n)fail('TREASURY_TRANSFER_INSUFFICIENT_CURRENCY_BALANCE');
   const after=money(round(old+sign*n)),book=money(round(money(t.balance)+sign*base));

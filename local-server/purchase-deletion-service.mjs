@@ -1,3 +1,4 @@
+import {nativeBalances} from './treasury-currency-book.compiled.mjs';
 import crypto from 'node:crypto';
 import {InputError,validId,validateJournal} from './sync-domain.mjs';
 import {minor,accountMap} from './invoice-revision-ledger.mjs';
@@ -110,7 +111,7 @@ export function buildPurchaseDeletion({invoice,invoiceVersion,journals,movements
   const expectedIds=['vch-'+invoice.id+'-'+kind,...(invoice.id.startsWith('pur-mini-')?['vch-mini-'+invoice.id.slice(9)+'-'+kind]:[])];
   if(!expectedIds.includes(voucher.id)||v.type!=='payment'||v.relatedDocType!=='purchase'||v.relatedDocId!==invoice.id||
     v.partyId!==partyId||(v.branchId&&invoice.branchId&&v.branchId!==invoice.branchId)||minor(v.baseAmount??v.amount)!==base||v.postingVersion===2||v.employeePostingVersion===3)fail('VOUCHER_SOURCE_MISMATCH');
-  const balances={...(t.currencyBalances||{})},before=minor(balances[currency]??(currency==='ILS'?t.balance:0)),next=minor(t.balance)+base;
+  const balances=nativeBalances(t),before=minor(balances[currency]??0),next=minor(t.balance)+base;
   balances[currency]=money(before+amount);
   const reversal={id:'tx-purchase-delete-'+commandId+'-'+kind,treasuryId:row.id,treasuryName:t.name,date:now.slice(0,10),type:'deposit',
    amount:money(amount),actualAmount:money(amount),currency,currencySymbol:tx.currencySymbol||currency,exchangeRate:rate,

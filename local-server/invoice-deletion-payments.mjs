@@ -1,3 +1,4 @@
+import {nativeBalances} from './treasury-currency-book.compiled.mjs';
 import {InputError} from './sync-domain.mjs';
 import {minor,invoiceAmounts} from './invoice-revision-ledger.mjs';
 const fail=reason=>{throw new InputError('INVOICE_DELETE_PAYMENT_REVIEW_REQUIRED',409,{reason});};
@@ -37,14 +38,14 @@ export function buildVerifiedInvoiceDeletionPayments({invoice,paymentDeltas,trea
    if(!v||v.type!=='receipt'||v.relatedDocType!=='sale'||v.relatedDocId!==invoice.id||v.partyId!==invoice.customerId||v.treasuryAccountCode!==code||v.accountCode!=='4101'||v.postingVersion||v.employeePostingVersion||minor(v.baseAmount??v.amount)!==base||currency!=='ILS')fail('MINI_SALE_VOUCHER_NOT_PROVEN');
    voucherIds.push(voucher.id);changes.push({entity:'vouchers',id:voucher.id,expectedVersion:Number(voucher.version),value:null});
   }
-  const balances={...(t.currencyBalances||{})};
-  const held=minor(balances[currency]??(currency==='ILS'?t.balance:0));
+  const balances=nativeBalances(t);
+  const held=minor(balances[currency]??0);
   if(storedBase<base||held<actual)fail('TREASURY_INSUFFICIENT_BALANCE');
   balances[currency]=money(held-actual);
   const reversal={id:'tx-invoice-delete-'+commandId+'-'+kind,treasuryId:row.id,treasuryName:t.name,
    date:now.slice(0,10),type:'withdrawal',amount:money(actual),actualAmount:money(actual),
    currency,currencySymbol:tx.currencySymbol||currency,exchangeRate:rate,baseCurrency:'ILS',
-   baseAmount:money(base),balanceAfter:money(storedBase-base),balanceAfterCurrency:balances[currency],
+   baseAmount:-money(base),balanceAfter:money(storedBase-base),balanceAfterCurrency:balances[currency],
    referenceType:'invoice_delete',referenceId:invoice.id,voucherNumber:invoice.invoiceNumber,
    partyName:invoice.customerName||'',description:'إلغاء تحصيل الفاتورة '+invoice.invoiceNumber,
    originalTransactionId:tx.id,paymentMethod:invoice.paymentMethod};

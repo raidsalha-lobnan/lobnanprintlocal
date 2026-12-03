@@ -1,3 +1,4 @@
+import {nativeBalances} from './treasury-currency-book.compiled.mjs';
 import crypto from 'node:crypto';
 import {InputError,validateJournal} from './sync-domain.mjs';
 import {authorizeCommand} from './access-policy.mjs';
@@ -26,19 +27,20 @@ export function normalizeMiniVoucher(input){
  return {type,date,partyId,amount,discount,method,treasuryCode,description:str(input.description,1200),paymentNotes:str(input.paymentNotes??input.reference,1000),...(subCustomerId?{subCustomerId}:{}),...(partyType!==defaultPartyType?{partyType}:{})};
 }
 export function miniPaymentChanges({voucher,party,treasury,liquid,payable,now}){
- const amount=voucher.amount,base=voucher.baseAmount,t=treasury.value;
+ const amount=voucher.amount,base=voucher.baseAmount,t=treasury.value,balances=nativeBalances(t);
+ if(t.type!=='cash_box'&&t.currency&&t.currency!=='ILS')fail('MINI_VOUCHER_TREASURY_INVALID',409);
  const partyType=voucher.partyType||'supplier',account=TRANSFER_ACCOUNTS[partyType],employee=partyType==='employee';
  if(!account)fail('MINI_VOUCHER_ACCOUNT_INVALID',409);
- for(const n of [...(employee?[]:[party.value.balance]),t.balance,t.currencyBalances?.ILS??t.balance,liquid.value.balance,payable.value.balance])if(!finite(n))fail('MINI_VOUCHER_INVALID_BALANCE',409);
+ for(const n of [...(employee?[]:[party.value.balance]),t.balance,balances.ILS??0,liquid.value.balance,payable.value.balance])if(!finite(n))fail('MINI_VOUCHER_INVALID_BALANCE',409);
  if(liquid.value.type!=='asset'||payable.value.code!==account.code||payable.value.type!==(partyType==='supplier'?'liability':'asset'))fail('MINI_VOUCHER_ACCOUNT_INVALID',409);
- const cashBalance=round(t.balance-base),local=round((t.currencyBalances?.ILS??t.balance)-amount);
+ const cashBalance=round(t.balance-base),local=round((balances.ILS??0)-amount);
  const tx={id:'tx-payment-'+voucher.id,treasuryId:treasury.record_id,treasuryName:t.name,date:voucher.date,type:'withdrawal',amount,actualAmount:amount,currency:'ILS',currencySymbol:'₪',exchangeRate:1,baseCurrency:'ILS',baseAmount:-base,balanceAfter:cashBalance,balanceAfterCurrency:local,referenceType:'payment',referenceId:voucher.id,voucherNumber:voucher.voucherNumber,partyName:voucher.partyName,description:voucher.description,paymentMethod:voucher.paymentMethod};
  const journal={id:'je-payment-'+voucher.id,entryNumber:'JE-'+voucher.voucherNumber,date:voucher.date,createdAt:now,referenceType:'payment',referenceId:voucher.id,treasuryAccountCode:voucher.treasuryAccountCode,description:voucher.description,lines:[{accountCode:account.code,accountName:payable.value.name,debit:base,credit:0,counterpartyType:partyType,counterpartyId:party.record_id,...(voucher.subCustomerId?{subCustomerId:voucher.subCustomerId,subCustomerName:voucher.subCustomerName}:{}),description:voucher.description},{accountCode:liquid.value.code,accountName:liquid.value.name,debit:0,credit:base,description:voucher.description}]};
  validateJournal(journal);
  const change=(entity,row,value)=>({entity,id:row.record_id,expectedVersion:Number(row.version),value});
  return [{entity:'vouchers',id:voucher.id,expectedVersion:0,value:voucher},{entity:'journalEntries',id:journal.id,expectedVersion:0,value:journal},
   ...(employee?[]:[change('parties',party,{...party.value,balance:round(party.value.balance+base)})]),
-  change('treasuries',treasury,{...t,balance:cashBalance,currencyBalances:{...t.currencyBalances,ILS:local},transactions:[tx,...(Array.isArray(t.transactions)?t.transactions:[])]}),
+  change('treasuries',treasury,{...t,balance:cashBalance,currencyBalances:{...balances,ILS:local},transactions:[tx,...(Array.isArray(t.transactions)?t.transactions:[])]}),
   change('accounts',liquid,{...liquid.value,balance:round(liquid.value.balance-base)}),
   change('accounts',payable,{...payable.value,balance:round(payable.value.balance+(partyType==='supplier'?-base:base))})];
 }

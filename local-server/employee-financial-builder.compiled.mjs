@@ -1,3 +1,16 @@
+// src/utils/treasuryCurrencyBook.ts
+function nativeBalances(t) {
+  if (t.currencyBalances && Object.keys(t.currencyBalances).length) {
+    for (const [c, n] of Object.entries(t.currencyBalances)) {
+      if (!/^[A-Z]{3}$/.test(c) || !Number.isFinite(n) || !Number.isSafeInteger(Math.round(n * 100)) || Math.abs(n * 100 - Math.round(n * 100)) > 1e-5) throw Error("FX_NATIVE_BALANCE_INVALID");
+    }
+    return { ...t.currencyBalances };
+  }
+  if (!Number.isFinite(t.balance)) throw Error("FX_NATIVE_BALANCE_INVALID");
+  if (t.currency && t.currency !== "ILS" && t.balance !== 0) throw Error("FX_NATIVE_BASELINE_REVIEW");
+  return { [t.currency || "ILS"]: t.balance };
+}
+
 // src/utils/treasuryCodes.ts
 var MAIN_CASH_TREASURY_CODE = "CASH-1101";
 var TREASURY_CODE_PATTERN = /^CASH-\d{4,}$/;
@@ -147,7 +160,7 @@ function buildEmployeeFinancialPosting(rows, op, now) {
     const voucherNumber = (receipt ? "RC-" : "PV-") + id;
     const v = { id, voucherNumber, type: receipt ? "receipt" : "payment", date, partyId, partyName, ...partyId !== "payroll-batch" ? { partyType: "employee", employeeId: partyId } : {}, amount: n, baseAmount: n, currency: "ILS", currencySymbol: "\u20AA", exchangeRate: 1, paymentMethod: method(t), treasuryAccountCode: t.accountCode, accountCode: relatedDocType.startsWith("payroll") ? "5201" : "1104", relatedDocType, relatedDocId, description, employeePostingVersion: 3 };
     put("vouchers", id, v);
-    const delta = receipt ? n : -n, balances = { ...t.currencyBalances || { ILS: t.balance } }, previous = Number(balances.ILS || 0);
+    const delta = receipt ? n : -n, balances = nativeBalances(t), previous = Number(balances.ILS || 0);
     balances.ILS = money(previous + delta);
     const balance = money(Number(t.balance) + delta);
     if (!Number.isFinite(balance) || !Number.isFinite(balances.ILS)) fail("EMPLOYEE_TREASURY_BALANCE_INVALID");
@@ -250,7 +263,7 @@ function buildEmployeeFinancialPosting(rows, op, now) {
     });
     if (money(totalNet + totalAdvances) <= 0) fail("PAYROLL_ENTITLEMENT_POSITIVE_REQUIRED");
     const t = totalNet > 0 ? treasury(op.treasuryCode) : void 0;
-    if (t && Number(t.currencyBalances?.ILS ?? t.balance) < totalNet) fail("PAYROLL_TREASURY_INSUFFICIENT");
+    if (t && Number(nativeBalances(t).ILS ?? 0) < totalNet) fail("PAYROLL_TREASURY_INSUFFICIENT");
     const v = t ? voucher(t, "salary-" + s.id, "payroll-batch", s.title, totalNet, today, "payroll", s.id, "\u0635\u0631\u0641 \u0631\u0648\u0627\u062A\u0628 " + s.sheetNumber) : void 0;
     if (t) lines.push({ code: gl(t), debit: 0, credit: totalNet });
     journal("salary-" + s.id, today, s.title, lines);

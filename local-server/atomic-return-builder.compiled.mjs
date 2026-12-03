@@ -1,3 +1,16 @@
+// src/utils/treasuryCurrencyBook.ts
+function nativeBalances(t) {
+  if (t.currencyBalances && Object.keys(t.currencyBalances).length) {
+    for (const [c, n] of Object.entries(t.currencyBalances)) {
+      if (!/^[A-Z]{3}$/.test(c) || !Number.isFinite(n) || !Number.isSafeInteger(Math.round(n * 100)) || Math.abs(n * 100 - Math.round(n * 100)) > 1e-5) throw Error("FX_NATIVE_BALANCE_INVALID");
+    }
+    return { ...t.currencyBalances };
+  }
+  if (!Number.isFinite(t.balance)) throw Error("FX_NATIVE_BALANCE_INVALID");
+  if (t.currency && t.currency !== "ILS" && t.balance !== 0) throw Error("FX_NATIVE_BASELINE_REVIEW");
+  return { [t.currency || "ILS"]: t.balance };
+}
+
 // src/sync-next/linkedSalesReturnQuote.ts
 var money = (n) => {
   if (!Number.isFinite(n)) throw Error("SALE_RETURN_VALUE_INVALID");
@@ -258,14 +271,10 @@ function buildAtomicLinkedSalesReturn(input) {
     const kind = r.settlementType === "cash_refund" ? "cash" : "noncash";
     const treasury = requiredTreasury(treasuries, kind, input.treasuryAccountCode);
     if (treasury.accountCode !== input.treasuryAccountCode) throw Error("SALE_RETURN_TREASURY_EXPLICIT_REQUIRED");
-    const balances = { ...treasury.currencyBalances || { ILS: treasury.balance || 0 } };
+    const balances = nativeBalances(treasury);
     if (!Number.isFinite(Number(balances[currency] ?? 0)) || Number(balances[currency] ?? 0) < calc.totalAmount) throw Error("SALE_RETURN_INSUFFICIENT_TREASURY");
     balances[currency] = money2(Number(balances[currency] || 0) - calc.totalAmount);
-    const balance = money2(Object.entries(balances).reduce((sum, [code, value]) => {
-      const currentRate = code === "ILS" ? 1 : currencies.find((c) => c.code === code)?.rateAgainstBase;
-      if (!currentRate || !Number.isFinite(currentRate) || currentRate <= 0) throw Error("SALE_RETURN_TREASURY_RATE_MISSING");
-      return sum + Number(value) * currentRate;
-    }, 0));
+    const balance = money2(Number(treasury.balance) - calc.baseTotalAmount);
     const tx = { id: "tx-" + id, treasuryId: treasury.id, treasuryName: treasury.name, date, type: "withdrawal", amount: calc.totalAmount, currency, currencySymbol: r.currencySymbol || currency, exchangeRate: rate, baseCurrency: "ILS", baseAmount: -calc.baseTotalAmount, balanceAfter: balance, balanceAfterCurrency: balances[currency], partyName: r.customerName, description: "\u0627\u0633\u062A\u0631\u062F\u0627\u062F \u0645\u0631\u062A\u062C\u0639 " + returnNumber, referenceType: "sales_return", referenceId: id, voucherNumber: returnNumber };
     add("treasuries", treasury.id, { ...treasury, balance, currencyBalances: balances, transactions: [tx, ...treasury.transactions || []] });
     post(ledgerAccountForTreasury(kind), 0, calc.baseTotalAmount);
@@ -400,9 +409,9 @@ function buildLinkedPurchaseReturn(input) {
   } else {
     if (!treasury || treasury.status !== "active") throw Error("\u062D\u062F\u062F \u062E\u0632\u064A\u0646\u0629 \u0627\u0644\u0627\u0633\u062A\u0631\u062F\u0627\u062F.");
     const currency = r.currency || "ILS", rate = Number(r.exchangeRate || 1);
-    const balances = { ...treasury.currencyBalances || { ILS: treasury.balance || 0 } };
+    const balances = nativeBalances(treasury);
     balances[currency] = money3(Number(balances[currency] || 0) + calc.totalAmount);
-    const balance = money3(Object.entries(balances).reduce((sum, [code, amount]) => sum + amount * (code === "ILS" ? 1 : currencies.find((c) => c.code === code)?.rateAgainstBase || 1), 0));
+    const balance = money3(Number(treasury.balance) + baseTotalAmount);
     const tx = { id: "tx-" + r.id, treasuryId: treasury.id, treasuryName: treasury.name, date: r.date, type: "deposit", amount: calc.totalAmount, currency, currencySymbol: r.currencySymbol || currency, exchangeRate: rate, baseCurrency: "ILS", baseAmount: baseTotalAmount, balanceAfter: balance, balanceAfterCurrency: balances[currency], partyName: r.supplierName, description: "\u0627\u0633\u062A\u0631\u062F\u0627\u062F \u0645\u0631\u062A\u062C\u0639 " + r.returnNumber, referenceType: "purchase_return", referenceId: r.id, voucherNumber: r.returnNumber };
     add("treasuries", treasury.id, { ...treasury, balance, currencyBalances: balances, transactions: [tx, ...treasury.transactions || []] });
     post(ledgerAccountForTreasury(treasury.type === "cash_box" ? "cash" : "noncash"), baseTotalAmount, 0);

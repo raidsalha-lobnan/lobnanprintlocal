@@ -1,3 +1,4 @@
+import {nativeBalances} from './treasury-currency-book.compiled.mjs';
 import {InputError,validateJournal} from './sync-domain.mjs';
 export const SUPPLIER_DISCOUNT_CODE='4299';
 export const SUPPLIER_DISCOUNT_NAME='خصومات تسوية مكتسبة من الموردين';
@@ -16,12 +17,14 @@ export function buildSupplierPaymentEffects({voucher,party,treasury,liquid,payab
  const relief=(base+d)/100,actual=base/100,discount=d/100;
  // Standalone settlement rebate, not an invoice trade discount. A rebate tied to an item or purchase must use the purchase adjustment path.
  if(d&&(cents(p.balance)>=0||base+d> -cents(p.balance)))fail('PAYMENT_DISCOUNT_EXCEEDS_PAYABLE');
- const balance=round(cents(t.balance)/100-actual),currencyBalance=round(cents(t.currencyBalances?.[v.currency]??(v.currency==='ILS'?t.balance:0))/100-v.amount);
+ const held=nativeBalances(t);
+ if(v.currency!=='ILS'&&Number(held[v.currency]??0)<v.amount)fail('FX_INSUFFICIENT_NATIVE_BALANCE');
+ const balance=round(cents(t.balance)/100-actual),currencyBalance=round(cents(held[v.currency]??0)/100-v.amount);
  const tx={id:'tx-payment-'+v.id,treasuryId:treasury.record_id,treasuryName:t.name,date:v.date,type:'withdrawal',amount:v.amount,actualAmount:v.amount,currency:v.currency,currencySymbol:v.currencySymbol,exchangeRate:rate,baseCurrency:'ILS',baseAmount:-actual,balanceAfter:balance,balanceAfterCurrency:currencyBalance,referenceType:'payment',referenceId:v.id,voucherNumber:v.voucherNumber,partyName:v.partyName,description:v.description,paymentMethod:v.paymentMethod};
  const lines=[{accountCode:'2101',accountName:payable.value.name,debit:relief,credit:0,counterpartyType:'supplier',counterpartyId:p.id||party.record_id},{accountCode:liquid.value.code,accountName:liquid.value.name,debit:0,credit:actual},...(d?[{accountCode:SUPPLIER_DISCOUNT_CODE,accountName:SUPPLIER_DISCOUNT_NAME,debit:0,credit:discount}]:[])];
  const journal={id:'je-payment-'+v.id,entryNumber:'JE-'+v.voucherNumber,date:v.date,createdAt:now,referenceType:'payment',referenceId:v.id,treasuryAccountCode:t.accountCode,description:v.description,lines};validateJournal(journal);
  const change=(entity,row,value)=>({entity,id:row.record_id,expectedVersion:Number(row.version),value});
- return [{entity:'journalEntries',id:journal.id,expectedVersion:0,value:journal},change('parties',party,{...p,balance:round(cents(p.balance)/100+relief)}),change('treasuries',treasury,{...t,balance,currencyBalances:{...t.currencyBalances,[v.currency]:currencyBalance},transactions:[tx,...(t.transactions||[])]}),change('accounts',liquid,{...liquid.value,balance:round(cents(liquid.value.balance)/100-actual)}),change('accounts',payable,{...payable.value,balance:round(cents(payable.value.balance)/100-relief)}),...(d?[discountAccount?change('accounts',discountAccount,{...discountAccount.value,balance:round(cents(discountAccount.value.balance)/100+discount)}):{entity:'accounts',id:'account-supplier-settlement-discount-4299',expectedVersion:0,value:{code:SUPPLIER_DISCOUNT_CODE,name:SUPPLIER_DISCOUNT_NAME,type:'revenue',balance:discount,isSystem:true,description:'خصم تسوية مستقل غير مرتبط بتكلفة صنف'}}]:[])];
+ return [{entity:'journalEntries',id:journal.id,expectedVersion:0,value:journal},change('parties',party,{...p,balance:round(cents(p.balance)/100+relief)}),change('treasuries',treasury,{...t,balance,currencyBalances:{...held,[v.currency]:currencyBalance},transactions:[tx,...(t.transactions||[])]}),change('accounts',liquid,{...liquid.value,balance:round(cents(liquid.value.balance)/100-actual)}),change('accounts',payable,{...payable.value,balance:round(cents(payable.value.balance)/100-relief)}),...(d?[discountAccount?change('accounts',discountAccount,{...discountAccount.value,balance:round(cents(discountAccount.value.balance)/100+discount)}):{entity:'accounts',id:'account-supplier-settlement-discount-4299',expectedVersion:0,value:{code:SUPPLIER_DISCOUNT_CODE,name:SUPPLIER_DISCOUNT_NAME,type:'revenue',balance:discount,isSystem:true,description:'خصم تسوية مستقل غير مرتبط بتكلفة صنف'}}]:[])];
 }
 export async function postNewSupplierPayment(client,workspace,voucher,applied){
  if(voucher.voucherNumber!=='AUTO-PAYMENT'||voucher.type!=='payment')fail('PAYMENT_ATOMIC_MARKER_REQUIRED');

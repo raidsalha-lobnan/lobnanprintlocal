@@ -1,3 +1,16 @@
+// src/utils/treasuryCurrencyBook.ts
+function nativeBalances(t) {
+  if (t.currencyBalances && Object.keys(t.currencyBalances).length) {
+    for (const [c, n] of Object.entries(t.currencyBalances)) {
+      if (!/^[A-Z]{3}$/.test(c) || !Number.isFinite(n) || !Number.isSafeInteger(Math.round(n * 100)) || Math.abs(n * 100 - Math.round(n * 100)) > 1e-5) throw Error("FX_NATIVE_BALANCE_INVALID");
+    }
+    return { ...t.currencyBalances };
+  }
+  if (!Number.isFinite(t.balance)) throw Error("FX_NATIVE_BALANCE_INVALID");
+  if (t.currency && t.currency !== "ILS" && t.balance !== 0) throw Error("FX_NATIVE_BASELINE_REVIEW");
+  return { [t.currency || "ILS"]: t.balance };
+}
+
 // src/utils/treasuryCodes.ts
 var MAIN_CASH_TREASURY_CODE = "CASH-1101";
 var TREASURY_CODE_PATTERN = /^CASH-\d{4,}$/;
@@ -114,7 +127,8 @@ function buildExpensePosting(rows, op, now) {
     const tr = (rows.treasuries || []).find((r) => r.value.accountCode === t0.accountCode);
     const n = pos(p.amount), curr = e.currency || "ILS", rate = e.exchangeRate || 1;
     const sign = refund ? 1 : -1;
-    const balances = { ...t0.currencyBalances || { [t0.currency || "ILS"]: t0.balance } };
+    const balances = nativeBalances(t0);
+    if (!refund && curr !== "ILS" && cents(balances[curr] ?? 0) < n) fail("FX_INSUFFICIENT_NATIVE_BALANCE");
     const after = cents(balances[curr] ?? 0) + sign * n, book = cents(t0.balance) + sign * base;
     const vId = (refund ? "refund-" : "pay-") + id;
     fresh("vouchers", vId);

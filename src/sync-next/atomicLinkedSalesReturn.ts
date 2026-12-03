@@ -1,3 +1,4 @@
+import {nativeBalances} from '../utils/treasuryCurrencyBook';
 import type {Account,CurrencyInfo,Invoice,InventoryItem,JournalEntry,Party,SalesReturn,StockMovement,Treasury,TreasuryTransaction} from '../types';
 import type {Warehouse} from '../types/companyBranchUser';
 import {quoteLinkedSalesReturn,originalSaleStockMovements} from './linkedSalesReturnQuote';
@@ -69,14 +70,10 @@ export function buildAtomicLinkedSalesReturn(input:ReturnInput){
   const kind=r.settlementType==='cash_refund'?'cash':'noncash';
   const treasury=requiredTreasury(treasuries,kind,input.treasuryAccountCode);
   if(treasury.accountCode!==input.treasuryAccountCode)throw Error('SALE_RETURN_TREASURY_EXPLICIT_REQUIRED');
-  const balances={...(treasury.currencyBalances||{ILS:treasury.balance||0})};
+  const balances=nativeBalances(treasury);
   if(!Number.isFinite(Number(balances[currency]??0))||Number(balances[currency]??0)<calc.totalAmount)throw Error('SALE_RETURN_INSUFFICIENT_TREASURY');
   balances[currency]=money(Number(balances[currency]||0)-calc.totalAmount);
-  const balance=money(Object.entries(balances).reduce((sum,[code,value])=>{
-   const currentRate=code==='ILS'?1:currencies.find(c=>c.code===code)?.rateAgainstBase;
-   if(!currentRate||!Number.isFinite(currentRate)||currentRate<=0)throw Error('SALE_RETURN_TREASURY_RATE_MISSING');
-   return sum+Number(value)*currentRate;
-  },0));
+  const balance=money(Number(treasury.balance)-calc.baseTotalAmount);
   const tx:TreasuryTransaction={id:'tx-'+id,treasuryId:treasury.id,treasuryName:treasury.name,date,type:'withdrawal',amount:calc.totalAmount,currency,currencySymbol:r.currencySymbol||currency,exchangeRate:rate,baseCurrency:'ILS',baseAmount:-calc.baseTotalAmount,balanceAfter:balance,balanceAfterCurrency:balances[currency],partyName:r.customerName,description:'استرداد مرتجع '+returnNumber,referenceType:'sales_return',referenceId:id,voucherNumber:returnNumber};
   add('treasuries',treasury.id,{...treasury,balance,currencyBalances:balances,transactions:[tx,...(treasury.transactions||[])]});
   post(ledgerAccountForTreasury(kind),0,calc.baseTotalAmount);

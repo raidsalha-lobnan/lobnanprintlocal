@@ -1,3 +1,4 @@
+import {nativeBalances} from '../utils/treasuryCurrencyBook';
 import type {Account,AdvanceRecoveryPlan,EmployeeAdvance,PayrollSheet,PayrollSheetItem,PaymentVoucher,Treasury,TreasuryTransaction,Employee,EmployeeDeduction,EmployeeIncentive} from '../types';
 import {canonicalTreasuryCode,requiredTreasury,ledgerAccountForTreasury,MAIN_CASH_TREASURY_CODE} from '../utils/treasuryCodes';
 import {applyPayrollAllocations,beforeAdvance,eligibleAdvances,flexibleRecovery,outstandingAdvance,payrollMoney,validateRecoveryPlan} from '../utils/employeeAdvanceRecovery';
@@ -47,7 +48,7 @@ export function buildEmployeeFinancialPosting(rows:EmployeePostingRows,op:Employ
   const voucherNumber=(receipt?'RC-':'PV-')+id;
   const v:PaymentVoucher&{employeePostingVersion:3}={id,voucherNumber,type:receipt?'receipt':'payment',date,partyId,partyName,...(partyId!=='payroll-batch'?{partyType:'employee',employeeId:partyId}:{}),amount:n,baseAmount:n,currency:'ILS',currencySymbol:'₪',exchangeRate:1,paymentMethod:method(t),treasuryAccountCode:t.accountCode,accountCode:relatedDocType.startsWith('payroll')?'5201':'1104',relatedDocType,relatedDocId,description,employeePostingVersion:3};
   put('vouchers',id,v);
-  const delta=receipt?n:-n,balances={...(t.currencyBalances||{ILS:t.balance})},previous=Number(balances.ILS||0);
+  const delta=receipt?n:-n,balances=nativeBalances(t),previous=Number(balances.ILS||0);
   balances.ILS=money(previous+delta);
   const balance=money(Number(t.balance)+delta);
   if(!Number.isFinite(balance)||!Number.isFinite(balances.ILS))fail('EMPLOYEE_TREASURY_BALANCE_INVALID');
@@ -123,7 +124,7 @@ export function buildEmployeeFinancialPosting(rows:EmployeePostingRows,op:Employ
   });
   if(money(totalNet+totalAdvances)<=0)fail('PAYROLL_ENTITLEMENT_POSITIVE_REQUIRED');
   const t=totalNet>0?treasury(op.treasuryCode):undefined;
-  if(t&&Number(t.currencyBalances?.ILS??t.balance)<totalNet)fail('PAYROLL_TREASURY_INSUFFICIENT');
+  if(t&&Number(nativeBalances(t).ILS??0)<totalNet)fail('PAYROLL_TREASURY_INSUFFICIENT');
   const v=t?voucher(t,'salary-'+s.id,'payroll-batch',s.title,totalNet,today,'payroll',s.id,'صرف رواتب '+s.sheetNumber):undefined;
   if(t)lines.push({code:gl(t),debit:0,credit:totalNet});
   journal('salary-'+s.id,today,s.title,lines);

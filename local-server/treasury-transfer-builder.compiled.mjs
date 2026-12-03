@@ -1,3 +1,16 @@
+// src/utils/treasuryCurrencyBook.ts
+function nativeBalances(t) {
+  if (t.currencyBalances && Object.keys(t.currencyBalances).length) {
+    for (const [c, n] of Object.entries(t.currencyBalances)) {
+      if (!/^[A-Z]{3}$/.test(c) || !Number.isFinite(n) || !Number.isSafeInteger(Math.round(n * 100)) || Math.abs(n * 100 - Math.round(n * 100)) > 1e-5) throw Error("FX_NATIVE_BALANCE_INVALID");
+    }
+    return { ...t.currencyBalances };
+  }
+  if (!Number.isFinite(t.balance)) throw Error("FX_NATIVE_BALANCE_INVALID");
+  if (t.currency && t.currency !== "ILS" && t.balance !== 0) throw Error("FX_NATIVE_BASELINE_REVIEW");
+  return { [t.currency || "ILS"]: t.balance };
+}
+
 // src/utils/treasuryCodes.ts
 var TREASURY_CODE_PATTERN = /^CASH-\d{4,}$/;
 function canonicalTreasuryCode(value) {
@@ -74,7 +87,7 @@ function buildTreasuryTransferPosting(rows, r) {
   if ((rows.journalEntries || []).some((x) => x.id === jid)) fail("TREASURY_TRANSFER_ALREADY_POSTED");
   const description = "\u062A\u062D\u0648\u064A\u0644 " + src.value.name + " / " + dst.value.name + (r.notes ? " - " + r.notes : "");
   for (const [entry, other, sign] of [[src, dst, -1], [dst, src, 1]]) {
-    const t = entry.value, balances = { ...t.currencyBalances || { [t.currency || "ILS"]: t.balance } };
+    const t = entry.value, balances = nativeBalances(t);
     const old = money(Number(balances[curr] ?? 0));
     if (sign < 0 && old < n) fail("TREASURY_TRANSFER_INSUFFICIENT_CURRENCY_BALANCE");
     const after = money(round(old + sign * n)), book = money(round(money(t.balance) + sign * base));

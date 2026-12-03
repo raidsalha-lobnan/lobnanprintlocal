@@ -1,3 +1,4 @@
+import {nativeBalances} from '../utils/treasuryCurrencyBook';
 import type {Account,ExpenseItem,ExpenseSettlement,Treasury} from '../types';
 import {requiredTreasury,ledgerAccountForTreasury} from '../utils/treasuryCodes';
 import {validateChanges,type ProposedChange} from './types';
@@ -57,7 +58,8 @@ export function buildExpensePosting(rows:ExpenseRows,op:ExpenseOperation,now:str
   const tr=(rows.treasuries||[]).find(r=>r.value.accountCode===t0.accountCode)!;
   const n=pos(p.amount),curr=e.currency||'ILS',rate=e.exchangeRate||1;
   const sign=refund?1:-1;
-  const balances={...(t0.currencyBalances||{[t0.currency||'ILS']:t0.balance})};
+  const balances=nativeBalances(t0);
+  if(!refund&&curr!=='ILS'&&cents(balances[curr]??0)<n)fail('FX_INSUFFICIENT_NATIVE_BALANCE');
   const after=cents(balances[curr]??0)+sign*n,book=cents(t0.balance)+sign*base;
   const vId=(refund?'refund-':'pay-')+id;fresh('vouchers',vId);
   const voucherNumber=(refund?'RC-EXP-':'PV-EXP-')+id;
