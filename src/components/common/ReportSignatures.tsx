@@ -7,10 +7,12 @@ interface ReportSignaturesProps {
   rightLabel?: string;
   centerLabel?: string;
   leftLabel?: string;
+  rightContent?: React.ReactNode;
 }
 
 export const ReportSignatures: React.FC<ReportSignaturesProps> = ({
   columns = 2,
+  rightContent,
   rightLabel = 'توقيع وختم المستلم',
   centerLabel = 'توقيع العميل / المستلم',
   leftLabel = 'الختم',
@@ -22,6 +24,7 @@ export const ReportSignatures: React.FC<ReportSignaturesProps> = ({
       {/* Right Column: توقيع وختم المستلم */}
       <div className="space-y-4 flex flex-col items-center justify-end min-h-[80px]">
         <span className="font-bold text-slate-800 text-sm block mb-auto">{rightLabel}</span>
+        {rightContent}
       </div>
 
       {/* Center Column (Only if columns === 3) */}

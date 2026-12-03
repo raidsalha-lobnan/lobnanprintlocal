@@ -1,0 +1,83 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import type {Invoice,BusinessSettings} from '../src/types';
+import {buildInvoiceQrParts,invoiceQrText,INVOICE_QR_MAX_VERSION,INVOICE_QR_QUIET_ZONE,type InvoiceQrPart} from '../src/utils/invoiceQr';
+import {InvoiceQrCode,InvoiceQrAppendix} from '../src/components/common/InvoiceQrCode';
+const require=createRequire(import.meta.url);
+const Z=require('html5-qrcode/third_party/zxing-js.umd');
+const settings:Partial<BusinessSettings>={businessName:'مطبعة اختبار',businessNameEn:'Test Press',address:'فلسطين - غزة',phone:'0000000000',currency:'₪'};
+const fixture:Invoice={
+ id:'test',invoiceNumber:'INV-936',date:'2026-12-02',customerName:'عميل اختبار',type:'standard',
+ items:[{itemId:'i',itemName:'رصيد وطنية',quantity:1,unitPrice:10,discount:0,tax:0,total:10,hasDimensions:false,length:1,width:1,count:1,unit:'قطعة'}],
+ subtotal:10,discountTotal:0,taxRate:0,taxAmount:0,totalAmount:10,paidAmount:0,remainingAmount:10,paymentMethod:'credit',status:'unpaid',currency:'ILS',currencySymbol:'₪'
+};
+const plain=(s:string)=>s.replace(/[\u2066-\u2069]/g,'');
+/** Independently decode the actual vector path, not a second QR generation. */
+function decode(part:InvoiceQrPart){
+ const scale=6,dim=(part.modules+8)*scale,lum=new Uint8ClampedArray(dim*dim).fill(255);
+ for(const m of part.path.matchAll(/M(\d+) (\d+)h(\d+)v1h-\d+z/g)){
+  const [x,y,w]=m.slice(1).map(Number);
+  assert.ok(x>=4&&y>=4&&x+w<=part.modules+4&&y<part.modules+4);
+  for(let dy=0;dy<scale;dy++)lum.fill(0,(y*scale+dy)*dim+x*scale,(y*scale+dy)*dim+(x+w)*scale);
+ }
+ const hints=new Map([[Z.DecodeHintType.CHARACTER_SET,'UTF-8'],[Z.DecodeHintType.PURE_BARCODE,true]]);
+ return new Z.QRCodeReader().decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.RGBLuminanceSource(lum,dim,dim))),hints).getText();
+}
+test('actual single invoice QR decodes as approved text with exact amounts and stable column order',()=>{
+ const before=JSON.stringify(fixture);
+ const parts=buildInvoiceQrParts(fixture,settings,fixture.customerName);
+ assert.equal(parts.length,1);
+ const decoded=decode(parts[0]);
+ assert.equal(decoded,parts[0].text);
+ assert.equal(JSON.stringify(fixture),before);
+ assert.match(plain(decoded),/فاتورة INV-00000936\nالاسم \/ عميل اختبار    التاريخ: 02-12-2026/);
+ assert.match(plain(decoded),/1- رصيد وطنية \/ -\n- \| - \| - \| 1 \| 10\.00 \| 10\.00/);
+ assert.match(plain(decoded),/عدد البنود: 1\nالإجمالي: 10\.00 ₪ \| الخصم: 0\.00\nالمدفوع: 0\.00 \| الباقي: 10\.00/);
+ assert.ok(parts[0].modules<=4*INVOICE_QR_MAX_VERSION+17);
+ console.log('INVOICE_QR_SINGLE '+JSON.stringify({parts:parts.length,modules:parts[0].modules,utf8Bytes:Buffer.byteLength(decoded)}));
+ const html=renderToStaticMarkup(React.createElement(InvoiceQrCode,{part:parts[0]}));
+ assert.match(html,/data-invoice-qr-part="1"/);
+ assert.match(html,/viewBox="0 0 \d+ \d+"/);
+ assert.match(html,/fill="#000000"/);
+ assert.doesNotMatch(html,/data:image|https?:\/\/[^" ]+\.(?:png|jpg)/);
+});
+test('full detail preserves dimensions, notes, actual tax, partial payment and non-ILS totals',()=>{
+ const inv={...fixture,items:[{...fixture.items[0],itemName:'مطبوعات جلدية',notes:'100*200 - ABC',hasDimensions:true,length:100,width:200,count:2,quantity:4,unitPrice:120,total:480}],subtotal:480,discountTotal:20,taxRate:15,taxAmount:69,totalAmount:529,paidAmount:300,remainingAmount:229,currency:'USD',currencySymbol:'$',baseTotalAmount:1957.3,notes:'ملاحظات الفاتورة',paymentNotes:'حوالة 123'};
+ const text=plain(invoiceQrText(inv,settings,'رئيسي / فرعي'));
+ assert.match(text,/1- مطبوعات جلدية \/ 100\*200 - ABC\n100 \| 200 \| 2 \| 4 \| 120\.00 \| 480\.00/);
+ assert.match(text,/الإجمالي: 480\.00 \$ \| الخصم: 20\.00/);
+ assert.match(text,/المدفوع: 300\.00 \| الباقي: 229\.00/);
+ assert.match(text,/الضريبة \(15%\): 69\.00 \| الصافي: 529\.00 \$/);
+ assert.match(text,/المقابل بالشيكل: 1957\.30/);
+ assert.match(text,/ملاحظات الفاتورة/);assert.match(text,/حوالة 123/);
+});
+test('oversized invoices split into fully reconstructable readable symbols, without deleting a line',()=>{
+ const inv={...fixture,notes:'ملاحظة طويلة '.repeat(85),items:Array.from({length:45},(_,i)=>({...fixture.items[0],itemName:'صنف '+(i+1),notes:'تفاصيل ومقاسات '+(i+1)+' ABC'}))};
+ const parts=buildInvoiceQrParts(inv,settings,inv.customerName);
+ assert.ok(parts.length>1);
+ const prefix=(i:number)=>'فاتورة INV-00000936 | '+(i+1)+'/'+parts.length+'\n';
+ assert.equal(parts.map((p,i)=>{
+  assert.equal(p.index,i+1);assert.equal(p.count,parts.length);
+  assert.ok(p.modules<=4*INVOICE_QR_MAX_VERSION+17);
+  const text=decode(p);
+  assert.equal(text,p.text);assert.ok(text.startsWith(prefix(i)));
+  return text.slice(prefix(i).length);
+ }).join(''),invoiceQrText(inv,settings,inv.customerName));
+ const html=renderToStaticMarkup(React.createElement(InvoiceQrAppendix,{parts,number:inv.invoiceNumber,paper:'a5'}));
+ assert.equal((html.match(/data-invoice-qr-part=/g)||[]).length,parts.length);
+ console.log('INVOICE_QR_LONG '+JSON.stringify({parts:parts.length,maxModules:Math.max(...parts.map(p=>p.modules))}));
+});
+test('all sales layouts and Telegram share the same builder; no dummy tax QR or unsaved draft label',()=>{
+ const modal=readFileSync(new URL('../src/components/InvoicePrintModal.tsx',import.meta.url),'utf8');
+ const ssr=readFileSync(new URL('../local-server/report-ssr-entry.tsx',import.meta.url),'utf8');
+ assert.doesNotMatch(modal,/<QrCode|ZATCA QR|Official Tax Compliant/);
+ assert.match(modal,/buildInvoiceQrParts\(record,settings/);
+ assert.match(ssr,/buildInvoiceQrParts\(record,snapshot.settings/);
+ assert.match(ssr,/qrParts=\{qrParts\}/);
+ assert.match(plain(invoiceQrText({...fixture,workflowStatus:'quotation'},settings,'عميل')),/^عرض سعر /m);
+ assert.match(plain(invoiceQrText(fixture,settings,'عميل',true)),/مسودة/);
+});

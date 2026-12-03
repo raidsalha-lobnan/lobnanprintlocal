@@ -1,13 +1,15 @@
+import {buildInvoiceQrParts} from '../utils/invoiceQr';
+import {InvoiceQrCode,InvoiceQrAppendix,InvoiceQrReference} from './common/InvoiceQrCode';
 import {ItemNameWithNote} from './common/ItemNameWithNote';
 import {documentPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import {displayDocumentNumber} from '../utils/documentNumberDisplay';
 import {printReportSurface,requirePdfRoot,invoicePdfFilename} from '../utils/reportPdfEngine';
 import {ReportPdfButton} from './common/ReportPdfButton';
-﻿import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+﻿import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { fitInvoicePreview } from '../utils/fitInvoicePreview';
 import { paginateSalesInvoice } from '../utils/paginateSalesInvoice';
 import { useAccounting } from '../context/AccountingContext';
-import { Printer, X, FileText, QrCode, Download, FileDown, Settings2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Printer, X, FileText, Download, FileDown, Settings2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight } from 'lucide-react';
 import { SalesInvoicePrintPage } from './SalesInvoicePrintPage';
 import { PrintHeader, ThermalReceiptHeader } from './common/PrintHeader';
 import { ReportSignatures } from './common/ReportSignatures';
@@ -49,6 +51,7 @@ export const InvoicePrintModal: React.FC = () => {
   const [salesOrientation, setSalesOrientation] = useState<'portrait' | 'landscape'>('portrait');
   const [salesMargins, setSalesMargins] = useState<'normal' | 'compact'>('normal');
   const [salesSettingsOpen, setSalesSettingsOpen] = useState(false);
+  const [showQrAppendix,setShowQrAppendix]=useState(false);
   const paginationProbe = useRef<HTMLDivElement>(null);
   const [salesPagination,setSalesPagination] = useState<{invoice:typeof selectedInvoiceForPrint; orientation:typeof salesOrientation; margins:typeof salesMargins; counts:number[]} | null>(null);
   useLayoutEffect(() => {
@@ -96,7 +99,7 @@ export const InvoicePrintModal: React.FC = () => {
     void document.fonts?.ready.then(()=>{if(alive)schedule();});
     return ()=>{alive=false;cancelAnimationFrame(frame);observer?.disconnect();probe.removeEventListener('load',schedule,true);window.removeEventListener('resize',schedule);};
   },[selectedInvoiceForPrint,printFormat,salesOrientation,salesMargins,settings]);
-  useEffect(() => { setSalesPageIndex(0); setSalesZoom(0); }, [selectedInvoiceForPrint?.id,printFormat]);
+  useEffect(() => { setSalesPageIndex(0); setSalesZoom(0); setShowQrAppendix(false); }, [selectedInvoiceForPrint?.id,printFormat]);
   useLayoutEffect(() => {
     if (!selectedInvoiceForPrint) return;
     const viewport = invoiceViewport.current;
@@ -132,6 +135,13 @@ export const InvoicePrintModal: React.FC = () => {
       }
     }
   }, [directPrintOptions, setDirectPrintOptions, setSelectedInvoiceForPrint]);
+
+  const qrParts=useMemo(()=>{
+    const record=selectedInvoiceForPrint;
+    if(!record)return [];
+    const draft=record.id==='draft-pos-preview'||record.invoiceNumber?.includes('مسودة');
+    return buildInvoiceQrParts(record,settings,formatInvoiceCustomerDisplay(record,parties),!!draft);
+  },[selectedInvoiceForPrint,settings,parties]);
 
   if (!selectedInvoiceForPrint) return null;
 
@@ -258,6 +268,7 @@ export const InvoicePrintModal: React.FC = () => {
           )}
 
           <div className="flex items-center gap-2">
+            {qrParts.length>1&&<button type="button" className="border border-slate-300 rounded-md px-3 py-1 text-xs font-bold" onClick={()=>setShowQrAppendix(v=>!v)}>{showQrAppendix?'عرض الفاتورة':'عرض رموز QR'}</button>}
             {printFormat!=='sales' && <ReportPdfButton filename={documentPdfFilename(inv.workflowStatus==='quotation'?'عرض سعر':'فاتورة مبيعات',visibleInvoiceNumber,formattedCustomerDisplayName,inv.date)} selector="[data-invoice-pdf]" scope="[data-invoice-pdf]" paper={printFormat==='a4-custom'?'a5':printFormat==='thermal'?'thermal':'a4'} compact={salesMargins==='compact'} />}
             <button
               onClick={handlePrint}
@@ -358,7 +369,7 @@ export const InvoicePrintModal: React.FC = () => {
                 className={'sales-invoice-print-wrap' + (index !== currentSalesPage ? ' sales-preview-page-hidden' : '')}>
                 <SalesInvoicePrintPage invoice={inv} items={chunk} startIndex={pageStarts[index]}
                   pageIndex={index} pageCount={totalPages} currency={inv.currencySymbol || settings.currency}
-                  treasuries={treasuries} compact={salesMargins === 'compact'} isDraft={isDraftPreview} />
+                  treasuries={treasuries} compact={salesMargins === 'compact'} isDraft={isDraftPreview} qrParts={qrParts} customerDisplayName={formattedCustomerDisplayName} />
               </div>
             ))}
           </div>
@@ -377,16 +388,10 @@ export const InvoicePrintModal: React.FC = () => {
                   {/* Standard or Full Header Banner with Page Specific Invoice Number */}
                   <PrintHeader
                     title={taxStyleTitle}
-                    subtitle={hasWorkflowTitle ? undefined : isDraftPreview ? "معاينة الفاتورة ومراجعة البنود قبل السداد والاعتماد" : "Simplified Tax Invoice - ZATCA & Official Tax Compliant"}
+                    subtitle={hasWorkflowTitle ? undefined : isDraftPreview ? "معاينة الفاتورة ومراجعة البنود قبل السداد والاعتماد" : "Simplified Tax Invoice"}
                     docNumber={printInvoiceNumber}
                     docDate={inv.date}
                     badge={isDraftPreview ? "مسودة مراجعة للعميل" : isMultiPage ? `صفحة ${pageNumber} من ${totalPages}` : hasWorkflowTitle ? undefined : "فاتورة مبيعات معتمدة"}
-                    qrCode={
-                      <div className="w-18 h-18 bg-slate-50 border border-slate-300 rounded-lg flex flex-col items-center justify-center text-slate-600 p-1">
-                        <QrCode className="w-12 h-12 text-slate-800" />
-                        <span className="text-[7px] font-mono">ZATCA QR</span>
-                      </div>
-                    }
                   />
 
                   {/* Customer Meta Row */}
@@ -523,7 +528,7 @@ export const InvoicePrintModal: React.FC = () => {
                       </div>
 
                       {/* SIGNATURES FOOTER (توقيع وختم المستلم -- الختم) */}
-                      <ReportSignatures columns={2} rightLabel="توقيع وختم المستلم" leftLabel="الختم" />
+                      <ReportSignatures rightContent={qrParts.length===1?<InvoiceQrCode part={qrParts[0]}/>:<InvoiceQrReference/>} columns={2} rightLabel="توقيع وختم المستلم" leftLabel="الختم" />
                     </div>
                   ) : (
                     <div className="text-center py-2 text-slate-500 font-medium text-xs border-t border-dashed border-slate-300">
@@ -671,7 +676,7 @@ export const InvoicePrintModal: React.FC = () => {
                         </div>
 
                         {/* SIGNATURES FOOTER (توقيع وختم المستلم -- الختم) */}
-                        <div className="invoice-a5-signatures"><ReportSignatures columns={2} rightLabel="توقيع وختم المستلم" leftLabel="الختم" /></div>
+                        <div className="invoice-a5-signatures"><ReportSignatures rightContent={qrParts.length===1?<InvoiceQrCode part={qrParts[0]} size="50mm"/>:<InvoiceQrReference/>} columns={2} rightLabel="توقيع وختم المستلم" leftLabel="الختم" /></div>
                       </div>
                     ) : (
                       <div className="text-center py-1.5 text-[#2b3a67] font-bold text-xs border border-[#2b3a67] bg-white rounded-md">
@@ -790,11 +795,13 @@ export const InvoicePrintModal: React.FC = () => {
             </div>
 
             <div className="flex flex-col items-center justify-center pt-2">
-              <QrCode className="w-24 h-24 text-slate-900" />
+              {qrParts.length===1?<InvoiceQrCode part={qrParts[0]}/>:<InvoiceQrReference/>}
               <p className="text-[9px] text-slate-400 font-light mt-1">{settings.invoiceFooter}</p>
             </div>
           </div>
         )}
+        {showQrAppendix&&qrParts.length>1&&<div className="invoice-qr-preview-overlay print:hidden" data-no-print="true"><InvoiceQrAppendix parts={qrParts} number={visibleInvoiceNumber}/></div>}
+        <InvoiceQrAppendix parts={qrParts} number={visibleInvoiceNumber} paper={printFormat==='a4-custom'?'a5':printFormat==='thermal'?'thermal':'a4'}/>
         </div>
       </div>
     </div>

@@ -3314,3 +3314,35 @@ div.a4-notes-box {
   box-shadow: none !important;
  }
 }
+
+/* Invoice data QR: vector modules with an integral four-module quiet zone.
+   All decoration is outside the scan area. No shadow, tint or rounded modules. */
+.invoice-data-qr {box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1mm;background:white;color:#172b45;break-inside:avoid;page-break-inside:avoid;}
+.invoice-data-qr svg {max-width:100%;height:auto!important;flex:none;}
+.invoice-data-qr-caption {font-size:9px!important;line-height:1.2;font-weight:600;text-align:center;white-space:nowrap;}
+.invoice-payment-with-qr {flex-direction:row;align-items:center;justify-content:space-between;}
+.invoice-payment-text {min-width:0;flex:1;display:flex;flex-direction:column;gap:8px;}
+.invoice-qr-reference {font-size:10px;font-weight:600;color:#475569;}
+.invoice-qr-appendix {background:white;width:100%;box-sizing:border-box;}
+.invoice-qr-sheet {box-sizing:border-box;max-width:210mm;margin:4mm auto;padding:8mm;background:white;break-inside:avoid;}
+.invoice-qr-sheet-heading {display:flex;flex-direction:column;align-items:center;gap:2mm;border-bottom:1px solid #aebccd;padding-bottom:4mm;margin-bottom:5mm;color:#172b45;}
+.invoice-qr-sheet-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));justify-items:center;gap:5mm;}
+.invoice-qr-appendix-a5 .invoice-qr-sheet {max-width:148mm;}
+.invoice-qr-appendix-a5 .invoice-qr-sheet-grid {grid-template-columns:repeat(2,minmax(0,1fr));}
+.invoice-qr-appendix-thermal .invoice-qr-sheet {max-width:70mm;padding:2mm;}
+.invoice-qr-appendix-thermal .invoice-qr-sheet-grid {grid-template-columns:1fr;}
+@media print {
+ .invoice-data-qr {background:#fff!important;box-shadow:none!important;filter:none!important;print-color-adjust:exact!important;-webkit-print-color-adjust:exact!important;}
+ .invoice-qr-appendix:not(.invoice-qr-appendix-thermal) {break-before:page;page-break-before:always;}
+ .invoice-qr-appendix-a4 {page:salesInvoicePortrait;}
+ .invoice-qr-appendix-a5 {page:invoiceCustomA5;}
+ .invoice-qr-sheet {margin:0 auto;}
+ .invoice-qr-sheet:not(:last-child) {break-after:page;page-break-after:always;}
+ .invoice-qr-appendix-thermal .invoice-qr-sheet {break-inside:auto;}
+}
+
+@media screen { .invoice-fit-viewport > .invoice-qr-appendix { display:none; } }
+
+.invoice-a5-signatures .invoice-data-qr {margin-top:0!important;}
+
+@media screen { .invoice-fit-viewport {position:relative;} .invoice-qr-preview-overlay {position:absolute;inset:0;z-index:3;overflow:auto;background:#fff;padding:8px;} }

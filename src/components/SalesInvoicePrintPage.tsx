@@ -1,3 +1,5 @@
+import {InvoiceQrCode,InvoiceQrReference} from './common/InvoiceQrCode';
+import type {InvoiceQrPart} from '../utils/invoiceQr';
 import {ItemNameWithNote} from './common/ItemNameWithNote';
 import React from 'react';
 import type { Invoice, InvoiceItem } from '../types';
@@ -18,15 +20,17 @@ interface SalesInvoicePrintPageProps {
   treasuries: Array<{ accountCode?: string; name?: string }>;
   isDraft: boolean;
   compact: boolean;
+  qrParts?: InvoiceQrPart[];
+  customerDisplayName?: string;
 }
 
 const amount = (value: unknown) => (Number(value) || 0).toFixed(2);
 
 export const SalesInvoicePrintPage: React.FC<SalesInvoicePrintPageProps> = ({
-  invoice, items, pageIndex, pageCount, currency, treasuries, isDraft, compact, startIndex=pageIndex*15,
+  invoice, items, pageIndex, pageCount, currency, treasuries, isDraft, compact, startIndex=pageIndex*15, qrParts=[], customerDisplayName,
 }) => {
   const symbol = invoice.currencySymbol || currency;
-  const customerName = (invoice.subCustomerName || invoice.customerName || '').trim();
+  const customerName = customerDisplayName || (invoice.subCustomerName || invoice.customerName || '').trim();
   const total = Number(invoice.totalAmount) || 0;
   const paid = Number(invoice.paidAmount) || 0;
   const remaining = Number.isFinite(Number(invoice.remainingAmount))
@@ -104,9 +108,11 @@ export const SalesInvoicePrintPage: React.FC<SalesInvoicePrintPageProps> = ({
       {showFooter && (
         <>
           <div className="sales-invoice-payment-area">
-            <section className="sales-invoice-payment-info">
-              <div><strong>طريقة الدفع:</strong> <span>{paymentChannels.join(' / ')}</span></div>
+            <section className="sales-invoice-payment-info invoice-payment-with-qr">
+              <div className="invoice-payment-text"><div><strong>طريقة الدفع:</strong> <span>{paymentChannels.join(' / ')}</span></div>
               <div><strong>ملاحظة الدفع والإيصال:</strong> <span>{invoice.paymentNotes || ''}</span></div>
+              </div>
+              {qrParts.length===1?<InvoiceQrCode part={qrParts[0]}/>:qrParts.length>1?<InvoiceQrReference/>:null}
             </section>
             <section className="sales-invoice-totals">
               <div><strong>الإجمالي</strong><bdi dir="ltr">{amount(invoice.subtotal)} {symbol}</bdi></div>
