@@ -1,3 +1,4 @@
+import {confirmInPage} from '../utils/confirmInPage';
 import {nextVoucherNumber} from '../utils/voucherNumbering';
 import {isInvoicePaymentEvidence} from '../utils/invoicePaymentEvidence';
 import {buildFinancialOpening,financialOpeningCommandId,type FinancialOpeningRequest} from '../sync-next/financialOpeningPosting';
@@ -5378,7 +5379,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const request:OpeningRequest={kind:'correct',id:crypto.randomUUID(),date:now.slice(0,10),now,partyId:id,correction:{amount,side,sourceDate,reason,profile:patch}};
       const result=buildPartyOpeningPosting(rows,request);
       const fmt=(minor:number)=>Math.abs(minor/100).toFixed(2)+(minor<0?' دائن':minor>0?' مدين':'');
-      if(!window.confirm('اعتماد حفظ بيانات الحساب والرصيد الافتتاحي؟\n'+existing.name+'\nمن: '+fmt(before)+' ₪\nإلى: '+fmt(after)+' ₪'))return false;
+      if(!await confirmInPage('اعتماد حفظ بيانات الحساب والرصيد الافتتاحي؟\n'+existing.name+'\nمن: '+fmt(before)+' ₪\nإلى: '+fmt(after)+' ₪'))return false;
       changes=result.changes;commandId=partyOpeningCommandId(request);
     }else{
       changes=partyProfileChanges(existing,patch,rows.inventory.map(x=>x.value as unknown as InventoryItem),now);

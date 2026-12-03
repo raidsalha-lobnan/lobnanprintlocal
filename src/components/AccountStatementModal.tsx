@@ -332,7 +332,7 @@ export const AccountStatementModal: React.FC = () => {
 
   return (
     <div className="statement-fit-overlay fixed inset-0 z-[100] bg-slate-900/75 flex items-center justify-center p-1 overflow-hidden print:p-0 print:bg-white print:static print:overflow-visible print-area" dir="rtl">
-      <div className="statement-fit-dialog statement-side-layout bg-white rounded-lg w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col print:max-h-none print:max-w-none print:border-none print:shadow-none print:w-full print:rounded-none">
+      <div role="dialog" aria-modal="true" aria-label="كشف الحساب" data-native-field-editing className="statement-fit-dialog statement-side-layout bg-white rounded-lg w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col print:max-h-none print:max-w-none print:border-none print:shadow-none print:w-full print:rounded-none">
         
         <aside className="statement-controls-sidebar print:hidden" aria-label="إعدادات كشف الحساب">
         {/* Top Control Bar (Hidden in Print) */}
@@ -548,12 +548,13 @@ export const AccountStatementModal: React.FC = () => {
 
               <DateInput
                 value={fromDate}
+                allowEmpty
                 onChange={e => setFromDate(e.target.value)}
                 className="bg-white border border-slate-300 rounded-md px-2 py-1 text-xs text-slate-700 font-mono focus:ring-1 focus:ring-blue-500"
                 title="من تاريخ"
               />
               <span className="text-slate-400 font-bold">إلى</span>
-              <DateInput value={toDate} onChange={e => setToDate(e.target.value)}
+              <DateInput allowEmpty value={toDate} onChange={e => setToDate(e.target.value)}
                 className="bg-white border border-slate-300 rounded-md px-2 py-1 text-xs text-slate-700 font-mono focus:ring-1 focus:ring-blue-500"
                 title="إلى تاريخ"
               />

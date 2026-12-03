@@ -364,6 +364,7 @@ const MainLayout: React.FC = () => {
       const target = e.target as HTMLElement;
       activeMouseDownTarget=null;
       if(target.closest('[data-pos-daily-invoices]'))return;
+      if(target.closest('[data-native-field-editing]')||target instanceof HTMLInputElement&&['date','time','datetime-local','month','week'].includes(target.type))return;
       if (
         (target instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit', 'file', 'image', 'reset'].includes(target.type)) ||
         target instanceof HTMLTextAreaElement
@@ -379,6 +380,7 @@ const MainLayout: React.FC = () => {
       saveActiveField(target);
       // Search/date filters retain their native caret and selection.
       if(target.closest('[data-pos-daily-invoices]'))return;
+      if(target.closest('[data-native-field-editing]')||target instanceof HTMLInputElement&&['date','time','datetime-local','month','week'].includes(target.type))return;
 
       if (
         (target instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit', 'file', 'image', 'reset'].includes(target.type)) ||
