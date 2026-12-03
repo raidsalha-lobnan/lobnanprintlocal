@@ -233,7 +233,7 @@ export class TelegramMiniPos {
     r.value&&['supplier','both'].includes(r.value.type)&&
     auth.access.canRead('parties',r.value,r.record_id))
    .map(r=>({id:r.record_id,name:r.value.name,code:r.value.code,
-     phone:r.value.phone||'',balance:r.value.balance||0}));
+     phone:r.value.phone||'',balance:r.value.balance||0})).sort((a,b)=>Number(b.id==='pt-cash-supplier')-Number(a.id==='pt-cash-supplier')||String(a.code||'').localeCompare(String(b.code||''),'en',{numeric:true}));
   const financialRows=await this.pool.query(
    "SELECT entity,record_id,value FROM sync_records WHERE workspace=$1 AND entity IN ('accounts','employees')",
    [this.workspace]);
@@ -276,7 +276,7 @@ export class TelegramMiniPos {
    canReceipts:auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('create_receipt'),
    canPayments:auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('create_payment'),
    canClearings:auth.access.can('view_accounting')&&auth.access.can('add'),
-   defaultSupplierId:suppliers.find(s=>s.id==='pt-cash-supplier')?.id||suppliers[0]?.id||'',
+   defaultSupplierId:suppliers.find(s=>s.id==='pt-cash-supplier')?.id||'',
    canPrintOrders:typeof auth.access.can==='function'&&
     auth.access.can('view_print_orders')&&auth.access.can('add'),
    defaultCustomerId:parties.find(x=>x.code==='CUST-0001')?.id||parties[0]?.id||'',

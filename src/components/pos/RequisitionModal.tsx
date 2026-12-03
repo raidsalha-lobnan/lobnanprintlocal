@@ -1,3 +1,4 @@
+import {isCashSupplier} from '../../utils/cashSupplier';
 import React, { useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { X, ShoppingBag, Check } from 'lucide-react';
@@ -14,10 +15,10 @@ export const RequisitionModal: React.FC<RequisitionModalProps> = ({
   defaultItemId
 }) => {
   const { inventory, parties, createPurchaseInvoice, settings } = useAccounting();
-  const suppliers = parties.filter(p => p.type === 'supplier');
+  const suppliers = parties.filter(p => (p.type === 'supplier'||p.type==='both')&&!isCashSupplier(p));
 
   const [selectedItemId, setSelectedItemId] = useState<string>(defaultItemId || (inventory[0]?.id || ''));
-  const [selectedSupplierId, setSelectedSupplierId] = useState<string>(suppliers[0]?.id || '');
+  const [selectedSupplierId, setSelectedSupplierId] = useState<string>('');
   const [quantity, setQuantity] = useState<number>(10);
   const [unitCost, setUnitCost] = useState<number>(0);
   const [notes, setNotes] = useState<string>('طلبية شراء سريعة من شاشة الكاشير');
@@ -37,7 +38,7 @@ export const RequisitionModal: React.FC<RequisitionModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const item = inventory.find(i => i.id === selectedItemId);
-    const supplier = suppliers.find(s => s.id === selectedSupplierId) || suppliers[0];
+    const supplier = suppliers.find(s => s.id === selectedSupplierId);
 
     if (!item) return;
 
@@ -120,6 +121,7 @@ export const RequisitionModal: React.FC<RequisitionModalProps> = ({
               onChange={e => setSelectedSupplierId(e.target.value)}
               className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-slate-50"
             >
+              <option value="">اختر المورد المحدد للشراء الآجل</option>
               {suppliers.map((sup, idx) => (
                 <option key={`req-sup-${sup.id || idx}-${idx}`} value={sup.id}>
                   {sup.name}

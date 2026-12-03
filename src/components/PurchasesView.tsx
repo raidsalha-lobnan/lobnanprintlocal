@@ -1,3 +1,4 @@
+import {sortPartiesByCode} from '../utils/partyUtils';
 import {isCashSupplier} from '../utils/cashSupplier';
 import {CashierOperationButton} from './pos/CashierOperationButton';
 import {displayDocumentNumber, matchesDocumentNumber, displayDocumentReference} from '../utils/documentNumberDisplay';
@@ -167,13 +168,14 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
 
   // All suppliers list (both or supplier type)
   const suppliers = useMemo(() => {
-    return parties.filter(p => p.type === 'supplier' || p.type === 'both');
+    return sortPartiesByCode(parties.filter(p => p.type === 'supplier' || p.type === 'both'));
   }, [parties]);
 
   const purchaseCounterparties=purchaseTarget==='employee'
     ?employees.filter(e=>e.status!=='terminated')
     :parties.filter(p=>(p.type===purchaseTarget||p.type==='both')&&(purchaseTarget!=='customer'||p.code!=='CUST-0001'));
   const selectedPurchaseCounterparty=purchaseCounterparties.find(p=>p.id===supplierId);
+  React.useEffect(()=>{if(showNewPurchaseModal&&purchaseTarget==='supplier'&&!supplierId){const primary=suppliers.find(isCashSupplier);if(primary)setSupplierId(primary.id);}},[showNewPurchaseModal,purchaseTarget,supplierId,suppliers]);
 
   // Next purchase invoice number preview
   const previewPurchaseNumber = 'يُعتمد عند المزامنة';
@@ -240,9 +242,9 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
   };
 
   const handleOpenNewPurchase = (preselectedSupplier?: Party, keepDate=false) => {
+    setPurchaseTarget('supplier');
+    setSupplierId(preselectedSupplier?.id||suppliers.find(isCashSupplier)?.id||'');
     if(!keepDate){
-      setPurchaseTarget('supplier');
-      setSupplierId(preselectedSupplier?.id||suppliers.find(isCashSupplier)?.id||'');
       const branch=allowedPurchaseBranches.find(b=>b.id===activeBranchId)||allowedPurchaseBranches.find(b=>b.isMain)||(allowedPurchaseBranches.length===1?allowedPurchaseBranches[0]:undefined);
       changePurchaseBranch(branch?.id||'');
     }
@@ -301,7 +303,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
       const draft:HeldPurchase={id:crypto.randomUUID(),createdAt:new Date().toISOString(),supplierId,purchaseTarget,purchaseBranchId,purchaseWarehouseId,supplierInvoiceNumber,purchaseDate,invoiceCurrency,invoiceExchangeRate,cash:cashPurchasePayment,bank:bankPurchasePayment,discount:overallPurchaseDiscount,charges:purchaseAdditionalCharges,paymentNotes:purchasePaymentNotes,notes,taxRate,items};
       const next=[draft,...heldPurchases];
       localStorage.setItem(heldKey,JSON.stringify(next));setHeldRevision(v=>v+1);
-      handleOpenNewPurchase(suppliers.find(s=>s.id===supplierId),true);setPurchaseNotice('تم تعليق الفاتورة على هذا الجهاز دون ترحيل قيود.');
+      handleOpenNewPurchase(undefined,true);setPurchaseNotice('تم تعليق الفاتورة على هذا الجهاز دون ترحيل قيود.');
     }catch{alert('تعذر حفظ المسودة محليًا. لم تُمسح المدخلات.');}
   };
   const resumePurchase=(draft:HeldPurchase)=>{

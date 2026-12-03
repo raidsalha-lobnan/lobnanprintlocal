@@ -1,3 +1,4 @@
+import {isCashSupplier} from '../utils/cashSupplier';
 import {periodReportPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import {saveReportPdf,requirePdfRoot,printReportSurface} from '../utils/reportPdfEngine';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
@@ -204,13 +205,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
 
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>(() => {
     const target=parties.find(p=>p.id===exportSelection?.partyId);
-    return target?.parentPartyId || target?.parentCustomerId || target?.id || mainSuppliers[0]?.id || '';
+    return target?.parentPartyId || target?.parentCustomerId || target?.id || mainSuppliers.find(isCashSupplier)?.id || '';
   });
   const [selectedSubSupplierId, setSelectedSubSupplierId] = useState<string>(() => {
     const target=parties.find(p=>p.id===exportSelection?.partyId);
     return exportSelection?.subPartyId || ((target?.parentPartyId || target?.parentCustomerId) ? target.id : 'all');
   });
 
+  React.useEffect(()=>{if(!selectedSupplierId){const primary=mainSuppliers.find(isCashSupplier);if(primary)setSelectedSupplierId(primary.id);}},[mainSuppliers,selectedSupplierId]);
   const subSuppliersForSelected = useMemo(() => {
     if (!selectedSupplierId) return [];
     return parties.filter(p => p.parentPartyId === selectedSupplierId&&p.type==='supplier'&&p.isSubCustomer);

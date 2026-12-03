@@ -24,3 +24,11 @@ test('suppliers also sort by their numeric code, and missing codes come last', (
   ]);
   assert.deepEqual(ordered.map(x=>x.code), ['SUPP-0003','SUPP-0012',undefined]);
 });
+
+ test('permanent supplier stays first by stable ID, not code or name',()=>{
+ const ordinary={id:'vendor',code:'SUPP-0001',name:'Vendor'};
+ const primary={id:'pt-cash-supplier',code:'SUPP-9999',name:'مورد نقدي'};
+ const imitator={id:'other',code:'SUPP-0002',name:'مورد نقدي'};
+ assert.deepEqual(sortPartiesByCode([ordinary,imitator,primary]).map(p=>p.id),[primary.id,ordinary.id,imitator.id]);
+ assert.equal(primary.code,'SUPP-9999');
+ });

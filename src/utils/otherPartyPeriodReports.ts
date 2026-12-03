@@ -1,3 +1,4 @@
+import {isCashSupplier} from './cashSupplier';
 import {openReportPrintWindow,writeAndPrintReport} from './openReportPrintWindow';
 import { REPORT_TYPOGRAPHY_CSS } from './reportTypography';
 import type {Party, Employee, Invoice, PaymentVoucher, PurchaseInvoice, PurchaseReturn, SalesReturn, PrintJobOrder, JournalEntry, DebtClearingRecord, EmployeeAdvance, EmployeeDeduction, EmployeeIncentive, PayrollSheet} from '../types';
@@ -34,7 +35,7 @@ export function supplierPeriodRows(source:SupplierLedgerSource,filter:DirectoryD
  const bounds=directoryBounds(filter),q=search.trim().toLowerCase();
  return source.parties.filter(p=>p.type==='supplier'||p.type==='both')
   .filter(p=>!q||[p.code,p.name,p.phone,p.city,p.taxNumber,p.contactPerson].some(v=>String(v||'').toLowerCase().includes(q)))
-  .sort(sortBySerial).map(entity=>{
+  .sort((a,b)=>Number(isCashSupplier(b))-Number(isCashSupplier(a))||sortBySerial(a,b)).map(entity=>{
    const statement=generateAccountStatement({party:entity,fromDate:bounds.from,toDate:bounds.to,
     invoices:source.invoices,vouchers:source.vouchers,purchases:source.purchases,
     purchaseReturns:source.purchaseReturns,salesReturns:source.salesReturns,

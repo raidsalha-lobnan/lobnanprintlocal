@@ -174,6 +174,10 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
     return savedMobileDraft.selectedSubCustomerId || '';
   });
   const [showPartySuggestions, setShowPartySuggestions] = useState<boolean>(false);
+  const primarySupplier=parties.find(isCashSupplier);
+  const resetPurchaseParty=()=>{setPartyTypeMode('supplier');setCustomerNameInput(primarySupplier?.name||'');setSelectedCustomerId(primarySupplier?.id||'');};
+  const isDefaultPurchaseParty=operation==='purchase'&&partyTypeMode==='supplier'&&isCashSupplier({id:selectedCustomerId})&&customerNameInput===primarySupplier?.name;
+  useEffect(()=>{if(operation==='purchase'&&partyTypeMode==='supplier'&&!selectedCustomerId&&!customerNameInput&&primarySupplier){setSelectedCustomerId(primarySupplier.id);setCustomerNameInput(primarySupplier.name);}},[operation,partyTypeMode,primarySupplier?.id]);
 
   // Bank treasury selection for card/bank payment
   const bankTreasuries = useMemo(() => (treasuries || []).filter(t =>
@@ -723,7 +727,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
       draftId.current = crypto.randomUUID();
       setCart([]);setGlobalDiscount('');setPaidAmountInput('');setInvoiceNotes('');
       setCustomSubCustomerName('');setSelectedSubCustomerId('');
-      setCustomerNameInput(operation==='sale'?'زبون نقدي / عام':'');setSelectedCustomerId('');
+      if(operation==='purchase'){resetPurchaseParty();}else{setCustomerNameInput(operation==='sale'?'زبون نقدي / عام':'');setSelectedCustomerId('');}
       setReturnSourceId('');setPartyTypeMode(operation==='sale'||operation==='saleReturn'?'customer':'supplier');setIsPaymentModalOpen(false);
       posSound.success();
       setSuccessNotification({number:'معلقة',total:newHeld.totalAmount});
@@ -737,7 +741,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
         draftId.current=crypto.randomUUID();
         setCart([]);setGlobalDiscount('');setPaidAmountInput('');setInvoiceNotes('');
         setCustomSubCustomerName('');setSelectedSubCustomerId('');
-        setCustomerNameInput(operation==='sale'?'زبون نقدي / عام':'');setSelectedCustomerId('');
+        if(operation==='purchase'){resetPurchaseParty();}else{setCustomerNameInput(operation==='sale'?'زبون نقدي / عام':'');setSelectedCustomerId('');}
         setReturnSourceId('');setPartyTypeMode(operation==='sale'||operation==='saleReturn'?'customer':'supplier');setIsPaymentModalOpen(false);
         alert('تم تعليق الفاتورة محلياً على هذا الجهاز فقط؛ لم يؤكد PostgreSQL حفظها بعد. راجع المعلّقات بعد عودة الاتصال.');
         return true;
@@ -979,7 +983,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
         if(operation==='saleReturn'){const saved=await createLinkedSalesReturnAtomic({...request,invoiceId:returnSource.id,items:operationRows.map(r=>({itemId:r.itemId,quantity:r.quantity}))});setSuccessNotification({number:saved.returnNumber,total:saved.totalAmount});if(autoPrint)setSelectedSalesReturnForPrint(saved);}
         else{const source=returnSource as import('../../types').PurchaseInvoice;const saved=await createPurchaseReturn({...request,purchaseInvoiceId:source.id,supplierId:source.supplierId,supplierName:source.supplierName,items:operationCalc.items,subtotal:operationCalc.subtotal,taxRate:source.taxRate,taxAmount:operationCalc.taxAmount,totalAmount:operationCalc.totalAmount});setSuccessNotification({number:saved.returnNumber,total:saved.totalAmount});if(autoPrint)setSelectedReturnForPrint(saved);}
       }
-      resumedMobileHeldIdRef.current=null;draftId.current=crypto.randomUUID();setCart([]);setGlobalDiscount('');setPaidAmountInput('');setInvoiceNotes('');setReturnSourceId('');setCustomerNameInput('');setSelectedCustomerId('');setSelectedSubCustomerId('');setCustomSubCustomerName('');setPaymentMethod('credit');setIsPaymentModalOpen(false);posSound.success();return true;
+      resumedMobileHeldIdRef.current=null;draftId.current=crypto.randomUUID();setCart([]);setGlobalDiscount('');setPaidAmountInput('');setInvoiceNotes('');setReturnSourceId('');if(operation==='purchase'){resetPurchaseParty();setPaymentMethod('cash');}else{setCustomerNameInput('');setSelectedCustomerId('');setPaymentMethod('credit');}setSelectedSubCustomerId('');setCustomSubCustomerName('');setIsPaymentModalOpen(false);posSound.success();return true;
     }catch(e){alert('تعذر الحفظ: '+String(e));return false;}finally{nonSaleLock.current=false;}
   };
   const handleCheckout = async (autoPrint: boolean = false) => {
@@ -1217,8 +1221,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
       if(!intent.detail?.targetTab)return;
       const hasDraft=cart.length>0 || !!invoiceNotes.trim() ||
         !!customSubCustomerName.trim() || !!globalDiscount.trim() ||
-        !!paidAmountInput.trim() || !!selectedCustomerId || !!selectedSubCustomerId ||
-        (customerNameInput.trim()!=='' && customerNameInput.trim()!=='زبون نقدي / عام');
+        !!paidAmountInput.trim() || (!isDefaultPurchaseParty&&(!!selectedCustomerId || (customerNameInput.trim()!=='' && customerNameInput.trim()!=='زبون نقدي / عام'))) || !!selectedSubCustomerId;
       if(hasDraft || onlineInvoicePostingService.isPostingBusy() || heldOperationRef.current){
         event.preventDefault();
         setLeaveTargetTab(intent.detail.targetTab);
@@ -1262,7 +1265,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
       resumedMobileHeldIdRef.current=null;
       setCart([]);setGlobalDiscount('');setPaidAmountInput('');setInvoiceNotes('');
       setCustomSubCustomerName('');setSelectedSubCustomerId('');
-      setCustomerNameInput(operation==='sale'?'زبون نقدي / عام':'');setSelectedCustomerId('');
+      if(operation==='purchase'){resetPurchaseParty();}else{setCustomerNameInput(operation==='sale'?'زبون نقدي / عام':'');setSelectedCustomerId('');}
       setReturnSourceId('');setPartyTypeMode(operation==='sale'||operation==='saleReturn'?'customer':'supplier');setIsPaymentModalOpen(false);
       await completeMobileDeparture(destination);
       return;
@@ -1281,7 +1284,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
 
   const cycleCashierOperation=async()=>{
     if(nonSaleLock.current||onlineInvoicePostingService.isPostingBusy()||heldOperationRef.current||leaveTargetTab||isPaymentModalOpen)return;
-    const dirty=cart.length>0||!!invoiceNotes.trim()||!!customSubCustomerName.trim()||Number(globalDiscount||0)!==0||Number(paidAmountInput||0)!==0||!!selectedCustomerId||!!selectedSubCustomerId||(customerNameInput.trim()!==''&&customerNameInput.trim()!=='زبون نقدي / عام');
+    const dirty=cart.length>0||!!invoiceNotes.trim()||!!customSubCustomerName.trim()||Number(globalDiscount||0)!==0||Number(paidAmountInput||0)!==0||!!selectedSubCustomerId||(!isDefaultPurchaseParty&&(!!selectedCustomerId||(customerNameInput.trim()!==''&&customerNameInput.trim()!=='زبون نقدي / عام')));
     if(dirty){alert('احفظ الفاتورة أو علّقها أو ألغها أولًا قبل تبديل العملية.');return;}
     try{activeDraftStorage.setItem(MOBILE_POS_DRAFT_KEY,'{}');if(activeDraftStorage.getItem(MOBILE_POS_DRAFT_KEY)!=='{}')throw Error('DRAFT_NOT_CONFIRMED');await flushActiveDraft(MOBILE_POS_DRAFT_KEY);}catch{alert('تعذر تأكيد المسودة المحلية.');return;}
     const next=nextCashierOperation(operation,allowedOperations);if(next===operation)return;
@@ -1483,11 +1486,9 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
                   if (next === 'customer') {
                     setCustomerNameInput('زبون نقدي / عام');
                   } else {
-                    if (customerNameInput === 'زبون نقدي / عام') {
-                      setCustomerNameInput('');
-                    }
+                    setCustomerNameInput(next==='supplier'&&operation==='purchase'?primarySupplier?.name||'':'');
                   }
-                  setSelectedCustomerId('');
+                  setSelectedCustomerId(next==='supplier'&&operation==='purchase'?primarySupplier?.id||'':'');
                   setSelectedSubCustomerId('');
                   setShowPartySuggestions(false);
                   posSound.beep();
@@ -1534,8 +1535,8 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
                   <button
                     type="button"
                     onClick={() => {
-                      setCustomerNameInput(partyTypeMode === 'customer' ? 'زبون نقدي / عام' : '');
-                      setSelectedCustomerId('');
+                      setCustomerNameInput(partyTypeMode === 'customer' ? 'زبون نقدي / عام' : partyTypeMode==='supplier'&&operation==='purchase'?primarySupplier?.name||'':'');
+                      setSelectedCustomerId(partyTypeMode==='supplier'&&operation==='purchase'?primarySupplier?.id||'':'');
                       setSelectedSubCustomerId('');
                       setShowPartySuggestions(false);
                     }}

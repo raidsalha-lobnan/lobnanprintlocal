@@ -1,3 +1,4 @@
+import {isCashSupplier} from './cashSupplier';
 import { Party } from '../types';
 
 /**
@@ -7,9 +8,11 @@ import { Party } from '../types';
  * immutable business code. This never changes IDs, balances or persistence.
  */
 export function comparePartiesByCode(
-  a: {code?: string; name?: string},
-  b: {code?: string; name?: string}
+  a: {id?:string; code?: string; name?: string},
+  b: {id?:string; code?: string; name?: string}
 ): number {
+  const primary=Number(isCashSupplier(b))-Number(isCashSupplier(a));
+  if(primary)return primary;
   const ca = String(a.code || '').trim();
   const cb = String(b.code || '').trim();
   if (!ca && cb) return 1;
@@ -25,7 +28,7 @@ export function comparePartiesByCode(
   return String(a.name || '').localeCompare(String(b.name || ''), 'ar', {numeric: true});
 }
 
-export function sortPartiesByCode<T extends {code?: string; name?: string}>(items: readonly T[]): T[] {
+export function sortPartiesByCode<T extends {id?:string; code?: string; name?: string}>(items: readonly T[]): T[] {
   return [...items].sort(comparePartiesByCode);
 }
 
