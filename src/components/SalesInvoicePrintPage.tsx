@@ -1,4 +1,4 @@
-import {InvoiceQrCode,InvoiceQrReference} from './common/InvoiceQrCode';
+import {InvoiceQrPaperCenter} from './common/InvoiceQrCode';
 import type {InvoiceQrPart} from '../utils/invoiceQr';
 import {ItemNameWithNote} from './common/ItemNameWithNote';
 import React from 'react';
@@ -108,11 +108,10 @@ export const SalesInvoicePrintPage: React.FC<SalesInvoicePrintPageProps> = ({
       {showFooter && (
         <>
           <div className="sales-invoice-payment-area">
-            <section className="sales-invoice-payment-info invoice-payment-with-qr">
+            <section className="sales-invoice-payment-info">
               <div className="invoice-payment-text"><div><strong>طريقة الدفع:</strong> <span>{paymentChannels.join(' / ')}</span></div>
               <div><strong>ملاحظة الدفع والإيصال:</strong> <span>{invoice.paymentNotes || ''}</span></div>
               </div>
-              {qrParts.length===1?<InvoiceQrCode part={qrParts[0]}/>:qrParts.length>1?<InvoiceQrReference/>:null}
             </section>
             <section className="sales-invoice-totals">
               <div><strong>الإجمالي</strong><bdi dir="ltr">{amount(invoice.subtotal)} {symbol}</bdi></div>
@@ -121,15 +120,16 @@ export const SalesInvoicePrintPage: React.FC<SalesInvoicePrintPageProps> = ({
               <div><strong>متبقي</strong><bdi dir="ltr">{amount(remaining)} {symbol}</bdi></div>
             </section>
           </div>
-          <footer className="sales-invoice-signature">
+          <div className="sales-invoice-signature sales-signatures-with-center">
             <div className="sales-invoice-signature-receiver">توقيع وختم المستلم</div>
+            <div className="sales-signature-center"><InvoiceQrPaperCenter parts={qrParts}/></div>
             <div className="sales-invoice-stamp">
               <span>الختم والتوقيع</span>
               <div className="sales-invoice-stamp-image">
                 <OfficialStamp size="3.5cm" />
               </div>
             </div>
-          </footer>
+          </div>
         </>
       )}
       {pageCount > 1 && <div className="sales-invoice-page-number">صفحة {pageIndex + 1} من {pageCount}</div>}

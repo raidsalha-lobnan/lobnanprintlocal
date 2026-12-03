@@ -3374,3 +3374,12 @@ div.a4-notes-box {
 .receipt-qr-list {display:flex;flex-wrap:wrap;justify-content:center;gap:2mm;}
 .receipt-qr-list .invoice-data-qr-caption {background:#10271e;color:white;border-radius:3mm;padding:.5mm 2mm;font-size:9px!important;}
 @media print {.receipt-approved {width:80mm!important;max-width:80mm!important;zoom:1!important;margin:0 auto!important;padding:2mm!important;print-color-adjust:exact;-webkit-print-color-adjust:exact;}}
+
+/* Non-thermal QR sits in the existing signature area, centered on the page. */
+.invoice-signatures-with-center,.sales-signatures-with-center {grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:3mm;}
+.invoice-paper-qr-center {display:flex;flex-direction:column;align-items:center;justify-content:center;align-self:center;justify-self:center;break-inside:avoid;}
+.invoice-paper-qr-center .invoice-data-qr {margin:0!important;gap:.5mm;}
+.invoice-paper-qr-center .invoice-data-qr-caption {font-size:8px!important;color:#475569;}
+.sales-signature-center {display:flex;align-items:center;justify-content:center;}
+.sales-signatures-with-center .sales-invoice-signature-receiver {padding-top:0;}
+@media print {.sales-signatures-with-center {display:grid!important;break-inside:avoid;} .sales-pagination-probe .sales-signatures-with-center {display:none!important;}}

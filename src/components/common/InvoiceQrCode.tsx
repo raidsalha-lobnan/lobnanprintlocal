@@ -22,3 +22,14 @@ export function InvoiceQrAppendix({parts,number,paper='a4'}:{parts:InvoiceQrPart
  </div>;
 }
 export function InvoiceQrReference(){return <span className="invoice-qr-reference">بيانات QR في الملحق المرفق</span>;}
+
+/** Small, centered paper QR; size grows only to preserve a printable module pitch.
+ * A5's template is scaled to 70% of its authored dimensions. */
+export function InvoiceQrPaperCenter({parts,scale=1}:{parts:InvoiceQrPart[];scale?:number}){
+ if(!parts.length)return null;
+ const part=parts[0];
+ const mm=Math.max(24,(part.modules+8)*.32)/scale;
+ return <div className="invoice-paper-qr-center">
+  {parts.length===1?<InvoiceQrCode part={part} size={mm.toFixed(2)+'mm'}/>:<InvoiceQrReference/>}
+ </div>;
+}

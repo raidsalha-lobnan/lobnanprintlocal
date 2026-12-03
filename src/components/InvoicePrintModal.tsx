@@ -1,6 +1,6 @@
 import {receiptCalculation,receiptMoney,receiptPayment} from '../utils/thermalReceipt';
 import {buildInvoiceQrParts} from '../utils/invoiceQr';
-import {InvoiceQrCode,InvoiceQrAppendix,InvoiceQrReference} from './common/InvoiceQrCode';
+import {InvoiceQrCode,InvoiceQrAppendix,InvoiceQrPaperCenter} from './common/InvoiceQrCode';
 import {ItemNameWithNote} from './common/ItemNameWithNote';
 import {documentPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import {displayDocumentNumber} from '../utils/documentNumberDisplay';
@@ -529,7 +529,7 @@ export const InvoicePrintModal: React.FC = () => {
                       </div>
 
                       {/* SIGNATURES FOOTER (توقيع وختم المستلم -- الختم) */}
-                      <ReportSignatures rightContent={qrParts.length===1?<InvoiceQrCode part={qrParts[0]}/>:<InvoiceQrReference/>} columns={2} rightLabel="توقيع وختم المستلم" leftLabel="الختم" />
+                      <ReportSignatures centerContent={<InvoiceQrPaperCenter parts={qrParts}/>} columns={2} rightLabel="توقيع وختم المستلم" leftLabel="الختم" />
                     </div>
                   ) : (
                     <div className="text-center py-2 text-slate-500 font-medium text-xs border-t border-dashed border-slate-300">
@@ -677,7 +677,7 @@ export const InvoicePrintModal: React.FC = () => {
                         </div>
 
                         {/* SIGNATURES FOOTER (توقيع وختم المستلم -- الختم) */}
-                        <div className="invoice-a5-signatures"><ReportSignatures rightContent={qrParts.length===1?<InvoiceQrCode part={qrParts[0]} size="50mm"/>:<InvoiceQrReference/>} columns={2} rightLabel="توقيع وختم المستلم" leftLabel="الختم" /></div>
+                        <div className="invoice-a5-signatures"><ReportSignatures centerContent={<InvoiceQrPaperCenter parts={qrParts} scale={.7}/>} columns={2} rightLabel="توقيع وختم المستلم" leftLabel="الختم" /></div>
                       </div>
                     ) : (
                       <div className="text-center py-1.5 text-[#2b3a67] font-bold text-xs border border-[#2b3a67] bg-white rounded-md">

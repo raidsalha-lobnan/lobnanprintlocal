@@ -8,11 +8,13 @@ interface ReportSignaturesProps {
   centerLabel?: string;
   leftLabel?: string;
   rightContent?: React.ReactNode;
+  centerContent?: React.ReactNode;
 }
 
 export const ReportSignatures: React.FC<ReportSignaturesProps> = ({
   columns = 2,
   rightContent,
+  centerContent,
   rightLabel = 'توقيع وختم المستلم',
   centerLabel = 'توقيع العميل / المستلم',
   leftLabel = 'الختم',
@@ -20,7 +22,7 @@ export const ReportSignatures: React.FC<ReportSignaturesProps> = ({
   const { settings } = useAccounting();
 
   return (
-    <div className={`pt-6 border-t border-slate-300 grid gap-6 text-center text-xs mt-6 ${columns === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+    <div className={`pt-6 border-t border-slate-300 grid gap-6 text-center text-xs mt-6 ${centerContent ? 'invoice-signatures-with-center' : columns === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
       {/* Right Column: توقيع وختم المستلم */}
       <div className="space-y-4 flex flex-col items-center justify-end min-h-[80px]">
         <span className="font-bold text-slate-800 text-sm block mb-auto">{rightLabel}</span>
@@ -28,11 +30,11 @@ export const ReportSignatures: React.FC<ReportSignaturesProps> = ({
       </div>
 
       {/* Center Column (Only if columns === 3) */}
-      {columns === 3 && (
+      {centerContent || (columns === 3 && (
         <div className="space-y-4 flex flex-col items-center justify-end min-h-[80px]">
           <span className="font-bold text-slate-800 text-sm block mb-auto">{centerLabel}</span>
         </div>
-      )}
+      ))}
 
       {/* Left Column: الختم */}
       <div className="space-y-2 flex flex-col items-center justify-end min-h-[80px]">

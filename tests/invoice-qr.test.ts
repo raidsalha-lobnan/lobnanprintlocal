@@ -6,7 +6,7 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {Invoice,BusinessSettings} from '../src/types';
 import {buildInvoiceQrParts,invoiceQrText,INVOICE_QR_MAX_VERSION,INVOICE_QR_QUIET_ZONE,type InvoiceQrPart} from '../src/utils/invoiceQr';
-import {InvoiceQrCode,InvoiceQrAppendix} from '../src/components/common/InvoiceQrCode';
+import {InvoiceQrCode,InvoiceQrAppendix,InvoiceQrPaperCenter} from '../src/components/common/InvoiceQrCode';
 const require=createRequire(import.meta.url);
 const Z=require('html5-qrcode/third_party/zxing-js.umd');
 const settings:Partial<BusinessSettings>={businessName:'مطبعة اختبار',businessNameEn:'Test Press',address:'فلسطين - غزة',phone:'0000000000',currency:'₪'};
@@ -108,4 +108,16 @@ test('ordinary three-line mixed-language invoice uses one readable code, RTL fie
  assert.ok(plain(text).includes('15 | 3.00 | 45.00'));
  assert.doesNotMatch(text,/15%/);
  console.log('THREE_ITEM_QR',parts[0].modules,Buffer.byteLength(text));
+});
+
+test('non-thermal center slot is compact, accounts for A5 scale, and preserves thermal layout',()=>{
+ const part=buildInvoiceQrParts(fixture,settings,fixture.customerName)[0];
+ const width=(scale:number)=>Number(renderToStaticMarkup(React.createElement(InvoiceQrPaperCenter,{parts:[part],scale})).match(/width:([0-9.]+)mm/)?.[1]);
+ assert.ok(width(1)>=24&&width(1)<32);
+ assert.ok(Math.abs(width(.7)*.7-width(1))<.02);
+ const modal=readFileSync(new URL('../src/components/InvoicePrintModal.tsx',import.meta.url),'utf8');
+ const sales=readFileSync(new URL('../src/components/SalesInvoicePrintPage.tsx',import.meta.url),'utf8');
+ assert.equal((modal.match(/centerContent=\{<InvoiceQrPaperCenter/g)||[]).length,2);
+ assert.match(sales,/sales-signature-center"><InvoiceQrPaperCenter/);
+ assert.match(modal,/receipt-qr-list/);
 });
