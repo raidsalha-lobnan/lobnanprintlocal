@@ -1,7 +1,7 @@
 import {validateTreasuryTransferCommand} from './treasury-transfer-validation.mjs';
 import {validateEmployeeFinancialCommand} from './employee-financial-validation.mjs';
 import {prepareRegistryEdit,applyRegistryItemChanges,bindRegisteredUnitForWrite} from './catalog-unit-registry.mjs';
-import {InputError, fingerprint, makeNumber, makeCursor, validateCommand} from './sync-domain.mjs';
+import {InputError, fingerprint, makeNumber, makeCursor, validateCommand,isTrustedDeletion} from './sync-domain.mjs';
 import {preserveOfficialInvoiceFields} from './invoice-amendments.mjs';
 import {claimNewPurchase,applyPurchaseClaim,preserveConfirmedPurchaseTransactionNumbers} from './purchase-numbering.mjs';
 import {claimAtomicReturn,applyReturnClaim} from './return-numbering.mjs';
@@ -93,7 +93,7 @@ export class SyncService {
   }
   // Internal only: must be called inside an open PostgreSQL transaction.
   async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null) {
-    validateCommand(command,workspace,trustedInvoiceDeletion?.id);
+    validateCommand(command,workspace,trustedInvoiceDeletion);
     validateAtomicInvoicePosting(command);
     const hash=fingerprint(command);
     // Only the internal, already-authorized Telegram purchase worker may
@@ -136,7 +136,7 @@ export class SyncService {
       for(const change of command.changes) {
         const previous=await client.query('SELECT version,value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',[workspace,change.entity,change.id]);
         const old=previous.rows[0]; const actual=old?Number(old.version):0;
-        if(change.entity==='invoices' && old && old.value===null && change.value!==null)throw new InputError('DELETED_INVOICE_CANNOT_BE_RESURRECTED',409);
+        if(['invoices','purchases','vouchers'].includes(change.entity) && old && old.value===null && change.value!==null)throw new InputError('DELETED_INVOICE_CANNOT_BE_RESURRECTED',409);
         if(change.entity==='debtClearings'&&(old?.value?.transferVersion===2||change.value?.transferVersion===2)&&
           (authorizedAccountTransferId!==change.id||actual!==0))
           throw new InputError('ACCOUNT_TRANSFER_REQUIRES_ATOMIC_ENDPOINT',403);
@@ -163,14 +163,21 @@ export class SyncService {
         let val=isFieldPatch
           ? applySettingsFieldPatch(old?.value,change.value,actual,change.expectedVersion)
           : change.value;
-        if(change.entity==='purchases'&&old?.value&&val?.inventoryLedgerAccountCode!==old.value.inventoryLedgerAccountCode)
+        if(change.entity==='purchases'&&!isTrustedDeletion(trustedInvoiceDeletion,change)&&old?.value&&val?.inventoryLedgerAccountCode!==old.value.inventoryLedgerAccountCode)
           throw new InputError('PURCHASE_INVENTORY_LEDGER_IMMUTABLE',409);
-        if(change.entity==='purchases'&&old?.value?.invoiceNumber&&val?.invoiceNumber!==old.value.invoiceNumber)
+        if(change.entity==='purchases'&&!isTrustedDeletion(trustedInvoiceDeletion,change)&&old?.value?.invoiceNumber&&val?.invoiceNumber!==old.value.invoiceNumber)
           throw new InputError('OFFICIAL_PURCHASE_NUMBER_IMMUTABLE',409);
         val=applyPurchaseClaim(change,val,purchaseClaim);
         val=applyReturnClaim(change,val,returnClaim);
         if(['salesReturns','purchaseReturns'].includes(change.entity)&&old?.value?.postingVersion===2&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_RETURN_IMMUTABLE',409);
-        if(change.entity==='treasuries')val=preserveConfirmedPurchaseTransactionNumbers(old?.value,val);
+        if(change.entity==='treasuries'){
+          val=preserveConfirmedPurchaseTransactionNumbers(old?.value,val);
+          const before=(old?.value?.transactions||[]).filter(t=>['invoice_delete','purchase_delete'].includes(t.referenceType));
+          const after=(val?.transactions||[]).filter(t=>['invoice_delete','purchase_delete'].includes(t.referenceType));
+          const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
+          const eq=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+          if(before.some(t=>!after.some(x=>x.id===t.id&&eq(x,t)))||after.some(t=>!before.some(x=>x.id===t.id)&&(!trustedInvoiceDeletion||t.referenceId!==trustedInvoiceDeletion.id||t.referenceType!==(trustedInvoiceDeletion.entity==='purchases'?'purchase_delete':'invoice_delete'))))throw new InputError('INVOICE_DELETION_TREASURY_EVIDENCE_IMMUTABLE',409);
+        }
         if(change.entity==='purchaseReturns'&&actual===0&&val?.purchaseInvoiceId){
           const source=await client.query("SELECT value FROM sync_records WHERE workspace=$1 AND entity='purchases' AND record_id=$2",[workspace,val.purchaseInvoiceId]);
           if(!source.rows[0]?.value?.invoiceNumber)throw new InputError('PURCHASE_RETURN_SOURCE_NOT_CONFIRMED',409);
@@ -304,6 +311,7 @@ export class SyncService {
           authorizedRevisionInvoiceId!==val.referenceId &&
           authorizedRevisionInvoiceId!==val.sourceInvoiceId)
           throw new InputError('INVOICE_CORRECTION_REQUIRES_SERVER_REVISION',403);
+        if(['journalEntries','stockMovements'].includes(change.entity)&&val?.referenceType==='purchase_correction'&&!(trustedInvoiceDeletion?.entity==='purchases'&&val.referenceId===trustedInvoiceDeletion.id))throw new InputError('PURCHASE_CORRECTION_REQUIRES_SERVER_DELETION',403);
         // Old POS clients can retry the same business action using new IDs.
         // A second revenue or COGS journal must never silently double-post it.
         if(actual===0 && change.entity==='journalEntries' &&
@@ -391,7 +399,7 @@ export class SyncService {
           val=await validateNewFinancialTreasuries(client,workspace,change.entity,val);
         if(actual===0) await client.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,$4,$5)',[workspace,change.entity,change.id,1,val]);
         else await client.query('UPDATE sync_records SET version=$4,value=$5,updated_at=now() WHERE workspace=$1 AND entity=$2 AND record_id=$3',[workspace,change.entity,change.id,actual+1,val]);
-        applied.push({entity:change.entity,id:change.id,value:val,version:actual+1,...(val===null&&change.entity==='invoices'&&trustedInvoiceDeletion?.id===change.id?{deletionScope:{branchId:old.value.branchId||null,companyId:old.value.companyId||null}}:{})});
+        applied.push({entity:change.entity,id:change.id,value:val,version:actual+1,...(isTrustedDeletion(trustedInvoiceDeletion,change)?{deletionScope:{branchId:old.value.branchId||trustedInvoiceDeletion.branchId||null,companyId:old.value.companyId||trustedInvoiceDeletion.companyId||null}}:{})});
         if(registryEdit)await applyRegistryItemChanges(client,workspace,registryEdit.itemChanges,applied);
         if(change.entity==='vouchers'&&actual===0&&val?.type==='receipt'){
           if(!employeeFinancial)await postNewCustomerReceipt(client,workspace,val,applied);
@@ -401,7 +409,7 @@ export class SyncService {
       // Project the four (or more) GL account cards from authoritative posted
       // journal lines before recording the one atomic sync event.
       // This also repairs proven cached-account lag from earlier POS saves.
-      await synchronizeAtomicSaleAccountCards(client,workspace,command,applied,authorizedRevisionInvoiceId,trustedInvoiceDeletion?.posted===true);
+      await synchronizeAtomicSaleAccountCards(client,workspace,command,applied,authorizedRevisionInvoiceId,trustedInvoiceDeletion?.posted===true,trustedInvoiceDeletion?.entity||'invoices');
       // A POS journal that already debits 1101/1102 must also have matching
       // cash/bank treasury movement(s). No second revenue/receipt journal.
       await settleAtomicPosPaymentTreasuries(client,workspace,command,applied);

@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import pg from 'pg';
 import {SyncService} from './sync-service.mjs';
 import {revisePostedInvoice} from './invoice-revision-service.mjs';
+import {deletePostedPurchase} from './purchase-deletion-service.mjs';
 import {generateOfficialReportPdf,generateOfficialDocumentPdf} from './official-report-renderer.mjs';
 import {renderPrintSurfacePdf} from './print-surface-pdf.mjs';
 import {decodePdfSnapshot} from './pdf-snapshot-transport.mjs';
@@ -192,7 +193,7 @@ const srv=http.createServer(async(req,res)=>{
     if(workspace!==WORKSPACE)throw new InputError('WRONG_WORKSPACE',403);
     if(req.method==='GET' && url.pathname==='/api/v1/health')
       return json(res,200,{ok:true,workspace,authMode:STRICT_AUTH?'users':'legacy',
-        features:{atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,recordManifestV1:true}},cors);
+        features:{atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,recordManifestV1:true,invoiceDeletionV1:true}},cors);
     const bearer=(req.headers.authorization||'').replace(/^Bearer /i,'');
     if(STRICT_AUTH && req.method==='POST' && url.pathname==='/api/v1/auth/login'){
       const payload=await parseBody(req,4096);
@@ -544,6 +545,13 @@ const srv=http.createServer(async(req,res)=>{
       const request=await parseBody(req,16000);
       const result=await postAccountTransfer(service,workspace,request,user.id,access);
       return json(res,200,result,cors);
+    }
+    if(req.method==='POST' && url.pathname==='/api/v1/purchases/delete'){
+      if(process.env.SYNC_ENABLE_INVOICE_REVISIONS==='0')throw new InputError('INVOICE_REVISION_MAINTENANCE_MODE',503);
+      if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
+      const request=await parseBody(req,16000);
+      const receipt=await deletePostedPurchase(service,workspace,request,user.id,access);
+      return json(res,200,{commandId:receipt.commandId,changes:safeEvent(filterEvents([{changes:receipt.changes}],access)[0],access).changes},cors);
     }
     if(req.method==='POST' && url.pathname==='/api/v1/invoices/delete'){
       if(process.env.SYNC_ENABLE_INVOICE_REVISIONS==='0')throw new InputError('INVOICE_REVISION_MAINTENANCE_MODE',503);

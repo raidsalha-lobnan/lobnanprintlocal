@@ -749,7 +749,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
         const isIncome = tx.type === 'deposit' || tx.type === 'transfer_in';
 
         let opLabel = 'حركة مالية';
-        if ((tx.referenceType as string) === 'invoice_delete') {
+        if ((tx.referenceType as string) === 'purchase_delete') {
+          opLabel = 'إلغاء سداد مشتريات';
+        } else if ((tx.referenceType as string) === 'invoice_delete') {
           opLabel = 'إلغاء تحصيل فاتورة';
         } else if (tx.referenceType === 'pos_sale' || tx.referenceType === 'invoice') {
           opLabel = 'تحصيل مبيعات';

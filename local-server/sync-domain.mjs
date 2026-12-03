@@ -7,7 +7,9 @@ export const ENTITIES = new Set([
 'warehouseOperations','roles','users','dailyEntrySheets','settings']);
 export class InputError extends Error { constructor(message, status=422, detail=null) { super(message);this.status=status;this.detail=detail; } }
 export const validId = v => typeof v==='string' && v.length>0 && v.length<=180 && !/[\/\u001f]/.test(v);
-export function validateCommand(cmd, workspace, trustedInvoiceDeletionId=null) {
+// Trust is an internal service argument, never a client-supplied command property.
+export const isTrustedDeletion=(scope,c)=>!!scope && c?.expectedVersion>0 && c?.value===null && (((scope.entity||'invoices')===c.entity&&scope.id===c.id)||(['purchases','invoices'].includes(scope.entity||'invoices')&&c.entity==='vouchers'&&scope.voucherIds?.includes(c.id)));
+export function validateCommand(cmd, workspace, trustedInvoiceDeletion=null) {
   if (!cmd || !validId(cmd.id) || cmd.workspaceId !== workspace ||
       !Array.isArray(cmd.changes) || cmd.changes.length<1 || cmd.changes.length>80)
     throw new InputError('INVALID_COMMAND');
@@ -21,7 +23,7 @@ export function validateCommand(cmd, workspace, trustedInvoiceDeletionId=null) {
     const key=c.entity+'\u001f'+c.id;
     if (seen.has(key)) throw new InputError('DUPLICATE_RECORD_IN_COMMAND');
     seen.add(key);
-    if(c.value===null && ['invoices','vouchers','journalEntries','stockMovements','purchases','purchaseReturns','salesReturns','expenses'].includes(c.entity) && !(c.entity==='invoices' && c.id===trustedInvoiceDeletionId && c.expectedVersion>0)) throw new InputError('FINANCIAL_RECORD_REQUIRES_REVERSAL');
+    if(c.value===null && ['invoices','vouchers','journalEntries','stockMovements','purchases','purchaseReturns','salesReturns','expenses'].includes(c.entity) && !isTrustedDeletion(trustedInvoiceDeletion,c)) throw new InputError('FINANCIAL_RECORD_REQUIRES_REVERSAL');
     if (c.entity==='journalEntries' && c.value) validateJournal(c.value);
     if (c.entity==='invoices' && c.value && c.expectedVersion===0) {
       const n=c.value.invoiceNumber;

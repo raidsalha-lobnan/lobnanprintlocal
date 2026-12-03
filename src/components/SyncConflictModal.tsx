@@ -526,6 +526,11 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
                               {cmd.changes.slice(0, 3).map(c => getEntityLabel(c.entity)).join('، ')}
                               {cmd.changes.length > 3 ? ` (+${cmd.changes.length - 3} سجلات)` : ''}
                             </div>
+                            {cmd.changes.filter(c=>c.entity==='invoices'||c.entity==='purchases').map(c=>{
+                              const base=cmd.baseRecords?.find(r=>r?.entity===c.entity&&r.id===c.id)?.value;
+                              const number=String(c.value?.invoiceNumber||base?.invoiceNumber||'غير متاح في الطلب المحلي');
+                              return <div key={c.id} className="mt-1 text-xs text-sky-200 break-all">رقم الفاتورة: {number} — معرّف السجل: {c.id} {c.value===null?'(طلب حذف)':''}</div>;
+                            })}
                             <div className="mt-2 rounded-lg bg-slate-900/60 border border-slate-700 p-2 text-xs">
                               <div className="font-bold text-amber-200">{explainSyncFailure(cmd.error,cmd.changes[0]?.entity).title}</div>
                               <div className="mt-1 text-slate-200">{explainSyncFailure(cmd.error,cmd.changes[0]?.entity).explanation}</div>

@@ -453,7 +453,7 @@ interface AccountingContextType {
   
   purchases: PurchaseInvoice[];
   createPurchaseInvoice: (invoice: Omit<PurchaseInvoice, 'id' | 'invoiceNumber'>&{requestId?:string}) => Promise<PurchaseInvoice>;
-  deletePurchaseInvoice: (id: string) => void;
+  deletePurchaseInvoice: (id: string) => Promise<boolean>;
   selectedPurchaseForPrint: PurchaseInvoice | null;
   setSelectedPurchaseForPrint: (purchase: PurchaseInvoice | null) => void;
 
@@ -7213,12 +7213,13 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if(!hasPermission('soft_delete')){alert('لا تملك صلاحية حذف الفواتير.');return false;}
     const target=invoices.find(inv=>inv.id===id);
     if(!target || invoiceDeletionInFlight.current.has(id))return false;
-    if(!confirm('هل أنت متأكد من حذف الفاتورة رقم ('+target.invoiceNumber+')؟ سيتم عكس الأثر المحاسبي والمخزون والدفعات المرتبطة بعد اعتماد السيرفر. تأكد من أن الدفعات الفعلية قد أُلغيت أو أُعيدت قبل تأكيد حذف فاتورة مدفوعة.'))return false;
     invoiceDeletionInFlight.current.add(id);
     try{
       const repo=unifiedRepoRef.current;
       if(!repo)throw new Error('INVOICE_DELETE_SERVER_UNAVAILABLE');
-      await repo.deleteConfirmedInvoice(id);
+      const baseline=await repo.prepareInvoiceDeletion(id);
+      if(!confirm('هل أنت متأكد من حذف الفاتورة رقم ('+String(baseline.value?.invoiceNumber||target.invoiceNumber)+') بقيمة '+String(baseline.value?.totalAmount??target.totalAmount)+'؟ سيتم عكس الأثر المحاسبي والمخزون والدفعات بعد اعتماد السيرفر. تأكد من إلغاء أو إعادة الدفعات الفعلية قبل تأكيد حذف فاتورة مدفوعة.'))return false;
+      await repo.deleteConfirmedInvoice(id,'invoices',baseline.version);
       return true;
     }catch(error){
       const raw=String(error);
@@ -7226,6 +7227,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         raw.includes('INVOICE_DELETE_PAYMENT_REVIEW_REQUIRED')?'توجد دفعات على الفاتورة؛ يلزم اعتماد تسوية التحصيل قبل الحذف.':
         raw.includes('INVOICE_DELETE_LINKED_DOCUMENT_REVIEW_REQUIRED')?'توجد مستندات مرتبطة بالفاتورة؛ يلزم مراجعتها قبل الحذف.':
         raw.includes('INVOICE_DELETE_BASELINE_REVIEW_REQUIRED')?'تعذر إثبات القيود أو حركة المخزون الأصلية. لم يُنفّذ الحذف.':
+        raw.includes('INVOICE_DELETE_VERSION_CHANGED')||raw.includes('VERSION_CONFLICT')?'تغيرت الفاتورة بعد تأكيدك. حدّث بياناتها وأعد مراجعتها قبل الحذف.':
         raw.includes('INVOICE_HAS_PENDING_LOCAL_CHANGES')?'توجد عملية محلية معلقة على الفاتورة؛ راجع طابور المزامنة أولاً.':
         'تعذر تأكيد الحذف من السيرفر. لم تُغيّر البيانات محليًا. تحقق من الاتصال والمزامنة قبل المحاولة مجددًا.';
       alert(message);
@@ -8738,8 +8740,27 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
   };
 
-  const deletePurchaseInvoice = (_id: string) => {
-    alert('لا يجوز حذف فاتورة مشتريات مرحلة؛ استخدم مرتجعًا مرتبطًا بها لعكس القيود والمخزون.');
+  const deletePurchaseInvoice = async (id: string): Promise<boolean> => {
+    if(!hasPermission('soft_delete')){alert('لا تملك صلاحية حذف الفواتير.');return false;}
+    const target=purchases.find(p=>p.id===id);
+    if(!target||invoiceDeletionInFlight.current.has(id))return false;
+    invoiceDeletionInFlight.current.add(id);
+    try{
+      const repo=unifiedRepoRef.current;
+      if(!repo)throw new Error('INVOICE_DELETE_SERVER_UNAVAILABLE');
+      const baseline=await repo.prepareInvoiceDeletion(id,'purchases');
+      if(!confirm('هل أنت متأكد من حذف فاتورة المشتريات رقم ('+String(baseline.value?.invoiceNumber||target.invoiceNumber)+') بقيمة '+String(baseline.value?.totalAmount??target.totalAmount)+'؟ سيتم عكس المخزون والقيود والدفعات الأصلية. تأكد من إلغاء العملية المالية فعليًا قبل التأكيد.'))return false;
+      await repo.deleteConfirmedInvoice(id,'purchases',baseline.version);
+      return true;
+    }catch(error){
+      const raw=String(error);
+      alert(raw.includes('PERMISSION_DENIED')?'لا تملك صلاحية حذف هذه الفاتورة أو الوصول إلى فرعها.':
+        raw.includes('PURCHASE_DELETE_REVIEW_REQUIRED')?'لم يُنفذ الحذف لأن القيود أو المخزون أو السداد الأصلي بحاجة إلى مراجعة.':
+        raw.includes('INVOICE_DELETE_VERSION_CHANGED')||raw.includes('VERSION_CONFLICT')?'تغيرت الفاتورة بعد تأكيدك. حدّث بياناتها وأعد مراجعتها قبل الحذف.':
+        raw.includes('INVOICE_HAS_PENDING_LOCAL_CHANGES')?'توجد عملية معلقة على الفاتورة؛ راجع طابور المزامنة.':
+        'تعذر تأكيد الحذف من السيرفر. لم تُغيّر البيانات محليًا؛ تحقق من المزامنة قبل المحاولة مجددًا.');
+      return false;
+    }finally{invoiceDeletionInFlight.current.delete(id);}
   };
 
   const createPurchaseReturn = async (returnData: Omit<PurchaseReturn, 'id' | 'returnNumber' | 'createdAt'>&{requestId?:string}): Promise<PurchaseReturn> => {

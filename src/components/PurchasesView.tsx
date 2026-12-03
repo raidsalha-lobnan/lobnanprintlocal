@@ -69,7 +69,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
     addInventoryItem,
     treasuries,
     createPurchaseInvoice,
-    deletePurchaseInvoice,
+    deletePurchaseInvoice, hasPermission,
     createPurchaseReturn,
     deletePurchaseReturn,
     deletePaymentVoucher,
@@ -1125,17 +1125,13 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
 
                             {emp&&<button type="button" title="كشف حساب الموظف" onClick={()=>setSelectedEmployeeForStatement(emp)} className="p-1.5 text-indigo-700"><FileText className="w-3.5 h-3.5"/></button>}
                             {/* Delete Invoice */}
-                            <button
-                              onClick={() => {
-                                if (window.confirm(`هل أنت متأكد من حذف فاتورة المشتريات رقم ${p.invoiceNumber}؟`)) {
-                                  deletePurchaseInvoice(p.id);
-                                }
-                              }}
+                            {hasPermission('soft_delete') && <button
+                              onClick={() => { void deletePurchaseInvoice(p.id); }}
                               className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
                               title="حذف الفاتورة"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            </button>}
                           </div>
                         </td>
                       </tr>

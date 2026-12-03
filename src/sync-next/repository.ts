@@ -107,13 +107,22 @@ export class UnifiedRepository {
   }
 
   /** Do not optimistically change invoice, stock or balances. The server performs the reversal. */
-  async deleteConfirmedInvoice(invoiceId:string):Promise<void>{
-    const baseline=await this.getAuthoritativeInvoiceBaseline(invoiceId);
+  async prepareInvoiceDeletion(invoiceId:string,entity:'invoices'|'purchases'='invoices'):Promise<LocalView>{
     const remote=(this.sync as any).remote;
     if(typeof remote?.deleteConfirmedInvoice!=='function')throw new Error('INVOICE_DELETE_SERVER_UNAVAILABLE');
-    const commandId='delete-invoice-'+crypto.randomUUID();
-    const receipt=await remote.deleteConfirmedInvoice({commandId,invoiceId,expectedVersion:baseline.version,confirmed:true});
-    const row=receipt?.changes?.find((c:any)=>c.entity==='invoices'&&c.id===invoiceId);
+    const baseline=entity==='invoices'?await this.getAuthoritativeInvoiceBaseline(invoiceId):
+      (await remote.fetchRecordsById([{entity,id:invoiceId,version:1}]))[0];
+    if(!baseline?.value||baseline.id!==invoiceId||!Number.isSafeInteger(baseline.version)||baseline.version<1)throw new Error('INVOICE_DELETE_AUTHORITATIVE_BASELINE_MISSING');
+    if((await this.local.pending()).some(cmd=>cmd.changes.some(c=>c.entity===entity&&c.id===invoiceId)))throw new Error('INVOICE_HAS_PENDING_LOCAL_CHANGES_REVIEW_FIRST');
+    return {id:invoiceId,value:baseline.value,version:baseline.version,pending:false};
+  }
+  async deleteConfirmedInvoice(invoiceId:string,entity:'invoices'|'purchases'='invoices',reviewedVersion:number):Promise<void>{
+    const baseline=await this.prepareInvoiceDeletion(invoiceId,entity);
+    if(baseline.version!==reviewedVersion)throw new Error('INVOICE_DELETE_VERSION_CHANGED');
+    const remote=(this.sync as any).remote;
+    const commandId='delete-'+entity+'-'+crypto.randomUUID();
+    const receipt=await remote.deleteConfirmedInvoice({commandId,invoiceId,expectedVersion:baseline.version,confirmed:true},entity);
+    const row=receipt?.changes?.find((c:any)=>c.entity===entity&&c.id===invoiceId);
     if(receipt?.commandId!==commandId||!row||row.value!==null||row.version!==baseline.version+1)throw new Error('INVOICE_DELETE_RECEIPT_MISMATCH');
     await this.local.ack(commandId,receipt.changes);
     this.sync.requestSync();

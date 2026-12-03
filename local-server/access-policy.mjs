@@ -126,7 +126,8 @@ export async function resolveAccess(pool,workspace,profile,initialAdminId=''){
     return branchScope(previous,'invoices')&&branchScope(proposed,'invoices');
   }
   function canDeleteInvoice(invoice){return !!invoice && can('soft_delete') && canRead('invoices',invoice,invoice.id);}
-  return {profile,admin,role,can,canRead,canChange,canReviseInvoice,canDeleteInvoice};
+  function canDeletePurchase(invoice){return !!invoice && can('soft_delete') && canRead('purchases',invoice,invoice.id);}
+  return {profile,admin,role,can,canRead,canChange,canReviseInvoice,canDeleteInvoice,canDeletePurchase};
 }
 
 export function filterSnapshot(snapshot,access){
@@ -138,7 +139,7 @@ export function filterEvents(events,access){
   return events.map(event=>({...event,changes:event.changes.filter(change=>
     // Legacy events lack a branch snapshot on tombstones: do not disclose
     // deleted record identities to a user whose branch cannot be verified.
-    (change.value !== null || access.admin || (change.entity==='invoices' && change.deletionScope && access.canRead(change.entity,change.deletionScope,change.id))) &&
+    (change.value !== null || access.admin || (['invoices','purchases','vouchers'].includes(change.entity) && change.deletionScope && access.canRead(change.entity,change.deletionScope,change.id))) &&
     access.canRead(change.entity,change.value===null && change.deletionScope ? change.deletionScope : change.value,change.id))}));
 }
 

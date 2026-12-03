@@ -46,15 +46,22 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
     {entity:'invoices',id:request.invoiceId,expectedVersion:request.expectedVersion,actualVersion:actual});
   let invoice=stored.value,proposed=request.proposed;
   const originalSnapshot=invoice;
+  let deletionVouchers=[],deletionVoucherIds=[];
   if(deleteConfirmed){
    if(!access?.canDeleteInvoice?.(invoice))throw new InputError('INVOICE_DELETE_PERMISSION_DENIED',403);
-   const refs=(await client.query("SELECT entity,record_id FROM sync_records WHERE workspace=$1 AND entity IN ('salesReturns','vouchers','printOrders','debtClearings','treasuryTransactions') AND value IS NOT NULL AND (value->>'invoiceId'=$2 OR value->>'referenceInvoiceId'=$2 OR value->>'sourceInvoiceId'=$2 OR value->>'associatedInvoiceId'=$2 OR value->>'relatedDocId'=$2 OR value->>'referenceId'=$2) LIMIT 1",[workspace,invoice.id])).rows;
+   const refs=(await client.query("SELECT entity,record_id FROM sync_records WHERE workspace=$1 AND entity IN ('salesReturns','printOrders','debtClearings','treasuryTransactions') AND value IS NOT NULL AND (value->>'invoiceId'=$2 OR value->>'referenceInvoiceId'=$2 OR value->>'sourceInvoiceId'=$2 OR value->>'associatedInvoiceId'=$2 OR value->>'relatedDocId'=$2 OR value->>'referenceId'=$2) LIMIT 1",[workspace,invoice.id])).rows;
    if(refs.length)throw new InputError('INVOICE_DELETE_LINKED_DOCUMENT_REVIEW_REQUIRED',409);
+   deletionVouchers=(await client.query("SELECT record_id AS id,version,value FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND value IS NOT NULL AND (value->>'invoiceId'=$2 OR value->>'referenceInvoiceId'=$2 OR value->>'sourceInvoiceId'=$2 OR value->>'relatedDocId'=$2 OR value->>'referenceId'=$2)",[workspace,invoice.id])).rows;
+   if(deletionVouchers.length){
+    if(deletionVouchers.some(v=>v.value?.relatedDocType!=='sale'||v.value?.relatedDocId!==invoice.id||!v.id.startsWith('vch-mini-')))throw new InputError('INVOICE_DELETE_LINKED_DOCUMENT_REVIEW_REQUIRED',409);
+    const postedVouchers=(await client.query("SELECT record_id FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=ANY($2::text[]) LIMIT 1",[workspace,deletionVouchers.map(v=>v.id)])).rows;
+    if(postedVouchers.length)throw new InputError('INVOICE_DELETE_LINKED_DOCUMENT_REVIEW_REQUIRED',409);
+   }
    proposed={...invoice,items:[],subtotal:0,discountTotal:0,taxRate:0,taxAmount:0,additionalCharges:0,totalAmount:0,baseTotalAmount:0,paidAmount:0,basePaidAmount:0,remainingAmount:0,baseRemainingAmount:0,cashPaidAmount:0,bankPaidAmount:0,cashBaseAmount:0,bankBaseAmount:0};
   }
   const saveDeletion=async(command,posted)=>{
-   const receipt=await service.pushInTx(workspace,command,actorId,client,invoice.id,false,null,{id:invoice.id,posted});
-   const deletionAudit={invoice:originalSnapshot,actorId,deletedAt:new Date().toISOString(),reason:'user-confirmed deletion'};
+   const receipt=await service.pushInTx(workspace,command,actorId,client,invoice.id,false,null,{entity:'invoices',id:invoice.id,posted,voucherIds:deletionVoucherIds,branchId:invoice.branchId,companyId:invoice.companyId});
+   const deletionAudit={invoice:originalSnapshot,vouchers:deletionVouchers.map(v=>v.value),actorId,actorName:access.profile?.fullName||access.profile?.username||actorId,deletedAt:new Date().toISOString(),reason:'user-confirmed deletion'};
    await client.query('INSERT INTO sync_invoice_revision_requests(workspace,request_id,invoice_id,request_fingerprint,actor_id,receipt) VALUES($1,$2,$3,$4,$5,$6)',[workspace,request.commandId,invoice.id,hash,actorId,JSON.stringify({...receipt,deletionAudit})]);
    return receipt;
   };
@@ -383,7 +390,8 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
   let deletionPaymentChanges=[];
   if(deleteConfirmed){
    const treasuryRows=(await client.query("SELECT record_id AS id,version,value FROM sync_records WHERE workspace=$1 AND entity='treasuries' AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(value->'transactions')='array' THEN value->'transactions' ELSE '[]'::jsonb END) tx WHERE tx->>'referenceId'=$2 OR ((tx->>'referenceId' IS NULL OR tx->>'referenceId'='') AND tx->>'voucherNumber'=ANY($3::text[])))",[workspace,invoice.id,[invoice.invoiceNumber,invoice.tempInvoiceNumber,'TEMP-'+invoice.id].filter(Boolean)])).rows;
-   deletionPaymentChanges=buildVerifiedInvoiceDeletionPayments({invoice,paymentDeltas:plan.paymentDeltas,treasuryRows,commandId:request.commandId,now:new Date().toISOString()});
+   const payment=buildVerifiedInvoiceDeletionPayments({invoice,paymentDeltas:plan.paymentDeltas,treasuryRows,vouchers:deletionVouchers,commandId:request.commandId,now:new Date().toISOString()});
+   deletionPaymentChanges=payment.changes;deletionVoucherIds=payment.voucherIds;
    plan={...plan,paymentDeltas:{}};
   }
   const treasuryCodes=Object.keys(plan.paymentDeltas||{}).filter(
@@ -411,7 +419,21 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
    };
   }
   command.workspaceId=workspace;
-  if(deleteConfirmed){command.changes[0].value=null;command.changes.push(...deletionPaymentChanges);return saveDeletion(command,true);}
+  if(deleteConfirmed){
+   command.changes[0].value=null;
+   for(const c of command.changes){
+    if(['journalEntries','stockMovements'].includes(c.entity)&&c.value){c.value={...c.value,date:new Date().toISOString().slice(0,10),...(invoice.branchId?{branchId:invoice.branchId}:{}),...(invoice.companyId?{companyId:invoice.companyId}:{})};}
+    if(c.entity==='inventory'&&registeredWarehouseCount>1){
+     const before=inventoryById.get(c.id)?.value,stocks=c.value.warehouseStocks;
+     if(!before?.warehouseStock||!stocks||registeredWarehouses.some(w=>!w.value?.name)||new Set(registeredWarehouses.map(w=>w.value.name)).size!==registeredWarehouseCount)throw new InputError('INVOICE_DELETE_BASELINE_REVIEW_REQUIRED',409,{reason:'MULTI_WAREHOUSE_STOCK_UNPROVEN'});
+     const next={...before.warehouseStock};
+     for(const w of registeredWarehouses){const name=w.value.name;const prior=Number(before.warehouseStocks?.[name]??0),registered=Number(before.warehouseStock[w.id]??0);if(!Number.isFinite(prior)||!Number.isFinite(registered)||Math.abs(prior-registered)>0.000001)throw new InputError('INVOICE_DELETE_BASELINE_REVIEW_REQUIRED',409,{reason:'MULTI_WAREHOUSE_CACHE_MISMATCH'});next[w.id]=Number(stocks[name]??0);}
+     if(Object.keys(next).some(k=>!registeredWarehouses.some(w=>w.id===k))||Math.abs(Object.values(next).reduce((n,v)=>n+v,0)-c.value.stockQuantity)>0.000001)throw new InputError('INVOICE_DELETE_BASELINE_REVIEW_REQUIRED',409,{reason:'MULTI_WAREHOUSE_TOTAL_MISMATCH'});
+     c.value.warehouseStock=next;
+    }
+   }
+   command.changes.push(...deletionPaymentChanges);return saveDeletion(command,true);
+  }
   // The server is the only caller allowed to approve this revision bypass.
   const receipt=await service.pushInTx(workspace,command,actorId,client,invoice.id);
   await client.query(
