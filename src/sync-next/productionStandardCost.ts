@@ -5,6 +5,8 @@
 export type ProductionComponentInput = Readonly<{
   itemId: string; inputQuantity: number; outputQuantity: number;
   standardUnitCost: number;
+  /** Optional manual estimated cost of this raw material per finished unit. */
+  estimatedCostPerOutput?: number;
 }>;
 export type ProductionCostVersion = Readonly<{
   itemId: string; versionId: string; effectiveAt: string;
@@ -36,7 +38,8 @@ export function validateProductionVersion(v: ProductionCostVersion): void {
       fail('PRODUCTION_COST_INVALID_COMPONENT');
     if (!finite(c.inputQuantity) || c.inputQuantity <= 0 ||
         !finite(c.outputQuantity) || c.outputQuantity <= 0 ||
-        !finite(c.standardUnitCost) || c.standardUnitCost < 0)
+        !finite(c.standardUnitCost) || c.standardUnitCost < 0 ||
+        (c.estimatedCostPerOutput !== undefined && (!finite(c.estimatedCostPerOutput) || c.estimatedCostPerOutput < 0)))
       fail('PRODUCTION_COST_INVALID_COMPONENT_VALUE');
     seen.add(c.itemId);
   }
@@ -84,7 +87,7 @@ export function calculateProductionConsumption(snapshot: ProductionCostSnapshot,
     const stockQuantity=rounded(raw,6);
     if(raw>0 && stockQuantity===0) fail('PRODUCTION_COST_BELOW_STOCK_PRECISION');
     return {itemId:c.itemId,quantity:stockQuantity,standardUnitCost:c.standardUnitCost,
-      totalCost:rounded(stockQuantity*c.standardUnitCost,2)};
+      totalCost:rounded(c.estimatedCostPerOutput === undefined ? stockQuantity*c.standardUnitCost : quantity*c.estimatedCostPerOutput,2)};
   });
   return {components,totalCost:rounded(components.reduce((n,c)=>n+c.totalCost,0),2)};
 }

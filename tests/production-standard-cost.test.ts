@@ -42,3 +42,20 @@ test('zero standard cost allowed and rounded differences telescope',()=>{
  const nonzero=captureProductionCost([{...zero,components:[{...zero.components[0],standardUnitCost:1}]}],'printed',a);
  assert.equal(productionRevisionDelta(nonzero,0,1).totalCostDelta+productionRevisionDelta(nonzero,1,3).totalCostDelta,1);
 });
+
+test('manual estimated cost overrides calculation, without changing raw consumption or older snapshots',()=>{
+ const original=captureProductionCost([recipe],'printed',a);
+ const history=appendProductionVersion([recipe],{...recipe,versionId:'manual',effectiveAt:b,
+  components:recipe.components.map(c=>({...c,estimatedCostPerOutput:c.itemId==='ink'?0.25:undefined}))});
+ const manual=captureProductionCost(history,'printed',b);
+ assert.equal(calculateProductionConsumption(manual,1).totalCost,70.75);
+ assert.equal(calculateProductionConsumption(manual,100).components[1].quantity,0.1);
+ assert.equal(calculateProductionConsumption(manual,100).components[1].totalCost,25);
+ assert.equal(calculateProductionConsumption(original,100).totalCost,7060);
+ assert.equal(productionRevisionDelta(manual,10,20).totalCostDelta,707.5);
+});
+test('manual zero is distinct from automatic; negative or nonfinite manual cost is rejected',()=>{
+ const withManual=(n:number)=>({...recipe,components:[{...recipe.components[0],estimatedCostPerOutput:n}]});
+ assert.equal(calculateProductionConsumption(captureProductionCost([withManual(0)],'printed',a),1).totalCost,0);
+ for(const n of [-1,NaN,Infinity])assert.throws(()=>captureProductionCost([withManual(n)],'printed',a),/INVALID_COMPONENT_VALUE/);
+});
