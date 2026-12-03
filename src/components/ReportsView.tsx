@@ -2006,11 +2006,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
             </div>
 
             <div className="space-y-1 px-2 text-xs">
-              <div className="font-bold border-b py-1">??????? ???? ??????? ??????? ????? ?????</div>
+              <div className="font-bold border-b py-1">الإيرادات الأخرى وخصومات التسوية وفروق العملات</div>
               {renderFinancialRows(financialTotals.otherRevenue)}
               {renderFinancialRows(financialTotals.settlementDiscounts)}
-              <div className="flex justify-between"><span>????? ???? ?????</span><span>{fxGains.toFixed(2)}</span></div>
-              <div className="flex justify-between"><span>????? ???? ?????</span><span>{fxLosses.toFixed(2)}</span></div>
+              <div className="flex justify-between"><span>أرباح فروق العملة</span><span>{fxGains.toFixed(2)}</span></div>
+              <div className="flex justify-between"><span>خسائر فروق العملة</span><span>{fxLosses.toFixed(2)}</span></div>
             </div>
             <div className="bg-slate-900 text-white p-2.5 rounded flex justify-between text-xs font-bold">
               <span>صافي الربح للفترة (Net Profit):</span>
@@ -2041,11 +2041,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
               </h4>
               <div className="space-y-1 text-xs">
                 {renderFinancialRows(financialTotals.assetCurrent)}
-                <div className="flex justify-between border-t font-bold"><span>?????? ?????????</span><span>{totalCurrentAssets.toFixed(2)}</span></div>
+                <div className="flex justify-between border-t font-bold"><span>إجمالي الأصول المتداولة</span><span>{totalCurrentAssets.toFixed(2)}</span></div>
                 {renderFinancialRows(financialTotals.assetFixed)}
-                <div className="flex justify-between border-t font-bold"><span>?????? ???????</span><span>{totalFixedAssets.toFixed(2)}</span></div>
-                {financialTotals.otherAssets.length>0&&<><div className="font-bold border-t">???? ????</div>{renderFinancialRows(financialTotals.otherAssets)}</>}
-                <div className="flex justify-between bg-blue-50 border p-2 rounded font-bold"><span>?????? ??????</span><span>{totalAssets.toFixed(2)} {settings.currency}</span></div>
+                <div className="flex justify-between border-t font-bold"><span>إجمالي الأصول الثابتة</span><span>{totalFixedAssets.toFixed(2)}</span></div>
+                {financialTotals.otherAssets.length>0&&<><div className="font-bold border-t">أصول أخرى</div>{renderFinancialRows(financialTotals.otherAssets)}</>}
+                <div className="flex justify-between bg-blue-50 border p-2 rounded font-bold"><span>إجمالي الأصول</span><span>{totalAssets.toFixed(2)} {settings.currency}</span></div>
               </div>
             </div>
 
@@ -2055,12 +2055,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
               </h4>
               <div className="space-y-1 text-xs">
                 {renderFinancialRows(financialTotals.liabilities)}
-                <div className="flex justify-between border-t font-bold"><span>?????? ??????????</span><span>{totalLiabilities.toFixed(2)}</span></div>
+                <div className="flex justify-between border-t font-bold"><span>إجمالي الالتزامات</span><span>{totalLiabilities.toFixed(2)}</span></div>
                 {renderFinancialRows(financialTotals.equity)}
-                <div className="flex justify-between"><span>????? ?????? ?????????</span><span>{netProfit.toFixed(2)}</span></div>
-                <div className="flex justify-between border-t font-bold"><span>?????? ???? ???????</span><span>{totalEquity.toFixed(2)}</span></div>
-                <div className="flex justify-between bg-blue-50 border p-2 rounded font-bold"><span>?????????? ????? ???????</span><span>{(totalLiabilities+totalEquity).toFixed(2)} {settings.currency}</span></div>
-                <div className={'flex justify-between font-bold '+(Math.abs(financialTotals.balanceDifference)>.005?'text-rose-700':'text-emerald-700')}><span>??? ?????????</span><span>{financialTotals.balanceDifference.toFixed(2)}</span></div>
+                <div className="flex justify-between"><span>صافي الربح أو الخسارة</span><span>{netProfit.toFixed(2)}</span></div>
+                <div className="flex justify-between border-t font-bold"><span>إجمالي حقوق الملكية</span><span>{totalEquity.toFixed(2)}</span></div>
+                <div className="flex justify-between bg-blue-50 border p-2 rounded font-bold"><span>إجمالي الخصوم وحقوق الملكية</span><span>{(totalLiabilities+totalEquity).toFixed(2)} {settings.currency}</span></div>
+                <div className={'flex justify-between font-bold '+(Math.abs(financialTotals.balanceDifference)>.005?'text-rose-700':'text-emerald-700')}><span>فرق الميزانية</span><span>{financialTotals.balanceDifference.toFixed(2)}</span></div>
               </div>
             </div>
           </div>
