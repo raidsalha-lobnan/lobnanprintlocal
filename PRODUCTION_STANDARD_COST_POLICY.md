@@ -6,3 +6,5 @@ Activation requires a single verified posting contract across new sales, existin
 Before enabling authoring, add immutable version storage, validation of raw material identity and prevention of nested cycles, a catalog editor and authorization, sync conflict protection, and integration tests in PostgreSQL, local outbox, and every client. Allow negative stock and zero standard cost. No retrospective repair is authorized by this change.
 
 Manual estimated cost per finished unit is supported for each component; when omitted, the cost is calculated from the raw unit cost and consumption ratio. A manual zero is a valid explicit override. The stock consumption ratio remains independent of the manual estimate, and both are frozen in the invoice cost snapshot. No live posting path is enabled by this policy.
+
+The inventory form can save an optional productionRecipeDraft for a future activation. It is explicitly labelled inactive and is not a cost version, does not overwrite purchasePrice, and has no effect on posting. An empty manual estimate means automatic; a manual zero remains zero.

@@ -1,3 +1,5 @@
+import {ProductionRecipeDraftEditor} from './ProductionRecipeDraftEditor';
+import {validateProductionVersion,type ProductionComponentInput} from '../sync-next/productionStandardCost';
 import {UnitsOfMeasureSettings} from './settings/UnitsOfMeasureSettings';
 import {resolveInventoryUnit} from '../utils/catalogUnitIdentity';
 import {itemCustomerPriceRows} from '../utils/customerItemPricing';
@@ -158,6 +160,7 @@ export const InventoryView: React.FC = () => {
   const [formCategory, setFormCategory] = useState<ItemCategory>('stationery');
   const [formUnit, setFormUnit] = useState('حبة');
   const [formPurchasePrice, setFormPurchasePrice] = useState<number | string>('');
+  const [formProductionDraft,setFormProductionDraft]=useState<ProductionComponentInput[]>([]);
   const [formSellingPrice, setFormSellingPrice] = useState<number | string>('');
   const [formSellingPrice2, setFormSellingPrice2] = useState<number | string>('');
   const [formSellingPrice3, setFormSellingPrice3] = useState<number | string>('');
@@ -454,6 +457,7 @@ export const InventoryView: React.FC = () => {
     const defaultUnit = settings.unitsOfMeasure?.find(u => u.isDefault) || settings.unitsOfMeasure?.[0];
     setFormUnit(defaultUnit?.symbol || defaultUnit?.name || '');
     setFormPurchasePrice('');
+    setFormProductionDraft([]);
     setFormSellingPrice('');
     setFormSellingPrice2('');
     setFormSellingPrice3('');
@@ -529,6 +533,7 @@ export const InventoryView: React.FC = () => {
     setFormCategory(it.category);
     setFormUnit(it.unit);
     setFormPurchasePrice(it.purchasePrice);
+    setFormProductionDraft((it.productionRecipeDraft||[]).map(c=>({...c})));
     setFormSellingPrice(it.sellingPrice);
     setFormSellingPrice2(it.sellingPrice2 !== undefined && it.sellingPrice2 > 0 ? it.sellingPrice2 : '');
     setFormCustomerSpecialPrices(itemCustomerPriceRows(it,customers));
@@ -599,6 +604,17 @@ export const InventoryView: React.FC = () => {
   const handleSaveItem = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim()) return;
+    if(formProductionDraft.length){
+      try {
+        validateProductionVersion({itemId:editingItem?.id||'new-item',versionId:'draft',effectiveAt:new Date().toISOString(),components:formProductionDraft});
+        if(formProductionDraft.some(c=>!inventory.some(raw=>raw.id===c.itemId)))throw Error('missing raw item');
+      }catch{
+        alert('يرجى التحقق من الخامات وكميات الاستهلاك والتكلفة التقديرية. لا يمكن تكرار الخامة أو ربط الصنف بنفسه.');
+        return;
+      }
+    }
+    const productionDraftPatch=JSON.stringify(formProductionDraft)===JSON.stringify(editingItem?.productionRecipeDraft||[])
+      ?{}:{productionRecipeDraft:formProductionDraft.map(c=>({...c}))};
     if (!allCategories.some(category => category.id === formCategory)) {
       alert('هذا التصنيف غير معتمد. اختر مجموعة معتمدة من القائمة.');
       return;
@@ -638,6 +654,7 @@ export const InventoryView: React.FC = () => {
 
     if (editingItem) {
       updateInventoryItem(editingItem.id, {
+        ...productionDraftPatch,
         name: formName,
         code: trimmedCode,
         barcode: formBarcode.trim(),
@@ -661,6 +678,7 @@ export const InventoryView: React.FC = () => {
       });
     } else {
       const createdItem = addInventoryItem({
+        ...productionDraftPatch,
         code: trimmedCode,
         // This screen's SKU field is read-only and always program-generated.
         // Preserve that provenance even when another device has already
@@ -1640,6 +1658,7 @@ export const InventoryView: React.FC = () => {
                 </div>
               </div>
 
+              <ProductionRecipeDraftEditor itemId={editingItem?.id} inventory={inventory} value={formProductionDraft} onChange={setFormProductionDraft} sellingPrice={Number(formSellingPrice)||0}/>
               {/* سعر خاص لعميل معين */}
               <div className="bg-amber-50/60 rounded-xl p-3 border border-amber-200 space-y-2.5">
                 <div className="flex items-center justify-between">

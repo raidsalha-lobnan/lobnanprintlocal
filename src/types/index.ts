@@ -108,6 +108,8 @@ export interface CustomerSpecialPrice {
 }
 
 export interface InventoryItem {
+  /** Draft only: not a posting instruction until the verified production workflow is enabled. */
+  productionRecipeDraft?: import('../sync-next/productionStandardCost').ProductionComponentInput[];
   id: string;
   code: string;
   legacyCodes?: string[]; // Immutable previous SKU codes, reserved for historic lookup and scanning.
