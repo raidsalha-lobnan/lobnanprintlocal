@@ -1,3 +1,4 @@
+import {purchaseTreasuryLabels} from '../utils/purchaseTreasuryLabels';
 import {sortPartiesByCode} from '../utils/partyUtils';
 import {isCashSupplier} from '../utils/cashSupplier';
 import {CashierOperationButton} from './pos/CashierOperationButton';
@@ -995,6 +996,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                   <th className="p-3 font-mono">المدفوع</th>
                   <th className="p-3 font-mono">المتبقي آجل</th>
                   <th className="p-3">طريقة الصرف</th>
+                  <th className="p-3 min-w-[120px]">الصندوق المصروف منه</th>
                   <th className="p-3">حالة السداد</th>
                   <th className="p-3 text-center">الإجراءات</th>
                 </tr>
@@ -1002,7 +1004,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {filteredPurchases.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="p-8 text-center text-slate-400">
+                    <td colSpan={11} className="p-8 text-center text-slate-400">
                       لا توجد فواتير مشتريات مسجلة
                     </td>
                   </tr>
@@ -1013,6 +1015,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                     const baseTotal = p.baseTotalAmount ?? p.totalAmount * (p.exchangeRate || 1);
                     const basePaid = p.basePaidAmount ?? p.paidAmount * (p.exchangeRate || 1);
                     const remaining = Math.max(0, baseTotal - basePaid);
+                    const treasuryLabels=purchaseTreasuryLabels(p,treasuries,vouchers);
                     const isFullyPaid = remaining <= 0.01;
                     const isPartiallyPaid = basePaid > 0 && remaining > 0.01;
 
@@ -1072,6 +1075,11 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                           <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-medium">
                             {(p.cashBasePaidAmount||0)>0&&(p.bankBasePaidAmount||0)>0?'نقداً + بنكي':p.paymentMethod === 'cash' ? 'نقداً (صندوق)' : p.paymentMethod === 'bank_transfer' ? 'تحويل بنكي' : 'آجل على الحساب'}
                           </span>
+                        </td>
+
+                        {/* Actual disbursement treasury */}
+                        <td className="p-3 text-[11px] font-medium text-slate-700" title={treasuryLabels.join(" / ")}>
+                          {treasuryLabels.length?treasuryLabels.map((name,i)=><div key={i}>{name}</div>):<span className="text-slate-400">—</span>}
                         </td>
 
                         {/* Status */}
