@@ -18,7 +18,7 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
   onClose,
   supplierToEdit
 }) => {
-  const { parties, addParty, updateParty, settings } = useAccounting();
+  const { parties, addParty, savePartyProfile, settings } = useAccounting();
 
   const [name, setName] = useState('');
   const [parentId,setParentId]=useState('');
@@ -51,7 +51,7 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
         setCommercialRegister(supplierToEdit.commercialRegister || '');
         setCity(supplierToEdit.city || '');
         setAddress(supplierToEdit.address || '');
-        const manualOpBal = supplierToEdit.openingBalance !== undefined ? supplierToEdit.openingBalance : 0;
+        const manualOpBal = supplierToEdit.openingBalance ?? Math.abs((supplierToEdit as Party&{initialBalance?:number}).initialBalance??0);
         setOpeningBalance(manualOpBal);
         setOpeningBalanceType(supplierToEdit.openingBalanceType || 'credit');
         setOpeningBalanceDate(supplierToEdit.openingBalanceDate || new Date().toISOString().split('T')[0]);
@@ -86,7 +86,7 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
     try{
 
     if (supplierToEdit) {
-      updateParty(supplierToEdit.id, {
+      const saved=await savePartyProfile(supplierToEdit.id, {
         name: name.trim(),
         phone: phone.trim(),
         email: email.trim(),
@@ -100,6 +100,7 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
         openingBalanceDate,
         notes: notes.trim()
       });
+      if(!saved)return;
     } else {
       const createdSupplier = await addParty({
         type: 'supplier',

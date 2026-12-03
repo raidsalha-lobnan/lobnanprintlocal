@@ -42,7 +42,7 @@ export const QuickAddPartyModal: React.FC<QuickAddPartyModalProps> = ({
   lockType = false,
   onSuccess
 }) => {
-  const { parties, addParty, updateParty, employees, unifiedRepository, refreshEmployeeDirectory } = useAccounting();
+  const { parties, addParty, savePartyProfile, employees, unifiedRepository, refreshEmployeeDirectory } = useAccounting();
 
   const [targetType, setTargetType] = useState<'customer' | 'supplier' | 'employee'>(initialType);
   const [name, setName] = useState('');
@@ -89,7 +89,7 @@ export const QuickAddPartyModal: React.FC<QuickAddPartyModalProps> = ({
         setTaxNumber(partyToEdit.taxNumber || '');
         setCommercialRegister(partyToEdit.commercialRegister || '');
         setCreditLimit(partyToEdit.creditLimit !== undefined ? partyToEdit.creditLimit : 5000);
-        setOpeningBalance(partyToEdit.openingBalance || 0);
+        setOpeningBalance(partyToEdit.openingBalance ?? Math.abs((partyToEdit as Party&{initialBalance?:number}).initialBalance??0));
         setOpeningBalanceType(partyToEdit.openingBalanceType || (partyToEdit.type === 'supplier' ? 'credit' : 'debit'));
         setNotes(partyToEdit.notes || '');
         setErrorMessage(null);
@@ -145,8 +145,9 @@ export const QuickAddPartyModal: React.FC<QuickAddPartyModalProps> = ({
     }
 
     if (partyToEdit) {
+      saveInFlightRef.current=true;setSavingEntry(true);
       try {
-      updateParty(partyToEdit.id, {
+      const saved=await savePartyProfile(partyToEdit.id, {
         name: trimmedName,
         type: partyToEdit.type,
         phone: phone.trim(),
@@ -156,13 +157,15 @@ export const QuickAddPartyModal: React.FC<QuickAddPartyModalProps> = ({
         taxNumber: taxNumber.trim(),
         commercialRegister: commercialRegister.trim(),
         creditLimit: Number(creditLimit) || 0,
+        ...(!isSubCustomer?{openingBalance:Number(openingBalance)||0,openingBalanceType}:{}),
         notes: notes.trim()
       });
+      if(!saved)return;
       onSuccess({ id: partyToEdit.id, name: trimmedName, code: partyToEdit.code, phone: phone.trim() });
       onClose();
       } catch (err: any) {
         setErrorMessage(err?.message || 'تعذر تعديل بيانات العميل.');
-      }
+      }finally{saveInFlightRef.current=false;setSavingEntry(false);}
       return;
     }
 

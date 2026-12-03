@@ -41,6 +41,44 @@ var isCashCustomerParty = (partyOrIdOrName, code, name) => {
   return false;
 };
 
+// src/utils/customerItemPricing.ts
+var normalized = (value) => value?.trim().toLowerCase() || "";
+var valid = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0;
+function profileSpecialPrice(item, party) {
+  const prices = party?.specialPrices;
+  if (!prices) return void 0;
+  const keys = [item.id, item.code, item.barcode, item.name].filter(Boolean);
+  for (const key of keys) {
+    if (valid(prices[key])) return prices[key];
+  }
+  for (const key of keys) {
+    const match = Object.keys(prices).find((k) => normalized(k) === normalized(key));
+    if (match !== void 0 && valid(prices[match])) return prices[match];
+  }
+  return void 0;
+}
+function itemSpecialPrice(item, party, identifier) {
+  const id = party?.id || identifier, code = normalized(party?.code), name = normalized(party?.name || identifier);
+  const rows = (item.customerSpecialPrices || []).filter((row) => !isCashCustomerParty(row.customerId, row.customerCode, row.customerName) && valid(row.price));
+  return rows.find((row) => row.customerId === id || row.customerId === identifier) || rows.find((row) => code && normalized(row.customerCode) === code) || rows.find((row) => name && (normalized(row.customerName) === name || normalized(row.customerId) === name)) || rows.find((row) => party?.phone && row.customerName?.trim() === party.phone.trim());
+}
+var matchesParty = (row, party) => row.customerId === party.id || (!row.customerId || row.customerId === party.code || normalized(row.customerId) === normalized(party.name)) && (!!party.code && normalized(row.customerCode) === normalized(party.code) || normalized(row.customerName) === normalized(party.name)) || !!party.code && normalized(row.customerCode) === normalized(party.code) && !row.customerId;
+function mirrorPartyPrices(party, inventory, now) {
+  if (isCashCustomerParty(party)) return [];
+  const changed = [];
+  for (const item of inventory) {
+    const rows = item.customerSpecialPrices || [];
+    const matches = rows.filter((row) => matchesParty(row, party) || !!itemSpecialPrice({ ...item, customerSpecialPrices: [row] }, party, party.id));
+    const price = profileSpecialPrice(item, party);
+    if (price === void 0 && !matches.length) continue;
+    if (price !== void 0 && matches.length === 1 && matches[0].price === price && matches[0].customerId === party.id && matches[0].customerCode === party.code && matches[0].customerName === party.name) continue;
+    const next = rows.filter((row) => !matches.includes(row));
+    if (price !== void 0) next.push({ ...matches[0], customerId: party.id, customerCode: party.code, customerName: party.name, price, updatedAt: now });
+    changed.push({ ...item, customerSpecialPrices: next });
+  }
+  return changed;
+}
+
 // src/sync-next/types.ts
 var recordKey = (entity, id) => `${entity}${id}`;
 function validateChanges(changes) {
@@ -91,6 +129,25 @@ function signedPartyOpening(p) {
   if (!["customer", "supplier"].includes(p.type) || !validDate(p.openingBalanceDate)) fail("PARTY_OPENING_CLASSIFICATION_REQUIRED");
   return p.openingBalanceType === "credit" || !p.openingBalanceType && p.type === "supplier" ? -n : n;
 }
+var profileStrings = ["name", "phone", "email", "taxNumber", "commercialRegister", "contactPerson", "city", "address", "notes"];
+function applyPartyProfile(p, patch) {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) fail("PARTY_PROFILE_INVALID");
+  for (const [k, v] of Object.entries(patch)) {
+    if (profileStrings.includes(k)) {
+      if (typeof v !== "string" || v.length > 1e4 || k === "name" && !v.trim()) fail("PARTY_PROFILE_INVALID");
+    } else if (k === "creditLimit") {
+      if (typeof v !== "number" || !Number.isFinite(v) || v < 0) fail("PARTY_PROFILE_INVALID");
+    } else if (k === "specialPrices") {
+      if (!v || typeof v !== "object" || Array.isArray(v) || Object.entries(v).some(([key, price]) => !key || ["__proto__", "constructor", "prototype"].includes(key) || typeof price !== "number" || !Number.isFinite(price) || price < 0)) fail("PARTY_PROFILE_INVALID");
+    } else fail("PARTY_PROFILE_FIELD_NOT_ALLOWED");
+  }
+  return { ...p, ...patch };
+}
+function partyProfileChanges(p, patch, inventory, now) {
+  const merged = applyPartyProfile(p, patch);
+  const items = Object.prototype.hasOwnProperty.call(patch, "specialPrices") ? mirrorPartyPrices(merged, inventory, now) : [];
+  return [{ entity: "parties", id: p.id, value: JSON.parse(JSON.stringify(merged)) }, ...items.map((value) => ({ entity: "inventory", id: value.id, value: JSON.parse(JSON.stringify(value)) }))];
+}
 var partyOpeningCommandId = (r) => "party-opening-" + r.id;
 function buildPartyOpeningPosting(rows, r, newParty) {
   if (!/^[a-zA-Z0-9-]{1,80}$/.test(r.id) || !validDate(r.date) || !Number.isFinite(Date.parse(r.now)) || r.date !== r.now.slice(0, 10)) fail("PARTY_OPENING_REQUEST_INVALID");
@@ -131,6 +188,7 @@ function buildPartyOpeningPosting(rows, r, newParty) {
   }
   const sources = [];
   let correctedParty;
+  let profileChanges = [];
   let arDelta = 0, apDelta = 0;
   if (r.kind === "new") {
     if (r.correction !== void 0 || !newParty || typeof newParty.name !== "string" || !newParty.name.trim() || newParty.id !== r.partyId || ps.some((x) => x.id === r.partyId) || (rows.parties || []).some((x) => x.id === r.partyId)) fail("PARTY_OPENING_NEW_ID_INVALID");
@@ -172,6 +230,10 @@ function buildPartyOpeningPosting(rows, r, newParty) {
     if (!delta2) fail("PARTY_OPENING_NOTHING_TO_POST");
     correctedParty = { ...p.value, openingBalance: money(amount), openingBalanceType: c.side, openingBalanceDate: c.sourceDate, balance: money(cents(p.value.balance) + delta2) };
     if (p.value.initialBalance !== void 0) correctedParty.initialBalance = money(amount);
+    if (c.profile !== void 0) {
+      profileChanges = partyProfileChanges(correctedParty, c.profile, live("inventory").map((x) => x.value), r.now);
+      correctedParty = profileChanges[0].value;
+    }
     sources.push({ partyId: p.id, type: p.value.type, sourceDate: c.sourceDate, signedMinor: delta2, name: p.value.name, beforeMinor: before, afterMinor: after });
   } else fail("PARTY_OPENING_REQUEST_INVALID");
   if (!sources.length) fail("PARTY_OPENING_NOTHING_TO_POST");
@@ -187,7 +249,10 @@ function buildPartyOpeningPosting(rows, r, newParty) {
   const changes = [];
   const add = (entity, id, value) => changes.push({ entity, id, value: JSON.parse(JSON.stringify(value)) });
   if (r.kind === "new") add("parties", newParty.id, newParty);
-  if (r.kind === "correct") add("parties", correctedParty.id, correctedParty);
+  if (r.kind === "correct") {
+    add("parties", correctedParty.id, correctedParty);
+    for (const change of profileChanges.slice(1)) add(change.entity, change.id, change.value);
+  }
   if (arDelta) add("accounts", ar.id, { ...ar.value, balance: money(cents(ar.value.balance) + arDelta) });
   if (apDelta) add("accounts", ap.id, { ...ap.value, balance: money(cents(ap.value.balance) - apDelta) });
   if (delta) add("accounts", equity.id, { ...equity.value, balance: money(cents(equity.value.balance) + delta) });
@@ -198,7 +263,9 @@ function buildPartyOpeningPosting(rows, r, newParty) {
 export {
   OPENING_EQUITY_CODE,
   OPENING_EQUITY_NAME,
+  applyPartyProfile,
   buildPartyOpeningPosting,
   partyOpeningCommandId,
+  partyProfileChanges,
   signedPartyOpening
 };

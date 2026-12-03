@@ -2,6 +2,7 @@ import {nextVoucherNumber} from '../utils/voucherNumbering';
 import {isInvoicePaymentEvidence} from '../utils/invoicePaymentEvidence';
 import {buildFinancialOpening,financialOpeningCommandId,type FinancialOpeningRequest} from '../sync-next/financialOpeningPosting';
 import {buildPartyOpeningPosting,partyOpeningCommandId,signedPartyOpening,type OpeningRequest} from '../sync-next/partyOpeningPosting';
+import {partyProfileChanges,type PartyProfilePatch} from '../sync-next/partyOpeningPosting';
 import {nativeBalances} from '../utils/treasuryCurrencyBook';
 import {buildExpensePosting,expenseCommandId,type ExpenseOperation,type ExpenseRevisionData} from '../sync-next/expensePosting';
 import {buildTreasuryTransferPosting,treasuryTransferCommandId,type TreasuryTransferRequest} from '../sync-next/treasuryTransferPosting';
@@ -244,6 +245,7 @@ interface AccountingContextType {
   addParty: (party: Omit<Party, 'id' | 'balance' | 'code'> & { initialBalance?: number; code?: string }) => Promise<Party>;
   updateParty: (id: string, updated: Partial<Party>) => void;
   reconcilePartyOpenings: () => Promise<void>;
+  savePartyProfile:(id:string,updated:Partial<Party>)=>Promise<boolean>;
   correctPartyOpening: (id:string,amount:number,side:'debit'|'credit',sourceDate:string,reason:string) => Promise<boolean>;
   deleteParty: (id: string) => { success: boolean; message?: string };
   selectedPartyForStatement: Party | null;
@@ -5355,6 +5357,37 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     alert('\u062a\u0645 \u062d\u0641\u0638 \u0637\u0644\u0628 \u0627\u0644\u062a\u0631\u062d\u064a\u0644 \u0645\u062d\u0644\u064a\u0627\u064b. \u064a\u062c\u0628 \u0627\u0644\u062a\u0623\u0643\u062f \u0645\u0646 \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629 \u0645\u0639 \u0627\u0644\u062e\u0627\u062f\u0645.');
   };
 
+  const savePartyProfile:AccountingContextType['savePartyProfile']=async(id,updated)=>{
+    const repo=unifiedRepoRef.current;if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    const rows=await repo.getLocalDb().listVisibleGrouped(['parties','accounts','journalEntries','inventory']);
+    const existing=rows.parties.find(x=>x.id===id)?.value as unknown as Party|undefined;
+    if(!existing||isCashCustomerParty(existing)||isCashSupplier(existing))throw Error('PARTY_PROFILE_NOT_EDITABLE');
+    if(updated.type!==undefined&&updated.type!==existing.type)throw Error('PARTY_TYPE_IMMUTABLE');
+    const {type:_type,openingBalance,openingBalanceType,openingBalanceDate,...profile}=updated;
+    const patch=profile as PartyProfilePatch;
+    const before=signedPartyOpening(existing),now=new Date().toISOString();
+    const amount=openingBalance??Math.abs(before)/100,side=openingBalanceType??existing.openingBalanceType??(existing.type==='supplier'?'credit':'debit');
+    const sourceDate=before!==0?existing.openingBalanceDate!:openingBalanceDate||existing.openingBalanceDate||now.slice(0,10);
+    const after=signedPartyOpening({...existing,openingBalance:amount,openingBalanceType:side,openingBalanceDate:sourceDate});
+    let changes,commandId:string|undefined;
+    if(before!==after){
+      const role=roles.find(r=>r.id===currentUser.roleId);
+      if(role?.code!=='SYS_ADMIN'||!hasPermission('view_accounting')||!hasPermission('add')||!hasPermission('edit'))throw Error('تعديل الرصيد الافتتاحي يتطلب صلاحية مدير النظام.');
+      if((Object.values(rows) as {pending?:boolean}[][]).flat().some(r=>r.pending))throw Error('توجد عمليات محلية بانتظار المزامنة؛ أكمل المزامنة قبل تعديل الرصيد الافتتاحي.');
+      const reason='تعديل الرصيد الافتتاحي من شاشة بيانات الحساب';
+      const request:OpeningRequest={kind:'correct',id:crypto.randomUUID(),date:now.slice(0,10),now,partyId:id,correction:{amount,side,sourceDate,reason,profile:patch}};
+      const result=buildPartyOpeningPosting(rows,request);
+      const fmt=(minor:number)=>Math.abs(minor/100).toFixed(2)+(minor<0?' دائن':minor>0?' مدين':'');
+      if(!window.confirm('اعتماد حفظ بيانات الحساب والرصيد الافتتاحي؟\n'+existing.name+'\nمن: '+fmt(before)+' ₪\nإلى: '+fmt(after)+' ₪'))return false;
+      changes=result.changes;commandId=partyOpeningCommandId(request);
+    }else{
+      changes=partyProfileChanges(existing,patch,rows.inventory.map(x=>x.value as unknown as InventoryItem),now);
+    }
+    const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
+    await repo.commit(changes,commandId,undefined,expected);
+    return true;
+  };
+
   const correctPartyOpening=async(id:string,amount:number,side:'debit'|'credit',sourceDate:string,reason:string)=>{
     const repo=unifiedRepoRef.current;
     if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
@@ -10119,6 +10152,7 @@ return (
         addParty,
         updateParty,
         reconcilePartyOpenings,
+        savePartyProfile,
         correctPartyOpening,
         deleteParty,
         selectedPartyForStatement,

@@ -1,3 +1,5 @@
+import {mirrorPartyPrices} from '../utils/customerItemPricing';
+import type {Party,InventoryItem} from '../types';
 import {isCashCustomerParty} from '../utils/partyUtils';
 import {isCashSupplier} from '../utils/cashSupplier';
 import type {ProposedChange} from './types';
@@ -16,7 +18,27 @@ export function signedPartyOpening(p:any){
  if(!['customer','supplier'].includes(p.type)||!validDate(p.openingBalanceDate))fail('PARTY_OPENING_CLASSIFICATION_REQUIRED');
  return p.openingBalanceType==='credit'||!p.openingBalanceType&&p.type==='supplier'?-n:n;
 }
-export type OpeningRequest={kind:'reconcile'|'new'|'correct';id:string;date:string;now:string;partyId?:string;correction?:{amount:number;side:'debit'|'credit';sourceDate:string;reason:string}};
+export type PartyProfilePatch=Partial<Pick<Party,'name'|'phone'|'email'|'taxNumber'|'commercialRegister'|'contactPerson'|'city'|'address'|'creditLimit'|'notes'|'specialPrices'>>;
+const profileStrings=['name','phone','email','taxNumber','commercialRegister','contactPerson','city','address','notes'] as const;
+export function applyPartyProfile(p:Party,patch:PartyProfilePatch):Party{
+ if(!patch||typeof patch!=='object'||Array.isArray(patch))fail('PARTY_PROFILE_INVALID');
+ for(const [k,v] of Object.entries(patch)){
+  if((profileStrings as readonly string[]).includes(k)){
+   if(typeof v!=='string'||v.length>10000||k==='name'&&!v.trim())fail('PARTY_PROFILE_INVALID');
+  }else if(k==='creditLimit'){
+   if(typeof v!=='number'||!Number.isFinite(v)||v<0)fail('PARTY_PROFILE_INVALID');
+  }else if(k==='specialPrices'){
+   if(!v||typeof v!=='object'||Array.isArray(v)||Object.entries(v).some(([key,price])=>!key||['__proto__','constructor','prototype'].includes(key)||typeof price!=='number'||!Number.isFinite(price)||price<0))fail('PARTY_PROFILE_INVALID');
+  }else fail('PARTY_PROFILE_FIELD_NOT_ALLOWED');
+ }
+ return {...p,...patch};
+}
+export function partyProfileChanges(p:Party,patch:PartyProfilePatch,inventory:readonly InventoryItem[],now:string):ProposedChange[]{
+ const merged=applyPartyProfile(p,patch);
+ const items=Object.prototype.hasOwnProperty.call(patch,'specialPrices')?mirrorPartyPrices(merged,inventory,now):[];
+ return [{entity:'parties',id:p.id,value:JSON.parse(JSON.stringify(merged))},...items.map(value=>({entity:'inventory' as const,id:value.id,value:JSON.parse(JSON.stringify(value))}))];
+}
+export type OpeningRequest={kind:'reconcile'|'new'|'correct';id:string;date:string;now:string;partyId?:string;correction?:{amount:number;side:'debit'|'credit';sourceDate:string;reason:string;profile?:PartyProfilePatch}};
 export const partyOpeningCommandId=(r:OpeningRequest)=>'party-opening-'+r.id;
 export function buildPartyOpeningPosting(rows:OpeningRows,r:OpeningRequest,newParty?:any){
  if(!/^[a-zA-Z0-9-]{1,80}$/.test(r.id)||!validDate(r.date)||!Number.isFinite(Date.parse(r.now))||r.date!==r.now.slice(0,10))fail('PARTY_OPENING_REQUEST_INVALID');
@@ -51,6 +73,7 @@ export function buildPartyOpeningPosting(rows:OpeningRows,r:OpeningRequest,newPa
  }
  const sources:{partyId:string;type:string;sourceDate:string;signedMinor:number;name:string;beforeMinor?:number;afterMinor?:number}[]=[];
  let correctedParty:any;
+ let profileChanges:ProposedChange[]=[];
  let arDelta=0,apDelta=0;
  if(r.kind==='new'){
   if(r.correction!==undefined||!newParty||typeof newParty.name!=='string'||!newParty.name.trim()||newParty.id!==r.partyId||ps.some(x=>x.id===r.partyId)||(rows.parties||[]).some(x=>x.id===r.partyId))fail('PARTY_OPENING_NEW_ID_INVALID');
@@ -96,6 +119,7 @@ export function buildPartyOpeningPosting(rows:OpeningRows,r:OpeningRequest,newPa
   if(!delta)fail('PARTY_OPENING_NOTHING_TO_POST');
   correctedParty={...p.value,openingBalance:money(amount),openingBalanceType:c.side,openingBalanceDate:c.sourceDate,balance:money(cents(p.value.balance)+delta)};
   if(p.value.initialBalance!==undefined)correctedParty.initialBalance=money(amount);
+  if(c.profile!==undefined){profileChanges=partyProfileChanges(correctedParty,c.profile,live('inventory').map(x=>x.value),r.now);correctedParty=profileChanges[0].value;}
   sources.push({partyId:p.id,type:p.value.type,sourceDate:c.sourceDate,signedMinor:delta,name:p.value.name,beforeMinor:before,afterMinor:after});
  }else fail('PARTY_OPENING_REQUEST_INVALID');
  if(!sources.length)fail('PARTY_OPENING_NOTHING_TO_POST');
@@ -110,7 +134,7 @@ export function buildPartyOpeningPosting(rows:OpeningRows,r:OpeningRequest,newPa
  const changes:ProposedChange[]=[];
  const add=(entity:ProposedChange['entity'],id:string,value:any)=>changes.push({entity,id,value:JSON.parse(JSON.stringify(value))});
  if(r.kind==='new')add('parties',newParty.id,newParty);
- if(r.kind==='correct')add('parties',correctedParty.id,correctedParty);
+ if(r.kind==='correct'){add('parties',correctedParty.id,correctedParty);for(const change of profileChanges.slice(1))add(change.entity,change.id,change.value);}
  if(arDelta)add('accounts',ar.id,{...ar.value,balance:money(cents(ar.value.balance)+arDelta)});
  if(apDelta)add('accounts',ap.id,{...ap.value,balance:money(cents(ap.value.balance)-apDelta)});
  if(delta)add('accounts',equity.id,{...equity.value,balance:money(cents(equity.value.balance)+delta)});

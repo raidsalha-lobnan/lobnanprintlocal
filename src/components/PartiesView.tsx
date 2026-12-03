@@ -61,8 +61,7 @@ export const PartiesView: React.FC = () => {
     debtClearings = [],
     inventory = [],
     addParty,
-    updateParty,
-    correctPartyOpening,
+    savePartyProfile,
     deleteParty,
     setSelectedPartyForStatement,
     createCounterpartyPaymentAtomic,
@@ -70,7 +69,7 @@ export const PartiesView: React.FC = () => {
     treasuries,
     settings,
     unifiedRepository,
-    currentUser,roles,
+    currentUser,
     openConflictModal
   } = useAccounting();
 
@@ -202,7 +201,7 @@ export const PartiesView: React.FC = () => {
     setAddress(party.address || '');
     setCommercialRegister(party.commercialRegister || '');
     setTaxNumber(party.taxNumber || '');
-    const manualOpeningBal = party.openingBalance !== undefined ? party.openingBalance : ((party as any).initialBalance !== undefined ? (party as any).initialBalance : 0);
+    const manualOpeningBal = party.openingBalance !== undefined ? party.openingBalance : Math.abs((party as any).initialBalance ?? 0);
     setOpeningBalance(manualOpeningBal);
     setOpeningBalanceType(party.openingBalanceType || (party.type === 'supplier' ? 'credit' : 'debit'));
     setOpeningBalanceDate(party.openingBalanceDate || new Date().toISOString().split('T')[0]);
@@ -267,21 +266,6 @@ export const PartiesView: React.FC = () => {
     return()=>{generation++;off()};
   },[unifiedRepository,currentUser?.id]);
 
-  const handleOpeningCorrection=async()=>{
-    if(!editingPartyId||partySaveInFlightRef.current)return;
-    const reason=window.prompt('اكتب سبب تصحيح الرصيد الافتتاحي (للتدقيق الداخلي)');
-    if(!reason||reason.trim().length<3)return;
-    partySaveInFlightRef.current=true;setIsPartySaving(true);
-    try{
-      const saved=await correctPartyOpening(editingPartyId,openingBalance,openingBalanceType,openingBalanceDate,reason);
-      if(saved){
-        setShowPartyModal(false);
-        setToastMsg({text:'حفظ تصحيح الرصيد محلياً. تأكد من المزامنة. لم تُحفظ التعديلات الأخرى.',type:'success'});
-      }
-    }catch(e){setToastMsg({text:String(e instanceof Error?e.message:e),type:'error'});}
-    finally{partySaveInFlightRef.current=false;setIsPartySaving(false);}
-  };
-
   const handleSaveParty = async (e: React.FormEvent) => {
     e.preventDefault();
     // An async IndexedDB write must finish BEFORE announcing success,
@@ -308,7 +292,7 @@ export const PartiesView: React.FC = () => {
     setIsPartySaving(true);
     try {
       if (editingPartyId) {
-        updateParty(editingPartyId, {
+        const saved=await savePartyProfile(editingPartyId, {
           type: partyType,
           name: trimmedName,
           contactPerson: (contactPerson || '').trim(),
@@ -325,9 +309,10 @@ export const PartiesView: React.FC = () => {
           notes: (notes || '').trim(),
           specialPrices
         });
+        if(!saved)return;
         posSound.playSuccessBeep();
         setToastMsg({
-          text: `تم حفظ تعديلات العميل "${trimmedName}" بنجاح وتحديث السجلات وقاعدة البيانات!`,
+          text: `تم حفظ تعديلات العميل "${trimmedName}" محلياً؛ الاعتماد النهائي بالمزامنة.`,
           type: 'success'
         });
       } else {
@@ -991,7 +976,6 @@ export const PartiesView: React.FC = () => {
                     <option value="debit">مدين (مطلوب منه لنا)</option>
                     <option value="credit">دائن (مستحق له علينا)</option>
                   </select>
-                  {editingPartyId&&roles.find(r=>r.id===currentUser.roleId)?.code==='SYS_ADMIN'&&<button type="button" disabled={isPartySaving} onClick={()=>void handleOpeningCorrection()} className="text-blue-700 border border-blue-200 rounded p-1 text-[10px] font-bold whitespace-nowrap">اعتماد تصحيح الرصيد فقط</button>}
 
                 </div>
               </div>

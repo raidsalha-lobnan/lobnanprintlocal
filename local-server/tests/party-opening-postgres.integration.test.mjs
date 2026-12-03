@@ -64,6 +64,30 @@ test('opening balance reconciliation and new party openings are atomic, no dupli
  assert.equal((await snap()).filter(x=>x.entity==='journalEntries').length,6);
  assert.equal((await get('accounts','sales')).balance,1000);
  assert.ok((await snap()).filter(x=>x.entity==='journalEntries').every(x=>Math.round(x.value.lines.reduce((n,l)=>n+l.debit-l.credit,0)*100)===0));
+
+ // One ordinary save carries the corrected opening, profile and price mirrors.
+ const inventory={id:'item-a',code:'PRI-0001',name:'Paper',category:'print_raw',stockQuantity:5,purchasePrice:2,sellingPrice:4,customerSpecialPrices:[]};
+ await seed('inventory',inventory);
+ const sourceBefore=await get('journalEntries','old-sale');
+ const request=correction('combined-save','0002',29789,'debit');
+ request.correction.reason='Automatic opening balance correction';
+ request.correction.profile={name:'Updated customer',phone:'1234',notes:'Terms',creditLimit:500,specialPrices:{'item-a':3}};
+ const combined=await build(request);
+ assert.equal(combined.result.arDelta,29789);
+ assert.equal(combined.result.changes.filter(c=>c.entity==='inventory').length,1);
+ const forgedStock=structuredClone(combined.cmd);forgedStock.changes.find(c=>c.entity==='inventory').value.stockQuantity=999;
+ const before=await snap();
+ await assert.rejects(svc.push(w,forgedStock),/PARTY_OPENING_EFFECT_MISMATCH/);
+ assert.deepEqual(await snap(),before);
+ const forbidden=structuredClone(request);forbidden.id='bad-profile';forbidden.correction.profile.balance=1;
+ await assert.rejects(build(forbidden),/PARTY_PROFILE_FIELD_NOT_ALLOWED/);
+ const committed=await svc.push(w,combined.cmd);assert.deepEqual(await svc.push(w,combined.cmd),committed);
+ const party=await get('parties','0002');
+ assert.equal(party.openingBalance,29789);assert.equal(party.balance,30789);assert.equal(party.name,'Updated customer');assert.equal(party.phone,'1234');assert.equal(party.notes,'Terms');assert.equal(party.specialPrices['item-a'],3);
+ const item=await get('inventory','item-a');assert.equal(item.stockQuantity,5);assert.equal(item.customerSpecialPrices[0].price,3);assert.equal(item.customerSpecialPrices[0].customerName,party.name);
+ assert.equal((await get('accounts','ar')).balance,30689);assert.equal((await get('accounts','account-opening-equity-3190')).balance,29739);
+ assert.deepEqual(await get('journalEntries','old-sale'),sourceBefore);
+ assert.equal((await snap()).filter(x=>x.entity==='journalEntries').length,7);
  console.log('PARTY_OPENING_CORRECTIONS_VERIFIED: historical gap guarded; customer 1100->1200->0; supplier credit250->debit50; retries safe; revenue unchanged');
 
  }finally{await pool.end()}
