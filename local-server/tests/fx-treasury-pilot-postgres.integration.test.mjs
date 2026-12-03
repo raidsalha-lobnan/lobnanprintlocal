@@ -39,6 +39,16 @@ test('FX pilot: actual exchange, native USD/JOD balances, carrying value transfe
  const r=await snap(),js=r.filter(x=>x.entity==='journalEntries');assert.equal(js.length,5);
  assert.ok(js.every(x=>Math.round(x.value.lines.reduce((n,l)=>n+l.debit-l.credit,0)*100)===0));
  assert.equal(r.filter(x=>x.entity==='treasuries').reduce((s,x)=>s+x.value.transactions.length,0),10);
+ const cross={...request('cross-usd-jod','USD',20,'JOD',15,3.75),destinationExchangeRate:5};
+ await post(cross);
+ t=await get('treasuries',cash.id);
+ assert.deepEqual(t.currencyBalances,{ILS:1390,USD:40,JOD:75});
+ assert.equal(t.balance,1905);
+ assert.equal((await get('accounts','a1101')).balance,1905);
+ assert.equal((await get('accounts','account-fx-4198')).balance,9);
+ assert.equal((await get('accounts','account-fx-5298')).balance,4);
+ const final=await snap();assert.equal(final.filter(x=>x.entity==='journalEntries').length,6);
+ assert.equal(final.filter(x=>x.entity==='treasuries').reduce((s,x)=>s+x.value.transactions.length,0),12);
  console.log('FX_PG_VERIFIED',JSON.stringify({cash:t.currencyBalances,bookCash:1900,bankJOD:20,bookBank:100,gain:4,loss:4,journals:5,idempotent:true}));
  }finally{await pool.end()}
 });

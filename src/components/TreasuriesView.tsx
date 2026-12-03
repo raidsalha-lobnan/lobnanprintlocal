@@ -65,27 +65,33 @@ export const TreasuriesView: React.FC = () => {
   const [fxSource,setFxSource]=useState('');
   const [fxDest,setFxDest]=useState('');
   const [fxCurrency,setFxCurrency]=useState('USD');
-  const [fxDirection,setFxDirection]=useState<'sell'|'buy'>('sell');
+  const [fxDirection,setFxDirection]=useState<'sell'|'buy'|'cross'>('sell');
   const [fxAmount,setFxAmount]=useState(0);
   const [fxRate,setFxRate]=useState(0);
+  const [fxTargetCurrency,setFxTargetCurrency]=useState('JOD');
+  const [fxTargetAmount,setFxTargetAmount]=useState(0);
+  const [fxTargetRate,setFxTargetRate]=useState(0);
   const [fxDate,setFxDate]=useState(new Date().toISOString().slice(0,10));
   const [fxSaving,setFxSaving]=useState(false);
   const fxSourceRow=treasuries.find(t=>t.id===fxSource);
-  const fxFrom=fxDirection==='sell'?fxCurrency:'ILS',fxTo=fxDirection==='sell'?'ILS':fxCurrency;
-  const fxOut=fxDirection==='sell'?fxAmount:Math.round(fxAmount*fxRate*100)/100;
-  const fxIn=fxDirection==='sell'?Math.round(fxAmount*fxRate*100)/100:fxAmount;
+  const cross=fxDirection==='cross';
+  const fxFrom=fxDirection==='buy'?'ILS':fxCurrency,fxTo=cross?fxTargetCurrency:fxDirection==='sell'?'ILS':fxCurrency;
+  const fxOut=fxDirection==='buy'?Math.round(fxAmount*fxRate*100)/100:fxAmount;
+  const fxIn=cross?fxTargetAmount:fxDirection==='sell'?Math.round(fxAmount*fxRate*100)/100:fxAmount;
+  const crossBase=Math.round(fxTargetAmount*fxTargetRate*100)/100;
+  const actualRate=cross&&fxOut>0?fxTargetAmount*fxTargetRate/fxOut:fxRate;
   let fxBook:number|undefined,fxAvailable:number|undefined;
   try{if(fxSourceRow){fxAvailable=nativeBalances(fxSourceRow)[fxFrom]||0;if(fxOut>0)fxBook=verifiedCurrencyIssueMinor(fxSourceRow,fxFrom,fxOut)/100;}}catch{}
-  const fxVariance=fxBook===undefined?undefined:(fxDirection==='sell'?fxIn:fxOut)-fxBook;
+  const fxVariance=fxBook===undefined?undefined:(cross?crossBase:fxDirection==='sell'?fxIn:fxOut)-fxBook;
   const openExchange=()=>{
    const first=treasuries.find(t=>t.status==='active'&&t.type==='cash_box')||treasuries.find(t=>t.status==='active');
-   setFxSource(first?.id||'');setFxDest(first?.id||'');setFxDirection('sell');setFxAmount(0);setFxCurrency('USD');setFxRate(currencies.find(c=>c.code==='USD')?.rateAgainstBase||0);setShowExchange(true);
+   setFxSource(first?.id||'');setFxDest(first?.id||'');setFxDirection('sell');setFxTargetCurrency('JOD');setFxTargetAmount(0);setFxTargetRate(currencies.find(c=>c.code==='JOD')?.rateAgainstBase||0);setFxAmount(0);setFxCurrency('USD');setFxRate(currencies.find(c=>c.code==='USD')?.rateAgainstBase||0);setShowExchange(true);
   };
   const submitExchange=async(e:React.FormEvent)=>{
-   e.preventDefault();if(fxSaving||fxBook===undefined||fxIn<=0||fxRate<=0)return;
+   e.preventDefault();if(fxSaving||fxBook===undefined||fxIn<=0||actualRate<=0||!Number.isFinite(actualRate)||cross&&(fxFrom===fxTo||fxTargetRate<=0))return;
    if(!window.confirm('أؤكد أن تبديل العملة تم فعلياً بالمبالغ المحددة.'))return;
    setFxSaving(true);
-   try{const result=await executeTreasuryOperation({operationType:'exchange',sourceTreasuryId:fxSource,destTreasuryId:fxDest,amount:fxOut,currencyCode:fxFrom,destinationCurrency:fxTo,destinationAmount:fxIn,exchangeRate:fxRate,date:fxDate});alert(result.message);if(result.success)setShowExchange(false);}
+   try{const result=await executeTreasuryOperation({operationType:'exchange',sourceTreasuryId:fxSource,destTreasuryId:fxDest,amount:fxOut,currencyCode:fxFrom,destinationCurrency:fxTo,destinationAmount:fxIn,exchangeRate:actualRate,...(cross?{destinationExchangeRate:fxTargetRate}:{}),date:fxDate});alert(result.message);if(result.success)setShowExchange(false);}
    catch(e){alert(String(e));}finally{setFxSaving(false);}
   };
   const [transferSaving,setTransferSaving]=useState(false);
@@ -1346,13 +1352,13 @@ export const TreasuriesView: React.FC = () => {
         <label>من حساب<select required value={fxSource} onChange={e=>setFxSource(e.target.value)} className="block w-full border rounded p-2">{treasuries.filter(t=>t.status==='active').map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
         <label>إلى حساب<select required value={fxDest} onChange={e=>setFxDest(e.target.value)} className="block w-full border rounded p-2">{treasuries.filter(t=>t.status==='active').map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
         <label>العمله<select required value={fxCurrency} onChange={e=>{setFxCurrency(e.target.value);setFxRate(currencies.find(c=>c.code===e.target.value)?.rateAgainstBase||0)}} className="block w-full border rounded p-2">{currencies.filter(c=>c.code!=='ILS').map(c=><option key={c.code} value={c.code}>{c.name}</option>)}</select></label>
-        <label>العملية<select value={fxDirection} onChange={e=>setFxDirection(e.target.value as typeof fxDirection)} className="block w-full border rounded p-2"><option value="sell">بيع عملة مقابل شيكل</option><option value="buy">شراء عملة بالشيكل</option></select></label>
+        <label>العملية<select value={fxDirection} onChange={e=>setFxDirection(e.target.value as typeof fxDirection)} className="block w-full border rounded p-2"><option value="sell">بيع عملة مقابل شيكل</option><option value="buy">شراء عملة بالشيكل</option><option value="cross">تبديل عملتين أجنبيتين</option></select></label>
         <label>مبلغ {fxCurrency}<input required type="number" min=".01" step=".01" value={fxAmount||''} onChange={e=>setFxAmount(Number(e.target.value))} className="block w-full border rounded p-2"/></label>
-        <label>سعر الصرف الفعلي<input required type="number" min=".000001" step="any" value={fxRate||''} onChange={e=>setFxRate(Number(e.target.value))} className="block w-full border rounded p-2"/></label>
+        {cross?<><label>العملة المستلمة<select required value={fxTargetCurrency} onChange={e=>{setFxTargetCurrency(e.target.value);setFxTargetRate(currencies.find(c=>c.code===e.target.value)?.rateAgainstBase||0)}} className="block w-full border rounded p-2">{currencies.filter(c=>c.code!=='ILS'&&c.code!==fxCurrency).map(c=><option key={c.code} value={c.code}>{c.name}</option>)}</select></label><label>المبلغ المستلم<input required type="number" min=".01" step=".01" value={fxTargetAmount||''} onChange={e=>setFxTargetAmount(Number(e.target.value))} className="block w-full border rounded p-2"/></label><label>قيمة وحدة العملة المستلمة بالشيكل<input required type="number" min=".000001" step="any" value={fxTargetRate||''} onChange={e=>setFxTargetRate(Number(e.target.value))} className="block w-full border rounded p-2"/></label></>:<label>سعر الصرف الفعلي<input required type="number" min=".000001" step="any" value={fxRate||''} onChange={e=>setFxRate(Number(e.target.value))} className="block w-full border rounded p-2"/></label>}
         </div>
         <label>التاريخ<input type="date" required value={fxDate} onChange={e=>setFxDate(e.target.value)} className="block w-full border rounded p-2"/></label>
         <div className="bg-slate-50 rounded p-3 text-xs space-y-1"><div>خصم: {fxOut.toFixed(2)} {fxFrom}</div><div>إضافة: {fxIn.toFixed(2)} {fxTo}</div><div>الرصيد المتاح: {fxAvailable??'?'} {fxFrom}</div>{fxVariance!==undefined?<div>فرق الصرف: {fxVariance.toFixed(2)} ILS</div>:<div>الرصيد أو القيمة الدفترية تحتاج مراجعة.</div>}</div>
-        <div className="flex justify-end gap-2"><button type="button" disabled={fxSaving} onClick={()=>setShowExchange(false)} className="border rounded px-3 py-2">إلغاء</button><button type="submit" disabled={fxSaving||fxBook===undefined} className="bg-slate-900 text-white rounded px-4 py-2">اعتماد</button></div>
+        <div className="flex justify-end gap-2"><button type="button" disabled={fxSaving} onClick={()=>setShowExchange(false)} className="border rounded px-3 py-2">إلغاء</button><button type="submit" disabled={fxSaving||fxBook===undefined||fxIn<=0||actualRate<=0||cross&&fxFrom===fxTo} className="bg-slate-900 text-white rounded px-4 py-2">اعتماد</button></div>
       </form></div>}
     </div>
   );

@@ -2,7 +2,7 @@ import {verifiedCurrencyIssueMinor,nativeBalances} from '../utils/treasuryCurren
 import type {Account,Treasury,TreasuryTransaction} from '../types';
 import {ledgerAccountForTreasury,canonicalTreasuryCode,supportsTreasuryCurrency} from '../utils/treasuryCodes';
 import {validateChanges,type ProposedChange} from './types';
-export type TreasuryTransferRequest={id:string;operationType:'deposit'|'withdrawal'|'transfer'|'exchange';sourceTreasuryId:string;destTreasuryId:string;amount:number;currencyCode:string;exchangeRate:number;date:string;notes?:string;now:string;destinationCurrency?:string;destinationAmount?:number};
+export type TreasuryTransferRequest={id:string;operationType:'deposit'|'withdrawal'|'transfer'|'exchange';sourceTreasuryId:string;destTreasuryId:string;amount:number;currencyCode:string;exchangeRate:number;date:string;notes?:string;now:string;destinationCurrency?:string;destinationAmount?:number;destinationExchangeRate?:number};
 export type TreasuryTransferRows=Record<string,readonly {id:string;value:any;version?:number}[]>;
 const fail=(message:string):never=>{throw Error(message)};
 const round=(n:number)=>Math.round((n+Number.EPSILON)*100)/100;
@@ -14,8 +14,13 @@ export function buildTreasuryTransferPosting(rows:TreasuryTransferRows,r:Treasur
  if(n<=0||! /^[A-Z]{3}$/.test(curr)||!Number.isFinite(rate)||rate<=0||(curr==='ILS'&&r.operationType!=='exchange'&&rate!==1))fail('TREASURY_TRANSFER_INVALID_CURRENCY_OR_RATE');
  const exchange=r.operationType==='exchange';
  const destCurrency=exchange?r.destinationCurrency:curr,destAmount=exchange?money(Number(r.destinationAmount)):n;
- if(exchange&&(!destCurrency||! /^[A-Z]{3}$/.test(destCurrency)||destCurrency===curr||curr!=='ILS'&&destCurrency!=='ILS'||destAmount<=0))fail('FX_EXCHANGE_PAIR_INVALID');
- if(exchange&&Math.abs((curr==='ILS'?destAmount*rate:n*rate)-(curr==='ILS'?n:destAmount))>0.011)fail('FX_ACTUAL_RATE_MISMATCH');
+ const cross=exchange&&curr!=='ILS'&&destCurrency!=='ILS';
+ if(exchange&&(!destCurrency||! /^[A-Z]{3}$/.test(destCurrency)||destCurrency===curr||destAmount<=0))fail('FX_EXCHANGE_PAIR_INVALID');
+ if(cross){
+  if(!Number.isFinite(r.destinationExchangeRate)||r.destinationExchangeRate!<=0)fail('FX_DESTINATION_RATE_REQUIRED');
+  if(Math.abs(n*rate-destAmount*r.destinationExchangeRate!)>0.011)fail('FX_ACTUAL_RATE_MISMATCH');
+ }else if(r.destinationExchangeRate!==undefined)fail('FX_UNEXPECTED_DESTINATION_RATE');
+ else if(exchange&&Math.abs((curr==='ILS'?destAmount*rate:n*rate)-(curr==='ILS'?n:destAmount))>0.011)fail('FX_ACTUAL_RATE_MISMATCH');
  const tr=rows.treasuries||[],ac=rows.accounts||[];
  const find=(id:string)=>{
   const matches=tr.filter(x=>x.id===id||x.value?.accountCode===id);
@@ -26,7 +31,7 @@ export function buildTreasuryTransferPosting(rows:TreasuryTransferRows,r:Treasur
  if(!supportsTreasuryCurrency(src.value,curr)||!supportsTreasuryCurrency(dst.value,destCurrency!))fail('FX_TREASURY_CURRENCY_UNSUPPORTED');
  if(src.id===dst.id&&!exchange)fail('TREASURY_TRANSFER_SAME_ACCOUNT');
  const base=verifiedCurrencyIssueMinor(src.value,curr,n)/100;
- const destinationBase=exchange?(curr==='ILS'?n:destAmount):base;
+ const destinationBase=cross?round(destAmount*r.destinationExchangeRate!):exchange?(curr==='ILS'?n:destAmount):base;
  if(base<=0||destinationBase<=0)fail('TREASURY_TRANSFER_ZERO_BASE');
  const variance=money(round(destinationBase-base));
  const code=(t:Treasury)=>ledgerAccountForTreasury(t.type==='cash_box'?'cash':'noncash');
@@ -45,7 +50,7 @@ export function buildTreasuryTransferPosting(rows:TreasuryTransferRows,r:Treasur
   if(sign<0&&old<amount)fail('TREASURY_TRANSFER_INSUFFICIENT_CURRENCY_BALANCE');
   const after=money(round(old+sign*amount)),book=money(round(money(t.balance)+sign*bookLeg));
   balances[c]=after;
-  const tx:TreasuryTransaction={id:'tx-'+r.id+(sign<0?'-out':'-in'),treasuryId:t.id,treasuryName:t.name,date:r.date,type:sign<0?'transfer_out':'transfer_in',amount,currency:c,currencySymbol:c==='ILS'?'\u20aa':c,exchangeRate:c==='ILS'?1:exchange?rate:bookLeg/amount,baseCurrency:'ILS',baseAmount:sign*bookLeg,balanceAfter:book,balanceAfterCurrency:after,description,referenceType:'transfer',referenceId:r.id,targetTreasuryId:other.id,targetTreasuryName:other.value.name,contraAccountCode:code(other.value)};
+  const tx:TreasuryTransaction={id:'tx-'+r.id+(sign<0?'-out':'-in'),treasuryId:t.id,treasuryName:t.name,date:r.date,type:sign<0?'transfer_out':'transfer_in',amount,currency:c,currencySymbol:c==='ILS'?'\u20aa':c,exchangeRate:c==='ILS'?1:cross?(sign<0?rate:r.destinationExchangeRate!):exchange?rate:bookLeg/amount,baseCurrency:'ILS',baseAmount:sign*bookLeg,balanceAfter:book,balanceAfterCurrency:after,description,referenceType:'transfer',referenceId:r.id,targetTreasuryId:other.id,targetTreasuryName:other.value.name,contraAccountCode:code(other.value)};
   if((t.transactions||[]).some(x=>x.id===tx.id||(!exchange&&x.referenceId===r.id)))fail('TREASURY_TRANSFER_DUPLICATE');
   staged.set(entry.id,{...t,balance:book,currencyBalances:balances,transactions:[tx,...(t.transactions||[])]});
  }

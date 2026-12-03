@@ -204,6 +204,7 @@ interface AccountingContextType {
     exchangeRate?: number;
     destinationCurrency?:string;
     destinationAmount?:number;
+    destinationExchangeRate?:number;
   }) => Promise<{ success: boolean; message?: string }>;
   adjustTreasuryBalance: (
     treasuryIdOrCode: string,

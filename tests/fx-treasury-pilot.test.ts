@@ -41,3 +41,15 @@ test('block insufficient currency and ambiguous multi-currency book balances',()
  assert.throws(()=>buildTreasuryTransferPosting(rows,{...req,destinationAmount:359}),/FX_ACTUAL_RATE_MISMATCH/);
  assert.throws(()=>verifiedCurrencyIssueMinor({...t,balance:1850,currencyBalances:{ILS:1000,USD:100,JOD:100}} as any,'USD',1),/FX_BOOK_BASELINE_REVIEW/);
 });
+
+test('direct USD to JOD exchange uses two native legs and destination fair value, no ILS cash movement',()=>{
+ const r={...req,destinationCurrency:'JOD',destinationAmount:71,exchangeRate:3.55,destinationExchangeRate:5};
+ const c=buildTreasuryTransferPosting(rows,r);
+ const cash=pick(c,'treasuries','cash');
+ assert.deepEqual(cash.currencyBalances,{ILS:1000,USD:0,JOD:71});
+ assert.equal(cash.balance,1355);assert.equal(pick(c,'accounts','account-fx-4198').balance,5);
+ assert.equal(cash.transactions[0].exchangeRate,5);assert.equal(cash.transactions[1].exchangeRate,3.55);
+ assert.equal(pick(c,'journalEntries').fxRealizedAmount,5);
+ assert.throws(()=>buildTreasuryTransferPosting(rows,{...r,destinationExchangeRate:undefined}),/FX_DESTINATION_RATE_REQUIRED/);
+ assert.throws(()=>buildTreasuryTransferPosting(rows,{...r,exchangeRate:3.5}),/FX_ACTUAL_RATE_MISMATCH/);
+});
