@@ -59,6 +59,7 @@ export const TreasuriesView: React.FC = () => {
   const [depositWithdrawTargetTreasuryId, setDepositWithdrawTargetTreasuryId] = useState<string | undefined>(undefined);
 
   const [showTransferModal, setShowTransferModal] = useState(false);
+  const [transferSaving,setTransferSaving]=useState(false);
   const [transferSourceId, setTransferSourceId] = useState<string>('');
   const [transferDestId, setTransferDestId] = useState<string>('');
   const [transferCurrency, setTransferCurrency] = useState<string>('ILS');
@@ -256,21 +257,23 @@ export const TreasuriesView: React.FC = () => {
   };
 
   // Handle execute Transfer
-  const handleExecuteTransfer = (e: React.FormEvent) => {
+  const handleExecuteTransfer = async(e: React.FormEvent) => {
     e.preventDefault();
     if (!transferSourceId || !transferDestId || !transferAmount || Number(transferAmount) <= 0) {
       alert('يرجى اختيار الخزينة المصدر والوجهة وتحديد مبلغ التحويل.');
       return;
     }
 
-    const res = transferBetweenTreasuries(
+    if(transferSaving)return;
+    setTransferSaving(true);
+    try{const res = await transferBetweenTreasuries(
       transferSourceId,
       transferDestId,
       Number(transferAmount),
       transferNotes.trim() || undefined,
       transferDate,
       transferCurrency,
-      Number(transferExchangeRate) || 1.0
+      Number(transferExchangeRate)
     );
 
     if (res.success) {
@@ -280,6 +283,7 @@ export const TreasuriesView: React.FC = () => {
     } else {
       alert(res.message);
     }
+    }catch(e){alert(String(e));}finally{setTransferSaving(false);}
   };
 
   // Type metadata
@@ -1050,7 +1054,7 @@ export const TreasuriesView: React.FC = () => {
                   إلغاء
                 </button>
                 <button
-                  type="submit"
+                  type="submit" disabled={transferSaving}
                   className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
                 >
                   <ArrowLeftRight className="w-4 h-4" />

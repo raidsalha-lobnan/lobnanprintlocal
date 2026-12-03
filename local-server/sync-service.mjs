@@ -1,3 +1,4 @@
+import {validateTreasuryTransferCommand} from './treasury-transfer-validation.mjs';
 import {validateEmployeeFinancialCommand} from './employee-financial-validation.mjs';
 import {prepareRegistryEdit,applyRegistryItemChanges,bindRegisteredUnitForWrite} from './catalog-unit-registry.mjs';
 import {InputError, fingerprint, makeNumber, makeCursor, validateCommand} from './sync-domain.mjs';
@@ -115,6 +116,7 @@ export class SyncService {
       // Legacy browser balance auto-reconciliation used to send ALL 71 party
       // snapshots as independent writes. Never let stale bulk snapshots replace
       // authoritative party balances, even if their versions still match.
+      await validateTreasuryTransferCommand(client,workspace,command);
       const employeeFinancial=await validateEmployeeFinancialCommand(client,workspace,command);
       if(!employeeFinancial&&command.changes.some(c=>c.entity==='vouchers'&&c.expectedVersion===0&&c.value?.type==='receipt') && command.changes.length!==1)
         throw new InputError('RECEIPT_SERVER_ATOMIC_POSTING_REQUIRES_SINGLE_VOUCHER',422);

@@ -1,3 +1,4 @@
+import {buildTreasuryTransferPosting,treasuryTransferCommandId,type TreasuryTransferRequest} from '../sync-next/treasuryTransferPosting';
 import {buildEmployeeFinancialPosting,EMPLOYEE_POSTING_ENTITIES,employeePostingCommandId,type EmployeeOperation} from '../sync-next/employeeFinancialPosting';
 import {flexibleRecovery} from '../utils/employeeAdvanceRecovery';
 import type {AdvanceRecoveryPlan} from '../types';
@@ -167,7 +168,7 @@ interface AccountingContextType {
     date?: string,
     currencyCode?: string,
     exchangeRate?: number
-  ) => { success: boolean; message?: string };
+  ) => Promise<{ success: boolean; message?: string }>;
   depositIntoTreasury: (params: {
     treasuryId: string;
     amount: number;
@@ -198,7 +199,7 @@ interface AccountingContextType {
     notes?: string;
     date?: string;
     exchangeRate?: number;
-  }) => { success: boolean; message?: string };
+  }) => Promise<{ success: boolean; message?: string }>;
   adjustTreasuryBalance: (
     treasuryIdOrCode: string,
     delta: number,
@@ -4156,210 +4157,23 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return { success: true, message: `تم حذف الخزنة (${target.name}) بنجاح` };
   };
 
-  const executeTreasuryOperation = (params: {
-    operationType: 'deposit' | 'withdrawal' | 'transfer';
-    sourceTreasuryId: string;
-    destTreasuryId: string;
-    amount: number;
-    currencyCode: string;
-    notes?: string;
-    date?: string;
-    exchangeRate?: number;
-  }): { success: boolean; message?: string } => {
-    const { operationType, sourceTreasuryId, destTreasuryId, amount, currencyCode, notes, date, exchangeRate } = params;
-
-    if (amount <= 0) {
-      return { success: false, message: 'مبلغ العملية يجب أن يكون أكبر من الصفر' };
-    }
-    const source = treasuries.find(t => t.id === sourceTreasuryId || t.accountCode === sourceTreasuryId);
-    const dest = treasuries.find(t => t.id === destTreasuryId || t.accountCode === destTreasuryId);
-
-    if (!source || !dest) {
-      return { success: false, message: 'الصندوق/الحساب المصدر أو الوجهة غير موجود' };
-    }
-    if (source.id === dest.id) {
-      return { success: false, message: 'لا يمكن التحويل من وإلى نفس الحساب/الصندوق' };
-    }
-
-    const curr = currencyCode || 'ILS';
-    const currInfo = currencies.find(c => c.code === curr);
-    const rate = exchangeRate !== undefined ? exchangeRate : (curr === 'ILS' ? 1.0 : (currInfo?.rateAgainstBase || 1.0));
-    const symbol = curr === 'ILS' ? '₪' : (currInfo?.symbol || curr);
-    const baseEquivalent = Number((amount * rate).toFixed(2));
-
-    const txDate = date || new Date().toISOString().split('T')[0];
-    const opPrefix = operationType === 'deposit' ? 'DEP' : operationType === 'withdrawal' ? 'WTH' : 'TRF';
-    const opId = `OP-${opPrefix}-${Date.now()}`;
-    const entryNumber = `JV-${opPrefix}-${Date.now().toString().slice(-6)}`;
-
-    let opTitle = '';
-    let srcDesc = '';
-    let destDesc = '';
-
-    if (operationType === 'deposit') {
-      opTitle = `إيداع بنكي (${amount.toLocaleString()} ${symbol}) من (${source.name}) إلى البنك (${dest.name})`;
-      srcDesc = `إيداع بنكي صادر إلى (${dest.name})${notes ? ` - ${notes}` : ''}`;
-      destDesc = `إيداع نقدي وارد من (${source.name})${notes ? ` - ${notes}` : ''}`;
-    } else if (operationType === 'withdrawal') {
-      opTitle = `سحب نقدي (${amount.toLocaleString()} ${symbol}) من البنك (${source.name}) إلى (${dest.name})`;
-      srcDesc = `سحب نقدي صادر لصالح (${dest.name})${notes ? ` - ${notes}` : ''}`;
-      destDesc = `سحب نقدي وارد ومستلم من (${source.name})${notes ? ` - ${notes}` : ''}`;
-    } else {
-      opTitle = `تحويل مالي (${amount.toLocaleString()} ${symbol}) من (${source.name}) إلى (${dest.name})`;
-      srcDesc = `تحويل نقدي صادر إلى (${dest.name})${notes ? ` - ${notes}` : ''}`;
-      destDesc = `تحويل نقدي وارد من (${source.name})${notes ? ` - ${notes}` : ''}`;
-    }
-
-    // 1. Unified double-entry journal entry: طرفان كعملية واحدة غير قابلة للانفصال
-    const newJournal: JournalEntry = {
-      id: 'entry-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
-      entryNumber,
-      date: txDate,
-      description: `${opTitle}${notes ? ` [${notes}]` : ''}`,
-      referenceType: 'transfer',
-      referenceId: opId,
-      lines: [
-        {
-          accountCode: dest.accountCode,
-          accountName: dest.name,
-          debit: baseEquivalent,
-          credit: 0,
-          description: `${destDesc} (${amount.toLocaleString()} ${symbol})`
-        },
-        {
-          accountCode: source.accountCode,
-          accountName: source.name,
-          debit: 0,
-          credit: baseEquivalent,
-          description: `${srcDesc} (${amount.toLocaleString()} ${symbol})`
-        }
-      ],
-      createdAt: new Date().toISOString()
-    };
-    setJournalEntries(prev => [newJournal, ...prev]);
-    persistLocalRecord(localRecordRef( 'journals', newJournal.id), sanitizeLocalAccountingRecord(newJournal)).catch(() => {});
-
-    // 2. Update Accounts in chart of accounts
-    setAccounts(prev =>
-      prev.map(acc => {
-        if (acc.code === source.accountCode) {
-          return { ...acc, balance: Number((acc.balance - baseEquivalent).toFixed(2)) };
-        }
-        if (acc.code === dest.accountCode) {
-          return { ...acc, balance: Number((acc.balance + baseEquivalent).toFixed(2)) };
-        }
-        return acc;
-      })
-    );
-
-    // 3. Update Treasuries balances in original currency without forced conversion
-    const sourceTxId = 'tx-src-' + Date.now();
-    const destTxId = 'tx-dst-' + Date.now();
-
-    setTreasuries(prev =>
-      prev.map(t => {
-        if (t.id === source.id) {
-          const currentBalances = { ...(t.currencyBalances || {}) };
-          if (currentBalances[curr] === undefined) {
-            currentBalances[curr] = curr === 'ILS' ? (t.balance || 0) : 0;
-          }
-          const prevBal = currentBalances[curr];
-          const newCurrBal = Number((prevBal - amount).toFixed(2));
-          currentBalances[curr] = newCurrBal;
-
-          let totalEstimatedBase = 0;
-          for (const [cCode, cAmt] of Object.entries(currentBalances)) {
-            const cRate = cCode === 'ILS' ? 1.0 : (currencies.find(c => c.code === cCode)?.rateAgainstBase || 1.0);
-            totalEstimatedBase += (cAmt as number) * cRate;
-          }
-          totalEstimatedBase = Number(totalEstimatedBase.toFixed(2));
-
-          const tx: TreasuryTransaction = {
-            id: sourceTxId,
-            treasuryId: t.id,
-            treasuryName: t.name,
-            date: txDate,
-            type: operationType === 'transfer' ? 'transfer_out' : 'withdrawal',
-            amount,
-            currency: curr,
-            currencySymbol: symbol,
-            exchangeRate: rate,
-            baseCurrency: 'ILS',
-            baseAmount: -baseEquivalent,
-            balanceAfter: totalEstimatedBase,
-            balanceAfterCurrency: newCurrBal,
-            description: srcDesc,
-            referenceType: 'transfer',
-            referenceId: opId,
-            targetTreasuryId: dest.id,
-            targetTreasuryName: dest.name
-          };
-
-          const updatedSourceT = {
-            ...t,
-            balance: totalEstimatedBase,
-            currencyBalances: currentBalances,
-            transactions: [tx, ...(t.transactions || [])]
-          };
-          persistLocalRecord(localRecordRef( 'treasuries', t.id), sanitizeLocalAccountingRecord(updatedSourceT)).catch(() => {});
-          return updatedSourceT;
-        }
-
-        if (t.id === dest.id) {
-          const currentBalances = { ...(t.currencyBalances || {}) };
-          if (currentBalances[curr] === undefined) {
-            currentBalances[curr] = curr === 'ILS' ? (t.balance || 0) : 0;
-          }
-          const prevBal = currentBalances[curr];
-          const newCurrBal = Number((prevBal + amount).toFixed(2));
-          currentBalances[curr] = newCurrBal;
-
-          let totalEstimatedBase = 0;
-          for (const [cCode, cAmt] of Object.entries(currentBalances)) {
-            const cRate = cCode === 'ILS' ? 1.0 : (currencies.find(c => c.code === cCode)?.rateAgainstBase || 1.0);
-            totalEstimatedBase += (cAmt as number) * cRate;
-          }
-          totalEstimatedBase = Number(totalEstimatedBase.toFixed(2));
-
-          const tx: TreasuryTransaction = {
-            id: destTxId,
-            treasuryId: t.id,
-            treasuryName: t.name,
-            date: txDate,
-            type: operationType === 'transfer' ? 'transfer_in' : 'deposit',
-            amount,
-            currency: curr,
-            currencySymbol: symbol,
-            exchangeRate: rate,
-            baseCurrency: 'ILS',
-            baseAmount: baseEquivalent,
-            balanceAfter: totalEstimatedBase,
-            balanceAfterCurrency: newCurrBal,
-            description: destDesc,
-            referenceType: 'transfer',
-            referenceId: opId,
-            targetTreasuryId: source.id,
-            targetTreasuryName: source.name
-          };
-
-          const updatedDestT = {
-            ...t,
-            balance: totalEstimatedBase,
-            currencyBalances: currentBalances,
-            transactions: [tx, ...(t.transactions || [])]
-          };
-          persistLocalRecord(localRecordRef( 'treasuries', t.id), sanitizeLocalAccountingRecord(updatedDestT)).catch(() => {});
-          return updatedDestT;
-        }
-
-        return t;
-      })
-    );
-
-    return {
-      success: true,
-      message: `تمت العملية بنجاح (${opTitle}) وقيد الطرفان كعملية واحدة غير قابلة للتجزئة برقم ${entryNumber}.`
-    };
+  const treasuryTransferInFlight=React.useRef(false);
+  const executeTreasuryOperation:AccountingContextType['executeTreasuryOperation']=async params=>{
+    if(!hasPermission('transfer_funds')||!hasPermission('view_accounting')||!hasPermission('add')||!hasPermission('edit'))return {success:false,message:'TREASURY_TRANSFER_PERMISSION_DENIED'};
+    if(treasuryTransferInFlight.current)return {success:false,message:'TREASURY_TRANSFER_IN_PROGRESS'};
+    treasuryTransferInFlight.current=true;
+    try{
+      const repo=unifiedRepoRef.current;if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+      const rows=await repo.getLocalDb().listVisibleGrouped(['treasuries','accounts','journalEntries']);
+      const now=new Date().toISOString(),curr=params.currencyCode||'ILS';
+      const rate=params.exchangeRate??(curr==='ILS'?1:currencies.find(c=>c.code===curr)?.rateAgainstBase);
+      if(!rate)throw Error('TREASURY_TRANSFER_RATE_REQUIRED');
+      const request:TreasuryTransferRequest={...params,id:'trf-'+crypto.randomUUID(),currencyCode:curr,exchangeRate:rate,date:params.date||now.slice(0,10),now};
+      const changes=buildTreasuryTransferPosting(rows,request);
+      const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
+      await repo.commit(changes,treasuryTransferCommandId(request),undefined,expected);
+      return {success:true,message:'\u062a\u0645 \u062d\u0641\u0638 \u0627\u0644\u062a\u062d\u0648\u064a\u0644 \u0648\u0627\u0644\u0642\u064a\u062f \u0648\u062d\u0631\u0643\u062a\u064a \u0627\u0644\u0635\u0646\u062f\u0648\u0642 \u0645\u0639\u0627\u064b \u0641\u064a \u0633\u062c\u0644 \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629.'};
+    }catch(e){return {success:false,message:e instanceof Error?e.message:String(e)}}finally{treasuryTransferInFlight.current=false;}
   };
 
   const transferBetweenTreasuries = (
@@ -4370,7 +4184,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     date?: string,
     currencyCode?: string,
     exchangeRate?: number
-  ): { success: boolean; message?: string } => {
+  ): Promise<{ success: boolean; message?: string }> => {
     return executeTreasuryOperation({
       operationType: 'transfer',
       sourceTreasuryId,
