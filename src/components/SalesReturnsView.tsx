@@ -1,3 +1,4 @@
+import {requestCashier} from '../utils/cashierNavigation';
 import {documentPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import {invoicePdfFilename} from '../utils/reportPdfEngine';
 import {ReportPdfButton} from './common/ReportPdfButton';
@@ -33,7 +34,7 @@ export const SalesReturnsView: React.FC = () => {
   const {
     salesReturns,
     createSalesReturn,
-    createLinkedSalesReturnAtomic,
+    createLinkedSalesReturnAtomic,setActiveTab,hasPermission,
     deleteSalesReturn,
     selectedSalesReturnForPrint,
     setSelectedSalesReturnForPrint,
@@ -264,12 +265,7 @@ export const SalesReturnsView: React.FC = () => {
         </div>
 
         <button
-          onClick={() => {
-            setShowNewReturnModal(true);
-            setItemsToReturn([]);
-            setSelectedInvoiceId('');
-            setSelectedCustomerId('');
-          }}
+          onClick={() => requestCashier({operation:'saleReturn'},setActiveTab,hasPermission('view_pos')&&hasPermission('add')&&hasPermission('edit')&&hasPermission('view_accounting')&&hasPermission('view_inventory')&&hasPermission('view_invoices'))}
           className="bg-rose-600 hover:bg-rose-700 text-white font-medium text-xs px-4 py-2.5 rounded-lg flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer"
         >
           <Plus className="w-4 h-4" />

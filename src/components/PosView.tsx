@@ -1,3 +1,5 @@
+import {consumeCashierRequest} from '../utils/cashierNavigation';
+import {isCashSupplier} from '../utils/cashSupplier';
 import {saleDiscountAmounts,invoiceLevelDiscount} from '../utils/salesDiscount';
 import {calculateCashierPurchase,cashierPurchasePrice,cashierReturnQuote,cashierReturnSettlement,cashierHistoryRows,isCashierReturn,type CashierRow} from '../utils/cashierSharedPosting';
 import {CashierOperationButton} from './pos/CashierOperationButton';
@@ -3840,7 +3842,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     setSubCustomerPhone('');
     setCustomCustomerText('');
     setReturnSourceId('');
-    if(operation!=='sale'){setPosTargetType(operation==='saleReturn'?'customer':'supplier');setSelectedCustomerId('');setCustomerCode('');setCustomerName('');return;}
+    if(operation!=='sale'){const primary=operation==='purchase'?parties.find(isCashSupplier):undefined;setPosTargetType(operation==='saleReturn'?'customer':'supplier');setSelectedCustomerId(primary?.id||'');setCustomerCode(primary?.code||'');setCustomerName(primary?.name||'');return;}
     setPosTargetType('customer');
 
     const defaultCashCust = customers.find(c => c.code === 'CUST-0001' || c.code === '1');
@@ -3869,7 +3871,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       tableLines.some(line => !!line.itemName?.trim() || Number(line.unitPrice || 0) > 0) ||
       !!invoiceNotes.trim() || !!paymentNotes.trim() || !!subCustomerName.trim() ||
       !!customCustomerText.trim() || !!subCustomerId || Number(cashAmountInput||0)!==0 || Number(bankAmountInput||0)!==0 ||
-      (!!selectedCustomerId && !customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1')));
+      (!!selectedCustomerId && !(operation==='purchase'&&isCashSupplier({id:selectedCustomerId})) && !customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1')));
     if (hasUnsentInput) {
       setNewInvoiceConfirmation(true);
       return;
@@ -4027,7 +4029,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         !!subCustomerName.trim() || !!subCustomerId ||
         !!customCustomerText.trim() || !!cashAmountInput.trim() && cashAmountInput !== '0' ||
         !!bankAmountInput.trim() && bankAmountInput !== '0' ||
-        (!!selectedCustomerId && !customers.some(c => c.id===selectedCustomerId &&
+        (!!selectedCustomerId && !(operation==='purchase'&&isCashSupplier({id:selectedCustomerId})) && !customers.some(c => c.id===selectedCustomerId &&
           (c.code==='CUST-0001'||c.code==='1')));
       if(hasDraft || posSaveUiInFlightRef.current || heldOperationRef.current){
         event.preventDefault();
@@ -4049,7 +4051,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     return()=>window.removeEventListener(POS_LEAVE_INTENT_EVENT,onLeaveIntent);
   },[isPhone,forceDesktopMode,editingPosInvoiceId,tableLines,invoiceNotes,paymentNotes,
     subCustomerName,subCustomerId,customCustomerText,cashAmountInput,bankAmountInput,
-    selectedCustomerId,customers,ownerId,POS_FULL_DRAFT_KEY,leaveTargetTab,newInvoiceConfirmation]);
+    selectedCustomerId,customers,ownerId,POS_FULL_DRAFT_KEY,leaveTargetTab,newInvoiceConfirmation,operation]);
 
   const completeCashierDeparture=async(target:string)=>{
     // A confirmed blank checkpoint prevents the previous invoice from returning.
@@ -4094,13 +4096,14 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   const cycleCashierOperation=async()=>{
     if(posSaveUiInFlightRef.current||heldOperationRef.current||pendingGalleryUploadsRef.current>0||selectedInvoiceForPrint||newInvoiceConfirmation||leaveTargetTab)return;
-    const dirty=!!currentEditingInvoiceIdRef.current||!!editingPosInvoiceId||tableLines.some(l=>!!l.itemName?.trim()||Number(l.unitPrice||0)>0||Number(l.total||0)>0)||!!invoiceNotes.trim()||!!paymentNotes.trim()||!!subCustomerName.trim()||!!subCustomerId||!!customCustomerText.trim()||Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0||Number(additionalCharges||0)!==0||Number(overallDiscount||0)!==0|| (!!selectedCustomerId&&!customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1')));
+    const dirty=!!currentEditingInvoiceIdRef.current||!!editingPosInvoiceId||tableLines.some(l=>!!l.itemName?.trim()||Number(l.unitPrice||0)>0||Number(l.total||0)>0)||!!invoiceNotes.trim()||!!paymentNotes.trim()||!!subCustomerName.trim()||!!subCustomerId||!!customCustomerText.trim()||Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0||Number(additionalCharges||0)!==0||Number(overallDiscount||0)!==0|| (!!selectedCustomerId&&!(operation==='purchase'&&isCashSupplier({id:selectedCustomerId}))&&!customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1')));
     if(dirty){alert('احفظ الفاتورة الحالية أو علّقها أو ألغها أولًا قبل تبديل نوع العملية.');return;}
     try{const blank=JSON.stringify({ownerId,tableLines:[]});activeDraftStorage.setItem(POS_FULL_DRAFT_KEY,blank);if(activeDraftStorage.getItem(POS_FULL_DRAFT_KEY)!==blank)throw Error('DRAFT_NOT_CONFIRMED');await flushActiveDraft(POS_FULL_DRAFT_KEY);}catch{alert('تعذر تأكيد المسودة المحلية؛ بقيت العملية الحالية.');return;}
     const next=nextCashierOperation(operation,allowedOperations);
     if(next===operation)return;
     setOperation(next);setReturnSourceId('');draftIdRef.current=crypto.randomUUID();
     setPosTargetType(next==='sale'||next==='saleReturn'?'customer':'supplier');setSelectedCustomerId('');setCustomerCode('');setCustomerName('');
+    if(next==='purchase'){const primary=parties.find(isCashSupplier);setSelectedCustomerId(primary?.id||'');setCustomerCode(primary?.code||'');setCustomerName(primary?.name||'');}
     if(next==='sale'){const cust=customers.find(c=>c.code==='CUST-0001'||c.code==='1');setSelectedCustomerId(cust?.id||'');setCustomerCode(cust?.code||'');setCustomerName(cust?.name||'زبون نقدي');}
     setInvoiceWorkflowStatus('new');setPaymentMethod('credit');setIsDailyInvoicesOpen(false);setDailyListMode('sales');setDailyMarkedInvoiceId(null);
   };
@@ -4115,6 +4118,19 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const code=source.currency||'ILS';previousCurrency.current=code;setSelectedCurrencyCode(code);setCustomExchangeRate(source.exchangeRate||1);setCashCurrencyCode(code);setBankCurrencyCode(code);setCashExchangeRate(source.exchangeRate||1);setBankExchangeRate(source.exchangeRate||1);setTaxRate(source.taxRate||0);setTaxEnabled(!!source.taxRate);
     setBranch(branches.find(b=>b.id===source.branchId)?.name||branch);if('warehouseId' in source)setWarehouse(warehouses.find(w=>w.id===source.warehouseId)?.name||warehouse);
   };
+  const [requestedSource,setRequestedSource]=useState<{id:string;mode:CashierOperation}|null>(null);
+  useEffect(()=>{
+    if(isPhone&&!forceDesktopMode)return;
+    const request=consumeCashierRequest();if(!request)return;
+    if(!allowedOperations.has(request.operation)){alert('لا تملك صلاحية العملية المطلوبة.');return;}
+    const dirty=!!editingPosInvoiceId||!!currentEditingInvoiceIdRef.current||tableLines.some(l=>!!l.itemName?.trim()||Number(l.unitPrice||0)>0||Number(l.total||0)>0)||!!invoiceNotes.trim()||!!paymentNotes.trim()||!!subCustomerName.trim()||!!subCustomerId||!!customCustomerText.trim()||Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0||Number(overallDiscount||0)!==0||Number(additionalCharges||0)!==0||!!returnSourceId||!!resumedHeldInvoiceIdRef.current||(!!selectedCustomerId&&!isCashSupplier({id:selectedCustomerId})&&!customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1')));
+    if(dirty||posSaveUiInFlightRef.current||heldOperationRef.current){alert('توجد مسودة في الكاشير. احفظها أو علّقها أولًا؛ لم تُستبدل بياناتها.');return;}
+    const target=request.operation==='purchase'?(request.partyId?suppliers.find(p=>p.id===request.partyId):suppliers.find(isCashSupplier)):undefined;
+    if(request.partyId&&!target){alert('المورد المطلوب غير متاح.');return;}
+    handleClearInvoiceDirect(true);setOperation(request.operation);setReturnSourceId('');setPosTargetType(request.operation==='purchase'||request.operation==='purchaseReturn'?'supplier':'customer');setSelectedCustomerId(target?.id||'');setCustomerCode(target?.code||'');setCustomerName(target?.name||'');setPaymentMethod(isCashSupplier(target)?'cash':'credit');
+    if(request.sourceId)setRequestedSource({id:request.sourceId,mode:request.operation});
+  },[isPhone,forceDesktopMode]);
+  useEffect(()=>{if(requestedSource&&requestedSource.mode===operation){setRequestedSource(null);if(returnSources.some(r=>r.id===requestedSource.id))selectReturnSource(requestedSource.id);else alert('الفاتورة الأصلية غير متاحة في هذا الفرع.');}},[requestedSource,operation]);
   if (isPhone && !forceDesktopMode) {
     return (
       <MobilePosView

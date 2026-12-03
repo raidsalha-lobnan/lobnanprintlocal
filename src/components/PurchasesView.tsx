@@ -1,3 +1,4 @@
+import {requestCashier} from '../utils/cashierNavigation';
 import {purchaseTreasuryLabels} from '../utils/purchaseTreasuryLabels';
 import {sortPartiesByCode} from '../utils/partyUtils';
 import {isCashSupplier} from '../utils/cashSupplier';
@@ -72,7 +73,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
     addInventoryItem,
     treasuries,
     createPurchaseInvoice,
-    deletePurchaseInvoice, hasPermission,
+    deletePurchaseInvoice, hasPermission,setActiveTab:navigateTab,
     createPurchaseReturn,
     deletePurchaseReturn,
     deletePaymentVoucher,
@@ -778,7 +779,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
           </button>
 
           <button
-            onClick={() => handleOpenNewPurchase()}
+            onClick={() => requestCashier({operation:"purchase"},navigateTab,hasPermission("view_pos")&&hasPermission("add")&&hasPermission("edit")&&hasPermission("view_accounting")&&hasPermission("view_inventory"))}
             className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow-xs transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -786,7 +787,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
           </button>
 
           <button
-            onClick={() => handleOpenNewReturn()}
+            onClick={() => requestCashier({operation:"purchaseReturn"},navigateTab,hasPermission("view_pos")&&hasPermission("add")&&hasPermission("edit")&&hasPermission("view_accounting")&&hasPermission("view_inventory"))}
             className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow-xs transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -972,8 +973,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
           onAdd={handleOpenAddSupplier}
           onEdit={handleEditSupplier}
           onDelete={handleDeleteSupplier}
-          onPurchase={handleOpenNewPurchase}
-          onReturn={handleOpenNewReturn}
+          onPurchase={supplier=>requestCashier({operation:"purchase",partyId:supplier?.id},navigateTab,hasPermission("view_pos")&&hasPermission("add")&&hasPermission("edit")&&hasPermission("view_accounting")&&hasPermission("view_inventory"))}
+          onReturn={()=>requestCashier({operation:"purchaseReturn"},navigateTab,hasPermission("view_pos")&&hasPermission("add")&&hasPermission("edit")&&hasPermission("view_accounting")&&hasPermission("view_inventory"))}
           onPay={supplier => handleOpenVoucherModal(supplier)}
           onTab={setActiveTab}
         />
@@ -1109,7 +1110,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
 
                             {/* Create Return from this Invoice */}
                             <button
-                              onClick={() => handleOpenNewReturn(p)}
+                              onClick={() => requestCashier({operation:"purchaseReturn",sourceId:p.id},navigateTab,hasPermission("view_pos")&&hasPermission("add")&&hasPermission("edit")&&hasPermission("view_accounting")&&hasPermission("view_inventory"))}
                               className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg cursor-pointer transition-colors"
                               title="إنشاء مرتجع مشتريات من هذه الفاتورة"
                             >

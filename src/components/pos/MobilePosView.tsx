@@ -1,3 +1,4 @@
+import {consumeCashierRequest} from '../../utils/cashierNavigation';
 import {isCashSupplier} from '../../utils/cashSupplier';
 import {nextCashierOperation,type CashierOperation} from '../../utils/cashierOperationMode';
 import {calculateCashierPurchase,cashierPurchasePrice,cashierReturnQuote,cashierReturnSettlement,isCashierReturn,type CashierRow} from '../../utils/cashierSharedPosting';
@@ -1299,6 +1300,17 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
     const code=source.currency||'ILS',rate=source.exchangeRate||1;setSelectedCurrencyCode(code);setPayCurrencyCode(code);setPayExchangeRate(rate);setCashCurrencyCode(code);setBankCurrencyCode(code);setCashExchangeRate(rate);setBankExchangeRate(rate);
     setPartyTypeMode(source.counterpartyType||(operation==='saleReturn'?'customer':'supplier'));setSelectedCustomerId(source.counterpartyId||('customerName' in source?source.customerId:source.supplierId)||'');setCustomerNameInput('customerName' in source?source.customerName:source.supplierName);setSelectedSubCustomerId('');setCustomSubCustomerName('');
   };
+  const [requestedSource,setRequestedSource]=useState<{id:string;mode:CashierOperation}|null>(null);
+  useEffect(()=>{
+    const request=consumeCashierRequest();if(!request)return;
+    if(!allowedOperations.has(request.operation)){alert('لا تملك صلاحية العملية المطلوبة.');return;}
+    const dirty=cart.length>0||!!invoiceNotes.trim()||!!customSubCustomerName.trim()||Number(globalDiscount||0)!==0||Number(paidAmountInput||0)!==0||!!selectedSubCustomerId||!!returnSourceId||!!resumedMobileHeldIdRef.current||(!isDefaultPurchaseParty&&(!!selectedCustomerId||(customerNameInput.trim()!==''&&customerNameInput.trim()!=='زبون نقدي / عام')));
+    if(dirty||nonSaleLock.current||heldOperationRef.current){alert('توجد مسودة في الكاشير. احفظها أو علّقها أولًا؛ لم تُستبدل بياناتها.');return;}
+    const target=request.operation==='purchase'?(request.partyId?parties.find(p=>p.id===request.partyId&&(p.type==='supplier'||p.type==='both')):parties.find(isCashSupplier)):undefined;
+    if(request.partyId&&!target){alert('المورد المطلوب غير متاح.');return;}
+    setOperation(request.operation);setReturnSourceId('');draftId.current=crypto.randomUUID();setPartyTypeMode(request.operation==='purchase'||request.operation==='purchaseReturn'?'supplier':'customer');setCustomerNameInput(target?.name||'');setSelectedCustomerId(target?.id||'');setPaidAmountInput('');setPaymentMethod(isCashSupplier(target)?'cash':'credit');if(request.sourceId)setRequestedSource({id:request.sourceId,mode:request.operation});
+  },[]);
+  useEffect(()=>{if(requestedSource&&requestedSource.mode===operation){setRequestedSource(null);if(returnSources.some(r=>r.id===requestedSource.id))chooseReturnSource(requestedSource.id);else alert('الفاتورة الأصلية غير متاحة في هذا الفرع.');}},[requestedSource,operation]);
   return (
     <div className="flex flex-col h-full bg-[#f1f5f9] w-full overflow-hidden text-slate-800 selection:bg-blue-500 selection:text-white" dir="rtl">
       {draftStorageFailed&&<div role="alert" className="bg-amber-100 text-red-800 p-2 text-xs">تعذّر تأكيد حفظ المسودة محلياً. لا تغلق الكاشير قبل حفظها أو تعليقها بنجاح.</div>}

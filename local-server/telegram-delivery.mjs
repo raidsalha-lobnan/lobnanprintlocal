@@ -1,5 +1,6 @@
 import {invoiceTelegramReceipt,splitInvoiceTelegramReceipt} from './telegram-invoice-format.mjs';
 import {approvedReceiptTelegramText} from './telegram-receipt-format.mjs';
+import {cashierDocumentChanges,cashierDocumentTelegramReceipt} from './telegram-cashier-document.mjs';
 // Durable Telegram confirmations of authoritative PostgreSQL commits.
 // All records and the delivery queue reside in the same lobnan_main database.
 // Client-side saves are NOT proof of a central commit.
@@ -12,6 +13,8 @@ const ENTITIES=new Map([
 // Invoice-related journals and stock movements are technical side-effects, not
 // separate business actions. Confirm the invoice itself, not each ledger row.
 export const telegramRelevantChanges=(changes)=>{
+ const docs=cashierDocumentChanges(changes);
+ if(docs.length)return docs;
  const isMiniFinancial=changes.some(c=>
   ['purchases','expenses'].includes(c.entity)&&(c.value?.source==='telegram-mini'||c.entity==='expenses'&&c.value?.expensePostingVersion===1));
  return changes.filter(c=>{
@@ -29,7 +32,7 @@ export function committedTelegramText(row){
  const c=telegramRelevantChanges(row.changes);
  const chunks=c.slice(0,12).map(change=>{
   const v=change.value||{};
-  const number=v.invoiceNumber||v.voucherNumber||v.number||v.referenceNumber||change.id;
+  const number=v.returnNumber||v.invoiceNumber||v.voucherNumber||v.number||v.referenceNumber||change.id;
   const total=v.totalAmount??v.amount??v.total;
   return '- '+ENTITIES.get(change.entity)+': '+clean(number,80)+
    (total!==undefined?' | القيمة: '+clean(total,40):'')+
@@ -118,11 +121,17 @@ export class TelegramDelivery {
       await client.query('COMMIT');continue;
      }
      const receipts=[];
-     const approvedReceipt=approvedReceiptTelegramText(row);
+     const cashierDocs=cashierDocumentChanges(row.changes);
+     const approvedReceipt=cashierDocs.length?null:approvedReceiptTelegramText(row);
      const invoiceChanges=row.changes.filter(x=>x.entity==='invoices' && x.value);
      // A receipt can also update its linked invoice's paid/remaining fields.
      // Still send the RCT document notice, NOT an invoice-edit notice.
-     if(approvedReceipt){
+     if(cashierDocs.length){
+       const treasuryResult=await client.query("SELECT entity,record_id,value FROM sync_records WHERE workspace=$1 AND entity='treasuries'",[this.workspace]);
+       const treasuryNames={};
+       for(const x of treasuryResult.rows){if(x.value?.name&&x.value?.accountCode)treasuryNames[x.value.accountCode]=x.value.name;}
+       for(const change of cashierDocs)receipts.push(cashierDocumentTelegramReceipt(change,row.changes,treasuryNames));
+     }else if(approvedReceipt){
        receipts.push(approvedReceipt);
      }else if(invoiceChanges.length){
        const partyIds=[...new Set(invoiceChanges.flatMap(x=>

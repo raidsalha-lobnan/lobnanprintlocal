@@ -46,7 +46,7 @@ function itemLines(item,index,currency){
  return out;
 }
 export function invoiceTelegramReceipt(invoice,{
- mainCustomer,subCustomer,treasuryNames={},version
+ mainCustomer,subCustomer,treasuryNames={},version,operation="invoices"
 }={}){
  if(!invoice||!invoice.invoiceNumber)throw new Error('INVOICE_RECEIPT_MISSING_OFFICIAL_NUMBER');
  const currency=plain(invoice.currencySymbol||(
@@ -58,10 +58,14 @@ export function invoiceTelegramReceipt(invoice,{
  const paid=numeric(invoice.paidAmount??invoice.basePaidAmount??0);
  const remaining=numeric(invoice.remainingAmount??Math.max(0,total-paid));
  const isRevision=Number(version||1)>1;
+ const docLabel=({invoices:'فاتورة بيع',purchases:'فاتورة شراء',salesReturns:'مرتجع مبيعات',purchaseReturns:'مرتجع مشتريات'})[operation]||'فاتورة بيع';
+ const partyLabel=invoice.counterpartyType==='employee'?'الموظف':invoice.counterpartyType==='customer'?'العميل':invoice.counterpartyType==='supplier'||operation==='purchases'||operation==='purchaseReturns'?'المورد':'العميل';
+ const isReturn=operation==='salesReturns'||operation==='purchaseReturns';
  const lines=[
-  (isRevision?'✏️ فاتورة بيع معدّلة':'✅ فاتورة بيع معتمدة')+' | '+plain(invoice.invoiceNumber,80),
+  (isRevision?'✏️ '+docLabel+(isReturn?' معدّل':' معدّلة'):'✅ '+docLabel+(isReturn?' معتمد':' معتمدة'))+' | '+plain(invoice.invoiceNumber,80),
   ...(present(invoice.date||invoice.invoiceDate)?['📅 '+dateLabel(invoice.date||invoice.invoiceDate)]:[]),
-  '👤 العميل: '+primary,
+  '👤 '+partyLabel+': '+primary,
+  ...(present(invoice.originalDocumentNumber)?['📄 الفاتورة الأصلية: '+plain(invoice.originalDocumentNumber,80)]:[]),
   ...(secondary&&secondary!==primary?['👥 الفرعي: '+secondary]:[]),
   ...(validNote(invoice.notes)?['📝 ملاحظات الفاتورة: '+plain(invoice.notes,1000)]:[]),
   '',
@@ -73,20 +77,21 @@ export function invoiceTelegramReceipt(invoice,{
  });
  lines.push('──────────────');
  lines.push('💰 الإجمالي: '+money(total,currency));
- const discount=numeric(invoice.discountTotal??invoice.discountAmount??0);
+ const discount=numeric(invoice.discountTotal??invoice.discountAmount??invoice.overallDiscountAmount??0);
  if(discount>0)lines.push('🏷️ الخصم: '+money(discount,currency));
- if(paid<=0&&remaining>0)lines.push('💳 آجل | المتبقي: '+money(remaining,currency));
+ if(isReturn){lines.push(invoice.settlementType==='credit_balance'?'💳 تسوية على الحساب: '+money(total,currency):'✅ '+(operation==='salesReturns'?'تم رد المبلغ':'تم استرداد المبلغ')+': '+money(paid,currency));}
+ else if(paid<=0&&remaining>0)lines.push('💳 آجل | المتبقي: '+money(remaining,currency));
  else if(remaining<=0&&total>0)lines.push('✅ مسددة بالكامل');
  else lines.push('💳 المدفوع: '+money(paid,currency)+' | المتبقي: '+money(remaining,currency));
  if(paid>0){
   const method=String(invoice.paymentMethod||'');
   const cash=numeric(invoice.cashPaidAmount||0),bank=numeric(invoice.bankPaidAmount||0);
-  const cashCode=invoice.cashTreasuryCode||invoice.treasuryAccountCode||'';
-  const bankCode=invoice.bankTreasuryCode||invoice.treasuryAccountCode||'';
+  const cashCode=invoice.cashTreasuryCode||invoice.cashTreasuryAccountCode||invoice.treasuryAccountCode||'';
+  const bankCode=invoice.bankTreasuryCode||invoice.bankTreasuryAccountCode||invoice.treasuryAccountCode||'';
   const name=code=>goodName(treasuryNames[code]||code);
   const entries=[];
-  if(cash>0)entries.push('نقدي '+(name(cashCode)||'')+' ('+money(cash,currency)+')');
-  if(bank>0)entries.push('بنكي '+(name(bankCode)||'')+' ('+money(bank,currency)+')');
+  if(cash>0)entries.push('نقدي '+(name(cashCode)||'')+' ('+money(cash,invoice.cashPaymentCurrency||currency)+')');
+  if(bank>0)entries.push('بنكي '+(name(bankCode)||'')+' ('+money(bank,invoice.bankPaymentCurrency||currency)+')');
   if(entries.length)lines.push('🏦 السداد: '+entries.join(' + '));
   else{
    const code=['card','bank_transfer','transfer'].includes(method)?bankCode:cashCode;
@@ -94,7 +99,7 @@ export function invoiceTelegramReceipt(invoice,{
    if(info)lines.push('🏦 السداد: '+info);
   }
  }
- const paymentNote=invoice.paymentNotes||invoice.paymentNote||
+ const paymentNote=invoice.paymentNotes||invoice.paymentReceiptNote||invoice.paymentNote||
   invoice.paymentDescription||invoice.paymentRemark;
  if(validNote(paymentNote))lines.push('📝 ملاحظات السداد: '+plain(paymentNote,1000));
  lines.push('──────────────');
