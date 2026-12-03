@@ -1,3 +1,4 @@
+import {assessSalesDiscounts} from './sales-discount-audit.mjs';
 import {assessFinancialChains} from './financial-chain-audit.mjs';
 /**
  * Read-only preflight of the accounting workspace.
@@ -103,7 +104,7 @@ export function assessWorkspaceRecords(entities){
   }
   return {snapshotAt:new Date().toISOString(),
     counts:Object.fromEntries(Object.entries(entities).map(([name,rows])=>[name,rows.length])),
-    issueCount:issues.length,bySeverity,byType,issues};
+    issueCount:issues.length,bySeverity,byType,issues,salesDiscountReview:assessSalesDiscounts(invoices)};
 }
 export async function runWorkspaceReadOnlyAudit(pool,workspace){
   const client=await pool.connect();

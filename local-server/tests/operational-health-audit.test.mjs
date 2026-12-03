@@ -69,3 +69,20 @@ test('receipt discount is recognized only when the matching discount journal lin
  assert.equal(inspect({...j,lines:j.lines.map(l=>l.accountCode==='5299'?{...l,accountCode:'9999'}:l)}).RECEIPT_AR_MISMATCH,1);
  assert.equal(inspect({...j,lines:j.lines.map(l=>l.accountCode==='1201'?{...l,credit:860}:l)}).RECEIPT_AR_MISMATCH,1);
 });
+
+test('discount audit separates possible double discounts from valid line-only and ambiguous general discounts',()=>{
+ const base={subtotal:100,items:[{quantity:1,unitPrice:100,discount:10,total:90}],taxAmount:0,additionalCharges:0,currency:'ILS',isAccountingPosted:true};
+ const invoices=[
+  item('1',{...base,invoiceNumber:'INV-1',discountTotal:10,totalAmount:90}),
+  item('2',{...base,invoiceNumber:'INV-2',discountTotal:20,totalAmount:80}),
+  item('3',{...base,invoiceNumber:'INV-3',discountTotal:25,totalAmount:75}),
+  item('4',{...base,invoiceNumber:'INV-4',discountTotal:15,totalAmount:85}),
+  item('5',{...base,invoiceNumber:'INV-5',discountTotal:20,totalAmount:90})
+ ];
+ const before=JSON.stringify(invoices),r=assessWorkspaceRecords({invoices}).salesDiscountReview;
+ assert.equal(JSON.stringify(invoices),before);
+ assert.equal(r.scanned,5);assert.equal(r.withLineDiscount,5);
+ assert.equal(r.noDuplicatePattern,2);assert.equal(r.arithmeticReview,1);
+ assert.equal(r.candidateCount,2);
+ assert.deepEqual(r.candidates.map(x=>[x.invoiceNumber,x.pattern,x.possibleIntendedGeneralIfBug,x.possibleExcessDiscountBeforeTax]),[['INV-2','exact_double',0,10],['INV-3','possible_double_plus_general',5,10]]);
+});

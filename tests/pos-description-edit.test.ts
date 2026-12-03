@@ -147,3 +147,15 @@ test('old cash vouchers with legacy treasury shorthand do not force a new cash m
  assert.equal(result?.treasuryAccountCode,'1101','Never rewrite the old treasury route');
  assert.equal(result?.paidAmount,50);
 });
+
+test('note-only edit preserves historical discounts, including suspect stored totals, without recalculation',()=>{
+ for(const global of [0,5,10]){
+  const inv=original();inv.items[0].discount=10;inv.items[0].total=40;
+  inv.discountTotal=10+global;inv.totalAmount=40-global;inv.remainingAmount=40-global;
+  const rows=lines();rows[0].discount=10;rows[0].notes='new note';
+  const result=edit(inv,rows,{...options(),overallDiscount:global});
+  assert.ok(result);assert.equal(result.discountTotal,inv.discountTotal);assert.equal(result.totalAmount,inv.totalAmount);
+  assert.equal(result.items[0].discount,10);
+  assert.equal(edit(inv,rows,{...options(),overallDiscount:global+1}),null);
+ }
+});

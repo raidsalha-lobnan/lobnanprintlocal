@@ -181,3 +181,32 @@ test('mixed tender currencies remain separate from invoice currency and exact re
  assert.equal(invoice.remainingAmount,103.77);
  assert.equal(validateAtomicInvoicePosting(command(posting)),true);
 });
+
+import {saleDiscountAmounts,invoiceLevelDiscount} from './salesDiscount';
+test('cashier, actual atomic sale and server validation agree for line and invoice discounts',()=>{
+ const stock=item('discount-stock',100,20);
+ for(const [line,manual,type,expected] of [[0,0,'amount',100],[10,0,'amount',90],[0,5,'amount',95],[10,5,'amount',85],[10,5,'percent',85]] as const){
+  const lines=[{item:stock,quantity:1,unitPrice:100,discount:line}];
+  const calc=saleDiscountAmounts(lines,100,manual,type);
+  for(const cash of [false,true]){
+   const {posting,invoice}=builder({items:lines,inventory:[snapshot('inventory',stock)],paymentMethod:cash?'cash':'credit',options:{subCustomerName:'',overallDiscount:calc.overallDiscount,paidAmount:cash?expected:0,...(cash?{cashPaidAmount:expected,cashTreasuryCode:'CASH-1101'}:{})}});
+   assert.equal(invoice.discountTotal,100-expected);
+   assert.equal(invoice.discountTotal,calc.discountTotal);
+   assert.equal(invoice.items[0].total,100-line);
+   assert.equal(invoice.totalAmount,expected);
+   assert.equal(invoice.remainingAmount,cash?0:expected);
+   assert.equal(invoiceLevelDiscount(invoice.discountTotal,invoice.items),calc.overallDiscount);
+   const journal=posting.journals.find(j=>(j.value as any).referenceType==='pos_invoice')!;
+   assert.equal((journal.value as any).lines.find(l=>l.accountCode==='4101').credit,expected);
+   assert.equal(validateAtomicInvoicePosting(command(posting)),true);
+  }
+ }
+});
+test('multi-line discount, VAT and foreign currency remain consistent on the actual builder',()=>{
+ const stock=item('discount-stock',100,20);
+ const lines=[{item:stock,quantity:1,unitPrice:100,discount:10},{item:stock,quantity:2,unitPrice:100,discount:20}];
+ const calc=saleDiscountAmounts(lines,300,5,'percent');
+ const {posting,invoice}=builder({items:lines,inventory:[snapshot('inventory',stock)],options:{subCustomerName:'',overallDiscount:calc.overallDiscount,paidAmount:0,taxRate:10,currency:'USD',exchangeRate:3}});
+ assert.equal(invoice.discountTotal,45);assert.equal(invoice.taxAmount,25.5);assert.equal(invoice.totalAmount,280.5);assert.equal(invoice.baseTotalAmount,841.5);
+ assert.equal(validateAtomicInvoicePosting(command(posting)),true);
+});

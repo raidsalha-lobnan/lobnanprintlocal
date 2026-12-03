@@ -1,3 +1,4 @@
+import {invoiceLevelDiscount} from '../utils/salesDiscount';
 import {bindInventoryUnit} from '../utils/catalogUnitIdentity';
 import { TelegramService } from '../services/TelegramService';
 import { onlineInvoicePostingService } from '../services/onlineInvoicePostingService';
@@ -7172,7 +7173,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         attachments:line.attachments||[],imageThumbnail:line.imageThumbnail||''};
     });
     const subtotal=round(gross);
-    const discountTotal=round(Number(extraOptions?.overallDiscount??lineDiscounts));
+    const discountTotal=round(lineDiscounts+Number(extraOptions?.overallDiscount??0));
     const taxAmount=taxRate>0?round(Math.max(0,subtotal-discountTotal)*taxRate/100):round(lineTaxes);
     const additionalCharges=round(Number(extraOptions?.additionalCharges||0));
     const totalAmount=round(subtotal-discountTotal+taxAmount+additionalCharges);
@@ -7520,7 +7521,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       {
         invoiceNumber: invoiceData.invoiceNumber,
         date: invoiceData.date,
-        overallDiscount: invoiceData.discountTotal || 0,
+        overallDiscount: invoiceLevelDiscount(invoiceData.discountTotal,itemsForSale),
         taxRate: invoiceData.taxRate,
         paidAmount: invoiceData.paidAmount,
         subCustomerName: invoiceData.subCustomerName,
@@ -7577,7 +7578,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       {
         invoiceNumber: invoiceData.invoiceNumber,
         date: invoiceData.date,
-        overallDiscount: invoiceData.discountTotal || 0,
+        overallDiscount: invoiceLevelDiscount(invoiceData.discountTotal,itemsForSale),
         taxRate: invoiceData.taxRate,
         paidAmount: invoiceData.paidAmount,
         subCustomerName: invoiceData.subCustomerName,

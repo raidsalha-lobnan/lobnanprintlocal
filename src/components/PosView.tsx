@@ -1,3 +1,4 @@
+import {saleDiscountAmounts,invoiceLevelDiscount} from '../utils/salesDiscount';
 import {calculateCashierPurchase,cashierPurchasePrice,cashierReturnQuote,cashierReturnSettlement,cashierHistoryRows,isCashierReturn,type CashierRow} from '../utils/cashierSharedPosting';
 import {CashierOperationButton} from './pos/CashierOperationButton';
 import {nextCashierOperation,CASHIER_OPERATION_META,type CashierOperation} from '../utils/cashierOperationMode';
@@ -1866,12 +1867,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     return activeTableLines.reduce((sum, l) => sum + (Number(l.quantity) || 0), 0);
   }, [activeTableLines]);
 
-  const saleDiscountTotal = useMemo(() => {
-    const lineDiscount = tableLines.reduce((sum, line) => sum + (Number(line.discount) || 0), 0);
-    const invoiceDiscount = discountType === 'percent'
-      ? (calculatedSubtotal * overallDiscount) / 100 : overallDiscount;
-    return Number((lineDiscount + invoiceDiscount).toFixed(2));
-  }, [calculatedSubtotal, overallDiscount, discountType, tableLines]);
+  const saleDiscounts = useMemo(() => saleDiscountAmounts(tableLines,calculatedSubtotal,overallDiscount,discountType),[calculatedSubtotal,overallDiscount,discountType,tableLines]);
+  const saleDiscountTotal=saleDiscounts.discountTotal;
 
   const calculatedDiscountTotal=operation==='sale'?saleDiscountTotal:operation==='purchase'&&operationCalc&&'discountTotal' in operationCalc?operationCalc.discountTotal:0;
   const effectiveTaxRate = isReturnOperation?(returnSource?.taxRate||0):taxEnabled ? taxRate : 0;
@@ -2924,7 +2921,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
           : undefined,
         date: invoiceDate,
         additionalCharges,
-        overallDiscount: calculatedDiscountTotal,
+        overallDiscount: saleDiscounts.overallDiscount,
         taxRate: effectiveTaxRate,
         paidAmount: Number((tPaidBase / invoiceRate).toFixed(2)),
         representative,
@@ -3584,9 +3581,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     setAdditionalCharges(Number(inv.additionalCharges) || 0);
     // Stored discountTotal includes per-line discounts. Restore only the
     // invoice-level remainder or re-opening would silently double-discount.
-    const appliedLineDiscounts=(inv.items||[]).reduce((sum,it)=>sum+Number(it.discount||0),0);
     setDiscountType('amount');
-    setOverallDiscount(Math.max(0,Number((Number(inv.discountTotal||0)-appliedLineDiscounts).toFixed(2))));
+    setOverallDiscount(invoiceLevelDiscount(inv.discountTotal,inv.items||[]));
     if (inv.paymentMethod) setPaymentMethod(inv.paymentMethod);
 
     if (inv.cashTreasuryCode) {

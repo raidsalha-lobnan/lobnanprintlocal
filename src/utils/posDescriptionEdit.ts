@@ -1,3 +1,4 @@
+import {invoiceLevelDiscount} from './salesDiscount';
 import type {Invoice} from '../types';
 
 /**
@@ -101,7 +102,7 @@ export function preparePosDescriptionOnlyEdit(
     currency(options.currency)!==currency(original.currency)||
     !numberEquals(options.exchangeRate,original.exchangeRate,1)||
     !numberEquals(options.additionalCharges,original.additionalCharges)||
-    !numberEquals(options.overallDiscount,original.discountTotal)||
+    !numberEquals(options.overallDiscount,invoiceLevelDiscount(original.discountTotal,original.items))||
     !numberEquals(options.taxRate,original.taxRate)||
     !numberEquals(options.paidAmount,original.paidAmount)||
     !numberEquals(options.cashPaidAmount,originalPayment(original,'cash'))||
