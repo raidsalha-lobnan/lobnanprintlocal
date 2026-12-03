@@ -22,6 +22,8 @@ test('opening balance reconciliation and new party openings are atomic, no dupli
  await seed('parties',p('0002','customer',1100,2100,'debit'));
  await seed('parties',p('0003','customer',100,-100,'credit'));
  const r={kind:'reconcile',id:'reconcile',date,now:at};
+ const correction=(id,partyId,amount,side,sourceDate='2026-10-04')=>({kind:'correct',id,partyId,date,now:at,correction:{amount,side,sourceDate,reason:'Verified opening document correction'}});
+ await assert.rejects(build(correction('too-early','0002',1200,'debit')),/PARTY_OPENING_RECONCILE_FIRST/);
  const {cmd,result}=await build(r);assert.equal(result.arDelta,1000);assert.equal(result.sources.length,2);
  const forged=structuredClone(cmd);forged.changes.find(c=>c.entity==='accounts'&&c.id==='ar').value.balance=9999;
  await assert.rejects(svc.push(w,forged),/PARTY_OPENING_EFFECT_MISMATCH/);
@@ -38,5 +40,31 @@ test('opening balance reconciliation and new party openings are atomic, no dupli
  assert.equal((await get('parties',newSupplier.id)).balance,-250);
  await assert.rejects(svc.push(w,{id:'unsafe-edit',workspaceId:w,changes:[{entity:'parties',id:newSupplier.id,expectedVersion:1,value:{...newSupplier,openingBalance:500,balance:-500}}]}),/PARTY_OPENING_REQUIRES_ATOMIC_COMMAND/);
  assert.equal((await snap()).filter(x=>x.entity==='journalEntries').length,3);
+ const corr=await build(correction('correct-customer','0002',1200,'debit'));
+ assert.equal(corr.result.arDelta,100);assert.equal(corr.result.equityDelta,100);
+ const bad=structuredClone(corr.cmd);bad.changes.find(c=>c.entity==='parties').value.balance=999;
+ await assert.rejects(svc.push(w,bad),/PARTY_OPENING_EFFECT_MISMATCH/);
+ const posted=await svc.push(w,corr.cmd);assert.deepEqual(await svc.push(w,corr.cmd),posted);
+ assert.equal((await get('parties','0002')).balance,2200);
+ assert.equal((await get('parties','0002')).openingBalance,1200);
+ assert.equal((await get('accounts','ar')).balance,2100);
+ assert.equal((await get('accounts','account-opening-equity-3190')).balance,850);
+ // A credit opening of 250 becomes debit 50: signed delta +300,
+ // AP falls by 300, equity rises by 300.
+ const sign=await build(correction('correct-supplier','0004',50,'debit'));await svc.push(w,sign.cmd);
+ assert.equal((await get('parties','0004')).balance,50);
+ assert.equal((await get('accounts','ap')).balance,-50);
+ assert.equal((await get('accounts','account-opening-equity-3190')).balance,1150);
+ const zero=await build(correction('clear-opening','0002',0,'debit'));await svc.push(w,zero.cmd);
+ assert.equal((await get('parties','0002')).balance,1000);
+ assert.equal((await get('accounts','ar')).balance,900);
+ assert.equal((await get('accounts','account-opening-equity-3190')).balance,-50);
+ await assert.rejects(build({...r,id:'third-reconcile'}),/PARTY_OPENING_NOTHING_TO_POST/);
+ await assert.rejects(build(correction('same-value','0002',0,'debit')),/PARTY_OPENING_NOTHING_TO_POST/);
+ assert.equal((await snap()).filter(x=>x.entity==='journalEntries').length,6);
+ assert.equal((await get('accounts','sales')).balance,1000);
+ assert.ok((await snap()).filter(x=>x.entity==='journalEntries').every(x=>Math.round(x.value.lines.reduce((n,l)=>n+l.debit-l.credit,0)*100)===0));
+ console.log('PARTY_OPENING_CORRECTIONS_VERIFIED: historical gap guarded; customer 1100->1200->0; supplier credit250->debit50; retries safe; revenue unchanged');
+
  }finally{await pool.end()}
 });

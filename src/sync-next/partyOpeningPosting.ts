@@ -1,3 +1,5 @@
+import {isCashCustomerParty} from '../utils/partyUtils';
+import {isCashSupplier} from '../utils/cashSupplier';
 import type {ProposedChange} from './types';
 import {validateChanges} from './types';
 export type OpeningRows=Record<string,readonly {id:string;value:any;version?:number}[]>;
@@ -14,7 +16,7 @@ export function signedPartyOpening(p:any){
  if(!['customer','supplier'].includes(p.type)||!validDate(p.openingBalanceDate))fail('PARTY_OPENING_CLASSIFICATION_REQUIRED');
  return p.openingBalanceType==='credit'||!p.openingBalanceType&&p.type==='supplier'?-n:n;
 }
-export type OpeningRequest={kind:'reconcile'|'new';id:string;date:string;now:string;partyId?:string};
+export type OpeningRequest={kind:'reconcile'|'new'|'correct';id:string;date:string;now:string;partyId?:string;correction?:{amount:number;side:'debit'|'credit';sourceDate:string;reason:string}};
 export const partyOpeningCommandId=(r:OpeningRequest)=>'party-opening-'+r.id;
 export function buildPartyOpeningPosting(rows:OpeningRows,r:OpeningRequest,newParty?:any){
  if(!/^[a-zA-Z0-9-]{1,80}$/.test(r.id)||!validDate(r.date)||!Number.isFinite(Date.parse(r.now))||r.date!==r.now.slice(0,10))fail('PARTY_OPENING_REQUEST_INVALID');
@@ -31,25 +33,32 @@ export function buildPartyOpeningPosting(rows:OpeningRows,r:OpeningRequest,newPa
  const equity=equityRows[0]||{id:'account-opening-equity-3190',value:{code:OPENING_EQUITY_CODE,name:OPENING_EQUITY_NAME,type:'equity',balance:0,isSystem:true}};
  const jid='je-party-opening-'+r.id;
  if((rows.journalEntries||[]).some(x=>x.id===jid))fail('PARTY_OPENING_ALREADY_POSTED');
- const previouslyPosted=new Map<string,number>();
+ const previouslyPosted=new Map<string,number>(),initialPosted=new Set<string>();
  for(const j of journals){
   if(j.referenceType!=='party_opening')continue;
-  if(j.partyOpeningVersion!==1||!Array.isArray(j.openingSources)||!j.openingSources.length)fail('PARTY_OPENING_LEGACY_EVIDENCE_REVIEW');
+  if(![1,2].includes(j.partyOpeningVersion)||!Array.isArray(j.openingSources)||!j.openingSources.length)fail('PARTY_OPENING_LEGACY_EVIDENCE_REVIEW');
+  const seen=new Set<string>();
   for(const s of j.openingSources){
    const expectedCode=s.type==='customer'?'1201':s.type==='supplier'?'2101':'';
-   if(!expectedCode||!ps.some(x=>x.id===s.partyId)||previouslyPosted.has(s.partyId)||!Number.isSafeInteger(s.signedMinor)||s.signedMinor===0||j.lines.filter((l:any)=>l.accountCode===expectedCode&&l.counterpartyId===s.partyId).reduce((n:number,l:any)=>n+cents(l.debit??0)-cents(l.credit??0),0)!==s.signedMinor)fail('PARTY_OPENING_LEGACY_EVIDENCE_REVIEW');
-   previouslyPosted.set(s.partyId,s.signedMinor);
+   if(!expectedCode||!ps.some(x=>x.id===s.partyId&&x.value.type===s.type)||seen.has(s.partyId)||!Number.isSafeInteger(s.signedMinor)||s.signedMinor===0||j.lines.filter((l:any)=>l.accountCode===expectedCode&&l.counterpartyId===s.partyId).reduce((n:number,l:any)=>n+cents(l.debit??0)-cents(l.credit??0),0)!==s.signedMinor)fail('PARTY_OPENING_LEGACY_EVIDENCE_REVIEW');
+   seen.add(s.partyId);
+   if(j.partyOpeningVersion===1){if(initialPosted.has(s.partyId))fail('PARTY_OPENING_LEGACY_EVIDENCE_REVIEW');initialPosted.add(s.partyId);}
+   else if(j.partyOpeningRequest?.kind!=='correct'||j.partyOpeningRequest.partyId!==s.partyId||!Number.isSafeInteger(s.beforeMinor)||!Number.isSafeInteger(s.afterMinor)||s.afterMinor-s.beforeMinor!==s.signedMinor||typeof j.partyOpeningRequest.correction?.reason!=='string'||j.partyOpeningRequest.correction.reason.trim().length<3)fail('PARTY_OPENING_LEGACY_EVIDENCE_REVIEW');
+   const cumulative=(previouslyPosted.get(s.partyId)||0)+s.signedMinor;
+   if(!Number.isSafeInteger(cumulative))fail('PARTY_OPENING_LEGACY_EVIDENCE_REVIEW');
+   previouslyPosted.set(s.partyId,cumulative);
   }
  }
- const sources:{partyId:string;type:string;sourceDate:string;signedMinor:number;name:string}[]=[];
+ const sources:{partyId:string;type:string;sourceDate:string;signedMinor:number;name:string;beforeMinor?:number;afterMinor?:number}[]=[];
+ let correctedParty:any;
  let arDelta=0,apDelta=0;
  if(r.kind==='new'){
-  if(!newParty||typeof newParty.name!=='string'||!newParty.name.trim()||newParty.id!==r.partyId||ps.some(x=>x.id===r.partyId)||(rows.parties||[]).some(x=>x.id===r.partyId))fail('PARTY_OPENING_NEW_ID_INVALID');
+  if(r.correction!==undefined||!newParty||typeof newParty.name!=='string'||!newParty.name.trim()||newParty.id!==r.partyId||ps.some(x=>x.id===r.partyId)||(rows.parties||[]).some(x=>x.id===r.partyId))fail('PARTY_OPENING_NEW_ID_INVALID');
   const amount=signedPartyOpening(newParty);
-  if(!amount||cents(newParty.balance)!==amount||newParty.openingBalanceDate>r.date||newParty._deleted)fail('PARTY_OPENING_NEW_BALANCE_INVALID');
+  if(isCashSupplier(newParty)||isCashCustomerParty(newParty)||!amount||cents(newParty.balance)!==amount||newParty.openingBalanceDate>r.date||newParty._deleted)fail('PARTY_OPENING_NEW_BALANCE_INVALID');
   sources.push({partyId:newParty.id,type:newParty.type,sourceDate:newParty.openingBalanceDate,signedMinor:amount,name:newParty.name});
  }else if(r.kind==='reconcile'){
-  if(r.partyId!==undefined)fail('PARTY_OPENING_REQUEST_INVALID');
+  if(r.partyId!==undefined||r.correction!==undefined)fail('PARTY_OPENING_REQUEST_INVALID');
   for(const p of ps){
    const v=p.value,amount=signedPartyOpening(v);
    if(v.type==='both'&&cents(v.balance)!==0)fail('PARTY_OPENING_CLASSIFICATION_REQUIRED');
@@ -69,6 +78,25 @@ export function buildPartyOpeningPosting(rows:OpeningRows,r:OpeningRequest,newPa
   const customerMissing=sources.filter(s=>s.type==='customer').reduce((n,s)=>n+s.signedMinor,0);
   const supplierMissing=sources.filter(s=>s.type==='supplier').reduce((n,s)=>n+s.signedMinor,0);
   if(customerTotal-cents(ar.value.balance)!==customerMissing||supplierTotal+cents(ap.value.balance)!==supplierMissing)fail('PARTY_OPENING_CONTROL_GAP_NOT_EXACT');
+ }else if(r.kind==='correct'){
+  const p=ps.find(x=>x.id===r.partyId),c=r.correction;
+  if(!p||!c||newParty!==undefined||typeof c.reason!=='string'||c.reason.trim().length<3||c.reason.length>500||!['debit','credit'].includes(c.side)||!validDate(c.sourceDate)||c.sourceDate>r.date||isCashSupplier(p.value)||isCashCustomerParty(p.value)||!['customer','supplier'].includes(p.value.type))fail('PARTY_OPENING_CORRECTION_INVALID');
+  // Existing openings must have been reconciled first. No correction can
+  // absorb an unrelated control-account discrepancy or relabel a cash party.
+  for(const x of ps){
+   if(x.value.type==='both'&&cents(x.value.balance)!==0)fail('PARTY_OPENING_CLASSIFICATION_REQUIRED');
+   if((previouslyPosted.get(x.id)||0)!==signedPartyOpening(x.value))fail('PARTY_OPENING_RECONCILE_FIRST');
+  }
+  const customerTotal=ps.filter(x=>x.value.type==='customer').reduce((n,x)=>n+cents(x.value.balance),0);
+  const supplierTotal=ps.filter(x=>x.value.type==='supplier').reduce((n,x)=>n+cents(x.value.balance),0);
+  if(customerTotal!==cents(ar.value.balance)||supplierTotal!==-cents(ap.value.balance))fail('PARTY_OPENING_CONTROL_GAP_NOT_EXACT');
+  const before=signedPartyOpening(p.value),amount=cents(c.amount);
+  if(amount<0||before!==0&&c.sourceDate!==p.value.openingBalanceDate)fail('PARTY_OPENING_CORRECTION_DATE_OR_AMOUNT_INVALID');
+  const after=c.side==='credit'?-amount:amount,delta=after-before;
+  if(!delta)fail('PARTY_OPENING_NOTHING_TO_POST');
+  correctedParty={...p.value,openingBalance:money(amount),openingBalanceType:c.side,openingBalanceDate:c.sourceDate,balance:money(cents(p.value.balance)+delta)};
+  if(p.value.initialBalance!==undefined)correctedParty.initialBalance=money(amount);
+  sources.push({partyId:p.id,type:p.value.type,sourceDate:c.sourceDate,signedMinor:delta,name:p.value.name,beforeMinor:before,afterMinor:after});
  }else fail('PARTY_OPENING_REQUEST_INVALID');
  if(!sources.length)fail('PARTY_OPENING_NOTHING_TO_POST');
  sources.sort((a,b)=>a.partyId.localeCompare(b.partyId));
@@ -82,10 +110,11 @@ export function buildPartyOpeningPosting(rows:OpeningRows,r:OpeningRequest,newPa
  const changes:ProposedChange[]=[];
  const add=(entity:ProposedChange['entity'],id:string,value:any)=>changes.push({entity,id,value:JSON.parse(JSON.stringify(value))});
  if(r.kind==='new')add('parties',newParty.id,newParty);
+ if(r.kind==='correct')add('parties',correctedParty.id,correctedParty);
  if(arDelta)add('accounts',ar.id,{...ar.value,balance:money(cents(ar.value.balance)+arDelta)});
  if(apDelta)add('accounts',ap.id,{...ap.value,balance:money(cents(ap.value.balance)-apDelta)});
  if(delta)add('accounts',equity.id,{...equity.value,balance:money(cents(equity.value.balance)+delta)});
- add('journalEntries',jid,{id:jid,entryNumber:'OPEN-'+r.id,date:r.date,createdAt:r.now,referenceType:'party_opening',referenceId:r.partyId||r.id,description:OPENING_EQUITY_NAME,partyOpeningVersion:1,partyOpeningRequest:r,openingSources:sources,lines});
+ add('journalEntries',jid,{id:jid,entryNumber:'OPEN-'+r.id,date:r.date,createdAt:r.now,referenceType:'party_opening',referenceId:r.partyId||r.id,description:r.kind==='correct'?OPENING_EQUITY_NAME+' - '+r.correction!.reason:OPENING_EQUITY_NAME,partyOpeningVersion:r.kind==='correct'?2:1,partyOpeningRequest:r,openingSources:sources,lines});
  validateChanges(changes);
  return {changes,sources,arDelta:money(arDelta),apDelta:money(-apDelta),equityDelta:money(delta)};
 }

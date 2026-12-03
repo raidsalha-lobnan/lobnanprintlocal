@@ -62,6 +62,7 @@ export const PartiesView: React.FC = () => {
     inventory = [],
     addParty,
     updateParty,
+    correctPartyOpening,
     deleteParty,
     setSelectedPartyForStatement,
     createPaymentVoucher,
@@ -69,7 +70,7 @@ export const PartiesView: React.FC = () => {
     treasuries,
     settings,
     unifiedRepository,
-    currentUser,
+    currentUser,roles,
     openConflictModal
   } = useAccounting();
 
@@ -265,6 +266,21 @@ export const PartiesView: React.FC = () => {
     refresh();
     return()=>{generation++;off()};
   },[unifiedRepository,currentUser?.id]);
+
+  const handleOpeningCorrection=async()=>{
+    if(!editingPartyId||partySaveInFlightRef.current)return;
+    const reason=window.prompt('اكتب سبب تصحيح الرصيد الافتتاحي (للتدقيق الداخلي)');
+    if(!reason||reason.trim().length<3)return;
+    partySaveInFlightRef.current=true;setIsPartySaving(true);
+    try{
+      const saved=await correctPartyOpening(editingPartyId,openingBalance,openingBalanceType,openingBalanceDate,reason);
+      if(saved){
+        setShowPartyModal(false);
+        setToastMsg({text:'حفظ تصحيح الرصيد محلياً. تأكد من المزامنة. لم تُحفظ التعديلات الأخرى.',type:'success'});
+      }
+    }catch(e){setToastMsg({text:String(e instanceof Error?e.message:e),type:'error'});}
+    finally{partySaveInFlightRef.current=false;setIsPartySaving(false);}
+  };
 
   const handleSaveParty = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -975,6 +991,8 @@ export const PartiesView: React.FC = () => {
                     <option value="debit">مدين (مطلوب منه لنا)</option>
                     <option value="credit">دائن (مستحق له علينا)</option>
                   </select>
+                  {editingPartyId&&roles.find(r=>r.id===currentUser.roleId)?.code==='SYS_ADMIN'&&<button type="button" disabled={isPartySaving} onClick={()=>void handleOpeningCorrection()} className="text-blue-700 border border-blue-200 rounded p-1 text-[10px] font-bold whitespace-nowrap">اعتماد تصحيح الرصيد فقط</button>}
+
                 </div>
               </div>
 

@@ -1,3 +1,46 @@
+// src/utils/cashSupplier.ts
+var CASH_SUPPLIER_ID = "pt-cash-supplier";
+function isCashSupplier(p) {
+  return p?.id === CASH_SUPPLIER_ID;
+}
+
+// src/utils/partyUtils.ts
+var isCashCustomerParty = (partyOrIdOrName, code, name) => {
+  if (!partyOrIdOrName && !code && !name) return true;
+  let pId = "";
+  let pCode = (code || "").trim().toLowerCase();
+  let pName = (name || "").trim().toLowerCase();
+  if (typeof partyOrIdOrName === "string") {
+    const trimmed = partyOrIdOrName.trim();
+    pId = trimmed.toLowerCase();
+    if (!name) {
+      pName = trimmed.toLowerCase();
+    }
+  } else if (partyOrIdOrName && typeof partyOrIdOrName === "object") {
+    pId = (partyOrIdOrName.id || "").trim().toLowerCase();
+    if (partyOrIdOrName.code) pCode = partyOrIdOrName.code.trim().toLowerCase();
+    if (partyOrIdOrName.name) pName = partyOrIdOrName.name.trim().toLowerCase();
+  }
+  if (pId === "pt-cust-1" || pId === "1" || pId === "cust-0001" || pId === "c-0001") return true;
+  if (pCode === "1" || pCode === "cust-0001" || pCode === "c-0001" || pCode === "pt-cust-1") return true;
+  const cashNames = [
+    "\u0632\u0628\u0648\u0646 \u0646\u0642\u062F\u064A",
+    "\u0639\u0645\u064A\u0644 \u0646\u0642\u062F\u064A",
+    "\u0639\u0645\u064A\u0644 \u0643\u0627\u0634\u064A\u0631 \u0646\u0642\u062F\u064A",
+    "\u0632\u0628\u0648\u0646 \u0643\u0627\u0634\u064A\u0631",
+    "\u0632\u0628\u0648\u0646 \u0639\u0627\u0645",
+    "\u0639\u0645\u064A\u0644 \u0639\u0627\u0645",
+    "\u0639\u0645\u064A\u0644 \u0646\u0642\u062F\u064A \u0639\u0627\u0645",
+    "\u0632\u0628\u0648\u0646 \u0646\u0642\u062F\u064A / \u0639\u0627\u0645",
+    "\u0632\u0628\u0648\u0646 \u0646\u0642\u062F\u064A \u0639\u0627\u0645",
+    "\u0646\u0642\u062F\u064A",
+    "\u0643\u0627\u0634"
+  ];
+  if (cashNames.includes(pName)) return true;
+  if (pName.startsWith("\u0632\u0628\u0648\u0646 \u0646\u0642\u062F\u064A") || pName.startsWith("\u0639\u0645\u064A\u0644 \u0646\u0642\u062F\u064A")) return true;
+  return false;
+};
+
 // src/sync-next/types.ts
 var recordKey = (entity, id) => `${entity}${id}`;
 function validateChanges(changes) {
@@ -68,25 +111,34 @@ function buildPartyOpeningPosting(rows, r, newParty) {
   const equity = equityRows[0] || { id: "account-opening-equity-3190", value: { code: OPENING_EQUITY_CODE, name: OPENING_EQUITY_NAME, type: "equity", balance: 0, isSystem: true } };
   const jid = "je-party-opening-" + r.id;
   if ((rows.journalEntries || []).some((x) => x.id === jid)) fail("PARTY_OPENING_ALREADY_POSTED");
-  const previouslyPosted = /* @__PURE__ */ new Map();
+  const previouslyPosted = /* @__PURE__ */ new Map(), initialPosted = /* @__PURE__ */ new Set();
   for (const j of journals) {
     if (j.referenceType !== "party_opening") continue;
-    if (j.partyOpeningVersion !== 1 || !Array.isArray(j.openingSources) || !j.openingSources.length) fail("PARTY_OPENING_LEGACY_EVIDENCE_REVIEW");
+    if (![1, 2].includes(j.partyOpeningVersion) || !Array.isArray(j.openingSources) || !j.openingSources.length) fail("PARTY_OPENING_LEGACY_EVIDENCE_REVIEW");
+    const seen = /* @__PURE__ */ new Set();
     for (const s of j.openingSources) {
       const expectedCode = s.type === "customer" ? "1201" : s.type === "supplier" ? "2101" : "";
-      if (!expectedCode || !ps.some((x) => x.id === s.partyId) || previouslyPosted.has(s.partyId) || !Number.isSafeInteger(s.signedMinor) || s.signedMinor === 0 || j.lines.filter((l) => l.accountCode === expectedCode && l.counterpartyId === s.partyId).reduce((n, l) => n + cents(l.debit ?? 0) - cents(l.credit ?? 0), 0) !== s.signedMinor) fail("PARTY_OPENING_LEGACY_EVIDENCE_REVIEW");
-      previouslyPosted.set(s.partyId, s.signedMinor);
+      if (!expectedCode || !ps.some((x) => x.id === s.partyId && x.value.type === s.type) || seen.has(s.partyId) || !Number.isSafeInteger(s.signedMinor) || s.signedMinor === 0 || j.lines.filter((l) => l.accountCode === expectedCode && l.counterpartyId === s.partyId).reduce((n, l) => n + cents(l.debit ?? 0) - cents(l.credit ?? 0), 0) !== s.signedMinor) fail("PARTY_OPENING_LEGACY_EVIDENCE_REVIEW");
+      seen.add(s.partyId);
+      if (j.partyOpeningVersion === 1) {
+        if (initialPosted.has(s.partyId)) fail("PARTY_OPENING_LEGACY_EVIDENCE_REVIEW");
+        initialPosted.add(s.partyId);
+      } else if (j.partyOpeningRequest?.kind !== "correct" || j.partyOpeningRequest.partyId !== s.partyId || !Number.isSafeInteger(s.beforeMinor) || !Number.isSafeInteger(s.afterMinor) || s.afterMinor - s.beforeMinor !== s.signedMinor || typeof j.partyOpeningRequest.correction?.reason !== "string" || j.partyOpeningRequest.correction.reason.trim().length < 3) fail("PARTY_OPENING_LEGACY_EVIDENCE_REVIEW");
+      const cumulative = (previouslyPosted.get(s.partyId) || 0) + s.signedMinor;
+      if (!Number.isSafeInteger(cumulative)) fail("PARTY_OPENING_LEGACY_EVIDENCE_REVIEW");
+      previouslyPosted.set(s.partyId, cumulative);
     }
   }
   const sources = [];
+  let correctedParty;
   let arDelta = 0, apDelta = 0;
   if (r.kind === "new") {
-    if (!newParty || typeof newParty.name !== "string" || !newParty.name.trim() || newParty.id !== r.partyId || ps.some((x) => x.id === r.partyId) || (rows.parties || []).some((x) => x.id === r.partyId)) fail("PARTY_OPENING_NEW_ID_INVALID");
+    if (r.correction !== void 0 || !newParty || typeof newParty.name !== "string" || !newParty.name.trim() || newParty.id !== r.partyId || ps.some((x) => x.id === r.partyId) || (rows.parties || []).some((x) => x.id === r.partyId)) fail("PARTY_OPENING_NEW_ID_INVALID");
     const amount = signedPartyOpening(newParty);
-    if (!amount || cents(newParty.balance) !== amount || newParty.openingBalanceDate > r.date || newParty._deleted) fail("PARTY_OPENING_NEW_BALANCE_INVALID");
+    if (isCashSupplier(newParty) || isCashCustomerParty(newParty) || !amount || cents(newParty.balance) !== amount || newParty.openingBalanceDate > r.date || newParty._deleted) fail("PARTY_OPENING_NEW_BALANCE_INVALID");
     sources.push({ partyId: newParty.id, type: newParty.type, sourceDate: newParty.openingBalanceDate, signedMinor: amount, name: newParty.name });
   } else if (r.kind === "reconcile") {
-    if (r.partyId !== void 0) fail("PARTY_OPENING_REQUEST_INVALID");
+    if (r.partyId !== void 0 || r.correction !== void 0) fail("PARTY_OPENING_REQUEST_INVALID");
     for (const p of ps) {
       const v = p.value, amount = signedPartyOpening(v);
       if (v.type === "both" && cents(v.balance) !== 0) fail("PARTY_OPENING_CLASSIFICATION_REQUIRED");
@@ -104,6 +156,23 @@ function buildPartyOpeningPosting(rows, r, newParty) {
     const customerMissing = sources.filter((s) => s.type === "customer").reduce((n, s) => n + s.signedMinor, 0);
     const supplierMissing = sources.filter((s) => s.type === "supplier").reduce((n, s) => n + s.signedMinor, 0);
     if (customerTotal - cents(ar.value.balance) !== customerMissing || supplierTotal + cents(ap.value.balance) !== supplierMissing) fail("PARTY_OPENING_CONTROL_GAP_NOT_EXACT");
+  } else if (r.kind === "correct") {
+    const p = ps.find((x) => x.id === r.partyId), c = r.correction;
+    if (!p || !c || newParty !== void 0 || typeof c.reason !== "string" || c.reason.trim().length < 3 || c.reason.length > 500 || !["debit", "credit"].includes(c.side) || !validDate(c.sourceDate) || c.sourceDate > r.date || isCashSupplier(p.value) || isCashCustomerParty(p.value) || !["customer", "supplier"].includes(p.value.type)) fail("PARTY_OPENING_CORRECTION_INVALID");
+    for (const x of ps) {
+      if (x.value.type === "both" && cents(x.value.balance) !== 0) fail("PARTY_OPENING_CLASSIFICATION_REQUIRED");
+      if ((previouslyPosted.get(x.id) || 0) !== signedPartyOpening(x.value)) fail("PARTY_OPENING_RECONCILE_FIRST");
+    }
+    const customerTotal = ps.filter((x) => x.value.type === "customer").reduce((n, x) => n + cents(x.value.balance), 0);
+    const supplierTotal = ps.filter((x) => x.value.type === "supplier").reduce((n, x) => n + cents(x.value.balance), 0);
+    if (customerTotal !== cents(ar.value.balance) || supplierTotal !== -cents(ap.value.balance)) fail("PARTY_OPENING_CONTROL_GAP_NOT_EXACT");
+    const before = signedPartyOpening(p.value), amount = cents(c.amount);
+    if (amount < 0 || before !== 0 && c.sourceDate !== p.value.openingBalanceDate) fail("PARTY_OPENING_CORRECTION_DATE_OR_AMOUNT_INVALID");
+    const after = c.side === "credit" ? -amount : amount, delta2 = after - before;
+    if (!delta2) fail("PARTY_OPENING_NOTHING_TO_POST");
+    correctedParty = { ...p.value, openingBalance: money(amount), openingBalanceType: c.side, openingBalanceDate: c.sourceDate, balance: money(cents(p.value.balance) + delta2) };
+    if (p.value.initialBalance !== void 0) correctedParty.initialBalance = money(amount);
+    sources.push({ partyId: p.id, type: p.value.type, sourceDate: c.sourceDate, signedMinor: delta2, name: p.value.name, beforeMinor: before, afterMinor: after });
   } else fail("PARTY_OPENING_REQUEST_INVALID");
   if (!sources.length) fail("PARTY_OPENING_NOTHING_TO_POST");
   sources.sort((a, b) => a.partyId.localeCompare(b.partyId));
@@ -118,10 +187,11 @@ function buildPartyOpeningPosting(rows, r, newParty) {
   const changes = [];
   const add = (entity, id, value) => changes.push({ entity, id, value: JSON.parse(JSON.stringify(value)) });
   if (r.kind === "new") add("parties", newParty.id, newParty);
+  if (r.kind === "correct") add("parties", correctedParty.id, correctedParty);
   if (arDelta) add("accounts", ar.id, { ...ar.value, balance: money(cents(ar.value.balance) + arDelta) });
   if (apDelta) add("accounts", ap.id, { ...ap.value, balance: money(cents(ap.value.balance) - apDelta) });
   if (delta) add("accounts", equity.id, { ...equity.value, balance: money(cents(equity.value.balance) + delta) });
-  add("journalEntries", jid, { id: jid, entryNumber: "OPEN-" + r.id, date: r.date, createdAt: r.now, referenceType: "party_opening", referenceId: r.partyId || r.id, description: OPENING_EQUITY_NAME, partyOpeningVersion: 1, partyOpeningRequest: r, openingSources: sources, lines });
+  add("journalEntries", jid, { id: jid, entryNumber: "OPEN-" + r.id, date: r.date, createdAt: r.now, referenceType: "party_opening", referenceId: r.partyId || r.id, description: r.kind === "correct" ? OPENING_EQUITY_NAME + " - " + r.correction.reason : OPENING_EQUITY_NAME, partyOpeningVersion: r.kind === "correct" ? 2 : 1, partyOpeningRequest: r, openingSources: sources, lines });
   validateChanges(changes);
   return { changes, sources, arDelta: money(arDelta), apDelta: money(-apDelta), equityDelta: money(delta) };
 }

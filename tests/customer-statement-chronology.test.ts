@@ -217,3 +217,11 @@ test('linked foreign supplier payment debits historic liability without duplicat
  const result=generateAccountStatement({party:supplier,invoices:[],purchases:[p],vouchers:[v('1',40,3.6,140),v('2',60,3.4,210)]});
  assert.equal(result.totalDebit,350);assert.equal(result.totalCredit,350);assert.equal(result.closingBalance,0);assert.equal(result.rows.length,3);
 });
+
+test('corrected opening is displayed once; its internal posting is not a statement movement',()=>{
+ const party={...customer,openingBalance:1200,openingBalanceType:'debit' as const,openingBalanceDate:'2026-10-04',balance:1300};
+ const internal=[{id:'initial',referenceType:'party_opening',date:'2026-12-03',lines:[{accountCode:'1201',counterpartyId:party.id,debit:1100,credit:0},{accountCode:'3190',debit:0,credit:1100}]},{id:'correction',referenceType:'party_opening',date:'2026-12-03',lines:[{accountCode:'1201',counterpartyId:party.id,debit:100,credit:0},{accountCode:'3190',debit:0,credit:100}]}] as unknown as import('../src/types').JournalEntry[];
+ const result=generateAccountStatement({party,invoices:[invoice(100)],purchases:[],vouchers:[],journalEntries:internal});
+ assert.equal(result.openingBalance,1200);assert.equal(result.rows.length,1);
+ assert.equal(result.closingBalance,1300);assert.equal(result.totalDebit,100);
+});

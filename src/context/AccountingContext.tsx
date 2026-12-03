@@ -240,6 +240,7 @@ interface AccountingContextType {
   addParty: (party: Omit<Party, 'id' | 'balance' | 'code'> & { initialBalance?: number; code?: string }) => Promise<Party>;
   updateParty: (id: string, updated: Partial<Party>) => void;
   reconcilePartyOpenings: () => Promise<void>;
+  correctPartyOpening: (id:string,amount:number,side:'debit'|'credit',sourceDate:string,reason:string) => Promise<boolean>;
   deleteParty: (id: string) => { success: boolean; message?: string };
   selectedPartyForStatement: Party | null;
   setSelectedPartyForStatement: (party: Party | null) => void;
@@ -5418,6 +5419,21 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     alert('\u062a\u0645 \u062d\u0641\u0638 \u0637\u0644\u0628 \u0627\u0644\u062a\u0631\u062d\u064a\u0644 \u0645\u062d\u0644\u064a\u0627\u064b. \u064a\u062c\u0628 \u0627\u0644\u062a\u0623\u0643\u062f \u0645\u0646 \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629 \u0645\u0639 \u0627\u0644\u062e\u0627\u062f\u0645.');
   };
 
+  const correctPartyOpening=async(id:string,amount:number,side:'debit'|'credit',sourceDate:string,reason:string)=>{
+    const repo=unifiedRepoRef.current;
+    if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    const role=roles.find(r=>r.id===currentUser.roleId);
+    if(role?.code!=='SYS_ADMIN'||!hasPermission('view_accounting')||!hasPermission('add')||!hasPermission('edit'))throw Error('PARTY_OPENING_ADMIN_REQUIRED');
+    const rows=await repo.getLocalDb().listVisibleGrouped(['parties','accounts','journalEntries']);
+    if((Object.values(rows) as {pending?:boolean}[][]).flat().some(r=>r.pending))throw Error('PARTY_OPENING_WAIT_FOR_SYNC');
+    const now=new Date().toISOString(),request:OpeningRequest={kind:'correct',id:crypto.randomUUID(),date:now.slice(0,10),now,partyId:id,correction:{amount,side,sourceDate,reason:reason.trim()}};
+    const result=buildPartyOpeningPosting(rows,request),source=result.sources[0];
+    if(!window.confirm('اعتماد تصحيح الرصيد الافتتاحي فقط?\n'+source.name+'\n'+(source.beforeMinor!/100).toFixed(2)+' -> '+(source.afterMinor!/100).toFixed(2)+' ILS\n'+reason))return false;
+    const expected=new Map(result.changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
+    await repo.commit(result.changes,partyOpeningCommandId(request),undefined,expected);
+    return true;
+  };
+
   const addParty = async (partyData: Omit<Party, 'id' | 'balance' | 'code'> & { initialBalance?: number; code?: string }): Promise<Party> => {
     // Never show an optimistic new العملاء والموردين record as saved if the local
     // durable repository has not been opened and verified.
@@ -10177,6 +10193,7 @@ return (
         addParty,
         updateParty,
         reconcilePartyOpenings,
+        correctPartyOpening,
         deleteParty,
         selectedPartyForStatement,
         setSelectedPartyForStatement,
