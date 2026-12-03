@@ -29,7 +29,8 @@ import {
 
 import type {ExpenseItem} from '../types';
 import {expenseBaseAmount} from '../utils/expenseReportAmounts';
-export const ExpensesView: React.FC = () => {
+export type ClearingExpenseDraft={date:string;amount:number;customerName:string;reason:string;notes:string;onCancel:()=>void;onSubmit:(data:Omit<ExpenseItem,'id'|'createdAt'>)=>Promise<void>};
+export const ExpensesView: React.FC<{clearingDraft?:ClearingExpenseDraft}> = ({clearingDraft}) => {
   const {
     accounts,
     treasuries,
@@ -56,13 +57,13 @@ export const ExpensesView: React.FC = () => {
   const [toDate, setToDate] = useState('');
 
   // Modal State
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isModalOpen, setIsModalOpen] = useState(!!clearingDraft);
   const [editId,setEditId]=useState<string|null>(null);
   const [reportOpen,setReportOpen]=useState(false);
   const editingExpense=expenses.find(e=>e.id===editId);
-  const [modalDate, setModalDate] = useState(new Date().toISOString().split('T')[0]);
+  const [modalDate, setModalDate] = useState(clearingDraft?.date||new Date().toISOString().split('T')[0]);
   const newLine=()=>({description:'',notes:'',quantity:1,unitPrice:0,discount:0});
-  const [detailRows,setDetailRows]=useState<Omit<ExpenseDetail,'total'>[]>([newLine()]);
+  const [detailRows,setDetailRows]=useState<Omit<ExpenseDetail,'total'>[]>(clearingDraft?[{...newLine(),description:clearingDraft.reason,unitPrice:clearingDraft.amount}]:[newLine()]);
   const [invoiceDiscount,setInvoiceDiscount]=useState(0);
   const [paymentNote,setPaymentNote]=useState('');
   const [outputMode,setOutputMode]=useState<'print'|'pdf'|null>(null);
@@ -73,7 +74,7 @@ export const ExpensesView: React.FC = () => {
   const [modalCurrency,setModalCurrency]=useState('ILS');
   const [modalRate,setModalRate]=useState(1);
 
-  const [modalPaid,setModalPaid]=useState(0);
+  const [modalPaid,setModalPaid]=useState(clearingDraft?.amount||0);
   const [saving,setSaving]=useState(false);
   const [action,setAction]=useState<{id:string;kind:'settle'|'reverse'|'reclassify'}|null>(null);
   const [actionDate,setActionDate]=useState(new Date().toISOString().slice(0,10));
@@ -103,7 +104,7 @@ export const ExpensesView: React.FC = () => {
   };
   const [modalBeneficiary, setModalBeneficiary] = useState('');
   const [modalTaxInvoiceNumber, setModalTaxInvoiceNumber] = useState('');
-  const [modalNotes, setModalNotes] = useState('');
+  const [modalNotes, setModalNotes] = useState(clearingDraft?.notes||'');
 
   // Categories dictionary
   const categoriesMap=Object.fromEntries(Object.entries(expenseCategories).map(([k,v])=>[k,v.label]));
@@ -144,14 +145,14 @@ export const ExpensesView: React.FC = () => {
     try{details=normalizeExpenseDetails(detailRows);}catch{alert('تحقق من اسم كل بند والكمية وسعر الوحدة.');return;}
     const selectedAcc=expenseAccounts.find(a=>a.code===expenseCategories[modalCategory].code);
     if(!selectedAcc){alert('حساب نوع المصروف غير موجود في دليل الحسابات.');return;}
-    if(!editId&&paymentState!=='unpaid'&&!allExpenseTreasuries(modalCurrency).some(t=>t.accountCode===modalTreasuryCode)){alert('اختر صندوق الصرف المناسب للعملة.');return;}
+    if(!clearingDraft&&!editId&&paymentState!=='unpaid'&&!allExpenseTreasuries(modalCurrency).some(t=>t.accountCode===modalTreasuryCode)){alert('اختر صندوق الصرف المناسب للعملة.');return;}
     const selectedTreasury = treasuries.find(t => t.accountCode === modalTreasuryCode) || {
       name: modalMethod === 'cash' ? 'الصندوق الرئيسي' : 'الحساب البنكي'
     };
 
     if(saving)return;
     setSaving(true);
-    try{let id:string;if(editId){await reviseExpense(editId,{category:modalCategory,beneficiary:modalBeneficiary,notes:modalNotes,taxInvoiceNumber:modalTaxInvoiceNumber,expenseDetails:details,overallDiscountAmount:invoiceDiscount});id=editId;}else{id=await addExpense({
+    try{let id:string;if(editId){await reviseExpense(editId,{category:modalCategory,beneficiary:modalBeneficiary,notes:modalNotes,taxInvoiceNumber:modalTaxInvoiceNumber,expenseDetails:details,overallDiscountAmount:invoiceDiscount});id=editId;}else{const draft:Omit<ExpenseItem,'id'|'createdAt'>={
       date: modalDate,
       expenseAccountCode: selectedAcc.code,
       expenseAccountName: selectedAcc.name,
@@ -169,7 +170,7 @@ export const ExpensesView: React.FC = () => {
       beneficiary: modalBeneficiary.trim(),
       taxInvoiceNumber: modalTaxInvoiceNumber,
       notes: modalNotes
-    });}
+    };if(clearingDraft){await clearingDraft.onSubmit({...draft,paymentMethod:'credit',paidAmount:0,treasuryAccountCode:'',treasuryName:''});return;}id=await addExpense({...draft});}
 
     // addExpense already posts the expense journal and treasury withdrawal.
     // A second createPaymentVoucher here posted the SAME expenditure again,
@@ -188,7 +189,7 @@ export const ExpensesView: React.FC = () => {
 
   return (
     <div className="space-y-2" dir="rtl">
-      <section className="bg-white rounded border border-slate-200 text-xs">
+      {!clearingDraft&&<><section className="bg-white rounded border border-slate-200 text-xs">
         <div className="flex flex-wrap gap-x-3 gap-y-1 items-center px-2 py-1.5 border-b">
           <h1 className="font-bold text-sm flex items-center gap-1"><DollarSign className="w-4 h-4 text-amber-600"/>المصروفات</h1>
           <div className="flex flex-wrap gap-x-3 gap-y-1 items-center text-slate-600">
@@ -282,14 +283,16 @@ export const ExpensesView: React.FC = () => {
         </div>
       )}
 
+      </>}
       {/* New Expense Modal */}
       {isModalOpen&&<div className="fixed inset-0 z-[100] bg-slate-900/60 flex items-center justify-center p-3" dir="rtl">
        <div className="bg-white rounded-lg w-full max-w-[1050px] max-h-[94vh] overflow-y-auto shadow-xl border border-slate-300">
-        <header className="px-3 py-2 bg-amber-600 text-white flex justify-between items-center"><h3 className="font-bold text-sm">{editingExpense?'تعديل فاتورة مصروف':'فاتورة مصروف جديدة'}</h3><button type="button" disabled={saving} onClick={()=>setIsModalOpen(false)}>✕</button></header>
+        <header className="px-3 py-2 bg-amber-600 text-white flex justify-between items-center"><h3 className="font-bold text-sm">{clearingDraft?'مصروف جديد مرتبط بالمقاصة':editingExpense?'تعديل فاتورة مصروف':'فاتورة مصروف جديدة'}</h3><button type="button" disabled={saving} onClick={()=>clearingDraft?clearingDraft.onCancel():setIsModalOpen(false)}>✕</button></header>
         <form onSubmit={handleCreateExpense} className="p-3 space-y-2 text-xs">
+         {clearingDraft&&<div className="bg-indigo-50 border border-indigo-200 rounded px-2 py-1.5"><b>المقاصة مع: {clearingDraft.customerName}</b> | البيان: {clearingDraft.reason} | المسدد بالمقاصة: {clearingDraft.amount.toFixed(2)} {modalCurrency} — {Math.round(clearingDraft.amount*modalRate*100)/100} ₪<div>يُعتمد المصروف والمقاصة معاً دون سند صرف أو حركة خزينة.</div></div>}
          <div className="flex flex-wrap gap-2 items-end">
           <label className="w-[143px] font-bold">رقم المصروف<input disabled value={editingExpense?.invoiceNumber||"تلقائي بعد الحفظ"} className="block w-full h-8 px-2 border rounded bg-slate-100 text-slate-600"/></label>
-          <label className="w-[125px] font-bold">التاريخ<DateInput disabled={!!editId} required value={modalDate} onChange={e=>setModalDate(e.target.value)} className="block w-full h-8 border rounded px-1"/></label>
+          <label className="w-[125px] font-bold">التاريخ<DateInput disabled={!!editId||!!clearingDraft} required value={modalDate} onChange={e=>setModalDate(e.target.value)} className="block w-full h-8 border rounded px-1"/></label>
           <label className="w-[200px] font-bold">نوع المصروف<select required value={modalCategory} onChange={e=>setModalCategory(e.target.value as ExpenseItem['category'])} className="block w-full h-8 border rounded px-1">{Object.entries(expenseCategories).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></label>
           <label className="w-[205px] font-bold">المستفيد<input required value={modalBeneficiary} onChange={e=>setModalBeneficiary(e.target.value)} placeholder="مثال: سوبر ماركت" className="block w-full h-8 border rounded px-2"/></label>
           <label className="w-[145px] font-bold">رقم فاتورة المستفيد<input value={modalTaxInvoiceNumber} onChange={e=>setModalTaxInvoiceNumber(e.target.value)} placeholder="مثال: 100" className="block w-full h-8 border rounded px-2"/></label>
@@ -301,9 +304,9 @@ export const ExpensesView: React.FC = () => {
           <div className="flex items-center justify-between bg-slate-100 px-2 py-1.5 font-bold">بنود المصروفات<button type="button" className="text-emerald-700 px-2" onClick={()=>setDetailRows(r=>[...r,newLine()])}>+ إضافة بند</button></div>
           <div className="overflow-x-auto"><table className="w-full min-w-[760px] table-fixed border-collapse text-xs"><colgroup><col style={{width:'24%'}}/><col/><col style={{width:65}}/><col style={{width:85}}/><col style={{width:86}}/><col style={{width:80}}/><col style={{width:87}}/><col style={{width:31}}/></colgroup><thead className="bg-slate-200"><tr><th className="text-right p-1">الاسم</th><th className="text-right p-1">ملاحظات</th><th>العدد</th><th>السعر</th><th>الإجمالي</th><th>الخصم</th><th>الصافي</th><th/></tr></thead><tbody>{detailRows.map((r,i)=><tr key={i} className="border-b"><td className="p-0.5"><input required value={r.description} onChange={e=>updateLine(i,{description:e.target.value})} className="w-full h-8 border rounded px-1" placeholder="اسم البند"/></td><td className="p-0.5"><input value={r.notes||''} onChange={e=>updateLine(i,{notes:e.target.value})} className="w-full h-8 border rounded px-1" placeholder="اختياري"/></td><td className="p-0.5"><input required type="number" min=".001" step="any" value={r.quantity} onChange={e=>updateLine(i,{quantity:Number(e.target.value)})} className="w-full h-8 border rounded px-1"/></td><td className="p-0.5"><input required type="number" min="0" step=".01" value={r.unitPrice||''} onChange={e=>updateLine(i,{unitPrice:Number(e.target.value)})} className="w-full h-8 border rounded px-1"/></td><td className="text-center font-mono">{lineGross(r).toFixed(2)}</td><td className="p-0.5"><input type="number" min="0" max={lineGross(r)} step=".01" value={r.discount||''} onChange={e=>updateLine(i,{discount:Number(e.target.value)})} className="w-full h-8 border rounded px-1"/></td><td className="text-center font-bold">{(lineGross(r)-(r.discount||0)).toFixed(2)}</td><td><button type="button" aria-label="حذف البند" className="text-rose-600 p-1" onClick={()=>setDetailRows(rows=>rows.length===1?[newLine()]:rows.filter((_,j)=>j!==i))}><Trash2 className="w-4 h-4"/></button></td></tr>)}</tbody></table></div>
          </section>
-         <div className="flex flex-wrap gap-2 items-end bg-slate-50 border rounded p-2"><label className="w-[105px]">إجمالي الفاتورة<strong className="block h-8 leading-8 font-mono">{grossTotal.toFixed(2)}</strong></label><label className="w-[100px]">خصم البنود<strong className="block h-8 leading-8">{(grossTotal-detailTotal).toFixed(2)}</strong></label><label className="w-[100px]">خصم الفاتورة<input type="number" min="0" max={detailTotal} step=".01" value={invoiceDiscount||''} onChange={e=>setInvoiceDiscount(Number(e.target.value))} className="block w-full h-8 border rounded px-1"/></label><label className="w-[110px]">الصافي<strong className="block h-8 leading-8">{expenseAmount.toFixed(2)}</strong></label><label className="w-[110px]">المدفوع<input disabled={!!editId} type="number" min="0" max={Math.max(0,expenseAmount)} step=".01" value={modalPaid||''} onChange={e=>setModalPaid(Number(e.target.value))} className="block w-full h-8 border rounded px-1"/></label><button type="button" className="h-8 border rounded px-2" disabled={!!editId} onClick={()=>setModalPaid(Math.max(0,expenseAmount))}>دفع كامل</button><label className="w-[110px]">الباقي<strong className="block h-8 leading-8 text-rose-700">{(expenseAmount-modalPaid).toFixed(2)} {modalCurrency}</strong></label></div>
-         {!editId&&modalPaid>0&&<div className="flex flex-wrap gap-2 items-end"><label className="w-[120px]">طريقة الصرف<select value={modalMethod} onChange={e=>{const method=e.target.value as 'cash'|'bank_transfer';setModalMethod(method);setModalTreasuryCode(method==='cash'?'CASH-1101':'')}} className="block w-full h-8 border rounded px-1"><option value="cash">نقداً</option><option value="bank_transfer">بنكي</option></select></label>{modalMethod==='bank_transfer'&&<label className="w-[245px]">الحساب البنكي / المحفظة<select required value={modalTreasuryCode} onChange={e=>setModalTreasuryCode(e.target.value)} className="block w-full h-8 border rounded px-1"><option value="">اختر الحساب</option>{allExpenseTreasuries(modalCurrency).filter(t=>t.type!=='cash_box').map(t=><option key={t.id} value={t.accountCode}>{t.name}</option>)}</select></label>}<label className="flex-1 min-w-[200px]">ملاحظة الصرف<input value={paymentNote} onChange={e=>setPaymentNote(e.target.value)} className="block w-full h-8 border rounded px-2"/></label></div>}
-         {editId&&<p className="text-[11px] text-slate-600">الدفعات السابقة محفوظة؛ السداد الإضافي من سند الصرف.</p>}<footer className="sticky bottom-0 bg-white border-t pt-2 flex flex-wrap justify-between items-center gap-2"><span className="font-bold">الصافي: {expenseAmount.toFixed(2)} {modalCurrency}{modalCurrency!=='ILS'&&' | المعادل: '+(expenseAmount*modalRate).toFixed(2)+' ₪'}</span><div className="flex gap-1.5"><button type="button" disabled={saving} onClick={()=>setIsModalOpen(false)} className="h-8 px-3 border rounded">إلغاء</button><button type="submit" disabled={saving} className="h-8 px-3 rounded bg-emerald-700 text-white">حفظ</button><button type="submit" data-output="print" disabled={saving} className="h-8 px-3 rounded bg-blue-700 text-white">حفظ وطباعة</button><button type="submit" data-output="pdf" disabled={saving} className="h-8 px-3 rounded bg-slate-700 text-white">حفظ PDF</button></div></footer>
+         <div className="flex flex-wrap gap-2 items-end bg-slate-50 border rounded p-2"><label className="w-[105px]">إجمالي الفاتورة<strong className="block h-8 leading-8 font-mono">{grossTotal.toFixed(2)}</strong></label><label className="w-[100px]">خصم البنود<strong className="block h-8 leading-8">{(grossTotal-detailTotal).toFixed(2)}</strong></label><label className="w-[100px]">خصم الفاتورة<input type="number" min="0" max={detailTotal} step=".01" value={invoiceDiscount||''} onChange={e=>setInvoiceDiscount(Number(e.target.value))} className="block w-full h-8 border rounded px-1"/></label><label className="w-[110px]">الصافي<strong className="block h-8 leading-8">{expenseAmount.toFixed(2)}</strong></label><label className="w-[110px]">{clearingDraft?'المسدد بالمقاصة':'المدفوع'}<input disabled={!!editId||!!clearingDraft} type="number" min="0" max={Math.max(0,expenseAmount)} step=".01" value={modalPaid||''} onChange={e=>setModalPaid(Number(e.target.value))} className="block w-full h-8 border rounded px-1"/></label><button type="button" className="h-8 border rounded px-2" disabled={!!editId||!!clearingDraft} onClick={()=>setModalPaid(Math.max(0,expenseAmount))}>دفع كامل</button><label className="w-[110px]">الباقي<strong className="block h-8 leading-8 text-rose-700">{(expenseAmount-modalPaid).toFixed(2)} {modalCurrency}</strong></label></div>
+         {!clearingDraft&&!editId&&modalPaid>0&&<div className="flex flex-wrap gap-2 items-end"><label className="w-[120px]">طريقة الصرف<select value={modalMethod} onChange={e=>{const method=e.target.value as 'cash'|'bank_transfer';setModalMethod(method);setModalTreasuryCode(method==='cash'?'CASH-1101':'')}} className="block w-full h-8 border rounded px-1"><option value="cash">نقداً</option><option value="bank_transfer">بنكي</option></select></label>{modalMethod==='bank_transfer'&&<label className="w-[245px]">الحساب البنكي / المحفظة<select required value={modalTreasuryCode} onChange={e=>setModalTreasuryCode(e.target.value)} className="block w-full h-8 border rounded px-1"><option value="">اختر الحساب</option>{allExpenseTreasuries(modalCurrency).filter(t=>t.type!=='cash_box').map(t=><option key={t.id} value={t.accountCode}>{t.name}</option>)}</select></label>}<label className="flex-1 min-w-[200px]">ملاحظة الصرف<input value={paymentNote} onChange={e=>setPaymentNote(e.target.value)} className="block w-full h-8 border rounded px-2"/></label></div>}
+         {editId&&<p className="text-[11px] text-slate-600">الدفعات السابقة محفوظة؛ السداد الإضافي من سند الصرف.</p>}<footer className="sticky bottom-0 bg-white border-t pt-2 flex flex-wrap justify-between items-center gap-2"><span className="font-bold">الصافي: {expenseAmount.toFixed(2)} {modalCurrency}{modalCurrency!=='ILS'&&' | المعادل: '+(expenseAmount*modalRate).toFixed(2)+' ₪'}</span><div className="flex gap-1.5"><button type="button" disabled={saving} onClick={()=>clearingDraft?clearingDraft.onCancel():setIsModalOpen(false)} className="h-8 px-3 border rounded">إلغاء</button><button type="submit" disabled={saving} className="h-8 px-3 rounded bg-emerald-700 text-white">{clearingDraft?"اعتماد المصروف والمقاصة":"حفظ"}</button>{!clearingDraft&&<><button type="submit" data-output="print" disabled={saving} className="h-8 px-3 rounded bg-blue-700 text-white">حفظ وطباعة</button><button type="submit" data-output="pdf" disabled={saving} className="h-8 px-3 rounded bg-slate-700 text-white">حفظ PDF</button></>}</div></footer>
         </form>
        </div>
       </div>}

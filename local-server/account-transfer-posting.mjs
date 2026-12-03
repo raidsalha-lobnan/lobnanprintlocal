@@ -1,3 +1,4 @@
+import {buildExpensePosting,expenseCommandId} from './expense-posting-builder.compiled.mjs';
 import {applyExpenseClearing} from './expense-clearing.mjs';
 import {createHash} from 'node:crypto';
 import {InputError,validId} from './sync-domain.mjs';
@@ -16,6 +17,13 @@ const partyInput=p=>{
  if(p.subCustomerId!==undefined&&(p.type!=='customer'||!validId(p.subCustomerId)||p.subCustomerId.startsWith('invoice-sub:')))fail('ACCOUNT_TRANSFER_SUBCUSTOMER_INVALID');
  return {type:p.type,id:p.id,...(p.subCustomerId?{subCustomerId:p.subCustomerId}:{})};
 };
+// The second step supplies only expense document fields. The server creates
+// the expense with zero cash paid; the clearing itself relieves the liability.
+const expenseDraft=d=>{
+ if(!d||typeof d!=='object'||!Array.isArray(d.expenseDetails)||d.expenseDetails.length<1||d.expenseDetails.length>200)fail('EXPENSE_CLEARING_DRAFT_INVALID');
+ if(d.expenseFormVersion!==2||!['maintenance','rent','utilities','marketing','hospitality','supplies','other'].includes(d.category)||!/^([A-Z]{3})$/.test(d.currency||'')||!Number.isFinite(d.exchangeRate)||d.exchangeRate<=0||d.currency==='ILS'&&d.exchangeRate!==1)fail('EXPENSE_CLEARING_DRAFT_INVALID');
+ return {expenseFormVersion:2,expenseAccountCode:clean(d.expenseAccountCode,10),category:d.category,categoryName:clean(d.categoryName,100),beneficiary:clean(d.beneficiary,300),notes:clean(d.notes||'',2000),taxInvoiceNumber:clean(d.taxInvoiceNumber||'',100),currency:d.currency,currencySymbol:clean(d.currencySymbol||d.currency,12),exchangeRate:d.exchangeRate,amount:money(d.amount),subtotal:money(d.subtotal),overallDiscountAmount:money(d.overallDiscountAmount??0),expenseDetails:d.expenseDetails.map(l=>({description:clean(l.description,300),quantity:l.quantity,unitPrice:l.unitPrice,discount:l.discount??0,notes:clean(l.notes||'',2000)}))};
+};
 export function normalizeAccountTransferRequest(input){
  if(!input||!/^[-a-zA-Z0-9_]{12,100}$/.test(String(input.requestId||'')))
   fail('ACCOUNT_TRANSFER_REQUEST_ID_REQUIRED');
@@ -33,7 +41,11 @@ export function normalizeAccountTransferRequest(input){
  if(source.type==='expense'||target.type==='expense'&&(source.type!=='customer'||balanceSide!=='debit'))fail('EXPENSE_CLEARING_CUSTOMER_TO_EXPENSE_ONLY');
  if(amount<=0||!['debit','credit'].includes(balanceSide))fail('ACCOUNT_TRANSFER_INVALID_DIRECTION_OR_AMOUNT');
  if(input.replacesId!==undefined&&!validId(input.replacesId))fail('ACCOUNT_TRANSFER_INVALID_REPLACEMENT');
- return {requestId,date,source,target,amount,balanceSide,reason:clean(input.reason,500),notes:clean(input.notes||'',2000),...(input.replacesId?{replacesId:input.replacesId}:{})};
+ const isNew=target.type==='expense'&&target.id==='new-expense';
+ if(isNew!==!!input.newExpense||isNew&&input.replacesId)fail('EXPENSE_CLEARING_DRAFT_REQUIRED');
+ const newExpense=isNew?expenseDraft(input.newExpense):undefined;
+ if(newExpense&&amount>newExpense.amount)fail('EXPENSE_CLEARING_EXCEEDS_DUE');
+ return {requestId,date,source,target,amount,balanceSide,reason:clean(input.reason,500),notes:clean(input.notes||'',2000),...(input.replacesId?{replacesId:input.replacesId}:{}),...(newExpense?{newExpense}:{})};
 }
 /** Reclaim only the explicitly retired 2026-001; no other gaps are reused. */
 export function nextClearingNumber(year,serials){
@@ -137,7 +149,23 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
    }
    return {row,party:{...p,name:entity==='expenses'?(value.invoiceNumber||value.id)+' — '+value.categoryName+' — '+value.beneficiary:value.name,code:value.code,subCustomerName},entity};
   };
-  const a=await resolve(source),b=await resolve(target);
+  const a=await resolve(source);
+  if(r.newExpense){
+   const expenseId='exp-clr-'+fingerprint.slice(0,40);
+   const entities=['expenses','accounts','treasuries','journalEntries','vouchers'];
+   const rows=Object.fromEntries(entities.map(e=>[e,[]]));
+   const db=(await client.query("SELECT entity,record_id,version,value FROM sync_records WHERE workspace=$1 AND entity=ANY($2::text[]) AND value IS NOT NULL",[workspace,entities])).rows;
+   for(const x of db)if(!x.value?._deleted)rows[x.entity].push({id:x.record_id,value:x.value,version:Number(x.version)});
+   const op={kind:'create',id:expenseId,data:{...r.newExpense,date:r.date,paymentMethod:'credit',treasuryAccountCode:'',treasuryName:''}};
+   let changes;
+   try{changes=buildExpensePosting(rows,op,new Date().toISOString());}catch(e){fail('EXPENSE_CLEARING_DRAFT_INVALID',422);}
+   if(changes.some(c=>c.entity==='vouchers'||c.entity==='treasuries'))fail('EXPENSE_CLEARING_NO_CASH_ALLOWED',409);
+   changes=changes.map(c=>{const old=rows[c.entity].find(x=>x.id===c.id);if(!access.canChange(c.entity,c.value,old?.value??null))fail('ACCOUNT_TRANSFER_PERMISSION_DENIED',403);return {...c,expectedVersion:old?.version||0};});
+   const receipt=await service.pushInTx(workspace,{id:expenseCommandId(op),workspaceId:workspace,changes},actorId,client);
+   if(!receipt.changes.some(c=>c.entity==='expenses'&&c.id===expenseId&&c.value?.invoiceNumber))fail('EXPENSE_CLEARING_CREATION_FAILED',409);
+   target={type:'expense',id:expenseId};
+  }
+  const b=await resolve(target);
   const expense=b.entity==='expenses'?b.row.value:null;
   let expenseEffect,nativeAmount;
   if(expense){

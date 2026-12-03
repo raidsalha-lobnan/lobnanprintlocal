@@ -16,5 +16,8 @@ test('transfer route missing keeps immutable recovery request and identifies ser
  assert.match(s,/يلزم تحديث خدمة الخادم/);
  assert.match(s,/const request:Request=pending\|\|/);
  const receipt=s.indexOf('ACCOUNT_TRANSFER_RECEIPT_MISMATCH');
- assert.ok(s.indexOf('localStorage.removeItem(pendingKey)')>receipt);
+ assert.ok(s.lastIndexOf('localStorage.removeItem(pendingKey)')>receipt);
+ const rejection=s.slice(s.indexOf('if(!response.ok)'),receipt);
+ assert.match(rejection,/!pending&&response.status===422/);
+ assert.doesNotMatch(rejection,/ACCOUNT_TRANSFER_PERMISSION_DENIED/);
 });

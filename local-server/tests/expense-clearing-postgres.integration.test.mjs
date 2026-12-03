@@ -47,5 +47,34 @@ test('expense clearing settles original currency and AR, with no treasury moveme
   e=await get('expenses','expense-a');assert.equal(e.remainingAmount,80);assert.equal(e.baseRemainingAmount,280);
   assert.equal((await get('parties','customer-x')).balance,930);assert.deepEqual(await get('treasuries','cash'),cash);
   assert.equal((await get('accounts','a5202')).balance,350);assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,280);
+  // New expense and clearing are committed in the same transaction, after
+  // the operator fills the second form. No payment voucher or treasury leg.
+  const draft={expenseFormVersion:2,expenseAccountCode:'5202',category:'rent',categoryName:'إيجارات ومقرات',beneficiary:'New landlord',notes:'Expense note',taxInvoiceNumber:'100',currency:'USD',currencySymbol:'$',exchangeRate:3.5,amount:100,subtotal:110,overallDiscountAmount:5,expenseDetails:[{description:'Rent',quantity:2,unitPrice:55,discount:5,notes:'Line note'}]};
+  const request={...r,requestId:crypto.randomUUID(),target:{type:'expense',id:'new-expense'},amount:40,newExpense:draft};
+  const before=await snapshot();
+  await assert.rejects(transfer({...request,requestId:crypto.randomUUID(),amount:101}),/EXPENSE_CLEARING_EXCEEDS_DUE/);
+  await assert.rejects(transfer({...request,requestId:crypto.randomUUID(),newExpense:{...draft,expenseAccountCode:'5203'}}),/EXPENSE_CLEARING_DRAFT_INVALID/);
+  await assert.rejects(postAccountTransfer(svc,w,{...request,requestId:crypto.randomUUID()},'admin',{...access,canChange:(entity)=>entity!=='debtClearings'}),/ACCOUNT_TRANSFER_PERMISSION_DENIED/);
+  assert.deepEqual(await snapshot(),before);
+  const linked=await transfer(request);assert.deepEqual(await transfer(request),linked);
+  const newId=linked.record.targetId,created=await get('expenses',newId);
+  assert.notEqual(newId,'new-expense');assert.equal(created.invoiceNumber,'EXP-00000002');
+  assert.equal(created.amount,100);assert.equal(created.paidAmount,40);assert.equal(created.remainingAmount,60);assert.equal(created.baseRemainingAmount,210);
+  assert.equal(created.taxInvoiceNumber,'100');assert.equal(created.expenseDetails[0].notes,'Line note');
+  assert.equal(created.expenseClearings[0].id,linked.record.id);assert.equal(created.settlements.length,0);
+  assert.equal((await get('accounts','a5202')).balance,700);
+  assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,490);
+  assert.equal((await get('parties','customer-x')).balance,790);
+  assert.deepEqual(await get('treasuries','cash'),cash);
+  assert.equal((await snapshot()).filter(x=>x.entity==='vouchers').length,0);
+  await transfer({...request,requestId:crypto.randomUUID(),amount:100,newExpense:{...draft,beneficiary:'Second landlord'}});
+  assert.equal((await get('accounts','a5202')).balance,1050);
+  assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,490);
+  assert.equal((await get('parties','customer-x')).balance,440);
+  const finalRows={};for(const row of await snapshot())(finalRows[row.entity]??=[]).push(row);
+  assert.equal(finalRows.expenses.length,3);
+  assert.equal(finalRows.vouchers?.length||0,0);
+  assert.equal(assessFinancialChains(finalRows).problems.filter(p=>p.kind.startsWith('EXPENSE_')).length,0);
+
  }finally{await pool.end()}
 });
