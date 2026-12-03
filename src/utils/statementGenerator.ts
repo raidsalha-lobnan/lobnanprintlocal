@@ -1,3 +1,4 @@
+import {displayVoucherNumber} from './voucherNumbering';
 import {businessClearings,independentVouchers} from './businessDocumentProjection';
 import {
   Party,
@@ -541,7 +542,7 @@ export function generateAccountStatement(params: {
         allTx.push({
           id: vch.id,
           date: vch.date,
-          refNum: vch.voucherNumber,
+          refNum: displayVoucherNumber(vch,vouchers),
           createdAt: (vch as PaymentVoucher & {createdAt?:string}).createdAt,
           type: 'receipt',
           category: 'receipt',
@@ -569,7 +570,7 @@ export function generateAccountStatement(params: {
         allTx.push({
           id: vch.id,
           date: vch.date,
-          refNum: vch.voucherNumber,
+          refNum: displayVoucherNumber(vch,vouchers),
           createdAt: (vch as PaymentVoucher & {createdAt?:string}).createdAt,
           type: 'payment',
           category: 'disbursement',
@@ -1071,7 +1072,7 @@ export function generateEmployeeStatement(params: {
         allTx.push({
           id: vch.id,
           date: vch.date,
-          refNum: vch.voucherNumber,
+          refNum: displayVoucherNumber(vch,vouchers),
           type: 'advance',
           typeLabel: 'سلفة نقدية (سند صرف)',
           description: vch.description || `سند صرف سلفة للموظف ${empName}`,
@@ -1084,7 +1085,7 @@ export function generateEmployeeStatement(params: {
         allTx.push({
           id: vch.id,
           date: vch.date,
-          refNum: vch.voucherNumber,
+          refNum: displayVoucherNumber(vch,vouchers),
           type: 'payment_disbursement',
           typeLabel: 'سند صرف',
           description: vch.description || `سند صرف للموظف ${empName}`,
@@ -1099,7 +1100,7 @@ export function generateEmployeeStatement(params: {
       allTx.push({
         id: vch.id,
         date: vch.date,
-        refNum: vch.voucherNumber,
+        refNum: displayVoucherNumber(vch,vouchers),
         type: 'receipt',
         typeLabel: 'سند قبض (تسديد/إيداع)',
         description: vch.description || `سند قبض استلام مالي من الموظف ${empName}`,

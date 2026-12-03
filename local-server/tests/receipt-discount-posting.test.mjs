@@ -103,9 +103,9 @@ test('server issues next sequential RCT number within the same locked receipt tr
  f.voucher.voucherNumber='AUTO-RECEIPT';
  const applied=[{entity:'vouchers',id:f.voucher.id,value:{...f.voucher},version:1}];
  await postNewCustomerReceipt(f.client,'lobnan_main',f.voucher,applied);
- assert.equal(serialWritten,'RCT-2026-0042');
- assert.equal(applied[0].value.voucherNumber,'RCT-2026-0042');
- assert.equal(applied.find(x=>x.entity==='journalEntries').value.entryNumber,'JE-RCT-2026-0042');
+ assert.equal(serialWritten,'RCT-00000042');
+ assert.equal(applied[0].value.voucherNumber,'RCT-00000042');
+ assert.equal(applied.find(x=>x.entity==='journalEntries').value.entryNumber,'JE-RCT-00000042');
  assert.equal(applied.find(x=>x.entity==='treasuries').value.balance,2860);
  assert.equal(applied.find(x=>x.entity==='parties').value.balance,131);
 });

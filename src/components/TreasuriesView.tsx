@@ -1,3 +1,4 @@
+import {displayVoucherNumber} from '../utils/voucherNumbering';
 import {isInvoicePaymentEvidence} from '../utils/invoicePaymentEvidence';
 import {projectBusinessTreasury} from '../utils/businessDocumentProjection';
 import {verifiedCurrencyIssueMinor,nativeBalances} from '../utils/treasuryCurrencyBook';
@@ -1260,7 +1261,7 @@ export const TreasuriesView: React.FC = () => {
                                     title="معاينة وطباعة السند المالي"
                                   >
                                     <Printer className="w-2.5 h-2.5" />
-                                    <span>{tx.voucherNumber}</span>
+                                    <span>{displayVoucherNumber(printableVoucher,vouchers)}</span>
                                   </button>
                                 )}
                               </div>

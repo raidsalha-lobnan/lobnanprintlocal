@@ -87,7 +87,7 @@ export function approvedReceiptTelegramText(row){
  const voucher=receipts[0].value;
  const id=receipts[0].id;
  const serial=plain(voucher.voucherNumber,50);
- if(!/^RCT-\d{4}-\d{4,}$/.test(serial)||id!==voucher.id)
+ if(!/^RCT-(?:\d{8}|\d{4}-\d{4,})$/.test(serial)||id!==voucher.id)
   throw Error('TELEGRAM_RECEIPT_UNVERIFIED_SERIAL');
  const isAmendment=Number(receipts[0].version)>1;
  const proof=isAmendment?changes.find(x=>

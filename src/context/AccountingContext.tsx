@@ -1,3 +1,4 @@
+import {nextVoucherNumber} from '../utils/voucherNumbering';
 import {isInvoicePaymentEvidence} from '../utils/invoicePaymentEvidence';
 import {buildFinancialOpening,financialOpeningCommandId,type FinancialOpeningRequest} from '../sync-next/financialOpeningPosting';
 import {buildPartyOpeningPosting,partyOpeningCommandId,signedPartyOpening,type OpeningRequest} from '../sync-next/partyOpeningPosting';
@@ -487,6 +488,7 @@ interface AccountingContextType {
   vouchers: PaymentVoucher[];
   createPaymentVoucher: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => PaymentVoucher;
   createReceiptVoucherAtomic: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => Promise<PaymentVoucher>;
+  createCounterpartyPaymentAtomic: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => Promise<PaymentVoucher>;
   createSupplierPaymentAtomic: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => Promise<PaymentVoucher>;
   updatePaymentVoucher: (id: string, updates: Partial<PaymentVoucher>) => void;
   amendReceiptVoucher: (id: string, baseline: PaymentVoucher, updates: EditableReceipt) => Promise<{success:boolean;message?:string}>;
@@ -8254,7 +8256,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     draft:Omit<PaymentVoucher,'id'|'voucherNumber'>,kind:'receipt'|'payment'
   ):Promise<PaymentVoucher>=>{
     if(draft.type!==kind)throw Error('VOUCHER_KIND_MISMATCH');
-    if(kind==='receipt'&&(draft.partyType==='supplier'||draft.partyType==='employee')||kind==='payment'&&draft.partyType!=='supplier')throw Error('VOUCHER_PARTY_TYPE_INVALID');
+    if(kind==='receipt'&&(draft.partyType==='supplier'||draft.partyType==='employee')||kind==='payment'&&!['supplier','customer'].includes(draft.partyType||''))throw Error('VOUCHER_PARTY_TYPE_INVALID');
     const config=getLocalSyncConfig();
     const remote=new LocalHttpSyncTransport(config.url,config.token,config.workspace);
     // The final serial is allocated by PostgreSQL in the voucher transaction.
@@ -8305,8 +8307,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
     const voucher:PaymentVoucher={
       ...draft,id,voucherNumber:serial,
-      partyType:kind==='receipt'?'customer':'supplier',partyName:String(party.name),
-      accountCode:kind==='receipt'?'1201':'2101',treasuryAccountCode:treasuryCode,
+      partyType:kind==='receipt'?'customer':draft.partyType,partyName:String(party.name),
+      accountCode:kind==='receipt'||draft.partyType==='customer'?'1201':'2101',treasuryAccountCode:treasuryCode,
       currency:draft.currency||'ILS',exchangeRate:rate,baseAmount:base
     };
     let receipt;
@@ -8353,6 +8355,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const createReceiptVoucherAtomic=(draft:Omit<PaymentVoucher,'id'|'voucherNumber'>)=>postSettlementVoucherAtomic(draft,'receipt');
+  const createCounterpartyPaymentAtomic=(draft:Omit<PaymentVoucher,'id'|'voucherNumber'>)=>postSettlementVoucherAtomic(draft,'payment');
   const createSupplierPaymentAtomic=(draft:Omit<PaymentVoucher,'id'|'voucherNumber'>)=>postSettlementVoucherAtomic(draft,'payment');
 
   const createPaymentVoucher = (voucherData: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => {
@@ -8364,21 +8367,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if(String(voucherData.type)==='receipt')throw Error('استخدم الترحيل الذري لسند القبض؛ الحفظ المنفصل ممنوع.');
     const id = 'vch-' + Date.now();
     const prefix = voucherData.type === 'receipt' ? 'RCT' : 'PAY';
-    const currentYear = new Date().getFullYear();
-    const yearPrefix = `${prefix}-${currentYear}-`;
-    let maxSeq = 0;
-    vouchers.forEach(v => {
-      if (v.voucherNumber && v.voucherNumber.startsWith(yearPrefix)) {
-        const seq = parseInt(v.voucherNumber.substring(yearPrefix.length), 10);
-        if (!isNaN(seq) && seq > maxSeq) maxSeq = seq;
-      }
-    });
-    let nextSeq = Math.max(vouchers.length + 1, maxSeq + 1);
-    let voucherNumber = `${yearPrefix}${String(nextSeq).padStart(4, '0')}`;
-    while (vouchers.some(v => v.voucherNumber === voucherNumber)) {
-      nextSeq++;
-      voucherNumber = `${yearPrefix}${String(nextSeq).padStart(4, '0')}`;
-    }
+    const voucherNumber=nextVoucherNumber(prefix,vouchers.map(v=>v.voucherNumber));
 
     const curr = voucherData.currency || 'ILS';
     const currInfo = currencies.find(c => c.code === curr);
@@ -10219,6 +10208,7 @@ return (
         createPaymentVoucher,
         createReceiptVoucherAtomic,
         createSupplierPaymentAtomic,
+        createCounterpartyPaymentAtomic,
         updatePaymentVoucher,
         amendReceiptVoucher,
         deletePaymentVoucher,

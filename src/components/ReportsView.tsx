@@ -1,3 +1,4 @@
+import {displayVoucherNumber} from '../utils/voucherNumbering';
 import {invoiceVoucherOrigin} from '../utils/invoicePaymentEvidence';
 import {businessVouchers,independentVouchers,businessPayrolls,projectBusinessTreasury} from '../utils/businessDocumentProjection';
 import {financialStatementTotals} from '../utils/financialStatementTotals';
@@ -614,7 +615,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         return (
-          v.voucherNumber.toLowerCase().includes(q) ||
+          (v.voucherNumber.toLowerCase().includes(q)||displayVoucherNumber(v,rawVouchers).toLowerCase().includes(q)) ||
           (v.partyName && v.partyName.toLowerCase().includes(q)) ||
           (v.description && v.description.toLowerCase().includes(q))
         );
@@ -635,7 +636,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         return (
-          v.voucherNumber.toLowerCase().includes(q) ||
+          (v.voucherNumber.toLowerCase().includes(q)||displayVoucherNumber(v,rawVouchers).toLowerCase().includes(q)) ||
           (v.partyName && v.partyName.toLowerCase().includes(q)) ||
           (v.description && v.description.toLowerCase().includes(q))
         );
@@ -794,7 +795,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
         }
 
         const linkedDoc=['pos_sale','sale','invoice'].includes(String(tx.referenceType))?invoices.find(i=>i.id===tx.referenceId)?.invoiceNumber:tx.referenceType==='purchase'?purchases.find(p=>p.id===tx.referenceId)?.invoiceNumber:undefined;
-        const docNum = linkedDoc || tx.voucherNumber || tx.referenceId || tx.id.slice(0, 10);
+        const sourceVoucher=rawVouchers.find(v=>v.id===tx.referenceId);
+        const docNum = linkedDoc || (sourceVoucher?displayVoucherNumber(sourceVoucher,rawVouchers):tx.voucherNumber) || tx.referenceId || tx.id.slice(0, 10);
         const party = tx.partyName || (tx.targetTreasuryName ? `إلى/من: ${tx.targetTreasuryName}` : '-');
 
         // Deduplication tracking: Ensure an invoice is never duplicated across treasuries unless paid via two distinct receipts/vouchers
@@ -1624,7 +1626,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
                 ) : (
                   receiptVouchersData.map((v, idx) => (
                     <tr key={`${v.id || 'rec-v'}-${idx}`} className="hover:bg-slate-50">
-                      <td className="font-mono font-bold text-emerald-700 text-center">{v.voucherNumber}</td>
+                      <td className="font-mono font-bold text-emerald-700 text-center">{displayVoucherNumber(v,rawVouchers)}</td>
                       <td className="font-mono text-slate-600 text-center">{v.date}</td>
                       <td className="font-semibold text-slate-900">{v.partyName}</td>
                       <td className="text-slate-600 max-w-[200px] truncate">{v.description}</td>
@@ -1705,7 +1707,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
                 ) : (
                   paymentVouchersData.map((v, idx) => (
                     <tr key={`${v.id || 'pay-v'}-${idx}`} className="hover:bg-slate-50">
-                      <td className="font-mono font-bold text-rose-700 text-center">{v.voucherNumber}</td>
+                      <td className="font-mono font-bold text-rose-700 text-center">{displayVoucherNumber(v,rawVouchers)}</td>
                       <td className="font-mono text-slate-600 text-center">{v.date}</td>
                       <td className="font-semibold text-slate-900">{v.partyName}</td>
                       <td className="text-slate-600 max-w-[200px] truncate">{v.description}</td>

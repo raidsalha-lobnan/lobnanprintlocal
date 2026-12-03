@@ -1,3 +1,4 @@
+import {allocateVoucherNumber} from './voucher-numbering.mjs';
 import {FX_GAIN_CODE,FX_LOSS_CODE,FX_GAIN_NAME,FX_LOSS_NAME} from './linked-receipt-fx.mjs';
 import {nativeBalances,verifiedCurrencyIssueMinor} from './treasury-currency-book.compiled.mjs';
 import {InputError,validateJournal} from './sync-domain.mjs';
@@ -35,11 +36,9 @@ export function buildSupplierPaymentEffects({voucher,party,treasury,liquid,payab
 export async function postNewSupplierPayment(client,workspace,voucher,applied){
  if(voucher.voucherNumber!=='AUTO-PAYMENT'||voucher.type!=='payment')fail('PAYMENT_ATOMIC_MARKER_REQUIRED');
  if(!/^\d{4}-\d{2}-\d{2}$/.test(voucher.date)||!Number.isFinite(Date.parse(voucher.date+'T00:00:00Z'))||new Date(voucher.date+'T00:00:00Z').toISOString().slice(0,10)!==voucher.date)fail('PAYMENT_DATE_INVALID');
- const year=voucher.date.slice(0,4),prefix='PAY-'+year+'-';
- const s=await client.query("SELECT COALESCE(MAX(CAST(substring(value->>'voucherNumber' FROM '^PAY-[0-9]{4}-([0-9]+)$') AS bigint)),0) AS max_seq FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND value->>'voucherNumber' LIKE $2",[workspace,prefix+'%']);
- const next=Number(s.rows[0]?.max_seq||0)+1;if(!Number.isSafeInteger(next)||next<1||next>999999999)fail('PAYMENT_SERIAL_EXHAUSTED');
+ const voucherNumber=await allocateVoucherNumber(client,workspace,'PAY');
  if(voucher.payableReliefBase!==undefined||voucher.cashBookAmount!==undefined||voucher.fxRealizedAmount!==undefined)fail('PAYMENT_SERVER_FIELDS_FORBIDDEN');
- let v={...voucher,voucherNumber:prefix+String(next).padStart(4,'0'),postingVersion:2};
+ let v={...voucher,voucherNumber,postingVersion:2};
  let linked=null;
  if(v.relatedDocId||v.relatedDocType){
   if(v.relatedDocType!=='purchase_settlement'||v.fxLinkedPaymentVersion!==1||!v.relatedDocId||v.currency==='ILS'||Number(v.discountAmount||0)!==0||Number(v.baseDiscountAmount||0)!==0)fail('PAYMENT_LINKED_PURCHASE_INVALID');

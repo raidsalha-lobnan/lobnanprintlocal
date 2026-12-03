@@ -1,3 +1,4 @@
+import {displayVoucherNumber} from '../../utils/voucherNumbering';
 import {isCashSupplier} from '../../utils/cashSupplier';
 import {QuickVoucherField as Q,QuickVoucherFrame} from '../TelegramVoucherFields';
 import {MAIN_CASH_TREASURY_CODE} from '../../utils/treasuryCodes';
@@ -95,7 +96,7 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
         setChequeBank(voucherToEdit.chequeBank || 'بنك فلسطين');
         setChequeDueDate(voucherToEdit.chequeDueDate || new Date().toISOString().split('T')[0]);
         setTransferReference(voucherToEdit.transferReference || '');
-        setPreviewVoucherNumber(voucherToEdit.voucherNumber);
+        setPreviewVoucherNumber(displayVoucherNumber(voucherToEdit,vouchers));
       } else {
         setDiscount(0);
         const initSupp = defaultSupplier || (quickTelegram?undefined:suppliers[0]);

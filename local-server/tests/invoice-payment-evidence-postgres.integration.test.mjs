@@ -46,9 +46,15 @@ test('isolated PostgreSQL: internal Telegram sale receipts post once, separate r
   assert.equal(audit.byType.VOUCHER_JOURNAL_CARDINALITY,undefined);
   const v={id:'later',type:'receipt',voucherNumber:'AUTO-RECEIPT',date,partyId:'c1',partyName:'Customer',partyType:'customer',amount:200,baseAmount:200,currency:'ILS',exchangeRate:1,discountAmount:0,baseDiscountAmount:0,paymentMethod:'cash',treasuryAccountCode:'CASH-1101',accountCode:'1201',description:'Later payment'};
   await push('later',[record('vouchers','later',v)]);
-  rows=await read();assert.equal(get('later').value.voucherNumber,'RCT-2026-0001');
+  rows=await read();assert.equal(get('later').value.voucherNumber,'RCT-00000001');
   assert.equal(get(cash.id).value.balance,300);assert.equal(get(bank.id).value.balance,200);assert.equal(get('c1').value.balance,500);
   assert.equal(rows.filter(r=>r.entity==='journalEntries').length,3);
   assert.equal(get(id).value.paidAmount,300);
+  const payout={id:'customer-payout',type:'payment',voucherNumber:'AUTO-PAYMENT',date,partyId:'c1',partyName:'Customer',partyType:'customer',amount:50,baseAmount:50,currency:'ILS',exchangeRate:1,discountAmount:0,baseDiscountAmount:0,paymentMethod:'cash',treasuryAccountCode:'CASH-1101',accountCode:'1201',description:'Independent payout'};
+  await push('customer-payout',[record('vouchers','customer-payout',payout)]);
+  rows=await read();assert.equal(get('customer-payout').value.voucherNumber,'PAY-00000001');
+  assert.equal(get(cash.id).value.balance,250);assert.equal(get('c1').value.balance,550);
+  assert.equal(rows.filter(r=>r.entity==='journalEntries').length,4);
+
  }finally{await pool.end()}
 });

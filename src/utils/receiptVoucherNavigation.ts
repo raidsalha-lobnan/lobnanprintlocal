@@ -1,10 +1,12 @@
+import {isInvoicePaymentEvidence} from './invoicePaymentEvidence';
+import {compareVoucherNumbers} from './voucherNumbering';
 import type {PaymentVoucher} from '../types';
 
 /** Stable chronological receipt register, independent of the current table filters. */
 export function orderedReceiptVouchers(vouchers:readonly PaymentVoucher[]):PaymentVoucher[]{
- return vouchers.filter(v=>v.type==='receipt').sort((a,b)=>
+ return vouchers.filter(v=>v.type==='receipt'&&!isInvoicePaymentEvidence(v)).sort((a,b)=>
   String(a.date||'').localeCompare(String(b.date||''))||
-  String(a.voucherNumber||'').localeCompare(String(b.voucherNumber||''),'en',{numeric:true})||
+  compareVoucherNumbers(a,b)||
   String(a.id).localeCompare(String(b.id)));
 }
 

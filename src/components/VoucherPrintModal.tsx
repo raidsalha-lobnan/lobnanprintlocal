@@ -1,3 +1,4 @@
+import {displayVoucherNumber} from '../utils/voucherNumbering';
 import {documentPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import {printReportSurface,requirePdfRoot} from '../utils/reportPdfEngine';
 import {ReportPdfButton} from './common/ReportPdfButton';
@@ -10,7 +11,7 @@ import { ReportSignatures } from './common/ReportSignatures';
 import { OfficialStamp } from './common/OfficialStamp';
 
 export const VoucherPrintModal: React.FC = () => {
-  const { selectedVoucherForPrint, setSelectedVoucherForPrint, settings, treasuries, parties } = useAccounting();
+  const { selectedVoucherForPrint, setSelectedVoucherForPrint, settings, treasuries, parties, vouchers } = useAccounting();
 
   if (!selectedVoucherForPrint) return null;
 
@@ -153,13 +154,13 @@ export const VoucherPrintModal: React.FC = () => {
             <div>
               <h3 className="font-bold text-sm">{isPayment ? 'معاينة سند الصرف' : 'معاينة سند القبض'}</h3>
               <span className="font-mono text-xs text-blue-300">
-                {voucher.voucherNumber}
+                {displayVoucherNumber(voucher,vouchers)}
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <ReportPdfButton filename={documentPdfFilename(isPayment?'سند صرف':'سند قبض',voucher.voucherNumber,undefined,voucher.date)} selector=".voucher-print-sheets" scope=".print-modal-container" compact />
+            <ReportPdfButton filename={documentPdfFilename(isPayment?'سند صرف':'سند قبض',displayVoucherNumber(voucher,vouchers),undefined,voucher.date)} selector=".voucher-print-sheets" scope=".print-modal-container" compact />
             <button
               onClick={handlePrint}
               className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
@@ -191,7 +192,7 @@ export const VoucherPrintModal: React.FC = () => {
           {!isPayment ? (
             <div className="receipt-a5-title grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 my-3 sm:my-4" dir="rtl">
               <span dir="ltr" className="justify-self-stretch text-right font-mono font-extrabold text-xs sm:text-sm text-slate-950 whitespace-nowrap">
-                {voucher.voucherNumber}
+                {displayVoucherNumber(voucher,vouchers)}
               </span>
               <span className="justify-self-center bg-black text-white px-6 sm:px-8 py-1.5 sm:py-2 rounded-lg font-black text-base sm:text-xl tracking-wide shadow-xs whitespace-nowrap">
                 سند قبض
@@ -203,7 +204,7 @@ export const VoucherPrintModal: React.FC = () => {
           ) : (
             <div className="text-center my-3 sm:my-4">
               <div className="inline-block bg-black text-white px-10 py-1.5 sm:py-2 rounded-lg font-black text-base sm:text-xl tracking-wider shadow-xs">سند صرف</div>
-              <div className="mt-1.5 font-mono font-bold text-sm sm:text-base text-slate-900 tracking-wider">{voucher.voucherNumber}</div>
+              <div className="mt-1.5 font-mono font-bold text-sm sm:text-base text-slate-900 tracking-wider">{displayVoucherNumber(voucher,vouchers)}</div>
             </div>
           )}
 

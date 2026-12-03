@@ -1,3 +1,4 @@
+import {displayVoucherNumber} from '../../utils/voucherNumbering';
 import {independentVouchers} from '../../utils/businessDocumentProjection';
 import {ReportPdfButton} from '../common/ReportPdfButton';
 import React, { useState, useMemo } from 'react';
@@ -44,7 +45,7 @@ export const CustomerReceiptsLedgerModal: React.FC<CustomerReceiptsLedgerModalPr
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const matchNum = v.voucherNumber.toLowerCase().includes(q);
+        const matchNum = (v.voucherNumber.toLowerCase().includes(q)||displayVoucherNumber(v,vouchers).toLowerCase().includes(q));
         const matchDesc = v.description && v.description.toLowerCase().includes(q);
         if (!matchNum && !matchDesc) return false;
       }
@@ -227,7 +228,7 @@ export const CustomerReceiptsLedgerModal: React.FC<CustomerReceiptsLedgerModalPr
                           {idx + 1}
                         </td>
                         <td className="py-2 px-3 font-mono font-bold text-blue-900">
-                          {v.voucherNumber}
+                          {displayVoucherNumber(v,vouchers)}
                         </td>
                         <td className="py-2 px-3 font-mono text-[11px] text-slate-600">
                           {v.date}

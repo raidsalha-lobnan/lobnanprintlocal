@@ -1,3 +1,4 @@
+import {compareVoucherNumbers,displayVoucherNumber} from '../utils/voucherNumbering';
 import {independentVouchers} from '../utils/businessDocumentProjection';
 import React, { useState, useMemo } from 'react';
 import { DateInput } from '../components/common/DateInput';
@@ -55,13 +56,13 @@ export const PaymentVouchersView: React.FC = () => {
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const matchNum = v.voucherNumber.toLowerCase().includes(q);
+        const matchNum = (v.voucherNumber.toLowerCase().includes(q)||displayVoucherNumber(v,vouchers).toLowerCase().includes(q));
         const matchParty = v.partyName && v.partyName.toLowerCase().includes(q);
         const matchDesc = v.description && v.description.toLowerCase().includes(q);
         if (!matchNum && !matchParty && !matchDesc) return false;
       }
       return true;
-    }).sort((a, b) => b.date.localeCompare(a.date));
+    }).sort((a,b)=>compareVoucherNumbers(b,a));
   }, [paymentVouchers, methodFilter, fromDate, toDate, searchQuery]);
 
   // Statistics
@@ -258,7 +259,7 @@ export const PaymentVouchersView: React.FC = () => {
                   return (
                     <tr key={`${v.id || 'pay-v'}-${idx}`} className="hover:bg-slate-50/70 transition-colors">
                       <td className="p-3 font-mono font-bold text-rose-600">
-                        {v.voucherNumber}
+                        {displayVoucherNumber(v,vouchers)}
                       </td>
                       <td className="p-3 text-slate-600">{v.date}</td>
                       <td className="p-3">

@@ -65,7 +65,7 @@ export const PartiesView: React.FC = () => {
     correctPartyOpening,
     deleteParty,
     setSelectedPartyForStatement,
-    createPaymentVoucher,
+    createCounterpartyPaymentAtomic,
     createReceiptVoucherAtomic,
     treasuries,
     settings,
@@ -414,7 +414,7 @@ export const PartiesView: React.FC = () => {
       if(voucherType==='receipt'){
         await createReceiptVoucherAtomic({...draft,type:'receipt',paymentMethod:voucherMethod});
       }else{
-        createPaymentVoucher({...draft,type:'payment',paymentMethod:voucherMethod});
+        await createCounterpartyPaymentAtomic({...draft,type:'payment',paymentMethod:voucherMethod});
       }
       setVoucherModalParty(null);
       setVoucherAmount(0);

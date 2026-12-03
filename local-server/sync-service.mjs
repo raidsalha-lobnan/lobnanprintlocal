@@ -1,3 +1,4 @@
+import {postNewCustomerPayment} from './atomic-customer-payment.mjs';
 import {validateNewPurchasePaymentEvidence} from './purchase-payment-evidence.mjs';
 import {invoiceVoucherOrigin,isInvoicePaymentEvidence} from './invoice-payment-evidence.compiled.mjs';
 import {validateFinancialOpeningCommand} from './financial-opening-validation.mjs';
@@ -447,7 +448,9 @@ export class SyncService {
         if(change.entity==='vouchers'&&actual===0&&val?.type==='receipt'){
           if(!expenseFinancial&&!employeeFinancial&&!internalReceipt(change))await postNewCustomerReceipt(client,workspace,val,applied);
         }
-        if(change.entity==='vouchers'&&actual===0&&val?.type==='payment'&&val.voucherNumber==='AUTO-PAYMENT')await postNewSupplierPayment(client,workspace,val,applied);
+        if(change.entity==='vouchers'&&actual===0&&val?.type==='payment'&&val.voucherNumber==='AUTO-PAYMENT'){
+          if(val.partyType==='customer')await postNewCustomerPayment(client,workspace,val,applied);else await postNewSupplierPayment(client,workspace,val,applied);
+        }
       }
       // Project the four (or more) GL account cards from authoritative posted
       // journal lines before recording the one atomic sync event.

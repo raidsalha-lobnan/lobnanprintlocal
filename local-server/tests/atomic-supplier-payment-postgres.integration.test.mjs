@@ -18,7 +18,7 @@ test('isolated PostgreSQL: supplier discount posts voucher, treasury, AP, earned
   const v={id:'payment',voucherNumber:'AUTO-PAYMENT',type:'payment',partyType:'supplier',date:'2026-12-02',partyId:'supplier',partyName:'Supplier',accountCode:'2101',treasuryAccountCode:'CASH-1102',paymentMethod:'bank_transfer',currency:'ILS',currencySymbol:'₪',exchangeRate:1,amount:950,baseAmount:950,discountAmount:50,baseDiscountAmount:50};
   const cmd={id:'payment-command',workspaceId:w,changes:[{entity:'vouchers',id:v.id,expectedVersion:0,value:v}]};
   const receipt=await svc.push(w,cmd);
-  assert.equal(receipt.changes.find(x=>x.entity==='vouchers').value.voucherNumber,'PAY-2026-0001');
+  assert.equal(receipt.changes.find(x=>x.entity==='vouchers').value.voucherNumber,'PAY-00000001');
   assert.equal(receipt.changes.find(x=>x.entity==='parties').value.balance,0);
   assert.equal(receipt.changes.find(x=>x.entity==='treasuries').value.balance,1050);
   assert.equal(receipt.changes.find(x=>x.value?.code==='4299').value.balance,50);

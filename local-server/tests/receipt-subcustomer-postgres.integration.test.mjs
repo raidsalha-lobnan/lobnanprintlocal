@@ -29,7 +29,7 @@ test('cash-parent receipt posts to the exact registered child; replay and wrong 
   const voucher=r.changes.find(x=>x.entity==='vouchers').value;
   assert.equal(voucher.subCustomerId,child.id);
   assert.equal(voucher.partyId,parent.id);
-  assert.equal(voucher.voucherNumber,'RCT-2026-0001');
+  assert.equal(voucher.voucherNumber,'RCT-00000001');
   const journal=r.changes.find(x=>x.entity==='journalEntries').value;
   assert.deepEqual(journal.lines.map(x=>[x.accountCode,x.debit,x.credit]),[['1102',1135,0],['1201',0,1135]]);
   assert.equal(journal.lines[1].subCustomerId,child.id);

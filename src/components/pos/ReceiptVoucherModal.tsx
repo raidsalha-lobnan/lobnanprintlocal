@@ -1,3 +1,4 @@
+import {displayVoucherNumber} from '../../utils/voucherNumbering';
 import {normalizeSubCustomerName,subCustomerParentId} from '../../utils/subCustomerIdentity';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {QuickVoucherField as Q,QuickVoucherFrame} from '../TelegramVoucherFields';
@@ -232,7 +233,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
   const appliedRate=Number(rate);
   const newVoucher:PaymentVoucher={
    id:current?.id||('vch-'+Date.now()),
-   voucherNumber:current?.voucherNumber||('RCT-'+Date.now().toString().slice(-6)),
+   voucherNumber:current?.voucherNumber||'AUTO-RECEIPT',
    type:'receipt',date,partyId,partyName:selected.name,
    partyType:targetType,amount:entered,baseAmount:m(entered*appliedRate),
    discountAmount:rebate,baseDiscountAmount:m(rebate*appliedRate),
@@ -327,7 +328,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
        className="p-1.5 rounded hover:bg-blue-700 disabled:opacity-30 disabled:cursor-not-allowed"><ChevronLeft size={17}/></button>
      </div>
      <span className="text-[11px] text-blue-100 font-semibold" dir="ltr">
-      {currentVoucher?.voucherNumber||'سند جديد'}
+      {currentVoucher?displayVoucherNumber(currentVoucher,vouchers):'سند جديد'}
      </span>
     </div>
     {onSwitchVoucherType&&<button type="button" disabled={saving} onClick={onSwitchVoucherType} className="rounded bg-rose-700 px-2 py-2 font-bold text-white shrink-0">سند صرف</button>}
@@ -456,7 +457,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
      </span>
     </div>
     {error&&<div role="alert" className="bg-rose-50 p-2.5 border border-rose-200 text-rose-700 font-medium rounded-md">{error}</div>}
-    {savedVoucher&&<div className="text-emerald-700 font-semibold">تم تأكيد السند {savedVoucher.voucherNumber}</div>}
+    {savedVoucher&&<div className="text-emerald-700 font-semibold">تم تأكيد السند {displayVoucherNumber(savedVoucher,vouchers)}</div>}
     <div className="text-[11px] text-slate-500 flex items-center gap-1"><Info size={13}/>
      المبلغ المقبوض يدخل مرة واحدة، والخصم يُسوى مع ذمم العميل بقيد مستقل. النقدي للصندوق الرئيسي، والبنكي يتطلب اختيار الصندوق. قبض الموردين والموظفين محمي من الترحيل غير المكتمل.
     </div>

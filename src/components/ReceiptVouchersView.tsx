@@ -1,3 +1,4 @@
+import {compareVoucherNumbers,displayVoucherNumber} from '../utils/voucherNumbering';
 import {independentVouchers} from '../utils/businessDocumentProjection';
 import React, { useState, useMemo } from 'react';
 import { DateInput } from '../components/common/DateInput';
@@ -25,25 +26,7 @@ import {
   CheckCircle2
 } from 'lucide-react';
 
-// Sort by the *issued* RCT sequence, not the voucher date or arrival order.
-// Numeric comparison keeps 0010 above 0009, even if the older receipt was
-// entered with a later calendar date. Across years, the newer series leads.
-const receiptNumberDescending = (a: PaymentVoucher, b: PaymentVoucher): number => {
-  const pattern = /^RCT-(\d{4})-(\d+)$/i;
-  const left = pattern.exec(String(a.voucherNumber || ''));
-  const right = pattern.exec(String(b.voucherNumber || ''));
-  if (left && right) {
-    const yearDiff = Number(right[1]) - Number(left[1]);
-    if (yearDiff !== 0) return yearDiff;
-    const seqDiff = Number(right[2]) - Number(left[2]);
-    if (seqDiff !== 0) return seqDiff;
-  } else if (left || right) {
-    return left ? -1 : 1;
-  }
-  return b.date.localeCompare(a.date) ||
-    String(b.voucherNumber || '').localeCompare(String(a.voucherNumber || ''), 'en', { numeric: true }) ||
-    String(b.id).localeCompare(String(a.id));
-};
+const receiptNumberDescending = (a:PaymentVoucher,b:PaymentVoucher)=>compareVoucherNumbers(b,a);
 
 export const ReceiptVouchersView: React.FC = () => {
   const {
@@ -85,7 +68,7 @@ export const ReceiptVouchersView: React.FC = () => {
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const matchNum = v.voucherNumber.toLowerCase().includes(q);
+        const matchNum = (v.voucherNumber.toLowerCase().includes(q)||displayVoucherNumber(v,vouchers).toLowerCase().includes(q));
         const matchParty = v.partyName && v.partyName.toLowerCase().includes(q);
         const matchDesc = v.description && v.description.toLowerCase().includes(q);
         if (!matchNum && !matchParty && !matchDesc) return false;
@@ -270,7 +253,7 @@ export const ReceiptVouchersView: React.FC = () => {
                   return (
                     <tr key={`${v.id || 'rec-v'}-${idx}`} className="hover:bg-slate-50/70 transition-colors">
                       <td className="p-3 font-mono font-bold text-emerald-600">
-                        {v.voucherNumber}
+                        {displayVoucherNumber(v,vouchers)}
                       </td>
                       <td className="p-3 text-slate-600">{v.date}</td>
                       <td className="p-3">
