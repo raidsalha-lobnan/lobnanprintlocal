@@ -2,7 +2,7 @@ import {invoiceTelegramReceipt} from './telegram-invoice-format.mjs';
 const kinds={purchases:'purchase',salesReturns:'sales_return',purchaseReturns:'purchase_return'};
 export function cashierDocumentChanges(changes){
  return changes.filter(c=>kinds[c.entity]&&c.value&&
-  (c.version===1||changes.some(j=>j.entity==='journalEntries'&&j.value?.referenceId===c.id&&[kinds[c.entity],kinds[c.entity]+'_correction'].includes(j.value?.referenceType))));
+  (c.version===1||c.cashierRevision===true||changes.some(j=>j.entity==='journalEntries'&&j.value?.referenceId===c.id&&[kinds[c.entity],kinds[c.entity]+'_correction'].includes(j.value?.referenceType))));
 }
 export function cashierDocumentTelegramReceipt(change,changes,treasuryNames={}){
  const v=change.value;

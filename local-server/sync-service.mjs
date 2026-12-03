@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from 'node:util';
 import {validateNativeTreasuryTransition} from './native-currency-transition.mjs';
 import {validateExpensePostingCommand} from './expense-posting-validation.mjs';
 import {validateTreasuryTransferCommand} from './treasury-transfer-validation.mjs';
@@ -95,7 +96,7 @@ export class SyncService {
     return this.withTx(client=>this.pushInTx(workspace,command,actorId,client));
   }
   // Internal only: must be called inside an open PostgreSQL transaction.
-  async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null) {
+  async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null,trustedCashierRevision=null) {
     validateCommand(command,workspace,trustedInvoiceDeletion);
     validateAtomicInvoicePosting(command);
     const hash=fingerprint(command);
@@ -169,7 +170,9 @@ export class SyncService {
         let val=isFieldPatch
           ? applySettingsFieldPatch(old?.value,change.value,actual,change.expectedVersion)
           : change.value;
-        if(change.entity==='purchases'&&old?.value&&Number(old.value.paymentVoucherTotalBase||0)>0&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_PURCHASE_LINKED_SETTLEMENT_REVIEW_REQUIRED',409);
+        const cashierRevisionDoc=trustedCashierRevision?.entity===change.entity&&trustedCashierRevision?.id===change.id;
+        if(change.entity==='purchases'&&old?.value?.isOfficial===true&&val!=null&&!cashierRevisionDoc&&!isDeepStrictEqual(old.value,val))throw new InputError('POSTED_PURCHASE_REQUIRES_SERVER_REVISION',409);
+        if(change.entity==='purchases'&&old?.value&&Number(old.value.paymentVoucherTotalBase||0)>0&&!cashierRevisionDoc&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_PURCHASE_LINKED_SETTLEMENT_REVIEW_REQUIRED',409);
         if(change.entity==='purchases'&&!isTrustedDeletion(trustedInvoiceDeletion,change)&&old?.value&&val?.inventoryLedgerAccountCode!==old.value.inventoryLedgerAccountCode)
           throw new InputError('PURCHASE_INVENTORY_LEDGER_IMMUTABLE',409);
         if(change.entity==='purchases'&&!isTrustedDeletion(trustedInvoiceDeletion,change)&&old?.value?.invoiceNumber&&val?.invoiceNumber!==old.value.invoiceNumber)
@@ -177,9 +180,14 @@ export class SyncService {
         await guardSupplierHierarchy(client,workspace,change,old?.value,val,actorId);
         val=applyPurchaseClaim(change,val,purchaseClaim);
         val=applyReturnClaim(change,val,returnClaim);
-        if(['salesReturns','purchaseReturns'].includes(change.entity)&&old?.value?.postingVersion===2&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_RETURN_IMMUTABLE',409);
+        if(['salesReturns','purchaseReturns'].includes(change.entity)&&old?.value?.postingVersion===2&&!cashierRevisionDoc&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_RETURN_IMMUTABLE',409);
         if(change.entity==='treasuries'){
           val=preserveConfirmedPurchaseTransactionNumbers(old?.value,val);
+          const revisionBefore=(old?.value?.transactions||[]).filter(t=>t.cashierRevisionId);
+          const revisionAfter=(val?.transactions||[]).filter(t=>t.cashierRevisionId);
+          const canonicalRevision=v=>Array.isArray(v)?v.map(canonicalRevision):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonicalRevision(v[k])])):v;
+          const eqRevision=(a,b)=>JSON.stringify(canonicalRevision(a))===JSON.stringify(canonicalRevision(b));
+          if(revisionBefore.some(t=>!revisionAfter.some(x=>x.id===t.id&&eqRevision(x,t)))||revisionAfter.some(t=>!revisionBefore.some(x=>x.id===t.id)&&(!trustedCashierRevision||t.referenceId!==trustedCashierRevision.id||t.cashierRevisionId!==command.id)))throw new InputError('CASHIER_REVISION_TREASURY_IMMUTABLE',409);
           const before=(old?.value?.transactions||[]).filter(t=>['invoice_delete','purchase_delete'].includes(t.referenceType));
           const after=(val?.transactions||[]).filter(t=>['invoice_delete','purchase_delete'].includes(t.referenceType));
           const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
@@ -319,7 +327,8 @@ export class SyncService {
           authorizedRevisionInvoiceId!==val.referenceId &&
           authorizedRevisionInvoiceId!==val.sourceInvoiceId)
           throw new InputError('INVOICE_CORRECTION_REQUIRES_SERVER_REVISION',403);
-        if(['journalEntries','stockMovements'].includes(change.entity)&&val?.referenceType==='purchase_correction'&&!(trustedInvoiceDeletion?.entity==='purchases'&&val.referenceId===trustedInvoiceDeletion.id))throw new InputError('PURCHASE_CORRECTION_REQUIRES_SERVER_DELETION',403);
+        if(['journalEntries','stockMovements'].includes(change.entity)&&['purchase_correction','sales_return_correction','purchase_return_correction'].includes(val?.referenceType)&&!(val.referenceType==='purchase_correction'&&trustedInvoiceDeletion?.entity==='purchases'&&val.referenceId===trustedInvoiceDeletion.id)&&!(trustedCashierRevision&&val.referenceId===trustedCashierRevision.id&&val.referenceType===trustedCashierRevision.kind+'_correction'))throw new InputError('CASHIER_CORRECTION_REQUIRES_SERVER_REVISION',403);
+        if(['journalEntries','stockMovements','vouchers'].includes(change.entity)&&actual===0&&val?.cashierRevisionId&&(!trustedCashierRevision||val.cashierRevisionId!==command.id))throw new InputError('CASHIER_REVISION_MARKER_SERVER_ONLY',403);
         // Old POS clients can retry the same business action using new IDs.
         // A second revenue or COGS journal must never silently double-post it.
         if(actual===0 && change.entity==='journalEntries' &&
@@ -418,7 +427,7 @@ export class SyncService {
       // Project the four (or more) GL account cards from authoritative posted
       // journal lines before recording the one atomic sync event.
       // This also repairs proven cached-account lag from earlier POS saves.
-      await synchronizeAtomicSaleAccountCards(client,workspace,command,applied,authorizedRevisionInvoiceId,trustedInvoiceDeletion?.posted===true,trustedInvoiceDeletion?.entity||'invoices');
+      await synchronizeAtomicSaleAccountCards(client,workspace,command,applied,authorizedRevisionInvoiceId,trustedInvoiceDeletion?.posted===true,trustedInvoiceDeletion?.entity||'invoices',trustedCashierRevision);
       // A POS journal that already debits 1101/1102 must also have matching
       // cash/bank treasury movement(s). No second revenue/receipt journal.
       await settleAtomicPosPaymentTreasuries(client,workspace,command,applied);
@@ -429,8 +438,9 @@ export class SyncService {
       await client.query('INSERT INTO sync_events(workspace,sequence,command_id,changes) VALUES($1,$2,$3,$4)',[workspace,nextSequence,command.id,JSON.stringify(applied)]);
       // Durable notification is committed atomically with the accounting record.
       // No Telegram send takes place until PostgreSQL has committed.
-      if (telegramRelevantChanges(applied).length) {
-        const telegramChanges=await receiptTelegramOutboxChanges(client,workspace,applied);
+      const telegramInput=trustedCashierRevision?applied.map(c=>c.entity===trustedCashierRevision.entity&&c.id===trustedCashierRevision.id?{...c,cashierRevision:true}:c):applied;
+      if (telegramRelevantChanges(telegramInput).length) {
+        const telegramChanges=await receiptTelegramOutboxChanges(client,workspace,telegramInput);
         await client.query('INSERT INTO sync_telegram_outbox(workspace,command_id,changes) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
           [workspace,command.id,JSON.stringify(telegramChanges)]);
       }

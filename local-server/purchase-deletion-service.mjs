@@ -1,3 +1,4 @@
+import {readEffectiveCashierPosting} from './cashier-revision-evidence.mjs';
 import {nativeBalances} from './treasury-currency-book.compiled.mjs';
 import crypto from 'node:crypto';
 import {InputError,validId,validateJournal} from './sync-domain.mjs';
@@ -7,7 +8,7 @@ const money=n=>n/100;
 const qty=n=>{if(!Number.isFinite(n)||Math.abs(n)>1e9)fail('INVALID_QUANTITY');return Number(n.toFixed(6));};
 const same=(a,b)=>Math.abs(a-b)<0.000001;
 const change=(entity,row,value)=>({entity,id:row.id,expectedVersion:Number(row.version),value});
-function validateWarehouse(item,warehouse,warehouses,amount){
+export function validateWarehouse(item,warehouse,warehouses,amount){
  const total=qty(Number(item.stockQuantity)),ids=new Map(warehouses.map(w=>[w.id,w]));
  const byId={...(item.warehouseStock||{})},byName={...(item.warehouseStocks||{})};
  const keys=Object.keys(byId),names=Object.keys(byName);
@@ -32,7 +33,7 @@ function validateWarehouse(item,warehouse,warehouses,amount){
  return {before,after,total,stockQuantity:qty(total-amount),warehouseStock:byId,warehouseStocks:byName};
 }
 /** Only authoritative, uniquely linked purchase evidence may be reversed. */
-export function buildPurchaseDeletion({invoice,invoiceVersion,journals,movements,inventory,warehouses,party,treasuries,vouchers,commandId,now}){
+export function buildPurchaseDeletion({invoice,invoiceVersion,journals,movements,inventory,warehouses,party,treasuries,vouchers,commandId,now,effectivePosting}){
  if(!invoice?.id||!invoice.isOfficial||!/^PUR-/.test(invoice.invoiceNumber)||!Array.isArray(invoice.items)||!invoice.items.length)fail('SOURCE_NOT_OFFICIAL');
  const rate=Number(invoice.exchangeRate||1);
  if(!Number.isFinite(rate)||rate<=0)fail('INVALID_RATE');
@@ -94,7 +95,7 @@ export function buildPurchaseDeletion({invoice,invoiceVersion,journals,movements
  changes.push({entity:'journalEntries',id:reversed.id,expectedVersion:0,value:reversed});
  const voucherIds=[],matchedLegs=new Set();
  for(const row of treasuries){
-  const t=row.value,linked=(t.transactions||[]).filter(x=>x.referenceId===invoice.id||(!x.referenceId&&x.voucherNumber===invoice.invoiceNumber));
+  const t=row.value,linked=(t.transactions||[]).filter(x=>effectivePosting?effectivePosting.transactionIds.includes(x.id):(x.referenceId===invoice.id||(!x.referenceId&&x.voucherNumber===invoice.invoiceNumber)));
   if(!linked.length)continue;
   const kind=t.type==='cash_box'?'cash':'bank',code=kind==='cash'?'1101':'1102';
   const required=kind==='cash'?(invoice.cashTreasuryAccountCode||invoice.treasuryAccountCode||'CASH-1101'):(invoice.bankTreasuryAccountCode||invoice.treasuryAccountCode);
@@ -102,14 +103,14 @@ export function buildPurchaseDeletion({invoice,invoiceVersion,journals,movements
   if(!base||matchedLegs.has(code)||linked.length!==1||t.accountCode!==required||t.status!=='active')fail('PAYMENT_TREASURY_AMBIGUOUS');
   const tx=linked[0];
   const ids=['tx-'+invoice.id+'-'+kind,...(invoice.id.startsWith('pur-mini-')?['tx-mini-'+invoice.id.slice(9)+'-'+kind]:[])];
-  if(!ids.includes(tx.id)||tx.referenceType!=='purchase'||tx.type!=='withdrawal'||tx.referenceId!==invoice.id||tx.treasuryId!==row.id||minor(tx.baseAmount)!==-base)fail('PAYMENT_SOURCE_MISMATCH');
+  if(!(effectivePosting?effectivePosting.transactionIds.includes(tx.id):ids.includes(tx.id))||tx.referenceType!=='purchase'||tx.type!=='withdrawal'||tx.referenceId!==invoice.id||tx.treasuryId!==row.id||minor(tx.baseAmount)!==-base)fail('PAYMENT_SOURCE_MISMATCH');
   const amount=minor(tx.actualAmount??tx.amount),currency=tx.currency,rate=Number(tx.exchangeRate);
   if(amount<=0||!Number.isFinite(rate)||rate<=0||!/^[A-Z]{3}$/.test(currency||'')||Math.abs(Math.round(amount*rate)-base)>1)fail('PAYMENT_CURRENCY_MISMATCH');
   const matches=vouchers.filter(v=>v.value?.treasuryAccountCode===t.accountCode);
   if(matches.length!==1)fail('PAYMENT_VOUCHER_NOT_UNIQUE');
   const voucher=matches[0],v=voucher.value;
   const expectedIds=['vch-'+invoice.id+'-'+kind,...(invoice.id.startsWith('pur-mini-')?['vch-mini-'+invoice.id.slice(9)+'-'+kind]:[])];
-  if(!expectedIds.includes(voucher.id)||v.type!=='payment'||v.relatedDocType!=='purchase'||v.relatedDocId!==invoice.id||
+  if(!(effectivePosting?effectivePosting.voucherIds.includes(voucher.id):expectedIds.includes(voucher.id))||v.type!=='payment'||v.relatedDocType!=='purchase'||v.relatedDocId!==invoice.id||
     v.partyId!==partyId||(v.branchId&&invoice.branchId&&v.branchId!==invoice.branchId)||minor(v.baseAmount??v.amount)!==base||v.postingVersion===2||v.employeePostingVersion===3)fail('VOUCHER_SOURCE_MISMATCH');
   const balances=nativeBalances(t),before=minor(balances[currency]??0),next=minor(t.balance)+base;
   balances[currency]=money(before+amount);
@@ -153,7 +154,8 @@ export async function deletePostedPurchase(service,workspace,request,actorId,acc
    await read('vouchers',"AND (value->>'relatedDocId'=$3 OR value->>'referenceInvoiceId'=$3 OR value->>'referenceId'=$3)",[id])
   ];
   if(vouchers.length){const rows=(await client.query("SELECT record_id FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=ANY($2::text[]) LIMIT 1",[workspace,vouchers.map(v=>v.id)])).rows;if(rows.length)fail('VOUCHER_HAS_SEPARATE_POSTING');}
-  const {changes,voucherIds}=buildPurchaseDeletion({invoice,invoiceVersion:Number(row.version),journals,movements,inventory,warehouses:warehouseRows.map(r=>r.value),party:partyRows[0],treasuries,vouchers,commandId:request.commandId,now:new Date().toISOString()});
+  const effectivePosting=await readEffectiveCashierPosting(client,workspace,'purchases',id);
+  const {changes,voucherIds}=buildPurchaseDeletion({invoice,invoiceVersion:Number(row.version),journals:effectivePosting?journals.filter(r=>r.id===effectivePosting.journalId):journals,movements:effectivePosting?movements.filter(r=>effectivePosting.movementIds.includes(r.id)):movements,inventory,warehouses:warehouseRows.map(r=>r.value),party:partyRows[0],treasuries,vouchers,commandId:request.commandId,now:new Date().toISOString(),effectivePosting});
   const command={id:request.commandId,workspaceId:workspace,changes};
   const receipt=await service.pushInTx(workspace,command,actorId,client,id,false,null,{entity:'purchases',id,posted:true,voucherIds,branchId:invoice.branchId,companyId:invoice.companyId});
   const deletionAudit={invoice,vouchers:vouchers.map(v=>v.value),actorId,actorName:access.profile?.fullName||access.profile?.username||actorId,deletedAt:new Date().toISOString(),reason:'user-confirmed purchase deletion'};

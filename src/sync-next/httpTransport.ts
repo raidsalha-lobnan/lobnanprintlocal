@@ -253,6 +253,9 @@ export class LocalHttpSyncTransport implements SyncTransport {
     const r=await this.request<{events:ServerEvent[]}>(`events?workspace=${encodeURIComponent(this.workspaceId)}&after=${after}&limit=${pageSize}`);
     return r.events;
   }
+  async reviseCashierDocument(request:{entity:'purchases'|'salesReturns'|'purchaseReturns';documentId:string;expectedVersion:number;commandId:string;confirmed:true;proposed:object}):Promise<CommitReceipt>{
+    return this.request('cashier/revise?workspace='+encodeURIComponent(this.workspaceId),{method:'POST',body:JSON.stringify(request)});
+  }
   async deleteConfirmedInvoice(request:{commandId:string;invoiceId:string;expectedVersion:number;confirmed:true;recoverLegacy?:true},entity:'invoices'|'purchases'='invoices'):Promise<CommitReceipt>{
     return this.request(entity+'/delete?workspace='+encodeURIComponent(this.workspaceId),{method:'POST',body:JSON.stringify(request)});
   }

@@ -1,4 +1,5 @@
-import {consumeCashierRequest} from '../utils/cashierNavigation';
+import {consumeCashierRequest,peekCashierRequest} from '../utils/cashierNavigation';
+import {cashierRevisionDisplay,revisionEntity,revisionSource,type CashierRevisionTarget} from '../utils/cashierRevision';
 import {isCashSupplier} from '../utils/cashSupplier';
 import {saleDiscountAmounts,invoiceLevelDiscount} from '../utils/salesDiscount';
 import {calculateCashierPurchase,cashierPurchasePrice,cashierReturnQuote,cashierReturnSettlement,cashierHistoryRows,isCashierReturn,type CashierRow} from '../utils/cashierSharedPosting';
@@ -389,6 +390,7 @@ const CashierSession:React.FC<{ownerId:string}>=({ownerId})=>{
 interface PosFullDraftData {
   operation?:CashierOperation;
   returnSourceId?:string;
+  revisionTarget?:CashierRevisionTarget|null;
   editingSignature?: string | null;
   resumedHeldId?: string | null;
   aggregateDuplicateItems?: boolean;
@@ -504,14 +506,19 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   // Load persistent draft on initialization (لضمان بقاء كافة الإدخالات والبيانات عند التحديث F5)
   const savedPosDraft = useMemo(() => getInitialPosDraft(currentUser?.id), [currentUser?.id]);
   const [operation,setOperation]=useState<CashierOperation>(savedPosDraft.operation||'sale');
+  const [revisionTarget,setRevisionTarget]=useState<CashierRevisionTarget|null>(savedPosDraft.revisionTarget||null);
   const [returnSourceId,setReturnSourceId]=useState(savedPosDraft.returnSourceId||'');
   const allowedOperations=new Set<CashierOperation>(['sale']);
   if(hasPermission('add')&&hasPermission('edit')&&hasPermission('view_accounting')&&hasPermission('view_inventory')){allowedOperations.add('purchase');allowedOperations.add('purchaseReturn');if(hasPermission('view_invoices'))allowedOperations.add('saleReturn');}
+  const canReviseCashier=hasPermission('edit')&&hasPermission('view_accounting')&&hasPermission('view_inventory')&&(operation!=='saleReturn'||hasPermission('view_invoices'));
+  if(revisionTarget&&canReviseCashier&&revisionEntity(operation)===revisionTarget.entity)allowedOperations.add(operation);
   const isReturnOperation=isCashierReturn(operation);
   const allowedBranchIds=new Set(getAllowedBranchesForUser().filter(b=>b.status==='active').map(b=>b.id));
   const returnSources=(operation==='saleReturn'?invoices.filter(i=>i.isAccountingPosted===true&&i.workflowStatus!=='quotation'&&!i.deletedAt):purchases).filter(i=>!i.invoiceNumber.startsWith('TEMP-')&&!!i.branchId&&allowedBranchIds.has(i.branchId));
   const returnSource=isReturnOperation?returnSources.find(i=>i.id===returnSourceId):undefined;
-  const returnAvailability=useMemo(()=>{try{return returnSource?cashierReturnQuote(operation,returnSource,salesReturns,purchaseReturns,stockMovements,[]):null;}catch{return null;}},[operation,returnSource,salesReturns,purchaseReturns,stockMovements]);
+  const priorSalesReturns=useMemo(()=>salesReturns.filter(r=>!(revisionTarget?.entity==='salesReturns'&&r.id===revisionTarget.id)),[salesReturns,revisionTarget]);
+  const priorPurchaseReturns=useMemo(()=>purchaseReturns.filter(r=>!(revisionTarget?.entity==='purchaseReturns'&&r.id===revisionTarget.id)),[purchaseReturns,revisionTarget]);
+  const returnAvailability=useMemo(()=>{try{return returnSource?cashierReturnQuote(operation,returnSource,priorSalesReturns,priorPurchaseReturns,stockMovements,[]):null;}catch{return null;}},[operation,returnSource,priorSalesReturns,priorPurchaseReturns,stockMovements]);
 
   const draftIdRef = useRef(savedPosDraft.draftId || crypto.randomUUID());
   const resumedHeldInvoiceIdRef=useRef<string|null>(savedPosDraft.resumedHeldId||null);
@@ -950,7 +957,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   React.useLayoutEffect(() => {
     try {
       const draft: PosFullDraftData = {
-        draftId:draftIdRef.current, ownerId,operation,returnSourceId,
+        draftId:draftIdRef.current, ownerId,operation,returnSourceId,revisionTarget,
         resumedHeldId:resumedHeldInvoiceIdRef.current,aggregateDuplicateItems,useLastCustomerPrice,
         editingInvoiceId:currentEditingInvoiceIdRef.current,
         editingSignature:openedInvoiceSignatureRef.current,
@@ -992,7 +999,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       console.warn('Failed to persist the active cashier form', error);
     }
   }, [
-    POS_FULL_DRAFT_KEY, ownerId, operation,returnSourceId,aggregateDuplicateItems,useLastCustomerPrice,selectedCurrencyCode, customExchangeRate,
+    POS_FULL_DRAFT_KEY, ownerId, operation,returnSourceId,revisionTarget,aggregateDuplicateItems,useLastCustomerPrice,selectedCurrencyCode, customExchangeRate,
     cashCurrencyCode, bankCurrencyCode, cashExchangeRate, bankExchangeRate,
     bankTreasuryCode, paymentMethod, invoiceWorkflowStatus, tableLines,
     posTargetType,
@@ -1839,7 +1846,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   // Subtotal is the gross amount before line and invoice-level discounts.
   // line.total is already net and must never be used as gross a second time.
   const operationRows:CashierRow[]=tableLines.filter(l=>!!l.itemName.trim()||l.unitPrice>0||l.total>0).map(l=>({itemId:l.inventoryItemId||'',itemName:l.itemName,quantity:l.quantity,unitPrice:l.unitPrice,discount:l.discount,notes:l.notes,unit:l.unit,itemCode:l.itemCode,barcode:l.barcode,hasDimensions:l.hasDimensions,length:l.length,width:l.width,count:l.count}));
-  const operationCalc=useMemo(()=>{try{if(operation==='purchase')return calculateCashierPurchase(operationRows,taxEnabled?taxRate:0,overallDiscount,discountType,additionalCharges);if(isReturnOperation&&returnSource)return cashierReturnQuote(operation,returnSource,salesReturns,purchaseReturns,stockMovements,operationRows.filter(r=>r.quantity>0));return null;}catch{return null;}},[operation,returnSource,tableLines,taxEnabled,taxRate,overallDiscount,discountType,additionalCharges,salesReturns,purchaseReturns,stockMovements]);
+  const operationCalc=useMemo(()=>{try{if(operation==='purchase')return calculateCashierPurchase(operationRows,taxEnabled?taxRate:0,overallDiscount,discountType,additionalCharges);if(isReturnOperation&&returnSource)return cashierReturnQuote(operation,returnSource,priorSalesReturns,priorPurchaseReturns,stockMovements,operationRows.filter(r=>r.quantity>0));return null;}catch{return null;}},[operation,returnSource,tableLines,taxEnabled,taxRate,overallDiscount,discountType,additionalCharges,priorSalesReturns,priorPurchaseReturns,stockMovements]);
   const saleSubtotal = useMemo(() => {
     return Number(tableLines.reduce((sum, line) =>
       sum + (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0), 0).toFixed(2));
@@ -2688,13 +2695,15 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Save Invoice Action (Strict Online Synchronous Posting)
   const handleNonSaleSave=async(printMode:string,forcedPayment?:{method:PaymentMethod;cashAmount?:number;bankAmount?:number;treasuryCode?:string})=>{
-    if(!allowedOperations.has(operation)||posSaveUiInFlightRef.current||heldOperationRef.current||pendingGalleryUploadsRef.current>0||!unifiedRepository)return false;
+    if(revisionTarget&&(!canReviseCashier||revisionEntity(operation)!==revisionTarget.entity)){alert('لا يمكن تغيير نوع المستند أثناء التعديل.');return false;}
+    if(!allowedOperations.has(operation)||(!revisionTarget&&!hasPermission('add'))||posSaveUiInFlightRef.current||heldOperationRef.current||pendingGalleryUploadsRef.current>0||!unifiedRepository)return false;
     if(currentEditingInvoiceIdRef.current||editingPosInvoiceId||invoiceWorkflowStatus==='quotation'){alert('لا يمكن تحويل فاتورة معتمدة أو عرض سعر إلى عملية أخرى.');return false;}
     if(!operationCalc||!operationRows.length||operationCalc.totalAmount<=0){alert('راجع الأصناف والكميات والأسعار والخصومات والفاتورة الأصلية.');return false;}
     const cash=forcedPayment?.cashAmount??numCashAmount,bank=forcedPayment?.bankAmount??numBankAmount;
     const bankCode=forcedPayment?.method==='card'||forcedPayment?.method==='bank_transfer'?forcedPayment.treasuryCode||bankTreasuryCode:bankTreasuryCode;
     const paidBase=Number((cash*numCashRate+bank*numBankRate).toFixed(2));
     if(![cash,bank,paidBase].every(Number.isFinite)||cash<0||bank<0||paidBase>calculatedTotalBase+0.005){alert('مبلغ التسوية غير صحيح.');return false;}
+    if(revisionTarget&&!window.confirm('تأكيد تعديل المستند '+revisionTarget.number+' بنفس رقمه؟ سيتم تصحيح القيود والمخزون والتسوية، ويجب أن يعكس أي تغير بالدفع حركة المال الفعلية.'))return false;
     posSaveUiInFlightRef.current=true;setIsPostingCloudInvoice(true);
     try{
       if(operation==='purchase'){
@@ -2704,7 +2713,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         if(operationRows.some(r=>!inventory.some(i=>i.id===r.itemId)))throw Error('PURCHASE_UNKNOWN_ITEM');
         const branchRecord=branches.find(b=>b.name===branch&&allowedBranchIds.has(b.id)),warehouseRecord=warehouses.find(w=>w.name===warehouse&&w.branchId===branchRecord?.id&&w.status==='active');
         if(!branchRecord||!warehouseRecord)throw Error('PURCHASE_WAREHOUSE_REQUIRED');
-        const saved=await createPurchaseInvoice({requestId:draftIdRef.current,date:invoiceDate,supplierId:posTargetType==='supplier'?target.id:'',supplierName:target.name,counterpartyType:posTargetType,counterpartyId:target.id,counterpartyName:target.name,branchId:branchRecord.id,branchName:branchRecord.name,warehouseId:warehouseRecord.id,warehouseName:warehouseRecord.name,currency:activeCurrency.code,currencySymbol:activeCurrency.symbol,exchangeRate:invoiceRate,items:operationCalc.items,subtotal:operationCalc.subtotal,taxRate:effectiveTaxRate,taxAmount:operationCalc.taxAmount,totalAmount:operationCalc.totalAmount,paidAmount:Number((paidBase/invoiceRate).toFixed(2)),paymentMethod:bank>0?'bank_transfer':cash>0?'cash':'credit',treasuryAccountCode:bank>0?bankCode:cash>0?'CASH-1101':undefined,cashPaidAmount:cash,cashPaymentCurrency:cashCurrencyCode,cashPaymentExchangeRate:numCashRate,cashTreasuryAccountCode:'CASH-1101',bankPaidAmount:bank,bankPaymentCurrency:bankCurrencyCode,bankPaymentExchangeRate:numBankRate,bankTreasuryAccountCode:bankCode,notes:invoiceNotes,paymentReceiptNote:paymentNotes,overallDiscountAmount:operationCalc.overallDiscountAmount,additionalCharges});
+        const saved=revisionTarget?await unifiedRepository.reviseCashierDocument(revisionTarget,{date:invoiceDate,counterpartyType:posTargetType,counterpartyId:target.id,warehouseId:warehouseRecord.id,currency:activeCurrency.code,exchangeRate:invoiceRate,taxRate:effectiveTaxRate,overallDiscount,discountType,additionalCharges,items:operationRows,cash:{amount:cash,currency:cashCurrencyCode,rate:numCashRate,code:'CASH-1101'},bank:{amount:bank,currency:bankCurrencyCode,rate:numBankRate,code:bankCode},notes:invoiceNotes,paymentNotes}) as import('../types').PurchaseInvoice:await createPurchaseInvoice({requestId:draftIdRef.current,date:invoiceDate,supplierId:posTargetType==='supplier'?target.id:'',supplierName:target.name,counterpartyType:posTargetType,counterpartyId:target.id,counterpartyName:target.name,branchId:branchRecord.id,branchName:branchRecord.name,warehouseId:warehouseRecord.id,warehouseName:warehouseRecord.name,currency:activeCurrency.code,currencySymbol:activeCurrency.symbol,exchangeRate:invoiceRate,items:operationCalc.items,subtotal:operationCalc.subtotal,taxRate:effectiveTaxRate,taxAmount:operationCalc.taxAmount,totalAmount:operationCalc.totalAmount,paidAmount:Number((paidBase/invoiceRate).toFixed(2)),paymentMethod:bank>0?'bank_transfer':cash>0?'cash':'credit',treasuryAccountCode:bank>0?bankCode:cash>0?'CASH-1101':undefined,cashPaidAmount:cash,cashPaymentCurrency:cashCurrencyCode,cashPaymentExchangeRate:numCashRate,cashTreasuryAccountCode:'CASH-1101',bankPaidAmount:bank,bankPaymentCurrency:bankCurrencyCode,bankPaymentExchangeRate:numBankRate,bankTreasuryAccountCode:bankCode,notes:invoiceNotes,paymentReceiptNote:paymentNotes,overallDiscountAmount:operationCalc.overallDiscountAmount,additionalCharges});
         if(printMode!=='none')setSelectedPurchaseForPrint(saved);
       }else{
         if(!returnSource||!isReturnOperation||'gross' in operationCalc)throw Error('RETURN_SOURCE_REQUIRED');
@@ -2715,12 +2724,13 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         if(operationRows.some(r=>{const original=returnAvailability?.available.find(a=>a.itemId===r.itemId);return !original||Math.abs(r.unitPrice-original.unitPrice)>0.000001;}))throw Error('RETURN_ORIGINAL_PRICE_REQUIRED');
         const settlement=cashierReturnSettlement(cash,bank,operationCalc.totalAmount,activeCurrency.code,cashCurrencyCode,bankCurrencyCode,bankCode||'');
         if(cash>0&&numCashRate!==invoiceRate||bank>0&&numBankRate!==invoiceRate)throw Error('RETURN_ORIGINAL_RATE_REQUIRED');
+        if(revisionTarget&&revisionSource(revisionTarget)!==returnSource.id)throw Error('RETURN_ORIGINAL_SOURCE_IMMUTABLE');
         const request={requestId:draftIdRef.current,date:invoiceDate,...settlement,notes:[invoiceNotes,paymentNotes,...operationRows.filter(r=>r.notes?.trim()).map(r=>r.itemName+": "+r.notes)].filter(Boolean).join("\n")};
         if(operation==='saleReturn'){
-          const saved=await createLinkedSalesReturnAtomic({...request,invoiceId:returnSource.id,items:operationRows.map(r=>({itemId:r.itemId,quantity:r.quantity}))});if(printMode!=='none')setSelectedSalesReturnForPrint(saved);
+          const saved=revisionTarget?await unifiedRepository.reviseCashierDocument(revisionTarget,{date:invoiceDate,...settlement,notes:request.notes,items:operationRows.map(r=>({itemId:r.itemId,quantity:r.quantity}))}) as import('../types').SalesReturn:await createLinkedSalesReturnAtomic({...request,invoiceId:returnSource.id,items:operationRows.map(r=>({itemId:r.itemId,quantity:r.quantity}))});if(printMode!=='none')setSelectedSalesReturnForPrint(saved);
         }else{
           const source=returnSource as import('../types').PurchaseInvoice;
-          const saved=await createPurchaseReturn({...request,purchaseInvoiceId:source.id,supplierId:source.supplierId,supplierName:source.supplierName,items:operationCalc.items,subtotal:operationCalc.subtotal,taxRate:source.taxRate,taxAmount:operationCalc.taxAmount,totalAmount:operationCalc.totalAmount});if(printMode!=='none')setSelectedReturnForPrint(saved);
+          const saved=revisionTarget?await unifiedRepository.reviseCashierDocument(revisionTarget,{date:invoiceDate,...settlement,notes:request.notes,items:operationRows.map(r=>({itemId:r.itemId,quantity:r.quantity}))}) as import('../types').PurchaseReturn:await createPurchaseReturn({...request,purchaseInvoiceId:source.id,supplierId:source.supplierId,supplierName:source.supplierName,items:operationCalc.items,subtotal:operationCalc.subtotal,taxRate:source.taxRate,taxAmount:operationCalc.taxAmount,totalAmount:operationCalc.totalAmount});if(printMode!=='none')setSelectedReturnForPrint(saved);
         }
       }
       // The stable request ID prevents a stale held copy from being posted twice.
@@ -2738,6 +2748,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       treasuryCode?: string;
     }
   ) => {
+    if(revisionTarget&&operation==='sale'){alert('وضع التعديل لا يسمح بحفظ فاتورة مبيعات جديدة.');return false;}
     if(operation!=='sale')return handleNonSaleSave(printMode,forcedPayment);
     if(pendingGalleryUploadsRef.current>0){
       alert('ما زال رفع الصور الأصلية للبند جارياً. لا تحفظ الفاتورة قبل اكتماله كي لا تفقد صور الطباعة عالية الدقة.');
@@ -3303,6 +3314,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Hold (F9): never clear current POS values before verified PostgreSQL save.
   const handleHoldInvoice = async () => {
+    if(revisionTarget){alert('لا يمكن تعليق تعديل مستند معتمد كفاتورة جديدة. احفظ التعديل أو ألغِه.');return false;}
     if(heldOperationRef.current||heldBusy||posSaveUiInFlightRef.current)return;
     if(!currentUser?.id){alert('يرجى تسجيل الدخول أولاً لحفظ المعلّق باسم مستخدمه.');return;}
     if(heldLoading){alert('جاري تحميل الفواتير المعلقة من قاعدة البيانات.');return;}
@@ -3524,17 +3536,19 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   const lastLoadedInvoiceIdRef = useRef<string | null>(savedPosDraft.editingInvoiceId || null);
 
-  const loadInvoiceToScreen = (inv: Invoice) => {
-    if(operation!=='sale'){printOperationDocument(inv.id);return;}
+  const loadInvoiceToScreen = (inv: Invoice,revision?:CashierRevisionTarget) => {
+    if(!revision&&revisionTarget){alert('احفظ التعديل الحالي أو ألغِه قبل فتح مستند آخر.');return;}
+    if(!revision&&operation!=='sale'){printOperationDocument(inv.id);return;}
     resumedHeldInvoiceIdRef.current=null;
     if (!inv) return;
     sidebarInteractionRef.current=false;
     setDailyMarkedInvoiceId(inv.id);
     setDailySavedCustomer(null);
     isInvoiceLoadingRef.current = true;
-    currentEditingInvoiceIdRef.current = inv.id;
-    lastLoadedInvoiceIdRef.current = inv.id;
-    openedInvoiceSignatureRef.current = invoiceEditSignature(inv);
+    currentEditingInvoiceIdRef.current = revision?null:inv.id;
+    lastLoadedInvoiceIdRef.current = revision?null:inv.id;
+    openedInvoiceSignatureRef.current = revision?null:invoiceEditSignature(inv);
+    if(revision)setRevisionTarget(revision);
 
     const invCustId = inv.counterpartyId || inv.customerId || '';
     const recipientType = inv.counterpartyType || (
@@ -3571,7 +3585,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     // Stored discountTotal includes per-line discounts. Restore only the
     // invoice-level remainder or re-opening would silently double-discount.
     setDiscountType('amount');
-    setOverallDiscount(invoiceLevelDiscount(inv.discountTotal,inv.items||[]));
+    setOverallDiscount(revision?0:invoiceLevelDiscount(inv.discountTotal,inv.items||[]));
     if (inv.paymentMethod) setPaymentMethod(inv.paymentMethod);
 
     if (inv.cashTreasuryCode) {
@@ -3641,7 +3655,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
           attachments: []
         }
       ]);
-      setEditingPosInvoiceId(inv.id);
+      setEditingPosInvoiceId(revision?null:inv.id);
       setDailyFocusRequest(value=>value+1);
       setTimeout(() => {
         isInvoiceLoadingRef.current = false;
@@ -3695,7 +3709,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     if (loadedLines.length > 0) {
       setActiveRowId(loadedLines[0].id);
     }
-    setEditingPosInvoiceId(inv.id);
+    setEditingPosInvoiceId(revision?null:inv.id);
     setTimeout(() => {
       isInvoiceLoadingRef.current = false;
     }, 100);
@@ -3704,6 +3718,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   // Handle Edit Mode from InvoicesView
   useEffect(() => {
     if (editingPosInvoiceId) {
+      if(revisionTarget){setEditingPosInvoiceId(null);alert('احفظ تعديل المستند الحالي أولاً.');return;}
+      if(operation!=='sale'){const dirty=tableLines.some(l=>!!l.itemName.trim()||Number(l.unitPrice||0)>0)||!!invoiceNotes.trim()||!!paymentNotes.trim()||Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0||!!returnSourceId;if(dirty){setEditingPosInvoiceId(null);alert('احفظ مسودة الكاشير الحالية أو علّقها قبل فتح فاتورة البيع.');return;}setOperation('sale');return;}
       if (lastLoadedInvoiceIdRef.current !== editingPosInvoiceId) {
         const invToEdit = invoices.find(inv => inv.id === editingPosInvoiceId);
         if (invToEdit) {
@@ -3713,7 +3729,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     } else if (!currentEditingInvoiceIdRef.current) {
       lastLoadedInvoiceIdRef.current = null;
     }
-  }, [editingPosInvoiceId, invoices]);
+  }, [editingPosInvoiceId, invoices,operation,revisionTarget]);
 
   const operationHistory=useMemo(()=>operation==='sale'?invoices:cashierHistoryRows(operation,purchases,salesReturns,purchaseReturns),[operation,invoices,purchases,salesReturns,purchaseReturns]);
   const printOperationDocument=(id:string)=>{
@@ -3787,6 +3803,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   };
 
   const handleClearInvoiceDirect = (silent = false) => {
+    setRevisionTarget(null);
     draftIdRef.current = crypto.randomUUID();
     // Avoid reusing a held ID after abandoning a resumed invoice.
     resumedHeldInvoiceIdRef.current=null;
@@ -3867,7 +3884,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       return;
     }
     if (heldOperationRef.current || newInvoiceConfirmation || selectedInvoiceForPrint) return;
-    const hasUnsentInput = !!currentEditingInvoiceIdRef.current || !!editingPosInvoiceId ||
+    const hasUnsentInput = !!revisionTarget || !!currentEditingInvoiceIdRef.current || !!editingPosInvoiceId ||
       tableLines.some(line => !!line.itemName?.trim() || Number(line.unitPrice || 0) > 0) ||
       !!invoiceNotes.trim() || !!paymentNotes.trim() || !!subCustomerName.trim() ||
       !!customCustomerText.trim() || !!subCustomerId || Number(cashAmountInput||0)!==0 || Number(bankAmountInput||0)!==0 ||
@@ -4011,7 +4028,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   const isPhone = useIsMobile(768);
   const [forceDesktopMode, setForceDesktopMode] = useState<boolean>(() => {
-    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem('pos_force_desktop') === 'true';
+    return !!peekCashierRequest()?.documentId||!!editingPosInvoiceId||!!savedPosDraft.revisionTarget||(typeof sessionStorage !== 'undefined' && sessionStorage.getItem('pos_force_desktop') === 'true');
   });
 
   // Register before paint so rapid navigation cannot race a recently edited form.
@@ -4022,7 +4039,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       const intent=event as CustomEvent<PosLeaveIntentDetail>;
       if(!intent.detail?.targetTab)return;
       if(leaveTargetTab || newInvoiceConfirmation){event.preventDefault();return;}
-      const hasDraft=!!currentEditingInvoiceIdRef.current || !!editingPosInvoiceId ||
+      const hasDraft=!!revisionTarget||!!currentEditingInvoiceIdRef.current || !!editingPosInvoiceId ||
         tableLines.some(line=>!!line.itemName?.trim() || Number(line.unitPrice||0)>0 ||
           Number(line.total||0)>0) ||
         !!invoiceNotes.trim() || !!paymentNotes.trim() ||
@@ -4051,7 +4068,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     return()=>window.removeEventListener(POS_LEAVE_INTENT_EVENT,onLeaveIntent);
   },[isPhone,forceDesktopMode,editingPosInvoiceId,tableLines,invoiceNotes,paymentNotes,
     subCustomerName,subCustomerId,customCustomerText,cashAmountInput,bankAmountInput,
-    selectedCustomerId,customers,ownerId,POS_FULL_DRAFT_KEY,leaveTargetTab,newInvoiceConfirmation,operation]);
+    selectedCustomerId,customers,ownerId,POS_FULL_DRAFT_KEY,leaveTargetTab,newInvoiceConfirmation,operation,revisionTarget]);
 
   const completeCashierDeparture=async(target:string)=>{
     // A confirmed blank checkpoint prevents the previous invoice from returning.
@@ -4096,7 +4113,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   const cycleCashierOperation=async()=>{
     if(posSaveUiInFlightRef.current||heldOperationRef.current||pendingGalleryUploadsRef.current>0||selectedInvoiceForPrint||newInvoiceConfirmation||leaveTargetTab)return;
-    const dirty=!!currentEditingInvoiceIdRef.current||!!editingPosInvoiceId||tableLines.some(l=>!!l.itemName?.trim()||Number(l.unitPrice||0)>0||Number(l.total||0)>0)||!!invoiceNotes.trim()||!!paymentNotes.trim()||!!subCustomerName.trim()||!!subCustomerId||!!customCustomerText.trim()||Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0||Number(additionalCharges||0)!==0||Number(overallDiscount||0)!==0|| (!!selectedCustomerId&&!(operation==='purchase'&&isCashSupplier({id:selectedCustomerId}))&&!customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1')));
+    const dirty=!!revisionTarget||!!currentEditingInvoiceIdRef.current||!!editingPosInvoiceId||tableLines.some(l=>!!l.itemName?.trim()||Number(l.unitPrice||0)>0||Number(l.total||0)>0)||!!invoiceNotes.trim()||!!paymentNotes.trim()||!!subCustomerName.trim()||!!subCustomerId||!!customCustomerText.trim()||Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0||Number(additionalCharges||0)!==0||Number(overallDiscount||0)!==0|| (!!selectedCustomerId&&!(operation==='purchase'&&isCashSupplier({id:selectedCustomerId}))&&!customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1')));
     if(dirty){alert('احفظ الفاتورة الحالية أو علّقها أو ألغها أولًا قبل تبديل نوع العملية.');return;}
     try{const blank=JSON.stringify({ownerId,tableLines:[]});activeDraftStorage.setItem(POS_FULL_DRAFT_KEY,blank);if(activeDraftStorage.getItem(POS_FULL_DRAFT_KEY)!==blank)throw Error('DRAFT_NOT_CONFIRMED');await flushActiveDraft(POS_FULL_DRAFT_KEY);}catch{alert('تعذر تأكيد المسودة المحلية؛ بقيت العملية الحالية.');return;}
     const next=nextCashierOperation(operation,allowedOperations);
@@ -4109,6 +4126,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   };
   const selectReturnSource=(id:string)=>{
     if(!isReturnOperation||posSaveUiInFlightRef.current)return;
+    if(revisionTarget){alert('الفاتورة الأصلية ثابتة أثناء تعديل المرتجع.');return;}
     if(tableLines.some(l=>l.itemName.trim())){alert('احفظ أو ألغ البنود الحالية قبل تغيير الفاتورة الأصلية.');return;}
     const source=returnSources.find(i=>i.id===id);if(!source)return;
     try{cashierReturnQuote(operation,source,salesReturns,purchaseReturns,stockMovements,[]);}catch(e){alert(String(e));return;}
@@ -4122,15 +4140,30 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   useEffect(()=>{
     if(isPhone&&!forceDesktopMode)return;
     const request=consumeCashierRequest();if(!request)return;
-    if(!allowedOperations.has(request.operation)){alert('لا تملك صلاحية العملية المطلوبة.');return;}
-    const dirty=!!editingPosInvoiceId||!!currentEditingInvoiceIdRef.current||tableLines.some(l=>!!l.itemName?.trim()||Number(l.unitPrice||0)>0||Number(l.total||0)>0)||!!invoiceNotes.trim()||!!paymentNotes.trim()||!!subCustomerName.trim()||!!subCustomerId||!!customCustomerText.trim()||Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0||Number(overallDiscount||0)!==0||Number(additionalCharges||0)!==0||!!returnSourceId||!!resumedHeldInvoiceIdRef.current||(!!selectedCustomerId&&!isCashSupplier({id:selectedCustomerId})&&!customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1')));
+    const canOpenRevision=!!request.documentId&&hasPermission('edit')&&hasPermission('view_accounting')&&hasPermission('view_inventory')&&(request.operation!=='saleReturn'||hasPermission('view_invoices'));
+    if(!allowedOperations.has(request.operation)&&!canOpenRevision){alert('لا تملك صلاحية العملية المطلوبة.');return;}
+    const dirty=!!revisionTarget||!!editingPosInvoiceId||!!currentEditingInvoiceIdRef.current||tableLines.some(l=>!!l.itemName?.trim()||Number(l.unitPrice||0)>0||Number(l.total||0)>0)||!!invoiceNotes.trim()||!!paymentNotes.trim()||!!subCustomerName.trim()||!!subCustomerId||!!customCustomerText.trim()||Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0||Number(overallDiscount||0)!==0||Number(additionalCharges||0)!==0||!!returnSourceId||!!resumedHeldInvoiceIdRef.current||(!!selectedCustomerId&&!isCashSupplier({id:selectedCustomerId})&&!customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1')));
     if(dirty||posSaveUiInFlightRef.current||heldOperationRef.current){alert('توجد مسودة في الكاشير. احفظها أو علّقها أولًا؛ لم تُستبدل بياناتها.');return;}
+    if(request.documentId){
+      const entity=revisionEntity(request.operation);if(!entity||!canOpenRevision||!unifiedRepository){alert('لا يمكن فتح التعديل قبل اتصال قاعدة البيانات.');return;}
+      posSaveUiInFlightRef.current=true;setIsPostingCloudInvoice(true);
+      void unifiedRepository.prepareCashierRevision(entity,request.documentId).then(target=>{
+        const display=cashierRevisionDisplay(request.operation,target,branches,warehouses);
+        handleClearInvoiceDirect(true);setOperation(request.operation);loadInvoiceToScreen(display,target);setReturnSourceId(revisionSource(target));
+      }).catch(error=>alert('تعذر فتح التعديل: '+String(error))).finally(()=>{posSaveUiInFlightRef.current=false;setIsPostingCloudInvoice(false);});return;
+    }
     const target=request.operation==='purchase'?(request.partyId?suppliers.find(p=>p.id===request.partyId):suppliers.find(isCashSupplier)):undefined;
     if(request.partyId&&!target){alert('المورد المطلوب غير متاح.');return;}
     handleClearInvoiceDirect(true);setOperation(request.operation);setReturnSourceId('');setPosTargetType(request.operation==='purchase'||request.operation==='purchaseReturn'?'supplier':'customer');setSelectedCustomerId(target?.id||'');setCustomerCode(target?.code||'');setCustomerName(target?.name||'');setPaymentMethod(isCashSupplier(target)?'cash':'credit');
     if(request.sourceId)setRequestedSource({id:request.sourceId,mode:request.operation});
   },[isPhone,forceDesktopMode]);
   useEffect(()=>{if(requestedSource&&requestedSource.mode===operation){setRequestedSource(null);if(returnSources.some(r=>r.id===requestedSource.id))selectReturnSource(requestedSource.id);else alert('الفاتورة الأصلية غير متاحة في هذا الفرع.');}},[requestedSource,operation]);
+  const saveRevisionNotes=async()=>{
+    if(!revisionTarget||!unifiedRepository||!canReviseCashier||posSaveUiInFlightRef.current)return;
+    if(!window.confirm('حفظ الملاحظات فقط للمستند '+revisionTarget.number+'؟ أي تغيير آخر في الأصناف أو الدفع لن يُحفظ.'))return;
+    posSaveUiInFlightRef.current=true;setIsPostingCloudInvoice(true);
+    try{await unifiedRepository.reviseCashierDocument(revisionTarget,{mode:'notes',notes:invoiceNotes,...(revisionTarget.entity==='purchases'?{paymentNotes}: {})});handleClearInvoiceDirect(true);posSound.success();}catch(e){alert('تعذر الحفظ: '+String(e));}finally{posSaveUiInFlightRef.current=false;setIsPostingCloudInvoice(false);}
+  };
   if (isPhone && !forceDesktopMode) {
     return (
       <MobilePosView
@@ -4144,6 +4177,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   return (
     <div className="flex flex-col h-full w-full bg-[#dbe4ef] text-slate-800 text-xs font-sans select-none relative overflow-hidden" dir="rtl">
+      {revisionTarget&&<div role="status" className="shrink-0 flex flex-wrap items-center gap-2 bg-amber-100 border-b border-amber-400 px-3 py-1 font-bold text-amber-900"><span>تعديل مستند معتمد: {revisionTarget.number} — حفظ بنفس الرقم</span><button type="button" disabled={isPostingCloudInvoice} onClick={()=>void saveRevisionNotes()} className="border border-amber-500 bg-white rounded px-2 py-1">حفظ الملاحظات فقط</button><button type="button" disabled={isPostingCloudInvoice} onClick={()=>{if(window.confirm("إلغاء التعديل دون حفظ؟"))handleClearInvoiceDirect(true);}} className="border border-amber-500 bg-white rounded px-2 py-1">إلغاء التعديل</button></div>}
       {newInvoiceConfirmation && <div data-pos-new-invoice-confirmation><PosLeaveDialog mode="new" busy={newInvoiceBusy}
         onCancel={cancelNewInvoice} onAction={action=>{void resolveNewInvoice(action);}}/></div>}
       {leaveTargetTab && <PosLeaveDialog busy={leaveBusy}
@@ -4207,7 +4241,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       {draftStorageFailed && <div role="alert">تعذّر حفظ المسودة على الجهاز. أبقِ الشاشة مفتوحة حتى يكتمل حفظ الفاتورة.</div>}
       {saveNotice && <div role="status" className="absolute top-2 left-2 z-50 rounded bg-emerald-900 px-3 py-2 text-white">{saveNotice}</div>}
       {/* Mobile Switch Back Bar */}
-      {isPhone && forceDesktopMode && (
+      {isPhone && forceDesktopMode && !revisionTarget && (
         <div className="bg-amber-500 text-slate-950 px-2 py-0.5 text-xs font-bold flex items-center justify-between z-50">
           <span>أنت الآن في وضع سطح المكتب الكامل</span>
           <button

@@ -1108,6 +1108,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                               <Printer className="w-3.5 h-3.5" />
                             </button>
 
+                            {hasPermission("edit")&&<button type="button" title="تعديل فاتورة المشتريات في الكاشير" className="p-1.5 text-amber-700 hover:bg-amber-50 rounded" onClick={()=>requestCashier({operation:"purchase",documentId:p.id},navigateTab,hasPermission("view_pos")&&hasPermission("edit")&&hasPermission("view_accounting")&&hasPermission("view_inventory"))}>✎</button>}
                             {/* Create Return from this Invoice */}
                             <button
                               onClick={() => requestCashier({operation:"purchaseReturn",sourceId:p.id},navigateTab,hasPermission("view_pos")&&hasPermission("add")&&hasPermission("edit")&&hasPermission("view_accounting")&&hasPermission("view_inventory"))}
@@ -1231,6 +1232,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                             >
                               <Printer className="w-3.5 h-3.5" />
                             </button>
+                            {hasPermission("edit")&&<button type="button" title="تعديل مرتجع المشتريات في الكاشير" className="p-1.5 text-amber-700 hover:bg-amber-50 rounded" onClick={()=>requestCashier({operation:"purchaseReturn",documentId:r.id},navigateTab,hasPermission("view_pos")&&hasPermission("edit")&&hasPermission("view_accounting")&&hasPermission("view_inventory"))}>✎</button>}
                             {supp && (
                               <button
                                 onClick={() => setSelectedPartyForStatement(supp)}

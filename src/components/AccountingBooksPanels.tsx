@@ -9,7 +9,7 @@ type Props={
  selectedAccount:string;onAccount:(code:string)=>void;
 };
 const sourceLabels:Record<string,string>={
- pos_invoice:'فاتورة مبيعات',cogs:'تكلفة مبيعات',invoice_correction:'تصحيح فاتورة',purchase_correction:'إلغاء فاتورة مشتريات',
+ pos_invoice:'فاتورة مبيعات',cogs:'تكلفة مبيعات',invoice_correction:'تصحيح فاتورة',purchase_correction:'تصحيح فاتورة مشتريات',sales_return_correction:'تصحيح مرتجع مبيعات',purchase_return_correction:'تصحيح مرتجع مشتريات',
  purchase:'فاتورة مشتريات',expense:'مصروف',receipt:'قبض',payment:'صرف',
  transfer:'تحويل',manual:'قيد يدوي',sales_return:'مرتجع مبيعات',
  purchase_return:'مرتجع مشتريات',print_order:'أمر طباعة',clearance:'مقاصة'

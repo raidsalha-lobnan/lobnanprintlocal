@@ -1,3 +1,4 @@
+import type {CashierRevisionTarget,RevisionEntity,RevisionDocument} from '../utils/cashierRevision';
 import { LocalSyncDb, type SyncRecordRef } from './localDb';
 import {compareQueueWithAuthoritativeRecords} from './queueDiagnostics';
 import {compareDeviceQueueWithPostgresV2} from './deviceQueueReviewV2';
@@ -126,6 +127,23 @@ export class UnifiedRepository {
     if(receipt?.commandId!==commandId||!row||row.value!==null||row.version!==baseline.version+1)throw new Error('INVOICE_DELETE_RECEIPT_MISMATCH');
     await this.local.ack(commandId,receipt.changes);
     this.sync.requestSync();
+  }
+  async prepareCashierRevision(entity:RevisionEntity,id:string):Promise<CashierRevisionTarget>{
+    const remote=(this.sync as any).remote;
+    if(!remote?.reviseCashierDocument)throw Error('CASHIER_REVISION_SERVER_UNAVAILABLE');
+    const rows=await remote.fetchRecordsById([{entity,id,version:1}]);const r=rows.find((x:any)=>x.entity===entity&&x.id===id);
+    if(!r?.value||!Number.isSafeInteger(r.version)||r.version<1)throw Error('CASHIER_REVISION_BASELINE_MISSING');
+    if((await this.local.pending()).some(c=>c.changes.some(x=>x.entity===entity&&x.id===id)))throw Error('INVOICE_HAS_PENDING_LOCAL_CHANGES_REVIEW_FIRST');
+    return {entity,id,version:r.version,number:r.value.returnNumber||r.value.invoiceNumber,commandId:'rev-'+crypto.randomUUID(),document:r.value};
+  }
+  async reviseCashierDocument(target:CashierRevisionTarget,proposed:object):Promise<RevisionDocument>{
+    const remote=(this.sync as any).remote;
+    if(!remote?.reviseCashierDocument)throw Error('CASHIER_REVISION_SERVER_UNAVAILABLE');
+    if((await this.local.pending()).some(c=>c.changes.some(x=>x.entity===target.entity&&x.id===target.id)))throw Error('INVOICE_HAS_PENDING_LOCAL_CHANGES_REVIEW_FIRST');
+    const receipt=await remote.reviseCashierDocument({entity:target.entity,documentId:target.id,expectedVersion:target.version,commandId:target.commandId,confirmed:true,proposed});
+    const r=receipt?.changes?.find((x:any)=>x.entity===target.entity&&x.id===target.id);
+    if(receipt?.commandId!==target.commandId||!r?.value||r.version!==target.version+1||(r.value.returnNumber||r.value.invoiceNumber)!==target.number)throw Error('CASHIER_REVISION_RECEIPT_MISMATCH');
+    await this.local.ack(target.commandId,receipt.changes);this.sync.requestSync();return r.value as RevisionDocument;
   }
   async getConflicts() {
     return this.local.getConflicts();

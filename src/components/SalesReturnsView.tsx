@@ -433,6 +433,7 @@ export const SalesReturnsView: React.FC = () => {
                         >
                           <Printer className="w-4 h-4" />
                         </button>
+                        {hasPermission("edit")&&<button type="button" title="تعديل مرتجع المبيعات في الكاشير" className="p-1.5 text-amber-700 hover:bg-amber-50 rounded" onClick={()=>requestCashier({operation:"saleReturn",documentId:ret.id},setActiveTab,hasPermission("view_pos")&&hasPermission("edit")&&hasPermission("view_accounting")&&hasPermission("view_inventory")&&hasPermission("view_invoices"))}>✎</button>}
                         <button
                           onClick={() => {
                             if (window.confirm(`هل أنت متأكد من حذف إشعار المرتجع ${ret.returnNumber}؟`)) {

@@ -1,3 +1,4 @@
+import {reviseCashierDocument} from './cashier-document-revision.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -193,7 +194,7 @@ const srv=http.createServer(async(req,res)=>{
     if(workspace!==WORKSPACE)throw new InputError('WRONG_WORKSPACE',403);
     if(req.method==='GET' && url.pathname==='/api/v1/health')
       return json(res,200,{ok:true,workspace,authMode:STRICT_AUTH?'users':'legacy',
-        features:{atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true}},cors);
+        features:{atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true}},cors);
     const bearer=(req.headers.authorization||'').replace(/^Bearer /i,'');
     if(STRICT_AUTH && req.method==='POST' && url.pathname==='/api/v1/auth/login'){
       const payload=await parseBody(req,4096);
@@ -545,6 +546,12 @@ const srv=http.createServer(async(req,res)=>{
       const request=await parseBody(req,16000);
       const result=await postAccountTransfer(service,workspace,request,user.id,access);
       return json(res,200,result,cors);
+    }
+    if(req.method==='POST' && url.pathname==='/api/v1/cashier/revise'){
+      if(process.env.SYNC_ENABLE_INVOICE_REVISIONS==='0')throw new InputError('INVOICE_REVISION_MAINTENANCE_MODE',503);
+      if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
+      const receipt=await reviseCashierDocument(service,workspace,await parseBody(req,3000000),user.id,access);
+      return json(res,200,{commandId:receipt.commandId,changes:safeEvent(filterEvents([{changes:receipt.changes}],access)[0],access).changes},cors);
     }
     if(req.method==='POST' && url.pathname==='/api/v1/purchases/delete'){
       if(process.env.SYNC_ENABLE_INVOICE_REVISIONS==='0')throw new InputError('INVOICE_REVISION_MAINTENANCE_MODE',503);
