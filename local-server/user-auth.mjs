@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import {promisify} from 'node:util';
 const scrypt = promisify(crypto.scrypt);
 const KDF_OPTIONS = {N:32768,r:8,p:1,maxmem:64*1024*1024};
-const SESSION_HOURS=24*7;
+const SESSION_HOURS=24*30;
 export const normalizeLogin = value => String(value||'').trim().toLocaleLowerCase('en-US');
 export const stripUserSecrets = user => {
   if(!user||typeof user!=='object'||Array.isArray(user))return user;

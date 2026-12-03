@@ -18,7 +18,7 @@ test('native SQLite offline authentication survives renderer profile reset and s
  g.electronAPI={readOfflineAuth:async(k:string)=>db.readAuth(k),writeOfflineAuth:async(k:string,v:string)=>db.writeAuth(k,v)};
  const user=(n:string)=>({id:n,username:n,email:n+'@test.invalid',status:'active',fullName:n,roleId:'role-test'});
  let reply=user('alice');
- g.fetch=async()=>new Response(JSON.stringify({user:reply,token:'test-opaque-'+reply.id,expiresInSeconds:604800}),{status:200});
+ g.fetch=async()=>new Response(JSON.stringify({user:reply,token:'test-opaque-'+reply.id,expiresInSeconds:2592000}),{status:200});
  try {
   await loginOnline('alice','example-1');
   reply=user('bob');await loginOnline('bob','example-2');
@@ -35,7 +35,7 @@ test('native SQLite offline authentication survives renderer profile reset and s
   assert.equal((await loginOffline('bob','example-2')).id,'bob');
   clearSession();
   const originalNow=Date.now;
-  try{Date.now=()=>originalNow()+8*86400000;await assert.rejects(loginOffline('bob','example-2'),/OFFLINE_LOGIN_EXPIRED/);}finally{Date.now=originalNow;}
+  try{Date.now=()=>originalNow()+29*86400000;assert.equal((await loginOffline('bob','example-2')).id,'bob');clearSession();Date.now=()=>originalNow()+31*86400000;await assert.rejects(loginOffline('bob','example-2'),/OFFLINE_LOGIN_EXPIRED/);}finally{Date.now=originalNow;}
   const rows=db.db.prepare('SELECT key,encrypted_data FROM local_auth').all();
   assert.equal(rows.length,4);
   for(const row of rows){const body=Buffer.from(row.encrypted_data,'base64').toString();assert.doesNotMatch(body,/example-1|example-2|test-opaque|alice@test/);}

@@ -7,7 +7,7 @@ const TOKEN_EXPIRY_KEY='lobnan_postgres_user_session_expires';
 const SESSION_ACTOR_KEY='lobnan_postgres_session_actor_id';
 const SESSION_PROFILE_KEY='lobnan_postgres_session_profile_v1';
 const FALLBACK_API='https://lobnan-api.shares.zrok.io';
-const LOCAL_CREDENTIAL_MAX_AGE=7*24*60*60*1000;
+const LOCAL_CREDENTIAL_MAX_AGE=30*24*60*60*1000;
 const encode=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes)));
 const decode=value=>Uint8Array.from(atob(value),c=>c.charCodeAt(0));
 type OfflineBridge={readOfflineAuth?:(key:string)=>Promise<string|null>;writeOfflineAuth?:(key:string,value:string)=>Promise<boolean>};
