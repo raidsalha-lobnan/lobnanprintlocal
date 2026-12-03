@@ -316,7 +316,16 @@ export function assessFinancialChains(data){
  for(const r of expenses){
   const v=val(r);
   if(v.expensePostingVersion===1){
-   const gross=cents(v.baseAmount),paid=(v.settlements||[]).reduce((n,x)=>n+(cents(x.baseAmount)||0),0);
+   const gross=cents(v.baseAmount),cashPaid=(v.settlements||[]).reduce((n,x)=>n+(cents(x.baseAmount)||0),0),clearingEvents=v.expenseClearings||[];
+   let cleared=0,nativeCleared=0;
+   for(const x of clearingEvents){
+    const c=read('debtClearings').find(r=>id(r)===x.id),doc=val(c),js=journalsByReference.get(x.id)||[],sign=x.reversesId?-1:1,n=cents(x.baseAmount),native=cents(x.amount);
+    const original=x.reversesId?clearingEvents.find(z=>z.id===x.reversesId&&!z.reversesId):null;
+    if(!c||doc.targetType!=='expense'||doc.targetId!==v.id||doc.sourceType!=='customer'||doc.balanceSide!==(sign===1?'debit':'credit')||cents(doc.amount)!==n||cents(doc.expenseNativeAmount)!==native||doc.expenseCurrency!==x.currency||x.currency!==(v.currency||'ILS')||doc.reversesId!==x.reversesId||n===null||n<=0||native===null||native<=0||js.length!==1||lines(js[0]).filter(l=>l.accountCode==='2190'&&l.counterpartyId===v.id).reduce((sum,l)=>sum+(cents(l.debit??0)||0)-(cents(l.credit??0)||0),0)!==sign*n||(x.reversesId&&(!original||original.amount!==x.amount||original.baseAmount!==x.baseAmount||clearingEvents.filter(z=>z.reversesId===x.reversesId).length!==1)))report('EXPENSE_CLEARING_EVIDENCE_MISSING','expenses',id(r),x.id,'high');
+    cleared+=sign*(n||0);nativeCleared+=sign*(native||0);
+   }
+   const paid=cashPaid+cleared;
+   if(clearingEvents.length&&cents(v.paidAmount)!==(v.settlements||[]).reduce((n,x)=>n+(cents(x.amount)||0),0)+nativeCleared)report('EXPENSE_CLEARING_NATIVE_BALANCE_MISMATCH','expenses',id(r),v.journalEntryId,'high');
    if(gross===null||paid>gross||paid!==cents(v.basePaidAmount)||cents(v.baseRemainingAmount)!==(v.status==='reversed'?0:gross-paid))report('EXPENSE_SETTLEMENT_BALANCE_MISMATCH','expenses',id(r),v.journalEntryId,'high');
    for(const st of v.settlements||[]){
     const voucher=vouchers.find(x=>id(x)===st.id);

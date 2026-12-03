@@ -141,6 +141,7 @@ export function buildExpensePosting(rows:ExpenseRows,op:ExpenseOperation,now:str
    journal('je-'+op.requestId,e.id,'expense',date,op.reason,[cost(a.value.code,base,0),cost(e.expenseAccountCode,0,base)]);
    put('expenses',e.id,{...e,...marker,expenseAccountCode:a.value.code,expenseAccountName:a.value.name});
   }else if(op.kind==='reverse'){
+   if(e.expenseClearings?.some(c=>!c.reversesId&&!e.expenseClearings?.some(x=>x.reversesId===c.id)))fail('EXPENSE_REVERSE_LINKED_CLEARING_FIRST');
    if(op.confirmed!==true||!op.reason.trim()||!['refund','entry_error'].includes(op.reversalKind))fail('EXPENSE_REVERSAL_CONFIRMATION_REQUIRED');
    // Full actual refund to the original accounts, or explicitly correct an erroneous posting.
    // The original settlements and journals are preserved; no made-up receipt is accepted without confirmation.

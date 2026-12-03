@@ -1,3 +1,4 @@
+import {expensesForReport} from '../utils/operationalReportData';
 import {expenseCategories,normalizeExpenseDetails,expenseDetailsTotal,type ExpenseDetail} from '../utils/expenseForm';
 import {businessExpenses} from '../utils/businessDocumentProjection';
 import {printReportSurface,saveReportPdf} from '../utils/reportPdfEngine';
@@ -33,7 +34,7 @@ export const ExpensesView: React.FC = () => {
     accounts,
     treasuries,
     settings,
-    expenses,vouchers,
+    expenses,vouchers,debtClearings,
     addExpense,
     settleExpense,
     reclassifyExpense,reviseExpense,
@@ -117,23 +118,7 @@ export const ExpensesView: React.FC = () => {
   const chooseTreasury=(code:string)=>{setModalTreasuryCode(code);setModalMethod(treasuries.find(t=>t.accountCode===code)?.type==='cash_box'?'cash':'bank_transfer');};
 
   // Filtered Expenses
-  const filteredExpenses = useMemo(() => {
-    return businessExpenses(expenses).filter(item => {
-      if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
-      if (fromDate && item.date < fromDate) return false;
-      if (toDate && item.date > toDate) return false;
-
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchName = (item.expenseAccountName||'').toLowerCase().includes(q)||(item.categoryName||'').toLowerCase().includes(q);
-        const matchBeneficiary = (item.beneficiary||'').toLowerCase().includes(q);
-        const matchNotes = (item.notes||'').toLowerCase().includes(q);
-        const matchInv = item.taxInvoiceNumber && item.taxInvoiceNumber.toLowerCase().includes(q);
-        if (!matchName && !matchBeneficiary && !matchNotes && !matchInv && !String(item.invoiceNumber||'').toLowerCase().includes(q) && !item.expenseDetails?.some(l=>l.description.toLowerCase().includes(q)||l.notes?.toLowerCase().includes(q))) return false;
-      }
-      return true;
-    }).sort((a, b) => b.date.localeCompare(a.date));
-  }, [expenses, categoryFilter, fromDate, toDate, searchQuery]);
+  const filteredExpenses=useMemo(()=>expensesForReport(expenses,fromDate,toDate,categoryFilter,searchQuery),[expenses,fromDate,toDate,categoryFilter,searchQuery]);
 
   // Statistics
   const todayIso = new Date().toISOString().split('T')[0];
@@ -233,7 +218,7 @@ export const ExpensesView: React.FC = () => {
               <td className="px-2 py-1.5 whitespace-nowrap"><button type="button" className="font-mono font-bold text-amber-700" onClick={()=>setSelectedInvoiceId(exp.id)}>{exp.invoiceNumber||'—'}</button><div className="text-[10px] text-slate-500">{exp.date}</div></td>
               <td className="px-2 py-1.5"><strong>{exp.categoryName}</strong><div>{exp.beneficiary}{exp.taxInvoiceNumber?' | '+exp.taxInvoiceNumber:''}</div></td>
               <td className="px-2 py-1.5 max-w-[250px] truncate" title={exp.expenseDetails?.map(l=>l.description).join('، ')||exp.notes}>{exp.expenseDetails?.map(l=>l.description).join('، ')||exp.items?.map(l=>l.itemName).join('، ')||exp.notes||'—'}</td>
-              <td className="px-2 py-1.5">{exp.paymentMethod==='credit'?'آجل':exp.treasuryName||'—'}</td>
+              <td className="px-2 py-1.5">{exp.expenseClearings?.some(c=>!c.reversesId&&!exp.expenseClearings?.some(x=>x.reversesId===c.id))?(exp.settlements?.length?'مقاصة / '+(exp.treasuryName||''):'مقاصة'):exp.paymentMethod==='credit'?'آجل':exp.treasuryName||'—'}</td>
               <td className="px-2 py-1.5 font-mono font-bold whitespace-nowrap">{exp.amount.toFixed(2)} {curr}{exp.currency&&exp.currency!=='ILS'&&<div className="text-[10px] font-normal">{expenseBaseAmount(exp).toFixed(2)} ₪</div>}</td>
               <td className="px-2 py-1.5 font-mono whitespace-nowrap">{exp.paidAmount===undefined?'—':exp.paidAmount.toFixed(2)+' '+curr}</td>
               <td className="px-2 py-1.5 font-mono whitespace-nowrap text-rose-700">{exp.remainingAmount===undefined?'—':exp.remainingAmount.toFixed(2)+' '+curr}</td>
@@ -271,6 +256,7 @@ export const ExpensesView: React.FC = () => {
             {selectedInvoice.expensePostingVersion===1&&<div className="text-xs space-y-2">
               <div>المعادل بالشيكل: {expenseBaseAmount(selectedInvoice).toFixed(2)} | سعر الصرف: {selectedInvoice.exchangeRate}</div>
               {!!selectedInvoice.settlements?.length&&<table className="w-full border-collapse text-right"><thead><tr className="bg-slate-100"><th className="p-2">التاريخ</th><th>السند</th><th>الحساب</th><th>المدفوع</th><th>بالشيكل</th></tr></thead><tbody>{selectedInvoice.settlements.map(st=><tr key={st.id} className="border-b"><td className="p-2">{st.date}</td><td>{vouchers.some(v=>v.id===st.id&&v.expensePaymentOrigin==='initial')?'دفعة ضمن المصروف':st.voucherNumber}</td><td>{st.treasuryName}</td><td>{st.amount.toFixed(2)} {selectedInvoice.currency}</td><td>{st.baseAmount.toFixed(2)}</td></tr>)}</tbody></table>}
+              {!!selectedInvoice.expenseClearings?.length&&<table className="w-full text-xs border-collapse"><thead><tr className="bg-slate-100"><th>تاريخ المقاصة</th><th>رقم المقاصة</th><th>المبلغ</th><th>بالشيكل</th></tr></thead><tbody>{selectedInvoice.expenseClearings.filter(c=>!c.reversesId&&!selectedInvoice.expenseClearings?.some(x=>x.reversesId===c.id)).map(c=><tr key={c.id}><td>{c.date}</td><td>{debtClearings.find(x=>x.id===c.id)?.clearingNumber||c.id}</td><td>{c.amount.toFixed(2)} {c.currency}</td><td>{c.baseAmount.toFixed(2)}</td></tr>)}</tbody></table>}
               {selectedInvoice.status==='reversed'&&<div className="rounded border border-rose-200 bg-rose-50 p-2">معكوس في {selectedInvoice.reversedAt} | {selectedInvoice.reversalReason}</div>}
             </div>}
             {!!selectedInvoice.expenseDetails?.length&&<table className="w-full text-xs border-collapse"><thead><tr className="bg-slate-100"><th className="p-2">التفصيل</th><th>ملاحظات البند</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي قبل الخصم</th><th>الخصم</th><th>الصافي</th></tr></thead><tbody>{selectedInvoice.expenseDetails.map((l,i)=><tr key={i} className="border-b"><td className="p-2">{l.description}</td><td className="whitespace-pre-wrap break-words">{l.notes||"—"}</td><td>{l.quantity}</td><td>{l.unitPrice.toFixed(2)}</td><td>{(l.gross??l.total).toFixed(2)}</td><td>{(l.discount||0).toFixed(2)}</td><td>{l.total.toFixed(2)}</td></tr>)}</tbody></table>}

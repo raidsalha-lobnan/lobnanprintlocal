@@ -1,3 +1,5 @@
+import {expenseCategories} from '../utils/expenseForm';
+import {expensesForReport} from '../utils/operationalReportData';
 import {displayVoucherNumber} from '../utils/voucherNumbering';
 import {invoiceVoucherOrigin} from '../utils/invoicePaymentEvidence';
 import {businessVouchers,independentVouchers,businessPayrolls,projectBusinessTreasury} from '../utils/businessDocumentProjection';
@@ -97,6 +99,8 @@ interface ReportsViewProps {
     toDate?: string;
     showItemDetails?: boolean;
     showImages?: boolean;
+    expenseCategory?: string;
+    expenseQuery?: string;
   };
 }
 
@@ -154,6 +158,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
   const [fromDate, setFromDate] =  useState<string>(exportSelection?.fromDate || '');
   const [toDate, setToDate] = useState<string>(exportSelection?.toDate || '');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [expenseCategory,setExpenseCategory]=useState(exportSelection?.expenseCategory||'all');
+  const [expenseQuery,setExpenseQuery]=useState(exportSelection?.expenseQuery||'');
+  const filteredExpenseRows=useMemo(()=>expensesForReport(expenses,fromDate,toDate,expenseCategory,expenseQuery),[expenses,fromDate,toDate,expenseCategory,expenseQuery]);
 
   // 1 & 2: Customer selection (Main & Sub)
   const mainCustomers = useMemo(() => {
@@ -1268,6 +1275,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
           )}
         </div>
 
+        {activeReport==='expenses_report'&&<div className="flex flex-col gap-1 text-xs"><label>نوع المصروف<select className="block w-full border rounded px-2 py-1" value={expenseCategory} onChange={e=>setExpenseCategory(e.target.value)}><option value="all">كل المصروفات</option>{Object.entries(expenseCategories).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></label><input className="border rounded px-2 py-1" value={expenseQuery} onChange={e=>setExpenseQuery(e.target.value)} placeholder="بحث بالرقم أو المستفيد أو البند"/><div className="flex justify-between"><span>عدد المصروفات: {filteredExpenseRows.length}</span><button type="button" onClick={()=>{setExpenseCategory('all');setExpenseQuery('');setFromDate('');setToDate('');}}>إلغاء التصفية</button></div></div>}
         {/* Date Filter Inputs */}
         <div className="reports-date-range grid grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1 border-t border-slate-200 pt-2 text-slate-600">
           <span className="text-xs font-bold text-slate-600">من تاريخ:</span>
@@ -1353,7 +1361,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
 
         {/* معاينة المستند مع الاحتفاظ بمحتوى وطباعة التقرير */}
         <div className="reports-preview-area min-w-0 h-full min-h-0 overflow-hidden print:block">
-          <ReportsLivePreview reportKey={JSON.stringify([activeReport,fromDate,toDate,searchQuery,selectedCustomerId,selectedSubCustomerId,selectedSupplierId,selectedSubSupplierId,selectedEmpId,receiptTreasuryFilter,paymentTreasuryFilter,selectedTreasuryCode,showStatementItemDetails,showStatementImageThumbnails])}>
+          <ReportsLivePreview reportKey={JSON.stringify([activeReport,fromDate,toDate,searchQuery,expenseCategory,expenseQuery,selectedCustomerId,selectedSubCustomerId,selectedSupplierId,selectedSubSupplierId,selectedEmpId,receiptTreasuryFilter,paymentTreasuryFilter,selectedTreasuryCode,showStatementItemDetails,showStatementImageThumbnails])}>
       {/* ========================================================================= */}
       {/* 1. كشف حساب تفصيلي عميل */}
       {/* ========================================================================= */}
@@ -1977,7 +1985,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       {/* ========================================================================= */}
       {(['purchases_report','inventory_report','expenses_report'] as const).includes(activeReport as any) && (
         <OperationalReportDocument kind={activeReport as 'purchases_report'|'inventory_report'|'expenses_report'}
-          fromDate={fromDate} toDate={toDate}/>
+          fromDate={fromDate} toDate={toDate} filteredExpenseRows={activeReport==='expenses_report'?filteredExpenseRows:undefined} filterLabel={activeReport==='expenses_report'?[expenseCategory==='all'?'كل المصروفات':expenseCategories[expenseCategory as keyof typeof expenseCategories]?.label,expenseQuery?'بحث: '+expenseQuery:''].filter(Boolean).join(' | '):undefined}/>
       )}
       {activeReport === 'income' && (
         <div className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">

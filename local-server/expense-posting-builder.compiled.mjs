@@ -276,6 +276,7 @@ function buildExpensePosting(rows, op, now) {
       journal("je-" + op.requestId, e.id, "expense", date, op.reason, [cost(a.value.code, base, 0), cost(e.expenseAccountCode, 0, base)]);
       put("expenses", e.id, { ...e, ...marker, expenseAccountCode: a.value.code, expenseAccountName: a.value.name });
     } else if (op.kind === "reverse") {
+      if (e.expenseClearings?.some((c) => !c.reversesId && !e.expenseClearings?.some((x) => x.reversesId === c.id))) fail("EXPENSE_REVERSE_LINKED_CLEARING_FIRST");
       if (op.confirmed !== true || !op.reason.trim() || !["refund", "entry_error"].includes(op.reversalKind)) fail("EXPENSE_REVERSAL_CONFIRMATION_REQUIRED");
       for (const s of e.settlements) {
         settlement(e, { amount: s.amount, treasuryCode: s.treasuryAccountCode, method: s.paymentMethod, actualRate: op.reversalKind === "entry_error" ? s.actualRate ?? e.exchangeRate : op.actualRate }, date, op.requestId + "-" + s.id, cents(s.baseAmount), true, s);

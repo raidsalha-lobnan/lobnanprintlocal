@@ -3,6 +3,7 @@ import {InputError,validateJournal,validId} from './sync-domain.mjs';
 // The same account mapping used by atomic POS posting. A clearing transfers
 // a subledger balance; it never creates cash, revenue, expense, or stock.
 export const TRANSFER_ACCOUNTS=Object.freeze({
+ expense:{code:'2190',name:'مصروفات مستحقة'},
  customer:{code:'1201',name:'العملاء والذمم المدينة'},
  supplier:{code:'2101',name:'الموردون والذمم الدائنة'},
  employee:{code:'1104',name:'سلف ومستحقات الموظفين'}
@@ -21,7 +22,7 @@ function endpoint(p){
  if(!p||!Object.hasOwn(TRANSFER_ACCOUNTS,p.type)||!validId(p.id)||
     typeof p.name!=='string'||!p.name.trim())
   fail('ACCOUNT_TRANSFER_PARTY_INVALID');
- const entity=p.type==='employee'?'employees':'parties';
+ const entity=p.type==='expense'?'expenses':p.type==='employee'?'employees':'parties';
  return {...p,entity,account:TRANSFER_ACCOUNTS[p.type]};
 }
 /** A debit balance transferred from A to B credits A and debits B.
@@ -60,7 +61,7 @@ export function buildAccountTransferPlan({source,target,amount,balanceSide='debi
   const delta=minor(l.debit)-minor(l.credit);
   // Liability account cards are credit-normal.
   accountDeltas[l.accountCode]=(accountDeltas[l.accountCode]||0)+
-    (l.accountCode==='2101'?-delta:delta);
+    (['2101','2190'].includes(l.accountCode)?-delta:delta);
  }
  return {lines,effects,accountDeltas:Object.fromEntries(
   Object.entries(accountDeltas).map(([k,v])=>[k,money(v)]))};

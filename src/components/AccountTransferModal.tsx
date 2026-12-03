@@ -10,7 +10,7 @@ import {AutocompleteCombobox} from './common/AutocompleteCombobox';
 import {subCustomerParentId,isInvoiceOnlySubCustomer} from '../utils/subCustomerIdentity';
 import {calculateEmployeeTrueBalance,calculatePartyTrueBalance} from '../utils/statementGenerator';
 
-export const transferTypeLabel=(type?:AccountTransferPartyType)=>type==='employee'?'موظف':type==='supplier'?'مورد':'عميل';
+export const transferTypeLabel=(type?:AccountTransferPartyType)=>type==='expense'?'مصروف':type==='employee'?'موظف':type==='supplier'?'مورد':'عميل';
 type Endpoint={type:AccountTransferPartyType;id:string;subCustomerId?:string};
 type Request={requestId:string;date:string;source:Endpoint;target:Endpoint;amount:number;balanceSide:AccountTransferBalanceSide;reason:string;notes:string;replacesId?:string}|{requestId:string;date:string;reversesId:string;reason:string;notes:string};
 const dateToday=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
@@ -22,13 +22,13 @@ function readPending(key:string):Request|null{
 export function AccountTransferModal({onClose,onSaved,reverse,edit}:{key?:string;onClose:()=>void;onSaved:(r:DebtClearingRecord,action:ClearingSaveAction)=>void;reverse?:DebtClearingRecord;edit?:DebtClearingRecord}){
  const {parties,employees,settings,currentUser,unifiedRepository,vouchers,employeeAdvances,
   employeeDeductions,employeeIncentives,invoices,purchases,purchaseReturns,salesReturns,payrollSheets,
-  journalEntries,debtClearings,printOrders}=useAccounting();
+  journalEntries,debtClearings,printOrders,expenses}=useAccounting();
  const pendingKey='lobnan_account_transfer_pending_v2:'+String(currentUser?.id||'none');
  const [pending,setPending]=useState<Request|null>(()=>readPending(pendingKey));
  const [source,setSource]=useState<Endpoint>(()=>pending&&'source' in pending?pending.source:edit?{type:edit.sourceType||'customer',id:edit.sourceId||edit.customerId,subCustomerId:edit.sourceSubCustomerId}:{type:'customer',id:''});
  const [target,setTarget]=useState<Endpoint>(()=>pending&&'target' in pending?pending.target:edit?{type:edit.targetType||'supplier',id:edit.targetId||edit.supplierId,subCustomerId:edit.targetSubCustomerId}:{type:'supplier',id:''});
  const [balanceSide,setBalanceSide]=useState<AccountTransferBalanceSide>(()=>pending&&'balanceSide' in pending?pending.balanceSide:edit?.balanceSide||'debit');
- const [amount,setAmount]=useState(()=>pending&&'amount' in pending?String(pending.amount):String(reverse?.amount||edit?.amount||''));
+ const [amount,setAmount]=useState(()=>pending&&'amount' in pending?String(pending.amount):String(reverse?.expenseNativeAmount||edit?.expenseNativeAmount||reverse?.amount||edit?.amount||''));
  const [date,setDate]=useState(pending?.date||edit?.date||dateToday());
  const [reason,setReason]=useState(pending?.reason||(reverse?'عكس سند '+reverse.clearingNumber:edit?.reason||''));
  const [notes,setNotes]=useState(pending?.notes||edit?.notes||'');
@@ -37,16 +37,18 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit}:{key?:string
  const formRef=useRef<HTMLFormElement>(null);
  const [error,setError]=useState('');
  const [sourceSearch,setSourceSearch]=useState(()=>parties.find(x=>x.id===source.id)?.name||employees.find(x=>x.id===source.id)?.name||'');
- const [targetSearch,setTargetSearch]=useState(()=>parties.find(x=>x.id===target.id)?.name||employees.find(x=>x.id===target.id)?.name||'');
+ const [targetSearch,setTargetSearch]=useState(()=>parties.find(x=>x.id===target.id)?.name||employees.find(x=>x.id===target.id)?.name||expenses.find(x=>x.id===target.id)?.beneficiary||'');
  const [sourceSubSearch,setSourceSubSearch]=useState(()=>parties.find(x=>x.id===source.subCustomerId)?.name||'');
  const [targetSubSearch,setTargetSubSearch]=useState(()=>parties.find(x=>x.id===target.subCustomerId)?.name||'');
  const options=(type:AccountTransferPartyType)=>{
+  if(type==='expense')return expenses.filter(e=>e.expensePostingVersion===1&&e.status!=='reversed'&&((e.remainingAmount||0)>0||e.id===edit?.targetId)).map(e=>({id:e.id,name:(e.invoiceNumber||e.id)+' — '+e.categoryName+' — '+e.beneficiary,code:e.invoiceNumber||e.id}));
   if(type==='employee')return employees.map(e=>({id:e.id,name:e.name,code:e.code}));
   return parties.filter(p=>(p.type===type||p.type==='both')&&!p.isSubCustomer&&p.code!=='CUST-0001')
     .map(p=>({id:p.id,name:p.name,code:p.code}));
  };
  const getBalance=(p:Endpoint)=>{
   if(!p.id)return null;
+  if(p.type==='expense')return -(expenses.find(e=>e.id===p.id)?.baseRemainingAmount||0);
   if(p.type==='employee'){
    const emp=employees.find(e=>e.id===p.id);
    return emp?-calculateEmployeeTrueBalance(emp,vouchers,employeeAdvances,employeeDeductions,employeeIncentives,
@@ -60,22 +62,26 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit}:{key?:string
   return main?.balance??null;
  };
  const numeric=Number(amount);
+ const expense=target.type==='expense'?expenses.find(e=>e.id===target.id):undefined;
+ const expenseDue=(expense?.remainingAmount||0)+(edit?.targetId===expense?.id?(edit?.expenseNativeAmount||0):0);
+ const expenseBaseDue=(expense?.baseRemainingAmount||0)+(edit?.targetId===expense?.id?(edit?.amount||0):0);
+ const baseNumeric=expense?(numeric===expenseDue?expenseBaseDue:Math.round(numeric*(expense.exchangeRate||1)*100)/100):numeric;
  const validAmount=Number.isFinite(numeric)&&numeric>0&&numeric<1e12&&Math.abs(numeric*100-Math.round(numeric*100))<0.00001;
  const same=(source.type==='employee')===(target.type==='employee')&&source.id===target.id&&!(source.type==='customer'&&target.type==='customer'&&String(source.subCustomerId||'')!==String(target.subCustomerId||''));
  const locked=!!pending||busy;
  const balanceText=(n:number|null)=>n===null?'—':fmt(Math.abs(n))+' '+settings.currency+' '+(n>0?'مدين':n<0?'دائن':'');
  const endpointControl=(p:Endpoint,set:(v:Endpoint)=>void,search:string,setSearch:(v:string)=>void,side:'source'|'target')=>{
-  const balance=getBalance(p),delta=(balanceSide==='debit'?-1:1)*(side==='source'?1:-1)*numeric;
+  const balance=getBalance(p),delta=(balanceSide==='debit'?-1:1)*(side==='source'?1:-1)*baseNumeric;
   const list=options(p.type);
   const subSearch=side==='source'?sourceSubSearch:targetSubSearch;
   const setSubSearch=side==='source'?setSourceSubSearch:setTargetSubSearch;
   const subs=p.type==='customer'&&p.id?parties.filter(x=>x.isSubCustomer&&subCustomerParentId(x)===p.id&&!isInvoiceOnlySubCustomer(x)).map(x=>({id:x.id,name:x.name,code:x.code})):[];
   return <div className="transfer-party rounded-lg border bg-slate-50">
    <strong>{side==='source'?'الطرف الأول — من حساب':'الطرف الثاني — إلى حساب'}</strong>
-   <div className="transfer-party-types flex gap-1">{types.map(t=><button type="button" key={t} disabled={locked} onClick={()=>{set({type:t,id:''});setSearch('');setSubSearch('');}}
+   <div className="transfer-party-types flex gap-1">{(side==='target'&&source.type==='customer'?[...types,'expense' as const]:types).map(t=><button type="button" key={t} disabled={locked} onClick={()=>{set({type:t,id:''});setSearch('');setSubSearch('');if(t==='expense')setBalanceSide('debit');if(side==='source'&&t!=='customer'&&target.type==='expense'){setTarget({type:'supplier',id:''});setTargetSearch('');}}}
     className={'flex-1 rounded border px-1 py-1 font-bold '+(t===p.type?'bg-indigo-600 text-white':'bg-white')}>{transferTypeLabel(t)}</button>)}</div>
-   <AutocompleteCombobox items={list} selectedId={p.id} value={locked?(list.find(x=>x.id===p.id)?.name||search):search}
-    entityType={p.type} showCode={false} allowQuickAdd={false} disabled={locked}
+   <AutocompleteCombobox items={list} selectedId={p.id} value={locked||p.type==='expense'&&p.id?(list.find(x=>x.id===p.id)?.name||search):search}
+    entityType={p.type==='expense'?'general':p.type} showCode={false} allowQuickAdd={false} disabled={locked}
     placeholder={'اكتب اسم '+transferTypeLabel(p.type)+' أو الكود...'}
     onChangeText={text=>{setSearch(text);if(text!==list.find(x=>x.id===p.id)?.name){set({type:p.type,id:''});setSubSearch('');}}}
     onSelect={opt=>{set({type:p.type,id:opt.id});setSearch(opt.name);setSubSearch('');}}/>
@@ -104,6 +110,7 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit}:{key?:string
    if(sourceSubSearch.trim()&&!source.subCustomerId){setError('يرجى اختيار العميل الفرعي للطرف الأول من القائمة أو إفراغ خانته.');return;}
    if(targetSubSearch.trim()&&!target.subCustomerId){setError('يرجى اختيار العميل الفرعي للطرف الثاني من القائمة أو إفراغ خانته.');return;}
    if(same){setError('يجب اختيار حسابين مختلفين لإجراء المقاصة.');return;}
+   if(target.type==='expense'&&(!expense||source.type!=='customer'||balanceSide!=='debit'||numeric>expenseDue)){setError('اختر مصروفاً مستحقاً وأدخل مبلغاً لا يتجاوز المتبقي.');return;}
    if(!validAmount){setError('يرجى إدخال مبلغ صحيح أكبر من صفر، وبحد أقصى منزلتين عشريتين.');return;}
    if(!reason.trim()){setError('البيان مطلوب: يرجى كتابة بيان التحويل قبل اعتماد المقاصة.');document.getElementById('account-transfer-reason')?.focus();return;}
   }
@@ -164,16 +171,17 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit}:{key?:string
     <div className="transfer-parties">{endpointControl(source,setSource,sourceSearch,setSourceSearch,'source')}{endpointControl(target,setTarget,targetSearch,setTargetSearch,'target')}</div>
     <p className="transfer-balance-hint text-slate-500">الأرصدة حسب بيانات الجهاز؛ يعتمد الخادم بياناته الفعلية عند الحفظ.</p>
     <div className="transfer-amount-row">
-    <button type="button" disabled={locked} onClick={()=>{setSource(target);setTarget(source);setSourceSearch(targetSearch);setTargetSearch(sourceSearch);setSourceSubSearch(targetSubSearch);setTargetSubSearch(sourceSubSearch);}} className="rounded border px-2 py-1">عكس الطرفين ⇄</button>
+    <button type="button" disabled={locked||target.type==='expense'} onClick={()=>{setSource(target);setTarget(source);setSourceSearch(targetSearch);setTargetSearch(sourceSearch);setSourceSubSearch(targetSubSearch);setTargetSubSearch(sourceSubSearch);}} className="rounded border px-2 py-1">عكس الطرفين ⇄</button>
     <div className="transfer-direction flex flex-wrap gap-2 items-center"><label>نوع الرصيد المنقول:</label>
      <label><input type="radio" disabled={locked} checked={balanceSide==='debit'} onChange={()=>setBalanceSide('debit')}/> مدين</label>
-     <label><input type="radio" disabled={locked} checked={balanceSide==='credit'} onChange={()=>setBalanceSide('credit')}/> دائن</label>
+     <label><input type="radio" disabled={locked||target.type==='expense'} checked={balanceSide==='credit'} onChange={()=>setBalanceSide('credit')}/> دائن</label>
     </div>
-    <label className="transfer-field">المبلغ ({settings.currency})<input type="number" min="0.01" step="0.01" disabled={locked} value={amount} onChange={e=>setAmount(e.target.value)} className="block w-full rounded border p-2"/></label>
+    <label className="transfer-field">المبلغ ({expense?.currency||settings.currency})<input type="number" min="0.01" step="0.01" disabled={locked} value={amount} onChange={e=>setAmount(e.target.value)} className="block w-full rounded border p-2"/></label>
    <label className="transfer-field">التاريخ<input type="date" required disabled={locked} value={date} onChange={e=>setDate(e.target.value)} className="block w-full rounded border p-2"/></label>
     </div>
+    {expense&&<div className="text-xs">متبقي المصروف: {fmt(expenseDue)} {expense.currency||'ILS'} | المعادل المحاسبي: {fmt(baseNumeric||0)} ₪</div>}
     {source.id&&target.id&&validAmount&&!same&&<div className="transfer-notice rounded bg-blue-50">
-     <b>معاينة القيد:</b> مدين {transferTypeLabel((balanceSide==='debit'?target:source).type)} — {fmt(numeric)} | دائن {transferTypeLabel((balanceSide==='debit'?source:target).type)} — {fmt(numeric)}
+     <b>معاينة القيد:</b> مدين {transferTypeLabel((balanceSide==='debit'?target:source).type)} — {fmt(baseNumeric)} | دائن {transferTypeLabel((balanceSide==='debit'?source:target).type)} — {fmt(baseNumeric)}
     </div>}
    </>}
    {(reverse||(pending&&'reversesId' in pending))&&<p className="rounded bg-amber-50 p-2">سيتم عكس السند {reverse?.clearingNumber||('reversesId' in (pending||{})?(pending as {reversesId:string}).reversesId:'')} بقيد مستقل.</p>}

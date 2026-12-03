@@ -134,7 +134,7 @@ export class SyncService {
       // snapshots as independent writes. Never let stale bulk snapshots replace
       // authoritative party balances, even if their versions still match.
       await validateProductionSaleFromCatalog(client,workspace,command);
-      const expenseFinancial=await validateExpensePostingCommand(client,workspace,command,{trustedMiniPurchase:trustedMiniExpense});
+      const expenseFinancial=await validateExpensePostingCommand(client,workspace,command,{trustedMiniPurchase:trustedMiniExpense,authorizedAccountTransferId});
       await validateTreasuryTransferCommand(client,workspace,command);
       await validatePartyOpeningCommand(client,workspace,command);
       await validateFinancialOpeningCommand(client,workspace,command);

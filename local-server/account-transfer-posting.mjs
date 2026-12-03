@@ -1,3 +1,4 @@
+import {applyExpenseClearing} from './expense-clearing.mjs';
 import {createHash} from 'node:crypto';
 import {InputError,validId} from './sync-domain.mjs';
 import {buildAccountTransferPlan,TRANSFER_ACCOUNTS} from './account-transfer-plan.mjs';
@@ -29,6 +30,7 @@ export function normalizeAccountTransferRequest(input){
  }
  const source=partyInput(input.source),target=partyInput(input.target);
  const amount=money(input.amount),balanceSide=input.balanceSide;
+ if(source.type==='expense'||target.type==='expense'&&(source.type!=='customer'||balanceSide!=='debit'))fail('EXPENSE_CLEARING_CUSTOMER_TO_EXPENSE_ONLY');
  if(amount<=0||!['debit','credit'].includes(balanceSide))fail('ACCOUNT_TRANSFER_INVALID_DIRECTION_OR_AMOUNT');
  if(input.replacesId!==undefined&&!validId(input.replacesId))fail('ACCOUNT_TRANSFER_INVALID_REPLACEMENT');
  return {requestId,date,source,target,amount,balanceSide,reason:clean(input.reason,500),notes:clean(input.notes||'',2000),...(input.replacesId?{replacesId:input.replacesId}:{})};
@@ -99,7 +101,7 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
    if(!access.canRead('debtClearings',saved,id))fail('ACCOUNT_TRANSFER_PERMISSION_DENIED',403);
    return {record:saved,commandId};
   }
-  let source=r.source,target=r.target,amount=r.amount,balanceSide=r.balanceSide;
+  let source=r.source,target=r.target,amount=r.amount,balanceSide=r.balanceSide,originalTransfer;
   if(r.reversesId){
    if(!access.can('edit'))fail('ACCOUNT_TRANSFER_PERMISSION_DENIED',403);
    const original=(await client.query(
@@ -114,11 +116,11 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
    if(prior)fail('ACCOUNT_TRANSFER_ALREADY_REVERSED',409);
    source=partyInput({type:original.sourceType,id:original.sourceId,subCustomerId:original.sourceSubCustomerId});
    target=partyInput({type:original.targetType,id:original.targetId,subCustomerId:original.targetSubCustomerId});
-   amount=money(original.amount);
+   originalTransfer=original;amount=money(original.amount);
    balanceSide=original.balanceSide==='debit'?'credit':'debit';
   }
   const resolve=async p=>{
-   const entity=p.type==='employee'?'employees':'parties';
+   const entity=p.type==='expense'?'expenses':p.type==='employee'?'employees':'parties';
    const row=(await client.query(
     'SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3 FOR UPDATE',
     [workspace,entity,p.id])).rows[0];
@@ -133,9 +135,17 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
     if(!sub||sub._deleted||sub.isSubCustomer!==true||!['customer','both'].includes(sub.type)||String(sub.parentPartyId||sub.parentCustomerId||'')!==p.id||!access.canRead('parties',sub,p.subCustomerId))fail('ACCOUNT_TRANSFER_SUBCUSTOMER_PARENT_MISMATCH',409);
     subCustomerName=sub.name;
    }
-   return {row,party:{...p,name:value.name,code:value.code,subCustomerName},entity};
+   return {row,party:{...p,name:entity==='expenses'?(value.invoiceNumber||value.id)+' — '+value.categoryName+' — '+value.beneficiary:value.name,code:value.code,subCustomerName},entity};
   };
   const a=await resolve(source),b=await resolve(target);
+  const expense=b.entity==='expenses'?b.row.value:null;
+  let expenseEffect,nativeAmount;
+  if(expense){
+   if(a.party.type!=='customer'||(!r.reversesId&&balanceSide!=='debit')||r.date>new Date().toISOString().slice(0,10))fail('EXPENSE_CLEARING_DIRECTION_INVALID',409);
+   nativeAmount=r.reversesId?originalTransfer.expenseNativeAmount:amount;
+   expenseEffect=applyExpenseClearing(expense,{id,date:r.date,nativeAmount,reverseOf:r.reversesId,originalBaseAmount:originalTransfer?.amount});
+   amount=expenseEffect.baseAmount;
+  }
   const plan=buildAccountTransferPlan({source:a.party,target:b.party,amount,balanceSide});
   const now=new Date().toISOString(),year=now.slice(0,4);
   const clearingNumber=await allocateClearingNumber(client,workspace,year);
@@ -146,6 +156,11 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
   for(const effect of plan.effects){const key=effect.entity+':'+effect.id;const prev=grouped.get(key);grouped.set(key,{...effect,signedLedgerDelta:Math.round(((prev?.signedLedgerDelta||0)+effect.signedLedgerDelta)*100)/100});}
   for(const effect of grouped.values()){
    const resolved=[a,b].find(x=>x.entity===effect.entity&&x.party.id===effect.id);
+   if(effect.entity==='expenses'){
+    if(!expenseEffect||!access.canChange('expenses',expenseEffect.value,resolved.row.value))fail('ACCOUNT_TRANSFER_PERMISSION_DENIED',403);
+    changes.push(rowChange('expenses',resolved.row,expenseEffect.value));
+    balances.set(effect.entity+':'+effect.id,{before:expenseEffect.before,after:expenseEffect.after});continue;
+   }
    if(effect.entity==='employees'){
     // Employee balance is derived from its approved statement, not a mutable card.
     balances.set(effect.entity+':'+effect.id,{before:null,after:null});
@@ -164,7 +179,7 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
     [workspace,code])).rows;
    if(rows.length!==1)fail('ACCOUNT_TRANSFER_LEDGER_ACCOUNT_NOT_UNIQUE',409);
    const row=rows[0],value=row.value;
-   if(value.type!==(code==='2101'?'liability':'asset'))fail('ACCOUNT_TRANSFER_LEDGER_ACCOUNT_TYPE_INVALID',409);
+   if(value.type!==(['2101','2190'].includes(code)?'liability':'asset'))fail('ACCOUNT_TRANSFER_LEDGER_ACCOUNT_TYPE_INVALID',409);
    const before=money(value.balance),after=money(Math.round((before+delta)*100)/100);
    if(delta===0)continue;
    const next={...value,balance:after};
@@ -177,6 +192,7 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
   // types prevent employee IDs from being interpreted as customer/supplier IDs.
   const record={id,clearingNumber,date:r.date,amount,reason:r.reason,notes:r.notes,
    createdBy:access.profile?.fullName||actorId,createdAt:now,
+   ...(expense?{expenseNativeAmount:nativeAmount,expenseCurrency:expense.currency||'ILS'}:{}),
    transferVersion:2,requestFingerprint:fingerprint,sourceId:a.party.id,sourceType:a.party.type,
    sourceName:a.party.name,targetId:b.party.id,targetType:b.party.type,targetName:b.party.name,
    balanceSide,creditPartyType:credit.party.type,debitPartyType:debit.party.type,

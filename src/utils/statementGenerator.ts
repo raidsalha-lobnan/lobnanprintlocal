@@ -629,7 +629,7 @@ export function generateAccountStatement(params: {
   };
   businessClearings(debtClearings).forEach(clr => {
     // إذا كان الطرف هو العميل: مقاصة تسوية دائنة (بمثابة سداد/قبض يقلل مديونية العميل)
-    if (clearingLegMatches(clr.customerId,clr.creditSubCustomerId) && clr.creditPartyType !== 'employee') {
+    if (clearingLegMatches(clr.customerId,clr.creditSubCustomerId) && clr.creditPartyType !== 'employee' && clr.creditPartyType !== 'expense') {
       allTx.push({
         id: `${clr.id}-cust`,
         date: clr.date,
@@ -649,7 +649,7 @@ export function generateAccountStatement(params: {
     }
 
     // إذا كان الطرف هو المورد: مقاصة تسوية مدينة (بمثابة سداد/صرف يقلل مستحقات المورد)
-    if (clearingLegMatches(clr.supplierId,clr.debitSubCustomerId) && clr.debitPartyType !== 'employee') {
+    if (clearingLegMatches(clr.supplierId,clr.debitSubCustomerId) && clr.debitPartyType !== 'employee' && clr.debitPartyType !== 'expense') {
       allTx.push({
         id: `${clr.id}-supp`,
         date: clr.date,

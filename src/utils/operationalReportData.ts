@@ -14,8 +14,9 @@ export function inventoryShortagesForReport(rows:readonly InventoryItem[]){
     r.id!=='srv-delivery'&&r.stockQuantity<=r.minAlertQuantity)
     .sort((a,b)=>a.code.localeCompare(b.code));
 }
-export function expensesForReport(rows:readonly ExpenseItem[],fromDate?:string,toDate?:string){
-  return businessExpenses(rows).filter(r=>inReportPeriod(r.date,fromDate,toDate))
+export function expensesForReport(rows:readonly ExpenseItem[],fromDate?:string,toDate?:string,category='all',query=''){
+ const q=query.trim().toLowerCase();
+  return businessExpenses(rows).filter(r=>inReportPeriod(r.date,fromDate,toDate)&&(category==='all'||r.category===category)&&(!q||[r.invoiceNumber,r.taxInvoiceNumber,r.categoryName,r.expenseAccountName,r.beneficiary,r.notes,r.paymentReceiptNote,...(r.expenseDetails||[]).flatMap(l=>[l.description,l.notes]),...(r.items||[]).flatMap(l=>[l.itemName,l.notes])].join(' ').toLowerCase().includes(q)))
     .sort((a,b)=>b.date.localeCompare(a.date));
 }
 export const sumReportAmounts=<T>(rows:readonly T[],amount:(row:T)=>number):number=>

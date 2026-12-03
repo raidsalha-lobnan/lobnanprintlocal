@@ -939,6 +939,7 @@ export interface ExpenseItem {
   expenseFormVersion?:1|2;
   expenseDetails?: import("../utils/expenseForm").ExpenseDetail[];
   expensePostingVersion?:1;
+  expenseClearings?: {id:string;date:string;amount:number;baseAmount:number;currency:string;reversesId?:string}[];
   baseAmount?:number;
   basePaidAmount?:number;
   baseRemainingAmount?:number;
@@ -993,11 +994,13 @@ export interface ExpenseItem {
 export type Currency = CurrencyInfo;
 export type TreasuryAccount = Treasury;
 
-export type AccountTransferPartyType = 'customer' | 'supplier' | 'employee';
+export type AccountTransferPartyType = 'customer' | 'supplier' | 'employee' | 'expense';
 export type AccountTransferBalanceSide = 'debit' | 'credit';
 export interface DebtClearingRecord {
   id: string;
   transferVersion?: 2;
+  expenseNativeAmount?:number;
+  expenseCurrency?:string;
   sourceId?: string;
   sourceType?: AccountTransferPartyType;
   sourceName?: string;

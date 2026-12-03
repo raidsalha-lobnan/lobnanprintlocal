@@ -3,11 +3,12 @@ import {buildExpensePosting,expenseCommandId} from './expense-posting-builder.co
 const fail=(m,d)=>{throw new InputError(m,409,d)};
 const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
 const equal=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
-export async function validateExpensePostingCommand(client,workspace,command,{trustedMiniPurchase=false}={}){
+export async function validateExpensePostingCommand(client,workspace,command,{trustedMiniPurchase=false,authorizedAccountTransferId=null}={}){
  const requested=command.id.startsWith('expense-posting-');
  const relevant=command.changes.filter(c=>c.entity==='expenses'||['journalEntries','vouchers'].includes(c.entity)&&(c.value?.expensePostingVersion===1||c.value?.referenceType==='expense'||String(c.value?.relatedDocType||'').startsWith('expense_')));
  if(!requested){
   if(!relevant.length)return false;
+  if(authorizedAccountTransferId&&command.changes.some(c=>c.entity==='debtClearings'&&c.id===authorizedAccountTransferId&&c.value?.targetType==='expense')&&relevant.length===1&&relevant[0].entity==='expenses'&&relevant[0].value?.expenseClearings?.some(x=>x.id===authorizedAccountTransferId))return false;
   if(trustedMiniPurchase&&relevant.every(c=>c.expectedVersion===0&&c.value?.expensePostingVersion!==1))return false;
   fail('EXPENSE_REQUIRES_UPDATED_ATOMIC_CLIENT');
  }
