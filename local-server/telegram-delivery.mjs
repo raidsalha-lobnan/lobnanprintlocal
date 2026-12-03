@@ -13,7 +13,7 @@ const ENTITIES=new Map([
 // separate business actions. Confirm the invoice itself, not each ledger row.
 export const telegramRelevantChanges=(changes)=>{
  const isMiniFinancial=changes.some(c=>
-  ['purchases','expenses'].includes(c.entity)&&c.value?.source==='telegram-mini');
+  ['purchases','expenses'].includes(c.entity)&&(c.value?.source==='telegram-mini'||c.entity==='expenses'&&c.value?.expensePostingVersion===1));
  return changes.filter(c=>{
  if(!ENTITIES.has(c.entity))return false;
  // One concise business notice for a mini purchase/expense: linked journals,

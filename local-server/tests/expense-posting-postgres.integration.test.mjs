@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import pg from 'pg';
+import {SyncService} from '../sync-service.mjs';
+import {miniFinancialChanges} from '../telegram-mini-purchase-posting.mjs';
+import {buildExpensePosting,expenseCommandId} from '../expense-posting-builder.compiled.mjs';
+const url=process.env.TEST_DATABASE_URL;
+const at='2026-12-03T10:00:00Z',date='2026-12-03',id='exp-one';
+const a=(code,type,balance=0)=>({code,type,name:code,balance});
+const cash={id:'treasury-cash-main',accountCode:'CASH-1101',name:'Cash',type:'cash_box',status:'active',isDefault:true,balance:1350,currencyBalances:{ILS:1000,USD:100},transactions:[]};
+const bank={id:'bank',accountCode:'CASH-1102',name:'Bank',type:'bank_account',status:'active',isDefault:false,balance:350,currencyBalances:{USD:100},transactions:[]};
+const rows={accounts:[a('1101','asset',1350),a('1102','asset',350),a('5202','expense'),a('5203','expense')].map(value=>({id:'a'+value.code,value,version:1})),treasuries:[cash,bank].map(value=>({id:value.id,value,version:1})),expenses:[],journalEntries:[],vouchers:[]};
+const payment=(amount,treasuryCode='CASH-1101',method='cash')=>({amount,treasuryCode,method});
+const create={kind:'create',id,data:{date,amount:100,currency:'USD',currencySymbol:'$',exchangeRate:3.5,expenseAccountCode:'5202',expenseAccountName:'Utilities',category:'utilities',categoryName:'Utilities',beneficiary:'Provider',notes:'Test',paymentMethod:'cash',treasuryAccountCode:'CASH-1101',treasuryName:'Cash'},payment:payment(40)};
+test('expense recognition, partial payment and isolated original currency',()=>{
+ const changes=buildExpensePosting(rows,create,at),get=(e,id)=>changes.find(c=>c.entity===e&&(!id||c.id===id))?.value;
+ assert.equal(get('expenses').remainingAmount,60);assert.equal(get('expenses').baseRemainingAmount,210);
+ assert.equal(get('accounts','a5202').balance,350);assert.equal(get('accounts','account-accrued-expenses-2190').balance,210);
+ assert.equal(get('treasuries',cash.id).currencyBalances.USD,60);assert.equal(get('treasuries',cash.id).currencyBalances.ILS,1000);
+ assert.equal(get('vouchers').amount,40);assert.equal(get('vouchers').baseAmount,140);
+ assert.equal(rows.treasuries[0].value.balance,1350);
+ assert.throws(()=>buildExpensePosting(rows,{...create,payment:payment(101)},at),/EXPENSE_PAYMENT_EXCEEDS_DUE/);
+});
+test('PostgreSQL expense lifecycle, settlement, reclassification, refund, replay and rollback',{skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url}),w='ci-expense-'+crypto.randomUUID(),svc=new SyncService(pool);
+ const snapshot=async()=>(await svc.bootstrap(w)).records;
+ const get=async(e,id)=>(await snapshot()).find(r=>r.entity===e&&r.id===id)?.value;
+ const build=async op=>{const grouped={};for(const r of await snapshot())(grouped[r.entity]??=[]).push(r);return {id:expenseCommandId(op),workspaceId:w,changes:buildExpensePosting(grouped,op,at).map(c=>({...c,expectedVersion:grouped[c.entity]?.find(r=>r.id===c.id)?.version??0}))}};
+ const post=async op=>{const cmd=await build(op);const r=await svc.push(w,cmd);assert.deepEqual(await svc.push(w,cmd),r)};
+ try{
+ await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+ await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[w]);
+ for(const [e,rs] of Object.entries(rows))for(const r of rs)await pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[w,e,r.id,r.value]);
+ const bad=await build(create);bad.changes.find(c=>c.entity==='accounts'&&c.id==='a5202').value.balance=999;
+ await assert.rejects(svc.push(w,bad),/EXPENSE_EFFECT_MISMATCH/);assert.equal(await get('expenses',id),undefined);
+ await post(create);
+ assert.equal((await get('accounts','a5202')).balance,350);
+ assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,210);
+ await assert.rejects(build({kind:'settle',id,requestId:'bad-rate',date,payment:{...payment(60,'CASH-1102','bank_transfer'),actualRate:3.6}}),/EXPENSE_FX_SETTLEMENT_REQUIRES_RATE_REVIEW/);
+ await post({kind:'settle',id,requestId:'second',date,payment:{...payment(60,'CASH-1102','bank_transfer'),actualRate:3.5}});
+ assert.equal((await get('expenses',id)).status,'paid');
+ assert.equal((await get('accounts','a5202')).balance,350);
+ assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,0);
+ assert.equal((await get('treasuries',bank.id)).currencyBalances.USD,40);
+ await post({kind:'reclassify',id,requestId:'classify',date,expenseAccountCode:'5203',reason:'correct classification'});
+ assert.equal((await get('accounts','a5202')).balance,0);assert.equal((await get('accounts','a5203')).balance,350);
+ const reverse={kind:'reverse',id,requestId:'reverse-one',date,reason:'refund confirmed',reversalKind:'refund',confirmed:true};
+ await assert.rejects(build({...reverse,confirmed:false}),/EXPENSE_REVERSAL_CONFIRMATION_REQUIRED/);
+ await post(reverse);
+ assert.equal((await get('expenses',id)).status,'reversed');
+ assert.equal((await get('accounts','a5203')).balance,0);assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,0);
+ assert.equal((await get('treasuries',cash.id)).currencyBalances.USD,100);assert.equal((await get('treasuries',cash.id)).currencyBalances.ILS,1000);
+ assert.equal((await get('treasuries',bank.id)).currencyBalances.USD,100);
+ assert.equal((await get('accounts','a1101')).balance,1350);assert.equal((await get('accounts','a1102')).balance,350);
+ const all=await snapshot(),journals=all.filter(r=>r.entity==='journalEntries');
+ assert.equal(journals.length,7);assert.ok(journals.every(r=>Math.round(r.value.lines.reduce((s,l)=>s+l.debit-l.credit,0)*100)===0));
+ assert.equal(all.filter(r=>r.entity==='vouchers').length,4);
+ const historical=all.find(r=>r.entity==='journalEntries'&&r.id==='je-exp-one');
+ assert.equal(historical.value.lines[0].debit,350);
+ await assert.rejects(svc.push(w,{id:'legacy-change',workspaceId:w,changes:[{entity:'expenses',id,expectedVersion:(await snapshot()).find(r=>r.entity==='expenses'&&r.id===id).version,value:{...(await get('expenses',id)),amount:0}}]}),/EXPENSE_REQUIRES_UPDATED_ATOMIC_CLIENT/);
+ const unpaid={...create,id:'exp-unpaid',data:{...create.data,amount:200},payment:undefined};
+ await post(unpaid);assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,700);
+ await post({kind:'reverse',id:'exp-unpaid',requestId:'reverse-unpaid',date,reason:'erroneous bill',reversalKind:'entry_error',confirmed:true});
+ assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,0);
+ assert.equal((await get('accounts','a5202')).balance,0);
+ console.log('EXPENSE_PG_VERIFIED '+JSON.stringify({expenseRecognition:350,partialPaid:140,remaining:210,fullySettled:true,refundOriginalCurrency:true,reclassified:true,noDuplicate:true,rollback:true}));
+ }finally{await pool.end()}
+});
+
+test('existing authenticated Telegram supplier expense is accepted while public legacy bundle is rejected',{skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url}),w='ci-expense-mini-'+crypto.randomUUID(),svc=new SyncService(pool);
+ const supplier={id:'vendor',name:'Vendor',type:'supplier',code:'SUPP-0001',balance:0};
+ const item={id:'sku',name:'Maintenance service',code:'SRV-0001',unit:'piece',category:'services',stockQuantity:0,purchasePrice:0};
+ const values=[...rows.accounts.map(r=>['accounts',r.id,r.value]),['accounts','a2101',a('2101','liability')],['parties',supplier.id,supplier],['inventory',item.id,item],...rows.treasuries.map(r=>['treasuries',r.id,r.value])];
+ const row=(entity,id,value)=>({entity,record_id:id,version:1,value});
+ try{
+  await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+  await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[w]);
+  for(const [entity,id,value] of values)await pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[w,entity,id,value]);
+  const draftId=crypto.randomUUID();
+  const body={documentType:'expense',date,customerId:supplier.id,counterpartyKind:'supplier',expenseAccountCode:'5202',expenseCategory:'maintenance',paymentMethod:'credit',paidAmount:0,cashPaidAmount:0,bankPaidAmount:0,overallDiscount:0,notes:'Test maintenance',items:[{itemId:item.id,quantity:1,unitPrice:50,hasDimensions:false,notes:''}]};
+  const {command,id}=miniFinancialChanges({workspace:w,body,draftId,createdAt:at,documentNumber:'EXP-2026-0001',supplierRow:row('parties',supplier.id,supplier),stockRows:[row('inventory',item.id,item)],accountRows:values.filter(v=>v[0]==='accounts').map(v=>row(...v)),treasuryRows:values.filter(v=>v[0]==='treasuries').map(v=>row(...v)),vatRate:0,actor:{id:'admin'}});
+  await assert.rejects(svc.push(w,command),/EXPENSE_REQUIRES_UPDATED_ATOMIC_CLIENT/);
+  const r=await svc.withTx(client=>svc.pushInTx(w,command,'admin',client,null,true));
+  assert.equal(r.changes.find(x=>x.entity==='expenses'&&x.id===id).value.amount,50);
+  const snap=(await svc.bootstrap(w)).records;
+  assert.equal(snap.find(x=>x.entity==='accounts'&&x.id==='a5202').value.balance,50);
+  assert.equal(snap.find(x=>x.entity==='accounts'&&x.id==='a2101').value.balance,50);
+  assert.equal(snap.find(x=>x.entity==='parties'&&x.id===supplier.id).value.balance,-50);
+  assert.equal(snap.filter(x=>x.entity==='stockMovements').length,0);
+ }finally{await pool.end()}
+});

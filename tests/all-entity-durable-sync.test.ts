@@ -119,8 +119,7 @@ test('critical master-data and financial create flows refuse optimistic saves be
   const context=read('src/context/AccountingContext.tsx');
   for(const name of [
     'addInventoryItem','addParty','createPurchaseInvoice',
-    'createPurchaseReturn','createSalesReturn','createPaymentVoucher',
-    'addExpense','deleteExpense'
+    'createPurchaseReturn','createSalesReturn','createPaymentVoucher'
   ]){
     const at=context.indexOf('const '+name+' =');
     assert.ok(at>=0,name+' handler must exist');
@@ -128,6 +127,12 @@ test('critical master-data and financial create flows refuse optimistic saves be
     assert.ok(start.includes("if(!unifiedRepoRef.current)throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED:"),
       name+' must fail closed before its first React-state update');
   }
+  const expense=context.slice(context.indexOf('const runExpensePosting='),context.indexOf('const addStockMovement ='));
+  assert.match(expense,/if\(!repo\)throw Error\('LOCAL_REPOSITORY_NOT_INITIALIZED'\)/);
+  assert.match(expense,/await repo\.commit\(changes,expenseCommandId\(op\)/);
+  assert.match(expense,/const addExpense:AccountingContextType/);
+  assert.match(expense,/const deleteExpense:AccountingContextType/);
+  assert.doesNotMatch(expense,/setExpenses\(|adjustTreasuryBalance\(/);
 });
 test('in-flight local writes prevent build reload and trigger a close-warning where browsers support it',()=>{
   const app=read('src/App.tsx');

@@ -977,7 +977,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
   const liabPayables = accounts.find(a => a.code === '2101')?.balance || 0;
   const liabVat = accounts.find(a => a.code === '2103')?.balance || 0;
   const liabDelivery = accounts.find(a => a.code === '2104')?.balance || 0;
-  const totalLiabilities = liabPayables + liabVat + liabDelivery;
+  const liabAccruedExpenses=accounts.find(a=>a.code==='2190')?.balance||0;
+  const totalLiabilities = liabPayables + liabVat + liabDelivery + liabAccruedExpenses;
 
   const eqCapital = accounts.find(a => a.code === '3101')?.balance || 0;
   const eqRetained = accounts.find(a => a.code === '3201')?.balance || 0;
@@ -2135,6 +2136,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
                   <span>الموردون والذمم الدائنة:</span>
                   <span className="font-mono font-semibold">{liabPayables.toLocaleString('ar-SA')}</span>
                 </div>
+                {liabAccruedExpenses!==0&&<div className="flex justify-between"><span>مصروفات مستحقة:</span><span className="font-mono">{liabAccruedExpenses.toLocaleString('ar-SA')}</span></div>}
+
                 <div className="flex justify-between">
                   <span>أمانات ضريبة القيمة المضافة:</span>
                   <span className="font-mono font-semibold">{liabVat.toLocaleString('ar-SA')}</span>

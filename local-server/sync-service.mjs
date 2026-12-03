@@ -1,3 +1,4 @@
+import {validateExpensePostingCommand} from './expense-posting-validation.mjs';
 import {validateTreasuryTransferCommand} from './treasury-transfer-validation.mjs';
 import {validateEmployeeFinancialCommand} from './employee-financial-validation.mjs';
 import {prepareRegistryEdit,applyRegistryItemChanges,bindRegisteredUnitForWrite} from './catalog-unit-registry.mjs';
@@ -102,6 +103,7 @@ export class SyncService {
     const trustedMiniPurchase=authorizedMiniPurchase===true&&
       command.changes.some(c=>c.entity==='purchases'&&
        c.id==='pur-mini-'+command.id&&c.value?.source==='telegram-mini');
+    const trustedMiniExpense=authorizedMiniPurchase===true&&command.changes.some(c=>c.entity==='expenses'&&c.expectedVersion===0&&c.id==='exp-mini-'+command.id&&c.value?.source==='telegram-mini'&&c.value?.documentType==='purchase_invoice');
 
       // Serializing all commits per workspace guarantees a commit-ordered, gap-free cursor.
       await client.query('INSERT INTO sync_workspaces(id) VALUES($1) ON CONFLICT(id) DO NOTHING',[workspace]);
@@ -116,9 +118,10 @@ export class SyncService {
       // Legacy browser balance auto-reconciliation used to send ALL 71 party
       // snapshots as independent writes. Never let stale bulk snapshots replace
       // authoritative party balances, even if their versions still match.
+      const expenseFinancial=await validateExpensePostingCommand(client,workspace,command,{trustedMiniPurchase:trustedMiniExpense});
       await validateTreasuryTransferCommand(client,workspace,command);
       const employeeFinancial=await validateEmployeeFinancialCommand(client,workspace,command);
-      if(!employeeFinancial&&command.changes.some(c=>c.entity==='vouchers'&&c.expectedVersion===0&&c.value?.type==='receipt') && command.changes.length!==1)
+      if(!expenseFinancial&&!employeeFinancial&&command.changes.some(c=>c.entity==='vouchers'&&c.expectedVersion===0&&c.value?.type==='receipt') && command.changes.length!==1)
         throw new InputError('RECEIPT_SERVER_ATOMIC_POSTING_REQUIRES_SINGLE_VOUCHER',422);
       const partyOnlyBulk=command.changes.length>10 &&
         command.changes.every(change=>change.entity==='parties');
@@ -145,9 +148,10 @@ export class SyncService {
           throw new InputError('ACCOUNT_TRANSFER_JOURNAL_REQUIRES_ATOMIC_ENDPOINT',403);
         if(['journalEntries','printOrders','debtClearings'].includes(change.entity))
           await forbidRetiredLegacyPrintResurrection(client,workspace,change,authorizedAccountTransferId);
-        if(!employeeFinancial&&['journalEntries','vouchers'].includes(change.entity)&&old?.value?.employeePostingVersion===3&&JSON.stringify(old.value)!==JSON.stringify(change.value))
+        if(!expenseFinancial&&['journalEntries','vouchers'].includes(change.entity)&&old?.value?.expensePostingVersion===1&&JSON.stringify(old.value)!==JSON.stringify(change.value))throw new InputError('EXPENSE_POSTING_EVIDENCE_IMMUTABLE',409);
+        if(!expenseFinancial&&!employeeFinancial&&['journalEntries','vouchers'].includes(change.entity)&&old?.value?.employeePostingVersion===3&&JSON.stringify(old.value)!==JSON.stringify(change.value))
           throw new InputError('EMPLOYEE_POSTING_EVIDENCE_IMMUTABLE',409);
-        if(!employeeFinancial&&change.entity==='journalEntries'&&actual===0&&change.value?.referenceType==='receipt')
+        if(!expenseFinancial&&!employeeFinancial&&change.entity==='journalEntries'&&actual===0&&change.value?.referenceType==='receipt')
           throw new InputError('RECEIPT_JOURNAL_IS_SERVER_MANAGED',409);
         const isFieldPatch=change.entity==='settings'&&isSettingsFieldPatch(change.value);
         // A NEW atomic invoice may be based on an older version of an
@@ -402,7 +406,7 @@ export class SyncService {
         applied.push({entity:change.entity,id:change.id,value:val,version:actual+1,...(isTrustedDeletion(trustedInvoiceDeletion,change)?{deletionScope:{branchId:old.value.branchId||trustedInvoiceDeletion.branchId||null,companyId:old.value.companyId||trustedInvoiceDeletion.companyId||null}}:{})});
         if(registryEdit)await applyRegistryItemChanges(client,workspace,registryEdit.itemChanges,applied);
         if(change.entity==='vouchers'&&actual===0&&val?.type==='receipt'){
-          if(!employeeFinancial)await postNewCustomerReceipt(client,workspace,val,applied);
+          if(!expenseFinancial&&!employeeFinancial)await postNewCustomerReceipt(client,workspace,val,applied);
         }
         if(change.entity==='vouchers'&&actual===0&&val?.type==='payment'&&val.voucherNumber==='AUTO-PAYMENT')await postNewSupplierPayment(client,workspace,val,applied);
       }

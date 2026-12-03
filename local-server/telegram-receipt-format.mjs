@@ -41,7 +41,7 @@ const asOfDate=(value)=>{
  */
 export async function receiptTelegramOutboxChanges(client,workspace,changes){
  const revisions=changes.filter(x=>x.entity==='vouchers'&&
-  x.value?.type==='receipt'&&x.value?.employeePostingVersion!==3&&Number(x.version)>1);
+  x.value?.type==='receipt'&&x.value?.employeePostingVersion!==3&&x.value?.expensePostingVersion!==1&&Number(x.version)>1);
  if(!revisions.length)return changes;
  if(revisions.length!==1)throw Error('TELEGRAM_RECEIPT_MULTIPLE_DOCUMENTS');
  const {id,value:voucher}=revisions[0];
@@ -80,7 +80,7 @@ export async function receiptTelegramOutboxChanges(client,workspace,changes){
 export function approvedReceiptTelegramText(row){
  const changes=Array.isArray(row?.changes)?row.changes:[];
  const receipts=changes.filter(x=>
-  x.entity==='vouchers'&&x.value?.type==='receipt'&&x.value?.employeePostingVersion!==3&&Number(x.version)>=1);
+  x.entity==='vouchers'&&x.value?.type==='receipt'&&x.value?.employeePostingVersion!==3&&x.value?.expensePostingVersion!==1&&Number(x.version)>=1);
  if(!receipts.length)return null;
  if(receipts.length!==1)throw Error('TELEGRAM_RECEIPT_MULTIPLE_DOCUMENTS');
  const voucher=receipts[0].value;

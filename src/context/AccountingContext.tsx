@@ -1,3 +1,4 @@
+import {buildExpensePosting,expenseCommandId,type ExpenseOperation} from '../sync-next/expensePosting';
 import {buildTreasuryTransferPosting,treasuryTransferCommandId,type TreasuryTransferRequest} from '../sync-next/treasuryTransferPosting';
 import {buildEmployeeFinancialPosting,EMPLOYEE_POSTING_ENTITIES,employeePostingCommandId,type EmployeeOperation} from '../sync-next/employeeFinancialPosting';
 import {flexibleRecovery} from '../utils/employeeAdvanceRecovery';
@@ -247,8 +248,10 @@ interface AccountingContextType {
 
   // Expenses & Operating Costs (المصروفات والمصاريف التشغيلية)
   expenses: ExpenseItem[];
-  addExpense: (expense: Omit<ExpenseItem, 'id' | 'createdAt'>) => ExpenseItem;
-  deleteExpense: (id: string) => void;
+  addExpense: (expense: Omit<ExpenseItem, 'id' | 'createdAt'>) => Promise<void>;
+  settleExpense:(id:string,payment:{amount:number;treasuryCode:string;method:'cash'|'bank_transfer';actualRate?:number},date:string)=>Promise<void>;
+  reclassifyExpense:(id:string,code:string,date:string,reason:string)=>Promise<void>;
+  deleteExpense: (id: string,reason:string,kind:'refund'|'entry_error',date:string,confirmed:boolean) => Promise<void>;
 
   employees: Employee[];
   addEmployee: (emp: Omit<Employee, 'id'>) => Employee;
@@ -5162,128 +5165,28 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   // Expenses & Operating Costs (المصروفات والمصاريف التشغيلية)
-  const addExpense = (
-    expenseData: Omit<ExpenseItem, 'id' | 'createdAt'>
-  ): ExpenseItem => {
-    // Never show an optimistic new المصروفات record as saved if the local
-    // durable repository has not been opened and verified.
-    if(!unifiedRepoRef.current)throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED: لا يمكن حفظ المصروفات قبل جاهزية قاعدة الجهاز المحلية.');
-
-    const id = `exp-${Date.now()}`;
-    const createdAt = new Date().toISOString();
-    const voucherNum = `PV-EXP-${Date.now().toString().slice(-5)}`;
-
-    const selectedAcc = accounts.find(a => a.code === expenseData.expenseAccountCode) || {
-      code: expenseData.expenseAccountCode,
-      name: expenseData.expenseAccountName || 'مصروفات عامة'
-    };
-
-    const targetTreasury = requiredTreasury(treasuries,
-      expenseData.paymentMethod === 'cash' ? 'cash' : 'noncash',
-      expenseData.treasuryAccountCode);
-    const treasuryCode = targetTreasury.accountCode;
-    const treasuryName = targetTreasury ? targetTreasury.name : (expenseData.treasuryName || 'الصندوق النقدي (الكاشير)');
-
-    const amount = Number(expenseData.amount) || 0;
-    const curr = expenseData.currency || settings.baseCurrencyCode || 'ILS';
-    const rate = expenseData.exchangeRate || 1.0;
-    const baseAmount = Number((amount * rate).toFixed(2));
-
-    // 1. Post balanced double-entry journal first to obtain real journalEntryId
-    const postedJournal = addJournalEntry({
-      date: expenseData.date,
-      description: `سداد مصروف تشغيلي: ${selectedAcc.name} - ${expenseData.beneficiary || ''} (${expenseData.notes || expenseData.categoryName})`,
-      referenceType: 'expense' as any,
-      referenceId: id,
-      lines: [
-        {
-          accountCode: selectedAcc.code,
-          accountName: selectedAcc.name,
-          debit: baseAmount,
-          credit: 0,
-          description: `مصروف: ${expenseData.notes || expenseData.categoryName}`
-        },
-        {
-          accountCode: ledgerAccountForTreasury(expenseData.paymentMethod === 'cash' ? 'cash' : 'noncash'),
-          accountName: treasuryName,
-          debit: 0,
-          credit: baseAmount,
-          description: `صرف من: ${treasuryName}`
-        }
-      ]
-    });
-
-    const newExpense: ExpenseItem = {
-      ...expenseData,
-      id,
-      createdAt,
-      voucherNumber: voucherNum,
-      journalEntryId: postedJournal.id,
-      treasuryAccountCode: treasuryCode,
-      treasuryName,
-      currency: curr,
-      exchangeRate: rate
-    };
-
-    setExpenses(prev => [newExpense, ...prev]);
-
-    // Direct cloud save
-    persistLocalRecord(localRecordRef( 'expenses', newExpense.id), sanitizeLocalAccountingRecord(newExpense)).catch(err => {
-      console.warn('Direct cloud save expense notice:', err);
-    });
-
-    // 2. Adjust treasury register balance and transaction history
-    adjustTreasuryBalance(
-      treasuryCode,
-      -amount,
-      `مصروف: ${selectedAcc.name} (${expenseData.beneficiary || ''})`,
-      'manual',
-      id,
-      {
-        currency: curr,
-        currencySymbol: expenseData.currencySymbol || (curr === 'ILS' ? '₪' : curr),
-        exchangeRate: rate,
-        voucherNumber: voucherNum,
-        partyName: expenseData.beneficiary,
-        date: expenseData.date
-      }
-    );
-
-    return newExpense;
+  const expensePostingInFlight=React.useRef(false);
+  const runExpensePosting=async(op:ExpenseOperation)=>{
+    if(!hasPermission('view_accounting')||!hasPermission('add')||!hasPermission('edit'))throw Error('EXPENSE_PERMISSION_DENIED');
+    if(expensePostingInFlight.current)throw Error('EXPENSE_POSTING_IN_PROGRESS');
+    expensePostingInFlight.current=true;
+    try{
+      const repo=unifiedRepoRef.current;if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+      const rows=await repo.getLocalDb().listVisibleGrouped(['expenses','accounts','treasuries','journalEntries','vouchers']);
+      const changes=buildExpensePosting(rows,op,new Date().toISOString());
+      const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
+      await repo.commit(changes,expenseCommandId(op),undefined,expected);
+    }finally{expensePostingInFlight.current=false;}
   };
-
-  const deleteExpense = (id: string) => {
-    // Never show an optimistic new المصروفات record as saved if the local
-    // durable repository has not been opened and verified.
-    if(!unifiedRepoRef.current)throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED: لا يمكن حفظ المصروفات قبل جاهزية قاعدة الجهاز المحلية.');
-
-    const existing = expenses.find(e => e.id === id);
-    if (!existing) return;
-
-    // 1. Revert Treasury balance
-    if (existing.treasuryAccountCode && existing.amount) {
-      adjustTreasuryBalance(
-        existing.treasuryAccountCode,
-        existing.amount,
-        `إلغاء قيد مصروف: ${existing.expenseAccountName}`,
-        'manual',
-        id
-      );
-    }
-
-    // 2. Revert journal entry
-    const targetJournalId = existing.journalEntryId;
-    setJournalEntries(prev => prev.filter(je => je.id !== targetJournalId && je.referenceId !== id));
-    if (targetJournalId) {
-      removeLocalRecord(localRecordRef( 'journalEntries', targetJournalId)).catch(() => {});
-      removeLocalRecord(localRecordRef( 'journals', targetJournalId)).catch(() => {});
-    }
-
-    // 3. Remove expense item from state & cloud
-    setExpenses(prev => prev.filter(e => e.id !== id));
-    registerDeletedDoc('expenses', id);
-    removeLocalRecord(localRecordRef( 'expenses', id)).catch(() => {});
+  const addExpense:AccountingContextType['addExpense']=async data=>{
+    const paid=data.paidAmount??(data.paymentMethod==='credit'?0:data.amount);
+    if(paid<0||paid>data.amount)throw Error('EXPENSE_PAYMENT_INVALID');
+    const payment=paid>0?{amount:paid,treasuryCode:data.paymentMethod==='cash'?MAIN_CASH_TREASURY_CODE:data.treasuryAccountCode,method:data.paymentMethod==='cash'?'cash' as const:'bank_transfer' as const}:undefined;
+    await runExpensePosting({kind:'create',id:'exp-'+crypto.randomUUID(),data,payment});
   };
+  const settleExpense:AccountingContextType['settleExpense']=async(id,payment,date)=>runExpensePosting({kind:'settle',id,payment,date,requestId:crypto.randomUUID()});
+  const reclassifyExpense:AccountingContextType['reclassifyExpense']=async(id,expenseAccountCode,date,reason)=>runExpensePosting({kind:'reclassify',id,expenseAccountCode,date,reason,requestId:crypto.randomUUID()});
+  const deleteExpense:AccountingContextType['deleteExpense']=async(id,reason,reversalKind,date,confirmed)=>runExpensePosting({kind:'reverse',id,reason,reversalKind,date,confirmed,requestId:crypto.randomUUID()});
 
   const addStockMovement = (movement: Omit<StockMovement, 'id'>) => {
     const id = movement.type === 'out_sale' && movement.referenceType === 'pos_invoice' &&
@@ -10273,6 +10176,8 @@ return (
         deleteDebtClearing,
         expenses,
         addExpense,
+        settleExpense,
+        reclassifyExpense,
         deleteExpense,
         employees,
         addEmployee,

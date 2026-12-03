@@ -916,7 +916,19 @@ export interface PayrollSheet {
   notes?: string;
 }
 
+export interface ExpenseSettlement {
+  id:string;date:string;amount:number;baseAmount:number;treasuryAccountCode:string;treasuryName:string;paymentMethod:'cash'|'bank_transfer';voucherNumber:string;
+}
 export interface ExpenseItem {
+  expensePostingVersion?:1;
+  baseAmount?:number;
+  basePaidAmount?:number;
+  baseRemainingAmount?:number;
+  settlements?:ExpenseSettlement[];
+  reversedAt?:string;
+  reversalReason?:string;
+  reversalKind?:'refund'|'entry_error';
+  replacementExpenseId?:string;
   id: string;
   date: string;
   expenseAccountCode: string;
@@ -956,7 +968,7 @@ export interface ExpenseItem {
   bankPaidAmount?: number;
   cashTreasuryAccountCode?: string;
   bankTreasuryAccountCode?: string;
-  status?: 'paid' | 'partial' | 'unpaid';
+  status?: 'paid' | 'partial' | 'unpaid' | 'reversed';
 }
 
 // Convenient aliases for POS & Financial components

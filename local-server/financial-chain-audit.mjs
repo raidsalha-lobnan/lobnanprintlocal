@@ -141,7 +141,7 @@ export function assessFinancialChains(data){
   if(movements.length!==1&&(!v.relatedDocId||v.employeePostingVersion===3))report('VOUCHER_TREASURY_CARDINALITY','vouchers',voucherId,
    {voucher:v.voucherNumber,count:movements.length},'high');
   const amount=cents(v.baseAmount??v.amount);
-  if(v.type==='receipt'&&v.employeePostingVersion!==3&&matched.length===1&&amount!==null){
+  if(v.type==='receipt'&&v.employeePostingVersion!==3&&v.expensePostingVersion!==1&&matched.length===1&&amount!==null){
    const ar=lines(matched[0]).reduce((n,l)=>n+
     (l.accountCode==='1201'?(cents(l.credit??0)||0)-(cents(l.debit??0)||0):0),0);
    const discount=cents(v.baseDiscountAmount??((v.discountAmount||0)*(v.exchangeRate||1)));
@@ -238,6 +238,14 @@ export function assessFinancialChains(data){
  }
  for(const r of expenses){
   const v=val(r);
+  if(v.expensePostingVersion===1){
+   const gross=cents(v.baseAmount),paid=(v.settlements||[]).reduce((n,x)=>n+(cents(x.baseAmount)||0),0);
+   if(gross===null||paid>gross||paid!==cents(v.basePaidAmount)||cents(v.baseRemainingAmount)!==(v.status==='reversed'?0:gross-paid))report('EXPENSE_SETTLEMENT_BALANCE_MISMATCH','expenses',id(r),v.journalEntryId,'high');
+   for(const st of v.settlements||[]){
+    const voucher=vouchers.find(x=>id(x)===st.id);
+    if(!voucher||val(voucher).relatedDocId!==v.id||cents(val(voucher).amount)!==cents(st.amount)||cents(val(voucher).baseAmount)!==cents(st.baseAmount)||val(voucher).currency!==v.currency)report('EXPENSE_SETTLEMENT_EVIDENCE_MISSING','expenses',id(r),st.id,'high');
+   }
+  }
   if(!journalsByReference.get(id(r))?.some(j=>val(j).referenceType==='expense'))
    report('EXPENSE_JOURNAL_NOT_FOUND','expenses',id(r),v.description,'high');
  }

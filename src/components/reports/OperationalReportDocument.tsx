@@ -1,3 +1,4 @@
+import {expenseNetForPeriod} from '../../utils/expenseReportAmounts';
 import React from 'react';
 import {useAccounting} from '../../context/AccountingContext';
 import {PrintHeader} from '../common/PrintHeader';
@@ -49,7 +50,7 @@ export const OperationalReportDocument:React.FC<Props>=({kind,fromDate,toDate})=
     {kind==='expenses_report'&&expenseRows.map((r,i)=><tr key={r.id} className="break-inside-avoid">
      <td className={td}>{i+1}</td><td className={td}>{r.date}</td><td className={td}>{r.categoryName}</td>
      <td className={td}>{r.expenseAccountName}</td><td className={td}>{r.beneficiary}</td>
-     <td className={td}>{r.notes||'-'}</td><td className={td}>{r.treasuryName}</td><td className={td}>{money(r.amount)}</td>
+     <td className={td}>{r.notes||'-'}</td><td className={td}>{r.treasuryName}</td><td className={td}>{money(expenseNetForPeriod(r,fromDate,toDate))}{r.status==='reversed'&&<div>معكوس {r.reversedAt}</div>}</td>
     </tr>)}
    </tbody>
    <tfoot><tr className="break-inside-avoid bg-slate-100 font-bold">
@@ -60,7 +61,7 @@ export const OperationalReportDocument:React.FC<Props>=({kind,fromDate,toDate})=
      <td className={td}>{money(sumReportAmounts(purchasesRows,r=>Math.max(0,(r.totalAmount||0)-(r.paidAmount||0))))}</td>
     </>:<td className={td} colSpan={3}>
      {kind==='inventory_report'?'الأصناف الناقصة':
-      money(sumReportAmounts(expenseRows,r=>r.amount))+' '+settings.currency}
+      money(sumReportAmounts(expenseRows,r=>expenseNetForPeriod(r,fromDate,toDate)))+' '+settings.currency}
     </td>}
    </tr></tfoot>
   </table>

@@ -646,7 +646,7 @@ export class TelegramMiniPos {
   });
   await authorizeCommand(this.pool,this.workspace,auth.access,output.command);
   const receipt=await this.syncService.pushInTx(
-   this.workspace,output.command,auth.user.id,client,null,type==='purchase');
+   this.workspace,output.command,auth.user.id,client,null,true);
   const official=receipt.changes.find(r=>r.entity===entity&&r.id===id)?.value;
   if(!official||official.invoiceNumber!==documentNumber)
    fail('MINI_FINANCIAL_OFFICIAL_RECEIPT_MISSING',503);

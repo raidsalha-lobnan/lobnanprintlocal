@@ -25,7 +25,9 @@ test('supplier payment credits a GL account, never a CASH-#### treasury identifi
 test('expense form creates only one financial disbursement', () => {
   assert.match(expenses, /\baddExpense\(\{/);
   assert.doesNotMatch(expenses, /\bcreatePaymentVoucher\s*\(/);
-  assert.match(context, /const addExpense\s*=\s*\(/);
+  assert.match(context, /const addExpense:AccountingContextType\['addExpense'\]=async/);
+  assert.match(context, /await repo\.commit\(changes,expenseCommandId\(op\),undefined,expected\)/);
+  assert.match(server, /validateExpensePostingCommand\(client,workspace,command/);
 });
 
 test('new customer receipts remain server-owned atomic operations', () => {
