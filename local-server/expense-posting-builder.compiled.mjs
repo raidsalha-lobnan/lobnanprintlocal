@@ -13,7 +13,9 @@ function normalizeExpenseDetails(lines) {
   return lines.map((l) => {
     const description = String(l.description || "").trim(), q = l.quantity, p = l.unitPrice;
     if (!description || description.length > 300 || !Number.isFinite(q) || q <= 0 || !Number.isFinite(p) || p < 0 || Math.abs(p * 100 - Math.round(p * 100)) > 1e-5 || !Number.isSafeInteger(Math.round(q * p * 100))) throw Error("EXPENSE_DETAIL_INVALID");
-    return { description, quantity: q, unitPrice: p, total: Math.round(q * p * 100) / 100 };
+    if (l.notes !== void 0 && (typeof l.notes !== "string" || l.notes.length > 2e3)) throw Error("EXPENSE_DETAIL_NOTES_INVALID");
+    const notes = l.notes?.trim();
+    return { description, quantity: q, unitPrice: p, total: Math.round(q * p * 100) / 100, ...notes ? { notes } : {} };
   });
 }
 var expenseDetailsTotal = (lines) => lines.reduce((n, l) => n + Math.round(l.total * 100), 0) / 100;

@@ -116,7 +116,7 @@ export const ExpensesView: React.FC = () => {
         const matchBeneficiary = item.beneficiary.toLowerCase().includes(q);
         const matchNotes = item.notes.toLowerCase().includes(q);
         const matchInv = item.taxInvoiceNumber && item.taxInvoiceNumber.toLowerCase().includes(q);
-        if (!matchName && !matchBeneficiary && !matchNotes && !matchInv && !String(item.invoiceNumber||'').toLowerCase().includes(q) && !item.expenseDetails?.some(l=>l.description.toLowerCase().includes(q))) return false;
+        if (!matchName && !matchBeneficiary && !matchNotes && !matchInv && !String(item.invoiceNumber||'').toLowerCase().includes(q) && !item.expenseDetails?.some(l=>l.description.toLowerCase().includes(q)||l.notes?.toLowerCase().includes(q))) return false;
       }
       return true;
     }).sort((a, b) => b.date.localeCompare(a.date));
@@ -431,7 +431,7 @@ export const ExpensesView: React.FC = () => {
               {!!selectedInvoice.settlements?.length&&<table className="w-full border-collapse text-right"><thead><tr className="bg-slate-100"><th className="p-2">التاريخ</th><th>السند</th><th>الحساب</th><th>المدفوع</th><th>بالشيكل</th></tr></thead><tbody>{selectedInvoice.settlements.map(st=><tr key={st.id} className="border-b"><td className="p-2">{st.date}</td><td>{st.voucherNumber}</td><td>{st.treasuryName}</td><td>{st.amount.toFixed(2)} {selectedInvoice.currency}</td><td>{st.baseAmount.toFixed(2)}</td></tr>)}</tbody></table>}
               {selectedInvoice.status==='reversed'&&<div className="rounded border border-rose-200 bg-rose-50 p-2">معكوس في {selectedInvoice.reversedAt} | {selectedInvoice.reversalReason}</div>}
             </div>}
-            {!!selectedInvoice.expenseDetails?.length&&<table className="w-full text-xs border-collapse"><thead><tr className="bg-slate-100"><th className="p-2">التفصيل</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th></tr></thead><tbody>{selectedInvoice.expenseDetails.map((l,i)=><tr key={i} className="border-b"><td className="p-2">{l.description}</td><td>{l.quantity}</td><td>{l.unitPrice.toFixed(2)}</td><td>{l.total.toFixed(2)}</td></tr>)}</tbody></table>}
+            {!!selectedInvoice.expenseDetails?.length&&<table className="w-full text-xs border-collapse"><thead><tr className="bg-slate-100"><th className="p-2">التفصيل</th><th>ملاحظات البند</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th></tr></thead><tbody>{selectedInvoice.expenseDetails.map((l,i)=><tr key={i} className="border-b"><td className="p-2">{l.description}</td><td className="whitespace-pre-wrap break-words">{l.notes||"—"}</td><td>{l.quantity}</td><td>{l.unitPrice.toFixed(2)}</td><td>{l.total.toFixed(2)}</td></tr>)}</tbody></table>}
             {!!selectedInvoice.items?.length&&<div className="overflow-x-auto">
               <table className="w-full min-w-[560px] text-xs text-right border-collapse">
                 <thead className="bg-slate-100"><tr>
@@ -447,7 +447,7 @@ export const ExpensesView: React.FC = () => {
                 ))}</tbody>
               </table>
             </div>}
-            {selectedInvoice.notes&&<p className="text-xs"><strong>ملاحظات الفاتورة:</strong> {selectedInvoice.notes}</p>}
+            {selectedInvoice.notes&&<p className="text-xs"><strong>ملاحظات المصروف:</strong> {selectedInvoice.notes}</p>}
             {selectedInvoice.paymentReceiptNote&&<p className="text-xs"><strong>ملاحظات السداد:</strong> {selectedInvoice.paymentReceiptNote}</p>}
             {selectedInvoice.documentType==='purchase_invoice'&&<p className="text-[11px] text-slate-500">مستند مالي معتمد. التصحيح يجب أن يكون بإجراء محاسبي، وليس بالحذف.</p>}
           </div>
@@ -456,96 +456,36 @@ export const ExpensesView: React.FC = () => {
 
       {/* New Expense Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[94vh] overflow-y-auto shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95">
-            <div className="p-4 bg-amber-600 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <DollarSign className="w-5 h-5" />
-                <h3 className="font-bold text-sm">تسجيل مصروف تشغيلي جديد</h3>
-              </div>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="text-white/80 hover:text-white text-lg font-bold cursor-pointer"
-              >
-                ✕
-              </button>
+        <div className="fixed inset-0 z-[100] bg-slate-900/60 flex items-center justify-center p-2" dir="rtl">
+          <div className="bg-white rounded-lg w-full max-w-[780px] max-h-[94vh] overflow-y-auto shadow-xl border border-slate-200">
+            <div className="sticky top-0 z-10 px-3 py-1.5 bg-amber-600 text-white flex items-center justify-between">
+              <h3 className="font-bold text-xs flex items-center gap-1.5"><DollarSign className="w-4 h-4"/>تسجيل مصروف تشغيلي جديد</h3>
+              <button type="button" disabled={saving} onClick={()=>setIsModalOpen(false)} className="px-1 text-base leading-none" aria-label="إغلاق">✕</button>
             </div>
-
-            <form onSubmit={handleCreateExpense} className="p-5 space-y-4 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="font-semibold">نوع المصروف<select required value={modalCategory} onChange={e=>setModalCategory(e.target.value as ExpenseItem['category'])} className="block w-full rounded border p-2 font-normal">{Object.entries(expenseCategories).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></label>
-                <label className="font-semibold">تاريخ المصروف<DateInput required value={modalDate} onChange={e=>setModalDate(e.target.value)} className="block w-full rounded border p-2 font-normal"/></label>
+            <form onSubmit={handleCreateExpense} className="p-2.5 space-y-2 text-xs">
+              <div className="flex flex-wrap items-end gap-x-2 gap-y-1.5">
+                <label className="w-[215px] max-w-full font-semibold">نوع المصروف<select required value={modalCategory} onChange={e=>setModalCategory(e.target.value as ExpenseItem['category'])} className="block w-full h-7 rounded border border-slate-300 px-1.5 text-xs font-normal">{Object.entries(expenseCategories).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></label>
+                <label className="w-[125px] font-semibold">التاريخ<DateInput required value={modalDate} onChange={e=>setModalDate(e.target.value)} className="block w-full h-7 rounded border border-slate-300 px-1 text-xs font-normal"/></label>
+                <label className="w-[120px]">العملة<select value={modalCurrency} onChange={e=>{const c=e.target.value;setModalCurrency(c);setModalRate(c==='ILS'?1:currencies.find(x=>x.code===c)?.rateAgainstBase||0);chooseTreasury(allExpenseTreasuries(c)[0]?.accountCode||'');}} className="block w-full h-7 rounded border border-slate-300 px-1.5">{currencies.filter(c=>c.isActive!==false).map(c=><option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}</select></label>
+                <label className="w-[88px]">سعر الصرف<input type="number" required min=".000001" step="any" disabled={modalCurrency==='ILS'} value={modalRate} onChange={e=>setModalRate(Number(e.target.value))} className="block w-full h-7 rounded border border-slate-300 px-1.5 tabular-nums"/></label>
               </div>
-              <div className="rounded-lg border border-slate-200 p-3 space-y-2">
-                <div className="flex flex-wrap justify-between items-center gap-2"><strong>بيان المصروف والمبلغ</strong><label className="flex gap-2 items-center"><input type="checkbox" checked={detailMode} onChange={e=>{setDetailMode(e.target.checked);if(e.target.checked&&!detailRows.length)setDetailRows([{description:'',quantity:1,unitPrice:0}]);}}/>إضافة تفاصيل متعددة</label></div>
-                {detailMode?<><div className="grid grid-cols-[2fr_1fr_1fr_1fr_auto] gap-1 text-xs font-bold"><span>البند</span><span>الكمية</span><span>سعر الوحدة</span><span>الإجمالي</span><span/></div>{detailRows.map((row,i)=><div key={i} className="grid grid-cols-[2fr_1fr_1fr_1fr_auto] gap-1 items-center"><input required aria-label="البند" value={row.description} onChange={e=>setDetailRows(r=>r.map((x,j)=>j===i?{...x,description:e.target.value}:x))} className="w-full min-w-0 border rounded p-2" placeholder="مثال: قهوة"/><input required aria-label="الكمية" type="number" min=".001" step="any" value={row.quantity} onChange={e=>setDetailRows(r=>r.map((x,j)=>j===i?{...x,quantity:Number(e.target.value)}:x))} className="w-full min-w-0 border rounded p-2"/><input required aria-label="سعر الوحدة" type="number" min="0" step=".01" value={row.unitPrice} onChange={e=>setDetailRows(r=>r.map((x,j)=>j===i?{...x,unitPrice:Number(e.target.value)}:x))} className="w-full min-w-0 border rounded p-2"/><span className="font-mono">{(Math.round(row.quantity*row.unitPrice*100)/100).toFixed(2)}</span><button type="button" onClick={()=>setDetailRows(r=>r.filter((_,j)=>j!==i))} className="text-rose-700">حذف</button></div>)}<button type="button" className="text-amber-700 font-bold" onClick={()=>setDetailRows(r=>[...r,{description:'',quantity:1,unitPrice:0}])}>+ إضافة بند</button></>:<label>مبلغ المصروف<input required type="number" min=".01" step=".01" value={modalAmount||''} onChange={e=>setModalAmount(Number(e.target.value))} className="block w-full border rounded p-2"/></label>}
-                <div className="font-bold text-amber-700">إجمالي المصروف: {expenseAmount.toFixed(2)} {modalCurrency}</div>
+              <div className="border border-slate-200 rounded p-2 space-y-1.5">
+                <div className="flex flex-wrap justify-between items-center gap-1"><strong>بنود المصروف</strong><label className="flex gap-1 items-center"><input type="checkbox" checked={detailMode} onChange={e=>{setDetailMode(e.target.checked);if(e.target.checked&&!detailRows.length)setDetailRows([{description:'',quantity:1,unitPrice:0}]);}}/>إضافة تفاصيل متعددة</label></div>
+                {detailMode?<><div className="overflow-x-auto"><table className="w-full min-w-[525px] text-xs table-fixed border-collapse"><colgroup><col style={{width:'29%'}}/><col style={{width:'auto'}}/><col style={{width:65}}/><col style={{width:85}}/><col style={{width:85}}/><col style={{width:27}}/></colgroup><thead className="bg-slate-100"><tr><th className="px-1 py-1 text-right">البند / الصنف</th><th className="px-1 py-1 text-right">ملاحظات البند</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th><th/></tr></thead><tbody>{detailRows.map((row,i)=><tr key={i} className="border-b border-slate-100"><td className="p-0.5"><input required aria-label="البند" value={row.description} onChange={e=>setDetailRows(r=>r.map((x,j)=>j===i?{...x,description:e.target.value}:x))} className="w-full min-w-0 h-7 border border-slate-300 rounded px-1" placeholder="مثال: قهوة"/></td><td className="p-0.5"><input aria-label="ملاحظات البند" maxLength={2000} value={row.notes||''} onChange={e=>setDetailRows(r=>r.map((x,j)=>j===i?{...x,notes:e.target.value}:x))} className="w-full min-w-0 h-7 border border-slate-300 rounded px-1" placeholder="اختياري" title={row.notes}/></td><td className="p-0.5"><input required aria-label="الكمية" type="number" min=".001" step="any" value={row.quantity} onChange={e=>setDetailRows(r=>r.map((x,j)=>j===i?{...x,quantity:Number(e.target.value)}:x))} className="w-full min-w-0 h-7 border border-slate-300 rounded px-1 tabular-nums"/></td><td className="p-0.5"><input required aria-label="سعر الوحدة" type="number" min="0" step=".01" value={row.unitPrice} onChange={e=>setDetailRows(r=>r.map((x,j)=>j===i?{...x,unitPrice:Number(e.target.value)}:x))} className="w-full min-w-0 h-7 border border-slate-300 rounded px-1 tabular-nums"/></td><td className="px-1 font-mono text-center">{(Math.round(row.quantity*row.unitPrice*100)/100).toFixed(2)}</td><td><button type="button" aria-label="حذف البند" title="حذف البند" onClick={()=>setDetailRows(r=>r.filter((_,j)=>j!==i))} className="text-rose-700 p-1"><Trash2 className="w-3.5 h-3.5"/></button></td></tr>)}</tbody></table></div><button type="button" className="text-amber-700 font-bold px-1 py-0.5" onClick={()=>setDetailRows(r=>[...r,{description:'',quantity:1,unitPrice:0}])}>+ إضافة بند</button></>:<label className="block w-[155px]">مبلغ المصروف<input required type="number" min=".01" step=".01" value={modalAmount||''} onChange={e=>setModalAmount(Number(e.target.value))} className="block w-full h-7 border border-slate-300 rounded px-1.5 font-bold tabular-nums"/></label>}
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <label>العملة<select value={modalCurrency} onChange={e=>{const c=e.target.value;setModalCurrency(c);setModalRate(c==='ILS'?1:currencies.find(x=>x.code===c)?.rateAgainstBase||0);chooseTreasury(allExpenseTreasuries(c)[0]?.accountCode||'');}} className="block w-full rounded border p-2">{currencies.filter(c=>c.isActive!==false).map(c=><option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}</select></label>
-                <label>سعر الصرف<input type="number" required min=".000001" step="any" disabled={modalCurrency==='ILS'} value={modalRate} onChange={e=>setModalRate(Number(e.target.value))} className="block w-full rounded border p-2"/></label>
-                <label>حالة الدفع<select value={paymentState} onChange={e=>setPaymentState(e.target.value as typeof paymentState)} className="block w-full rounded border p-2"><option value="paid">مدفوع بالكامل</option><option value="partial">مدفوع جزئياً</option><option value="unpaid">آجل / غير مدفوع</option></select></label>
-                {paymentState==='partial'&&<label>المدفوع الآن<input required type="number" min=".01" max={Math.max(0,expenseAmount-.01)} step=".01" value={modalPaid||''} onChange={e=>setModalPaid(Number(e.target.value))} className="block w-full rounded border p-2"/></label>}
-                {paymentState!=='unpaid'&&<label className="col-span-2">الصندوق أو البنك<select required value={modalTreasuryCode} onChange={e=>chooseTreasury(e.target.value)} className="block w-full rounded border p-2"><option value="">اختر الحساب</option>{allExpenseTreasuries(modalCurrency).map(t=><option key={t.id} value={t.accountCode}>{t.name} — {t.type==='cash_box'?'نقدي':'بنكي / محفظة'}</option>)}</select></label>}
-                <div className="col-span-2 text-xs text-slate-600">المعادل بالشيكل: {(expenseAmount*modalRate).toFixed(2)} | المتبقي: {(expenseAmount-(paymentState==='paid'?expenseAmount:paymentState==='partial'?modalPaid:0)).toFixed(2)} {modalCurrency}</div>
+              <div className="flex flex-wrap items-end gap-x-2 gap-y-1.5">
+                <label className="w-[142px]">حالة الدفع<select value={paymentState} onChange={e=>setPaymentState(e.target.value as typeof paymentState)} className="block w-full h-7 rounded border border-slate-300 px-1.5"><option value="paid">مدفوع بالكامل</option><option value="partial">مدفوع جزئياً</option><option value="unpaid">آجل / غير مدفوع</option></select></label>
+                {paymentState==='partial'&&<label className="w-[100px]">المدفوع الآن<input required type="number" min=".01" max={Math.max(0,expenseAmount-.01)} step=".01" value={modalPaid||''} onChange={e=>setModalPaid(Number(e.target.value))} className="block w-full h-7 rounded border border-slate-300 px-1.5"/></label>}
+                {paymentState!=='unpaid'&&<label className="w-[280px] max-w-full">الصندوق أو البنك<select required value={modalTreasuryCode} onChange={e=>chooseTreasury(e.target.value)} className="block w-full h-7 rounded border border-slate-300 px-1.5"><option value="">اختر الحساب</option>{allExpenseTreasuries(modalCurrency).map(t=><option key={t.id} value={t.accountCode}>{t.name} — {t.type==='cash_box'?'نقدي':'بنكي / محفظة'}</option>)}</select></label>}
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">المستفيد / الجهة المستلمة</label>
-                  <input
-                    type="text"
-                    placeholder="مثال: شركة الكهرباء / فني الصيانة..."
-                    value={modalBeneficiary}
-                    onChange={e => setModalBeneficiary(e.target.value)}
-                    className="w-full p-2 border border-slate-200 rounded-lg text-xs"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">رقم الفاتورة الضريبية / الإيصال</label>
-                  <input
-                    type="text"
-                    placeholder="اختياري (مثال: INV-9821)"
-                    value={modalTaxInvoiceNumber}
-                    onChange={e => setModalTaxInvoiceNumber(e.target.value)}
-                    className="w-full p-2 border border-slate-200 rounded-lg text-xs font-mono"
-                  />
-                </div>
+              <div className="flex flex-wrap items-end gap-x-2 gap-y-1.5">
+                <label className="w-[270px] max-w-full">المستفيد / الجهة المستلمة<input type="text" value={modalBeneficiary} onChange={e=>setModalBeneficiary(e.target.value)} placeholder="اختياري" className="block w-full h-7 rounded border border-slate-300 px-1.5"/></label>
+                <label className="w-[195px] max-w-full">رقم الفاتورة الضريبية / الإيصال<input type="text" value={modalTaxInvoiceNumber} onChange={e=>setModalTaxInvoiceNumber(e.target.value)} placeholder="اختياري" className="block w-full h-7 rounded border border-slate-300 px-1.5 font-mono"/></label>
               </div>
-
-              <div>
-                <label className="block text-slate-700 font-semibold mb-1">البيان والشرح التفصيلي</label>
-                <textarea
-                  rows={2}
-                  placeholder="اكتب شرحاً وافياً لسبب المصروف وما تم إنجازه..."
-                  value={modalNotes}
-                  onChange={e => setModalNotes(e.target.value)}
-                  className="w-full p-2 border border-slate-200 rounded-lg text-xs"
-                />
-              </div>
-
-              <div className="bg-amber-50 p-3 rounded-lg border border-amber-200 text-amber-800 text-[11px] flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
-                <span>
-                  يحدد البرنامج الحساب من نوع المصروف تلقائيًا. عند الاعتماد يخصص رقم المصروف من الخادم ويثبت القيد، ويخصم المدفوع فقط من الصندوق المحدد.
-                </span>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 border border-slate-200 text-slate-600 rounded-lg text-xs font-medium hover:bg-slate-50 cursor-pointer"
-                >
-                  إلغاء
-                </button>
-                <button
-                  type="submit" disabled={saving}
-                  className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer"
-                >
-                  حفظ وترحيل المصروف
-                </button>
+              <label className="block font-semibold">ملاحظات المصروف<textarea rows={2} value={modalNotes} onChange={e=>setModalNotes(e.target.value)} placeholder="ملاحظات عامة على المصروف (اختياري)" className="block w-full min-h-[40px] resize-y rounded border border-slate-300 px-1.5 py-1 font-normal text-xs"/></label>
+              <div className="sticky bottom-0 bg-white border-t border-slate-200 pt-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600"><strong className="text-amber-700">الإجمالي: {expenseAmount.toFixed(2)} {modalCurrency}</strong>{modalCurrency!=='ILS'&&<span>بالشيكل: {(expenseAmount*modalRate).toFixed(2)}</span>}<span>المتبقي: {(expenseAmount-(paymentState==='paid'?expenseAmount:paymentState==='partial'?modalPaid:0)).toFixed(2)}</span></div>
+                <div className="flex gap-1.5"><button type="button" disabled={saving} onClick={()=>setIsModalOpen(false)} className="h-7 px-3 border border-slate-300 rounded text-slate-600">إلغاء</button><button type="submit" disabled={saving} className="h-7 px-3 bg-amber-600 hover:bg-amber-700 text-white rounded font-bold">حفظ وترحيل</button></div>
               </div>
             </form>
           </div>

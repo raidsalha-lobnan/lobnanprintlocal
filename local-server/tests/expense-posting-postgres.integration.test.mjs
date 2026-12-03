@@ -60,8 +60,9 @@ test('PostgreSQL expense lifecycle, settlement, reclassification, refund, replay
  const historical=all.find(r=>r.entity==='journalEntries'&&r.id==='je-exp-one');
  assert.equal(historical.value.lines[0].debit,350);
  await assert.rejects(svc.push(w,{id:'legacy-change',workspaceId:w,changes:[{entity:'expenses',id,expectedVersion:(await snapshot()).find(r=>r.entity==='expenses'&&r.id===id).version,value:{...(await get('expenses',id)),amount:0}}]}),/EXPENSE_REQUIRES_UPDATED_ATOMIC_CLIENT/);
- const unpaid={...create,id:'exp-unpaid',data:{...create.data,amount:200},payment:undefined};
- await post(unpaid);assert.equal((await get('expenses','exp-unpaid')).invoiceNumber,'EXP-00000002');assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,700);
+ const unpaid={...create,id:'exp-unpaid',data:{...create.data,amount:200,expenseFormVersion:1,category:'rent',categoryName:'إيجارات ومقرات',expenseDetails:[{description:'Rent',quantity:2,unitPrice:100,total:200,notes:'Line note'}],notes:'General note'},payment:undefined};
+ await post(unpaid);assert.equal((await get('expenses','exp-unpaid')).invoiceNumber,'EXP-00000002');
+ assert.equal((await get('expenses','exp-unpaid')).expenseDetails[0].notes,'Line note');assert.equal((await get('expenses','exp-unpaid')).notes,'General note');assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,700);
  await post({kind:'reverse',id:'exp-unpaid',requestId:'reverse-unpaid',date,reason:'erroneous bill',reversalKind:'entry_error',confirmed:true});
  assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,0);
  assert.equal((await get('accounts','a5202')).balance,0);
