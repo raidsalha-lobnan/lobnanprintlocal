@@ -1,3 +1,4 @@
+import {isCashSupplier} from '../../utils/cashSupplier';
 import {QuickVoucherField as Q,QuickVoucherFrame} from '../TelegramVoucherFields';
 import {MAIN_CASH_TREASURY_CODE} from '../../utils/treasuryCodes';
 import React, { useState, useEffect, useRef } from 'react';
@@ -50,7 +51,7 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
     setSelectedVoucherForPrint
   } = useAccounting();
 
-  const suppliers = parties.filter(p => p.type === 'supplier' || p.type === 'both');
+  const suppliers = parties.filter(p => (p.type === 'supplier' || p.type === 'both')&&!isCashSupplier(p));
 
   const [supplierId, setSupplierId] = useState<string>('');
   const [voucherDate, setVoucherDate] = useState<string>(new Date().toISOString().split('T')[0]);

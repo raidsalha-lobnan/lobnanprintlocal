@@ -230,7 +230,7 @@ export class TelegramMiniPos {
    "SELECT entity,record_id,value FROM sync_records WHERE workspace=$1 AND entity IN ('settings','parties','treasuries','warehouses')",
    [this.workspace]);
   const suppliers=rows.rows.filter(r=>r.entity==='parties'&&
-    r.value&&!r.value.isSubCustomer&&['supplier','both'].includes(r.value.type)&&
+    r.value&&['supplier','both'].includes(r.value.type)&&
     auth.access.canRead('parties',r.value,r.record_id))
    .map(r=>({id:r.record_id,name:r.value.name,code:r.value.code,
      phone:r.value.phone||'',balance:r.value.balance||0}));
@@ -276,7 +276,7 @@ export class TelegramMiniPos {
    canReceipts:auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('create_receipt'),
    canPayments:auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('create_payment'),
    canClearings:auth.access.can('view_accounting')&&auth.access.can('add'),
-   defaultSupplierId:suppliers[0]?.id||'',
+   defaultSupplierId:suppliers.find(s=>s.id==='pt-cash-supplier')?.id||suppliers[0]?.id||'',
    canPrintOrders:typeof auth.access.can==='function'&&
     auth.access.can('view_print_orders')&&auth.access.can('add'),
    defaultCustomerId:parties.find(x=>x.code==='CUST-0001')?.id||parties[0]?.id||'',
@@ -426,7 +426,7 @@ export class TelegramMiniPos {
    const partyAllowed=type==='employee'
     ?selected?.entity==='employees'&&selected.value?.status!=='terminated'&&
       selected.value?.status!=='inactive'
-    :selected?.entity==='parties'&&!selected.value?.isSubCustomer&&
+    :selected?.entity==='parties'&&(type==='supplier'||!selected.value?.isSubCustomer)&&
       [type,'both'].includes(selected.value?.type);
    if(!partyAllowed)fail('MINI_POS_COUNTERPARTY_INVALID',409);
    // A selected sub-customer must be an existing child of the selected main
@@ -586,7 +586,7 @@ export class TelegramMiniPos {
     fail('MINI_FINANCIAL_EMPLOYEE_NOT_AUTHORIZED',403);
   }else if(!supplierRow||
     ![body.counterpartyKind,'both'].includes(supplierRow.value.type)||
-    supplierRow.value.isSubCustomer===true||
+    (body.counterpartyKind!=='supplier'&&supplierRow.value.isSubCustomer===true)||
     !auth.access.canRead('parties',supplierRow.value,supplierRow.record_id)){
    fail('MINI_FINANCIAL_COUNTERPARTY_NOT_AUTHORIZED',409);
   }

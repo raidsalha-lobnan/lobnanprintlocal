@@ -213,7 +213,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
 
   const subSuppliersForSelected = useMemo(() => {
     if (!selectedSupplierId) return [];
-    return parties.filter(p => p.parentPartyId === selectedSupplierId);
+    return parties.filter(p => p.parentPartyId === selectedSupplierId&&p.type==='supplier'&&p.isSubCustomer);
   }, [parties, selectedSupplierId]);
 
   // خيارات قائمة الزبائن المنسدلة للبحث والمطابقة الفورية
@@ -487,6 +487,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
 
     const statement = generateAccountStatement({
       party: supp,
+      supplierHierarchy:true,
       invoices,
       purchases,
       purchaseReturns,
@@ -1488,7 +1489,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
               partyStatement={supplierStatementData.statement}
               isCustomer={false}
               settings={settings}
-              clientDisplayName={supplierStatementData.party?.name === 'زبون نقدي' && selectedSubSuppObj ? selectedSubSuppObj.name : (supplierStatementData.party?.name || 'غير محدد')}
+              clientDisplayName={selectedSubSuppObj ? selectedSubSuppObj.name : (supplierStatementData.party?.name || 'غير محدد')}
               fromDate={fromDate}
               toDate={toDate}
               showItemDetails={showStatementItemDetails}

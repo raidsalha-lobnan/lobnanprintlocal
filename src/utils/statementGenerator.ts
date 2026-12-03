@@ -104,6 +104,7 @@ export function generateAccountStatement(params: {
   toDate?: string;
   subCustomerId?: string;
   subCustomers?: Party[];
+  supplierHierarchy?:boolean;
   invoices: Invoice[];
   purchases: PurchaseInvoice[];
   purchaseReturns?: PurchaseReturn[];
@@ -169,6 +170,11 @@ export function generateAccountStatement(params: {
   }
 
   const allTx: RawTx[] = [];
+  const supplierMode=party.type==='supplier'||params.supplierHierarchy===true;
+  const children=subCustomers.filter(p=>p.type==='supplier'&&p.isSubCustomer&&p.parentPartyId===party.id);
+  const supplierTargets=supplierMode?(subCustomerId==='all'?[party,...children]:subCustomerId?children.filter(p=>p.id===subCustomerId):[party]):[];
+  const supplierIds=new Set(supplierTargets.map(p=>p.id));
+  const directParty=(id:string|undefined)=>supplierMode?supplierIds.has(id||''):id===party.id;
 
   // Resolve target sub-customer object if specific subCustomerId is requested
   const targetSubCustObj = (subCustomerId && subCustomerId !== 'all')
@@ -203,6 +209,8 @@ export function generateAccountStatement(params: {
     initialBal = -Math.abs(initialBal);
   }
 
+  if(supplierMode)initialBal=supplierTargets.reduce((n,p)=>n+(p.openingBalanceType==='credit'?-Math.abs(Number(p.openingBalance||0)):Number(p.openingBalance||0)),0);
+
   // 2. Sales Invoices (for Customers)
   invoices.forEach(inv => {
     // A TEMP invoice is a locally durable draft, NOT an official receivable.
@@ -220,7 +228,7 @@ export function generateAccountStatement(params: {
       invoiceParentCustomerId(inv) === linkedParentId;
     const sameWalkInName = belongsToParent &&
       normalizeSubCustomerName(getInvoiceSubCustomerName(inv)) === normalizeSubCustomerName(party.name);
-    const isTarget = party.isSubCustomer
+    const isTarget = supplierMode ? (inv.counterpartyType==='supplier'||!inv.counterpartyType)&&directParty(inv.counterpartyId||inv.customerId) : party.isSubCustomer
       ? (belongsToParent && (inv.subCustomerId === party.id || sameWalkInName))
       : (isMainCustMatch && matchesSubCust(inv.subCustomerId, inv.subCustomerName, inv.customCustomerText));
 
@@ -314,7 +322,7 @@ export function generateAccountStatement(params: {
   // 3. Print Orders (أوامر التشغيل)
   // RULE: "أمر التشغيل لا يسجل في الكشف إلا في حال تم اعتماده كمسلم ويظهر مرة واحدة وكفاتورة بيع"
   printOrders.forEach(job => {
-    if (job.customerId === party.id) {
+    if (directParty(job.customerId)) {
       // 1) ONLY include if delivered
       if (job.status !== 'delivered') {
         return;
@@ -358,7 +366,7 @@ export function generateAccountStatement(params: {
       // If deposit was paid on this job and not already entered as a payment voucher
       if (job.depositPaid > 0) {
         const hasMatchingVoucher = vouchers.some(v =>
-          v.partyId === party.id &&
+          directParty(v.partyId) &&
           (v.voucherNumber === `DEP-${job.orderNumber}` || (v.description && v.description.includes(job.orderNumber)))
         );
 
@@ -383,7 +391,7 @@ export function generateAccountStatement(params: {
 
   // 4. Purchases (for suppliers)
   purchases.forEach(pur => {
-    if (pur.counterpartyType!=='employee' && (pur.counterpartyId||pur.supplierId) === party.id) {
+    if (pur.counterpartyType!=='employee' && directParty(pur.counterpartyId||pur.supplierId)) {
       const purItems: StatementItemDetail[] = (pur.items || []).map(it => ({
         itemName: it.itemName,
         quantity: it.quantity,
@@ -442,7 +450,7 @@ export function generateAccountStatement(params: {
 
   // 5. Purchase Returns (مردودات المشتريات)
   purchaseReturns.forEach(ret => {
-    if (ret.counterpartyType!=='employee'&&(ret.counterpartyId||ret.supplierId) === party.id) {
+    if (ret.counterpartyType!=='employee'&&directParty(ret.counterpartyId||ret.supplierId)) {
       allTx.push({
         id: ret.id,
         date: ret.date,
@@ -463,7 +471,7 @@ export function generateAccountStatement(params: {
 
   // 5.1 Sales Returns (مردودات المبيعات للعميل)
   salesReturns.forEach(ret => {
-    if (ret.customerId === party.id) {
+    if (directParty(ret.customerId)) {
       allTx.push({
         id: ret.id,
         date: ret.date,
@@ -495,14 +503,14 @@ export function generateAccountStatement(params: {
   // 6. Payment & Receipt Vouchers (سندات القبض والصرف)
   vouchers.forEach(vch => {
     // Avoid double-counting invoice-generated immediate payment receipts or purchase payments
-    if (vch.id.startsWith('vch-inv-') || vch.id.startsWith('vch-pur-')) {
+    if (vch.id.startsWith('vch-inv-') || vch.id.startsWith('vch-pur-') || (vch.relatedDocType==='purchase'&&purchases.some(p=>p.id===vch.relatedDocId))) {
       return;
     }
 
     const subTarget=party.isSubCustomer?party:targetSubCustObj;
     const parentId=party.isSubCustomer?subCustomerParentId(party):party.id;
     const matchSub=!!subTarget&&(vch.partyId===subTarget.id||(vch.partyId===parentId&&(vch.subCustomerId?vch.subCustomerId===subTarget.id:!!vch.subCustomerName&&normalizeSubCustomerName(vch.subCustomerName)===normalizeSubCustomerName(subTarget.name))));
-    const isTarget=party.isSubCustomer?matchSub:vch.partyId===party.id&&(!subCustomerId||subCustomerId==='all'||matchSub);
+    const isTarget=supplierMode?directParty(vch.partyId):party.isSubCustomer?matchSub:vch.partyId===party.id&&(!subCustomerId||subCustomerId==='all'||matchSub);
 
     if (isTarget) {
       const vchNote = (vch as any).notes || vch.description;
@@ -590,9 +598,9 @@ export function generateAccountStatement(params: {
   // Only include manual journal entries to prevent duplicating automatic system entries
   journalEntries.filter(e => !e.referenceType || e.referenceType === 'manual').forEach(entry => {
     entry.lines.forEach((line, lIdx) => {
-      const isMatch = (line.description && line.description.includes(party.name)) ||
-                      (entry.description && entry.description.includes(party.name)) ||
-                      (line.accountName && line.accountName.includes(party.name));
+      const supplierCounterparty=(line as typeof line & {counterpartyId?:string}).counterpartyId;
+      const nameMatch=(name:string)=>!!name&&((line.description&&line.description.includes(name))||(entry.description&&entry.description.includes(name))||(line.accountName&&line.accountName.includes(name)));
+      const isMatch=supplierMode?(supplierCounterparty?directParty(supplierCounterparty):supplierTargets.some(p=>nameMatch(p.name))):nameMatch(party.name);
 
       if (isMatch) {
         allTx.push({
@@ -616,6 +624,7 @@ export function generateAccountStatement(params: {
   // 8. Debt Clearings (مقاصة ديون بين عميل ومورد)
   // لا تدخل ضمن الصناديق المالية وتظهر بكشف العميل (دائن/قبض) والمورد (مدين/صرف)
   const clearingLegMatches=(parentId:string,subId?:string)=>{
+    if(supplierMode)return directParty(subId||parentId);
     if(party.isSubCustomer)return subId?subId===party.id&&parentId===subCustomerParentId(party):parentId===party.id;
     if(parentId!==party.id)return false;
     return !subCustomerId||subCustomerId==='all'||subId===(targetSubCustObj?.id||subCustomerId);

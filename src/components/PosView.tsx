@@ -555,7 +555,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Customer & Invoice Header State (Strictly main customers, sub-customers are completely separate)
   const customers = useMemo(() => sortPartiesByCode(parties.filter(p => (p.type === 'customer' || p.type === 'both') && !p.isSubCustomer)), [parties]);
-  const suppliers = useMemo(() => sortPartiesByCode(parties.filter(p => (p.type === 'supplier' || p.type === 'both') && !p.isSubCustomer)), [parties]);
+  const suppliers = useMemo(() => sortPartiesByCode(parties.filter(p => (p.type === 'supplier' || p.type === 'both'))), [parties]);
 
   // الطرف المستهدف في الكاشير: عميل أو مورد أو موظف
   const [posTargetType, setPosTargetType] = useState<'customer' | 'supplier' | 'employee'>(() => {

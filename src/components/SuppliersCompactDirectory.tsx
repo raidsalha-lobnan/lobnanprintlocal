@@ -1,3 +1,4 @@
+import {isCashSupplier} from '../utils/cashSupplier';
 import React,{useMemo,useState} from 'react';
 import {Truck,Search,CalendarDays,Plus,FileText,Receipt,RotateCcw,Printer,Edit2,Trash2,Wallet,TrendingUp,Banknote,FileSpreadsheet} from 'lucide-react';
 import {useAccounting} from '../context/AccountingContext';
@@ -28,7 +29,7 @@ export const SuppliersCompactDirectory:React.FC<Props>=({
  const rows=useMemo(()=>{
   if(invalid)return [];
   const all=supplierPeriodRows(src,filter,search);
-  return all.filter(row=>status==='all'||(status==='owed'&&row.closing>0.005)||
+  return all.sort((a,b)=>Number(isCashSupplier(b.entity))-Number(isCashSupplier(a.entity))).filter(row=>status==='all'||(status==='owed'&&row.closing>0.005)||
    (status==='advance'&&row.closing<-.005)||(status==='settled'&&Math.abs(row.closing)<=.005));
  },[src,mode,day,from,to,search,status,invalid]);
  const totals=totalAmounts(rows,['opening','purchases','payments','returns','adjustments','movement','closing']);
@@ -135,16 +136,16 @@ export const SuppliersCompactDirectory:React.FC<Props>=({
       {!rows.length&&<tr><td colSpan={10} className="py-10 text-center text-slate-500">لا يوجد موردون مطابقون للتصفية.</td></tr>}
       {rows.map((r,i)=><tr key={r.entity.id} className={i%2?'bg-slate-50/80':'bg-white'}>
        <td className="px-1 py-2 text-center font-mono font-bold text-blue-800">{r.entity.code}</td>
-       <td className="px-2 py-2"><span className="block truncate whitespace-nowrap font-bold" title={r.entity.name}>{r.entity.name}</span></td>
+       <td className="px-2 py-2"><span className="block truncate whitespace-nowrap font-bold" title={r.entity.name}>{r.entity.name}</span>{r.entity.isSubCustomer&&<span className="text-[10px] text-slate-500">فرعي: {parties.find(p=>p.id===r.entity.parentPartyId)?.name}</span>}</td>
        <td className="px-1 py-2"><span className="block truncate" title={r.entity.contactPerson||r.entity.phone}>{r.entity.contactPerson||r.entity.phone||'—'}</span></td>
        {[r.opening,r.purchases,r.payments,r.returns,r.adjustments,r.closing].map((v,j)=>
         <td key={j} dir="ltr" className={'px-1 py-2 text-left tabular-nums whitespace-nowrap '+(j===5?'font-black text-blue-900':'')}>{moneyDisplay(v)}</td>)}
        <td className="px-1 py-2 text-center">
         <div className="flex justify-center gap-1">
          <button onClick={()=>setSelectedPartyForStatement(r.entity)} title="كشف حساب المورد" className="rounded bg-blue-50 p-1 text-blue-800"><FileText className="h-3.5 w-3.5"/></button>
-         <button onClick={()=>onPay(r.entity)} title="سند صرف" className="rounded bg-rose-50 p-1 text-rose-800"><Receipt className="h-3.5 w-3.5"/></button>
-         <button onClick={()=>onEdit(r.entity)} title="تعديل المورد" className="rounded bg-amber-50 p-1 text-amber-800"><Edit2 className="h-3.5 w-3.5"/></button>
-         <button onClick={()=>onDelete(r.entity)} title="حذف مورد بلا مراجع مالية" className="rounded bg-rose-50 p-1 text-rose-700"><Trash2 className="h-3.5 w-3.5"/></button>
+         <button disabled={isCashSupplier(r.entity)} onClick={()=>onPay(r.entity)} title="سند صرف" className="rounded bg-rose-50 p-1 text-rose-800"><Receipt className="h-3.5 w-3.5"/></button>
+         <button disabled={isCashSupplier(r.entity)} onClick={()=>onEdit(r.entity)} title="تعديل المورد" className="rounded bg-amber-50 p-1 text-amber-800"><Edit2 className="h-3.5 w-3.5"/></button>
+         <button disabled={isCashSupplier(r.entity)} onClick={()=>onDelete(r.entity)} title="حذف مورد بلا مراجع مالية" className="rounded bg-rose-50 p-1 text-rose-700"><Trash2 className="h-3.5 w-3.5"/></button>
         </div>
        </td>
       </tr>)}

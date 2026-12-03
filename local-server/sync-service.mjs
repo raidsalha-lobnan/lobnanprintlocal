@@ -22,6 +22,7 @@ import {assertTreasuryCodeIdentity,assertUniqueTreasuryCode} from './treasury-co
 import {validateNewFinancialTreasuries} from './treasury-routing-guard.mjs';
 import {postNewCustomerReceipt} from './atomic-receipt-posting.mjs';
 import {postNewSupplierPayment} from './atomic-supplier-payment.mjs';
+import {guardSupplierHierarchy} from './cash-supplier.mjs';
 import {synchronizeAtomicSaleAccountCards} from './atomic-pos-account-cache.mjs';
 import {settleAtomicPosPaymentTreasuries} from './atomic-pos-treasury-settlement.mjs';
 import {forbidRetiredLegacyPrintResurrection} from './retired-legacy-print-guard.mjs';
@@ -171,6 +172,7 @@ export class SyncService {
           throw new InputError('PURCHASE_INVENTORY_LEDGER_IMMUTABLE',409);
         if(change.entity==='purchases'&&!isTrustedDeletion(trustedInvoiceDeletion,change)&&old?.value?.invoiceNumber&&val?.invoiceNumber!==old.value.invoiceNumber)
           throw new InputError('OFFICIAL_PURCHASE_NUMBER_IMMUTABLE',409);
+        await guardSupplierHierarchy(client,workspace,change,old?.value,val,actorId);
         val=applyPurchaseClaim(change,val,purchaseClaim);
         val=applyReturnClaim(change,val,returnClaim);
         if(['salesReturns','purchaseReturns'].includes(change.entity)&&old?.value?.postingVersion===2&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_RETURN_IMMUTABLE',409);

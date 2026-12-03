@@ -9,7 +9,7 @@ export function buildSupplierPaymentEffects({voucher,party,treasury,liquid,payab
  const v=voucher,t=treasury.value,p=party.value;
  const a=cents(v.amount),base=cents(v.baseAmount),rebate=cents(v.discountAmount??0),d=cents(v.baseDiscountAmount??0),rate=v.exchangeRate;
  if(a<=0||base<=0||rebate<0||d<0||!Number.isFinite(rate)||rate<=0||Math.round(a*rate)!==base||Math.round(rebate*rate)!==d||v.currency==='ILS'&&rate!==1)fail('PAYMENT_CURRENCY_MISMATCH');
- if(!['supplier','both'].includes(p.type)||p.isSubCustomer||p._deleted||p.deletedAt||p.status==='inactive'||p.name!==v.partyName||v.partyId!==party.record_id||v.accountCode!=='2101'||v.partyType!=='supplier'||v.relatedDocId||v.referenceInvoiceId||v.subCustomerId)fail('PAYMENT_SUPPLIER_REQUIRED');
+ if(!['supplier','both'].includes(p.type)||p.id==='pt-cash-supplier'||p._deleted||p.deletedAt||p.status==='inactive'||p.name!==v.partyName||v.partyId!==party.record_id||v.accountCode!=='2101'||v.partyType!=='supplier'||v.relatedDocId||v.referenceInvoiceId||v.subCustomerId)fail('PAYMENT_SUPPLIER_REQUIRED');
  const cash=v.paymentMethod==='cash';
  if(t.status!=='active'||v.treasuryAccountCode!==t.accountCode||cash!==(t.type==='cash_box')||cash&&t.accountCode!=='CASH-1101'||!cash&&!['bank_transfer','e_wallet','cheque'].includes(v.paymentMethod)||t.currency&&t.currency!==v.currency)fail('PAYMENT_TREASURY_INVALID');
  if(liquid.value.code!==(cash?'1101':'1102')||liquid.value.type!=='asset'||payable.value.code!=='2101'||payable.value.type!=='liability')fail('PAYMENT_LEDGER_ACCOUNT_INVALID');

@@ -1,3 +1,4 @@
+import {isCashSupplier} from '../../utils/cashSupplier';
 import {nextCashierOperation,type CashierOperation} from '../../utils/cashierOperationMode';
 import {calculateCashierPurchase,cashierPurchasePrice,cashierReturnQuote,cashierReturnSettlement,isCashierReturn,type CashierRow} from '../../utils/cashierSharedPosting';
 import {CashierOperationButton} from './CashierOperationButton';
@@ -243,7 +244,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
     }
 
     if (partyTypeMode === 'supplier') {
-      const allSuppliers = sortPartiesByCode<Party>(parties.filter(p => (p.type === 'supplier' || p.type === 'both') && !p.isSubCustomer));
+      const allSuppliers = sortPartiesByCode<Party>(parties.filter(p => (p.type === 'supplier' || p.type === 'both')));
       if (!q) {
         return allSuppliers.slice(0, 12);
       }
@@ -1284,7 +1285,8 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
     if(dirty){alert('احفظ الفاتورة أو علّقها أو ألغها أولًا قبل تبديل العملية.');return;}
     try{activeDraftStorage.setItem(MOBILE_POS_DRAFT_KEY,'{}');if(activeDraftStorage.getItem(MOBILE_POS_DRAFT_KEY)!=='{}')throw Error('DRAFT_NOT_CONFIRMED');await flushActiveDraft(MOBILE_POS_DRAFT_KEY);}catch{alert('تعذر تأكيد المسودة المحلية.');return;}
     const next=nextCashierOperation(operation,allowedOperations);if(next===operation)return;
-    setOperation(next);setReturnSourceId('');draftId.current=crypto.randomUUID();setPartyTypeMode(next==='sale'||next==='saleReturn'?'customer':'supplier');setCustomerNameInput(next==='sale'?'زبون نقدي / عام':'');setSelectedCustomerId('');setPaidAmountInput('');setPaymentMethod(next==='sale'?'cash':'credit');
+    const generalSupplier=next==='purchase'?parties.find(isCashSupplier):undefined;
+    setOperation(next);setReturnSourceId('');draftId.current=crypto.randomUUID();setPartyTypeMode(next==='sale'||next==='saleReturn'?'customer':'supplier');setCustomerNameInput(next==='sale'?'زبون نقدي / عام':generalSupplier?.name||'');setSelectedCustomerId(generalSupplier?.id||'');setPaidAmountInput('');setPaymentMethod(next==='sale'||generalSupplier?'cash':'credit');
   };
   const chooseReturnSource=(id:string)=>{
     if(nonSaleLock.current||cart.length&&!window.confirm('تغيير الفاتورة الأصلية وإلغاء البنود الحالية؟'))return;

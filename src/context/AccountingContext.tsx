@@ -136,6 +136,7 @@ import { defaultCurrencies, fetchLiveExchangeRates } from '../utils/currencies';
 import { generateSqlDump, downloadSqlFile, syncWithWebServer } from '../utils/sqlExporter';
 import { generateSequentialSku } from '../utils/barcodeGenerator';
 import { generateSequentialPartyCode, formatInvoiceCustomerDisplay, isCashCustomerParty } from '../utils/partyUtils';
+import {isCashSupplier,CASH_SUPPLIER_NAME} from '../utils/cashSupplier';
 import {resolveCustomerItemPrice,mirrorPartyPrices,mirrorItemPrices} from '../utils/customerItemPricing';
 import { isInvoiceAccountingEligible, computeInvoicePaymentStatus } from '../utils/invoiceStatusUtils';
 import { calculatePartyTrueBalance } from '../utils/statementGenerator';
@@ -5403,8 +5404,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     // منع تكرار إنشاء زبون نقدي أو عميل عام بأي حال من الأحوال
     const trimmedName = (partyData.name || '').trim();
+    if(partyData.type==='supplier'&&!partyData.isSubCustomer&&trimmedName===CASH_SUPPLIER_NAME){const existing=parties.find(isCashSupplier);if(existing)return existing;throw Error('المورد النقدي العام يُعتمد من السيرفر فقط.');}
+    if(partyData.type==='supplier'&&partyData.isSubCustomer&&!parties.some(p=>p.id===partyData.parentPartyId&&!p.isSubCustomer&&(p.type==='supplier'||p.type==='both')))throw Error('اختر المورد الرئيسي الصحيح.');
     if (partyData.isSubCustomer && partyData.parentPartyId) {
-      const existingWalkIn = registeredSubCustomer(parties, partyData.parentPartyId, trimmedName);
+      const existingWalkIn = registeredSubCustomer(partyData.type==='supplier'?parties.filter(p=>p.type==='supplier'):parties.filter(p=>p.type!=='supplier'), partyData.parentPartyId, trimmedName);
       if (existingWalkIn) return existingWalkIn;
     }
     const isGenericCash = trimmedName === 'زبون نقدي' || trimmedName === 'عميل نقدي' || trimmedName === 'عميل كاشير نقدي' || trimmedName === 'زبون عام';
@@ -5467,6 +5470,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const updateParty = (id: string, updated: Partial<Party>) => {
+    if(isCashSupplier(parties.find(p=>p.id===id||p.code===id)))throw Error('لا يمكن تعديل المورد النقدي العام.');
     if (isCashCustomerParty(parties.find(p => p.id === id) || parties.find(p => p.code === id))) {
       throw new Error('العميل النقدي CUST-0001 ثابت ولا يمكن تعديل بياناته.');
     }
@@ -5520,6 +5524,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const deleteParty = (id: string): { success: boolean; message?: string } => {
     const target = parties.find(p => p.id === id);
     if (!target) return {success:false,message:'العميل غير موجود في القائمة المعتمدة.'};
+    if(isCashSupplier(target))return {success:false,message:'لا يمكن حذف المورد النقدي العام.'};
     if (isCashCustomerParty(target))
       return {success:false,message:'الزبون النقدي CUST-0001 ثابت ولا يمكن حذفه.'};
     const hasInvoices = invoices.some(i =>
@@ -8161,6 +8166,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if(!counterparty)throw Error('الطرف غير موجود في السجل المعتمد.');
     if(counterpartyType==='customer'&&(counterparty.code==='CUST-0001'||['pt-cust-1','cust-0001','c-0001','1'].includes(counterpartyId.toLowerCase())))
       throw Error('اختر حساب عميل فعليًا، وليس حساب الكاشير النقدي العام.');
+    if(counterpartyType==='supplier'&&isCashSupplier(counterparty)&&Math.abs(unpaidBase)>0.005)throw Error('المورد النقدي العام يتطلب سداد كامل الفاتورة أو اختيار مورد فرعي.');
     const branch=purchaseBranches.find(b=>b.id===(invoiceData.branchId||activeBranchId)&&b.status==='active');
     if(!branch||!canAccessBranch(branch.id))throw Error('اختر فرعًا نشطًا مصرحًا به.');
     const eligibleWarehouses=purchaseWarehouses.filter(w=>w.branchId===branch.id&&w.companyId===branch.companyId&&w.status==='active');
@@ -8278,6 +8284,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       ?MAIN_CASH_TREASURY_CODE:canonicalTreasuryCode(draft.treasuryAccountCode);
     const target=treasuries.find(t=>t.accountCode===treasuryCode);
     const party=parties.find(p=>p.id===draft.partyId);
+    if(kind==='payment'&&isCashSupplier(party))throw Error('اختر موردًا فرعيًا أو موردًا مسجلًا لسند الصرف.');
     if(!target||!party)throw Error('العميل أو الصندوق غير موجود في السجلات المحملة. حدّث البيانات قبل الحفظ.');
     if(target.status!=='active')throw Error('الصندوق غير فعال.');
     if(draft.paymentMethod==='cash'&&target.type!=='cash_box')

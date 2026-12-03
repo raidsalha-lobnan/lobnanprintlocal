@@ -1,3 +1,4 @@
+import {isCashSupplier} from '../utils/cashSupplier';
 import {CashierOperationButton} from './pos/CashierOperationButton';
 import {displayDocumentNumber, matchesDocumentNumber, displayDocumentReference} from '../utils/documentNumberDisplay';
 import React, { useState, useMemo } from 'react';
@@ -241,7 +242,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
   const handleOpenNewPurchase = (preselectedSupplier?: Party, keepDate=false) => {
     if(!keepDate){
       setPurchaseTarget('supplier');
-      setSupplierId(preselectedSupplier?.id||'');
+      setSupplierId(preselectedSupplier?.id||suppliers.find(isCashSupplier)?.id||'');
       const branch=allowedPurchaseBranches.find(b=>b.id===activeBranchId)||allowedPurchaseBranches.find(b=>b.isMain)||(allowedPurchaseBranches.length===1?allowedPurchaseBranches[0]:undefined);
       changePurchaseBranch(branch?.id||'');
     }
@@ -335,6 +336,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
     if((cash.amount>0&&!cashPurchaseAccounts.some(t=>t.accountCode===cash.treasuryCode))||(bank.amount>0&&!bankPurchaseAccounts.some(t=>t.accountCode===bank.treasuryCode))||(fullCash&&settlement.remainingBase>0.005)){
       alert('تأكد من عدم تجاوز إجمالي الفاتورة وحدد الصندوق النقدي والحساب البنكي الصحيح لكل دفعة.');return;
     }
+    if(purchaseTarget==='supplier'&&isCashSupplier(counterparty)&&settlement.remainingBase>0.005){alert('سدد كامل الفاتورة أو اختر موردًا فرعيًا.');return;}
     const currencyInfo=currencies.find(curr=>curr.code===invoiceCurrency);
     const purchaseItems=postingRows.map((line,i)=>{
       const amount=purchaseLineAmounts(line,taxRate);
@@ -478,11 +480,13 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
   }, []);
 
   const handleEditSupplier = (supplier: Party) => {
+    if(isCashSupplier(supplier)){alert('المورد النقدي العام محمي.');return;}
     setSupplierToEdit(supplier);
     setShowSupplierModal(true);
   };
 
   const handleDeleteSupplier = (supplier: Party) => {
+    if(isCashSupplier(supplier)){alert('المورد النقدي العام محمي.');return;}
     const hasPurchases = purchases.some(p => p.supplierId === supplier.id);
     const hasReturns = purchaseReturns.some(r => r.supplierId === supplier.id);
     const hasVouchers = vouchers.some(v => v.partyId === supplier.id);
@@ -634,14 +638,14 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="flex min-w-[270px] flex-[2] items-center gap-1.5">
                     <div className="flex shrink-0 gap-0.5 rounded border border-blue-300 bg-blue-50 p-0.5">
-                      {(['supplier','customer','employee'] as const).map(type=><button key={type} type="button" onClick={()=>{setPurchaseTarget(type);setSupplierId('');}} className={'rounded px-2 py-1 font-bold '+(purchaseTarget===type?'bg-[#1f4a7c] text-white':'text-blue-900')}>{type==='supplier'?'مورد':type==='customer'?'عميل':'موظف'}</button>)}
+                      {(['supplier','customer','employee'] as const).map(type=><button key={type} type="button" onClick={()=>{setPurchaseTarget(type);setSupplierId(type==='supplier'?suppliers.find(isCashSupplier)?.id||'':'');}} className={'rounded px-2 py-1 font-bold '+(purchaseTarget===type?'bg-[#1f4a7c] text-white':'text-blue-900')}>{type==='supplier'?'مورد':type==='customer'?'عميل':'موظف'}</button>)}
                     </div>
                     <span className="shrink-0 text-[11px] font-black text-slate-700">{purchaseTargetLabel} <b className="text-rose-600">*</b>:</span>
                     <div className="min-w-0 flex-1">
                       <AutocompleteCombobox
                         items={purchaseCounterparties.map(s=>({
                           id:s.id,name:s.name,code:s.code,
-                          subText:s.phone?`هاتف: ${s.phone}`:undefined,
+                          subText:'parentPartyId' in s&&s.parentPartyId?('فرعي: '+(parties.find(p=>p.id===s.parentPartyId)?.name||'')):(s.phone||undefined),
                           badge:'balance' in s&&s.balance?`${Math.abs(s.balance).toFixed(2)} ${settings.currency}`:undefined,
                           raw:s
                         }))}
@@ -652,7 +656,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                         onSelect={opt=>setSupplierId(opt.id)}
                         onQuickAdd={async name=>{
                           if(purchaseTarget==='employee')return;
-                          const created=addParty({name,type:purchaseTarget,phone:'',initialBalance:0});
+                          const parent=purchaseTarget==='supplier'?suppliers.find(isCashSupplier):undefined;
+                          const created=await addParty({name,type:purchaseTarget,phone:'',initialBalance:0,...(parent?{isSubCustomer:true,parentPartyId:parent.id}:{})});
                           setSupplierId(created.id);
                         }}
                       />

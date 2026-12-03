@@ -4,6 +4,7 @@ import { useAccounting } from '../../context/AccountingContext';
 import { finishMasterForm } from '../../utils/masterFormNavigation';
 import { Party } from '../../types';
 import { generateSequentialPartyCode } from '../../utils/partyUtils';
+import {isCashSupplier,isSupplier} from '../../utils/cashSupplier';
 import { Building2, X, Lock, Phone, Mail, MapPin, User, FileText, DollarSign, Check, AlertCircle } from 'lucide-react';
 
 interface SupplierModalProps {
@@ -20,6 +21,9 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
   const { parties, addParty, updateParty, settings } = useAccounting();
 
   const [name, setName] = useState('');
+  const [parentId,setParentId]=useState('');
+  const [saving,setSaving]=useState(false);
+  const saveLock=React.useRef(false);
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [contactPerson, setContactPerson] = useState('');
@@ -39,6 +43,7 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
     if (isOpen) {
       if (supplierToEdit) {
         setName(supplierToEdit.name);
+        setParentId(supplierToEdit.parentPartyId||'');
         setPhone(supplierToEdit.phone || '');
         setEmail(supplierToEdit.email || '');
         setContactPerson(supplierToEdit.contactPerson || '');
@@ -54,6 +59,7 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
         setGeneratedCode(supplierToEdit.code || '');
       } else {
         setName('');
+        setParentId('');
         setPhone('');
         setEmail('');
         setContactPerson('');
@@ -68,13 +74,16 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
         setGeneratedCode('تلقائي بعد الحفظ');
       }
     }
-  }, [isOpen, supplierToEdit, parties]);
+  }, [isOpen, supplierToEdit]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim()||saveLock.current) return;
+    if(isCashSupplier(supplierToEdit)){alert('المورد النقدي العام محمي.');return;}
+    saveLock.current=true;setSaving(true);
+    try{
 
     if (supplierToEdit) {
       updateParty(supplierToEdit.id, {
@@ -92,8 +101,9 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
         notes: notes.trim()
       });
     } else {
-      const createdSupplier = addParty({
+      const createdSupplier = await addParty({
         type: 'supplier',
+        isSubCustomer:!!parentId,parentPartyId:parentId||undefined,
         name: name.trim(),
         phone: phone.trim(),
         email: email.trim(),
@@ -111,6 +121,7 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
     }
 
     onClose();
+    }catch(error){alert(String(error));}finally{saveLock.current=false;setSaving(false);}
   };
 
   return (
@@ -141,6 +152,7 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          <label className="block text-xs font-bold">نوع المورد / الحساب الرئيسي<select value={parentId} disabled={!!supplierToEdit||saving} onChange={e=>setParentId(e.target.value)} className="mt-1 w-full rounded border p-2"><option value="">مورد رئيسي مستقل</option>{parties.filter(p=>isSupplier(p)&&!p.isSubCustomer).map(p=><option key={p.id} value={p.id}>مورد فرعي تابع لـ {p.name}</option>)}</select></label>
           {/* Sequential Supplier Code Box */}
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
