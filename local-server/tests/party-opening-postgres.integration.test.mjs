@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import pg from 'pg';
+import {SyncService} from '../sync-service.mjs';
+import {buildPartyOpeningPosting,partyOpeningCommandId} from '../party-opening-builder.compiled.mjs';
+const url=process.env.TEST_DATABASE_URL;
+const at='2026-12-03T11:00:00Z',date=at.slice(0,10);
+const a=(id,code,type,balance)=>({id,code,name:code,type,balance});
+const p=(id,type,opening,balance,side)=>({id,type,code:(type==='customer'?'CUST-':'SUPP-')+id,name:id,openingBalance:opening,openingBalanceType:side,openingBalanceDate:'2026-10-04',balance});
+test('opening balance reconciliation and new party openings are atomic, no duplicate or client balance change',{skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url}),svc=new SyncService(pool),w='ci-opening-'+crypto.randomUUID();
+ const seed=(e,v)=>pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[w,e,v.id,v]);
+ const snap=async()=>(await svc.bootstrap(w)).records;
+ const get=async(e,id)=>(await snap()).find(x=>x.entity===e&&x.id===id)?.value;
+ const build=async(r,party)=>{const rows={};for(const x of await snap())(rows[x.entity]??=[]).push(x);const result=buildPartyOpeningPosting(rows,r,party);return {result,cmd:{id:partyOpeningCommandId(r),workspaceId:w,changes:result.changes.map(c=>({...c,expectedVersion:rows[c.entity]?.find(x=>x.id===c.id)?.version??0}))}}};
+ try{
+ await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+ await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[w]);
+ await seed('accounts',a('ar','1201','asset',1000));await seed('accounts',a('ap','2101','liability',0));await seed('accounts',a('sales','4101','revenue',1000));
+ await seed('journalEntries',{id:'old-sale',date:'2026-11-01',referenceType:'pos_invoice',referenceId:'old',lines:[{accountCode:'1201',debit:1000,credit:0},{accountCode:'4101',debit:0,credit:1000}]});
+ await seed('parties',p('0002','customer',1100,2100,'debit'));
+ await seed('parties',p('0003','customer',100,-100,'credit'));
+ const r={kind:'reconcile',id:'reconcile',date,now:at};
+ const {cmd,result}=await build(r);assert.equal(result.arDelta,1000);assert.equal(result.sources.length,2);
+ const forged=structuredClone(cmd);forged.changes.find(c=>c.entity==='accounts'&&c.id==='ar').value.balance=9999;
+ await assert.rejects(svc.push(w,forged),/PARTY_OPENING_EFFECT_MISMATCH/);
+ const receipt=await svc.push(w,cmd);assert.deepEqual(await svc.push(w,cmd),receipt);
+ assert.equal((await get('accounts','ar')).balance,2000);
+ assert.equal((await get('accounts','account-opening-equity-3190')).balance,1000);
+ assert.equal((await get('parties','0002')).balance,2100);assert.equal((await get('parties','0003')).balance,-100);
+ await assert.rejects(build({...r,id:'second-reconcile'}),/PARTY_OPENING_NOTHING_TO_POST/);
+ const newSupplier=p('0004','supplier',250,-250,'credit');
+ await assert.rejects(svc.push(w,{id:'old-client',workspaceId:w,changes:[{entity:'parties',id:newSupplier.id,expectedVersion:0,value:newSupplier}]}),/PARTY_OPENING_REQUIRES_ATOMIC_COMMAND/);
+ const next=await build({kind:'new',id:'new-supplier',partyId:newSupplier.id,date,now:at},newSupplier);
+ await svc.push(w,next.cmd);assert.equal((await get('accounts','ap')).balance,250);
+ assert.equal((await get('accounts','account-opening-equity-3190')).balance,750);
+ assert.equal((await get('parties',newSupplier.id)).balance,-250);
+ await assert.rejects(svc.push(w,{id:'unsafe-edit',workspaceId:w,changes:[{entity:'parties',id:newSupplier.id,expectedVersion:1,value:{...newSupplier,openingBalance:500,balance:-500}}]}),/PARTY_OPENING_REQUIRES_ATOMIC_COMMAND/);
+ assert.equal((await snap()).filter(x=>x.entity==='journalEntries').length,3);
+ }finally{await pool.end()}
+});

@@ -316,6 +316,20 @@ export function assessFinancialChains(data){
    if(!v||cents(val(v).amount)!==original)report('ADVANCE_DISBURSEMENT_VOUCHER_MISSING','employeeAdvances',id(row),a.voucherNumber,'high');
   }
  }
+ // Reconcile control accounts with the actual party cards, independently
+ // of the journal-balance check. Opening balances can be absent from GL
+ // while every posted journal is individually balanced.
+ if(Array.isArray(data.parties)&&Array.isArray(data.accounts)){
+  const live=parties.map(val).filter(p=>!p._deleted);
+  if(live.some(p=>p.type==='both'&&Number(p.balance||0)!==0))
+   report('PARTY_CONTROL_CLASSIFICATION_REVIEW','parties','both',{reason:'Nonzero dual-role balance requires explicit allocation'},'review');
+  else for(const [code,type,sign] of [['1201','customer',1],['2101','supplier',-1]]){
+   const a=accountsByCode.get(code),ps=live.filter(p=>p.type===type);
+   if(!a||ps.some(p=>cents(p.balance)===null)||cents(val(a).balance)===null)continue;
+   const cardTotal=ps.reduce((n,p)=>n+cents(p.balance),0)*sign,ledger=cents(val(a).balance);
+   if(cardTotal!==ledger)report('PARTY_CONTROL_ACCOUNT_MISMATCH','accounts',id(a),{code,type,partyTotal:money(cardTotal),ledgerBalance:money(ledger),difference:money(cardTotal-ledger)},'high');
+  }
+ }
  const byType={},byLevel={};
  for(const p of problems){byType[p.kind]=(byType[p.kind]||0)+1;byLevel[p.level]=(byLevel[p.level]||0)+1;}
  return {counts:{invoices:invoices.length,journals:journals.length,stock:stock.length,

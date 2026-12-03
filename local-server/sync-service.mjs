@@ -1,4 +1,5 @@
 import {isDeepStrictEqual} from 'node:util';
+import {validatePartyOpeningCommand} from './party-opening-validation.mjs';
 import {validateNativeTreasuryTransition} from './native-currency-transition.mjs';
 import {validateExpensePostingCommand} from './expense-posting-validation.mjs';
 import {validateTreasuryTransferCommand} from './treasury-transfer-validation.mjs';
@@ -123,6 +124,7 @@ export class SyncService {
       // authoritative party balances, even if their versions still match.
       const expenseFinancial=await validateExpensePostingCommand(client,workspace,command,{trustedMiniPurchase:trustedMiniExpense});
       await validateTreasuryTransferCommand(client,workspace,command);
+      await validatePartyOpeningCommand(client,workspace,command);
       const employeeFinancial=await validateEmployeeFinancialCommand(client,workspace,command);
       if(!expenseFinancial&&!employeeFinancial&&command.changes.some(c=>c.entity==='vouchers'&&c.expectedVersion===0&&c.value?.type==='receipt') && command.changes.length!==1)
         throw new InputError('RECEIPT_SERVER_ATOMIC_POSTING_REQUIRES_SINGLE_VOUCHER',422);

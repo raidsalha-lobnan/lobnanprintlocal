@@ -117,7 +117,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     employeeAdvances,
     employeeDeductions,
     employeeIncentives,
-    debtClearings
+    debtClearings,
+    reconcilePartyOpenings,currentUser,roles
   } = useAccounting();
 
   const invoices=React.useMemo(()=>allInvoices.filter(inv=>inv.workflowStatus!=='quotation'),[allInvoices]);
@@ -2015,6 +2016,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       {/* ========================================================================= */}
       {activeReport === 'balance_sheet' && (
         <div className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
+          {roles.find(r=>r.id===currentUser.roleId)?.code==='SYS_ADMIN'&&<div className="print:hidden"><button type="button" className="border rounded p-2 text-xs font-bold text-blue-700" onClick={()=>void reconcilePartyOpenings().catch(e=>alert(String(e.message||e)))}>مطابقة وترحيل الأرصدة الافتتاحية للذمم</button></div>}
           <PrintHeader
             title="الميزانية العمومية والمركز المالي"
             subtitle={`كما في تاريخ ${new Date().toLocaleDateString('ar-SA')}`}

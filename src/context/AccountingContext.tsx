@@ -1,3 +1,4 @@
+import {buildPartyOpeningPosting,partyOpeningCommandId,signedPartyOpening,type OpeningRequest} from '../sync-next/partyOpeningPosting';
 import {nativeBalances} from '../utils/treasuryCurrencyBook';
 import {buildExpensePosting,expenseCommandId,type ExpenseOperation} from '../sync-next/expensePosting';
 import {buildTreasuryTransferPosting,treasuryTransferCommandId,type TreasuryTransferRequest} from '../sync-next/treasuryTransferPosting';
@@ -238,6 +239,7 @@ interface AccountingContextType {
   parties: Party[];
   addParty: (party: Omit<Party, 'id' | 'balance' | 'code'> & { initialBalance?: number; code?: string }) => Promise<Party>;
   updateParty: (id: string, updated: Partial<Party>) => void;
+  reconcilePartyOpenings: () => Promise<void>;
   deleteParty: (id: string) => { success: boolean; message?: string };
   selectedPartyForStatement: Party | null;
   setSelectedPartyForStatement: (party: Party | null) => void;
@@ -5400,6 +5402,22 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }));
   };
 
+  const reconcilePartyOpenings=async()=>{
+    const repo=unifiedRepoRef.current;
+    if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    const role=roles.find(r=>r.id===currentUser.roleId);
+    if(role?.code!=='SYS_ADMIN'||!hasPermission('view_accounting')||!hasPermission('add')||!hasPermission('edit'))throw Error('PARTY_OPENING_ADMIN_REQUIRED');
+    const rows=await repo.getLocalDb().listVisibleGrouped(['parties','accounts','journalEntries']);
+    if((Object.values(rows) as {pending?:boolean}[][]).flat().some(r=>r.pending))throw Error('PARTY_OPENING_WAIT_FOR_SYNC');
+    const now=new Date().toISOString(),request:OpeningRequest={kind:'reconcile',id:crypto.randomUUID(),date:now.slice(0,10),now};
+    const result=buildPartyOpeningPosting(rows,request);
+    const details=result.sources.map(p=>p.name+': '+(p.signedMinor/100).toFixed(2)+' ILS').join('\n');
+    if(!window.confirm('\u0627\u0639\u062a\u0645\u0627\u062f \u062a\u0631\u062d\u064a\u0644 \u0627\u0644\u0623\u0631\u0635\u062f\u0629 \u0627\u0644\u0627\u0641\u062a\u062a\u0627\u062d\u064a\u0629 \u0627\u0644\u0646\u0627\u0642\u0635\u0629 \u0625\u0644\u0649 \u0627\u0644\u0623\u0633\u062a\u0627\u0630 \u062f\u0648\u0646 \u062a\u063a\u064a\u064a\u0631 \u0623\u0631\u0635\u062f\u0629 \u0627\u0644\u0639\u0645\u0644\u0627\u0621?\n'+details+'\n\u0635\u0627\u0641\u064a \u062d\u0642\u0648\u0642 \u0627\u0644\u0645\u0644\u0643\u064a\u0629: '+result.equityDelta.toFixed(2)))return;
+    const expected=new Map(result.changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
+    await repo.commit(result.changes,partyOpeningCommandId(request),undefined,expected);
+    alert('\u062a\u0645 \u062d\u0641\u0638 \u0637\u0644\u0628 \u0627\u0644\u062a\u0631\u062d\u064a\u0644 \u0645\u062d\u0644\u064a\u0627\u064b. \u064a\u062c\u0628 \u0627\u0644\u062a\u0623\u0643\u062f \u0645\u0646 \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629 \u0645\u0639 \u0627\u0644\u062e\u0627\u062f\u0645.');
+  };
+
   const addParty = async (partyData: Omit<Party, 'id' | 'balance' | 'code'> & { initialBalance?: number; code?: string }): Promise<Party> => {
     // Never show an optimistic new العملاء والموردين record as saved if the local
     // durable repository has not been opened and verified.
@@ -5451,7 +5469,16 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const repository=unifiedRepoRef.current;
     if(!repository)throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
     const priceItems=mirrorPartyPrices(newParty,inventory,new Date().toISOString());
-    if(priceItems.length){
+    if(signedPartyOpening(newParty)!==0){
+      const role=roles.find(r=>r.id===currentUser.roleId);
+      if(role?.code!=='SYS_ADMIN'||!hasPermission('view_accounting')||!hasPermission('add')||!hasPermission('edit'))throw Error('PARTY_OPENING_ADMIN_REQUIRED');
+      if(priceItems.length)throw Error('PARTY_OPENING_SAVE_PRICES_SEPARATELY');
+      const rows=await repository.getLocalDb().listVisibleGrouped(['parties','accounts','journalEntries']);
+      const now=new Date().toISOString(),request:OpeningRequest={kind:'new',id:crypto.randomUUID(),date:now.slice(0,10),now,partyId:newParty.id};
+      const result=buildPartyOpeningPosting(rows,request,newParty);
+      const expected=new Map(result.changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
+      await repository.commit(result.changes,partyOpeningCommandId(request),undefined,expected);
+    }else if(priceItems.length){
       await repository.commit([{entity:'parties',id:newParty.id,value:newParty as unknown as JsonObject},
         ...priceItems.map(value=>({entity:'inventory',id:value.id,value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject}))]);
       setInventory(prev=>prev.map(row=>priceItems.find(item=>item.id===row.id)||row));
@@ -5491,6 +5518,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         ? -Math.abs(p.openingBalance||0) : Math.abs(p.openingBalance||0);
       finalMergedParty.balance=Number(((existing.balance||0)+signed(finalMergedParty)-signed(existing)).toFixed(2));
     } else finalMergedParty.balance=existing.balance;
+    if(signedPartyOpening(existing)!==signedPartyOpening(finalMergedParty)||signedPartyOpening(existing)!==0&&(existing.type!==finalMergedParty.type||existing.openingBalanceDate!==finalMergedParty.openingBalanceDate))throw Error('PARTY_OPENING_REQUIRES_DOCUMENTED_CORRECTION');
     if (isCashCustomerParty(finalMergedParty)) delete finalMergedParty.specialPrices;
     if(Object.prototype.hasOwnProperty.call(updated,'specialPrices')){
       finalMergedParty.specialPrices=updated.specialPrices||{};
@@ -10148,6 +10176,7 @@ return (
         parties,
         addParty,
         updateParty,
+        reconcilePartyOpenings,
         deleteParty,
         selectedPartyForStatement,
         setSelectedPartyForStatement,
