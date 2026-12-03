@@ -140,6 +140,21 @@ test('new expense invoice discounts, currency, initial evidence and later offici
   const initial=await get('expenses',newId);
   assert.equal(initial.invoiceNumber,'EXP-00000001');assert.equal(initial.amount,100);assert.equal(initial.subtotal,110);assert.equal(initial.remainingAmount,60);assert.equal(initial.expenseDetails[0].total,105);assert.equal(initial.paymentReceiptNote,'Initial');
   assert.equal((await get('vouchers','pay-'+newId)).expensePaymentOrigin,'initial');
+  const oldJ=await get('journalEntries','je-'+newId),oldV=await get('vouchers','pay-'+newId),oldCash=await get('treasuries',cash.id);
+  const data={category:'maintenance',beneficiary:'Updated provider',notes:'Updated notes',taxInvoiceNumber:'101',expenseDetails:[{description:'Maintenance',quantity:1,unitPrice:120,discount:5,notes:'Line note'}],overallDiscountAmount:5};
+  const revise={kind:'revise',id:newId,requestId:'revise-v2',date,data};
+  await post(revise);
+  const revised=await get('expenses',newId);
+  assert.equal(revised.amount,110);assert.equal(revised.remainingAmount,70);assert.equal(revised.baseRemainingAmount,245);assert.equal(revised.invoiceNumber,initial.invoiceNumber);assert.equal(revised.exchangeRate,3.5);assert.equal(revised.paidAmount,40);
+  assert.equal((await get('accounts','a5202')).balance,0);assert.equal((await get('accounts','a5203')).balance,385);assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,245);
+  assert.deepEqual(await get('journalEntries','je-'+newId),oldJ);assert.deepEqual(await get('vouchers','pay-'+newId),oldV);assert.deepEqual(await get('treasuries',cash.id),oldCash);
+  await assert.rejects(post({...revise,requestId:'below-paid',data:{...data,expenseDetails:[{description:'Invalid',quantity:1,unitPrice:10}],overallDiscountAmount:0}}),/EXPENSE_REVISION_BELOW_SETTLED_AMOUNT/);
+  await post({...revise,requestId:'restore-v2',data:{category:'rent',beneficiary:'Provider',notes:'Test',taxInvoiceNumber:'100',expenseDetails:draft.data.expenseDetails,overallDiscountAmount:5}});
+  const journalCount=(await snapshot()).filter(r=>r.entity==='journalEntries').length;
+  await post({...revise,requestId:'note-v2',data:{category:'rent',beneficiary:'Provider',notes:'New note only',taxInvoiceNumber:'100',expenseDetails:draft.data.expenseDetails,overallDiscountAmount:5}});
+  assert.equal((await snapshot()).filter(r=>r.entity==='journalEntries').length,journalCount);
+  assert.equal((await get('expenses',newId)).notes,'New note only');
+
   await post({kind:'settle',id:newId,requestId:'v2-second',date,payment:{...payment(60,'CASH-1102','bank_transfer'),actualRate:3.6,notes:'Bank transfer'}});
   const settled=await get('expenses',newId),v=await get('vouchers','pay-v2-second');
   assert.equal(v.expensePaymentOrigin,'settlement');assert.equal(v.voucherNumber,'PAY-00000001');assert.equal(v.paymentNotes,'Bank transfer');

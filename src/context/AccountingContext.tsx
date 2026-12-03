@@ -3,7 +3,7 @@ import {isInvoicePaymentEvidence} from '../utils/invoicePaymentEvidence';
 import {buildFinancialOpening,financialOpeningCommandId,type FinancialOpeningRequest} from '../sync-next/financialOpeningPosting';
 import {buildPartyOpeningPosting,partyOpeningCommandId,signedPartyOpening,type OpeningRequest} from '../sync-next/partyOpeningPosting';
 import {nativeBalances} from '../utils/treasuryCurrencyBook';
-import {buildExpensePosting,expenseCommandId,type ExpenseOperation} from '../sync-next/expensePosting';
+import {buildExpensePosting,expenseCommandId,type ExpenseOperation,type ExpenseRevisionData} from '../sync-next/expensePosting';
 import {buildTreasuryTransferPosting,treasuryTransferCommandId,type TreasuryTransferRequest} from '../sync-next/treasuryTransferPosting';
 import {buildEmployeeFinancialPosting,EMPLOYEE_POSTING_ENTITIES,employeePostingCommandId,type EmployeeOperation} from '../sync-next/employeeFinancialPosting';
 import {flexibleRecovery} from '../utils/employeeAdvanceRecovery';
@@ -262,6 +262,7 @@ interface AccountingContextType {
   expenses: ExpenseItem[];
   addExpense: (expense: Omit<ExpenseItem, 'id' | 'createdAt'>) => Promise<string>;
   settleExpense:(id:string,payment:{amount:number;treasuryCode:string;method:'cash'|'bank_transfer';actualRate?:number;notes?:string},date:string)=>Promise<void>;
+  reviseExpense:(id:string,data:ExpenseRevisionData)=>Promise<void>;
   reclassifyExpense:(id:string,code:string,date:string,reason:string)=>Promise<void>;
   deleteExpense: (id: string,reason:string,kind:'refund'|'entry_error',date:string,confirmed:boolean,actualRate?:number) => Promise<void>;
 
@@ -5098,6 +5099,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const id='exp-'+crypto.randomUUID();await runExpensePosting({kind:'create',id,data,payment});return id;
   };
   const settleExpense:AccountingContextType['settleExpense']=async(id,payment,date)=>runExpensePosting({kind:'settle',id,payment,date,requestId:crypto.randomUUID()});
+  const reviseExpense:AccountingContextType['reviseExpense']=async(id,data)=>runExpensePosting({kind:'revise',id,data,date:new Date().toISOString().slice(0,10),requestId:crypto.randomUUID()});
   const reclassifyExpense:AccountingContextType['reclassifyExpense']=async(id,expenseAccountCode,date,reason)=>runExpensePosting({kind:'reclassify',id,expenseAccountCode,date,reason,requestId:crypto.randomUUID()});
   const deleteExpense:AccountingContextType['deleteExpense']=async(id,reason,reversalKind,date,confirmed,actualRate)=>runExpensePosting({kind:'reverse',id,reason,reversalKind,date,confirmed,actualRate,requestId:crypto.randomUUID()});
 
@@ -10131,6 +10133,7 @@ return (
         expenses,
         addExpense,
         settleExpense,
+        reviseExpense,
         reclassifyExpense,
         deleteExpense,
         employees,

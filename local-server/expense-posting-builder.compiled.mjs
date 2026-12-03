@@ -256,7 +256,19 @@ function buildExpensePosting(rows, op, now) {
     if (!e || e.expensePostingVersion !== 1 || e.status === "reversed" || !Array.isArray(e.settlements)) fail("EXPENSE_LEGACY_OR_REVERSED_REVIEW");
     const date = dateValid(op.date, now);
     if (date < e.date || e.settlements.some((s) => s.date > date)) fail("EXPENSE_DATE_BEFORE_EXISTING_EVENT");
-    if (op.kind === "settle") put("expenses", e.id, { ...applyPayment(e, op.payment, date, op.requestId), ...marker });
+    if (op.kind === "revise") {
+      const d = op.data;
+      if (e.documentType === "purchase_invoice" || !expenseCategories[d.category] || !String(d.beneficiary || "").trim()) fail("EXPENSE_REVISION_FIELDS_INVALID");
+      const details = normalizeExpenseDetails(d.expenseDetails || []);
+      if (!details.length) fail("EXPENSE_DETAILS_REQUIRED");
+      const totals = expenseInvoiceTotals(details, d.overallDiscountAmount ?? 0), n = pos(totals.net), paid = cents(e.paidAmount), basePaid = cents(e.basePaidAmount), base = Math.round(n * (e.exchangeRate || 1)), oldBase = pos(e.baseAmount);
+      if (n < paid || base < basePaid || n === paid !== (base === basePaid)) fail("EXPENSE_REVISION_BELOW_SETTLED_AMOUNT");
+      const a = ledger(d.category === e.category ? e.expenseAccountCode : expenseCategories[d.category].code, "expense");
+      const delta = base - oldBase, oldCode = e.expenseAccountCode, newCode = a.value.code;
+      const entries = oldCode === newCode ? [cost(newCode, Math.max(delta, 0), Math.max(-delta, 0))] : [cost(oldCode, 0, oldBase), cost(newCode, base, 0)];
+      if (delta || oldCode !== newCode) journal("je-" + op.requestId, e.id, "expense", e.date, "\u062A\u0635\u062D\u064A\u062D \u0645\u0635\u0631\u0648\u0641 " + (e.invoiceNumber || e.id), [...entries, payable(Math.max(-delta, 0), Math.max(delta, 0))]);
+      put("expenses", e.id, { ...e, ...marker, expenseFormVersion: 2, expenseDetails: details, subtotal: totals.subtotal, overallDiscountAmount: totals.discount, amount: m(n), totalAmount: m(n), baseAmount: m(base), remainingAmount: m(n - paid), baseRemainingAmount: m(base - basePaid), status: n === paid ? "paid" : paid ? "partial" : "unpaid", category: d.category, categoryName: expenseCategories[d.category].label, expenseAccountCode: newCode, expenseAccountName: a.value.name, beneficiary: d.beneficiary.trim(), notes: d.notes || "", taxInvoiceNumber: d.taxInvoiceNumber });
+    } else if (op.kind === "settle") put("expenses", e.id, { ...applyPayment(e, op.payment, date, op.requestId), ...marker });
     else if (op.kind === "reclassify") {
       const a = ledger(op.expenseAccountCode, "expense");
       if (a.value.code === e.expenseAccountCode || !a.value.code.startsWith("52") || ["5201", "5298", "5299"].includes(a.value.code) || !op.reason.trim()) fail("EXPENSE_RECLASSIFICATION_INVALID");
