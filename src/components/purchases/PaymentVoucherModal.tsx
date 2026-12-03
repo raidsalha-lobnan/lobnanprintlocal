@@ -1,3 +1,4 @@
+import {OtherPaymentVoucherForm,type PaymentTarget} from './OtherPaymentVoucherForm';
 import {displayVoucherNumber} from '../../utils/voucherNumbering';
 import {isCashSupplier} from '../../utils/cashSupplier';
 import {QuickVoucherField as Q,QuickVoucherFrame} from '../TelegramVoucherFields';
@@ -55,6 +56,8 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
 
   const suppliers = parties.filter(p => (p.type === 'supplier' || p.type === 'both')&&!isCashSupplier(p));
 
+  const [paymentTarget,setPaymentTarget]=useState<PaymentTarget>('supplier');
+  useEffect(()=>{if(isOpen)setPaymentTarget('supplier');},[isOpen]);
   const [supplierId, setSupplierId] = useState<string>('');
   const [purchaseId,setPurchaseId]=useState('');
   const [voucherDate, setVoucherDate] = useState<string>(new Date().toISOString().split('T')[0]);
@@ -129,6 +132,7 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
   }, [isOpen, voucherToEdit, defaultSupplier, defaultAmount, quickTelegram, quickTelegram?null:parties, quickTelegram?null:vouchers, quickTelegram?null:settings]);
 
   if (!isOpen) return null;
+  if(!voucherToEdit&&paymentTarget!=='supplier')return <OtherPaymentVoucherForm target={paymentTarget} setTarget={setPaymentTarget} onClose={onClose}/>;
 
   const selectedSupplier = suppliers.find(s => s.id === supplierId);
   const linkedOptions=purchases.filter(p=>(p.counterpartyType||'supplier')==='supplier'&&(p.counterpartyId||p.supplierId)===supplierId&&p.currency&&p.currency!=='ILS'&&p.totalAmount-p.paidAmount>.005);
@@ -182,8 +186,10 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
    }catch(error){setQuickError(error instanceof Error?error.message:'تعذر تسجيل السند. تحقق من السجل قبل إعادة المحاولة.');}
    finally{quickBusy.current=false;setSaving(false);}
   };
+  const targetPicker=<select aria-label="نوع المستفيد" value={paymentTarget} onChange={e=>setPaymentTarget(e.target.value as PaymentTarget)} className="border rounded px-2 h-8 text-xs"><option value="supplier">مورد</option><option value="customer">عميل</option><option value="employee">موظف</option><option value="expense">مصروفات</option></select>;
   const handleSubmit=(e:React.FormEvent)=>{e.preventDefault();void quickSubmit(autoPrint);};
   if(quickTelegram)return <QuickVoucherFrame kind="payment" onClose={onClose} onSwitch={onSwitchVoucherType} footer={<><button type="button" className="qv-save" disabled={saving} onClick={()=>quickSubmit(false)}>حفظ</button><button type="button" className="qv-pdf" disabled={saving} onClick={()=>quickSubmit(true)}>حفظ ومعاينة PDF</button></>}>
+   {!voucherToEdit&&<Q wide label="نوع المستفيد">{targetPicker}</Q>}
    <Q label="التاريخ"><DateInput aria-label="تاريخ السند" value={voucherDate} onChange={e=>setVoucherDate(e.target.value)}/></Q>
    <Q label="العملة"><select aria-label="العملة" value={currencyCode} disabled={!!linkedPurchase} onChange={e=>{handleCurrencyChange(e.target.value);if(paymentMethod!=='cash')setTreasuryCode('')}}>{currencies.map(c=><option key={c.code} value={c.code}>{c.code}</option>)}</select></Q>
    <Q wide label="المورد"><AutocompleteCombobox items={suppliers.map(s=>({id:s.id,name:s.name,code:s.code}))} value={selectedSupplier?.name||''} selectedId={supplierId} onSelect={s=>handleSupplierChange(s.id)} entityType="supplier" placeholder="اسم المورد أو الكود"/></Q>
@@ -228,6 +234,7 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {!voucherToEdit&&<label className="flex items-center gap-2 text-xs font-bold">نوع المستفيد {targetPicker}</label>}
           {/* Voucher Sequential Serial Box */}
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 flex items-center justify-between">
             <div className="flex items-center gap-2">

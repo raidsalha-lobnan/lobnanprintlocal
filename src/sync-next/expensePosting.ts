@@ -1,4 +1,4 @@
-import {expenseCategories,normalizeExpenseDetails,expenseDetailsTotal} from '../utils/expenseForm';
+import {expenseCategories,normalizeExpenseDetails,expenseDetailsTotal,expenseInvoiceTotals} from '../utils/expenseForm';
 import {verifiedCurrencyIssueMinor,nativeBalances,fxJournalEffect,FX_GAIN_CODE,FX_LOSS_CODE,FX_GAIN_NAME,FX_LOSS_NAME} from '../utils/treasuryCurrencyBook';
 import type {Account,ExpenseItem,ExpenseSettlement,Treasury} from '../types';
 import {requiredTreasury,ledgerAccountForTreasury,supportsTreasuryCurrency} from '../utils/treasuryCodes';
@@ -6,7 +6,7 @@ import {validateChanges,type ProposedChange} from './types';
 export const EXPENSE_PAYABLE_CODE='2190';
 export const EXPENSE_PAYABLE_NAME='\u0645\u0635\u0631\u0648\u0641\u0627\u062a \u0645\u0633\u062a\u062d\u0642\u0629';
 export type ExpenseRows=Record<string,readonly {id:string;value:any;version?:number}[]>;
-type Payment={amount:number;treasuryCode:string;method:'cash'|'bank_transfer';actualRate?:number};
+type Payment={amount:number;treasuryCode:string;method:'cash'|'bank_transfer';actualRate?:number;notes?:string};
 export type ExpenseOperation=
  |{kind:'create';id:string;data:Omit<ExpenseItem,'id'|'createdAt'>;payment?:Payment}
  |{kind:'settle';id:string;requestId:string;payment:Payment;date:string}
@@ -79,9 +79,10 @@ export function buildExpensePosting(rows:ExpenseRows,op:ExpenseOperation,now:str
   const after=cents(balances[curr]??0)+sign*n,book=cents(t0.balance)+sign*cashBook;
   const vId=(refund?'refund-':'pay-')+id;fresh('vouchers',vId);
   const voucherNumber=(refund?'RC-EXP-':'PV-EXP-')+id;
+  if(p.notes!==undefined&&(typeof p.notes!=='string'||p.notes.length>2000))fail('EXPENSE_PAYMENT_NOTES_INVALID');
   const description=(isCorrection?'\u0639\u0643\u0633 \u0642\u064a\u062f ':refund?'\u0627\u0633\u062a\u0631\u062f\u0627\u062f ':'\u0633\u062f\u0627\u062f ')+e.expenseAccountName+' - '+e.beneficiary;
   const gl=ledgerAccountForTreasury(p.method==='cash'?'cash':'noncash');
-  put('vouchers',vId,{id:vId,voucherNumber,type:refund?'receipt':'payment',partyId:'',partyName:e.beneficiary,date,amount:m(n),baseAmount:m(actual),...(curr!=='ILS'?{expenseLiabilityRelief:m(base),cashBookAmount:m(cashBook)}:{}),currency:curr,currencySymbol:e.currencySymbol||curr,exchangeRate:rate,paymentMethod:p.method,treasuryAccountCode:t0.accountCode,accountCode:EXPENSE_PAYABLE_CODE,description,relatedDocId:e.id,relatedDocType:isCorrection?'expense_error_reversal':refund?'expense_refund':'expense_settlement',expensePostingVersion:1});
+  put('vouchers',vId,{id:vId,voucherNumber,type:refund?'receipt':'payment',partyId:'',partyName:e.beneficiary,date,amount:m(n),baseAmount:m(actual),...(curr!=='ILS'?{expenseLiabilityRelief:m(base),cashBookAmount:m(cashBook)}:{}),currency:curr,currencySymbol:e.currencySymbol||curr,exchangeRate:rate,paymentMethod:p.method,treasuryAccountCode:t0.accountCode,accountCode:EXPENSE_PAYABLE_CODE,description,...((e.expenseFormVersion===2||op.kind==='settle'&&p.notes!==undefined)&&!refund?{expensePaymentOrigin:op.kind==='create'?'initial':'settlement',paymentNotes:p.notes||''}:{}),relatedDocId:e.id,relatedDocType:isCorrection?'expense_error_reversal':refund?'expense_refund':'expense_settlement',expensePostingVersion:1});
   put('treasuries',tr.id,{...t0,balance:m(book),currencyBalances:{...balances,[curr]:m(after)},transactions:[{id:'tx-'+vId,treasuryId:t0.id,treasuryName:t0.name,date,type:refund?'deposit':'withdrawal',amount:m(n),currency:curr,currencySymbol:e.currencySymbol||curr,exchangeRate:rate,baseCurrency:'ILS',baseAmount:sign*m(cashBook),...(curr!=='ILS'?{actualBaseAmount:sign*m(actual)}:{}),balanceAfter:m(book),balanceAfterCurrency:m(after),referenceType:refund?'receipt':'payment',referenceId:vId,voucherNumber,partyName:e.beneficiary,description},...(t0.transactions||[])]});
   // Relief is historical liability value. Cash is issued at carrying cost.
   // The market-rate difference and the holding difference net into realized FX.
@@ -104,11 +105,14 @@ export function buildExpensePosting(rows:ExpenseRows,op:ExpenseOperation,now:str
   fresh('expenses',op.id);
   const d=op.data,n=pos(d.amount),date=dateValid(d.date,now),curr=d.currency||'ILS',rate=d.exchangeRate??1;
   if(!/^[A-Z]{3}$/.test(curr)||!Number.isFinite(rate)||rate<=0||curr==='ILS'&&rate!==1||!String(d.beneficiary||'').trim()||!['maintenance','rent','utilities','marketing','hospitality','supplies','other'].includes(d.category))fail('EXPENSE_FIELDS_INVALID');
-  const details=d.expenseFormVersion===1?normalizeExpenseDetails(d.expenseDetails||[]):undefined;
-  if(d.expenseFormVersion===1&&(d.expenseAccountCode!==expenseCategories[d.category].code||d.categoryName!==expenseCategories[d.category].label||details?.length&&expenseDetailsTotal(details)!==d.amount))fail('EXPENSE_CATEGORY_OR_DETAILS_MISMATCH');
+  const details=d.expenseFormVersion===1||d.expenseFormVersion===2?normalizeExpenseDetails(d.expenseDetails||[]):undefined;
+  const totals=d.expenseFormVersion===2?expenseInvoiceTotals(details||[],d.overallDiscountAmount??0):undefined;
+  if(totals&&(!details?.length||totals.net!==d.amount||totals.subtotal!==d.subtotal))fail('EXPENSE_INVOICE_TOTAL_MISMATCH');
+  if(d.expenseFormVersion===1&&details?.some(l=>l.discount!==undefined))fail('EXPENSE_DISCOUNT_REQUIRES_VERSION_2');
+  if((d.expenseFormVersion===1||d.expenseFormVersion===2)&&(d.expenseAccountCode!==expenseCategories[d.category].code||d.categoryName!==expenseCategories[d.category].label||d.expenseFormVersion===1&&details?.length&&expenseDetailsTotal(details)!==d.amount))fail('EXPENSE_CATEGORY_OR_DETAILS_MISMATCH');
   const a=ledger(d.expenseAccountCode,'expense');if(!a.value.code.startsWith('52')||['5201','5298','5299'].includes(a.value.code))fail('EXPENSE_OPERATING_ACCOUNT_REQUIRED');
   const base=Math.round(n*rate);if(base<=0)fail('EXPENSE_ZERO_BASE');
-  const e:ExpenseItem={id:op.id,date,...(d.expenseFormVersion===1?{expenseFormVersion:1 as const,expenseDetails:details}:{}),expenseAccountCode:a.value.code,expenseAccountName:a.value.name,category:d.category,categoryName:d.categoryName,beneficiary:d.beneficiary,notes:d.notes||'',taxInvoiceNumber:d.taxInvoiceNumber,amount:m(n),totalAmount:m(n),paidAmount:0,remainingAmount:m(n),baseAmount:m(base),basePaidAmount:0,baseRemainingAmount:m(base),currency:curr,currencySymbol:d.currencySymbol||curr,exchangeRate:rate,paymentMethod:'credit',treasuryAccountCode:'',treasuryName:'',createdAt:now,journalEntryId:'je-'+op.id,expensePostingVersion:1,settlements:[],status:'unpaid'};
+  const e:ExpenseItem={id:op.id,date,...(d.expenseFormVersion===1||d.expenseFormVersion===2?{expenseFormVersion:d.expenseFormVersion,expenseDetails:details}:{}),...(totals?{subtotal:totals.subtotal,overallDiscountAmount:totals.discount,paymentReceiptNote:d.paymentReceiptNote||''}:{}),expenseAccountCode:a.value.code,expenseAccountName:a.value.name,category:d.category,categoryName:d.categoryName,beneficiary:d.beneficiary,notes:d.notes||'',taxInvoiceNumber:d.taxInvoiceNumber,amount:m(n),totalAmount:m(n),paidAmount:0,remainingAmount:m(n),baseAmount:m(base),basePaidAmount:0,baseRemainingAmount:m(base),currency:curr,currencySymbol:d.currencySymbol||curr,exchangeRate:rate,paymentMethod:'credit',treasuryAccountCode:'',treasuryName:'',createdAt:now,journalEntryId:'je-'+op.id,expensePostingVersion:1,settlements:[],status:'unpaid'};
   journal(e.journalEntryId!,e.id,'expense',date,e.expenseAccountName+' - '+e.beneficiary,[cost(e.expenseAccountCode,base,0),payable(0,base)]);
   put('expenses',e.id,{...(op.payment?applyPayment(e,op.payment,date,e.id):e),...marker});
  }else{

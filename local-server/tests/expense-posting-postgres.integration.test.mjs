@@ -124,3 +124,30 @@ test('foreign expense settlement uses historical liability and cash carrying cos
  console.log('FX_EXPENSE_VERIFIED: historical 350, payment market 360, cash carrying 380, refund 370; net realized loss 10; native USD restored');
  }finally{await pool.end()}
 });
+
+test('new expense invoice discounts, currency, initial evidence and later official voucher', {skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url}),w='ci-expense-v2-'+crypto.randomUUID(),svc=new SyncService(pool);
+ const snapshot=async()=>(await svc.bootstrap(w)).records;
+ const get=async(e,id)=>(await snapshot()).find(r=>r.entity===e&&r.id===id)?.value;
+ const post=async op=>{const grouped={};for(const r of await snapshot())(grouped[r.entity]??=[]).push(r);const cmd={id:expenseCommandId(op),workspaceId:w,changes:buildExpensePosting(grouped,op,at).map(c=>({...c,expectedVersion:grouped[c.entity]?.find(r=>r.id===c.id)?.version??0}))};const r=await svc.push(w,cmd);assert.deepEqual(await svc.push(w,cmd),r)};
+ try{
+  await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+  await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[w]);
+  for(const [e,rs] of Object.entries(rows))for(const r of rs)await pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[w,e,r.id,r.value]);
+  const newId='exp-v2';
+  const draft={...create,id:newId,data:{...create.data,expenseFormVersion:2,category:'rent',categoryName:'إيجارات ومقرات',subtotal:110,overallDiscountAmount:5,amount:100,taxInvoiceNumber:'100',paymentReceiptNote:'Initial',expenseDetails:[{description:'Rent',quantity:2,unitPrice:55,gross:110,discount:5,total:105,notes:'January'}]},payment:{...payment(40),notes:'Initial'}};
+  await post(draft);
+  const initial=await get('expenses',newId);
+  assert.equal(initial.invoiceNumber,'EXP-00000001');assert.equal(initial.amount,100);assert.equal(initial.subtotal,110);assert.equal(initial.remainingAmount,60);assert.equal(initial.expenseDetails[0].total,105);assert.equal(initial.paymentReceiptNote,'Initial');
+  assert.equal((await get('vouchers','pay-'+newId)).expensePaymentOrigin,'initial');
+  await post({kind:'settle',id:newId,requestId:'v2-second',date,payment:{...payment(60,'CASH-1102','bank_transfer'),actualRate:3.6,notes:'Bank transfer'}});
+  const settled=await get('expenses',newId),v=await get('vouchers','pay-v2-second');
+  assert.equal(v.expensePaymentOrigin,'settlement');assert.equal(v.voucherNumber,'PAY-00000001');assert.equal(v.paymentNotes,'Bank transfer');
+  assert.equal(settled.settlements[1].voucherNumber,v.voucherNumber);assert.equal(settled.remainingAmount,0);assert.equal(settled.basePaidAmount,350);
+  assert.equal((await get('treasuries',bank.id)).transactions.find(t=>t.referenceId===v.id).voucherNumber,v.voucherNumber);
+  assert.equal((await get('treasuries',bank.id)).currencyBalances.USD,40);
+  assert.equal((await get('accounts','a5202')).balance,350);
+  assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,0);
+  assert.equal((await get('expenses',newId)).expenseDetails[0].notes,'January');
+ }finally{await pool.end()}
+});

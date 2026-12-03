@@ -260,8 +260,8 @@ interface AccountingContextType {
 
   // Expenses & Operating Costs (المصروفات والمصاريف التشغيلية)
   expenses: ExpenseItem[];
-  addExpense: (expense: Omit<ExpenseItem, 'id' | 'createdAt'>) => Promise<void>;
-  settleExpense:(id:string,payment:{amount:number;treasuryCode:string;method:'cash'|'bank_transfer';actualRate?:number},date:string)=>Promise<void>;
+  addExpense: (expense: Omit<ExpenseItem, 'id' | 'createdAt'>) => Promise<string>;
+  settleExpense:(id:string,payment:{amount:number;treasuryCode:string;method:'cash'|'bank_transfer';actualRate?:number;notes?:string},date:string)=>Promise<void>;
   reclassifyExpense:(id:string,code:string,date:string,reason:string)=>Promise<void>;
   deleteExpense: (id: string,reason:string,kind:'refund'|'entry_error',date:string,confirmed:boolean,actualRate?:number) => Promise<void>;
 
@@ -5094,8 +5094,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const addExpense:AccountingContextType['addExpense']=async data=>{
     const paid=data.paidAmount??(data.paymentMethod==='credit'?0:data.amount);
     if(paid<0||paid>data.amount)throw Error('EXPENSE_PAYMENT_INVALID');
-    const payment=paid>0?{amount:paid,treasuryCode:data.paymentMethod==='cash'?MAIN_CASH_TREASURY_CODE:data.treasuryAccountCode,method:data.paymentMethod==='cash'?'cash' as const:'bank_transfer' as const}:undefined;
-    await runExpensePosting({kind:'create',id:'exp-'+crypto.randomUUID(),data,payment});
+    const payment=paid>0?{amount:paid,treasuryCode:data.paymentMethod==='cash'?MAIN_CASH_TREASURY_CODE:data.treasuryAccountCode,method:data.paymentMethod==='cash'?'cash' as const:'bank_transfer' as const,...(data.expenseFormVersion===2?{notes:data.paymentReceiptNote||''}: {})}:undefined;
+    const id='exp-'+crypto.randomUUID();await runExpensePosting({kind:'create',id,data,payment});return id;
   };
   const settleExpense:AccountingContextType['settleExpense']=async(id,payment,date)=>runExpensePosting({kind:'settle',id,payment,date,requestId:crypto.randomUUID()});
   const reclassifyExpense:AccountingContextType['reclassifyExpense']=async(id,expenseAccountCode,date,reason)=>runExpensePosting({kind:'reclassify',id,expenseAccountCode,date,reason,requestId:crypto.randomUUID()});

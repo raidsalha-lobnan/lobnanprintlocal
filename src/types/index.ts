@@ -607,6 +607,7 @@ export interface Party {
 }
 
 export interface PaymentVoucher {
+  expensePaymentOrigin?: "initial"|"settlement";
   id: string;
   voucherNumber: string;
   type: 'receipt' | 'payment'; // receipt = سند قبض (استلام نقدية)، payment = سند صرف (دفع نقدية)
@@ -935,7 +936,7 @@ export interface ExpenseSettlement {
   id:string;date:string;amount:number;baseAmount:number;treasuryAccountCode:string;treasuryName:string;paymentMethod:'cash'|'bank_transfer';voucherNumber:string;
 }
 export interface ExpenseItem {
-  expenseFormVersion?:1;
+  expenseFormVersion?:1|2;
   expenseDetails?: import("../utils/expenseForm").ExpenseDetail[];
   expensePostingVersion?:1;
   baseAmount?:number;

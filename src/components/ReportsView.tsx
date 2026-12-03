@@ -796,7 +796,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
 
         const linkedDoc=['pos_sale','sale','invoice'].includes(String(tx.referenceType))?invoices.find(i=>i.id===tx.referenceId)?.invoiceNumber:tx.referenceType==='purchase'?purchases.find(p=>p.id===tx.referenceId)?.invoiceNumber:undefined;
         const sourceVoucher=rawVouchers.find(v=>v.id===tx.referenceId);
-        const docNum = linkedDoc || (sourceVoucher?displayVoucherNumber(sourceVoucher,rawVouchers):tx.voucherNumber) || tx.referenceId || tx.id.slice(0, 10);
+        const initialExpense=sourceVoucher?.expensePaymentOrigin==='initial'?expenses.find(e=>e.id===sourceVoucher.relatedDocId):undefined;
+        if(initialExpense)opLabel='دفعة ضمن فاتورة مصروف';
+        const docNum = initialExpense?.invoiceNumber || linkedDoc || (sourceVoucher?displayVoucherNumber(sourceVoucher,rawVouchers):tx.voucherNumber) || tx.referenceId || tx.id.slice(0, 10);
         const party = tx.partyName || (tx.targetTreasuryName ? `إلى/من: ${tx.targetTreasuryName}` : '-');
 
         // Deduplication tracking: Ensure an invoice is never duplicated across treasuries unless paid via two distinct receipts/vouchers
@@ -883,10 +885,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       if (!isMatch) return;
 
       const origin=invoiceVoucherOrigin(v);
+      if(v.expensePaymentOrigin==='initial'&&seenTxKeys.has(vTreasuryCode+'_'+v.id))return;
       if(origin==='revision')return;
       if(origin==='sale'&&(seenInvoiceNumbers.has(v.relatedDocId||'')||seenTxKeys.has(vTreasuryCode+'_'+(v.relatedDocId||''))))return;
       if(origin==='purchase'&&seenTxKeys.has(vTreasuryCode+'_'+(v.relatedDocId||'')))return;
-      const docNum = origin==='sale'?invoices.find(i=>i.id===v.relatedDocId)?.invoiceNumber||v.voucherNumber:origin==='purchase'?purchases.find(p=>p.id===v.relatedDocId)?.invoiceNumber||v.voucherNumber:v.voucherNumber;
+      const docNum = v.expensePaymentOrigin==='initial'?expenses.find(e=>e.id===v.relatedDocId)?.invoiceNumber||v.voucherNumber:origin==='sale'?invoices.find(i=>i.id===v.relatedDocId)?.invoiceNumber||v.voucherNumber:origin==='purchase'?purchases.find(p=>p.id===v.relatedDocId)?.invoiceNumber||v.voucherNumber:v.voucherNumber;
       if (seenTxKeys.has(`${vTreasuryCode}_${docNum}`)||seenTxKeys.has(vTreasuryCode+"_"+v.id)) return;
 
       const tObj = treasuries.find(t => t.accountCode === vTreasuryCode);
@@ -900,7 +903,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       rows.push({
         date: cleanDate,
         treasuryName: tObj?.name || 'الخزينة',
-        type: origin==='sale'?'دفعة ضمن فاتورة مبيعات':origin==='purchase'?'دفعة ضمن فاتورة مشتريات':isReceipt ? 'سند قبض' : 'سند صرف',
+        type: v.expensePaymentOrigin==='initial'?'دفعة ضمن فاتورة مصروف':origin==='sale'?'دفعة ضمن فاتورة مبيعات':origin==='purchase'?'دفعة ضمن فاتورة مشتريات':isReceipt ? 'سند قبض' : 'سند صرف',
         docNumber: docNum,
         partyName: v.partyName || '-',
         actualCurrency: curr,

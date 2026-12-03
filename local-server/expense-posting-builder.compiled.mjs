@@ -15,10 +15,18 @@ function normalizeExpenseDetails(lines) {
     if (!description || description.length > 300 || !Number.isFinite(q) || q <= 0 || !Number.isFinite(p) || p < 0 || Math.abs(p * 100 - Math.round(p * 100)) > 1e-5 || !Number.isSafeInteger(Math.round(q * p * 100))) throw Error("EXPENSE_DETAIL_INVALID");
     if (l.notes !== void 0 && (typeof l.notes !== "string" || l.notes.length > 2e3)) throw Error("EXPENSE_DETAIL_NOTES_INVALID");
     const notes = l.notes?.trim();
-    return { description, quantity: q, unitPrice: p, total: Math.round(q * p * 100) / 100, ...notes ? { notes } : {} };
+    const gross = Math.round(q * p * 100) / 100, discount = l.discount;
+    if (discount !== void 0 && (!Number.isFinite(discount) || discount < 0 || discount > gross || Math.abs(discount * 100 - Math.round(discount * 100)) > 1e-5)) throw Error("EXPENSE_LINE_DISCOUNT_INVALID");
+    return { description, quantity: q, unitPrice: p, total: Math.round((gross - (discount || 0)) * 100) / 100, ...discount !== void 0 ? { discount, gross } : {}, ...notes ? { notes } : {} };
   });
 }
 var expenseDetailsTotal = (lines) => lines.reduce((n, l) => n + Math.round(l.total * 100), 0) / 100;
+function expenseInvoiceTotals(lines, discount) {
+  const subtotal = lines.reduce((n, l) => n + Math.round((l.gross ?? l.total) * 100), 0) / 100;
+  const afterLines = expenseDetailsTotal(lines);
+  if (!Number.isFinite(discount) || discount < 0 || discount > afterLines || Math.abs(discount * 100 - Math.round(discount * 100)) > 1e-5) throw Error("EXPENSE_INVOICE_DISCOUNT_INVALID");
+  return { subtotal, lineDiscount: Math.round((subtotal - afterLines) * 100) / 100, discount, net: Math.round((afterLines - discount) * 100) / 100 };
+}
 
 // src/utils/treasuryCurrencyBook.ts
 function nativeBalances(t) {
@@ -208,9 +216,10 @@ function buildExpensePosting(rows, op, now) {
     const vId = (refund ? "refund-" : "pay-") + id;
     fresh("vouchers", vId);
     const voucherNumber = (refund ? "RC-EXP-" : "PV-EXP-") + id;
+    if (p.notes !== void 0 && (typeof p.notes !== "string" || p.notes.length > 2e3)) fail("EXPENSE_PAYMENT_NOTES_INVALID");
     const description = (isCorrection ? "\u0639\u0643\u0633 \u0642\u064A\u062F " : refund ? "\u0627\u0633\u062A\u0631\u062F\u0627\u062F " : "\u0633\u062F\u0627\u062F ") + e.expenseAccountName + " - " + e.beneficiary;
     const gl = ledgerAccountForTreasury(p.method === "cash" ? "cash" : "noncash");
-    put("vouchers", vId, { id: vId, voucherNumber, type: refund ? "receipt" : "payment", partyId: "", partyName: e.beneficiary, date, amount: m(n), baseAmount: m(actual), ...curr !== "ILS" ? { expenseLiabilityRelief: m(base), cashBookAmount: m(cashBook) } : {}, currency: curr, currencySymbol: e.currencySymbol || curr, exchangeRate: rate, paymentMethod: p.method, treasuryAccountCode: t0.accountCode, accountCode: EXPENSE_PAYABLE_CODE, description, relatedDocId: e.id, relatedDocType: isCorrection ? "expense_error_reversal" : refund ? "expense_refund" : "expense_settlement", expensePostingVersion: 1 });
+    put("vouchers", vId, { id: vId, voucherNumber, type: refund ? "receipt" : "payment", partyId: "", partyName: e.beneficiary, date, amount: m(n), baseAmount: m(actual), ...curr !== "ILS" ? { expenseLiabilityRelief: m(base), cashBookAmount: m(cashBook) } : {}, currency: curr, currencySymbol: e.currencySymbol || curr, exchangeRate: rate, paymentMethod: p.method, treasuryAccountCode: t0.accountCode, accountCode: EXPENSE_PAYABLE_CODE, description, ...(e.expenseFormVersion === 2 || op.kind === "settle" && p.notes !== void 0) && !refund ? { expensePaymentOrigin: op.kind === "create" ? "initial" : "settlement", paymentNotes: p.notes || "" } : {}, relatedDocId: e.id, relatedDocType: isCorrection ? "expense_error_reversal" : refund ? "expense_refund" : "expense_settlement", expensePostingVersion: 1 });
     put("treasuries", tr.id, { ...t0, balance: m(book), currencyBalances: { ...balances, [curr]: m(after) }, transactions: [{ id: "tx-" + vId, treasuryId: t0.id, treasuryName: t0.name, date, type: refund ? "deposit" : "withdrawal", amount: m(n), currency: curr, currencySymbol: e.currencySymbol || curr, exchangeRate: rate, baseCurrency: "ILS", baseAmount: sign * m(cashBook), ...curr !== "ILS" ? { actualBaseAmount: sign * m(actual) } : {}, balanceAfter: m(book), balanceAfterCurrency: m(after), referenceType: refund ? "receipt" : "payment", referenceId: vId, voucherNumber, partyName: e.beneficiary, description }, ...t0.transactions || []] });
     const originalFx = isCorrection ? fxJournalEffect(base - cashBook) : void 0;
     const fx = isCorrection ? originalFx ? { ...originalFx, dr: originalFx.cr, cr: originalFx.dr } : void 0 : fxJournalEffect(refund ? cashBook - base : base - cashBook);
@@ -230,13 +239,16 @@ function buildExpensePosting(rows, op, now) {
     fresh("expenses", op.id);
     const d = op.data, n = pos(d.amount), date = dateValid(d.date, now), curr = d.currency || "ILS", rate = d.exchangeRate ?? 1;
     if (!/^[A-Z]{3}$/.test(curr) || !Number.isFinite(rate) || rate <= 0 || curr === "ILS" && rate !== 1 || !String(d.beneficiary || "").trim() || !["maintenance", "rent", "utilities", "marketing", "hospitality", "supplies", "other"].includes(d.category)) fail("EXPENSE_FIELDS_INVALID");
-    const details = d.expenseFormVersion === 1 ? normalizeExpenseDetails(d.expenseDetails || []) : void 0;
-    if (d.expenseFormVersion === 1 && (d.expenseAccountCode !== expenseCategories[d.category].code || d.categoryName !== expenseCategories[d.category].label || details?.length && expenseDetailsTotal(details) !== d.amount)) fail("EXPENSE_CATEGORY_OR_DETAILS_MISMATCH");
+    const details = d.expenseFormVersion === 1 || d.expenseFormVersion === 2 ? normalizeExpenseDetails(d.expenseDetails || []) : void 0;
+    const totals = d.expenseFormVersion === 2 ? expenseInvoiceTotals(details || [], d.overallDiscountAmount ?? 0) : void 0;
+    if (totals && (!details?.length || totals.net !== d.amount || totals.subtotal !== d.subtotal)) fail("EXPENSE_INVOICE_TOTAL_MISMATCH");
+    if (d.expenseFormVersion === 1 && details?.some((l) => l.discount !== void 0)) fail("EXPENSE_DISCOUNT_REQUIRES_VERSION_2");
+    if ((d.expenseFormVersion === 1 || d.expenseFormVersion === 2) && (d.expenseAccountCode !== expenseCategories[d.category].code || d.categoryName !== expenseCategories[d.category].label || d.expenseFormVersion === 1 && details?.length && expenseDetailsTotal(details) !== d.amount)) fail("EXPENSE_CATEGORY_OR_DETAILS_MISMATCH");
     const a = ledger(d.expenseAccountCode, "expense");
     if (!a.value.code.startsWith("52") || ["5201", "5298", "5299"].includes(a.value.code)) fail("EXPENSE_OPERATING_ACCOUNT_REQUIRED");
     const base = Math.round(n * rate);
     if (base <= 0) fail("EXPENSE_ZERO_BASE");
-    const e = { id: op.id, date, ...d.expenseFormVersion === 1 ? { expenseFormVersion: 1, expenseDetails: details } : {}, expenseAccountCode: a.value.code, expenseAccountName: a.value.name, category: d.category, categoryName: d.categoryName, beneficiary: d.beneficiary, notes: d.notes || "", taxInvoiceNumber: d.taxInvoiceNumber, amount: m(n), totalAmount: m(n), paidAmount: 0, remainingAmount: m(n), baseAmount: m(base), basePaidAmount: 0, baseRemainingAmount: m(base), currency: curr, currencySymbol: d.currencySymbol || curr, exchangeRate: rate, paymentMethod: "credit", treasuryAccountCode: "", treasuryName: "", createdAt: now, journalEntryId: "je-" + op.id, expensePostingVersion: 1, settlements: [], status: "unpaid" };
+    const e = { id: op.id, date, ...d.expenseFormVersion === 1 || d.expenseFormVersion === 2 ? { expenseFormVersion: d.expenseFormVersion, expenseDetails: details } : {}, ...totals ? { subtotal: totals.subtotal, overallDiscountAmount: totals.discount, paymentReceiptNote: d.paymentReceiptNote || "" } : {}, expenseAccountCode: a.value.code, expenseAccountName: a.value.name, category: d.category, categoryName: d.categoryName, beneficiary: d.beneficiary, notes: d.notes || "", taxInvoiceNumber: d.taxInvoiceNumber, amount: m(n), totalAmount: m(n), paidAmount: 0, remainingAmount: m(n), baseAmount: m(base), basePaidAmount: 0, baseRemainingAmount: m(base), currency: curr, currencySymbol: d.currencySymbol || curr, exchangeRate: rate, paymentMethod: "credit", treasuryAccountCode: "", treasuryName: "", createdAt: now, journalEntryId: "je-" + op.id, expensePostingVersion: 1, settlements: [], status: "unpaid" };
     journal(e.journalEntryId, e.id, "expense", date, e.expenseAccountName + " - " + e.beneficiary, [cost(e.expenseAccountCode, base, 0), payable(0, base)]);
     put("expenses", e.id, { ...op.payment ? applyPayment(e, op.payment, date, e.id) : e, ...marker });
   } else {

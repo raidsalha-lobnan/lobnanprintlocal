@@ -1,3 +1,4 @@
+import {allocateVoucherNumber} from './voucher-numbering.mjs';
 import {claimNewExpense} from './expense-numbering.mjs';
 import {postNewCustomerPayment} from './atomic-customer-payment.mjs';
 import {validateNewPurchasePaymentEvidence} from './purchase-payment-evidence.mjs';
@@ -148,6 +149,8 @@ export class SyncService {
       validateNewPurchasePaymentEvidence(command);
       const purchaseClaim=await claimNewPurchase(client,workspace,command);
       const expenseClaim=await claimNewExpense(client,workspace,command,expenseFinancial,trustedMiniExpense);
+      const expenseSerials=new Map();
+      if(expenseFinancial){const settlement=command.changes.find(c=>c.entity==='vouchers'&&c.expectedVersion===0&&c.value?.expensePaymentOrigin==='settlement'&&c.value?.type==='payment');if(settlement)expenseSerials.set(settlement.id,await allocateVoucherNumber(client,workspace,'PAY'));}
       let nextInvoice=Number(ws.rows[0].next_invoice);
       const applied=[];
       const hasInventoryUpdate=command.changes.some(change=>change.entity==='inventory');
@@ -203,6 +206,11 @@ export class SyncService {
         if(change.entity==='purchases'&&!isTrustedDeletion(trustedInvoiceDeletion,change)&&old?.value?.invoiceNumber&&val?.invoiceNumber!==old.value.invoiceNumber)
           throw new InputError('OFFICIAL_PURCHASE_NUMBER_IMMUTABLE',409);
         await guardSupplierHierarchy(client,workspace,change,old?.value,val,actorId);
+        if(expenseSerials.size&&val){
+          if(change.entity==='vouchers'&&expenseSerials.has(change.id))val={...val,voucherNumber:expenseSerials.get(change.id)};
+          if(change.entity==='expenses'&&Array.isArray(val.settlements)){const settlements=val.settlements.map(x=>expenseSerials.has(x.id)?{...x,voucherNumber:expenseSerials.get(x.id)}:x);const last=settlements.at(-1);val={...val,settlements,...(last&&expenseSerials.has(last.id)?{voucherNumber:last.voucherNumber}:{})};}
+          if(change.entity==='treasuries'&&Array.isArray(val.transactions))val={...val,transactions:val.transactions.map(x=>expenseSerials.has(x.referenceId)?{...x,voucherNumber:expenseSerials.get(x.referenceId)}:x)};
+        }
         val=applyPurchaseClaim(change,val,purchaseClaim);
         if(change.entity==="expenses"&&expenseClaim?.id===change.id&&val)val={...val,invoiceNumber:expenseClaim.number};
         if(change.entity==="expenses"&&expenseFinancial&&old?.value?.invoiceNumber&&val&&val.invoiceNumber===undefined)val={...val,invoiceNumber:old.value.invoiceNumber};

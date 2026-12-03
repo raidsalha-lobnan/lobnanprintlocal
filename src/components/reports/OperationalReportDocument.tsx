@@ -50,7 +50,7 @@ export const OperationalReportDocument:React.FC<Props>=({kind,fromDate,toDate})=
     {kind==='expenses_report'&&expenseRows.map((r,i)=><tr key={r.id} className="break-inside-avoid">
      <td className={td}>{r.invoiceNumber||i+1}</td><td className={td}>{r.date}</td><td className={td}>{r.categoryName}</td>
      <td className={td}>{r.expenseAccountName}</td><td className={td}>{r.beneficiary}</td>
-     <td className={td}>{r.expenseDetails?.map(l=>l.description+' × '+l.quantity+' × '+money(l.unitPrice)+(l.notes?' ('+l.notes+')':'')).join('، ')}{r.notes&&<div className="whitespace-pre-wrap break-words">{r.notes}</div>}{!r.expenseDetails?.length&&!r.notes&&'-'}</td><td className={td}>{r.treasuryName}</td><td className={td}>{money(expenseBaseAmount(r))}</td>
+     <td className={td}>{r.expenseDetails?.map(l=>l.description+' × '+l.quantity+' × '+money(l.unitPrice)+(l.discount?' — خصم '+money(l.discount):'')+(l.notes?' ('+l.notes+')':'')).join('، ')}{r.notes&&<div className="whitespace-pre-wrap break-words">{r.notes}</div>}{!r.expenseDetails?.length&&!r.notes&&'-'}</td><td className={td}>{r.treasuryName}</td><td className={td}>{money(expenseBaseAmount(r))}</td>
     </tr>)}
    </tbody>
    <tfoot><tr className="break-inside-avoid bg-slate-100 font-bold">

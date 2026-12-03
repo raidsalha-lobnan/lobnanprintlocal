@@ -1221,7 +1221,9 @@ export const TreasuriesView: React.FC = () => {
                         const source=String(tx.referenceType);
                         const sale=['pos_sale','sale','invoice'].includes(source),purchase=source==='purchase';
                         const linkedNumber=sale?invoices.find(i=>i.id===tx.referenceId)?.invoiceNumber:purchase?purchases.find(p=>p.id===tx.referenceId)?.invoiceNumber:undefined;
-                        const printableVoucher=vouchers.find(v=>v.voucherNumber===tx.voucherNumber&&!isInvoicePaymentEvidence(v));
+                        const expenseVoucher=vouchers.find(v=>v.id===tx.referenceId&&v.expensePaymentOrigin==='initial');
+                        const expenseNumber=expenseVoucher&&expenses.find(e=>e.id===expenseVoucher.relatedDocId)?.invoiceNumber;
+                        const printableVoucher=vouchers.find(v=>v.voucherNumber===tx.voucherNumber&&!isInvoicePaymentEvidence(v)&&v.expensePaymentOrigin!=='initial');
 
                         return (
                           <tr key={`tr-tx-${tx.id || idx}-${idx}`} className="hover:bg-slate-50 transition-colors">
@@ -1251,7 +1253,7 @@ export const TreasuriesView: React.FC = () => {
                             <td className="p-2 font-sans text-slate-800">
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 <span className="line-clamp-1">{tx.description}</span>
-                                {(sale||purchase)?<span className="font-mono text-[10px] text-slate-600">{linkedNumber||tx.voucherNumber||tx.referenceId}</span>:printableVoucher && (
+                                {(sale||purchase||expenseVoucher)?<span className="font-mono text-[10px] text-slate-600">{expenseNumber||linkedNumber||tx.voucherNumber||tx.referenceId}</span>:printableVoucher && (
                                   <button
                                     type="button"
                                     onClick={() => {

@@ -29,7 +29,7 @@ export function businessVouchers(rows:readonly PaymentVoucher[],expenses:readonl
 
 /** Registers only; keep full evidence available for audits and treasury history. */
 export function independentVouchers(rows:readonly PaymentVoucher[],expenses:readonly ExpenseItem[]=[],payrolls:readonly PayrollSheet[]=[]){
- return businessVouchers(rows,expenses,payrolls).filter(v=>!isInvoicePaymentEvidence(v));
+ return businessVouchers(rows,expenses,payrolls).filter(v=>!isInvoicePaymentEvidence(v)&&v.expensePaymentOrigin!=="initial");
 }
 
 type Tx=TreasuryTransaction&{originalTransactionId?:string;cashierRevisionId?:string};
