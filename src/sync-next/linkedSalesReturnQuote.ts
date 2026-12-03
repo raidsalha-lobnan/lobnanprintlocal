@@ -1,3 +1,4 @@
+import {projectProductionMaterials} from './productionInvoicePosting';
 import type {Invoice,SalesReturn,StockMovement} from '../types';
 // Calculation only. Not a posting command. Fail closed when historic evidence is incomplete.
 type Request={itemId:string;quantity:number};
@@ -14,7 +15,7 @@ export function originalSaleStockMovements(original:Invoice,movements:StockMovem
 export function quoteLinkedSalesReturn(original:Invoice,previous:SalesReturn[],movements:StockMovement[],requested:Request[]){
  if(original.isAccountingPosted!==true||original.workflowStatus==='quotation'||original.deletedAt||original.invoiceNumber.startsWith('TEMP-'))throw Error('SALE_RETURN_SOURCE_NOT_POSTED');
  if(Number(original.additionalCharges||0)!==0)throw Error('SALE_RETURN_ADDITIONAL_CHARGES_REVIEW');
- const rows=new Map<string,{itemId:string;itemName:string;quantity:number;net:number;tax:number;cost:number}>();
+ const rows=new Map<string,{itemId:string;itemName:string;quantity:number;net:number;tax:number;cost:number;consumedCost?:number;stockDisposition?:'consumed_production'|'service'}>();
  let gross=0;
  for(const line of original.items){
   const q=line.quantity,p=line.unitPrice,d=line.discount;
@@ -34,12 +35,29 @@ export function quoteLinkedSalesReturn(original:Invoice,previous:SalesReturn[],m
   if(!proof||!proof.costJournalId||! /^[a-f0-9]{64}$/.test(proof.proofHash)||!Array.isArray(proof.movementIds)||proof.movementIds.length!==stock.length||new Set(proof.movementIds).size!==stock.length||stock.some(m=>!proof.movementIds.includes(m.id)))throw Error('SALE_RETURN_LEGACY_PROOF_INVALID');
  }
  const costByItem=new Map<string,{quantity:number;cost:number}>();
- for(const move of stock){
+ const production=original.productionCostBasis;
+ if(production){
+  const expected=projectProductionMaterials(original.items,production);
+  const actual=new Map<string,{quantity:number;cost:number}>();
+  for(const m of movements.filter(m=>m.sourceInvoiceId===original.id)){
+   const v=m as StockMovement & {approvedRevision?:boolean;internalCorrection?:boolean;correctionGroupId?:string};
+   const initial=m.type==='out_sale'&&m.referenceType==='pos_invoice';
+   const correction=String(m.referenceType)==='invoice_correction'&&v.approvedRevision&&v.internalCorrection&&v.correctionGroupId&&['in_adjustment','out_adjustment'].includes(m.type);
+   if((!initial&&!correction)||!valid(m.quantity)||m.quantity===0||m.totalValue===undefined||!valid(m.totalValue))throw Error('SALE_RETURN_PRODUCTION_EVIDENCE_INVALID');
+   const sign=m.type==='in_adjustment'?-1:1,prior=actual.get(m.itemId)||{quantity:0,cost:0};actual.set(m.itemId,{quantity:qty(prior.quantity+sign*m.quantity),cost:money(prior.cost+sign*m.totalValue)});
+  }
+  for(const r of expected.rows){const a=actual.get(r.itemId);if(!a||a.quantity!==r.quantity||a.cost!==r.totalCost)throw Error('SALE_RETURN_PRODUCTION_EVIDENCE_MISMATCH');actual.delete(r.itemId);}
+  if([...actual.values()].some(a=>a.quantity!==0||a.cost!==0))throw Error('SALE_RETURN_PRODUCTION_EXTRA_MOVEMENT');
+  for(const row of groups){const b=production[row.itemId];if(!b)throw Error('SALE_RETURN_PRODUCTION_SNAPSHOT_MISSING');
+   if(b.kind==='direct')costByItem.set(row.itemId,{quantity:row.quantity,cost:money(row.quantity*b.unitCost)});
+   else {row.stockDisposition=b.kind==='service'?'service':'consumed_production';row.consumedCost=b.kind==='service'?0:projectProductionMaterials([{itemId:row.itemId,quantity:row.quantity}],production).totalCost;costByItem.set(row.itemId,{quantity:row.quantity,cost:0});}
+  }
+ }else for(const move of stock){
   if(!rows.has(move.itemId)||!valid(move.quantity)||move.quantity===0||move.totalValue===undefined||!valid(move.totalValue))throw Error('SALE_RETURN_STOCK_EVIDENCE_INVALID');
   const old=costByItem.get(move.itemId)||{quantity:0,cost:0};
   old.quantity=qty(old.quantity+move.quantity);old.cost=money(old.cost+move.totalValue);costByItem.set(move.itemId,old);
  }
- if(costByItem.size!==evidence.physicalItemCount||money([...costByItem.values()].reduce((s,r)=>s+r.cost,0))!==money(evidence.totalCost))throw Error('SALE_RETURN_COST_EVIDENCE_MISMATCH');
+ if(!production&&(costByItem.size!==evidence.physicalItemCount||money([...costByItem.values()].reduce((s,r)=>s+r.cost,0))!==money(evidence.totalCost)))throw Error('SALE_RETURN_COST_EVIDENCE_MISMATCH');
  // Service/mixed documents, or missing warehouse evidence, need separate posting policy.
  // Do not infer physical stock or manufacture historical costs from today's inventory.
  if(costByItem.size!==groups.length)throw Error('SALE_RETURN_SERVICE_REVIEW');
@@ -81,7 +99,7 @@ export function quoteLinkedSalesReturn(original:Invoice,previous:SalesReturn[],m
   if(after>row.quantity)throw Error('SALE_RETURN_QUANTITY_EXCEEDED');
   const delta=(v:number)=>money(part(v,after,row.quantity)-part(v,before,row.quantity));
   const total=delta(row.net);
-  return {itemId:id,itemName:row.itemName,quantity:q,unitPrice:total/q,total,tax:delta(row.tax),originalCost:delta(row.cost)};
+  return {itemId:id,itemName:row.itemName,quantity:q,unitPrice:total/q,total,tax:delta(row.tax),originalCost:delta(row.cost),...(row.stockDisposition?{stockDisposition:row.stockDisposition,consumedProductionCost:delta(row.consumedCost||0)}:{})};
  });
  const subtotal=money(items.reduce((s,r)=>s+r.total,0)),taxAmount=money(items.reduce((s,r)=>s+r.tax,0)),totalAmount=money(subtotal+taxAmount),originalCost=money(items.reduce((s,r)=>s+r.originalCost,0));
  const fx=original.exchangeRate??1;

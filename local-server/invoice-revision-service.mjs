@@ -1,3 +1,4 @@
+import {preserveProductionRevisionBasis,activeProductionVersion} from './atomic-pos-builder.compiled.mjs';
 import crypto from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {InputError,validId} from './sync-domain.mjs';
@@ -214,6 +215,18 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
    });
   const distinctTender=v=>((v.cashPaidAmount||0)>0&&v.cashCurrency&&v.cashCurrency!==(v.currency||'ILS'))||((v.bankPaidAmount||0)>0&&v.bankCurrency&&v.bankCurrency!==(v.currency||'ILS'));
   if(!deleteConfirmed&&(distinctTender(invoice)||distinctTender(proposed)))throw new InputError('INVOICE_REVISION_MULTICURRENCY_TENDER_REQUIRES_REVIEW',409,{invoiceNumber:invoice.invoiceNumber,manualReviewRequired:true});
+  if(invoice.productionCostBasis){
+   if(!deleteConfirmed&&(await client.query("SELECT record_id FROM sync_records WHERE workspace=$1 AND entity='salesReturns' AND value IS NOT NULL AND value->>'invoiceId'=$2 LIMIT 1",[workspace,invoice.id])).rows.length)throw new InputError('PRODUCTION_REVISION_LINKED_RETURN_REVIEW_REQUIRED',409);
+   // The persisted original basis is authoritative. A client's new catalog costs are ignored.
+   const extra=Object.create(null);
+   for(const line of proposed.items||[]){if(Object.prototype.hasOwnProperty.call(invoice.productionCostBasis,line.itemId))continue;
+    const row=(await client.query("SELECT value FROM sync_records WHERE workspace=$1 AND entity='inventory' AND record_id=$2",[workspace,line.itemId])).rows[0]?.value;
+    const prior=row&&activeProductionVersion(row,invoice.createdAt||invoice.postedAt);
+    if(!prior)throw new InputError('PRODUCTION_REVISION_HISTORICAL_ADDITION_UNPROVEN',409,{itemId:line.itemId});
+    extra[line.itemId]=prior;
+   }
+   proposed={...proposed,productionCostBasis:preserveProductionRevisionBasis(invoice.productionCostBasis,proposed.items,extra)};
+  }else if(proposed.productionCostBasis){const {productionCostBasis:discarded,...safe}=proposed;proposed=safe;}
   try{validateProposedInvoice(proposed,{original:invoice,allowEmpty:deleteConfirmed});}
   catch(error){throw new InputError('INVOICE_REVISION_INVALID_ARITHMETIC',422,
    {reason:String(error.message)});}
@@ -227,7 +240,7 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
   try{
    plan=verifyInvoiceRevisionBaseline({invoice,proposed,journals:journalRows,movements:movementRows,allowEmptyProposed:deleteConfirmed});
   }catch(error){
-   if(deleteConfirmed)throw new InputError('INVOICE_DELETE_BASELINE_REVIEW_REQUIRED',409,{reason:String(error.message)});
+   if(deleteConfirmed||invoice.productionCostBasis)throw new InputError('INVOICE_DELETE_BASELINE_REVIEW_REQUIRED',409,{reason:String(error.message)});
    // Recover only fully evidenced failed historical edits. A recent customer
    // balance event must prove that the old-to-new debit was ALREADY applied.
    // Otherwise the legacy duplicate remains quarantined for accounting review.
@@ -320,6 +333,7 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
   const partyIds=[...new Set(plan.customerBalanceChanges.map(x=>x.partyId))];
   const itemIds=[...new Set([
    ...plan.stockDeltas.map(x=>x.itemId),
+   ...(invoice.productionCostBasis?Object.values(proposed.productionCostBasis).flatMap(b=>b.kind==='production-standard-v1'?b.components.map(c=>c.itemId):[]):[]),
    ...[...(proposed.items||[]),...(invoice.items||[])].filter(x=>!isDelivery(x))
     .map(x=>x.itemId).filter(Boolean)
   ])];

@@ -13,6 +13,9 @@ import {claimAtomicReturn,applyReturnClaim} from './return-numbering.mjs';
 import {validateAtomicReturnFromSnapshot} from './atomic-return-validation.mjs';
 import {telegramRelevantChanges} from './telegram-delivery.mjs';
 import {receiptTelegramOutboxChanges} from './telegram-receipt-format.mjs';
+import {sameProductionEvidence} from './atomic-pos-builder.compiled.mjs';
+import {validateProductionCatalogChange} from './production-catalog-validation.mjs';
+import {validateProductionSaleFromCatalog} from './production-sale-validation.mjs';
 import {validateAtomicInvoicePosting} from './atomic-invoice-posting.mjs';
 import {authoritativeAtomicSaleEffect,authoritativeAtomicStockMovement} from './atomic-pos-ledger-scope.mjs';
 import {assertStableEntitySerial,allocateAutomaticEntityCode} from './entity-identity.mjs';
@@ -123,6 +126,7 @@ export class SyncService {
       // Legacy browser balance auto-reconciliation used to send ALL 71 party
       // snapshots as independent writes. Never let stale bulk snapshots replace
       // authoritative party balances, even if their versions still match.
+      await validateProductionSaleFromCatalog(client,workspace,command);
       const expenseFinancial=await validateExpensePostingCommand(client,workspace,command,{trustedMiniPurchase:trustedMiniExpense});
       await validateTreasuryTransferCommand(client,workspace,command);
       await validatePartyOpeningCommand(client,workspace,command);
@@ -213,6 +217,7 @@ export class SyncService {
             [workspace,itemId]);
           val=authoritativeAtomicStockMovement(command,change,stock.rows[0]?.value||null);
         }
+        val=await validateProductionCatalogChange(client,workspace,change,old?.value,val);
         assertNoLegacyStockResurrection({
           entity:change.entity,oldRecord:old||null,proposed:val,
           recordId:change.id,actualVersion:actual
@@ -347,6 +352,8 @@ export class SyncService {
               existingEntryId:existing.rows[0].record_id});
         }
         if(change.entity==='invoices' && val) {
+          if(authorizedRevisionInvoiceId!==change.id&&actual>0&&!sameProductionEvidence(old?.value?.productionCostBasis,val.productionCostBasis))throw new InputError('PRODUCTION_POSTING_BASIS_IMMUTABLE',409);
+          if(actual===0&&val.productionCostBasis&&command.atomicInvoiceId!==change.id)throw new InputError('PRODUCTION_POSTING_ATOMIC_REQUIRED',409);
           // Historical provenance can only be created by the audited server
           // migration, never supplied or changed by a device sync command.
           if(val.legacyStockBasis&&!old?.value?.legacyStockBasis)

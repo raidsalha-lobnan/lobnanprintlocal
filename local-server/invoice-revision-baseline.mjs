@@ -1,9 +1,11 @@
+import {projectProductionMaterials} from './atomic-pos-builder.compiled.mjs';
 import {validateJournal} from './sync-domain.mjs';
 import {planInvoiceRevision} from './invoice-revision-plan.mjs';
 import {accountMap,financialDelta,isPhysical,minor} from './invoice-revision-ledger.mjs';
 // Preserve the proven posted COGS; round only the value of an actual
 // quantity adjustment, not every surviving invoice line at today's layout.
 export function historicalRevisionCostMinor(plan){
+ if(plan.productionRevision)return plan.currentCOGSMinor+Math.round(plan.productionRevision.totalCostDelta*100);
  return plan.currentCOGSMinor+(plan.stockDeltas||[]).reduce((sum,row)=>{
   const price=Number(plan.costByItem[row.itemId]);
   if(!Number.isFinite(price)||price<0)throw new Error('REVISION_COST_UNAVAILABLE:'+row.itemId);
@@ -91,6 +93,22 @@ export function verifyInvoiceRevisionBaseline({invoice,journals,movements,propos
  const cogsMinor=sumAccount(cogsJournals,'5101');
  if(cogsMinor<0||!Number.isSafeInteger(cogsMinor))
   throw new Error('REVISION_INVALID_POSTED_COST');
+ if(invoice.productionCostBasis){
+  const expected=projectProductionMaterials(invoice.items,invoice.productionCostBasis);
+  if(Math.round(expected.totalCost*100)!==cogsMinor)throw Error('PRODUCTION_REVISION_COGS_BASELINE_MISMATCH');
+  const observed=new Map(),owned=[];
+  for(const row of movements){const m=value(row);if(m.sourceInvoiceId!==invoice.id)continue;
+   const initial=m.referenceType==='pos_invoice'&&m.type==='out_sale';
+   const correction=m.referenceType==='invoice_correction'&&m.approvedRevision===true&&m.internalCorrection===true&&m.correctionGroupId&&['out_adjustment','in_adjustment'].includes(m.type);
+   if(!initial&&!correction)throw Error('PRODUCTION_REVISION_STOCK_EVIDENCE_INVALID');
+   if(!Number.isFinite(m.quantity)||m.quantity<=0||!Number.isFinite(m.unitPrice)||m.unitPrice<0||Math.round(m.quantity*m.unitPrice*100)!==minor(m.totalValue))throw Error('PRODUCTION_REVISION_MOVEMENT_VALUE_INVALID');
+   const sign=m.type==='in_adjustment'?-1:1,prior=observed.get(m.itemId)||{q:0,c:0};
+   observed.set(m.itemId,{q:prior.q+sign*m.quantity,c:prior.c+sign*minor(m.totalValue)});owned.push(m.id);
+  }
+  for(const row of expected.rows){const actual=observed.get(row.itemId);if(!actual||Math.abs(actual.q-row.quantity)>0.000001||actual.c!==minor(row.totalCost))throw Error('PRODUCTION_REVISION_STOCK_BASELINE_MISMATCH:'+row.itemId);observed.delete(row.itemId);}
+  if([...observed.values()].some(r=>Math.abs(r.q)>0.000001||r.c!==0))throw Error('PRODUCTION_REVISION_EXTRA_STOCK');
+  return {...plan,...finance,currentCOGSMinor:cogsMinor,expectedNextCOGSMinor:historicalRevisionCostMinor({...plan,currentCOGSMinor:cogsMinor}),costByItem:{},unpricedPhysicalIds:[],verifiedMovementIds:owned,legacyDuplicateDisplayMovementIds:[],preserveHistoricalCOGS:true};
+ }
  // Some imported invoices have one verified AR/revenue posting but never
  // received an independently identifiable COGS or stock event. The missing
  // cost is NOT evidence that it equals zero. Still, a financial-only edit can

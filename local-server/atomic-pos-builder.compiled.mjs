@@ -1,3 +1,197 @@
+// src/sync-next/productionStandardCost.ts
+var fail = (code) => {
+  throw new Error(code);
+};
+var finite = (n) => typeof n === "number" && Number.isFinite(n);
+var dateValue = (value) => {
+  const n = Date.parse(value);
+  if (!finite(n) || new Date(n).toISOString() !== value) fail("PRODUCTION_COST_INVALID_DATE");
+  return n;
+};
+var rounded = (n, digits) => {
+  const factor = 10 ** digits, scaled2 = Math.round(n * factor);
+  if (!finite(n) || !Number.isSafeInteger(scaled2)) fail("PRODUCTION_COST_PRECISION");
+  return scaled2 / factor;
+};
+function validateProductionVersion(v) {
+  if (!v.itemId || !v.versionId || !Array.isArray(v.components) || v.components.length === 0)
+    fail("PRODUCTION_COST_INVALID_VERSION");
+  dateValue(v.effectiveAt);
+  const seen = /* @__PURE__ */ new Set();
+  for (const c of v.components) {
+    if (!c.itemId || c.itemId === v.itemId || seen.has(c.itemId))
+      fail("PRODUCTION_COST_INVALID_COMPONENT");
+    if (!finite(c.inputQuantity) || c.inputQuantity <= 0 || !finite(c.outputQuantity) || c.outputQuantity <= 0 || !finite(c.standardUnitCost) || c.standardUnitCost < 0 || c.estimatedCostPerOutput !== void 0 && (!finite(c.estimatedCostPerOutput) || c.estimatedCostPerOutput < 0))
+      fail("PRODUCTION_COST_INVALID_COMPONENT_VALUE");
+    seen.add(c.itemId);
+  }
+}
+function immutableVersion(v) {
+  validateProductionVersion(v);
+  return Object.freeze({
+    itemId: v.itemId,
+    versionId: v.versionId,
+    effectiveAt: v.effectiveAt,
+    components: Object.freeze(v.components.map((c) => Object.freeze({ ...c })))
+  });
+}
+function appendProductionVersion(history, next) {
+  const v = immutableVersion(next);
+  validateHistory(history, v.itemId);
+  if (history.some((old) => old.versionId === v.versionId || dateValue(old.effectiveAt) >= dateValue(v.effectiveAt)))
+    fail("PRODUCTION_COST_VERSION_NOT_FORWARD");
+  return Object.freeze([...history.map(immutableVersion), v]);
+}
+function validateHistory(history, itemId) {
+  const ids = /* @__PURE__ */ new Set(), dates = /* @__PURE__ */ new Set();
+  for (const v of history) {
+    validateProductionVersion(v);
+    if (v.itemId !== itemId || ids.has(v.versionId) || dates.has(v.effectiveAt))
+      fail("PRODUCTION_COST_INVALID_HISTORY");
+    ids.add(v.versionId);
+    dates.add(v.effectiveAt);
+  }
+}
+function captureProductionCost(history, itemId, approvedAt) {
+  const at = dateValue(approvedAt);
+  validateHistory(history, itemId);
+  const version = history.filter((v) => dateValue(v.effectiveAt) <= at).sort((a, b) => dateValue(b.effectiveAt) - dateValue(a.effectiveAt))[0];
+  if (!version) fail("PRODUCTION_COST_NO_HISTORIC_VERSION");
+  return Object.freeze({ ...immutableVersion(version), kind: "production-standard-v1" });
+}
+function calculateProductionConsumption(snapshot, quantity) {
+  if (snapshot.kind !== "production-standard-v1") fail("PRODUCTION_COST_SNAPSHOT_REQUIRED");
+  validateProductionVersion(snapshot);
+  if (!finite(quantity) || quantity < 0) fail("PRODUCTION_COST_INVALID_QUANTITY");
+  const components = snapshot.components.map((c) => {
+    const raw = quantity * c.inputQuantity / c.outputQuantity;
+    const stockQuantity = rounded(raw, 6);
+    if (raw > 0 && stockQuantity === 0) fail("PRODUCTION_COST_BELOW_STOCK_PRECISION");
+    return {
+      itemId: c.itemId,
+      quantity: stockQuantity,
+      standardUnitCost: c.standardUnitCost,
+      totalCost: rounded(c.estimatedCostPerOutput === void 0 ? stockQuantity * c.standardUnitCost : quantity * c.estimatedCostPerOutput, 2)
+    };
+  });
+  return { components, totalCost: rounded(components.reduce((n, c) => n + c.totalCost, 0), 2) };
+}
+
+// src/sync-next/productionInvoicePosting.ts
+var fail2 = (s) => {
+  throw Error(s);
+};
+var scaled = (n, d) => {
+  const x = Math.round(n * d);
+  if (!Number.isFinite(n) || !Number.isSafeInteger(x)) fail2("PRODUCTION_POSTING_PRECISION");
+  return x;
+};
+var physical = (i) => !["services", "copy_scan"].includes(i.category || "") && !["srv-delivery", "srv-delivery-mobile"].includes(i.itemId || i.id || "") && i.barcode !== "DELIVERY";
+var canonical = (v) => Array.isArray(v) ? v.map(canonical) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== void 0).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => [k, canonical(x)])) : v;
+var sameProductionEvidence = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+function activeProductionVersion(item, at) {
+  const history = item.productionCostVersions || [];
+  if (!history.length) return void 0;
+  const time = Date.parse(at);
+  if (!Number.isFinite(time)) fail2("PRODUCTION_POSTING_DATE_INVALID");
+  for (const v of history) {
+    validateProductionVersion(v);
+    if (v.itemId !== item.id) fail2("PRODUCTION_POSTING_WRONG_RECIPE_OWNER");
+  }
+  if (!history.some((v) => Date.parse(v.effectiveAt) <= time)) return void 0;
+  return captureProductionCost(history, item.id, at);
+}
+function captureProductionSaleBasis(lines, catalog, at) {
+  const index = new Map(catalog.map((c) => [c.id, c]));
+  const ids = [...new Set(lines.map((l) => l.itemId))];
+  if (!ids.some((id) => {
+    const item = index.get(id);
+    return item && activeProductionVersion(item, at);
+  })) return void 0;
+  const basis = /* @__PURE__ */ Object.create(null);
+  let composite = false;
+  for (const id of ids) {
+    const item = index.get(id);
+    if (!item) {
+      if (lines.filter((l) => l.itemId === id).every((l) => !physical(l))) {
+        basis[id] = { kind: "service" };
+        continue;
+      }
+      fail2("PRODUCTION_POSTING_ITEM_MISSING");
+    }
+    const active = activeProductionVersion(item, at);
+    if (active) {
+      if (active.components.some((c) => {
+        const raw = index.get(c.itemId);
+        return !raw || !physical(raw) || activeProductionVersion(raw, at) !== void 0;
+      }))
+        fail2("PRODUCTION_POSTING_RAW_MATERIAL_INVALID");
+      basis[id] = active;
+      composite = true;
+    } else if (physical(item)) {
+      const cost = Number(item.purchasePrice ?? 0);
+      if (!Number.isFinite(cost) || cost < 0) fail2("PRODUCTION_POSTING_DIRECT_COST_INVALID");
+      basis[id] = { kind: "direct", unitCost: cost };
+    } else basis[id] = { kind: "service" };
+  }
+  return composite ? basis : void 0;
+}
+function projectProductionMaterials(lines, basis) {
+  const sold = /* @__PURE__ */ new Map();
+  for (const l of lines) {
+    if (!l.itemId || !Number.isFinite(l.quantity) || l.quantity <= 0 || !Object.prototype.hasOwnProperty.call(basis, l.itemId)) fail2("PRODUCTION_POSTING_SNAPSHOT_REQUIRED");
+    const q = scaled(l.quantity, 1e6);
+    if (q <= 0) fail2("PRODUCTION_POSTING_QUANTITY_INVALID");
+    sold.set(l.itemId, scaled((sold.get(l.itemId) || 0) / 1e6 + q / 1e6, 1e6));
+  }
+  const materials = /* @__PURE__ */ new Map();
+  const add = (id, quantity, cost) => {
+    const p = materials.get(id) || { quantityMinor: 0, costMinor: 0 };
+    const q = p.quantityMinor + scaled(quantity, 1e6), c = p.costMinor + scaled(cost, 100);
+    if (!Number.isSafeInteger(q) || !Number.isSafeInteger(c) || q <= 0 || c < 0) fail2("PRODUCTION_POSTING_TOTAL_INVALID");
+    materials.set(id, { quantityMinor: q, costMinor: c });
+  };
+  for (const [id, q] of sold) {
+    const s = basis[id], quantity = q / 1e6;
+    if (s.kind === "service") continue;
+    if (s.kind === "direct") {
+      if (!Number.isFinite(s.unitCost) || s.unitCost < 0) fail2("PRODUCTION_POSTING_DIRECT_COST_INVALID");
+      add(id, quantity, scaled(quantity * s.unitCost, 100) / 100);
+      continue;
+    }
+    if (s.itemId !== id) fail2("PRODUCTION_POSTING_WRONG_RECIPE_OWNER");
+    for (const c of calculateProductionConsumption(s, quantity).components) add(c.itemId, c.quantity, c.totalCost);
+  }
+  const rows = [...materials].sort(([a], [b]) => a.localeCompare(b)).map(([itemId, m]) => ({ itemId, quantity: m.quantityMinor / 1e6, totalCost: m.costMinor / 100, unitPrice: m.costMinor / 100 / (m.quantityMinor / 1e6) }));
+  return { rows, totalCost: scaled(rows.reduce((n, r) => n + r.totalCost, 0), 100) / 100 };
+}
+function preserveProductionRevisionBasis(original, proposed, historicAddition) {
+  const basis = Object.assign(/* @__PURE__ */ Object.create(null), original);
+  for (const line of proposed) {
+    if (Object.prototype.hasOwnProperty.call(basis, line.itemId)) continue;
+    if (!historicAddition || !Object.prototype.hasOwnProperty.call(historicAddition, line.itemId)) fail2("PRODUCTION_POSTING_HISTORICAL_ADDITION_UNPROVEN");
+    basis[line.itemId] = historicAddition[line.itemId];
+  }
+  return basis;
+}
+function projectProductionRevision(before, after, basis) {
+  const original = projectProductionMaterials(before, basis), next = projectProductionMaterials(after, basis);
+  const a = new Map(original.rows.map((r) => [r.itemId, r])), b = new Map(next.rows.map((r) => [r.itemId, r]));
+  const rows = [.../* @__PURE__ */ new Set([...a.keys(), ...b.keys()])].sort().map((itemId) => {
+    const old = a.get(itemId), current = b.get(itemId);
+    return {
+      itemId,
+      oldQuantity: old?.quantity || 0,
+      newQuantity: current?.quantity || 0,
+      oldCost: old?.totalCost || 0,
+      newCost: current?.totalCost || 0,
+      quantityDelta: scaled((current?.quantity || 0) - (old?.quantity || 0), 1e6) / 1e6,
+      costDelta: scaled((current?.totalCost || 0) - (old?.totalCost || 0), 100) / 100
+    };
+  }).filter((r) => r.quantityDelta !== 0 || r.costDelta !== 0);
+  return { rows, totalCostDelta: scaled(next.totalCost - original.totalCost, 100) / 100 };
+}
+
 // src/utils/subCustomerIdentity.ts
 function normalizeSubCustomerName(input) {
   return String(input || "").normalize("NFKC").replace(/[\u064B-\u065F\u0670\u0640]/g, "").replace(/[أإآٱ]/g, "\u0627").replace(/ى/g, "\u064A").replace(/\s+/g, " ").trim().toLocaleLowerCase("ar");
@@ -213,7 +407,9 @@ function buildNewAtomicPosSale(input) {
   if (baseRevenue < 0) throw new Error("POS_DELIVERY_OR_TAX_EXCEEDS_TOTAL");
   const wf = options.workflowStatus || "new";
   const posted = isInvoiceAccountingEligible(wf);
-  if (posted) for (const { item } of sold.values()) {
+  const productionCostBasis = posted ? captureProductionSaleBasis(invoiceItems, [...inventoryById.values()], now) : void 0;
+  const productionPlan = productionCostBasis ? projectProductionMaterials(invoiceItems, productionCostBasis) : void 0;
+  if (posted && !productionPlan) for (const { item } of sold.values()) {
     if (!Number.isFinite(Number(item.purchasePrice)) || Number(item.purchasePrice) <= 0)
       throw new Error("POS_PURCHASE_COST_REQUIRED: \u064A\u0631\u062C\u0649 \u062A\u062D\u062F\u064A\u062F \u062A\u0643\u0644\u0641\u0629 \u0634\u0631\u0627\u0621 \u0627\u0644\u0635\u0646\u0641 \u0642\u0628\u0644 \u0627\u0639\u062A\u0645\u0627\u062F \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629: " + item.name);
   }
@@ -274,6 +470,7 @@ function buildNewAtomicPosSale(input) {
     invoiceNumber: "TEMP-" + invoiceId,
     type: "pos",
     date,
+    ...productionCostBasis ? { productionCostBasis } : {},
     customerId,
     counterpartyType: type,
     counterpartyId: customerId,
@@ -345,10 +542,14 @@ function buildNewAtomicPosSale(input) {
   if (posted) {
     if (baseTotal <= 0) throw new Error("POS_ZERO_VALUE_POSTING_REQUIRES_MANUAL_REVIEW");
     const time = now.slice(11, 19);
-    for (const [itemId, { item, qty }] of sold) {
+    const stockPlan = productionPlan ? productionPlan.rows.map((row) => {
+      const item = inventoryById.get(row.itemId);
+      if (!item) throw Error("PRODUCTION_POSTING_RAW_MATERIAL_MISSING");
+      return { itemId: row.itemId, item, qty: row.quantity, cost: row.totalCost, price: row.unitPrice };
+    }) : [...sold].map(([itemId, { item, qty }]) => ({ itemId, item, qty, cost: money(qty * Number(item.purchasePrice || 0), "LINE_COST"), price: Number(item.purchasePrice || 0) }));
+    for (const { itemId, item, qty, cost, price } of stockPlan) {
       const previous = safe(Number(item.stockQuantity ?? 0), "PREVIOUS_STOCK");
       const after = Number((previous - qty).toFixed(6));
-      const cost = money(qty * Number(item.purchasePrice || 0), "LINE_COST");
       const id = stablePosStockMovementFromSale({ sourceInvoiceId: invoiceId, referenceNumber: invoice.invoiceNumber, itemId });
       const movement = {
         id,
@@ -362,7 +563,7 @@ function buildNewAtomicPosSale(input) {
         quantity: qty,
         balanceBefore: previous,
         balanceAfter: after,
-        unitPrice: Number(item.purchasePrice || 0),
+        unitPrice: price,
         totalValue: cost,
         referenceType: "pos_invoice",
         sourceInvoiceId: invoiceId,
@@ -417,8 +618,8 @@ function buildNewAtomicPosSale(input) {
     const cogs = money(stockMovements.reduce((s, m) => s + Number(m.value?.totalValue || 0), 0), "TOTAL_COGS");
     invoice.costPostingEvidence = {
       version: 1,
-      kind: cogs > 0 ? "posted_cogs" : sold.size > 0 ? "verified_zero_cost" : "non_stock_service",
-      physicalItemCount: sold.size,
+      kind: cogs > 0 ? "posted_cogs" : stockPlan.length > 0 ? "verified_zero_cost" : "non_stock_service",
+      physicalItemCount: stockPlan.length,
       totalCost: cogs,
       source: "atomic_pos_stock_movements"
     };
@@ -466,5 +667,12 @@ function buildNewAtomicPosSale(input) {
   return { posting, invoice };
 }
 export {
-  buildNewAtomicPosSale
+  activeProductionVersion,
+  appendProductionVersion,
+  buildNewAtomicPosSale,
+  captureProductionSaleBasis,
+  preserveProductionRevisionBasis,
+  projectProductionMaterials,
+  projectProductionRevision,
+  sameProductionEvidence
 };

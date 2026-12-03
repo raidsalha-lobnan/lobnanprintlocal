@@ -6,7 +6,7 @@ import {postAccountTransfer} from './account-transfer-posting.mjs';
 import {InputError} from './sync-domain.mjs';
 import {resolveAccess,authorizeCommand} from './access-policy.mjs';
 import {validateAtomicInvoicePosting} from './atomic-invoice-posting.mjs';
-import {buildNewAtomicPosSale} from './atomic-pos-builder.compiled.mjs';
+import {buildNewAtomicPosSale,activeProductionVersion} from './atomic-pos-builder.compiled.mjs';
 import {miniFinancialChanges,MINI_EXPENSE_CATEGORIES} from './telegram-mini-purchase-posting.mjs';
 import {miniSaleReceiptChanges} from './telegram-mini-sale-settlement.mjs';
 
@@ -420,6 +420,9 @@ export class TelegramMiniPos {
    const warehouseName=text(warehouses.rows[0].value?.name,120);
    if(!warehouseName)fail('MINI_POS_WAREHOUSE_NAME_MISSING',409);
    if(stock.rows.length!==ids.length)fail('MINI_POS_ITEM_NOT_FOUND',409);
+   const recipeTime=new Date().toISOString();
+   const rawIds=[...new Set(stock.rows.flatMap(row=>activeProductionVersion(row.value,recipeTime)?.components.map(c=>c.itemId)||[]))].filter(id=>!ids.includes(id));
+   if(rawIds.length){const raw=await client.query("SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='inventory' AND record_id=ANY($2::text[])",[this.workspace,rawIds]);if(raw.rows.length!==rawIds.length)fail('MINI_POS_RAW_MATERIAL_MISSING',409);stock.rows.push(...raw.rows);}
    const byId=new Map(stock.rows.map(row=>[row.record_id,row]));
    const selected=parties.rows.find(p=>p.record_id===body.customerId);
    const type=body.counterpartyKind;
@@ -492,7 +495,7 @@ export class TelegramMiniPos {
       count:line.count,notes:line.notes};
    });
    const {posting}=buildNewAtomicPosSale({
-    invoiceId,commandId:draftId,createdAt:new Date(draft.created_at).toISOString(),
+    invoiceId,commandId:draftId,createdAt:recipeTime,
     items:lines,customerId:body.customerId,
     customerName:selected.value.name, // immutable server-resolved counterparty
     paymentMethod:body.paymentMethod,notes:body.notes,options,

@@ -1,3 +1,6 @@
+import {captureProductionSaleBasis,projectProductionMaterials} from './productionInvoicePosting';
+export {appendProductionVersion} from './productionStandardCost';
+export {captureProductionSaleBasis,projectProductionMaterials,preserveProductionRevisionBasis,projectProductionRevision,sameProductionEvidence,activeProductionVersion} from './productionInvoicePosting';
 import type {Invoice,InventoryItem,Party,JournalEntry,StockMovement,PaymentVoucher,PaymentMethod,PosInvoiceWorkflowStatus} from '../types';
 import type {LocalView,ProposedChange,JsonObject} from './types';
 import type {AtomicInvoicePosting} from './accountingBundle';
@@ -136,7 +139,9 @@ export function buildNewAtomicPosSale(input:Inputs):{posting:AtomicInvoicePostin
   if(baseRevenue<0)throw new Error('POS_DELIVERY_OR_TAX_EXCEEDS_TOTAL');
   const wf=options.workflowStatus||'new';
   const posted=isInvoiceAccountingEligible(wf);
-  if(posted)for(const {item} of sold.values()){
+  const productionCostBasis=posted?captureProductionSaleBasis(invoiceItems,[...inventoryById.values()],now):undefined;
+  const productionPlan=productionCostBasis?projectProductionMaterials(invoiceItems,productionCostBasis):undefined;
+  if(posted&&!productionPlan)for(const {item} of sold.values()){
     if(!Number.isFinite(Number(item.purchasePrice))||Number(item.purchasePrice)<=0)
       throw new Error('POS_PURCHASE_COST_REQUIRED: يرجى تحديد تكلفة شراء الصنف قبل اعتماد الفاتورة: '+item.name);
   }
@@ -188,6 +193,7 @@ export function buildNewAtomicPosSale(input:Inputs):{posting:AtomicInvoicePostin
   }
   const invoice:Invoice={
     id:invoiceId,invoiceNumber:'TEMP-'+invoiceId,type:'pos',date,
+    ...(productionCostBasis?{productionCostBasis}:{}),
     customerId,counterpartyType:type,counterpartyId:customerId,
     employeeId:type==='employee'?customerId:undefined,
     customerName:input.customerName,items:invoiceItems,subtotal,discountTotal,
@@ -222,17 +228,17 @@ export function buildNewAtomicPosSale(input:Inputs):{posting:AtomicInvoicePostin
   if(posted){
     if(baseTotal<=0)throw new Error('POS_ZERO_VALUE_POSTING_REQUIRES_MANUAL_REVIEW');
     const time=now.slice(11,19);
-    for(const [itemId,{item,qty}] of sold){
+    const stockPlan=productionPlan?productionPlan.rows.map(row=>{const item=inventoryById.get(row.itemId);if(!item)throw Error('PRODUCTION_POSTING_RAW_MATERIAL_MISSING');return {itemId:row.itemId,item,qty:row.quantity,cost:row.totalCost,price:row.unitPrice};}):[...sold].map(([itemId,{item,qty}])=>({itemId,item,qty,cost:money(qty*Number(item.purchasePrice||0),'LINE_COST'),price:Number(item.purchasePrice||0)}));
+    for(const {itemId,item,qty,cost,price} of stockPlan){
       // Stock may already be negative: this workspace explicitly allows sales below zero.
       // Validate the previous balance as a finite number, not as a nonnegative quantity.
       const previous=safe(Number(item.stockQuantity??0),'PREVIOUS_STOCK');
       const after=Number((previous-qty).toFixed(6)); // Negative inventory is allowed.
-      const cost=money(qty*Number(item.purchasePrice||0),'LINE_COST');
       const id=stablePosStockMovementFromSale({sourceInvoiceId:invoiceId,referenceNumber:invoice.invoiceNumber,itemId});
       const movement:StockMovement={
         id,itemId,itemCode:item.code,itemName:item.name,category:item.category,
         date,time,type:'out_sale',quantity:qty,balanceBefore:previous,
-        balanceAfter:after,unitPrice:Number(item.purchasePrice||0),
+        balanceAfter:after,unitPrice:price,
         totalValue:cost,referenceType:'pos_invoice',sourceInvoiceId:invoiceId,
         referenceNumber:invoice.invoiceNumber
       };
@@ -281,8 +287,8 @@ export function buildNewAtomicPosSale(input:Inputs):{posting:AtomicInvoicePostin
     // or inapplicable to services. Do not fabricate zero-value journal lines.
     invoice.costPostingEvidence={
       version:1,
-      kind:cogs>0?'posted_cogs':sold.size>0?'verified_zero_cost':'non_stock_service',
-      physicalItemCount:sold.size,totalCost:cogs,
+      kind:cogs>0?'posted_cogs':stockPlan.length>0?'verified_zero_cost':'non_stock_service',
+      physicalItemCount:stockPlan.length,totalCost:cogs,
       source:'atomic_pos_stock_movements'
     };
     if(cogs>0){

@@ -8,6 +8,7 @@
  * reconcile historical duplications, create reversing journal entries,
  * change balances, and write the amended invoice together.
  */
+import {projectProductionMaterials,projectProductionRevision} from './atomic-pos-builder.compiled.mjs';
 const round=(v)=>Number(Number(v).toFixed(6));
 const validMoney=(v)=>Number.isFinite(v)&&Math.abs(v)<=1e12;
 const asMoney=(v,field)=>{
@@ -23,6 +24,7 @@ const asQty=(v,field)=>{
  return n;
 };
 const byStock=(invoice)=>{
+ if(invoice.productionCostBasis)return new Map(projectProductionMaterials(invoice.items,invoice.productionCostBasis).rows.map(r=>[r.itemId,r.quantity]));
  const result=new Map();
  for(const item of invoice.items||[]){
   if(!item||typeof item.itemId!=='string'||!item.itemId)
@@ -67,14 +69,15 @@ export function planInvoiceRevision(original,edited,{allowEmptyProposed=false}={
    -asMoney(original.basePaidAmount??original.paidAmount*prevRate,'old.basePaidAmount');
  const newOutstanding=asMoney(edited.baseTotalAmount??edited.totalAmount*nextRate,'new.baseTotalAmount')
    -asMoney(edited.basePaidAmount??edited.paidAmount*nextRate,'new.basePaidAmount');
- const oldMap=byStock(original),newMap=byStock(edited);
+ const productionRevision=original.productionCostBasis?projectProductionRevision(original.items,edited.items,edited.productionCostBasis||original.productionCostBasis):null;
+ const oldMap=byStock(original),newMap=byStock(original.productionCostBasis?{...edited,productionCostBasis:edited.productionCostBasis||original.productionCostBasis}:edited);
  const stockDeltas=[...new Set([...oldMap.keys(),...newMap.keys()])].map(id=>({
   itemId:id,
   oldQuantity:oldMap.get(id)||0,
   newQuantity:newMap.get(id)||0,
   // Positive: restock due to reduced sale; negative: additional issue.
   inventoryChange:round((oldMap.get(id)||0)-(newMap.get(id)||0))
- })).filter(x=>Math.abs(x.inventoryChange)>0.000001);
+ })).filter(x=>Math.abs(x.inventoryChange)>0.000001||productionRevision?.rows.some(r=>r.itemId===x.itemId));
  const oldParty=original.subCustomerId||original.customerId||null;
  const newParty=edited.subCustomerId||edited.customerId||null;
  const customerBalanceChanges=[];
@@ -95,7 +98,7 @@ export function planInvoiceRevision(original,edited,{allowEmptyProposed=false}={
   previousTotalMinor:oldTotal,nextTotalMinor:newTotal,
   totalDeltaMinor:newTotal-oldTotal,
   paymentDeltaMinor:newPaid-oldPaid,
-  stockDeltas,
+  stockDeltas,...(productionRevision?{productionRevision}:{}) ,
   customerBalanceChanges:[...grouped].filter(([,amountMinor])=>amountMinor!==0)
     .map(([partyId,amountMinor])=>({partyId,amountMinor})),
   changed:oldTotal!==newTotal||oldPaid!==newPaid||stockDeltas.length>0||

@@ -51,9 +51,10 @@ export function buildAtomicLinkedSalesReturn(input:ReturnInput){
   const account=accounts.find(a=>a.code===code);if(!account)throw Error('SALE_RETURN_ACCOUNT_MISSING '+code);
   lines.push({accountCode:code,accountName:account.name,debit,credit,description:'مرتجع مبيعات '+returnNumber});
  };
- const document={...r,postingVersion:2 as const,warehouseId:warehouse.id,baseTotalAmount:calc.baseTotalAmount,originalCost:calc.originalCost};
+ const document={...r,postingVersion:2 as const,warehouseId:warehouse.id,baseTotalAmount:calc.baseTotalAmount,originalCost:calc.originalCost,...(original.productionCostBasis?{consumedProductionCost:money(calc.items.reduce((s,i)=>s+(i.consumedProductionCost||0),0))}:{})};
  add('salesReturns',id,document);
  for(const line of calc.items){
+  if(line.stockDisposition)continue; // Printed materials have already been consumed; never invent a raw stock receipt.
   const item=inventory.find(i=>i.id===line.itemId);if(!item)throw Error('SALE_RETURN_ITEM_MISSING');
   const movement=purchaseWarehouseReceipt(item,warehouse.id,line.quantity,warehouses);
   const after=qty(item.stockQuantity+line.quantity);

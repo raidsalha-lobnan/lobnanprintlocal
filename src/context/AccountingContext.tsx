@@ -21,6 +21,7 @@ import {stablePosJournalId,stablePosStockMovementFromSale} from '../utils/posPos
 import { uploadCentralAttachment } from '../services/centralAttachmentApi';
 import { prepareSecureInvoiceDescriptionEdit } from '../sync-next/invoiceEdits';
 import { UnifiedRepository } from '../sync-next/repository';
+import {appendProductionVersion} from '../sync-next/productionStandardCost';
 import {buildNewAtomicPosSale} from '../sync-next/atomicPosSaleBuilder';
 import {enqueueAtomicInvoicePosting} from '../sync-next/accountingBundle';
 import {readPosAttempt,writePosAttempt,removePosAttempt} from '../sync-next/posAttemptStore';
@@ -228,7 +229,7 @@ interface AccountingContextType {
   addJournalEntry: (entry: Omit<JournalEntry, 'id' | 'entryNumber' | 'createdAt'>) => void;
   
   inventory: InventoryItem[];
-  addInventoryItem: (item: Omit<InventoryItem, 'id'>) => InventoryItem;
+  addInventoryItem: (item: Omit<InventoryItem, 'id'>,publishProduction?:boolean) => InventoryItem;
   updateInventoryItem: (id: string, updated: Partial<InventoryItem>) => void;
   deleteInventoryItem: (id: string) => { success: boolean; message: string };
   adjustStock: (id: string, newQuantity: number, reason: string, notes?: string) => void;
@@ -5116,7 +5117,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     pushToServerSync('stockMovements', newMovement);
   };
 
-  const addInventoryItem = (item: Omit<InventoryItem, 'id'>) => {
+  const addInventoryItem = (item: Omit<InventoryItem, 'id'>,publishProduction=false) => {
     // Never show an optimistic new الأصناف record as saved if the local
     // durable repository has not been opened and verified.
     if(!unifiedRepoRef.current)throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED: لا يمكن حفظ الأصناف قبل جاهزية قاعدة الجهاز المحلية.');
@@ -5141,7 +5142,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     );
     const automaticallySuggested = uniqueCode.toLowerCase() === proposedAutoCode.toLowerCase();
     const explicitlyAuto = (item as any)._serverAutoCode === true;
-    const newItem: InventoryItem = bindInventoryUnit({ ...item, id, code: uniqueCode, lastMovementDate: today },settings.unitsOfMeasure||[]);
+    const productionCostVersions=publishProduction&&item.productionRecipeDraft?.length?appendProductionVersion([],{itemId:id,versionId:crypto.randomUUID(),effectiveAt:new Date().toISOString(),components:item.productionRecipeDraft}):undefined;
+    const newItem: InventoryItem = bindInventoryUnit({ ...item, id, code: uniqueCode, lastMovementDate: today,...(productionCostVersions?{productionCostVersions}:{}) },settings.unitsOfMeasure||[]);
     const priceParties=mirrorItemPrices(newItem,parties);
     // The transport strips this marker at the server after allocation.
     if (isAutoOrEmpty || isDuplicate || automaticallySuggested || explicitlyAuto) {
@@ -5765,6 +5767,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       skipInvoiceAutoEnqueue?: boolean;
     }
   ): Invoice => {
+    if(items.some(l=>l.item.productionCostVersions?.length))throw Error('PRODUCTION_POSTING_ATOMIC_REQUIRED');
     // ربط العميل النقدي برمز CUST-0001
     // Reject wrong treasury routes before creating any POS invoice effect.
     if ((extraOptions?.cashPaidAmount || 0) > 0)

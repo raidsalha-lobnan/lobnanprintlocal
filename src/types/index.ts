@@ -108,6 +108,7 @@ export interface CustomerSpecialPrice {
 }
 
 export interface InventoryItem {
+  productionCostVersions?: readonly import('../sync-next/productionStandardCost').ProductionCostVersion[];
   /** Draft only: not a posting instruction until the verified production workflow is enabled. */
   productionRecipeDraft?: import('../sync-next/productionStandardCost').ProductionComponentInput[];
   id: string;
@@ -322,6 +323,7 @@ export interface InvoiceStatusLog {
 }
 
 export interface Invoice {
+  productionCostBasis?: import('../sync-next/productionInvoicePosting').ProductionSaleBasis;
   id: string;
   invoiceNumber: string;
   date: string;
@@ -541,6 +543,8 @@ export interface PurchaseReturn {
 }
 
 export interface SalesReturnItem {
+  stockDisposition?: 'consumed_production'|'service';
+  consumedProductionCost?: number;
   itemId: string;
   itemName: string;
   quantity: number;
@@ -573,6 +577,7 @@ export interface SalesReturn {
   postingVersion?:2;
   baseTotalAmount?:number;
   originalCost?:number;
+  consumedProductionCost?:number;
   warehouseId?:string;
   tempReturnNumber?:string;
   isOfficial?:boolean;

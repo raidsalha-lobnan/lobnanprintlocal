@@ -1,16 +1,17 @@
+import {projectProductionMaterials} from './atomic-pos-builder.compiled.mjs';
 import {verifyInvoiceRevisionBaseline} from './invoice-revision-baseline.mjs';
 import {accountMap,invoiceAmounts,validatePostedSalesAccounts,isPhysical,minor} from './invoice-revision-ledger.mjs';
 import {validateJournal} from './sync-domain.mjs';
 const val=r=>r.value||r;
 const active=r=>{const v=val(r);return v&&!v._deleted&&!v.deletedAt};
 export function verifiedRevisionHistory(invoice,journals,movements,returns=[]){
- if(returns.length||journals.some(r=>!active(r))||movements.some(r=>!active(r)))throw Error('REVISION_LINKED_RETURN_OR_DELETED_EVIDENCE_REVIEW');
+ if((returns.length&&!invoice.productionCostBasis)||journals.some(r=>!active(r))||movements.some(r=>!active(r)))throw Error('REVISION_LINKED_RETURN_OR_DELETED_EVIDENCE_REVIEW');
  const p=verifyInvoiceRevisionBaseline({invoice,journals,movements,proposed:invoice});
  const cost=accountMap(journals.filter(r=>val(r).referenceType==='cogs'||(val(r).referenceType==='invoice_correction'&&val(r).correctionKind==='cogs')));
  if((cost.get('1301')||0)!==-p.currentCOGSMinor||[...cost.keys()].some(k=>!['5101','1301'].includes(k)))throw Error('NET_COGS_OFFSET_MISMATCH');
  if(p.legacyCostReviewRequired)throw Error(p.legacyCostReviewReason);
  if(p.expectedNextCOGSMinor!==p.currentCOGSMinor||p.stockDeltas.length||Object.keys(p.accountDeltas).length)throw Error('NET_REVISION_NOT_ZERO');
- if(invoice.items.some(isPhysical)&&p.currentCOGSMinor<=0)throw Error('REVISED_ZERO_COST_REVIEW');
+ if(!invoice.productionCostBasis&&invoice.items.some(isPhysical)&&p.currentCOGSMinor<=0)throw Error('REVISED_ZERO_COST_REVIEW');
  return {kind:p.legacyDocumentaryCostBasis?'documentary_basis':'net_history',totalCost:p.currentCOGSMinor/100,movementIds:p.verifiedMovementIds,documentaryJournalId:p.legacyDocumentaryJournalId};
 }
 export function historicalDateOnly(invoice,journals,movements){
@@ -39,6 +40,7 @@ export function verifiedEmployeeReclassification(invoice,journals){
 }
 export function verifiedZeroCostSnapshot(invoice,linked,costs){
  const p=invoice.costPostingEvidence;
+ if(invoice.productionCostBasis){try{const expected=projectProductionMaterials(invoice.items,invoice.productionCostBasis);if(!p||p.kind!=='verified_zero_cost'||expected.totalCost!==0||costs.length||!linked.length)return false;const actual=new Map();for(const r of linked){const m=val(r);if(!active(r)||m.sourceInvoiceId!==invoice.id||!Number.isFinite(m.quantity)||m.quantity<=0||m.totalValue!==0)return false;const sign=m.type==='in_adjustment'?-1:['out_sale','out_adjustment'].includes(m.type)?1:0;if(!sign)return false;actual.set(m.itemId,(actual.get(m.itemId)||0)+sign*m.quantity);}for(const r of expected.rows){if(Math.abs((actual.get(r.itemId)||0)-r.quantity)>1e-6)return false;actual.delete(r.itemId);}return [...actual.values()].every(n=>Math.abs(n)<1e-6);}catch{return false}}
  if(!p||p.version!==1||p.kind!=='verified_zero_cost'||p.source!=='atomic_pos_stock_movements'||p.totalCost!==0||p.historicalVerified!==true||p.noCOGSJournalNeeded!==true||costs.length||!linked.length)return false;
  const ids=p.sourceMovementIds;
  if(!Array.isArray(ids)||ids.length!==linked.length||new Set(ids).size!==ids.length)return false;

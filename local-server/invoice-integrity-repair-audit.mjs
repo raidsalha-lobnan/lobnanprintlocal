@@ -1,3 +1,4 @@
+import {projectProductionMaterials} from './atomic-pos-builder.compiled.mjs';
 import {isPhysical} from './invoice-revision-ledger.mjs';
 import {assessWorkspaceRecords} from './operational-health-audit.mjs';
 import {assessFinancialChains} from './financial-chain-audit.mjs';
@@ -42,7 +43,9 @@ export function assessInvoiceCostEvidence(entities){
      salesLines.reduce((n,l)=>n+money(l.debit??0),0)!==total||
      salesLines.reduce((n,l)=>n+money(l.credit??0),0)!==total)throw Error('SALES_JOURNAL_TOTAL');
    const expected=new Map();
-   for(const line of i.items){
+   const production=i.productionCostBasis?projectProductionMaterials(i.items,i.productionCostBasis):null;
+   if(production)for(const row of production.rows)expected.set(row.itemId,qty(row.quantity));
+   else for(const line of i.items){
     if(!line.itemId||!line.category)throw Error('ITEM_CLASSIFICATION_UNPROVEN');
     if(!isPhysical(line))continue;
     expected.set(line.itemId,(expected.get(line.itemId)||0)+qty(line.quantity));
@@ -63,7 +66,7 @@ export function assessInvoiceCostEvidence(entities){
    for(const r of linked){
     const m=val(r);
     if(!expected.has(m.itemId)||actual.has(m.itemId)||!Number.isFinite(m.balanceBefore)||!Number.isFinite(m.balanceAfter)||Math.abs(m.balanceBefore-m.balanceAfter-m.quantity)>1e-5)throw Error('STOCK_LINE_UNPROVEN');
-    actual.set(m.itemId,qty(m.quantity));const n=money(m.totalValue);if(n<0)throw Error('NEGATIVE_COST');cost+=n;
+    actual.set(m.itemId,qty(m.quantity));const n=money(m.totalValue);if(production&&n!==money(production.rows.find(x=>x.itemId===m.itemId).totalCost))throw Error('PRODUCTION_STOCK_VALUE_MISMATCH');if(n<0)throw Error('NEGATIVE_COST');cost+=n;
    }
    if(expected.size!==actual.size||[...expected].some(([id,q])=>actual.get(id)!==q))throw Error('STOCK_QUANTITY_MISMATCH');
    if(cost>0){

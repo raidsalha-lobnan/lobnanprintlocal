@@ -63,7 +63,7 @@ function reverseReturn({entity,doc,row,rows,evidence,commandId,now,source}){
  if(!mapEqual(map,expected))fail('RETURN_LEDGER_NOT_PROVEN');
  const warehouses=rowValues(rows,'warehouses'),wh=warehouses.find(w=>w.id===doc.warehouseId&&w.branchId===doc.branchId&&w.status==='active');
  if(!wh)fail('RETURN_WAREHOUSE_NOT_PROVEN');
- const grouped=new Map();for(const i of doc.items){if(!i.itemId||!Number.isFinite(i.quantity)||i.quantity<=0||grouped.has(i.itemId))fail('RETURN_ITEMS_NOT_PROVEN');grouped.set(i.itemId,i.quantity);}
+ const grouped=new Map();for(const i of doc.items){if(!i.itemId||!Number.isFinite(i.quantity)||i.quantity<=0||grouped.has(i.itemId))fail('RETURN_ITEMS_NOT_PROVEN');if(sale&&source.productionCostBasis&&source.productionCostBasis[i.itemId]?.kind!=='direct'){if(!i.stockDisposition||Number(i.originalCost||0)!==0)fail('PRODUCTION_RETURN_DISPOSITION_NOT_PROVEN');continue;}grouped.set(i.itemId,i.quantity);}
  const changes=[],seen=new Set();let movementCost=0;
  for(const m of evidence.movements){
   const v=m.value,q=grouped.get(v.itemId);

@@ -1,9 +1,22 @@
+import {verifyInvoiceRevisionBaseline} from './invoice-revision-baseline.mjs';
 import {isDeepStrictEqual as eq} from 'node:util';
 const val=r=>r.value??r;
 const id=r=>r.record_id??val(r).id;
 const integer=n=>Number.isFinite(n)&&Math.abs(n*100-Math.round(n*100))<1e-5?Math.round(n*100):NaN;
 export function proveDeletedInvoice({invoiceId,tombstone,receipt,journals,stock}){
  const inv=receipt?.deletionAudit?.invoice,marker=inv?.costPostingEvidence;
+ if(tombstone&&inv?.id===invoiceId&&inv.productionCostBasis&&receipt.deletionAudit.actorId&&receipt.changes?.some(c=>c.entity==='invoices'&&c.id===invoiceId&&c.value===null)){
+  try{const owned=stock.filter(r=>val(r).sourceInvoiceId===invoiceId),js=journals.filter(r=>val(r).referenceId===invoiceId);
+   const recorded=(entity,r)=>receipt.changes.some(c=>c.entity===entity&&c.id===id(r)&&eq(c.value,val(r)));
+   const finalStock=owned.filter(r=>recorded('stockMovements',r)),finalJournals=js.filter(r=>recorded('journalEntries',r));
+   if(finalStock.some(r=>val(r).type!=='in_adjustment'||!val(r).approvedRevision||!val(r).internalCorrection)||finalJournals.some(r=>val(r).referenceType!=='invoice_correction'||!val(r).approvedRevision))return null;
+   verifyInvoiceRevisionBaseline({invoice:inv,proposed:inv,journals:js.filter(r=>!finalJournals.includes(r)),movements:owned.filter(r=>!finalStock.includes(r))});
+   const net=new Map(),q=new Map();for(const r of js)for(const l of val(r).lines){const dr=integer(l.debit??0),cr=integer(l.credit??0);if(!Number.isFinite(dr)||!Number.isFinite(cr))return null;net.set(l.accountCode,(net.get(l.accountCode)||0)+dr-cr);}
+   for(const r of owned){const m=val(r),sign=m.type==='in_adjustment'?1:-1,c=integer(m.totalValue);if(!['out_sale','out_adjustment','in_adjustment'].includes(m.type)||!Number.isFinite(c)||!Number.isFinite(m.quantity)||m.quantity<=0)return null;const p=q.get(m.itemId)||{qty:0,cost:0};q.set(m.itemId,{qty:p.qty+sign*m.quantity,cost:p.cost+sign*c});}
+   if([...net.values()].some(n=>n!==0)||[...q.values()].some(x=>Math.abs(x.qty)>1e-6||x.cost!==0))return null;
+   return {invoiceId,invoiceNumber:inv.invoiceNumber,journalIds:js.map(id),movementIds:owned.filter(r=>val(r).type!=='out_sale').map(id),originalMovementIds:owned.filter(r=>val(r).type==='out_sale').map(id),netStock:0,netLedger:0};
+  }catch{return null;}
+ }
  if(!tombstone||inv?.id!==invoiceId||marker?.source!=='verified_legacy_stock_movements'||!receipt.deletionAudit.actorId||!Array.isArray(receipt.changes)||!receipt.changes.some(c=>c.entity==='invoices'&&c.id===invoiceId&&c.value===null))return null;
  const ids=marker.recovery?.movementIds;
  if(!Array.isArray(ids)||!ids.length||new Set(ids).size!==ids.length)return null;

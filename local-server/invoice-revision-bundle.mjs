@@ -1,3 +1,4 @@
+import {projectProductionMaterials} from './atomic-pos-builder.compiled.mjs';
 import {validateJournal} from './sync-domain.mjs';
 import {computeInvoiceStockRevision} from './invoice-warehouse-stock.mjs';
 const minor=v=>{
@@ -94,7 +95,8 @@ export function buildVerifiedInvoiceRevisionBundle({
  // A warehouse correction restocks the wrong source and issues from the
  // correct warehouse. Overall stock changes only by the quantity difference.
  const warehouseChanged=invoice.warehouse!==proposed.warehouse;
- const quantities=(lines)=>{
+ const quantities=(lines,basis)=>{
+  if(basis)return new Map(projectProductionMaterials(lines,basis).rows.map(r=>[r.itemId,r.quantity]));
   const map=new Map();
   for(const line of lines||[]){
    if(['services','copy_scan'].includes(line.category)||
@@ -103,8 +105,10 @@ export function buildVerifiedInvoiceRevisionBundle({
   }
   return map;
  };
- const originalQuantities=quantities(invoice.items);
- const proposedQuantities=quantities(proposed.items);
+ const originalQuantities=quantities(invoice.items,invoice.productionCostBasis);
+ const proposedQuantities=quantities(proposed.items,proposed.productionCostBasis);
+ const productionOld=invoice.productionCostBasis?new Map(projectProductionMaterials(invoice.items,invoice.productionCostBasis).rows.map(r=>[r.itemId,r])):null;
+ const productionNext=proposed.productionCostBasis?new Map(projectProductionMaterials(proposed.items,proposed.productionCostBasis).rows.map(r=>[r.itemId,r])):null;
  const affectedIds=warehouseChanged
   ?[...new Set([...originalQuantities.keys(),...proposedQuantities.keys()])]
   :plan.stockDeltas.map(row=>row.itemId);
@@ -125,16 +129,18 @@ export function buildVerifiedInvoiceRevisionBundle({
   const stocks=stock.warehouseStocks;
   const oldKey=stock.oldWarehouseKey,newKey=stock.newWarehouseKey;
   const transfer=stock.transferred;
-  if(!transfer&&Math.abs(globalDelta)<0.000001&&!stock.normalized)continue;
-  const unitPrice=Number(plan.costByItem[itemId]);
+  const oldCost=productionOld?.get(itemId)?.totalCost||0,newCost=productionNext?.get(itemId)?.totalCost||0;
+  const costDifference=money(Math.round((newCost-oldCost)*100));
+  if(!transfer&&Math.abs(globalDelta)<0.000001&&!stock.normalized&&(!productionOld||costDifference===0))continue;
+  const unitPrice=productionOld?0:Number(plan.costByItem[itemId]);
   if(!Number.isFinite(unitPrice)||unitPrice<0)
    throw new Error('REVISION_COST_UNAVAILABLE:'+itemId);
-  const emitMovement=(kind,qty,warehouseKey,before,after,suffix)=>{
+  const emitMovement=(kind,qty,warehouseKey,before,after,suffix,exactCost)=>{
    if(qty<=0)return;
    const id='sm-'+commandId+'-'+itemId+'-'+suffix;
    changes.push({entity:'stockMovements',id,expectedVersion:0,value:{
     id,date:String(now).slice(0,10),type:kind,itemId,
-    quantity:qty,unitPrice,totalValue:money(Math.round(unitPrice*qty*100)),
+    quantity:qty,unitPrice:exactCost===undefined?unitPrice:exactCost/qty,totalValue:exactCost===undefined?money(Math.round(unitPrice*qty*100)):exactCost,
     referenceType:'invoice_correction',referenceNumber:invoice.invoiceNumber,
     sourceInvoiceId:invoice.id,correctionGroupId:group,
     internalCorrection:true,approvedRevision:true,
@@ -144,7 +150,13 @@ export function buildVerifiedInvoiceRevisionBundle({
     balanceBefore:before,balanceAfter:after
    }});
   };
-  if(transfer){
+  if(productionOld){
+   const split=transfer||(globalDelta===0&&costDifference!==0)||(globalDelta*costDifference>0);
+   if(split){
+    emitMovement('in_adjustment',oldQty,oldKey,current,Number((current+oldQty).toFixed(6)),'return',oldCost);
+    emitMovement('out_adjustment',newQty,newKey,Number((current+oldQty).toFixed(6)),next,'issue',newCost);
+   }else emitMovement(globalDelta>0?'in_adjustment':'out_adjustment',Math.abs(globalDelta),oldKey||invoice.warehouse,current,next,'difference',Math.abs(costDifference));
+  }else if(transfer){
    emitMovement('in_adjustment',oldQty,oldKey,current,
     Number((current+oldQty).toFixed(6)),'return');
    emitMovement('out_adjustment',newQty,newKey,
@@ -188,6 +200,7 @@ export function buildVerifiedInvoiceRevisionBundle({
       sum+(c.value.type==='out_adjustment'?1:-1)*minor(c.value.totalValue),0)
   : plan.expectedNextCOGSMinor-plan.currentCOGSMinor;
  // Never post a cost reversal that exceeds the verified original cost.
+ if(plan.productionRevision&&costDelta!==Math.round(plan.productionRevision.totalCostDelta*100))throw Error('PRODUCTION_REVISION_COST_DELTA_MISMATCH');
  if(plan.preserveHistoricalCOGS&&plan.currentCOGSMinor+costDelta<0)
   throw new Error('REVISION_HISTORICAL_COST_ROUNDING_REVIEW_REQUIRED');
  const cogs=journal('je-'+commandId+'-cogs',invoice,group,'cogs',

@@ -1,3 +1,4 @@
+import {verifiedProductionProjection} from './production-sale-validation.mjs';
 import {InputError,validateJournal} from './sync-domain.mjs';
 import {validateMiniSaleReceiptBundle} from './telegram-mini-sale-settlement.mjs';
 
@@ -61,6 +62,7 @@ export function validateAtomicInvoicePosting(command){
   if(subtotal<discount||subtotal-discount+tax+charges!==cents(invoice.totalAmount,'TOTAL'))
     fail('ATOMIC_POSTING_INVOICE_TOTAL_COMPONENTS_MISMATCH');
 
+  const projection=verifiedProductionProjection(invoice);
   const expectedPhysical=new Map(),deliveryProducts=new Set(['srv-delivery','srv-delivery-mobile']);
   for(const line of invoice.items){
     const id=line?.itemId;
@@ -71,10 +73,11 @@ export function validateAtomicInvoicePosting(command){
     const lineDiscount=cents(line.discount??0,'LINE_DISCOUNT');
     if(lineDiscount>Math.round(quantity*price*100))
       fail('ATOMIC_POSTING_INVALID_LINE_DISCOUNT');
-    if(line.category!=='services'&&line.category!=='copy_scan'&&!deliveryProducts.has(id)){
+    if(!projection&&line.category!=='services'&&line.category!=='copy_scan'&&!deliveryProducts.has(id)){
       expectedPhysical.set(id,(expectedPhysical.get(id)||0)+quantity);
     }
   }
+  if(projection)for(const row of projection.rows)expectedPhysical.set(row.itemId,row.quantity);
   const revenue=journals.filter(c=>c.value?.referenceType==='pos_invoice'&&c.value?.referenceId===invoiceId);
   const cogs=journals.filter(c=>c.value?.referenceType==='cogs'&&c.value?.referenceId===invoiceId);
   if(revenue.length!==1)fail('ATOMIC_POSTING_REVENUE_REQUIRED_ONCE');
@@ -144,6 +147,7 @@ export function validateAtomicInvoicePosting(command){
     if(amount<=0||!physical.has(m.itemId))
       fail('ATOMIC_POSTING_STOCK_ITEM_NOT_IN_INVOICE');
     aggregated.set(m.itemId,(aggregated.get(m.itemId)||0)+amount);
+    if(projection){const row=projection.rows.find(r=>r.itemId===m.itemId);if(!row||cents(m.totalValue??0,'STOCK_COST')!==cents(row.totalCost)||Math.abs(m.unitPrice-row.unitPrice)>0.000001)fail('PRODUCTION_POSTING_MOVEMENT_COST_MISMATCH');}
     cost+=cents(m.totalValue??0,'STOCK_COST');
     if(!Number.isFinite(m.balanceBefore)||!Number.isFinite(m.balanceAfter)||
        Math.abs((m.balanceBefore-m.balanceAfter)-amount)>0.00001)

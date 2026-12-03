@@ -1,5 +1,5 @@
 import {ProductionRecipeDraftEditor} from './ProductionRecipeDraftEditor';
-import {validateProductionVersion,type ProductionComponentInput} from '../sync-next/productionStandardCost';
+import {appendProductionVersion,validateProductionVersion,type ProductionComponentInput} from '../sync-next/productionStandardCost';
 import {UnitsOfMeasureSettings} from './settings/UnitsOfMeasureSettings';
 import {resolveInventoryUnit} from '../utils/catalogUnitIdentity';
 import {itemCustomerPriceRows} from '../utils/customerItemPricing';
@@ -63,7 +63,7 @@ import {
 
 export const InventoryView: React.FC = () => {
   const {
-    inventory,
+    inventory,currentUser,roles,
     addInventoryItem,
     deleteInventoryItem,
     updateInventoryItem,
@@ -161,6 +161,8 @@ export const InventoryView: React.FC = () => {
   const [formUnit, setFormUnit] = useState('حبة');
   const [formPurchasePrice, setFormPurchasePrice] = useState<number | string>('');
   const [formProductionDraft,setFormProductionDraft]=useState<ProductionComponentInput[]>([]);
+  const [publishProduction,setPublishProduction]=useState(true);
+  const canPublishProduction=['SYS_ADMIN','GEN_MGR'].includes(roles.find(r=>r.id===currentUser?.roleId)?.code||'');
   const [formSellingPrice, setFormSellingPrice] = useState<number | string>('');
   const [formSellingPrice2, setFormSellingPrice2] = useState<number | string>('');
   const [formSellingPrice3, setFormSellingPrice3] = useState<number | string>('');
@@ -458,6 +460,7 @@ export const InventoryView: React.FC = () => {
     setFormUnit(defaultUnit?.symbol || defaultUnit?.name || '');
     setFormPurchasePrice('');
     setFormProductionDraft([]);
+    setPublishProduction(true);
     setFormSellingPrice('');
     setFormSellingPrice2('');
     setFormSellingPrice3('');
@@ -534,6 +537,7 @@ export const InventoryView: React.FC = () => {
     setFormUnit(it.unit);
     setFormPurchasePrice(it.purchasePrice);
     setFormProductionDraft((it.productionRecipeDraft||[]).map(c=>({...c})));
+    setPublishProduction(true);
     setFormSellingPrice(it.sellingPrice);
     setFormSellingPrice2(it.sellingPrice2 !== undefined && it.sellingPrice2 > 0 ? it.sellingPrice2 : '');
     setFormCustomerSpecialPrices(itemCustomerPriceRows(it,customers));
@@ -613,6 +617,12 @@ export const InventoryView: React.FC = () => {
         return;
       }
     }
+    const latestProduction=editingItem?.productionCostVersions?.slice(-1)[0];
+    const shouldPublish=canPublishProduction&&publishProduction&&formProductionDraft.length>0&&JSON.stringify(formProductionDraft)!==JSON.stringify(latestProduction?.components||[]);
+    if(shouldPublish&&typeof navigator!=='undefined'&&!navigator.onLine){alert('اعتماد تكلفة إنتاج جديدة يتطلب اتصالًا بالخادم. احفظها كمسودة أو أعد الاتصال.');return;}
+    if(shouldPublish&&formProductionDraft.some(c=>inventory.find(raw=>raw.id===c.itemId)?.productionCostVersions?.length)){alert('لا يمكن استعمال صنف مركب كخامة. اختر خامة مباشرة.');return;}
+    let versionPatch={};
+    if(shouldPublish&&editingItem){try{versionPatch={productionCostVersions:appendProductionVersion(editingItem.productionCostVersions||[],{itemId:editingItem.id,versionId:crypto.randomUUID(),effectiveAt:new Date().toISOString(),components:formProductionDraft})};}catch(e){alert(String(e));return;}}
     const productionDraftPatch=JSON.stringify(formProductionDraft)===JSON.stringify(editingItem?.productionRecipeDraft||[])
       ?{}:{productionRecipeDraft:formProductionDraft.map(c=>({...c}))};
     if (!allCategories.some(category => category.id === formCategory)) {
@@ -654,7 +664,7 @@ export const InventoryView: React.FC = () => {
 
     if (editingItem) {
       updateInventoryItem(editingItem.id, {
-        ...productionDraftPatch,
+        ...productionDraftPatch,...versionPatch,
         name: formName,
         code: trimmedCode,
         barcode: formBarcode.trim(),
@@ -704,7 +714,7 @@ export const InventoryView: React.FC = () => {
         imageUrl: formImageUrl.trim() || undefined,
         isFavorite: formIsFavorite,
         isRawMaterial: formCategory === 'print_raw'
-      });
+      },shouldPublish);
       finishMasterForm('item', createdItem.id);
     }
     setShowAddModal(false);
@@ -1658,7 +1668,7 @@ export const InventoryView: React.FC = () => {
                 </div>
               </div>
 
-              <ProductionRecipeDraftEditor itemId={editingItem?.id} inventory={inventory} value={formProductionDraft} onChange={setFormProductionDraft} sellingPrice={Number(formSellingPrice)||0}/>
+              <ProductionRecipeDraftEditor itemId={editingItem?.id} inventory={inventory} value={formProductionDraft} onChange={setFormProductionDraft} sellingPrice={Number(formSellingPrice)||0} activeVersion={editingItem?.productionCostVersions?.slice(-1)[0]} canPublish={canPublishProduction} publish={publishProduction} onPublish={setPublishProduction}/>
               {/* سعر خاص لعميل معين */}
               <div className="bg-amber-50/60 rounded-xl p-3 border border-amber-200 space-y-2.5">
                 <div className="flex items-center justify-between">

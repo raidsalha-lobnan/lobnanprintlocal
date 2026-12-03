@@ -11,6 +11,91 @@ function nativeBalances(t) {
   return { [t.currency || "ILS"]: t.balance };
 }
 
+// src/sync-next/productionStandardCost.ts
+var fail = (code) => {
+  throw new Error(code);
+};
+var finite = (n) => typeof n === "number" && Number.isFinite(n);
+var dateValue = (value) => {
+  const n = Date.parse(value);
+  if (!finite(n) || new Date(n).toISOString() !== value) fail("PRODUCTION_COST_INVALID_DATE");
+  return n;
+};
+var rounded = (n, digits) => {
+  const factor = 10 ** digits, scaled2 = Math.round(n * factor);
+  if (!finite(n) || !Number.isSafeInteger(scaled2)) fail("PRODUCTION_COST_PRECISION");
+  return scaled2 / factor;
+};
+function validateProductionVersion(v) {
+  if (!v.itemId || !v.versionId || !Array.isArray(v.components) || v.components.length === 0)
+    fail("PRODUCTION_COST_INVALID_VERSION");
+  dateValue(v.effectiveAt);
+  const seen = /* @__PURE__ */ new Set();
+  for (const c of v.components) {
+    if (!c.itemId || c.itemId === v.itemId || seen.has(c.itemId))
+      fail("PRODUCTION_COST_INVALID_COMPONENT");
+    if (!finite(c.inputQuantity) || c.inputQuantity <= 0 || !finite(c.outputQuantity) || c.outputQuantity <= 0 || !finite(c.standardUnitCost) || c.standardUnitCost < 0 || c.estimatedCostPerOutput !== void 0 && (!finite(c.estimatedCostPerOutput) || c.estimatedCostPerOutput < 0))
+      fail("PRODUCTION_COST_INVALID_COMPONENT_VALUE");
+    seen.add(c.itemId);
+  }
+}
+function calculateProductionConsumption(snapshot, quantity) {
+  if (snapshot.kind !== "production-standard-v1") fail("PRODUCTION_COST_SNAPSHOT_REQUIRED");
+  validateProductionVersion(snapshot);
+  if (!finite(quantity) || quantity < 0) fail("PRODUCTION_COST_INVALID_QUANTITY");
+  const components = snapshot.components.map((c) => {
+    const raw = quantity * c.inputQuantity / c.outputQuantity;
+    const stockQuantity = rounded(raw, 6);
+    if (raw > 0 && stockQuantity === 0) fail("PRODUCTION_COST_BELOW_STOCK_PRECISION");
+    return {
+      itemId: c.itemId,
+      quantity: stockQuantity,
+      standardUnitCost: c.standardUnitCost,
+      totalCost: rounded(c.estimatedCostPerOutput === void 0 ? stockQuantity * c.standardUnitCost : quantity * c.estimatedCostPerOutput, 2)
+    };
+  });
+  return { components, totalCost: rounded(components.reduce((n, c) => n + c.totalCost, 0), 2) };
+}
+
+// src/sync-next/productionInvoicePosting.ts
+var fail2 = (s) => {
+  throw Error(s);
+};
+var scaled = (n, d) => {
+  const x = Math.round(n * d);
+  if (!Number.isFinite(n) || !Number.isSafeInteger(x)) fail2("PRODUCTION_POSTING_PRECISION");
+  return x;
+};
+function projectProductionMaterials(lines, basis) {
+  const sold = /* @__PURE__ */ new Map();
+  for (const l of lines) {
+    if (!l.itemId || !Number.isFinite(l.quantity) || l.quantity <= 0 || !Object.prototype.hasOwnProperty.call(basis, l.itemId)) fail2("PRODUCTION_POSTING_SNAPSHOT_REQUIRED");
+    const q = scaled(l.quantity, 1e6);
+    if (q <= 0) fail2("PRODUCTION_POSTING_QUANTITY_INVALID");
+    sold.set(l.itemId, scaled((sold.get(l.itemId) || 0) / 1e6 + q / 1e6, 1e6));
+  }
+  const materials = /* @__PURE__ */ new Map();
+  const add = (id, quantity, cost) => {
+    const p = materials.get(id) || { quantityMinor: 0, costMinor: 0 };
+    const q = p.quantityMinor + scaled(quantity, 1e6), c = p.costMinor + scaled(cost, 100);
+    if (!Number.isSafeInteger(q) || !Number.isSafeInteger(c) || q <= 0 || c < 0) fail2("PRODUCTION_POSTING_TOTAL_INVALID");
+    materials.set(id, { quantityMinor: q, costMinor: c });
+  };
+  for (const [id, q] of sold) {
+    const s = basis[id], quantity = q / 1e6;
+    if (s.kind === "service") continue;
+    if (s.kind === "direct") {
+      if (!Number.isFinite(s.unitCost) || s.unitCost < 0) fail2("PRODUCTION_POSTING_DIRECT_COST_INVALID");
+      add(id, quantity, scaled(quantity * s.unitCost, 100) / 100);
+      continue;
+    }
+    if (s.itemId !== id) fail2("PRODUCTION_POSTING_WRONG_RECIPE_OWNER");
+    for (const c of calculateProductionConsumption(s, quantity).components) add(c.itemId, c.quantity, c.totalCost);
+  }
+  const rows = [...materials].sort(([a], [b]) => a.localeCompare(b)).map(([itemId, m]) => ({ itemId, quantity: m.quantityMinor / 1e6, totalCost: m.costMinor / 100, unitPrice: m.costMinor / 100 / (m.quantityMinor / 1e6) }));
+  return { rows, totalCost: scaled(rows.reduce((n, r) => n + r.totalCost, 0), 100) / 100 };
+}
+
 // src/sync-next/linkedSalesReturnQuote.ts
 var money = (n) => {
   if (!Number.isFinite(n)) throw Error("SALE_RETURN_VALUE_INVALID");
@@ -51,14 +136,42 @@ function quoteLinkedSalesReturn(original, previous, movements, requested) {
     if (!proof || !proof.costJournalId || !/^[a-f0-9]{64}$/.test(proof.proofHash) || !Array.isArray(proof.movementIds) || proof.movementIds.length !== stock.length || new Set(proof.movementIds).size !== stock.length || stock.some((m) => !proof.movementIds.includes(m.id))) throw Error("SALE_RETURN_LEGACY_PROOF_INVALID");
   }
   const costByItem = /* @__PURE__ */ new Map();
-  for (const move of stock) {
+  const production = original.productionCostBasis;
+  if (production) {
+    const expected = projectProductionMaterials(original.items, production);
+    const actual = /* @__PURE__ */ new Map();
+    for (const m of movements.filter((m2) => m2.sourceInvoiceId === original.id)) {
+      const v = m;
+      const initial = m.type === "out_sale" && m.referenceType === "pos_invoice";
+      const correction = String(m.referenceType) === "invoice_correction" && v.approvedRevision && v.internalCorrection && v.correctionGroupId && ["in_adjustment", "out_adjustment"].includes(m.type);
+      if (!initial && !correction || !valid(m.quantity) || m.quantity === 0 || m.totalValue === void 0 || !valid(m.totalValue)) throw Error("SALE_RETURN_PRODUCTION_EVIDENCE_INVALID");
+      const sign = m.type === "in_adjustment" ? -1 : 1, prior2 = actual.get(m.itemId) || { quantity: 0, cost: 0 };
+      actual.set(m.itemId, { quantity: qty(prior2.quantity + sign * m.quantity), cost: money(prior2.cost + sign * m.totalValue) });
+    }
+    for (const r of expected.rows) {
+      const a = actual.get(r.itemId);
+      if (!a || a.quantity !== r.quantity || a.cost !== r.totalCost) throw Error("SALE_RETURN_PRODUCTION_EVIDENCE_MISMATCH");
+      actual.delete(r.itemId);
+    }
+    if ([...actual.values()].some((a) => a.quantity !== 0 || a.cost !== 0)) throw Error("SALE_RETURN_PRODUCTION_EXTRA_MOVEMENT");
+    for (const row of groups) {
+      const b = production[row.itemId];
+      if (!b) throw Error("SALE_RETURN_PRODUCTION_SNAPSHOT_MISSING");
+      if (b.kind === "direct") costByItem.set(row.itemId, { quantity: row.quantity, cost: money(row.quantity * b.unitCost) });
+      else {
+        row.stockDisposition = b.kind === "service" ? "service" : "consumed_production";
+        row.consumedCost = b.kind === "service" ? 0 : projectProductionMaterials([{ itemId: row.itemId, quantity: row.quantity }], production).totalCost;
+        costByItem.set(row.itemId, { quantity: row.quantity, cost: 0 });
+      }
+    }
+  } else for (const move of stock) {
     if (!rows.has(move.itemId) || !valid(move.quantity) || move.quantity === 0 || move.totalValue === void 0 || !valid(move.totalValue)) throw Error("SALE_RETURN_STOCK_EVIDENCE_INVALID");
     const old = costByItem.get(move.itemId) || { quantity: 0, cost: 0 };
     old.quantity = qty(old.quantity + move.quantity);
     old.cost = money(old.cost + move.totalValue);
     costByItem.set(move.itemId, old);
   }
-  if (costByItem.size !== evidence.physicalItemCount || money([...costByItem.values()].reduce((s, r) => s + r.cost, 0)) !== money(evidence.totalCost)) throw Error("SALE_RETURN_COST_EVIDENCE_MISMATCH");
+  if (!production && (costByItem.size !== evidence.physicalItemCount || money([...costByItem.values()].reduce((s, r) => s + r.cost, 0)) !== money(evidence.totalCost))) throw Error("SALE_RETURN_COST_EVIDENCE_MISMATCH");
   if (costByItem.size !== groups.length) throw Error("SALE_RETURN_SERVICE_REVIEW");
   let allocatedNet = 0, allocatedTax = 0;
   for (const [i, row] of groups.entries()) {
@@ -99,7 +212,7 @@ function quoteLinkedSalesReturn(original, previous, movements, requested) {
     if (after > row.quantity) throw Error("SALE_RETURN_QUANTITY_EXCEEDED");
     const delta = (v) => money(part(v, after, row.quantity) - part(v, before, row.quantity));
     const total = delta(row.net);
-    return { itemId: id, itemName: row.itemName, quantity: q, unitPrice: total / q, total, tax: delta(row.tax), originalCost: delta(row.cost) };
+    return { itemId: id, itemName: row.itemName, quantity: q, unitPrice: total / q, total, tax: delta(row.tax), originalCost: delta(row.cost), ...row.stockDisposition ? { stockDisposition: row.stockDisposition, consumedProductionCost: delta(row.consumedCost || 0) } : {} };
   });
   const subtotal = money(items.reduce((s, r) => s + r.total, 0)), taxAmount = money(items.reduce((s, r) => s + r.tax, 0)), totalAmount = money(subtotal + taxAmount), originalCost = money(items.reduce((s, r) => s + r.originalCost, 0));
   const fx = original.exchangeRate ?? 1;
@@ -249,9 +362,10 @@ function buildAtomicLinkedSalesReturn(input) {
     if (!account) throw Error("SALE_RETURN_ACCOUNT_MISSING " + code);
     lines.push({ accountCode: code, accountName: account.name, debit, credit, description: "\u0645\u0631\u062A\u062C\u0639 \u0645\u0628\u064A\u0639\u0627\u062A " + returnNumber });
   };
-  const document = { ...r, postingVersion: 2, warehouseId: warehouse.id, baseTotalAmount: calc.baseTotalAmount, originalCost: calc.originalCost };
+  const document = { ...r, postingVersion: 2, warehouseId: warehouse.id, baseTotalAmount: calc.baseTotalAmount, originalCost: calc.originalCost, ...original.productionCostBasis ? { consumedProductionCost: money2(calc.items.reduce((s, i) => s + (i.consumedProductionCost || 0), 0)) } : {} };
   add("salesReturns", id, document);
   for (const line of calc.items) {
+    if (line.stockDisposition) continue;
     const item = inventory.find((i) => i.id === line.itemId);
     if (!item) throw Error("SALE_RETURN_ITEM_MISSING");
     const movement = purchaseWarehouseReceipt(item, warehouse.id, line.quantity, warehouses);

@@ -1,3 +1,4 @@
+import {sameProductionEvidence} from './atomic-pos-builder.compiled.mjs';
 import {fingerprint,InputError} from './sync-domain.mjs';
 import {officialInvoiceAmendment} from './invoice-amendments.mjs';
 import {validateAtomicInvoicePosting} from './atomic-invoice-posting.mjs';
@@ -233,6 +234,7 @@ export async function authorizeCommand(pool,workspace,access,command,options={})
       // The operator may commit only derived evidence that the trusted
       // accounting service constructed for this exact signed session.
     }
+    if(change.entity==='inventory'&&!atomicSale&&change.value?.productionCostVersions!==undefined&&!access.admin&&!sameProductionEvidence(change.value.productionCostVersions,previous?.productionCostVersions||[]))throw denied('PRODUCTION_CATALOG_ADMIN_REQUIRED');
     if(command.id?.startsWith('financial-opening-')&&!access.admin)throw denied('FINANCIAL_OPENING_ADMIN_REQUIRED');
     if(command.id?.startsWith('party-opening-')&&!access.admin)throw denied('PARTY_OPENING_ADMIN_REQUIRED');
     if(command.id?.startsWith('treasury-transfer-')&&!access.can('transfer_funds'))throw denied('TREASURY_TRANSFER_PERMISSION_DENIED');

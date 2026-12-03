@@ -1,17 +1,19 @@
 import React from 'react';
 import type {InventoryItem} from '../types';
-import type {ProductionComponentInput} from '../sync-next/productionStandardCost';
+import type {ProductionComponentInput,ProductionCostVersion} from '../sync-next/productionStandardCost';
 
-type Props={itemId?:string;inventory:InventoryItem[];value:ProductionComponentInput[];onChange:(value:ProductionComponentInput[])=>void;sellingPrice:number};
+type Props={itemId?:string;inventory:InventoryItem[];value:ProductionComponentInput[];onChange:(value:ProductionComponentInput[])=>void;sellingPrice:number;activeVersion?:ProductionCostVersion;canPublish:boolean;publish:boolean;onPublish:(value:boolean)=>void};
 const field='w-full min-w-0 border border-slate-300 rounded p-1 text-xs bg-white';
 const unitCost=(c:ProductionComponentInput)=>c.estimatedCostPerOutput??(c.outputQuantity>0?c.inputQuantity*c.standardUnitCost/c.outputQuantity:0);
-export function ProductionRecipeDraftEditor({itemId,inventory,value,onChange,sellingPrice}:Props){
+export function ProductionRecipeDraftEditor({itemId,inventory,value,onChange,sellingPrice,activeVersion,canPublish,publish,onPublish}:Props){
   const total=value.reduce((n,c)=>n+unitCost(c),0);
   const update=(index:number,patch:Partial<ProductionComponentInput>)=>onChange(value.map((c,i)=>i===index?{...c,...patch}:c));
   const available=inventory.filter(it=>it.id!==itemId);
   return <details className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs" dir="rtl" open={value.length>0||undefined}>
-    <summary className="font-bold cursor-pointer">مكونات الإنتاج والتكلفة التقديرية (مسودة)</summary>
-    <p className="mt-2 text-amber-800">هذه إعدادات مسودة فقط. لا تخصم الخامات ولا تغيّر تكلفة الفواتير إلى حين اعتماد الربط المحاسبي الكامل.</p>
+    <summary className="font-bold cursor-pointer">مكونات الإنتاج والتكلفة التقديرية</summary>
+    {activeVersion&&<p className="mt-2 text-emerald-800">تركيبة معتمدة منذ {new Date(activeVersion.effectiveAt).toLocaleString('ar')}. الفواتير السابقة لا تتغير.</p>}
+    {canPublish?<label className="mt-2 flex gap-2 items-center font-bold"><input type="checkbox" checked={publish} onChange={e=>onPublish(e.target.checked)}/>اعتماد التركيبة عند الحفظ للمبيعات الجديدة فقط</label>:<p className="mt-2 text-amber-800">اعتماد التركيبة من صلاحية مدير النظام. التعديلات هنا مسودة فقط.</p>}
+    {activeVersion&&value.length===0&&<p className="text-amber-800">حذف صفوف المسودة لا يلغي الإصدار المعتمد؛ احتفظ بالتركيبة أو عدلها.</p>}
     <p className="mt-1 text-slate-600">اكتب التكلفة التقديرية للوحدة يدويًا، أو اتركها فارغة لاحتسابها من كمية الاستهلاك وتكلفة الخام.</p>
     {value.map((c,i)=><div key={i} className="mt-2 border rounded bg-white p-2 space-y-2">
       <div className="flex gap-2">

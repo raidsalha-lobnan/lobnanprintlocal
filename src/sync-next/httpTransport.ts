@@ -178,6 +178,10 @@ export class LocalHttpSyncTransport implements SyncTransport {
     });
   }
   async push(cmd:SyncCommand):Promise<CommitReceipt>{
+    if(cmd.changes.some(c=>c.value&&((c.entity==='inventory'&&Array.isArray(c.value.productionCostVersions)&&c.value.productionCostVersions.length>0)||(c.entity==='invoices'&&c.value.productionCostBasis)||(c.entity==='salesReturns'&&c.value.consumedProductionCost!==undefined)))){
+      const head=await this.request<{productionCostPostingVersion?:number}>('head?workspace='+encodeURIComponent(this.workspaceId));
+      if(head.productionCostPostingVersion!==1)throw Error('PRODUCTION_POSTING_SERVER_UPDATE_REQUIRED: العملية محفوظة محليًا وتحتاج تحديث خادم المزامنة قبل الترحيل.');
+    }
     // New tender currency metadata must never be committed by an older server
     // that attributes all receipts to the invoice currency. A retryable error
     // leaves the immutable command in the durable local outbox.
