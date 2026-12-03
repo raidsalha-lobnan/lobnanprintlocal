@@ -39,7 +39,7 @@ export const ExpensesView: React.FC = () => {
 
   // Filter accounts with type 'expense' (starts with 5)
   const expenseAccounts = useMemo(() => {
-    return accounts.filter(a => a.type === 'expense' && a.code.startsWith('52') && !['5201','5299'].includes(a.code));
+    return accounts.filter(a => a.type === 'expense' && a.code.startsWith('52') && !['5201','5298','5299'].includes(a.code));
   }, [accounts]);
 
   // Filters
@@ -74,7 +74,7 @@ export const ExpensesView: React.FC = () => {
   const [confirmed,setConfirmed]=useState(false);
   const [newExpenseAccount,setNewExpenseAccount]=useState('');
   const activeExpense=expenses.find(e=>e.id===action?.id);
-  const availableTreasuries=(method:'cash'|'bank_transfer',currency:string)=>treasuries.filter(t=>t.status==='active'&&(!t.currency||t.currency===currency)&&(method==='cash'?t.type==='cash_box'&&t.accountCode==='CASH-1101':t.type!=='cash_box'));
+  const availableTreasuries=(method:'cash'|'bank_transfer',currency:string)=>treasuries.filter(t=>t.status==='active'&&(t.type==='cash_box'||!t.currency||t.currency===currency)&&(method==='cash'?t.type==='cash_box'&&t.accountCode==='CASH-1101':t.type!=='cash_box'));
   const openAction=(e:ExpenseItem,kind:'settle'|'reverse'|'reclassify')=>{
    setAction({id:e.id,kind});setActionDate(new Date().toISOString().slice(0,10));setActionAmount(e.remainingAmount||0);setActionRate(e.currency==='ILS'||!e.currency?1:currencies.find(c=>c.code===e.currency)?.rateAgainstBase||e.exchangeRate||0);
    setActionMethod('cash');setActionCode('CASH-1101');setActionReason('');setReverseKind('refund');setConfirmed(false);setNewExpenseAccount(e.expenseAccountCode);
@@ -85,7 +85,7 @@ export const ExpensesView: React.FC = () => {
    try{
     if(action.kind==='settle')await settleExpense(action.id,{amount:actionAmount,actualRate:actionRate,method:actionMethod,treasuryCode:actionMethod==='cash'?'CASH-1101':actionCode},actionDate);
     else if(action.kind==='reclassify')await reclassifyExpense(action.id,newExpenseAccount,actionDate,actionReason);
-    else await deleteExpense(action.id,actionReason,reverseKind,actionDate,confirmed);
+    else await deleteExpense(action.id,actionReason,reverseKind,actionDate,confirmed,actionRate);
     setAction(null);
    }catch(e){alert(String(e));}finally{setSaving(false);}
   };
@@ -619,13 +619,14 @@ export const ExpensesView: React.FC = () => {
         {action.kind==='settle'?<>
           <label className="block">مبلغ الدفعة ({activeExpense.currency||'ILS'})<input type="number" min=".01" max={activeExpense.remainingAmount} step=".01" required value={actionAmount||''} onChange={e=>setActionAmount(Number(e.target.value))} className="block w-full border rounded p-2"/></label>
           {activeExpense.currency&&activeExpense.currency!=='ILS'&&<label className="block">سعر الصرف الفعلي<input type="number" required min=".000001" step="any" value={actionRate} onChange={e=>setActionRate(Number(e.target.value))} className="block w-full border rounded p-2"/></label>}
-          <p className="text-xs text-amber-700">السداد بنفس العملة وسعر الصرف التاريخي {activeExpense.exchangeRate||1}. لا تستخدم هذا المسار إذا اختلف سعر الصرف الفعلي.</p>
+          <p className="text-xs text-slate-600">يبقى المصروف بسعر الصرف الأصلي {activeExpense.exchangeRate||1}. يسجل فرق الصرف بقيد منفصل.</p>
           <label className="block">طريقة الدفع<select value={actionMethod} onChange={e=>{const v=e.target.value as typeof actionMethod;setActionMethod(v);setActionCode(availableTreasuries(v,activeExpense.currency||'ILS')[0]?.accountCode||'');}} className="block w-full border rounded p-2"><option value="cash">نقدي</option><option value="bank_transfer">بنكي</option></select></label>
           <label className="block">الحساب<select required value={actionMethod==='cash'?'CASH-1101':actionCode} onChange={e=>setActionCode(e.target.value)} className="block w-full border rounded p-2"><option value="">اختر</option>{availableTreasuries(actionMethod,activeExpense.currency||'ILS').map(t=><option key={t.id} value={t.accountCode}>{t.name}</option>)}</select></label>
         </>:<>
           {action.kind==='reclassify'?<label className="block">الحساب الصحيح<select required value={newExpenseAccount} onChange={e=>setNewExpenseAccount(e.target.value)} className="block w-full border rounded p-2">{expenseAccounts.map(a=><option key={a.code} value={a.code}>{a.code} - {a.name}</option>)}</select></label>:<>
             <label className="block">سبب العكس<select value={reverseKind} onChange={e=>{setReverseKind(e.target.value as typeof reverseKind);setConfirmed(false);}} className="block w-full border rounded p-2"><option value="refund">استرداد كامل المبالغ المدفوعة وإلغاء الالتزام</option><option value="entry_error">إدخال خاطئ لم يحدث فعليًا</option></select></label>
-            <label className="flex items-start gap-2"><input type="checkbox" required checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>{reverseKind==='refund'?'أؤكد رد كامل المدفوع إلى الحسابات الأصلية وبنفس العملة وسعر الصرف المسجل وإلغاء باقي الالتزام.':'أؤكد أن العملية المالية الأصلية لم تحدث فعليًا، وأن العكس تصحيح للسجل.'}</label>
+            {reverseKind==='refund'&&activeExpense.currency&&activeExpense.currency!=='ILS'&&<label className="block">سعر الصرف الفعلي يوم الاسترداد<input type="number" required min=".000001" step="any" value={actionRate} onChange={e=>setActionRate(Number(e.target.value))} className="block w-full border rounded p-2"/></label>}
+            <label className="flex items-start gap-2"><input type="checkbox" required checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>{reverseKind==='refund'?'أؤكد رد كامل المدفوع إلى الحسابات الأصلية وبنفس العملة وبسعر الصرف الفعلي وإلغاء باقي الالتزام.':'أؤكد أن العملية المالية الأصلية لم تحدث فعليًا، وأن العكس تصحيح للسجل.'}</label>
           </>}
           <label className="block">بيان التصحيح<textarea required value={actionReason} onChange={e=>setActionReason(e.target.value)} className="block w-full border rounded p-2"/></label>
         </>}

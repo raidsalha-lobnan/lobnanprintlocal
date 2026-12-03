@@ -372,6 +372,7 @@ function calculateLinkedPurchaseReturn(original, previous, requested) {
 }
 function buildLinkedPurchaseReturn(input) {
   const { original, newReturn: r, previous, inventory, warehouses, accounts, accountIds, parties, treasury, currencies, now } = input;
+  if (Number(original.paymentVoucherTotalBase || 0) > 0) throw Error("PURCHASE_RETURN_LINKED_FX_SETTLEMENT_REVIEW_REQUIRED");
   const calc = calculateLinkedPurchaseReturn(original, previous, r.items);
   const { baseTotalAmount, baseSubtotal, baseTaxAmount } = calc;
   if (!r.warehouseId || !r.branchId || !calc.items.length) throw Error("\u064A\u0644\u0632\u0645 \u062A\u062D\u062F\u064A\u062F \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u0648\u0627\u0644\u0645\u0633\u062A\u0648\u062F\u0639 \u0627\u0644\u0623\u0635\u0644\u064A.");

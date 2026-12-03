@@ -33,3 +33,5 @@ export function requiredTreasury(
 /** Chart-of-accounts ledger IDs are distinct from treasury IDs. */
 export const ledgerAccountForTreasury=(kind:'cash'|'noncash')=>
  kind==='cash'?'1101':'1102';
+
+export const supportsTreasuryCurrency=(t:Treasury,currency:string)=>t.type==='cash_box'&&t.accountCode===MAIN_CASH_TREASURY_CODE||!t.currency||t.currency===currency;

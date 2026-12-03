@@ -71,6 +71,7 @@ interface Input {
 }
 export function buildLinkedPurchaseReturn(input:Input):ProposedChange[]{
  const {original,newReturn:r,previous,inventory,warehouses,accounts,accountIds,parties,treasury,currencies,now}=input;
+ if(Number(original.paymentVoucherTotalBase||0)>0)throw Error('PURCHASE_RETURN_LINKED_FX_SETTLEMENT_REVIEW_REQUIRED');
  const calc=calculateLinkedPurchaseReturn(original,previous,r.items);
  const {baseTotalAmount,baseSubtotal,baseTaxAmount}=calc;
  if(!r.warehouseId||!r.branchId||!calc.items.length)throw Error('يلزم تحديد الفاتورة والمستودع الأصلي.');

@@ -1,3 +1,4 @@
+import {validateNativeTreasuryTransition} from './native-currency-transition.mjs';
 import {validateExpensePostingCommand} from './expense-posting-validation.mjs';
 import {validateTreasuryTransferCommand} from './treasury-transfer-validation.mjs';
 import {validateEmployeeFinancialCommand} from './employee-financial-validation.mjs';
@@ -168,6 +169,7 @@ export class SyncService {
         let val=isFieldPatch
           ? applySettingsFieldPatch(old?.value,change.value,actual,change.expectedVersion)
           : change.value;
+        if(change.entity==='purchases'&&old?.value&&Number(old.value.paymentVoucherTotalBase||0)>0&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_PURCHASE_LINKED_SETTLEMENT_REVIEW_REQUIRED',409);
         if(change.entity==='purchases'&&!isTrustedDeletion(trustedInvoiceDeletion,change)&&old?.value&&val?.inventoryLedgerAccountCode!==old.value.inventoryLedgerAccountCode)
           throw new InputError('PURCHASE_INVENTORY_LEDGER_IMMUTABLE',409);
         if(change.entity==='purchases'&&!isTrustedDeletion(trustedInvoiceDeletion,change)&&old?.value?.invoiceNumber&&val?.invoiceNumber!==old.value.invoiceNumber)
@@ -401,6 +403,7 @@ export class SyncService {
         // Enforce selected CASH-#### on every newly posted financial document,
         // regardless of device/browser version. Cash is always CASH-1101;
         // noncash must identify an existing noncash treasury explicitly.
+        if(change.entity==='treasuries')validateNativeTreasuryTransition(old?.value,val,command);
         if(actual===0&&val)
           val=await validateNewFinancialTreasuries(client,workspace,change.entity,val);
         if(actual===0) await client.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,$4,$5)',[workspace,change.entity,change.id,1,val]);

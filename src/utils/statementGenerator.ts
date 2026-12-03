@@ -426,7 +426,7 @@ export function generateAccountStatement(params: {
         credit: pur.baseTotalAmount ?? pur.totalAmount*(pur.exchangeRate||1)
       });
 
-      const paidInPur = pur.basePaidAmount ?? (pur.paidAmount || 0)*(pur.exchangeRate||1);
+      const paidInPur = Math.max(0,Number(((pur.basePaidAmount ?? (pur.paidAmount || 0)*(pur.exchangeRate||1))-Number(pur.paymentVoucherTotalBase||0)).toFixed(2)));
       if (paidInPur > 0) {
         allTx.push({
           id: `${pur.id}-pmt`,
@@ -587,7 +587,7 @@ export function generateAccountStatement(params: {
           transferReference: vch.transferReference,
           accountCode: vch.treasuryAccountCode || vch.accountCode,
           subCustomerName: vch.subCustomerName,
-          debit: Number(((vch.baseAmount??vch.amount)+Number(vch.baseDiscountAmount??(Number(vch.discountAmount||0)*Number(vch.exchangeRate||1)))).toFixed(2)),
+          debit: Number(((vch.payableReliefBase??vch.baseAmount??vch.amount)+Number(vch.baseDiscountAmount??(Number(vch.discountAmount||0)*Number(vch.exchangeRate||1)))).toFixed(2)),
           credit: 0
         });
       }

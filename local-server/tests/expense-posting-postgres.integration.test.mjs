@@ -8,8 +8,8 @@ import {buildExpensePosting,expenseCommandId} from '../expense-posting-builder.c
 const url=process.env.TEST_DATABASE_URL;
 const at='2026-12-03T10:00:00Z',date='2026-12-03',id='exp-one';
 const a=(code,type,balance=0)=>({code,type,name:code,balance});
-const cash={id:'treasury-cash-main',accountCode:'CASH-1101',name:'Cash',type:'cash_box',status:'active',isDefault:true,balance:1350,currencyBalances:{ILS:1000,USD:100},transactions:[]};
-const bank={id:'bank',accountCode:'CASH-1102',name:'Bank',type:'bank_account',status:'active',isDefault:false,balance:350,currencyBalances:{USD:100},transactions:[]};
+const cash={id:'treasury-cash-main',accountCode:'CASH-1101',name:'Cash',type:'cash_box',status:'active',isDefault:true,balance:1350,currencyBalances:{ILS:1000,USD:100},transactions:[{id:'cash-opening-usd',type:'deposit',currency:'USD',amount:100,baseAmount:350}]};
+const bank={id:'bank',accountCode:'CASH-1102',name:'Bank',type:'bank_account',status:'active',isDefault:false,balance:350,currencyBalances:{USD:100},transactions:[{id:'bank-opening-usd',type:'deposit',currency:'USD',amount:100,baseAmount:350}]};
 const rows={accounts:[a('1101','asset',1350),a('1102','asset',350),a('5202','expense'),a('5203','expense')].map(value=>({id:'a'+value.code,value,version:1})),treasuries:[cash,bank].map(value=>({id:value.id,value,version:1})),expenses:[],journalEntries:[],vouchers:[]};
 const payment=(amount,treasuryCode='CASH-1101',method='cash')=>({amount,treasuryCode,method});
 const create={kind:'create',id,data:{date,amount:100,currency:'USD',currencySymbol:'$',exchangeRate:3.5,expenseAccountCode:'5202',expenseAccountName:'Utilities',category:'utilities',categoryName:'Utilities',beneficiary:'Provider',notes:'Test',paymentMethod:'cash',treasuryAccountCode:'CASH-1101',treasuryName:'Cash'},payment:payment(40)};
@@ -37,7 +37,7 @@ test('PostgreSQL expense lifecycle, settlement, reclassification, refund, replay
  await post(create);
  assert.equal((await get('accounts','a5202')).balance,350);
  assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,210);
- await assert.rejects(build({kind:'settle',id,requestId:'bad-rate',date,payment:{...payment(60,'CASH-1102','bank_transfer'),actualRate:3.6}}),/EXPENSE_FX_SETTLEMENT_REQUIRES_RATE_REVIEW/);
+ await assert.rejects(build({kind:'settle',id,requestId:'bad-rate',date,payment:{...payment(60,'CASH-1102','bank_transfer'),actualRate:0}}),/EXPENSE_ACTUAL_RATE_REQUIRED/);
  await post({kind:'settle',id,requestId:'second',date,payment:{...payment(60,'CASH-1102','bank_transfer'),actualRate:3.5}});
  assert.equal((await get('expenses',id)).status,'paid');
  assert.equal((await get('accounts','a5202')).balance,350);
@@ -45,7 +45,7 @@ test('PostgreSQL expense lifecycle, settlement, reclassification, refund, replay
  assert.equal((await get('treasuries',bank.id)).currencyBalances.USD,40);
  await post({kind:'reclassify',id,requestId:'classify',date,expenseAccountCode:'5203',reason:'correct classification'});
  assert.equal((await get('accounts','a5202')).balance,0);assert.equal((await get('accounts','a5203')).balance,350);
- const reverse={kind:'reverse',id,requestId:'reverse-one',date,reason:'refund confirmed',reversalKind:'refund',confirmed:true};
+ const reverse={kind:'reverse',id,requestId:'reverse-one',date,reason:'refund confirmed',reversalKind:'refund',confirmed:true,actualRate:3.5};
  await assert.rejects(build({...reverse,confirmed:false}),/EXPENSE_REVERSAL_CONFIRMATION_REQUIRED/);
  await post(reverse);
  assert.equal((await get('expenses',id)).status,'reversed');
@@ -89,5 +89,36 @@ test('existing authenticated Telegram supplier expense is accepted while public 
   assert.equal(snap.find(x=>x.entity==='accounts'&&x.id==='a2101').value.balance,50);
   assert.equal(snap.find(x=>x.entity==='parties'&&x.id===supplier.id).value.balance,-50);
   assert.equal(snap.filter(x=>x.entity==='stockMovements').length,0);
+ }finally{await pool.end()}
+});
+
+test('foreign expense settlement uses historical liability and cash carrying cost separately; refund at actual rate',{skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url}),w='ci-expense-fx-'+crypto.randomUUID(),svc=new SyncService(pool);
+ const snapshot=async()=>(await svc.bootstrap(w)).records;
+ const get=async(e,id)=>(await snapshot()).find(r=>r.entity===e&&r.id===id)?.value;
+ const post=async op=>{const grouped={};for(const r of await snapshot())(grouped[r.entity]??=[]).push(r);const cmd={id:expenseCommandId(op),workspaceId:w,changes:buildExpensePosting(grouped,op,at).map(c=>({...c,expectedVersion:grouped[c.entity]?.find(r=>r.id===c.id)?.version??0}))};const r=await svc.push(w,cmd);assert.deepEqual(await svc.push(w,cmd),r)};
+ try{
+ await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+ await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[w]);
+ for(const [e,rs] of Object.entries(rows))for(const r of rs){
+  const v=r.id===cash.id?{...r.value,currency:'ILS',balance:1380,transactions:[{id:'cash-opening-usd',type:'deposit',currency:'USD',amount:100,baseAmount:380}]}:r.id==='a1101'?{...r.value,balance:1380}:r.value;
+  await pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[w,e,r.id,v]);
+ }
+ await post({...create,id:'fx-exp',payment:undefined});
+ await post({kind:'settle',id:'fx-exp',requestId:'fx-settlement',date,payment:{...payment(100),actualRate:3.6}});
+ const e=await get('expenses','fx-exp');
+ assert.equal(e.basePaidAmount,350);assert.equal(e.baseRemainingAmount,0);assert.equal(e.settlements[0].actualBaseAmount,360);assert.equal(e.settlements[0].cashBookAmount,380);
+ assert.equal((await get('accounts','a5202')).balance,350);
+ assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,0);
+ assert.equal((await get('accounts','account-fx-5298')).balance,30);
+ assert.deepEqual((await get('treasuries',cash.id)).currencyBalances,{ILS:1000,USD:0});
+ assert.equal((await get('accounts','a1101')).balance,1000);
+ await post({kind:'reverse',id:'fx-exp',requestId:'fx-refund',date,reason:'actual refund',reversalKind:'refund',confirmed:true,actualRate:3.7});
+ assert.deepEqual((await get('treasuries',cash.id)).currencyBalances,{ILS:1000,USD:100});
+ assert.equal((await get('accounts','a1101')).balance,1370);
+ assert.equal((await get('accounts','a5202')).balance,0);
+ assert.equal((await get('accounts','account-fx-4198')).balance,20);
+ assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,0);
+ console.log('FX_EXPENSE_VERIFIED: historical 350, payment market 360, cash carrying 380, refund 370; net realized loss 10; native USD restored');
  }finally{await pool.end()}
 });

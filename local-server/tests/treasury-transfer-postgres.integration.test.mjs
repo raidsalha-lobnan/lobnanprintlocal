@@ -7,7 +7,7 @@ import {buildTreasuryTransferPosting,treasuryTransferCommandId} from '../treasur
 const url=process.env.TEST_DATABASE_URL;
 const make=(id,sourceTreasuryId,destTreasuryId,amount,currencyCode='ILS',exchangeRate=1)=>({id,operationType:'transfer',sourceTreasuryId,destTreasuryId,amount,currencyCode,exchangeRate,date:'2026-12-03',now:'2026-12-03T10:00:00Z'});
 const a=(code,balance)=>({id:'a'+code,code,name:code,type:'asset',balance});
-const t=(id,accountCode,type,balance,ils,usd=0)=>({id,accountCode,type,name:id,status:'active',isDefault:id==='treasury-cash-main',balance,currencyBalances:{ILS:ils,USD:usd},transactions:[]});
+const t=(id,accountCode,type,balance,ils,usd=0)=>({id,accountCode,type,name:id,status:'active',isDefault:id==='treasury-cash-main',balance,currencyBalances:{ILS:ils,USD:usd},transactions:usd?[{id:"opening-"+id,type:"deposit",currency:"USD",amount:usd,baseAmount:balance-ils}]:[]});
 const cash=t('treasury-cash-main','CASH-1101','cash_box',1700,1000,200),bank=t('bank-a','CASH-1102','bank_account',500,500),other=t('bank-b','CASH-1103','bank_app',200,200);
 const fixture=()=>({treasuries:[cash,bank,other].map(value=>({id:value.id,value,version:1})),accounts:[a('1101',1700),a('1102',700)].map(value=>({id:value.id,value,version:1})),journalEntries:[]});
 test('treasury transfer updates control accounts and original currency, not other currencies',()=>{
@@ -57,7 +57,7 @@ test('PostgreSQL treasury transfer, original currency, bank-to-bank, replay and 
   await assert.rejects(svc.push(w,{...old,id:'legacy-treasury-leg',changes:old.changes.filter(c=>c.entity==='treasuries').slice(0,1)}),/TREASURY_TRANSFER_REQUIRES_ATOMIC_CLIENT/);
   const final=await records(),journals=final.filter(c=>c.entity==='journalEntries');
   assert.equal(journals.length,2);assert.ok(journals.every(c=>c.value.lines.reduce((s,l)=>s+l.debit-l.credit,0)===0));
-  assert.equal(final.filter(c=>c.entity==='treasuries').reduce((s,c)=>s+c.value.transactions.length,0),4);
+  assert.equal(final.filter(c=>c.entity==='treasuries').reduce((s,c)=>s+c.value.transactions.filter(t=>t.referenceType==="transfer").length,0),4);
   console.log('TREASURY_TRANSFER_PG_VERIFIED',JSON.stringify({cash:1350,banks:1050,total:2400,journals:2,legs:4,atomicRollback:true,idempotent:true}));
  }finally{await pool.end()}
 });

@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import pg from 'pg';
+import {SyncService} from '../sync-service.mjs';
+import {buildTreasuryTransferPosting,treasuryTransferCommandId} from '../treasury-transfer-builder.compiled.mjs';
+const url=process.env.TEST_DATABASE_URL;
+test('FX pilot: actual exchange, native USD/JOD balances, carrying value transfer and idempotent posting',{skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url}),svc=new SyncService(pool),w='ci-fx-'+crypto.randomUUID();
+ const cash={id:'treasury-cash-main',accountCode:'CASH-1101',name:'Cash',type:'cash_box',isDefault:true,currency:'ILS',status:'active',balance:2000,currencyBalances:{ILS:2000},transactions:[]};
+ const bank={id:'bank',accountCode:'CASH-1102',name:'Bank',type:'bank_account',status:'active',balance:0,currencyBalances:{ILS:0},transactions:[]};
+ const a=(code,balance)=>({code,name:code,type:'asset',balance});
+ const snap=async()=>(await svc.bootstrap(w)).records;
+ const get=async(e,id)=>(await snap()).find(x=>x.entity===e&&x.id===id)?.value;
+ const request=(id,curr,amount,destCurr,destAmount,rate,dest=cash.id,kind='exchange')=>({id:'trf-'+id,operationType:kind,sourceTreasuryId:cash.id,destTreasuryId:dest,currencyCode:curr,amount,destinationCurrency:destCurr,destinationAmount:destAmount,exchangeRate:rate,date:'2026-12-03',now:'2026-12-03T10:00:00Z'});
+ const build=async r=>{const rows={};for(const x of await snap())(rows[x.entity]??=[]).push(x);return {id:treasuryTransferCommandId(r),workspaceId:w,changes:buildTreasuryTransferPosting(rows,r).map(c=>({...c,expectedVersion:rows[c.entity]?.find(x=>x.id===c.id)?.version??0}))}};
+ const post=async r=>{const cmd=await build(r);const receipt=await svc.push(w,cmd);assert.deepEqual(await svc.push(w,cmd),receipt)};
+ try{
+ await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+ await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[w]);
+ for(const [e,id,v] of [['treasuries',cash.id,cash],['treasuries',bank.id,bank],['accounts','a1101',a('1101',2000)],['accounts','a1102',a('1102',0)]])await pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[w,e,id,v]);
+ await post(request('buy-usd','ILS',350,'USD',100,3.5));
+ await post(request('buy-jod','ILS',500,'JOD',100,5));
+ let t=await get('treasuries',cash.id);assert.deepEqual(t.currencyBalances,{ILS:1150,USD:100,JOD:100});assert.equal(t.balance,2000);
+ const sell=request('sell-usd','USD',40,'ILS',144,3.6);
+ const forged=await build(sell);forged.changes.find(x=>x.entity==='accounts'&&x.id==='account-fx-4198').value.balance=99;
+ await assert.rejects(svc.push(w,forged),/TREASURY_TRANSFER_EFFECT_MISMATCH/);
+ await post(sell);
+ t=await get('treasuries',cash.id);assert.deepEqual(t.currencyBalances,{ILS:1294,USD:60,JOD:100});assert.equal(t.balance,2004);
+ await post(request('transfer-jod','JOD',20,'JOD',20,5.5,bank.id,'transfer'));
+ t=await get('treasuries',cash.id);assert.deepEqual(t.currencyBalances,{ILS:1294,USD:60,JOD:80});assert.equal(t.balance,1904);
+ assert.deepEqual((await get('treasuries',bank.id)).currencyBalances,{ILS:0,JOD:20});
+ assert.equal((await get('accounts','a1102')).balance,100);
+ await post(request('sell-jod','JOD',20,'ILS',96,4.8));
+ t=await get('treasuries',cash.id);assert.deepEqual(t.currencyBalances,{ILS:1390,USD:60,JOD:60});assert.equal(t.balance,1900);
+ assert.equal((await get('accounts','a1101')).balance,1900);
+ assert.equal((await get('accounts','account-fx-4198')).balance,4);
+ assert.equal((await get('accounts','account-fx-5298')).balance,4);
+ const r=await snap(),js=r.filter(x=>x.entity==='journalEntries');assert.equal(js.length,5);
+ assert.ok(js.every(x=>Math.round(x.value.lines.reduce((n,l)=>n+l.debit-l.credit,0)*100)===0));
+ assert.equal(r.filter(x=>x.entity==='treasuries').reduce((s,x)=>s+x.value.transactions.length,0),10);
+ console.log('FX_PG_VERIFIED',JSON.stringify({cash:t.currencyBalances,bookCash:1900,bankJOD:20,bookBank:100,gain:4,loss:4,journals:5,idempotent:true}));
+ }finally{await pool.end()}
+});

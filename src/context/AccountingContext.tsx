@@ -194,7 +194,7 @@ interface AccountingContextType {
     allowNegativeBalance?: boolean;
   }) => { success: boolean; message?: string; voucherNumber?: string; entryNumber?: string; voucher?: PaymentVoucher };
   executeTreasuryOperation: (params: {
-    operationType: 'deposit' | 'withdrawal' | 'transfer';
+    operationType: 'deposit' | 'withdrawal' | 'transfer' | 'exchange';
     sourceTreasuryId: string;
     destTreasuryId: string;
     amount: number;
@@ -202,6 +202,8 @@ interface AccountingContextType {
     notes?: string;
     date?: string;
     exchangeRate?: number;
+    destinationCurrency?:string;
+    destinationAmount?:number;
   }) => Promise<{ success: boolean; message?: string }>;
   adjustTreasuryBalance: (
     treasuryIdOrCode: string,
@@ -253,7 +255,7 @@ interface AccountingContextType {
   addExpense: (expense: Omit<ExpenseItem, 'id' | 'createdAt'>) => Promise<void>;
   settleExpense:(id:string,payment:{amount:number;treasuryCode:string;method:'cash'|'bank_transfer';actualRate?:number},date:string)=>Promise<void>;
   reclassifyExpense:(id:string,code:string,date:string,reason:string)=>Promise<void>;
-  deleteExpense: (id: string,reason:string,kind:'refund'|'entry_error',date:string,confirmed:boolean) => Promise<void>;
+  deleteExpense: (id: string,reason:string,kind:'refund'|'entry_error',date:string,confirmed:boolean,actualRate?:number) => Promise<void>;
 
   employees: Employee[];
   addEmployee: (emp: Omit<Employee, 'id'>) => Employee;
@@ -5160,7 +5162,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
   const settleExpense:AccountingContextType['settleExpense']=async(id,payment,date)=>runExpensePosting({kind:'settle',id,payment,date,requestId:crypto.randomUUID()});
   const reclassifyExpense:AccountingContextType['reclassifyExpense']=async(id,expenseAccountCode,date,reason)=>runExpensePosting({kind:'reclassify',id,expenseAccountCode,date,reason,requestId:crypto.randomUUID()});
-  const deleteExpense:AccountingContextType['deleteExpense']=async(id,reason,reversalKind,date,confirmed)=>runExpensePosting({kind:'reverse',id,reason,reversalKind,date,confirmed,requestId:crypto.randomUUID()});
+  const deleteExpense:AccountingContextType['deleteExpense']=async(id,reason,reversalKind,date,confirmed,actualRate)=>runExpensePosting({kind:'reverse',id,reason,reversalKind,date,confirmed,actualRate,requestId:crypto.randomUUID()});
 
   const addStockMovement = (movement: Omit<StockMovement, 'id'>) => {
     const id = movement.type === 'out_sale' && movement.referenceType === 'pos_invoice' &&
@@ -8362,6 +8364,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if(row.entity==='parties')setParties(prev=>prev.map(p=>p.id===row.id?row.value as unknown as Party:p));
       if(row.entity==='accounts')setAccounts(prev=>prev.some(a=>a.code===row.value?.code)?prev.map(a=>a.code===row.value?.code?row.value as unknown as Account:a):[...prev,row.value as unknown as Account]);
       if(row.entity==='invoices')setInvoices(prev=>prev.map(inv=>inv.id===row.id?row.value as unknown as Invoice:inv));
+      if(row.entity==='purchases')setPurchases(prev=>prev.map(p=>p.id===row.id?row.value as unknown as PurchaseInvoice:p));
     }
     try{
       const stored=sessionStorage.getItem(attemptKey);

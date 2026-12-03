@@ -209,3 +209,11 @@ test('linked foreign receipts reduce historical AR without duplicating invoice p
  assert.equal(actual.totalDebit,350);assert.equal(actual.totalCredit,350);assert.equal(actual.closingBalance,0);
  assert.equal(actual.rows.length,3);
 });
+
+test('linked foreign supplier payment debits historic liability without duplicating invoice payment',()=>{
+ const supplier={...customer,id:'fx-supplier',type:'supplier' as const};
+ const p={id:'pur-fx',invoiceNumber:'PUR-001',date:'2026-12-01',supplierId:supplier.id,supplierName:supplier.name,totalAmount:100,baseTotalAmount:350,paidAmount:100,basePaidAmount:350,paymentVoucherTotalBase:350,currency:'USD',exchangeRate:3.5,items:[],paymentMethod:'credit',status:'paid'} as PurchaseInvoice;
+ const v=(id:string,amount:number,rate:number,relief:number)=>({id,voucherNumber:'PAY-'+id,type:'payment',partyId:supplier.id,partyName:supplier.name,date:'2026-12-03',amount,currency:'USD',exchangeRate:rate,baseAmount:Number((amount*rate).toFixed(2)),payableReliefBase:relief,relatedDocId:p.id,relatedDocType:'purchase_settlement',paymentMethod:'cash',accountCode:'2101',treasuryAccountCode:'CASH-1101'} as PaymentVoucher);
+ const result=generateAccountStatement({party:supplier,invoices:[],purchases:[p],vouchers:[v('1',40,3.6,140),v('2',60,3.4,210)]});
+ assert.equal(result.totalDebit,350);assert.equal(result.totalCredit,350);assert.equal(result.closingBalance,0);assert.equal(result.rows.length,3);
+});

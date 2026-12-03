@@ -10,6 +10,43 @@ function nativeBalances(t) {
   if (t.currency && t.currency !== "ILS" && t.balance !== 0) throw Error("FX_NATIVE_BASELINE_REVIEW");
   return { [t.currency || "ILS"]: t.balance };
 }
+function verifiedCurrencyIssueMinor(t, currency, amount) {
+  const minor = (n) => {
+    if (!Number.isFinite(n) || !Number.isSafeInteger(Math.round(n * 100)) || Math.abs(n * 100 - Math.round(n * 100)) > 1e-5) throw Error("FX_BOOK_BASELINE_REVIEW");
+    return Math.round(n * 100);
+  };
+  const holdings = nativeBalances(t), q = minor(amount), held = minor(holdings[currency] ?? 0);
+  if (q <= 0 || held < q) throw Error("FX_INSUFFICIENT_NATIVE_BALANCE");
+  if (currency === "ILS") return q;
+  let total = minor(holdings.ILS ?? 0), selected = 0;
+  for (const [c, qty] of Object.entries(holdings)) {
+    if (c === "ILS") continue;
+    let units = 0, book = 0;
+    const ids = /* @__PURE__ */ new Set();
+    for (const x of t.transactions || []) {
+      if (x.currency !== c) continue;
+      if (ids.has(x.id) || !["deposit", "withdrawal", "transfer_in", "transfer_out"].includes(x.type) || typeof x.baseAmount !== "number") throw Error("FX_BOOK_BASELINE_REVIEW");
+      ids.add(x.id);
+      const sign = ["deposit", "transfer_in"].includes(x.type) ? 1 : -1, b = minor(x.baseAmount);
+      if (sign * b < 0) throw Error("FX_BOOK_BASELINE_REVIEW");
+      units += sign * minor(x.amount);
+      book += b;
+    }
+    if (units !== minor(qty) || book < 0 || units < 0 || units === 0 && book !== 0) throw Error("FX_BOOK_BASELINE_REVIEW");
+    total += book;
+    if (c === currency) selected = book;
+  }
+  if (total !== minor(t.balance) || selected <= 0) throw Error("FX_BOOK_BASELINE_REVIEW");
+  return q === held ? selected : Number((2n * BigInt(q) * BigInt(selected) + BigInt(held)) / (2n * BigInt(held)));
+}
+var FX_GAIN_CODE = "4198";
+var FX_LOSS_CODE = "5298";
+var FX_GAIN_NAME = "\u0623\u0631\u0628\u0627\u062D \u0641\u0631\u0648\u0642 \u0627\u0644\u0639\u0645\u0644\u0629";
+var FX_LOSS_NAME = "\u062E\u0633\u0627\u0626\u0631 \u0641\u0631\u0648\u0642 \u0627\u0644\u0639\u0645\u0644\u0629";
+function fxJournalEffect(gainMinor) {
+  if (!Number.isSafeInteger(gainMinor)) throw Error("FX_VALUE_INVALID");
+  return gainMinor > 0 ? { code: FX_GAIN_CODE, name: FX_GAIN_NAME, type: "revenue", dr: 0, cr: gainMinor } : gainMinor < 0 ? { code: FX_LOSS_CODE, name: FX_LOSS_NAME, type: "expense", dr: -gainMinor, cr: 0 } : void 0;
+}
 
 // src/utils/treasuryCodes.ts
 var MAIN_CASH_TREASURY_CODE = "CASH-1101";
@@ -31,6 +68,7 @@ function requiredTreasury(list, kind, selectedCode) {
   return treasury;
 }
 var ledgerAccountForTreasury = (kind) => kind === "cash" ? "1101" : "1102";
+var supportsTreasuryCurrency = (t, currency) => t.type === "cash_box" && t.accountCode === MAIN_CASH_TREASURY_CODE || !t.currency || t.currency === currency;
 
 // src/sync-next/types.ts
 var recordKey = (entity, id) => `${entity}${id}`;
@@ -102,6 +140,16 @@ function buildExpensePosting(rows, op, now) {
       if (!value) put("accounts", id, { code, name: EXPENSE_PAYABLE_NAME, type: "liability", balance: 0, isSystem: true });
       return { id, value: get("accounts", id) };
     }
+    if ([FX_GAIN_CODE, FX_LOSS_CODE].includes(code)) {
+      const name = code === FX_GAIN_CODE ? FX_GAIN_NAME : FX_LOSS_NAME, id = "account-fx-" + code;
+      if (found.length === 0) {
+        const v = get("accounts", id);
+        if (v && (v.code !== code || v.type !== type || v.name !== name)) fail("FX_LEDGER_ACCOUNT_CONFLICT");
+        if (!v) put("accounts", id, { code, name, type, balance: 0, isSystem: true });
+        return { id, value: get("accounts", id) };
+      }
+      if (found.length !== 1 || found[0].value.type !== type || found[0].value.name !== name) fail("FX_LEDGER_ACCOUNT_CONFLICT");
+    }
     if (found.length !== 1 || found[0].value.type !== type || code === EXPENSE_PAYABLE_CODE && found[0].value.name !== EXPENSE_PAYABLE_NAME) fail("EXPENSE_LEDGER_ACCOUNT_INVALID_" + code);
     return { id: found[0].id, value: get("accounts", found[0].id) };
   };
@@ -120,30 +168,35 @@ function buildExpensePosting(rows, op, now) {
   const payable = (dr, cr) => ({ code: EXPENSE_PAYABLE_CODE, type: "liability", dr, cr });
   const cost = (code, dr, cr) => ({ code, type: "expense", dr, cr });
   const marker = { expensePostingVersion: 1, expenseOperation: op, expenseOperationAt: now };
-  const settlement = (e, p, date, id, base, refund = false) => {
+  const settlement = (e, p, date, id, base, refund = false, original) => {
     if (!["cash", "bank_transfer"].includes(p.method) || !p.treasuryCode) fail("EXPENSE_TREASURY_REQUIRED");
     const t0 = requiredTreasury((rows.treasuries || []).map((r) => get("treasuries", r.id)), p.method === "cash" ? "cash" : "noncash", p.treasuryCode);
-    if (t0.accountCode !== p.treasuryCode || t0.status !== "active" || t0.currency && t0.currency !== e.currency) fail("EXPENSE_TREASURY_INVALID");
+    if (t0.accountCode !== p.treasuryCode || t0.status !== "active" || !supportsTreasuryCurrency(t0, e.currency || "ILS")) fail("EXPENSE_TREASURY_INVALID");
     const tr = (rows.treasuries || []).find((r) => r.value.accountCode === t0.accountCode);
-    const n = pos(p.amount), curr = e.currency || "ILS", rate = e.exchangeRate || 1;
+    const n = pos(p.amount), curr = e.currency || "ILS";
+    const isCorrection = refund && op.kind === "reverse" && op.reversalKind === "entry_error";
+    const rate = curr === "ILS" ? 1 : p.actualRate ?? (op.kind === "create" ? e.exchangeRate : void 0);
+    if (rate === void 0 || !Number.isFinite(rate) || rate <= 0 || curr === "ILS" && p.actualRate !== void 0 && p.actualRate !== 1) fail("EXPENSE_ACTUAL_RATE_REQUIRED");
+    const actual = isCorrection ? cents(original?.actualBaseAmount ?? original?.baseAmount) : Math.round(n * rate);
+    const cashBook = refund ? isCorrection ? cents(original?.cashBookAmount ?? original?.baseAmount) : actual : verifiedCurrencyIssueMinor(t0, curr, p.amount);
+    if (actual <= 0 || cashBook <= 0) fail("EXPENSE_PAYMENT_BASE_INVALID");
     const sign = refund ? 1 : -1;
     const balances = nativeBalances(t0);
-    if (!refund && curr !== "ILS" && cents(balances[curr] ?? 0) < n) fail("FX_INSUFFICIENT_NATIVE_BALANCE");
-    const after = cents(balances[curr] ?? 0) + sign * n, book = cents(t0.balance) + sign * base;
+    const after = cents(balances[curr] ?? 0) + sign * n, book = cents(t0.balance) + sign * cashBook;
     const vId = (refund ? "refund-" : "pay-") + id;
     fresh("vouchers", vId);
     const voucherNumber = (refund ? "RC-EXP-" : "PV-EXP-") + id;
-    const isCorrection = refund && op.kind === "reverse" && op.reversalKind === "entry_error";
     const description = (isCorrection ? "\u0639\u0643\u0633 \u0642\u064A\u062F " : refund ? "\u0627\u0633\u062A\u0631\u062F\u0627\u062F " : "\u0633\u062F\u0627\u062F ") + e.expenseAccountName + " - " + e.beneficiary;
     const gl = ledgerAccountForTreasury(p.method === "cash" ? "cash" : "noncash");
-    put("vouchers", vId, { id: vId, voucherNumber, type: refund ? "receipt" : "payment", partyId: "", partyName: e.beneficiary, date, amount: m(n), baseAmount: m(base), currency: curr, currencySymbol: e.currencySymbol || curr, exchangeRate: rate, paymentMethod: p.method, treasuryAccountCode: t0.accountCode, accountCode: EXPENSE_PAYABLE_CODE, description, relatedDocId: e.id, relatedDocType: isCorrection ? "expense_error_reversal" : refund ? "expense_refund" : "expense_settlement", expensePostingVersion: 1 });
-    put("treasuries", tr.id, { ...t0, balance: m(book), currencyBalances: { ...balances, [curr]: m(after) }, transactions: [{ id: "tx-" + vId, treasuryId: t0.id, treasuryName: t0.name, date, type: refund ? "deposit" : "withdrawal", amount: m(n), currency: curr, currencySymbol: e.currencySymbol || curr, exchangeRate: rate, baseCurrency: "ILS", baseAmount: sign * m(base), balanceAfter: m(book), balanceAfterCurrency: m(after), referenceType: refund ? "receipt" : "payment", referenceId: vId, voucherNumber, partyName: e.beneficiary, description }, ...t0.transactions || []] });
-    journal("je-" + vId, vId, refund ? "receipt" : "payment", date, description, [payable(refund ? 0 : base, refund ? base : 0), { code: gl, type: "asset", dr: refund ? base : 0, cr: refund ? 0 : base }]);
-    return { id: vId, date, amount: m(n), baseAmount: m(base), treasuryAccountCode: t0.accountCode, treasuryName: t0.name, paymentMethod: p.method, voucherNumber };
+    put("vouchers", vId, { id: vId, voucherNumber, type: refund ? "receipt" : "payment", partyId: "", partyName: e.beneficiary, date, amount: m(n), baseAmount: m(actual), ...curr !== "ILS" ? { expenseLiabilityRelief: m(base), cashBookAmount: m(cashBook) } : {}, currency: curr, currencySymbol: e.currencySymbol || curr, exchangeRate: rate, paymentMethod: p.method, treasuryAccountCode: t0.accountCode, accountCode: EXPENSE_PAYABLE_CODE, description, relatedDocId: e.id, relatedDocType: isCorrection ? "expense_error_reversal" : refund ? "expense_refund" : "expense_settlement", expensePostingVersion: 1 });
+    put("treasuries", tr.id, { ...t0, balance: m(book), currencyBalances: { ...balances, [curr]: m(after) }, transactions: [{ id: "tx-" + vId, treasuryId: t0.id, treasuryName: t0.name, date, type: refund ? "deposit" : "withdrawal", amount: m(n), currency: curr, currencySymbol: e.currencySymbol || curr, exchangeRate: rate, baseCurrency: "ILS", baseAmount: sign * m(cashBook), ...curr !== "ILS" ? { actualBaseAmount: sign * m(actual) } : {}, balanceAfter: m(book), balanceAfterCurrency: m(after), referenceType: refund ? "receipt" : "payment", referenceId: vId, voucherNumber, partyName: e.beneficiary, description }, ...t0.transactions || []] });
+    const originalFx = isCorrection ? fxJournalEffect(base - cashBook) : void 0;
+    const fx = isCorrection ? originalFx ? { ...originalFx, dr: originalFx.cr, cr: originalFx.dr } : void 0 : fxJournalEffect(refund ? cashBook - base : base - cashBook);
+    journal("je-" + vId, vId, refund ? "receipt" : "payment", date, description, [payable(refund ? 0 : base, refund ? base : 0), { code: gl, type: "asset", dr: refund ? cashBook : 0, cr: refund ? 0 : cashBook }, ...fx ? [fx] : []]);
+    return { id: vId, date, amount: m(n), baseAmount: m(base), ...curr !== "ILS" ? { actualRate: rate, actualBaseAmount: m(actual), cashBookAmount: m(cashBook) } : {}, treasuryAccountCode: t0.accountCode, treasuryName: t0.name, paymentMethod: p.method, voucherNumber };
   };
   const applyPayment = (e, p, date, id) => {
     const n = pos(p.amount), due = cents(e.remainingAmount), baseDue = cents(e.baseRemainingAmount);
-    if (op.kind === "settle" && e.currency !== "ILS" && p.actualRate !== e.exchangeRate) fail("EXPENSE_FX_SETTLEMENT_REQUIRES_RATE_REVIEW");
     if (n > due) fail("EXPENSE_PAYMENT_EXCEEDS_DUE");
     const base = n === due ? baseDue : Math.round(n * (e.exchangeRate || 1));
     if (base <= 0 || base > baseDue) fail("EXPENSE_PAYMENT_BASE_INVALID");
@@ -156,7 +209,7 @@ function buildExpensePosting(rows, op, now) {
     const d = op.data, n = pos(d.amount), date = dateValid(d.date, now), curr = d.currency || "ILS", rate = d.exchangeRate ?? 1;
     if (!/^[A-Z]{3}$/.test(curr) || !Number.isFinite(rate) || rate <= 0 || curr === "ILS" && rate !== 1 || !String(d.beneficiary || "").trim() || !["maintenance", "rent", "utilities", "marketing", "hospitality", "supplies", "other"].includes(d.category)) fail("EXPENSE_FIELDS_INVALID");
     const a = ledger(d.expenseAccountCode, "expense");
-    if (!a.value.code.startsWith("52") || ["5201", "5299"].includes(a.value.code)) fail("EXPENSE_OPERATING_ACCOUNT_REQUIRED");
+    if (!a.value.code.startsWith("52") || ["5201", "5298", "5299"].includes(a.value.code)) fail("EXPENSE_OPERATING_ACCOUNT_REQUIRED");
     const base = Math.round(n * rate);
     if (base <= 0) fail("EXPENSE_ZERO_BASE");
     const e = { id: op.id, date, expenseAccountCode: a.value.code, expenseAccountName: a.value.name, category: d.category, categoryName: d.categoryName, beneficiary: d.beneficiary, notes: d.notes || "", taxInvoiceNumber: d.taxInvoiceNumber, amount: m(n), totalAmount: m(n), paidAmount: 0, remainingAmount: m(n), baseAmount: m(base), basePaidAmount: 0, baseRemainingAmount: m(base), currency: curr, currencySymbol: d.currencySymbol || curr, exchangeRate: rate, paymentMethod: "credit", treasuryAccountCode: "", treasuryName: "", createdAt: now, journalEntryId: "je-" + op.id, expensePostingVersion: 1, settlements: [], status: "unpaid" };
@@ -170,14 +223,14 @@ function buildExpensePosting(rows, op, now) {
     if (op.kind === "settle") put("expenses", e.id, { ...applyPayment(e, op.payment, date, op.requestId), ...marker });
     else if (op.kind === "reclassify") {
       const a = ledger(op.expenseAccountCode, "expense");
-      if (a.value.code === e.expenseAccountCode || !a.value.code.startsWith("52") || ["5201", "5299"].includes(a.value.code) || !op.reason.trim()) fail("EXPENSE_RECLASSIFICATION_INVALID");
+      if (a.value.code === e.expenseAccountCode || !a.value.code.startsWith("52") || ["5201", "5298", "5299"].includes(a.value.code) || !op.reason.trim()) fail("EXPENSE_RECLASSIFICATION_INVALID");
       const base = pos(e.baseAmount);
       journal("je-" + op.requestId, e.id, "expense", date, op.reason, [cost(a.value.code, base, 0), cost(e.expenseAccountCode, 0, base)]);
       put("expenses", e.id, { ...e, ...marker, expenseAccountCode: a.value.code, expenseAccountName: a.value.name });
     } else if (op.kind === "reverse") {
       if (op.confirmed !== true || !op.reason.trim() || !["refund", "entry_error"].includes(op.reversalKind)) fail("EXPENSE_REVERSAL_CONFIRMATION_REQUIRED");
       for (const s of e.settlements) {
-        settlement(e, { amount: s.amount, treasuryCode: s.treasuryAccountCode, method: s.paymentMethod }, date, op.requestId + "-" + s.id, cents(s.baseAmount), true);
+        settlement(e, { amount: s.amount, treasuryCode: s.treasuryAccountCode, method: s.paymentMethod, actualRate: op.reversalKind === "entry_error" ? s.actualRate ?? e.exchangeRate : op.actualRate }, date, op.requestId + "-" + s.id, cents(s.baseAmount), true, s);
       }
       const base = pos(e.baseAmount);
       journal("je-" + op.requestId, e.id, "expense", date, op.reason, [payable(base, 0), cost(e.expenseAccountCode, 0, base)]);

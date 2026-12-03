@@ -156,7 +156,9 @@ export function assessFinancialChains(data){
    const ap=lines(matched[0]).reduce((n,l)=>n+(l.accountCode==='2101'?(cents(l.debit??0)||0)-(cents(l.credit??0)||0):0),0);
    const earned=lines(matched[0]).reduce((n,l)=>n+(l.accountCode==='4299'?(cents(l.credit??0)||0)-(cents(l.debit??0)||0):0),0);
    const cash=lines(matched[0]).reduce((n,l)=>n+(['1101','1102'].includes(l.accountCode)?(cents(l.credit??0)||0)-(cents(l.debit??0)||0):0),0);
-   if(discount===null||discount<0||ap!==amount+discount||earned!==discount||cash!==amount)report('PAYMENT_SETTLEMENT_MISMATCH','vouchers',voucherId,{voucher:v.voucherNumber,amount:money(amount),discount:discount===null?null:money(discount),apDebit:money(ap),cashCredit:money(cash),discountCredit:money(earned)},'high');
+   const relief=cents(v.payableReliefBase??v.baseAmount??v.amount),book=cents(v.cashBookAmount??v.baseAmount??v.amount);
+   const fxNet=lines(matched[0]).reduce((n,l)=>n+(['4198','5298'].includes(l.accountCode)?(cents(l.credit??0)||0)-(cents(l.debit??0)||0):0),0);
+   if(discount===null||discount<0||relief===null||book===null||ap!==relief+discount||earned!==discount||cash!==book||fxNet!==relief-book)report('PAYMENT_SETTLEMENT_MISMATCH','vouchers',voucherId,{voucher:v.voucherNumber,amount:money(amount),discount:discount===null?null:money(discount),apDebit:money(ap),cashCredit:money(cash),discountCredit:money(earned)},'high');
   }
   if(v.partyId&&v.partyId!=='payroll-batch'&&
     !partiesById.has(v.partyId)&&!employeeIds.has(v.partyId))
@@ -245,7 +247,7 @@ export function assessFinancialChains(data){
    if(gross===null||paid>gross||paid!==cents(v.basePaidAmount)||cents(v.baseRemainingAmount)!==(v.status==='reversed'?0:gross-paid))report('EXPENSE_SETTLEMENT_BALANCE_MISMATCH','expenses',id(r),v.journalEntryId,'high');
    for(const st of v.settlements||[]){
     const voucher=vouchers.find(x=>id(x)===st.id);
-    if(!voucher||val(voucher).relatedDocId!==v.id||cents(val(voucher).amount)!==cents(st.amount)||cents(val(voucher).baseAmount)!==cents(st.baseAmount)||val(voucher).currency!==v.currency)report('EXPENSE_SETTLEMENT_EVIDENCE_MISSING','expenses',id(r),st.id,'high');
+    if(!voucher||val(voucher).relatedDocId!==v.id||cents(val(voucher).amount)!==cents(st.amount)||cents(val(voucher).baseAmount)!==cents(st.actualBaseAmount??st.baseAmount)||val(voucher).currency!==v.currency)report('EXPENSE_SETTLEMENT_EVIDENCE_MISSING','expenses',id(r),st.id,'high');
    }
   }
   if(!journalsByReference.get(id(r))?.some(j=>val(j).referenceType==='expense'))

@@ -30,3 +30,39 @@ test('isolated PostgreSQL: supplier discount posts voucher, treasury, AP, earned
   assert.equal(records.filter(x=>x.entity==='journalEntries').length,1);
  }finally{await pool.end()}
 });
+
+test('linked foreign supplier invoice uses historic AP and cash carrying cost without converting units',{skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url}),w='ci-supplier-fx-'+crypto.randomUUID(),svc=new SyncService(pool);
+ const seed=(e,v)=>pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[w,e,v.id,v]);
+ const snapshot=async()=>(await svc.bootstrap(w)).records;
+ const get=async(e,id)=>(await snapshot()).find(r=>r.entity===e&&r.id===id)?.value;
+ const cmd=(id,amount,rate,extra={})=>({id:'cmd-'+id,workspaceId:w,changes:[{entity:'vouchers',id,expectedVersion:0,value:{id,voucherNumber:'AUTO-PAYMENT',type:'payment',partyType:'supplier',date:'2026-12-03',partyId:'supplier',partyName:'Supplier',accountCode:'2101',treasuryAccountCode:'CASH-1101',paymentMethod:'cash',currency:'USD',exchangeRate:rate,amount,baseAmount:Math.round(amount*rate*100)/100,relatedDocType:'purchase_settlement',relatedDocId:'pur-fx',fxLinkedPaymentVersion:1,...extra}}]});
+ try{
+ await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+ await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[w]);
+ await seed('parties',{id:'supplier',type:'supplier',name:'Supplier',code:'SUP-0001',balance:-350});
+ await seed('treasuries',{id:'treasury-cash-main',name:'Cash',type:'cash_box',accountCode:'CASH-1101',status:'active',isDefault:true,currency:'ILS',balance:880,currencyBalances:{ILS:500,USD:100},transactions:[{id:'usd-receipt',type:'deposit',currency:'USD',amount:100,baseAmount:380,exchangeRate:3.8,date:'2026-12-01'}]});
+ for(const [id,code,type,balance] of [['cash','1101','asset',880],['ap','2101','liability',350],['stock','1301','asset',350]])await seed('accounts',{id,code,name:code,type,balance});
+ await seed('purchases',{id:'pur-fx',invoiceNumber:'PUR-00000001',supplierId:'supplier',supplierName:'Supplier',counterpartyType:'supplier',counterpartyId:'supplier',date:'2026-12-01',currency:'USD',exchangeRate:3.5,totalAmount:100,paidAmount:0,baseTotalAmount:350,basePaidAmount:0,status:'unpaid',paymentMethod:'credit',inventoryLedgerAccountCode:'1301',items:[]});
+ await seed('journalEntries',{id:'je-pur-fx',entryNumber:'JE-PUR-00000001',date:'2026-12-01',referenceType:'purchase',referenceId:'pur-fx',lines:[{accountCode:'1301',debit:350,credit:0},{accountCode:'2101',debit:0,credit:350}]});
+ await assert.rejects(svc.push(w,cmd('forged',40,3.6,{payableReliefBase:1})),/PAYMENT_SERVER_FIELDS_FORBIDDEN/);
+ await assert.rejects(svc.push(w,cmd('over',101,3.6)),/PAYMENT_LINKED_PURCHASE_BASELINE_REVIEW/);
+ const c=cmd('first',40,3.6),r=await svc.push(w,c);assert.deepEqual(await svc.push(w,c),r);
+ assert.equal((await get('purchases','pur-fx')).basePaidAmount,140);
+ assert.equal((await get('vouchers','first')).cashBookAmount,152);
+ assert.equal((await get('vouchers','first')).baseAmount,144);
+ assert.equal((await get('vouchers','first')).payableReliefBase,140);
+ assert.equal((await get('accounts','account-fx-5298')).balance,12);
+ const c2=cmd('second',60,3.4),r2=await svc.push(w,c2);assert.deepEqual(await svc.push(w,c2),r2);
+ const p=await get('purchases','pur-fx'),t=await get('treasuries','treasury-cash-main');
+ assert.equal(p.paidAmount,100);assert.equal(p.basePaidAmount,350);assert.equal(p.paymentVoucherTotalBase,350);assert.equal(p.status,'paid');
+ assert.equal(p.baseTotalAmount,350);assert.equal(p.exchangeRate,3.5);
+ assert.deepEqual(t.currencyBalances,{ILS:500,USD:0});assert.equal(t.balance,500);
+ assert.equal((await get('accounts','cash')).balance,500);assert.equal((await get('accounts','ap')).balance,0);assert.equal((await get('parties','supplier')).balance,0);
+ assert.equal((await get('accounts','account-fx-5298')).balance,30);
+ const rows=await snapshot();assert.equal(rows.filter(x=>x.entity==='vouchers').length,2);
+ assert.equal(rows.filter(x=>x.entity==='journalEntries').length,3);
+ assert.ok(rows.filter(x=>x.entity==='journalEntries').every(x=>Math.round(x.value.lines.reduce((n,l)=>n+l.debit-l.credit,0)*100)===0));
+ console.log('LINKED_SUPPLIER_FX_VERIFIED: AP 350, native USD 100 paid, cash carrying cost 380, loss 30, no duplicate');
+ }finally{await pool.end()}
+});

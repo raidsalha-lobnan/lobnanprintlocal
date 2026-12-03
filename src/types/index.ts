@@ -478,6 +478,7 @@ export interface PurchaseInvoice {
   exchangeRate?: number;
   baseTotalAmount?: number;
   basePaidAmount?: number;
+  paymentVoucherTotalBase?:number;
   /** Purchase-wide discount and separately identified freight/landed-cost allocation. */
   overallDiscountPercent?: number;
   overallDiscountAmount?: number;
@@ -613,6 +614,9 @@ export interface PaymentVoucher {
   description: string;
   referenceInvoiceId?: string;
   fxLinkedReceiptVersion?:1;
+  fxLinkedPaymentVersion?:1;
+  payableReliefBase?:number;
+  cashBookAmount?:number;
   receivableReliefBase?:number;
   fxRealizedAmount?:number;
   relatedDocType?: string;
@@ -920,6 +924,7 @@ export interface PayrollSheet {
 }
 
 export interface ExpenseSettlement {
+  actualRate?:number;actualBaseAmount?:number;cashBookAmount?:number;
   id:string;date:string;amount:number;baseAmount:number;treasuryAccountCode:string;treasuryName:string;paymentMethod:'cash'|'bank_transfer';voucherNumber:string;
 }
 export interface ExpenseItem {
