@@ -138,10 +138,10 @@ export function assessFinancialChains(data){
   const movements=treasuryMovements.get(voucherId)||[];
   if(matched.length!==1)report('VOUCHER_JOURNAL_CARDINALITY','vouchers',voucherId,
    {voucher:v.voucherNumber,type:v.type,count:matched.length},'high');
-  if(movements.length!==1&&!v.relatedDocId)report('VOUCHER_TREASURY_CARDINALITY','vouchers',voucherId,
+  if(movements.length!==1&&(!v.relatedDocId||v.employeePostingVersion===3))report('VOUCHER_TREASURY_CARDINALITY','vouchers',voucherId,
    {voucher:v.voucherNumber,count:movements.length},'high');
   const amount=cents(v.baseAmount??v.amount);
-  if(v.type==='receipt'&&matched.length===1&&amount!==null){
+  if(v.type==='receipt'&&v.employeePostingVersion!==3&&matched.length===1&&amount!==null){
    const ar=lines(matched[0]).reduce((n,l)=>n+
     (l.accountCode==='1201'?(cents(l.credit??0)||0)-(cents(l.debit??0)||0):0),0);
    const discount=cents(v.baseDiscountAmount??((v.discountAmount||0)*(v.exchangeRate||1)));
@@ -245,17 +245,35 @@ export function assessFinancialChains(data){
   const v=val(r);
   if(v.status!=='approved')continue;
   const ref=v.voucherNumber;
+  if(v.employeePostingVersion===3){
+   const posted=journalsByReference.get('salary-'+v.id)||[];
+   if(posted.length!==1)report('PAYROLL_JOURNAL_MISSING','payrollSheets',id(r),ref,'high');
+   const recovered=(v.items||[]).filter(i=>i.isIncluded).flatMap(i=>i.advanceAllocations||[]);
+   for(const allocation of recovered){
+    const a=advances.find(a=>id(a)===allocation.advanceId);
+    if(!a||!(val(a).recoveryEntries||[]).some(e=>e.kind==='payroll'&&e.payrollSheetId===v.id&&e.amount===allocation.amount))report('PAYROLL_ADVANCE_ALLOCATION_MISSING','payrollSheets',id(r),allocation.advanceId,'high');
+   }
+  }
   if(!v.items?.length)report('PAYROLL_APPROVED_WITHOUT_ITEMS','payrollSheets',id(r),ref,'high');
   for(const entry of v.items||[]){
    if(entry.isIncluded&&!employeeIds.has(entry.employeeId))
     report('PAYROLL_EMPLOYEE_MISSING','payrollSheets',id(r),entry.employeeId,'high');
   }
-  if(!v.voucherNumber||!v.disbursedAt)
+  if((!v.voucherNumber&&!(v.employeePostingVersion===3&&v.totalNet===0))||!v.disbursedAt)
    report('APPROVED_PAYROLL_WITHOUT_PAYMENT_EVIDENCE','payrollSheets',id(r),ref,'high');
  }
  for(const [name,rows] of [['employeeAdvances',advances],['employeeDeductions',deductions],['employeeIncentives',incentives]]){
   for(const r of rows)if(!employeeIds.has(val(r).employeeId))
    report('EMPLOYEE_ADJUSTMENT_OWNER_MISSING',name,id(r),val(r).employeeId,'high');
+ }
+ for(const row of advances){
+  const a=val(row);if(a.employeePostingVersion!==3)continue;
+  const entries=a.recoveryEntries||[],recovered=entries.reduce((n,e)=>n+(cents(e.amount)||0),0),original=cents(a.amount)||0;
+  if(recovered<0||recovered>original||cents(a.recoveredAmount)!==recovered||cents(a.remainingAmount)!==(a.disbursedImmediately?original-recovered:0)||new Set(entries.map(e=>e.id)).size!==entries.length)report('ADVANCE_RECOVERY_BALANCE_MISMATCH','employeeAdvances',id(row),{recovered:money(recovered)},'high');
+  if(a.disbursedImmediately){
+   const v=vouchers.find(v=>val(v).relatedDocType==='employee_advance'&&val(v).relatedDocId===a.id);
+   if(!v||cents(val(v).amount)!==original)report('ADVANCE_DISBURSEMENT_VOUCHER_MISSING','employeeAdvances',id(row),a.voucherNumber,'high');
+  }
  }
  const byType={},byLevel={};
  for(const p of problems){byType[p.kind]=(byType[p.kind]||0)+1;byLevel[p.level]=(byLevel[p.level]||0)+1;}

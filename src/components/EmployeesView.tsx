@@ -16,7 +16,6 @@ import {
   Search,
   Filter,
   Phone,
-  Mail,
   Calendar,
   DollarSign,
   CreditCard,
@@ -72,6 +71,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialSubTab = 'e
     refreshEmployeeDirectory,
     deleteEmployee,
     payEmployeeSalary,
+    treasuries,
     employeeAdvances,
     employeeDeductions,
     employeeIncentives,
@@ -103,6 +103,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialSubTab = 'e
   // Payroll Sheet modal state
   const [showPayrollSheetModal, setShowPayrollSheetModal] = useState(false);
   const [editingPayrollSheet, setEditingPayrollSheet] = useState<PayrollSheet | null>(null);
+  const [payrollPreselectedEmployee,setPayrollPreselectedEmployee]=useState<string|undefined>(undefined);
 
   // Helper callbacks
   const handleOpenAdjustment = (type: 'advance' | 'deduction' | 'incentive', employeeId?: string) => {
@@ -112,11 +113,13 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialSubTab = 'e
   };
 
   const handleOpenCreatePayrollSheet = () => {
+    setPayrollPreselectedEmployee(undefined);
     setEditingPayrollSheet(null);
     setShowPayrollSheetModal(true);
   };
 
   const handleOpenEditPayrollSheet = (sheet: PayrollSheet) => {
+    setPayrollPreselectedEmployee(undefined);
     setEditingPayrollSheet(sheet);
     setShowPayrollSheetModal(true);
   };
@@ -141,9 +144,11 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialSubTab = 'e
 
   // Quick Pay Form State
   const [payAmount, setPayAmount] = useState<number>(0);
-  const [payType, setPayType] = useState<'salary' | 'advance' | 'bonus'>('salary');
+  const [payType, setPayType] = useState<'salary' | 'advance' | 'bonus'>('advance');
   const [payPeriod, setPayPeriod] = useState<string>('');
-  const [payMethod, setPayMethod] = useState<PaymentMethod>('bank_transfer');
+  const [payMethod, setPayMethod] = useState<PaymentMethod>('cash');
+  const [payTreasury,setPayTreasury]=useState('');
+  const [paySaving,setPaySaving]=useState(false);
   const [payNotes, setPayNotes] = useState<string>('');
 
   // Add/Edit Form State
@@ -226,30 +231,8 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialSubTab = 'e
   };
 
   // Open Pay Modal
-  const handleOpenPay = (emp: Employee) => {
-    setSelectedEmployeeForPay(emp);
-    const defaultAmount = (emp.salaryAmount || 0) + (emp.allowances || 0);
-    setPayAmount(defaultAmount);
-    setPayType('salary');
-
-    // Generate descriptive default period based on salary type
-    const now = new Date();
-    const monthNames = [
-      'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
-      'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'
-    ];
-    let defaultPeriodDesc = '';
-    if (emp.salaryType === 'monthly') {
-      defaultPeriodDesc = `راتب شهر ${monthNames[now.getMonth()]} ${now.getFullYear()}`;
-    } else if (emp.salaryType === 'weekly') {
-      defaultPeriodDesc = `راتب الأسبوع الحالي (${now.toLocaleDateString('ar-SA')})`;
-    } else {
-      defaultPeriodDesc = `يومية عمل (${now.toLocaleDateString('ar-SA')})`;
-    }
-    setPayPeriod(defaultPeriodDesc);
-    setPayMethod(emp.paymentMethod);
-    setPayNotes(`صرف مستحقات الموظف ${emp.name}`);
-    setShowPayModal(true);
+  const handleOpenPay = (emp:Employee)=>{
+    setEditingPayrollSheet(null);setPayrollPreselectedEmployee(emp.id);setShowPayrollSheetModal(true);
   };
 
   // Submit Add/Edit form
@@ -317,7 +300,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialSubTab = 'e
   };
 
   // Submit salary payment
-  const handleConfirmPay = (e: React.FormEvent) => {
+  const handleConfirmPay = async(e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedEmployeeForPay) return;
     if (payAmount <= 0) {
@@ -325,17 +308,20 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialSubTab = 'e
       return;
     }
 
-    payEmployeeSalary(
+    if(paySaving)return;
+    setPaySaving(true);
+    try{await payEmployeeSalary(
       selectedEmployeeForPay.id,
       payAmount,
       payMethod,
       payNotes,
       payType as 'salary' | 'advance',
-      payPeriod
+      payPeriod,payTreasury
     );
 
     posSound.playCashBeep();
     setShowPayModal(false);
+    }catch(e){alert(String(e));}finally{setPaySaving(false);}
   };
 
   // Delete employee
@@ -1042,9 +1028,9 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialSubTab = 'e
                     onChange={e => setPayType(e.target.value as 'salary' | 'advance' | 'bonus')}
                     className="w-full bg-slate-50 border border-slate-200 rounded-md p-2 font-bold text-slate-800"
                   >
-                    <option value="salary">صرف راتب دوري معتمد</option>
+                    <option disabled value="salary">صرف راتب دوري معتمد</option>
                     <option value="advance">سلفة مقدمة على الراتب</option>
-                    <option value="bonus">مكافأة / حافز إضافي</option>
+                    <option disabled value="bonus">مكافأة / حافز إضافي</option>
                   </select>
                 </div>
 
@@ -1087,7 +1073,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialSubTab = 'e
                   >
                     <option value="bank_transfer">تحويل بنكي</option>
                     <option value="cash">نقداً من الصندوق (الكاشير)</option>
-                    <option value="cheque">شيك بنكي</option>
+
                   </select>
                 </div>
 
@@ -1096,12 +1082,14 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialSubTab = 'e
                   <input
                     type="text"
                     disabled
-                    value="5201 - مصروفات الرواتب والأجور"
+                    value="1104 - سلف الموظفين"
                     className="w-full bg-slate-100 border border-slate-200 rounded-md p-2 text-slate-500 text-[11px]"
                   />
                 </div>
               </div>
 
+              {payMethod!=='cash'&&<select required value={payTreasury} onChange={e=>setPayTreasury(e.target.value)} className="w-full rounded border p-2"><option value="">اختر الحساب البنكي</option>{treasuries.filter(t=>t.status==='active'&&t.type!=='cash_box'&&(!t.currency||t.currency==='ILS')).map(t=><option key={t.id} value={t.accountCode}>{t.name}</option>)}</select>}
+              <p className="text-xs text-slate-500">صرف الراتب والمكافآت يتم من كشوف الرواتب. السلفة هنا بخطة مرنة.</p>
               <div>
                 <label className="block text-slate-700 font-semibold mb-1">ملاحظات سند الصرف:</label>
                 <input
@@ -1125,7 +1113,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialSubTab = 'e
                   إلغاء
                 </button>
                 <button
-                  type="submit"
+                  type="submit" disabled={paySaving}
                   className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
                 >
                   <Send className="w-4 h-4" />
@@ -1375,6 +1363,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialSubTab = 'e
         isOpen={showPayrollSheetModal}
         onClose={() => setShowPayrollSheetModal(false)}
         editingSheet={editingPayrollSheet}
+        preselectedEmployeeId={payrollPreselectedEmployee}
       />
     </div>
   );

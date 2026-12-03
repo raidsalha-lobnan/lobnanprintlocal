@@ -51,16 +51,17 @@ export const PayrollSheetsView: React.FC<PayrollSheetsViewProps> = ({
   const totalDisbursedYTD = approvedSheets.reduce((sum, s) => sum + s.totalNet, 0);
 
   // Quick treasury change for draft sheets
-  const handleTreasuryChange = (sheetId: string, newCode: string) => {
+  const handleTreasuryChange = async(sheetId: string, newCode: string) => {
     const treasury = treasuries.find(t => t.accountCode === newCode) || accounts.find(a => a.code === newCode);
-    updateDraftPayrollSheet(sheetId, {
+    try{await updateDraftPayrollSheet(sheetId, {
       treasuryAccountCode: newCode,
       treasuryName: treasury ? treasury.name : 'الصندوق النقدي'
-    });
+    });}catch(e){alert(String(e));}
+
   };
 
   // Direct approve and disburse from the list
-  const handleApprove = (sheet: PayrollSheet) => {
+  const handleApprove = async(sheet: PayrollSheet) => {
     const treasuryCode = sheet.treasuryAccountCode || 'CASH-1101';
     const treasury = treasuries.find(t => t.accountCode === treasuryCode) || accounts.find(a => a.code === treasuryCode);
 
@@ -79,7 +80,7 @@ export const PayrollSheetsView: React.FC<PayrollSheetsViewProps> = ({
       return;
     }
 
-    const result = approveAndDisbursePayrollSheet(sheet.id, treasuryCode);
+    const result = await approveAndDisbursePayrollSheet(sheet.id, treasuryCode);
     if (result.success) {
       posSound.playCashBeep();
     } else {
@@ -87,22 +88,16 @@ export const PayrollSheetsView: React.FC<PayrollSheetsViewProps> = ({
     }
   };
 
-  const handleDeleteDraft = (sheet: PayrollSheet) => {
+  const handleDeleteDraft = async(sheet: PayrollSheet) => {
     if (window.confirm(`هل أنت متأكد من حذف مسودة كشف الرواتب "${sheet.title}"؟`)) {
-      deleteDraftPayrollSheet(sheet.id);
+      try{await deleteDraftPayrollSheet(sheet.id);}catch(e){alert(String(e));return;}
       posSound.playErrorBeep();
     }
   };
 
-  const handleUnapprove = (id: string) => {
-    if (window.confirm('هل أنت متأكد من إلغاء اعتماد هذا الكشف؟ سيتم حذف القيود والسندات المرتبطة به وسيعود كمسودة قابلة للتعديل.')) {
-      const res = unapprovePayrollSheet(id);
-      if (res.success) {
-        alert(res.message);
-      } else {
-        alert(res.message);
-      }
-    }
+  const handleUnapprove = async(id:string)=>{
+    if(!window.confirm('هل تم رد كامل صافي الرواتب المصروف فعليًا إلى نفس الصندوق، وهل تقصد إلغاء استحقاق هذا الكشف؟ سيسجل قيد عكسي دون حذف التاريخ.'))return;
+    const res=await unapprovePayrollSheet(id);alert(res.message);
   };
 
   return (
@@ -280,7 +275,7 @@ export const PayrollSheetsView: React.FC<PayrollSheetsViewProps> = ({
                             onChange={e => handleTreasuryChange(sheet.id, e.target.value)}
                             className="bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 max-w-[170px]"
                           >
-                            {treasuries.map(t => (
+                            {treasuries.filter(t=>t.status==='active'&&(!t.currency||t.currency==='ILS')&&(t.type!=='cash_box'||t.accountCode==='CASH-1101')).map(t => (
                               <option key={t.id} value={t.accountCode}>
                                 {t.name} ({t.balance.toLocaleString()} {settings.currency})
                               </option>
@@ -303,7 +298,7 @@ export const PayrollSheetsView: React.FC<PayrollSheetsViewProps> = ({
 
                       {/* Status */}
                       <td className="p-3 text-center">
-                        {sheet.status === 'approved' ? (
+                        {sheet.status==='reversed'?<span className="text-xs text-rose-700 font-bold">معكوس</span>:sheet.status === 'approved' ? (
                           <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-full text-[10px] font-bold">
                             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                             <span>معتمد ومصروف</span>

@@ -796,12 +796,36 @@ export interface Employee {
   paymentHistory?: SalaryPaymentRecord[];
 }
 
+export type AdvanceRecoveryMode = 'manual' | 'flexible' | 'full' | 'fixed' | 'count' | 'percent';
+export interface AdvanceRecoveryPlan {
+  mode: AdvanceRecoveryMode;
+  period: 'any' | SalaryType;
+  startDate: string;
+  value?: number;
+  paused?: boolean;
+}
+export interface AdvanceRecoveryEntry {
+  id: string;
+  date: string;
+  amount: number;
+  kind: 'payroll' | 'receipt';
+  payrollSheetId?: string;
+  voucherNumber?: string;
+}
+export interface PayrollAdvanceAllocation { advanceId: string; amount: number; }
 export interface EmployeeAdvance {
   id: string;
   employeeId: string;
   employeeName: string;
   date: string;
   amount: number;
+  employeePostingVersion?: 3;
+  recoveryPlan?: AdvanceRecoveryPlan;
+  recoveryEntries?: AdvanceRecoveryEntry[];
+  recoveredAmount?: number;
+  remainingAmount?: number;
+  disbursedAt?: string;
+  lastEmployeeOperation?: string;
   treasuryAccountCode: string; // CASH-#### treasury identifier, not a GL account code
   treasuryName: string;
   reason: string;
@@ -841,6 +865,9 @@ export interface EmployeeIncentive {
 }
 
 export interface PayrollSheetItem {
+  id?: string;
+  workDays?: number;
+  advanceAllocations?: PayrollAdvanceAllocation[];
   employeeId: string;
   employeeName: string;
   employeeCode: string;
@@ -867,8 +894,14 @@ export interface PayrollSheet {
   startDate?: string;
   endDate?: string;
   createdAt: string;
-  status: 'draft' | 'approved'; // 'draft' مسودة | 'approved' معتمد ومصروف
+  status: 'draft' | 'approved' | 'reversed'; // 'draft' مسودة | 'approved' معتمد ومصروف
   disbursedAt?: string;
+  employeePostingVersion?: 3;
+  lastEmployeeOperation?: string;
+  reversedAt?: string;
+  reversalVoucherNumber?: string;
+  calculationSystem?: 'all' | SalaryType;
+  adjustmentIds?: {deductions:string[];incentives:string[]};
   treasuryAccountCode: string; // CASH-#### treasury identifier, not a GL account code
   treasuryName: string;
   items: PayrollSheetItem[];

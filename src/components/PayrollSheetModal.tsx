@@ -1,3 +1,5 @@
+import {applyPayrollAllocations,beforeAdvance,eligibleAdvances,outstandingAdvance,suggestedAllocations,payrollMoney} from '../utils/employeeAdvanceRecovery';
+import {recoveryLabels} from './AdvanceRecoveryFields';
 import React, { useState, useEffect, useMemo } from 'react';
 import { DateInput } from '../components/common/DateInput';
 import { useAccounting } from '../context/AccountingContext';
@@ -29,16 +31,18 @@ interface PayrollSheetModalProps {
   isOpen: boolean;
   onClose: () => void;
   editingSheet?: PayrollSheet | null;
+  preselectedEmployeeId?:string;
 }
 
 export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
   isOpen,
   onClose,
-  editingSheet
+  editingSheet,preselectedEmployeeId
 }) => {
   const {
     employees,
     accounts,
+    treasuries,
     employeeAdvances,
     employeeDeductions,
     employeeIncentives,
@@ -64,7 +68,12 @@ export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
   const [items, setItems] = useState<PayrollSheetItem[]>([]);
 
   // Selected treasury details
-  const selectedTreasury = accounts.find(a => a.code === treasuryAccountCode);
+  const selectedTreasury = treasuries.find(t=>t.accountCode===treasuryAccountCode);
+  const [saving,setSaving]=useState(false);
+  const actualPeriod=calculationSystem==='all'?'monthly':calculationSystem;
+  const todayDate=new Date().toISOString().slice(0,10);
+  const cutoff=endDate&&endDate<todayDate?endDate:todayDate;
+  const normalizeLine=(line:PayrollSheetItem,period=actualPeriod,date=cutoff)=>applyPayrollAllocations(line,line.advanceAllocations||[],employeeAdvances,date,period);
 
   // Initialize or re-populate when modal opens
   useEffect(() => {
@@ -80,13 +89,13 @@ export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
 
     if (editingSheet) {
       setTitle(editingSheet.title);
-      setCalculationSystem(editingSheet.calculationSystem);
+      setCalculationSystem(editingSheet.calculationSystem||editingSheet.salaryType);
       setPeriod(editingSheet.period);
       setStartDate(editingSheet.startDate);
       setEndDate(editingSheet.endDate);
       setTreasuryAccountCode(editingSheet.treasuryAccountCode || 'CASH-1101');
       setNotes(editingSheet.notes || '');
-      setItems(editingSheet.items);
+      setItems(editingSheet.items.map(i=>({...i,id:i.id||'psi-'+i.employeeId,advanceAllocations:i.advanceAllocations||[]})));
     } else {
       // New Draft default values
       const firstDay = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().split('T')[0];
@@ -100,15 +109,24 @@ export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
       setTreasuryAccountCode('CASH-1101');
       setNotes(`مسودة كشف رواتب العاملين والموظفين لشهر ${currentMonthName}`);
 
-      generateInitialItems('all', 26, 4);
+      const one=employees.find(e=>e.id===preselectedEmployeeId);
+      if(one){
+        const end=today.toISOString().slice(0,10);
+        const start=new Date(today);if(one.salaryType==='weekly')start.setDate(start.getDate()-6);
+        const from=one.salaryType==='monthly'?firstDay:start.toISOString().slice(0,10);
+        setCalculationSystem(one.salaryType);setStartDate(from);setEndDate(one.salaryType==='monthly'?lastDay:end);
+        setTitle('كشف راتب '+one.name);setPeriod(from+' / '+(one.salaryType==='monthly'?lastDay:end));
+        generateInitialItems(one.salaryType,one.salaryType==='daily'?1:26,1,end);setDefaultWorkDaysDaily(one.salaryType==='daily'?1:26);
+      }else generateInitialItems('all',26,4,today.toISOString().slice(0,10));
     }
-  }, [isOpen, editingSheet, employees]);
+  }, [isOpen, editingSheet,preselectedEmployeeId]);
 
   // Function to build line items from current active employees and their pending advances/deductions/incentives
   const generateInitialItems = (
     systemFilter: 'all' | SalaryType,
     workDaysDaily: number,
-    weeksCount: number
+    weeksCount: number,
+    periodEnd:string=todayDate
   ) => {
     const activeEmployees = employees.filter(e => e.status === 'active');
     const filteredEmployees = systemFilter === 'all'
@@ -124,32 +142,32 @@ export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
         actualDays = workDaysDaily;
         basic = (emp.salaryAmount || 0) * workDaysDaily;
       } else if (emp.salaryType === 'weekly') {
-        basic = (emp.salaryAmount || 0) * weeksCount;
+        basic = (emp.salaryAmount || 0) * (systemFilter==='weekly'?1:weeksCount);
       }
 
       const allowances = emp.allowances || 0;
 
-      // Pending advances for this employee
-      const empPendingAdvances = employeeAdvances
-        .filter(a => a.employeeId === emp.id && a.status === 'pending')
-        .reduce((sum, a) => sum + a.amount, 0);
-
       // Pending deductions
       const empPendingDeductions = employeeDeductions
-        .filter(d => d.employeeId === emp.id && d.status === 'pending')
+        .filter(d => d.employeeId === emp.id && d.status === 'pending' && d.date<=periodEnd)
         .reduce((sum, d) => sum + d.amount, 0);
 
       // Pending incentives
       const empPendingIncentives = employeeIncentives
-        .filter(i => i.employeeId === emp.id && i.status === 'pending')
+        .filter(i => i.employeeId === emp.id && i.status === 'pending' && i.date<=periodEnd)
         .reduce((sum, i) => sum + i.amount, 0);
 
-      const netSalary = Math.max(0, basic + allowances + empPendingIncentives - empPendingDeductions - empPendingAdvances);
+      const available=payrollMoney(Math.max(0,basic+allowances+empPendingIncentives-empPendingDeductions));
+      const advanceAllocations=suggestedAllocations(employeeAdvances,emp.id,periodEnd,systemFilter==='all'?'monthly':systemFilter,available);
+      const empPendingAdvances=payrollMoney(advanceAllocations.reduce((s,a)=>s+a.amount,0));
+      const netSalary=payrollMoney(available-empPendingAdvances);
 
       return {
         id: 'psi-' + emp.id,
         employeeId: emp.id,
         employeeName: emp.name,
+        employeeCode:emp.code,
+        department:emp.department,
         jobTitle: emp.jobTitle,
         salaryType: emp.salaryType,
         workDays: actualDays,
@@ -158,8 +176,9 @@ export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
         incentives: empPendingIncentives,
         deductions: empPendingDeductions,
         advancesDeducted: empPendingAdvances,
+        advanceAllocations,
         netSalary,
-        isIncluded: true
+        isIncluded: !preselectedEmployeeId||emp.id===preselectedEmployeeId
       };
     });
 
@@ -170,7 +189,7 @@ export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
   const handleSystemFilterChange = (newSystem: 'all' | SalaryType) => {
     setCalculationSystem(newSystem);
     if (!editingSheet) {
-      generateInitialItems(newSystem, defaultWorkDaysDaily, defaultWeeksCount);
+      generateInitialItems(newSystem,defaultWorkDaysDaily,defaultWeeksCount,todayDate);
       
       const today = new Date();
       if (newSystem === 'weekly') {
@@ -208,13 +227,11 @@ export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
           const emp = employees.find(e => e.id === item.employeeId);
           const dailyRate = emp ? emp.salaryAmount : 0;
           const newBasic = dailyRate * newDays;
-          const newNet = Math.max(0, newBasic + item.allowances + item.incentives - item.deductions - item.advancesDeducted);
-          return {
+          return normalizeLine({
             ...item,
             workDays: newDays,
             basicSalary: newBasic,
-            netSalary: newNet
-          };
+          });
         }
         return item;
       })
@@ -248,17 +265,17 @@ export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
             updated.basicSalary = dailyRate * Math.max(0, val);
           }
 
-          updated.netSalary = Math.max(
-            0,
-            updated.basicSalary + updated.allowances + updated.incentives - updated.deductions - updated.advancesDeducted
-          );
-          return updated;
+          return normalizeLine(updated);
         }
         return item;
       })
     );
   };
 
+  const handleAllocation=(employeeId:string,advanceId:string,value:number)=>{
+    setItems(prev=>prev.map(item=>item.employeeId===employeeId?applyPayrollAllocations(item,[...(item.advanceAllocations||[]).filter(a=>a.advanceId!==advanceId),{advanceId,amount:value}],employeeAdvances,cutoff,actualPeriod):item));
+  };
+  useEffect(()=>{if(isOpen&&endDate)setItems(prev=>prev.map(i=>normalizeLine(i)));},[endDate,calculationSystem]);
   // Calculate live summary totals for included items
   const summary = useMemo(() => {
     const included = items.filter(i => i.isIncluded);
@@ -283,7 +300,7 @@ export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
   if (!isOpen) return null;
 
   // Save as draft
-  const handleSaveDraft = () => {
+  const handleSaveDraft = async() => {
     if (!title.trim()) {
       alert('يرجى كتابة عنوان الكشف');
       return;
@@ -301,7 +318,8 @@ export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
       period: period.trim() || 'فترة حالية',
       startDate,
       endDate,
-      salaryType: calculationSystem === 'all' ? 'monthly' : calculationSystem,
+      salaryType: actualPeriod,
+      calculationSystem,
       treasuryAccountCode,
       treasuryName,
       items,
@@ -315,18 +333,18 @@ export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
       notes: notes.trim() || undefined
     };
 
-    if (editingSheet) {
-      updateDraftPayrollSheet(editingSheet.id, sheetPayload);
-    } else {
-      createDraftPayrollSheet(sheetPayload);
-    }
+    if(saving)return;
+    setSaving(true);
+    try{
+      if(editingSheet)await updateDraftPayrollSheet(editingSheet.id,sheetPayload);
+      else await createDraftPayrollSheet(sheetPayload);
+      posSound.playSuccessBeep();onClose();
+    }catch(e){alert(String(e));}finally{setSaving(false);}
 
-    posSound.playSuccessBeep();
-    onClose();
   };
 
   // Approve & Disburse immediately
-  const handleApproveAndDisburse = () => {
+  const handleApproveAndDisburse = async() => {
     if (!title.trim()) {
       alert('يرجى كتابة عنوان الكشف');
       return;
@@ -359,7 +377,8 @@ export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
       period: period.trim() || 'فترة حالية',
       startDate,
       endDate,
-      salaryType: calculationSystem === 'all' ? 'monthly' : calculationSystem,
+      salaryType: actualPeriod,
+      calculationSystem,
       treasuryAccountCode,
       treasuryName,
       items,
@@ -373,21 +392,16 @@ export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
       notes: notes.trim() || undefined
     };
 
-    let targetSheetId = editingSheet ? editingSheet.id : '';
-    if (editingSheet) {
-      updateDraftPayrollSheet(editingSheet.id, sheetPayload);
-    } else {
-      const created = createDraftPayrollSheet(sheetPayload);
-      targetSheetId = created.id;
-    }
+    if(saving)return;
+    setSaving(true);
+    try{
+      let targetSheetId:string;
+      if(editingSheet){targetSheetId=editingSheet.id;await updateDraftPayrollSheet(targetSheetId,sheetPayload);}
+      else{const created=await createDraftPayrollSheet(sheetPayload);targetSheetId=created.id;}
+      const result=await approveAndDisbursePayrollSheet(targetSheetId,treasuryAccountCode);
+      if(result.success){posSound.playCashBeep();onClose();}else alert(result.message||'PAYROLL_POSTING_FAILED');
+    }catch(e){alert(String(e));}finally{setSaving(false);}
 
-    const result = approveAndDisbursePayrollSheet(targetSheetId, treasuryAccountCode);
-    if (result.success) {
-      posSound.playCashBeep();
-      onClose();
-    } else {
-      alert(result.message || 'حدث خطأ أثناء الصرف');
-    }
   };
 
   return (
@@ -505,8 +519,7 @@ export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
                 onChange={e => setTreasuryAccountCode(e.target.value)}
                 className="w-full bg-white border-2 border-blue-400 rounded-lg px-3 py-2 text-xs font-bold text-blue-950 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
               >
-                <option value="1101">الصندوق النقدي (الكاشير الرئيسي) - كود 1101</option>
-                <option value="1102">الحساب البنكي (شيكات وحوالات) - كود 1102</option>
+                {treasuries.filter(t=>t.status==='active'&&(!t.currency||t.currency==='ILS')&&(t.type!=='cash_box'||t.accountCode==='CASH-1101')).map(t=><option key={t.id} value={t.accountCode}>{t.name} ({t.currencyBalances?.ILS??t.balance} ش)</option>)}
               </select>
             </div>
 
@@ -653,15 +666,13 @@ export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
                             />
                           </td>
 
-                          {/* Advances Deducted */}
-                          <td className="p-2.5 text-center">
-                            <input
-                              type="number"
-                              min="0"
-                              value={item.advancesDeducted}
-                              onChange={e => handleUpdateItemField(item.id, 'advancesDeducted', parseFloat(e.target.value) || 0)}
-                              className="w-20 bg-amber-50/60 border border-amber-200 rounded-lg px-2 py-1 text-center font-mono font-bold text-amber-900 focus:bg-white"
-                            />
+                          <td className="p-2.5 text-center min-w-[180px]">
+                            <div className="font-bold font-mono text-amber-900">{item.advancesDeducted.toFixed(2)}</div>
+                            <div className="text-[10px] text-slate-500">المتبقي من السلف: {payrollMoney(employeeAdvances.filter(a=>a.employeeId===item.employeeId).reduce((sum,a)=>sum+outstandingAdvance(a),0)-item.advancesDeducted).toFixed(2)}</div>
+                            {eligibleAdvances(employeeAdvances,item.employeeId,cutoff,actualPeriod).map(a=><div key={a.id} className="rounded border border-amber-200 p-1 mt-1 text-right text-[10px] bg-amber-50">
+                              <div>{a.date} | {recoveryLabels[a.recoveryPlan?.mode||'flexible']}</div>
+                              <div className="flex items-center justify-between gap-1"><span>رصيد {outstandingAdvance(a).toFixed(2)}</span><input aria-label={'قسط '+a.id} type="number" min="0" step="0.01" max={outstandingAdvance(a)} value={item.advanceAllocations?.find(x=>x.advanceId===a.id)?.amount||0} onChange={e=>handleAllocation(item.employeeId,a.id,Number(e.target.value))} className="w-20 rounded border border-amber-300 bg-white p-1 font-mono"/></div>
+                            </div>)}
                           </td>
 
                           {/* Net Salary */}
@@ -746,7 +757,7 @@ export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
 
             <button
               type="button"
-              onClick={handleSaveDraft}
+              onClick={handleSaveDraft} disabled={saving}
               className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
             >
               <Save className="w-4 h-4" />
@@ -755,7 +766,7 @@ export const PayrollSheetModal: React.FC<PayrollSheetModalProps> = ({
 
             <button
               type="button"
-              onClick={handleApproveAndDisburse}
+              onClick={handleApproveAndDisburse} disabled={saving}
               className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
             >
               <CheckCircle2 className="w-4 h-4" />

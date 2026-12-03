@@ -1,3 +1,6 @@
+import {AdvanceRecoveryFields,recoveryLabels} from './AdvanceRecoveryFields';
+import {flexibleRecovery,outstandingAdvance,validateRecoveryPlan} from '../utils/employeeAdvanceRecovery';
+import type {AdvanceRecoveryPlan} from '../types';
 import React, { useState, useMemo } from 'react';
 import { useAccounting } from '../context/AccountingContext';
 import { EmployeeAdvance, EmployeeDeduction, EmployeeIncentive } from '../types';
@@ -26,6 +29,10 @@ export const EmployeeAdjustmentsView: React.FC<EmployeeAdjustmentsViewProps> = (
   const {
     employeeAdvances,
     cancelEmployeeAdvance,
+    disburseEmployeeAdvance,
+    updateEmployeeAdvancePlan,
+    repayEmployeeAdvance,
+    treasuries,
     employeeDeductions,
     cancelEmployeeDeduction,
     employeeIncentives,
@@ -33,6 +40,26 @@ export const EmployeeAdjustmentsView: React.FC<EmployeeAdjustmentsViewProps> = (
     settings
   } = useAccounting();
 
+  const [action,setAction]=useState<{kind:'plan'|'disburse'|'repay';id:string}|null>(null);
+  const [plan,setPlan]=useState<AdvanceRecoveryPlan>(flexibleRecovery(new Date().toISOString().slice(0,10)));
+  const [repayAmount,setRepayAmount]=useState(0);
+  const [actionDate,setActionDate]=useState(new Date().toISOString().slice(0,10));
+  const [treasuryCode,setTreasuryCode]=useState('CASH-1101');
+  const [saving,setSaving]=useState(false);
+  const selectedAdvance=employeeAdvances.find(a=>a.id===action?.id);
+  const openAction=(a:EmployeeAdvance,kind:'plan'|'disburse'|'repay')=>{
+    setPlan(a.recoveryPlan||flexibleRecovery(a.date));setRepayAmount(0);setTreasuryCode(a.treasuryAccountCode||'CASH-1101');setActionDate(new Date().toISOString().slice(0,10));setAction({id:a.id,kind});
+  };
+  const submitAction=async(e:React.FormEvent)=>{
+    e.preventDefault();if(!selectedAdvance||!action||saving)return;
+    setSaving(true);
+    try{
+      if(action.kind==='plan'){validateRecoveryPlan(plan);await updateEmployeeAdvancePlan(selectedAdvance.id,plan);}
+      else if(action.kind==='disburse'){if(!window.confirm('هل تم صرف المبلغ فعليًا؟'))return;await disburseEmployeeAdvance(selectedAdvance.id,treasuryCode);}
+      else{if(!window.confirm('هل تم استلام المبلغ فعليًا من الموظف؟'))return;await repayEmployeeAdvance(selectedAdvance.id,repayAmount,actionDate,treasuryCode);}
+      setAction(null);
+    }catch(error){alert(String(error));}finally{setSaving(false);}
+  };
   // Filters
   const [filterType, setFilterType] = useState<'all' | 'advance' | 'deduction' | 'incentive'>('all');
   const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'deducted' | 'paid' | 'cancelled'>('all');
@@ -130,14 +157,14 @@ export const EmployeeAdjustmentsView: React.FC<EmployeeAdjustmentsViewProps> = (
   }, [employeeAdvances, employeeDeductions, employeeIncentives, filterType, filterStatus, searchQuery]);
 
   // Totals
-  const pendingAdvancesTotal = employeeAdvances.filter(a => a.status === 'pending').reduce((s, a) => s + a.amount, 0);
+  const pendingAdvancesTotal = employeeAdvances.reduce((s,a)=>s+outstandingAdvance(a),0);
   const pendingDeductionsTotal = employeeDeductions.filter(d => d.status === 'pending').reduce((s, d) => s + d.amount, 0);
   const pendingIncentivesTotal = employeeIncentives.filter(i => i.status === 'pending').reduce((s, i) => s + i.amount, 0);
 
-  const handleCancel = (item: { id: string; itemType: 'advance' | 'deduction' | 'incentive' }) => {
+  const handleCancel = async (item: { id: string; itemType: 'advance' | 'deduction' | 'incentive' }) => {
     if (window.confirm('هل أنت متأكد من إلغاء هذه الحركة؟')) {
       if (item.itemType === 'advance') {
-        cancelEmployeeAdvance(item.id);
+        try{await cancelEmployeeAdvance(item.id);}catch(e){alert(String(e));}
       } else if (item.itemType === 'deduction') {
         cancelEmployeeDeduction(item.id);
       } else {
@@ -364,6 +391,10 @@ export const EmployeeAdjustmentsView: React.FC<EmployeeAdjustmentsViewProps> = (
                           {item.itemType === 'deduction' || item.itemType === 'advance' ? '-' : '+'}
                           {item.amount.toLocaleString()} {settings.currency}
                         </span>
+                        {item.itemType==='advance'&&<div className="text-[10px] font-normal text-slate-600">
+                          {(item.raw as EmployeeAdvance).disbursedImmediately?<>المتبقي: <b>{outstandingAdvance(item.raw as EmployeeAdvance).toFixed(2)}</b></>:'غير مصروفة'}
+                        </div>}
+
                       </td>
 
                       {/* Treasury & Voucher */}
@@ -388,6 +419,9 @@ export const EmployeeAdjustmentsView: React.FC<EmployeeAdjustmentsViewProps> = (
                       {/* Reason */}
                       <td className="p-3 text-slate-700 max-w-xs">
                         <div className="truncate" title={item.reason}>{item.reason}</div>
+                        {item.itemType==='advance'&&<div className="text-[10px] text-amber-800 mt-1">{(item.raw as EmployeeAdvance).recoveryPlan?recoveryLabels[(item.raw as EmployeeAdvance).recoveryPlan!.mode]:'سلفة قديمة تحتاج مراجعة'}{(item.raw as EmployeeAdvance).recoveryPlan?.paused?' - موقوفة':''}</div>}
+                        {item.itemType==='advance'&&!!(item.raw as EmployeeAdvance).recoveryEntries?.length&&<details className="text-[10px] mt-1"><summary className="cursor-pointer text-blue-700">سجل الأقساط</summary>{(item.raw as EmployeeAdvance).recoveryEntries?.map(r=><div key={r.id}>{r.date} | {r.amount.toFixed(2)} | {r.kind==='payroll'?'خصم راتب':'سداد مباشر'}</div>)}</details>}
+
                         {item.payrollSheetTitle && (
                           <div className="text-[10px] text-blue-600 mt-0.5 font-medium">
                             مسجلة ضمن: {item.payrollSheetTitle}
@@ -423,19 +457,12 @@ export const EmployeeAdjustmentsView: React.FC<EmployeeAdjustmentsViewProps> = (
                         )}
                       </td>
 
-                      {/* Actions */}
+                      {/* A paid advance is never erased; repayments have their own vouchers. */}
                       <td className="p-3 text-center">
-                        {item.status === 'pending' ? (
-                          <button
-                            onClick={() => handleCancel(item)}
-                            className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded text-[10px] font-bold transition-colors cursor-pointer"
-                            title="إلغاء الحركة"
-                          >
-                            إلغاء
-                          </button>
-                        ) : (
-                          <span className="text-[10px] text-slate-400">مكتمل</span>
-                        )}
+                        {item.itemType==='advance'&&item.status==='pending'&&(item.raw as EmployeeAdvance).employeePostingVersion===3?<div className="flex flex-wrap justify-center gap-1">
+                          <button type="button" className="border rounded px-2 py-1 text-blue-700" onClick={()=>openAction(item.raw as EmployeeAdvance,'plan')}>خطة الاسترداد</button>
+                          {(item.raw as EmployeeAdvance).disbursedImmediately?<button type="button" className="border rounded px-2 py-1 text-emerald-700" onClick={()=>openAction(item.raw as EmployeeAdvance,'repay')}>سداد سلفة</button>:<><button type="button" className="border rounded px-2 py-1 text-emerald-700" onClick={()=>openAction(item.raw as EmployeeAdvance,'disburse')}>صرف</button><button type="button" className="border rounded px-2 py-1 text-rose-700" onClick={()=>handleCancel(item)}>إلغاء</button></>}
+                        </div>:item.itemType!=='advance'&&item.status==='pending'?<button type="button" className="border rounded px-2 py-1 text-rose-700" onClick={()=>handleCancel(item)}>إلغاء</button>:<span className="text-slate-400">-</span>}
                       </td>
 
                     </tr>
@@ -447,6 +474,15 @@ export const EmployeeAdjustmentsView: React.FC<EmployeeAdjustmentsViewProps> = (
         )}
       </div>
 
+      {action&&selectedAdvance&&<div className="fixed inset-0 z-[120] bg-slate-900/60 flex items-center justify-center p-3" dir="rtl"><form onSubmit={submitAction} className="max-w-md w-full bg-white rounded-xl border shadow-xl p-5 space-y-3 text-sm">
+        <h3 className="font-bold text-lg">{action.kind==='plan'?'تعديل خطة الاسترداد':action.kind==='repay'?'تسديد السلفة':'صرف السلفة'}</h3>
+        <p>{selectedAdvance.employeeName} | المبلغ: {selectedAdvance.amount.toFixed(2)} | المتبقي: {outstandingAdvance(selectedAdvance).toFixed(2)}</p>
+        {action.kind==='plan'?<AdvanceRecoveryFields plan={plan} onChange={setPlan}/>:<>
+          {action.kind==='repay'&&<><label className="block">مبلغ السداد<input required type="number" min=".01" step=".01" max={outstandingAdvance(selectedAdvance)} value={repayAmount||''} onChange={e=>setRepayAmount(Number(e.target.value))} className="block w-full border rounded p-2"/></label><label className="block">التاريخ<input required type="date" value={actionDate} onChange={e=>setActionDate(e.target.value)} className="block w-full border rounded p-2"/></label></>}
+          <label className="block">الصندوق / البنك<select required value={treasuryCode} onChange={e=>setTreasuryCode(e.target.value)} className="block w-full border rounded p-2">{treasuries.filter(t=>t.status==='active'&&(!t.currency||t.currency==='ILS')&&(t.type!=='cash_box'||t.accountCode==='CASH-1101')).map(t=><option key={t.id} value={t.accountCode}>{t.name}</option>)}</select></label>
+        </>}
+        <div className="flex justify-end gap-2"><button type="button" disabled={saving} onClick={()=>setAction(null)} className="border rounded px-3 py-2">إلغاء</button><button disabled={saving} type="submit" className="bg-slate-900 text-white rounded px-4 py-2">حفظ</button></div>
+      </form></div>}
     </div>
   );
 };

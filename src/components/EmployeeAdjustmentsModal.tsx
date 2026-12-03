@@ -1,3 +1,6 @@
+import {AdvanceRecoveryFields} from './AdvanceRecoveryFields';
+import {flexibleRecovery,validateRecoveryPlan} from '../utils/employeeAdvanceRecovery';
+import type {AdvanceRecoveryPlan} from '../types';
 import React, { useState, useEffect } from 'react';
 import { DateInput } from '../components/common/DateInput';
 import { useAccounting } from '../context/AccountingContext';
@@ -47,6 +50,8 @@ export const EmployeeAdjustmentsModal: React.FC<EmployeeAdjustmentsModalProps> =
   const [treasuryAccountCode, setTreasuryAccountCode] = useState<string>('CASH-1101');
   const [disburseImmediately, setDisburseImmediately] = useState<boolean>(true);
 
+  const [plan,setPlan]=useState<AdvanceRecoveryPlan>(flexibleRecovery(date));
+  const [saving,setSaving]=useState(false);
   // Available treasuries
   const selectedTreasury = treasuries.find(t => t.accountCode === treasuryAccountCode) || accounts.find(a => a.code === treasuryAccountCode);
 
@@ -59,14 +64,15 @@ export const EmployeeAdjustmentsModal: React.FC<EmployeeAdjustmentsModalProps> =
       setReason('');
       setTreasuryAccountCode('CASH-1101');
       setDisburseImmediately(true);
+      setPlan(flexibleRecovery(new Date().toISOString().slice(0,10)));
     }
-  }, [isOpen, initialType, preselectedEmployeeId, employees]);
+  }, [isOpen, initialType, preselectedEmployeeId]);
 
   if (!isOpen) return null;
 
   const currentEmployee = employees.find(e => e.id === selectedEmployeeId);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async(e: React.FormEvent) => {
     e.preventDefault();
 
     if (!selectedEmployeeId) {
@@ -91,15 +97,18 @@ export const EmployeeAdjustmentsModal: React.FC<EmployeeAdjustmentsModalProps> =
         }
       }
 
-      addEmployeeAdvance(
+      if(saving)return;
+      setSaving(true);
+      try{validateRecoveryPlan(plan);await addEmployeeAdvance(
         selectedEmployeeId,
         amount,
         date,
         treasuryAccountCode,
         reason.trim(),
-        disburseImmediately
+        disburseImmediately,plan
       );
       posSound.playCashBeep();
+      }catch(error){alert(String(error));return;}finally{setSaving(false);}
     } else if (activeType === 'deduction') {
       addEmployeeDeduction(
         selectedEmployeeId,
@@ -274,7 +283,7 @@ export const EmployeeAdjustmentsModal: React.FC<EmployeeAdjustmentsModalProps> =
                   onChange={e => setTreasuryAccountCode(e.target.value)}
                   className="w-full bg-white border border-amber-300 rounded-lg px-3 py-2 text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-amber-500 font-medium"
                 >
-                  {treasuries.map(t => (
+                  {treasuries.filter(t=>t.status==='active'&&(!t.currency||t.currency==='ILS')&&(t.type!=='cash_box'||t.accountCode==='CASH-1101')).map(t => (
                     <option key={t.id} value={t.accountCode}>
                       {t.name} (المتاح: {t.balance.toLocaleString()} ر.س) - كود {t.accountCode}
                     </option>
@@ -297,6 +306,7 @@ export const EmployeeAdjustmentsModal: React.FC<EmployeeAdjustmentsModalProps> =
             </div>
           )}
 
+          {activeType==='advance'&&<div className="rounded-xl border border-amber-200 p-3"><AdvanceRecoveryFields plan={plan} onChange={setPlan}/></div>}
           {/* Reason / Notes */}
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -325,7 +335,7 @@ export const EmployeeAdjustmentsModal: React.FC<EmployeeAdjustmentsModalProps> =
               <span>الأثر في كشف الرواتب:</span>
             </div>
             <span className="font-bold text-slate-900">
-              {activeType === 'advance' && `سيتم اقتطاع مبلغ (${amount.toLocaleString()} ر.س) من صافي الراتب القادم للموظف`}
+              {activeType==='advance'&&(disburseImmediately?'تسجيل السلفة وصرفها وفق خطة الاسترداد':'طلب سلفة غير مصروفة')}
               {activeType === 'deduction' && `سيتم خصم مبلغ (${amount.toLocaleString()} ر.س) من إجمالي استحقاقات الموظف`}
               {activeType === 'incentive' && `سيتم إضافة مبلغ (${amount.toLocaleString()} ر.س) إلى مستحقات الموظف في الكشف`}
             </span>
@@ -341,7 +351,7 @@ export const EmployeeAdjustmentsModal: React.FC<EmployeeAdjustmentsModalProps> =
               إلغاء
             </button>
             <button
-              type="submit"
+              type="submit" disabled={saving}
               className={`px-5 py-2 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs ${
                 activeType === 'advance'
                   ? 'bg-amber-600 hover:bg-amber-700'

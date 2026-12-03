@@ -891,7 +891,7 @@ export function generateEmployeeStatement(params: {
   // An approved payroll is the source of its salary expense, incentives,
   // deductions and net disbursement. The employee history is a secondary
   // receipt, not another salary payment on top of that payroll.
-  const approvedPayrolls = payrollSheets.filter(sheet=>sheet.status==='approved');
+  const approvedPayrolls = payrollSheets.filter(sheet=>sheet.status==='approved'||sheet.status==='reversed');
   const approvedPayrollIds = new Set(approvedPayrolls.map(sheet=>sheet.id));
   const approvedPayrollVoucherNumbers = new Set(
     approvedPayrolls.map(sheet=>sheet.voucherNumber).filter(Boolean)
@@ -929,7 +929,7 @@ export function generateEmployeeStatement(params: {
     if (targetText) {
       const textLower = targetText.toLowerCase();
       if (empCode && empCode.length >= 2) {
-        const re = new RegExp(`(^|[^a-zA-Z0-9\u0600-\u06FF])${empCode}([^a-zA-Z0-9\u0600-\u06FF]|$)`, 'i');
+        const re = new RegExp(`(^|[^a-zA-Z0-9؀-ۿ])${empCode}([^a-zA-Z0-9؀-ۿ]|$)`, 'i');
         if (re.test(textLower)) return true;
       }
       if (empName && empName.length >= 3 && textLower.includes(empName.toLowerCase())) {
@@ -983,7 +983,7 @@ export function generateEmployeeStatement(params: {
     if (adv.status !== 'cancelled' && adv.disbursedImmediately) {
       const matches = isMatched(adv.employeeId, adv.employeeName, adv.reason) || adv.employeeId === empId;
       if (matches) {
-        const exists = allTx.some(t => t.id === adv.id || (t.date === adv.date && t.advance === adv.amount));
+        const exists = allTx.some(t => t.id === adv.id || (adv.voucherNumber?t.refNum===adv.voucherNumber:adv.employeePostingVersion!==3&&t.date===adv.date&&t.advance===adv.amount));
         if (!exists) {
           allTx.push({
             id: adv.id,
@@ -1052,6 +1052,7 @@ export function generateEmployeeStatement(params: {
 
   // 5. Payment & Receipt Vouchers (سندات الصرف والقبض المرتبطة برقم الموظف)
   vouchers.forEach(vch => {
+    if(vch.relatedDocType==='payroll'||vch.relatedDocType==='payroll_reversal')return;
     // Linked purchase payments are already represented in the purchase document.
     if(vch.relatedDocType==='purchase'&&(vch.id.startsWith('vch-pur-')||vch.id.startsWith('vch-mini-'))&&purchases.some(p=>p.id===vch.relatedDocId))return;
     const matches = vch.partyType ? vch.partyType==='employee'&&(vch.employeeId||vch.partyId)===empId : isMatched(vch.partyId, vch.partyName, vch.description, vch.employeeId);
@@ -1316,7 +1317,7 @@ export function generateEmployeeStatement(params: {
   // 9. Only approved salary sheets are financial evidence. A draft cannot
   // create a payable balance in an official employee statement.
   (payrollSheets || []).forEach(sheet => {
-    if (sheet.status !== 'approved') return;
+    if (sheet.status !== 'approved'&&sheet.status!=='reversed') return;
     const sheetItems = (sheet as any).items || (sheet as any).lines || [];
     const line = sheetItems.find((l: any) =>
       l.employeeId === empId || (empCode && l.employeeCode?.toLowerCase() === empCode.toLowerCase())
@@ -1358,6 +1359,10 @@ export function generateEmployeeStatement(params: {
         status: 'approved'
       }
     });
+    if(sheet.status==='reversed'&&sheet.reversedAt){
+      allTx.push({id:'payroll-reversal-'+sheet.id+'-'+empId,date:sheet.reversedAt,refNum:sheet.reversalVoucherNumber||('REV-'+sheet.sheetNumber),type:'journal_entry',typeLabel:'عكس كشف راتب',description:'عكس '+sheet.sheetNumber,entitlement:netSalary,advance:0,deduction:Math.round((gross-payrollDeductions)*100)/100,disbursement:0});
+    }
+
   });
 
   // 10. Debt Clearings (تسويات الديون ومقاصة الحسابات)

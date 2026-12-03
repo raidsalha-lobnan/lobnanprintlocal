@@ -1,3 +1,6 @@
+import {buildEmployeeFinancialPosting,EMPLOYEE_POSTING_ENTITIES,employeePostingCommandId,type EmployeeOperation} from '../sync-next/employeeFinancialPosting';
+import {flexibleRecovery} from '../utils/employeeAdvanceRecovery';
+import type {AdvanceRecoveryPlan} from '../types';
 import {INVENTORY_LEDGER} from '../utils/inventoryLedger';
 import {invoiceLevelDiscount} from '../utils/salesDiscount';
 import {bindInventoryUnit} from '../utils/catalogUnitIdentity';
@@ -256,8 +259,9 @@ interface AccountingContextType {
     paymentMethod: PaymentMethod,
     note: string,
     type: 'salary' | 'advance',
-    period: string
-  ) => void;
+    period: string,
+    treasuryCode?:string
+  ) => Promise<void>;
 
   // Employee Adjustments & Payroll Sheets
   employeeAdvances: EmployeeAdvance[];
@@ -267,9 +271,13 @@ interface AccountingContextType {
     date: string,
     treasuryAccountCode: string,
     reason: string,
-    disburseImmediately: boolean
-  ) => void;
-  cancelEmployeeAdvance: (id: string) => void;
+    disburseImmediately: boolean,
+    plan?: AdvanceRecoveryPlan
+  ) => Promise<void>;
+  cancelEmployeeAdvance: (id: string) => Promise<void>;
+  disburseEmployeeAdvance:(id:string,treasuryCode:string)=>Promise<void>;
+  updateEmployeeAdvancePlan:(id:string,plan:AdvanceRecoveryPlan)=>Promise<void>;
+  repayEmployeeAdvance:(id:string,amount:number,date:string,treasuryCode:string)=>Promise<void>;
 
   employeeDeductions: EmployeeDeduction[];
   addEmployeeDeduction: (employeeId: string, amount: number, date: string, reason: string) => void;
@@ -282,11 +290,11 @@ interface AccountingContextType {
   payrollSheets: PayrollSheet[];
   createDraftPayrollSheet: (
     sheetData: Omit<PayrollSheet, 'id' | 'sheetNumber' | 'createdAt' | 'status'>
-  ) => PayrollSheet;
-  updateDraftPayrollSheet: (id: string, updated: Partial<PayrollSheet>) => void;
-  deleteDraftPayrollSheet: (id: string) => void;
-  approveAndDisbursePayrollSheet: (id: string, treasuryAccountCode?: string) => { success: boolean; message?: string };
-  unapprovePayrollSheet: (id: string) => { success: boolean; message?: string };
+  ) => Promise<PayrollSheet>;
+  updateDraftPayrollSheet: (id: string, updated: Partial<PayrollSheet>) => Promise<void>;
+  deleteDraftPayrollSheet: (id: string) => Promise<void>;
+  approveAndDisbursePayrollSheet: (id: string, treasuryAccountCode?: string) => Promise<{ success: boolean; message?: string }>;
+  unapprovePayrollSheet: (id: string) => Promise<{ success: boolean; message?: string }>;
   selectedPayrollSheetForPrint: PayrollSheet | null;
   setSelectedPayrollSheetForPrint: (sheet: PayrollSheet | null) => void;
   
@@ -1101,7 +1109,7 @@ export function auditAndRecalculateTreasuries(
         const refType = existingTx.referenceType;
         const refId = existingTx.referenceId;
         const isInvTx = refType === 'pos_sale' || refType === 'invoice' || existingTx.id.startsWith('tx-inv-');
-        const isVchTx = refType === 'receipt' || refType === 'payment' || existingTx.id.startsWith('tx-vch-');
+        const isVchTx = refType === 'receipt' || refType === 'payment' || existingTx.id.startsWith('tx-vch-')||(['advance','payroll'].includes(refType||'')&&!!refId&&activeVoucherIds.has(refId));
         const isPurTx = refType === 'purchase' || existingTx.id.startsWith('tx-pur-');
         const isExpTx = refType === 'expense' || existingTx.id.startsWith('tx-exp-');
 
@@ -2750,9 +2758,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     // Only SyncCoordinator may decide whether to sync the offline outbox.
   }, [settings, accounts, treasuries, journalEntries, inventory, parties, employees, printOrders, invoices, purchases, purchaseReturns, salesReturns, vouchers, employeeAdvances, employeeDeductions, employeeIncentives, payrollSheets, stockMovements, companies, branches, warehouses, warehouseOperations, debtClearings, activeWarehouseId, roles, users, activeCompanyId, activeBranchId, currentUserId, unifiedRepository]);
 
-  // Continuous reactive reconciliation of treasuries against active invoices, vouchers, purchases, and expenses
+  // Continuous reactive reconciliation is for legacy unsynchronized data only.
   useEffect(() => {
-    if (isInitialMount.current) return;
+    if (isInitialMount.current||unifiedRepoRef.current) return;
     setTreasuries(prevTreasuries => {
       const audited = auditAndRecalculateTreasuries(prevTreasuries, invoices, vouchers, undefined, purchases, expenses);
       let changed = false;
@@ -2783,8 +2791,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
   }, [invoices, vouchers, purchases, expenses]);
 
-  // Keep treasury balances & currency sub-balances synchronized with Chart of Accounts assets
+  // The repository owns synchronized account cards, never legacy presentation mirrors.
   useEffect(() => {
+    if(unifiedRepoRef.current)return;
     let hasDifference = false;
     for (const t of treasuries) {
       const acc = accounts.find(a => a.code === t.accountCode);
@@ -5886,217 +5895,35 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     removeLocalRecord(localRecordRef( 'employees', id)).catch(() => {});
   };
 
-  const payEmployeeSalary = (
-    employeeId: string,
-    amount: number,
-    paymentMethod: PaymentMethod,
-    note: string,
-    type: 'salary' | 'advance',
-    period: string
-  ) => {
-    const targetEmp = employees.find(e => e.id === employeeId);
-    if (!targetEmp) return;
-
-    const voucherNumber = `PV-SAL-${new Date().getFullYear()}-${String(vouchers.length + 1).padStart(4, '0')}`;
-    const today = new Date().toISOString().split('T')[0];
-
-    const paymentRecord = {
-      id: 'sp-' + Date.now(),
-      date: today,
-      amount,
-      type,
-      period,
-      paymentMethod,
-      notes: note,
-      voucherNumber
-    };
-
-    setEmployees(prev =>
-      prev.map(emp => {
-        if (emp.id === employeeId) {
-          const updatedEmp = {
-            ...emp,
-            paymentHistory: [paymentRecord, ...(emp.paymentHistory || [])]
-          };
-          persistLocalRecord(localRecordRef( 'employees', emp.id), sanitizeLocalAccountingRecord(updatedEmp)).catch(() => {});
-          return updatedEmp;
-        }
-        return emp;
-      })
-    );
-
-    const cashBankCode = paymentMethod === 'cash' ? '1101' : '1102';
-    const cashBankName = paymentMethod === 'cash' ? 'الصندوق النقدي (الكاشير)' : 'الحساب البنكي (شيكات وحوالات)';
-
-    const newVoucher: PaymentVoucher = {
-      id: 'vch-' + Date.now(),
-      voucherNumber,
-      type: 'payment',
-      date: today,
-      partyId: targetEmp.id,
-      partyName: targetEmp.name,
-      amount,
-      paymentMethod: paymentMethod === 'credit' ? 'cash' : (paymentMethod as 'cash' | 'bank_transfer' | 'cheque'),
-      accountCode: '5201',
-      description: `${type === 'salary' ? 'صرف راتب' : 'صرف سلفة'} للموظف: ${targetEmp.name} (${targetEmp.jobTitle}) - ${period}`
-    };
-
-    setVouchers(prev => {
-      const next = [newVoucher, ...prev];
-      broadcastEntityChange('vouchers', next);
-      pushToServerSync('vouchers', newVoucher);
-      return next;
-    });
-    persistLocalRecord(localRecordRef( 'vouchers', newVoucher.id), sanitizeLocalAccountingRecord(newVoucher)).catch(() => {});
-
-    addJournalEntry({
-      date: today,
-      description: `سند صرف رواتب ${voucherNumber} للموظف ${targetEmp.name} - ${period}`,
-      referenceType: 'payment',
-      referenceId: newVoucher.id,
-      lines: [
-        {
-          accountCode: '5201',
-          accountName: 'مصروفات الرواتب والأجور',
-          debit: amount,
-          credit: 0,
-          description: `${type === 'salary' ? 'راتب' : 'سلفة'} ${targetEmp.name} (${period})`
-        },
-        {
-          accountCode: cashBankCode,
-          accountName: cashBankName,
-          debit: 0,
-          credit: amount,
-          description: `صرف من ${cashBankName}`
-        }
-      ]
-    });
+  const employeePostingInFlight=React.useRef(false);
+  const runEmployeePosting=async(op:EmployeeOperation)=>{
+    if(!hasPermission('add')||!hasPermission('edit')||!hasPermission('view_accounting'))throw Error('EMPLOYEE_POSTING_PERMISSION_DENIED');
+    if(employeePostingInFlight.current)throw Error('EMPLOYEE_POSTING_IN_PROGRESS');
+    employeePostingInFlight.current=true;
+    try{
+      const repo=unifiedRepoRef.current;if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+      const snapshot=await repo.getLocalDb().listVisibleGrouped([...EMPLOYEE_POSTING_ENTITIES]);
+      const now=new Date().toISOString(),changes=buildEmployeeFinancialPosting(snapshot,op,now);
+      const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),snapshot[c.entity]?.find(row=>row.id===c.id)?.value??null]));
+      await repo.commit(changes,employeePostingCommandId(op,now),undefined,expected);
+    }finally{employeePostingInFlight.current=false;}
   };
-
-  // Employee Adjustments & Payroll Sheets
-  const addEmployeeAdvance = (
-    employeeId: string,
-    amount: number,
-    date: string,
-    treasuryAccountCode: string,
-    reason: string,
-    disburseImmediately: boolean
-  ) => {
-    const emp = employees.find(e => e.id === employeeId);
-    if (!emp) return;
-
-    const normalizedTreasuryCode=canonicalTreasuryCode(treasuryAccountCode);
-    const treasuryKind=normalizedTreasuryCode===MAIN_CASH_TREASURY_CODE?'cash':'noncash';
-    const treasuryObj=disburseImmediately
-      ?requiredTreasury(treasuries,treasuryKind,normalizedTreasuryCode)
-      :treasuries.find(t=>t.accountCode===normalizedTreasuryCode);
-    const treasuryAcc=accounts.find(a=>a.code===ledgerAccountForTreasury(treasuryKind));
-    const treasuryName=treasuryObj?.name || treasuryAcc?.name || 'صندوق غير محدد';
-
-    let voucherNumber: string | undefined = undefined;
-
-    if (disburseImmediately) {
-      voucherNumber = `PV-ADV-${new Date().getFullYear()}-${String(vouchers.length + 1).padStart(4, '0')}`;
-      const newVoucher: PaymentVoucher = {
-        id: 'vch-' + Date.now(),
-        voucherNumber,
-        type: 'payment',
-        date,
-        partyId: emp.id,
-        partyName: emp.name,
-        amount,
-        paymentMethod: treasuryKind === 'cash' ? 'cash' : 'bank_transfer',
-        treasuryAccountCode: normalizedTreasuryCode,
-        accountCode: '1104',
-        description: `سند صرف سلفة نقدية للموظف: ${emp.name} (${emp.jobTitle}) - ${reason}`
-      };
-      setVouchers(prev => {
-      const next = [newVoucher, ...prev];
-      broadcastEntityChange('vouchers', next);
-      pushToServerSync('vouchers', newVoucher);
-      return next;
-    });
-      persistLocalRecord(localRecordRef( 'vouchers', newVoucher.id), sanitizeLocalAccountingRecord(newVoucher)).catch(() => {});
-
-      // Journal entry: Debit 1104 (سلف ومستحقات الموظفين), Credit Treasury (1101/1102)
-      addJournalEntry({
-        date,
-        description: `سند صرف سلفة فورية ${voucherNumber} للموظف ${emp.name} - ${reason}`,
-        referenceType: 'payment',
-        referenceId: newVoucher.id,
-        lines: [
-          {
-            accountCode: '1104',
-            accountName: 'سلف ومستحقات الموظفين',
-            debit: amount,
-            credit: 0,
-            description: `سلفة ${emp.name} - ${reason}`
-          },
-          {
-            accountCode: ledgerAccountForTreasury(treasuryKind),
-            accountName: treasuryName,
-            debit: 0,
-            credit: amount,
-            description: `صرف من ${treasuryName}`
-          }
-        ]
-      });
-
-      // Add to employee payment history
-      setEmployees(prev =>
-        prev.map(e => {
-          if (e.id === employeeId) {
-            const updatedEmp = {
-              ...e,
-              paymentHistory: [
-                {
-                  id: 'sp-' + Date.now(),
-                  date,
-                  amount,
-                  type: 'advance' as const,
-                  period: `سلفة نقدية (${date})`,
-                  paymentMethod: treasuryKind === 'cash' ? 'cash' as const : 'bank_transfer' as const,
-                  voucherNumber,
-                  notes: reason
-                },
-                ...(e.paymentHistory || [])
-              ]
-            };
-            persistLocalRecord(localRecordRef( 'employees', e.id), sanitizeLocalAccountingRecord(updatedEmp)).catch(() => {});
-            return updatedEmp;
-          }
-          return e;
-        })
-      );
+  const addEmployeeAdvance:AccountingContextType['addEmployeeAdvance']=async(employeeId,amount,date,treasuryCode,reason,disburse,plan)=>{
+    await runEmployeePosting({kind:'createAdvance',id:'adv-'+crypto.randomUUID(),employeeId,amount,date,reason,treasuryCode,disburse,plan:plan||flexibleRecovery(date)});
+  };
+  const cancelEmployeeAdvance:AccountingContextType['cancelEmployeeAdvance']=async id=>runEmployeePosting({kind:'cancelAdvance',id});
+  const disburseEmployeeAdvance:AccountingContextType['disburseEmployeeAdvance']=async(id,treasuryCode)=>runEmployeePosting({kind:'disburseAdvance',id,treasuryCode});
+  const updateEmployeeAdvancePlan:AccountingContextType['updateEmployeeAdvancePlan']=async(id,plan)=>runEmployeePosting({kind:'updatePlan',id,plan});
+  const repayEmployeeAdvance:AccountingContextType['repayEmployeeAdvance']=async(id,amount,date,treasuryCode)=>runEmployeePosting({kind:'repayAdvance',id,amount,date,treasuryCode,requestId:crypto.randomUUID()});
+  // All regular salary payments must be based on a payroll sheet, including a
+  // one-person sheet. Never bypass allocations by posting a second salary path.
+  const payEmployeeSalary:AccountingContextType['payEmployeeSalary']=async(employeeId,amount,paymentMethod,note,type,period,treasuryCode)=>{
+    if(type==='advance'){
+      const today=new Date().toISOString().slice(0,10);
+      await addEmployeeAdvance(employeeId,amount,today,paymentMethod==='cash'?MAIN_CASH_TREASURY_CODE:treasuryCode||'',note||period,true,flexibleRecovery(today));
+      return;
     }
-
-    const newAdvance: EmployeeAdvance = {
-      id: 'adv-' + Date.now(),
-      employeeId,
-      employeeName: emp.name,
-      date,
-      amount,
-      treasuryAccountCode:normalizedTreasuryCode,
-      treasuryName,
-      reason,
-      status: 'pending',
-      disbursedImmediately: disburseImmediately,
-      voucherNumber
-    };
-
-    setEmployeeAdvances(prev => [newAdvance, ...prev]);
-    persistLocalRecord(localRecordRef( 'employeeAdvances', newAdvance.id), sanitizeLocalAccountingRecord(newAdvance)).catch(() => {});
-  };
-
-  const cancelEmployeeAdvance = (id: string) => {
-    setEmployeeAdvances(prev => prev.map(a => {
-      if (a.id === id) {
-        const updated = { ...a, status: 'cancelled' as const };
-        persistLocalRecord(localRecordRef( 'employeeAdvances', id), sanitizeLocalAccountingRecord(updated)).catch(() => {});
-        return updated;
-      }
-      return a;
-    }));
+    throw Error('يرجى اعتماد الراتب من شاشة كشوف الرواتب حتى يتم استرداد السلف بصورة صحيحة.');
   };
 
   const addEmployeeDeduction = (employeeId: string, amount: number, date: string, reason: string) => {
@@ -6157,302 +5984,35 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }));
   };
 
-  const createDraftPayrollSheet = (
-    sheetData: Omit<PayrollSheet, 'id' | 'sheetNumber' | 'createdAt' | 'status'>
-  ): PayrollSheet => {
-    const id = 'prs-' + Date.now();
-    const count = payrollSheets.length + 1;
-    const year = new Date().getFullYear();
-    const sheetNumber = `PR-${year}-${String(count).padStart(4, '0')}`;
-    const createdAt = new Date().toISOString().split('T')[0];
-
-    const newSheet: PayrollSheet = {
-      ...sheetData,
-      id,
-      sheetNumber,
-      createdAt,
-      status: 'draft'
-    };
-
-    setPayrollSheets(prev => [newSheet, ...prev]);
-    persistLocalRecord(localRecordRef( 'payrollSheets', newSheet.id), sanitizeLocalAccountingRecord(newSheet)).catch(() => {});
+  const createDraftPayrollSheet:AccountingContextType['createDraftPayrollSheet']=async sheetData=>{
+    const repo=unifiedRepoRef.current;if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    const snapshot=await repo.getLocalDb().listVisibleGrouped(['payrollSheets']);
+    const id='prs-'+crypto.randomUUID(),now=new Date().toISOString(),year=now.slice(0,4);
+    const newSheet:PayrollSheet={...sheetData,id,sheetNumber:'PR-'+year+'-'+id.slice(4,12),createdAt:now,status:'draft'};
+    await repo.commit([{entity:'payrollSheets',id,value:sanitizeLocalAccountingRecord(newSheet) as unknown as JsonObject}],'payroll-draft-'+id,undefined,new Map([[recordKey('payrollSheets',id),null]]));
     return newSheet;
   };
-
-  const updateDraftPayrollSheet = (id: string, updated: Partial<PayrollSheet>) => {
-    let finalSheet: PayrollSheet | null = null;
-    setPayrollSheets(prev =>
-      prev.map(sheet => {
-        if (sheet.id === id && sheet.status === 'draft') {
-          finalSheet = { ...sheet, ...updated };
-          return finalSheet;
-        }
-        return sheet;
-      })
-    );
-    if (finalSheet) {
-      persistLocalRecord(localRecordRef( 'payrollSheets', id), sanitizeLocalAccountingRecord(finalSheet)).catch(() => {});
-    }
+  const updateDraftPayrollSheet:AccountingContextType['updateDraftPayrollSheet']=async(id,updated)=>{
+    const repo=unifiedRepoRef.current;if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    const snapshot=await repo.getLocalDb().listVisibleGrouped(['payrollSheets']);
+    const old=snapshot.payrollSheets.find(row=>row.id===id)?.value;
+    if(!old||old.status!=='draft')throw Error('PAYROLL_NOT_DRAFT');
+    const next={...old,...updated,id,status:'draft',sheetNumber:old.sheetNumber,createdAt:old.createdAt};
+    await repo.commit([{entity:'payrollSheets',id,value:sanitizeLocalAccountingRecord(next) as unknown as JsonObject}],undefined,undefined,new Map([[recordKey('payrollSheets',id),old]]));
   };
-
-  const deleteDraftPayrollSheet = (id: string) => {
-    setPayrollSheets(prev => prev.filter(s => !(s.id === id && s.status === 'draft')));
-    removeLocalRecord(localRecordRef( 'payrollSheets', id)).catch(() => {});
+  const deleteDraftPayrollSheet:AccountingContextType['deleteDraftPayrollSheet']=async id=>{
+    const repo=unifiedRepoRef.current;if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    const snapshot=await repo.getLocalDb().listVisibleGrouped(['payrollSheets']);const old=snapshot.payrollSheets.find(row=>row.id===id)?.value;
+    if(!old||old.status!=='draft')throw Error('PAYROLL_NOT_DRAFT');
+    await repo.commit([{entity:'payrollSheets',id,value:null}],undefined,undefined,new Map([[recordKey('payrollSheets',id),old]]));
   };
-
-  const unapprovePayrollSheet = (id: string): { success: boolean; message?: string } => {
-    const sheet = payrollSheets.find(s => s.id === id);
-    if (!sheet) return { success: false, message: 'كشف الرواتب غير موجود' };
-    if (sheet.status !== 'approved') return { success: false, message: 'الكشف ليس معتمداً' };
-
-    const voucherNumber = sheet.voucherNumber;
-    if (!voucherNumber) return { success: false, message: 'رقم السند غير موجود، لا يمكن إلغاء الاعتماد' };
-    
-    // Find the voucher
-    const voucher = vouchers.find(v => v.voucherNumber === voucherNumber);
-    
-    if (voucher) {
-      // 1. Delete voucher
-      setVouchers(prev => prev.filter(v => v.id !== voucher.id));
-      
-      // 2. Delete Journal Entries
-      setJournalEntries(prev => prev.filter(j => j.referenceId !== voucher.id));
-      
-      // 3. Delete Treasury Movements and restore balance
-      const movements = vouchers.filter(m => m.referenceId === voucher.id);
-      
-      setAccounts(prev => prev.map(acc => {
-         const movementForAcc = movements.find(m => m.accountId === acc.code || m.treasuryId === acc.code);
-         if (movementForAcc) {
-            let revertAmount = 0;
-            if (movementForAcc.type === 'withdrawal' || movementForAcc.type === 'transfer_out') revertAmount = movementForAcc.amount;
-            else if (movementForAcc.type === 'deposit' || movementForAcc.type === 'transfer_in') revertAmount = -movementForAcc.amount;
-            
-            return { ...acc, balance: acc.balance + revertAmount };
-         }
-         return acc;
-      }));
-
-      // setTreasuryMovements(prev => prev.filter(m => m.referenceId !== voucher.id));
-    }
-
-    // 4. Update the sheet status back to draft
-    setPayrollSheets(prev =>
-      prev.map(s =>
-        s.id === id
-          ? {
-              ...s,
-              status: 'draft',
-              disbursedAt: undefined,
-              voucherNumber: undefined,
-              treasuryAccountCode: '',
-              treasuryName: ''
-            }
-          : s
-      )
-    );
-    
-    // 5. Restore employee advances to 'approved' status
-    const includedEmployeeIds = sheet.items.filter(item => item.isIncluded).map(item => item.employeeId);
-    setEmployeeAdvances(prev => 
-      prev.map(a => 
-        (includedEmployeeIds.includes(a.employeeId) && a.status === 'deducted' && a.amount <= sheet.totalAdvances)
-          ? { ...a, status: 'approved' } 
-          : a
-      )
-    );
-
-    return { success: true, message: 'تم إلغاء الاعتماد بنجاح وإعادة الكشف لحالة المسودة. يمكنك الآن تعديله.' };
+  const approveAndDisbursePayrollSheet:AccountingContextType['approveAndDisbursePayrollSheet']=async(id,treasuryCode)=>{
+    try{await runEmployeePosting({kind:'approvePayroll',id,treasuryCode:treasuryCode||MAIN_CASH_TREASURY_CODE});return {success:true,message:'تم حفظ اعتماد الرواتب كعملية واحدة في سجل المزامنة.'};}
+    catch(e){return {success:false,message:e instanceof Error?e.message:String(e)}}
   };
-
-  const approveAndDisbursePayrollSheet = (id: string, treasuryAccountCodeOverride?: string): { success: boolean; message?: string } => {
-    const sheet = payrollSheets.find(s => s.id === id);
-    if (!sheet) return { success: false, message: 'كشف الرواتب غير موجود' };
-    if (sheet.status === 'approved') return { success: false, message: 'كشف الرواتب معتمد ومصروف مسبقاً' };
-
-    const treasuryCode = canonicalTreasuryCode(treasuryAccountCodeOverride || sheet.treasuryAccountCode || MAIN_CASH_TREASURY_CODE);
-    const treasuryAcc = accounts.find(a => a.code === treasuryCode);
-    const treasuryName = treasuryAcc ? treasuryAcc.name : (treasuryCode === '1101' ? 'الصندوق النقدي (الكاشير)' : 'الحساب البنكي (شيكات وحوالات)');
-
-    // Check treasury balance
-    if (treasuryAcc && treasuryAcc.balance < sheet.totalNet) {
-      return {
-        success: false,
-        message: `رصيد ${treasuryName} الحالي (${treasuryAcc.balance.toLocaleString()} ر.س) غير كافٍ لصرف إجمالي صافي الرواتب (${sheet.totalNet.toLocaleString()} ر.س). يرجى تغذية الخزينة أو اختيار الخزينة الأخرى.`
-      };
-    }
-
-    const today = new Date().toISOString().split('T')[0];
-    const voucherNumber = `PV-SAL-${new Date().getFullYear()}-${String(vouchers.length + 1).padStart(4, '0')}`;
-
-    // 1. Create Payment Voucher for the batch
-    const newVoucher: PaymentVoucher = {
-      id: 'vch-' + Date.now(),
-      voucherNumber,
-      type: 'payment',
-      date: today,
-      partyId: 'payroll-batch',
-      partyName: sheet.title,
-      amount: sheet.totalNet,
-      paymentMethod: treasuryCode === '1101' ? 'cash' : 'bank_transfer',
-      accountCode: '5201',
-      description: `صرف كشف رواتب ${sheet.sheetNumber}: ${sheet.title} - مسحوب من ${treasuryName} لعدد ${sheet.employeesCount} موظف`
-    };
-    setVouchers(prev => {
-      const next = [newVoucher, ...prev];
-      broadcastEntityChange('vouchers', next);
-      pushToServerSync('vouchers', newVoucher);
-      return next;
-    });
-
-    // 2. Generate Journal Entry
-    // Gross expense = totalBasic + totalAllowances + totalIncentives - totalDeductions
-    const grossExpense = sheet.totalBasic + sheet.totalAllowances + sheet.totalIncentives - sheet.totalDeductions;
-    
-    const lines = [
-      {
-        accountCode: '5201',
-        accountName: 'مصروفات الرواتب والأجور',
-        debit: grossExpense,
-        credit: 0,
-        description: `إجمالي استحقاق كشف رواتب ${sheet.sheetNumber} (${sheet.title})`
-      }
-    ];
-
-    if (sheet.totalAdvances > 0) {
-      lines.push({
-        accountCode: '1104',
-        accountName: 'سلف ومستحقات الموظفين',
-        debit: 0,
-        credit: sheet.totalAdvances,
-        description: `تسوية واقتطاع سلف موظفين من كشف ${sheet.sheetNumber}`
-      });
-    }
-
-    lines.push({
-      accountCode: treasuryCode,
-      accountName: treasuryName,
-      debit: 0,
-      credit: sheet.totalNet,
-      description: `صرف صافي الرواتب من ${treasuryName}`
-    });
-
-    addJournalEntry({
-      date: today,
-      description: `قيد اعتماد وصرف كشف رواتب ${sheet.sheetNumber} (${sheet.title}) - سند ${voucherNumber}`,
-      referenceType: 'payment',
-      referenceId: newVoucher.id,
-      lines
-    });
-
-    // 2.1 Update Treasury actual balance
-    adjustTreasuryBalance(
-      treasuryCode,
-      -sheet.totalNet,
-      `صرف صافي كشف رواتب ${sheet.sheetNumber}: ${sheet.title}`,
-      'payroll',
-      newVoucher.id,
-      {
-        currency: 'ILS',
-        currencySymbol: '₪',
-        exchangeRate: 1.0,
-        voucherNumber,
-        partyName: 'فريق العمل والموظفون',
-        date: today
-      }
-    );
-
-    // 3. Update the sheet status to approved
-    setPayrollSheets(prev =>
-      prev.map(s =>
-        s.id === id
-          ? {
-              ...s,
-              status: 'approved',
-              disbursedAt: today,
-              treasuryAccountCode: treasuryCode,
-              treasuryName,
-              voucherNumber
-            }
-          : s
-      )
-    );
-
-    // 4. Update included employee advances to deducted
-    const includedEmployeeIds = sheet.items.filter(item => item.isIncluded).map(item => item.employeeId);
-
-    setEmployeeAdvances(prev =>
-      prev.map(adv =>
-        includedEmployeeIds.includes(adv.employeeId) && adv.status === 'pending'
-          ? {
-              ...adv,
-              status: 'deducted',
-              payrollSheetId: sheet.id,
-              payrollSheetTitle: sheet.title,
-              deductedAt: today
-            }
-          : adv
-      )
-    );
-
-    // 5. Update included deductions to deducted
-    setEmployeeDeductions(prev =>
-      prev.map(ded =>
-        includedEmployeeIds.includes(ded.employeeId) && ded.status === 'pending'
-          ? {
-              ...ded,
-              status: 'deducted',
-              payrollSheetId: sheet.id,
-              payrollSheetTitle: sheet.title,
-              deductedAt: today
-            }
-          : ded
-      )
-    );
-
-    // 6. Update included incentives to paid
-    setEmployeeIncentives(prev =>
-      prev.map(inc =>
-        includedEmployeeIds.includes(inc.employeeId) && inc.status === 'pending'
-          ? {
-              ...inc,
-              status: 'paid',
-              payrollSheetId: sheet.id,
-              payrollSheetTitle: sheet.title,
-              paidAt: today
-            }
-          : inc
-      )
-    );
-
-    // 7. Update employees payment history
-    setEmployees(prev =>
-      prev.map(emp => {
-        const item = sheet.items.find(i => i.employeeId === emp.id && i.isIncluded);
-        if (!item) return emp;
-
-        const newRecord: SalaryPaymentRecord = {
-          id: 'sp-' + Date.now() + '-' + emp.id,
-          date: today,
-          amount: item.netSalary,
-          type: 'salary',
-          period: `${sheet.title} (${sheet.period})`,
-          paymentMethod: treasuryCode === '1101' ? 'cash' : 'bank_transfer',
-          voucherNumber,
-          notes: `أساسي: ${item.basicSalary} + بدلات: ${item.allowances} + حوافز: ${item.incentives} - خصومات: ${item.deductions} - سلف: ${item.advancesDeducted} = صافي ${item.netSalary} ر.س`
-        };
-
-        return {
-          ...emp,
-          paymentHistory: [newRecord, ...(emp.paymentHistory || [])]
-        };
-      })
-    );
-
-    return {
-      success: true,
-      message: `تم اعتماد وصرف كشف الرواتب ${sheet.sheetNumber} بنجاح، وخُصم المبلغ (${sheet.totalNet.toLocaleString()} ر.س) من ${treasuryName}.`
-    };
+  const unapprovePayrollSheet:AccountingContextType['unapprovePayrollSheet']=async id=>{
+    try{await runEmployeePosting({kind:'reversePayroll',id});return {success:true,message:'تم تسجيل قيد عكسي وإعادة أقساط السلف.'};}
+    catch(e){return {success:false,message:e instanceof Error?e.message:String(e)}}
   };
 
   // Create POS Sale
@@ -11083,6 +10643,9 @@ return (
         employeeAdvances,
         addEmployeeAdvance,
         cancelEmployeeAdvance,
+        disburseEmployeeAdvance,
+        updateEmployeeAdvancePlan,
+        repayEmployeeAdvance,
         employeeDeductions,
         addEmployeeDeduction,
         cancelEmployeeDeduction,

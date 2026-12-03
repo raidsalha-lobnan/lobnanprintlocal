@@ -1,3 +1,4 @@
+import {validateEmployeeFinancialCommand} from './employee-financial-validation.mjs';
 import {prepareRegistryEdit,applyRegistryItemChanges,bindRegisteredUnitForWrite} from './catalog-unit-registry.mjs';
 import {InputError, fingerprint, makeNumber, makeCursor, validateCommand} from './sync-domain.mjs';
 import {preserveOfficialInvoiceFields} from './invoice-amendments.mjs';
@@ -114,7 +115,8 @@ export class SyncService {
       // Legacy browser balance auto-reconciliation used to send ALL 71 party
       // snapshots as independent writes. Never let stale bulk snapshots replace
       // authoritative party balances, even if their versions still match.
-      if(command.changes.some(c=>c.entity==='vouchers'&&c.expectedVersion===0&&c.value?.type==='receipt') && command.changes.length!==1)
+      const employeeFinancial=await validateEmployeeFinancialCommand(client,workspace,command);
+      if(!employeeFinancial&&command.changes.some(c=>c.entity==='vouchers'&&c.expectedVersion===0&&c.value?.type==='receipt') && command.changes.length!==1)
         throw new InputError('RECEIPT_SERVER_ATOMIC_POSTING_REQUIRES_SINGLE_VOUCHER',422);
       const partyOnlyBulk=command.changes.length>10 &&
         command.changes.every(change=>change.entity==='parties');
@@ -140,7 +142,9 @@ export class SyncService {
           throw new InputError('ACCOUNT_TRANSFER_JOURNAL_REQUIRES_ATOMIC_ENDPOINT',403);
         if(['journalEntries','printOrders','debtClearings'].includes(change.entity))
           await forbidRetiredLegacyPrintResurrection(client,workspace,change,authorizedAccountTransferId);
-        if(change.entity==='journalEntries'&&actual===0&&change.value?.referenceType==='receipt')
+        if(!employeeFinancial&&['journalEntries','vouchers'].includes(change.entity)&&old?.value?.employeePostingVersion===3&&JSON.stringify(old.value)!==JSON.stringify(change.value))
+          throw new InputError('EMPLOYEE_POSTING_EVIDENCE_IMMUTABLE',409);
+        if(!employeeFinancial&&change.entity==='journalEntries'&&actual===0&&change.value?.referenceType==='receipt')
           throw new InputError('RECEIPT_JOURNAL_IS_SERVER_MANAGED',409);
         const isFieldPatch=change.entity==='settings'&&isSettingsFieldPatch(change.value);
         // A NEW atomic invoice may be based on an older version of an
@@ -386,8 +390,9 @@ export class SyncService {
         else await client.query('UPDATE sync_records SET version=$4,value=$5,updated_at=now() WHERE workspace=$1 AND entity=$2 AND record_id=$3',[workspace,change.entity,change.id,actual+1,val]);
         applied.push({entity:change.entity,id:change.id,value:val,version:actual+1});
         if(registryEdit)await applyRegistryItemChanges(client,workspace,registryEdit.itemChanges,applied);
-        if(change.entity==='vouchers'&&actual===0&&val?.type==='receipt')
-          await postNewCustomerReceipt(client,workspace,val,applied);
+        if(change.entity==='vouchers'&&actual===0&&val?.type==='receipt'){
+          if(!employeeFinancial)await postNewCustomerReceipt(client,workspace,val,applied);
+        }
         if(change.entity==='vouchers'&&actual===0&&val?.type==='payment'&&val.voucherNumber==='AUTO-PAYMENT')await postNewSupplierPayment(client,workspace,val,applied);
       }
       // Project the four (or more) GL account cards from authoritative posted
