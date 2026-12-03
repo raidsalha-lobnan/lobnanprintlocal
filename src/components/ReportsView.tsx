@@ -960,7 +960,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
   const expGeneral = accounts.find(a => a.code === '5205')?.balance || 0;
   const totalExpenses = expSalaries + expRent + expMaintenance + expUtilities + expGeneral;
 
-  const netProfit = grossProfit - totalExpenses;
+  const fxGains=accounts.find(a=>a.code==='4198')?.balance||0;
+  const fxLosses=accounts.find(a=>a.code==='5298')?.balance||0;
+  const netProfit = grossProfit - totalExpenses + fxGains - fxLosses;
 
   const assetCash = accounts.find(a => a.code === '1101')?.balance || 0;
   const assetBank = accounts.find(a => a.code === '1102')?.balance || 0;
@@ -2065,7 +2067,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
               </div>
             </div>
 
-            <div className="bg-slate-900 text-white p-2.5 rounded flex justify-between text-xs font-bold">
+                          <div className="flex justify-between text-xs"><span>أرباح فروق الصرف</span><span>{fxGains.toFixed(2)}</span></div>
+              <div className="flex justify-between text-xs"><span>خسائر فروق الصرف</span><span>{fxLosses.toFixed(2)}</span></div>
+<div className="bg-slate-900 text-white p-2.5 rounded flex justify-between text-xs font-bold">
               <span>صافي الربح للفترة (Net Profit):</span>
               <span className="font-mono font-black text-emerald-400">{netProfit.toLocaleString('ar-SA')} {settings.currency}</span>
             </div>

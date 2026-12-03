@@ -201,3 +201,11 @@ test('nonzero opening and prior-date invoices form a single carried-forward bala
  assert.equal(actual.totalDebit,4);
  assert.equal(actual.closingBalance,38);
 });
+
+test('linked foreign receipts reduce historical AR without duplicating invoice payment',()=>{
+ const inv={...invoice(100,'2026-12-01',undefined,100),currency:'USD',exchangeRate:3.5,baseTotalAmount:350,basePaidAmount:350,baseRemainingAmount:0,receiptVoucherTotalBase:350};
+ const v=(id:string,amount:number,rate:number,relief:number)=>({id,voucherNumber:'RCT-'+id,type:'receipt',partyId:customer.id,partyName:customer.name,date:'2026-12-03',amount,currency:'USD',exchangeRate:rate,baseAmount:amount*rate,receivableReliefBase:relief,referenceInvoiceId:inv.id,paymentMethod:'cash',accountCode:'1201',treasuryAccountCode:'CASH-1101'} as PaymentVoucher);
+ const actual=statement([inv],{vouchers:[v('1',40,3.6,140),v('2',60,3.4,210)]});
+ assert.equal(actual.totalDebit,350);assert.equal(actual.totalCredit,350);assert.equal(actual.closingBalance,0);
+ assert.equal(actual.rows.length,3);
+});

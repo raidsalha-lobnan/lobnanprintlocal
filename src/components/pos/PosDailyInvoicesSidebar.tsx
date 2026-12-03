@@ -128,6 +128,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
   // Additional Collection Modal State
   const [collectingInvoice, setCollectingInvoice] = useState<Invoice | null>(null);
   const [collectionAmount, setCollectionAmount] = useState<string>('');
+  const [collectionRate,setCollectionRate]=useState('1');
   const [collectionMethod, setCollectionMethod] = useState<'cash' | 'bank_transfer'>('cash');
   const [collectionCurrencyCode, setCollectionCurrencyCode] = useState<string>(settings.baseCurrencyCode || 'ILS');
   const [collectionTreasuryCode, setCollectionTreasuryCode] = useState<string>('CASH-1101');
@@ -379,6 +380,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
     setCollectionAmount(rem > 0 ? String(rem) : '');
     setCollectionMethod('cash');
     setCollectionCurrencyCode(inv.currency || settings.baseCurrencyCode || 'ILS');
+    setCollectionRate(String((inv.currency||'ILS')==='ILS'?1:currencies.find(c=>c.code===inv.currency)?.rateAgainstBase||inv.exchangeRate||0));
     setCollectionTreasuryCode('CASH-1101');
     setCollectionNotes(`دفعة تحصيل إضافية لفاتورة رقم ${displayDocumentNumber(inv.invoiceNumber)}`);
   };
@@ -397,7 +399,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
     const party=parties.find(p=>p.id===partyId);
     if(!party){alert('لم يُعثر على العميل المعتمد.');return;}
     const rate=collectionCurrencyCode==='ILS'?1:
-      Number(currencies.find(c=>c.code===collectionCurrencyCode)?.rateAgainstBase||0);
+      Number(collectionRate);
     if(!Number.isFinite(rate)||rate<=0){alert('سعر صرف العملة غير متاح.');return;}
     try{
       await createReceiptVoucherAtomic({
@@ -409,6 +411,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
         accountCode:'1201',
         description:'تحصيل إضافي لفاتورة '+collectingInvoice.invoiceNumber+' - '+collectionNotes,
         referenceInvoiceId:collectingInvoice.id,
+        fxLinkedReceiptVersion:1,
         currency:collectionCurrencyCode,exchangeRate:rate,
         subCustomerId:collectingInvoice.subCustomerId,
         subCustomerName:collectingInvoice.subCustomerName
@@ -1077,7 +1080,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
                   <label className="block font-bold text-slate-700 mb-1">عملة السداد:</label>
                   <select
                     value={collectionCurrencyCode}
-                    onChange={e => setCollectionCurrencyCode(e.target.value)}
+                    disabled
                     className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-semibold"
                   >
                     {currencies.map(c => (
@@ -1089,6 +1092,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
                 </div>
               </div>
 
+              {collectionCurrencyCode!=='ILS'&&<label className="block font-bold text-slate-700">سعر الصرف الفعلي<input type="number" min=".000001" step="any" value={collectionRate} onChange={e=>setCollectionRate(e.target.value)} className="w-full border rounded p-2"/></label>}
               {/* Treasury Account (الصندوق / البنك) */}
               <div>
                 <label className="block font-bold text-slate-700 mb-1">
@@ -1099,7 +1103,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
                   onChange={e => setCollectionTreasuryCode(e.target.value)}
                   className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-semibold"
                 >
-                  {treasuries.filter(t=>t.status==='active'&&(collectionMethod==='cash'?t.accountCode==='CASH-1101':t.accountCode!=='CASH-1101')).map(t => (
+                  {treasuries.filter(t=>t.status==='active'&&(collectionMethod==='cash'?t.accountCode==='CASH-1101':t.accountCode!=='CASH-1101'&&(!t.currency||t.currency===collectionCurrencyCode))).map(t => (
                     <option key={t.id} value={t.accountCode}>
                       {t.name} - رصيد: {t.balance.toFixed(2)} ({t.currency || '₪'})
                     </option>

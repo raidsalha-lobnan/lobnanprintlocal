@@ -120,7 +120,9 @@ export function approvedReceiptTelegramText(row){
   .reduce((sum,line)=>sum+Number(line.credit||0)-Number(line.debit||0),0);
  const discountDebit=postedLines.filter(line=>line.accountCode==='5299')
   .reduce((sum,line)=>sum+Number(line.debit||0)-Number(line.credit||0),0);
- if(Math.abs(arCredit-(baseAmount+baseDiscount))>0.005||
+ const relief=number(voucher.receivableReliefBase??baseAmount);
+ const fxNet=postedLines.filter(line=>['4198','5298'].includes(line.accountCode)).reduce((sum,line)=>sum+Number(line.credit||0)-Number(line.debit||0),0);
+ if(relief===null||Math.abs(fxNet-(baseAmount-relief))>0.005||Math.abs(arCredit-(relief+baseDiscount))>0.005||
     Math.abs(discountDebit-baseDiscount)>0.005)
   throw Error('TELEGRAM_RECEIPT_DISCOUNT_POSTING_UNPROVEN');
  if(amount===null||amount<=0||baseAmount===null||baseAmount<=0||
@@ -160,5 +162,6 @@ export function approvedReceiptTelegramText(row){
    rate.toLocaleString('en-US',{maximumFractionDigits:8})+' '+baseCode);
   lines.push('المبلغ بالعملة المعتمدة: '+money(baseAmount)+' '+baseCurrency);
  }
+ if(voucher.receivableReliefBase!==undefined)lines.push('\u0627\u0644\u0645\u0633\u062f\u062f \u0645\u0646 \u0627\u0644\u0630\u0645\u0629: '+money(relief)+' '+baseCurrency);
  return lines.join('\n');
 }

@@ -389,7 +389,7 @@ export class SyncService {
         }
         if(change.entity==='vouchers'&&old?.value?.type==='payment'&&old.value.postingVersion===2&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_PAYMENT_REQUIRES_LEDGER_REVISION',409);
         if(change.entity==='vouchers' && old?.value?.type==='receipt' &&
-          ['amount','baseAmount','discountAmount','baseDiscountAmount','currency','exchangeRate','partyId','subCustomerId','subCustomerName','treasuryAccountCode','accountCode'].some(key=>
+          ['amount','baseAmount','discountAmount','baseDiscountAmount','currency','exchangeRate','partyId','subCustomerId','subCustomerName','treasuryAccountCode','accountCode','referenceInvoiceId','fxLinkedReceiptVersion','receivableReliefBase','fxRealizedAmount'].some(key=>
             JSON.stringify(old.value[key]??null)!==JSON.stringify(val?.[key]??null))){
           const posted=await client.query(
             "SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=$2 LIMIT 1",

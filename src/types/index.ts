@@ -612,6 +612,9 @@ export interface PaymentVoucher {
   accountCode: string; // الحساب المقابل (الصندوق / البنك)
   description: string;
   referenceInvoiceId?: string;
+  fxLinkedReceiptVersion?:1;
+  receivableReliefBase?:number;
+  fxRealizedAmount?:number;
   relatedDocType?: string;
   relatedDocId?: string;
   employeeId?: string; // معرف الموظف المرتبط بالسند

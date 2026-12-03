@@ -9,7 +9,7 @@ import type {PaymentVoucher} from '../types';
  * Changing the selected party must NOT add the old receipt to the new party.
  */
 type ExistingReceipt = Pick<PaymentVoucher,
- 'partyId'|'amount'|'baseAmount'|'exchangeRate'|'discountAmount'|'baseDiscountAmount'|'type'>;
+ 'partyId'|'amount'|'baseAmount'|'receivableReliefBase'|'exchangeRate'|'discountAmount'|'baseDiscountAmount'|'type'>;
 
 type ReceiptSettlementInput={
  currentBalance:number|null;
@@ -52,9 +52,9 @@ export function receiptSettlementPreview({
  let priorBase=0;
  if(existingReceipt&&existingReceipt.type==='receipt'&&
     existingReceipt.partyId===selectedPartyId){
-  const previous=existingReceipt.baseAmount===undefined?
+  const previous=existingReceipt.receivableReliefBase??(existingReceipt.baseAmount===undefined?
     existingReceipt.amount*Number(existingReceipt.exchangeRate??1):
-    Number(existingReceipt.baseAmount);
+    Number(existingReceipt.baseAmount));
   const original=cents(previous);
   if(original===null||original<0)return null;
   const oldDiscount=cents(existingReceipt.baseDiscountAmount??

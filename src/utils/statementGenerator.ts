@@ -531,7 +531,7 @@ export function generateAccountStatement(params: {
         const cashBase=Number(vch.baseAmount??vch.amount);
         const rebateBase=Number(vch.baseDiscountAmount??
           (Number(vch.discountAmount||0)*Number(vch.exchangeRate||1)));
-        const receiptCredit=Number((cashBase+rebateBase).toFixed(2));
+        const receiptCredit=Number((Number(vch.receivableReliefBase??cashBase)+rebateBase).toFixed(2));
 
         allTx.push({
           id: vch.id,

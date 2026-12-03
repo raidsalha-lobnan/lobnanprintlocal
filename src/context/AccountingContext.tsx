@@ -8344,7 +8344,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const debtorId=String(saved?.value?.subCustomerId||draft.partyId);
     const partyChanged=changed.some(row=>row.entity==='parties'&&row.id===debtorId);
     const accountsChanged=changed.filter(row=>row.entity==='accounts');
-    const expectedAccounts=Number(voucher.baseDiscountAmount||0)>0?3:2;
+    const expectedAccounts=2+(Number(voucher.baseDiscountAmount||0)>0?1:0)+(Number(saved?.value?.fxRealizedAmount||0)!==0?1:0);
     if(!saved||!journal||!treasuryChanged||!partyChanged||accountsChanged.length!==expectedAccounts)
       throw Error('لم يؤكد الخادم ترحيل السند والقيود والصندوق والذمم كاملة. افحص المزامنة قبل إعادة المحاولة.');
     for(const row of changed){

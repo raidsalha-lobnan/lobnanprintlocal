@@ -146,7 +146,9 @@ export function assessFinancialChains(data){
     (l.accountCode==='1201'?(cents(l.credit??0)||0)-(cents(l.debit??0)||0):0),0);
    const discount=cents(v.baseDiscountAmount??((v.discountAmount||0)*(v.exchangeRate||1)));
    const discountDebit=lines(matched[0]).reduce((n,l)=>n+(l.accountCode==='5299'?(cents(l.debit??0)||0)-(cents(l.credit??0)||0):0),0);
-   if(discount===null||discount<0||discountDebit!==discount||ar!==amount+discount)report('RECEIPT_AR_MISMATCH','vouchers',voucherId,
+   const relief=cents(v.receivableReliefBase??v.baseAmount??v.amount);
+   const fxNet=lines(matched[0]).reduce((n,l)=>n+(['4198','5298'].includes(l.accountCode)?(cents(l.credit??0)||0)-(cents(l.debit??0)||0):0),0);
+   if(discount===null||discount<0||relief===null||discountDebit!==discount||ar!==relief+discount||fxNet!==amount-relief)report('RECEIPT_AR_MISMATCH','vouchers',voucherId,
     {voucher:v.voucherNumber,amount:money(amount),discount:discount===null?null:money(discount),arCredit:money(ar)},'high');
   }
   if(v.type==='payment'&&v.partyType==='supplier'&&matched.length===1&&amount!==null){

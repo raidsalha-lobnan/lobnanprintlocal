@@ -1,3 +1,4 @@
+import {linkedReceiptAllocation} from './linked-receipt-fx.mjs';
 import {nativeBalances} from './treasury-currency-book.compiled.mjs';
 import {InputError} from './sync-domain.mjs';
 import {proveCustomerBalanceBeforeReceipt} from './verified-receipt-balance.mjs';
@@ -34,6 +35,7 @@ const validSub=(r,parent)=>r?.value&&!r.value._deleted&&!r.value.deletedAt&&r.va
  */
 export async function postNewCustomerReceipt(client,workspace,voucher,applied){
  if(!voucher||voucher.type!=='receipt')return;
+ if(voucher.receivableReliefBase!==undefined||voucher.fxRealizedAmount!==undefined)throw new InputError('RECEIPT_SERVER_FIELDS_FORBIDDEN',422);
  const amountMinor=cents(voucher.amount,'AMOUNT');
  const baseMinor=cents(voucher.baseAmount,'BASE_AMOUNT');
  const rate=Number(voucher.exchangeRate??1);
@@ -126,7 +128,7 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
     discountAccount.value.code!==DISCOUNT_ACCOUNT_CODE))
    throw new InputError('RECEIPT_DISCOUNT_ACCOUNT_CONFLICT',409);
  }
- let linkedInvoice=null;
+ let linkedInvoice=null,allocation=null,fxAccount=null;
  if(voucher.referenceInvoiceId){
   const linked=await client.query(
    "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='invoices' AND record_id=$2 FOR UPDATE",
@@ -136,12 +138,42 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
   const inv=linkedInvoice.value;
   const total=Number(inv.totalAmount),paid=Number(inv.paidAmount||0);
   const remaining=Number(inv.remainingAmount??round(total-paid));
-  if((inv.currency||'ILS')!=='ILS'&&Number(inv.exchangeRate||1)!==rate)throw new InputError('RECEIPT_LINKED_FX_ALLOCATION_REQUIRED',409);
+
   if(!Number.isFinite(total)||!Number.isFinite(paid)||!Number.isFinite(remaining)||
      inv.customerId!==voucher.partyId||(inv.subCustomerId||'')!==(voucher.subCustomerId||'')||String(inv.currency||'ILS')!==String(voucher.currency||'ILS')||
      Math.abs(round(total-paid)-remaining)>0.01||
      amountMinor/100>remaining+0.005||remaining<=0)
    throw new InputError('RECEIPT_LINKED_INVOICE_AMOUNT_OR_PARTY_MISMATCH',409);
+  if((inv.currency||'ILS')!=='ILS'){
+   if(voucher.fxLinkedReceiptVersion!==1&&Number(inv.exchangeRate||1)!==rate)throw new InputError('RECEIPT_LINKED_FX_ALLOCATION_REQUIRED',409);
+   allocation=linkedReceiptAllocation(inv,amountMinor,baseMinor);
+   if(allocation.fx&&voucher.fxLinkedReceiptVersion!==1)throw new InputError('RECEIPT_LINKED_FX_ALLOCATION_REQUIRED',409);
+   // Prove the outstanding historical AR from original and linked receipt journals.
+   const prior=(await client.query("SELECT value FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND record_id<>$3 AND value->>'referenceInvoiceId'=$2 AND value IS NOT NULL",[workspace,inv.id,voucher.id])).rows.map(r=>r.value);
+   if(prior.some(v=>v.type!=='receipt'||v.relatedDocType||v.partyId!==inv.customerId))throw new InputError('RECEIPT_LINKED_FX_BASELINE_REVIEW_REQUIRED',409);
+   const refs=[inv.id,...prior.map(v=>v.id)];
+   const js=(await client.query("SELECT value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=ANY($2::text[])",[workspace,refs])).rows.map(r=>r.value);
+   const baseJ=js.filter(j=>j.referenceId===inv.id&&['pos_invoice','invoice_correction'].includes(j.referenceType));
+   const linkedJ=prior.map(v=>js.filter(j=>j.referenceId===v.id&&j.referenceType==='receipt'));
+   if(!baseJ.some(j=>j.referenceType==='pos_invoice')||linkedJ.some(x=>x.length!==1))throw new InputError('RECEIPT_LINKED_FX_BASELINE_REVIEW_REQUIRED',409);
+   let ar=0;
+   for(const j of [...baseJ,...linkedJ.flat()]){
+    const ls=j.lines||[];
+    if(!ls.length||ls.some(l=>!Number.isFinite(l.debit)||!Number.isFinite(l.credit))||Math.round(ls.reduce((n,l)=>n+l.debit-l.credit,0)*100)!==0)throw new InputError('RECEIPT_LINKED_FX_BASELINE_REVIEW_REQUIRED',409);
+    ar+=Math.round(ls.filter(l=>l.accountCode==='1201').reduce((n,l)=>n+l.debit-l.credit,0)*100);
+   }
+   if(ar!==allocation.baseRemaining)throw new InputError('RECEIPT_LINKED_FX_BASELINE_REVIEW_REQUIRED',409);
+   if(allocation.fx){
+    const fx=allocation.fx;
+    const found=(await client.query("SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='accounts' AND value->>'code'=$2 FOR UPDATE",[workspace,fx.code])).rows;
+    if(found.length>1||found.some(r=>r.value.type!==fx.type||r.value.name!==fx.name||r.value._deleted))throw new InputError('FX_LEDGER_ACCOUNT_CONFLICT',409);
+    fxAccount=found[0]||null;
+   }
+   voucher={...voucher,receivableReliefBase:allocation.relief/100,fxRealizedAmount:(baseMinor-allocation.relief)/100};
+   const r=await client.query("UPDATE sync_records SET value=$4,updated_at=now() WHERE workspace=$1 AND entity=$2 AND record_id=$3 AND version=1",[workspace,'vouchers',voucher.id,voucher]);
+   if(r.rowCount!==1)throw new InputError('RECEIPT_FX_VOUCHER_UPDATE_FAILED',409);
+   applied.find(x=>x.entity==='vouchers'&&x.id===voucher.id).value=voucher;
+  }
  }
  if(treasury.value.status!=='active'||
    (cash&&treasury.value.type!=='cash_box')||
@@ -161,7 +193,8 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
  if(!Number.isFinite(local))throw new InputError('RECEIPT_CURRENCY_BALANCE_INVALID',422);
  const amount=amountMinor/100,base=baseMinor/100;
  const baseDiscount=baseDiscountMinor/100;
- const receivableRelief=round(base+baseDiscount);
+ const receiptRelief=allocation?allocation.relief/100:base;
+ const receivableRelief=round(receiptRelief+baseDiscount);
  const balance=plus(oldBalance,base),currencyBalance=plus(local,amount);
  const tx={id:'tx-receipt-'+voucher.id,treasuryId:treasury.record_id,
   treasuryName:treasury.value.name,date:voucher.date,type:'deposit',amount,
@@ -183,12 +216,13 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
   date:voucher.date,createdAt:now,referenceType:'receipt',
   referenceId:voucher.id,
   description:'سند قبض '+voucher.voucherNumber+' من '+voucher.partyName,
-  treasuryAccountCode:code,lines:[
+  treasuryAccountCode:code,...(allocation?{fxRealizedAmount:voucher.fxRealizedAmount,receivableReliefBase:receiptRelief}:{}),lines:[
    {accountCode:ledgerCode,accountName:liquid.value.name,debit:base,credit:0,
     description:'إيداع في '+code+' بموجب '+voucher.voucherNumber},
    ...(baseDiscountMinor>0?[{accountCode:DISCOUNT_ACCOUNT_CODE,
     accountName:DISCOUNT_ACCOUNT_NAME,debit:baseDiscount,credit:0,
     description:'خصم تسوية ممنوح للعميل بموجب '+voucher.voucherNumber}]:[]),
+   ...(allocation?.fx?[{accountCode:allocation.fx.code,accountName:allocation.fx.name,debit:allocation.fx.debit,credit:allocation.fx.credit}]:[]),
    {accountCode:'1201',accountName:receivable.value.name,debit:0,credit:receivableRelief,
     counterpartyType:'customer',counterpartyId:parent.record_id,...(voucher.subCustomerId?{subCustomerId:voucher.subCustomerId,subCustomerName:voucher.subCustomerName}:{}),
     description:'تسديد من '+voucher.partyName+' بموجب '+voucher.voucherNumber}
@@ -198,10 +232,10 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
    entity:'invoices',row:linkedInvoice,
    value:{...linkedInvoice.value,
     paidAmount:plus(linkedInvoice.value.paidAmount||0,amount),
-    basePaidAmount:plus(linkedInvoice.value.basePaidAmount||0,base),
-    receiptVoucherTotalBase:plus(linkedInvoice.value.receiptVoucherTotalBase||0,base),
+    basePaidAmount:plus(linkedInvoice.value.basePaidAmount||0,receiptRelief),
+    receiptVoucherTotalBase:plus(linkedInvoice.value.receiptVoucherTotalBase||0,receiptRelief),
     remainingAmount:plus(linkedInvoice.value.remainingAmount,-amount),
-    baseRemainingAmount:plus(linkedInvoice.value.baseRemainingAmount??linkedInvoice.value.baseTotalAmount??linkedInvoice.value.totalAmount,-base),
+    baseRemainingAmount:plus(linkedInvoice.value.baseRemainingAmount??linkedInvoice.value.baseTotalAmount??linkedInvoice.value.totalAmount,-receiptRelief),
     status:plus(linkedInvoice.value.remainingAmount,-amount)<=0.005?'paid':'partial'}
   }]:[]),
   {entity:'treasuries',row:treasury,value:{...treasury.value,balance,
@@ -221,10 +255,16 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
   }},
   {entity:'accounts',row:liquid,value:{...liquid.value,balance:plus(liquid.value.balance,base)}},
   {entity:'accounts',row:receivable,value:{...receivable.value,balance:plus(receivable.value.balance,-receivableRelief)}},
+  ...(fxAccount?[{entity:'accounts',row:fxAccount,value:{...fxAccount.value,balance:plus(fxAccount.value.balance,Math.abs(voucher.fxRealizedAmount))}}]:[]),
   ...(discountAccount?[{entity:'accounts',row:discountAccount,value:{
    ...discountAccount.value,balance:plus(discountAccount.value.balance,baseDiscount)
   }}]:[])
  ];
+ if(allocation?.fx&&!fxAccount){
+  const fx=allocation.fx,id='account-fx-'+fx.code,value={code:fx.code,name:fx.name,type:fx.type,balance:Math.abs(voucher.fxRealizedAmount),isSystem:true};
+  await client.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[workspace,'accounts',id,value]);
+  applied.push({entity:'accounts',id,version:1,value});
+ }
  if(baseDiscountMinor>0&&!discountAccount){
   const id='account-receipt-discount-'+DISCOUNT_ACCOUNT_CODE;
   const value={code:DISCOUNT_ACCOUNT_CODE,name:DISCOUNT_ACCOUNT_NAME,
