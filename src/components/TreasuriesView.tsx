@@ -112,6 +112,9 @@ export const TreasuriesView: React.FC = () => {
   const [formName, setFormName] = useState('');
   const [formType, setFormType] = useState<TreasuryType>('bank_app');
   const [formBalance, setFormBalance] = useState<number>(0);
+  const [openingCurrency,setOpeningCurrency]=useState('ILS');
+  const [openingRate,setOpeningRate]=useState(1);
+  const [openingSaving,setOpeningSaving]=useState(false);
   const [formBankName, setFormBankName] = useState('');
   const [formAccountNumber, setFormAccountNumber] = useState('');
   const [formAccountCode, setFormAccountCode] = useState('');
@@ -176,7 +179,7 @@ export const TreasuriesView: React.FC = () => {
     setEditingTreasury(null);
     setFormName('');
     setFormType('bank_app');
-    setFormBalance(0);
+    setFormBalance(0);setOpeningCurrency('ILS');setOpeningRate(1);
     setFormBankName('الحساب البنكي');
     setFormAccountNumber('');
     setFormAccountCode('');
@@ -200,9 +203,9 @@ export const TreasuriesView: React.FC = () => {
   };
 
   // Handle Save
-  const handleSaveTreasury = (e: React.FormEvent) => {
+  const handleSaveTreasury = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formName.trim()) return;
+    if (!formName.trim()||openingSaving) return;
 
     if (editingTreasury) {
       const res = updateTreasury(editingTreasury.id, {
@@ -221,7 +224,8 @@ export const TreasuriesView: React.FC = () => {
         alert(res.message);
       }
     } else {
-      const res = addTreasury({
+      setOpeningSaving(true);
+      const res = await addTreasury({
         name: formName.trim(),
         type: formType,
         balance: Number(formBalance) || 0,
@@ -230,7 +234,8 @@ export const TreasuriesView: React.FC = () => {
         accountCode: formAccountCode.trim() || undefined,
         notes: formNotes.trim() || undefined,
         status: formStatus
-      });
+      },openingCurrency,openingRate);
+      setOpeningSaving(false);
       if (res.success) {
         posSound.playCashBeep();
         setShowAddEditModal(false);
@@ -790,6 +795,7 @@ export const TreasuriesView: React.FC = () => {
                 </div>
               </div>
 
+              {!editingTreasury&&<div className="grid grid-cols-2 gap-2 text-xs"><label>عملة الرصيد الافتتاحي<select value={openingCurrency} onChange={e=>{setOpeningCurrency(e.target.value);setOpeningRate(e.target.value==='ILS'?1:currencies.find(c=>c.code===e.target.value)?.rateAgainstBase||0)}} className="block w-full border rounded p-2">{currencies.map(c=><option key={c.code} value={c.code}>{c.name}</option>)}</select></label><label>سعر الصرف الافتتاحي<input type="number" min=".000001" step="any" disabled={openingCurrency==='ILS'} value={openingRate} onChange={e=>setOpeningRate(Number(e.target.value))} className="block w-full border rounded p-2"/></label></div>}
               {/* Bank Name & Account Number */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -862,6 +868,7 @@ export const TreasuriesView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
+                    disabled={openingSaving}
                   className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors cursor-pointer"
                 >
                   {editingTreasury ? 'حفظ التعديلات' : 'إنشاء الخزنة / التطبيق'}

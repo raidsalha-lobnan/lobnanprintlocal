@@ -233,6 +233,7 @@ export async function authorizeCommand(pool,workspace,access,command,options={})
       // The operator may commit only derived evidence that the trusted
       // accounting service constructed for this exact signed session.
     }
+    if(command.id?.startsWith('financial-opening-')&&!access.admin)throw denied('FINANCIAL_OPENING_ADMIN_REQUIRED');
     if(command.id?.startsWith('party-opening-')&&!access.admin)throw denied('PARTY_OPENING_ADMIN_REQUIRED');
     if(command.id?.startsWith('treasury-transfer-')&&!access.can('transfer_funds'))throw denied('TREASURY_TRANSFER_PERMISSION_DENIED');
     if(!access.canChange(change.entity,change.value,previous)&&

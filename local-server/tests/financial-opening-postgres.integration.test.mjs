@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import pg from 'pg';
+import {SyncService} from '../sync-service.mjs';
+import {buildFinancialOpening,financialOpeningCommandId} from '../financial-opening-builder.compiled.mjs';
+const at='2026-12-03T12:00:00Z',date=at.slice(0,10),url=process.env.TEST_DATABASE_URL;
+const r=(id,kind,record,amount,currency='ILS',rate=1)=>({id,kind,record,amount,currency,rate,date,now:at});
+const bank={id:'treasury-opening-usd',name:'USD Bank',type:'bank_account',accountCode:'CASH-1102',status:'active',currency:'USD'};
+test('financial opening posts native treasury balance and general account with equity counterpart',{skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url}),svc=new SyncService(pool),w='ci-financial-opening-'+crypto.randomUUID();
+ const seed=(e,v)=>pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[w,e,v.id,v]);
+ const snap=async()=>(await svc.bootstrap(w)).records;
+ const get=async(e,id)=>(await snap()).find(x=>x.entity===e&&x.id===id)?.value;
+ const cmd=async(req)=>{const rows={};for(const x of await snap())(rows[x.entity]??=[]).push(x);return {id:financialOpeningCommandId(req),workspaceId:w,changes:buildFinancialOpening(rows,req).map(c=>({...c,expectedVersion:rows[c.entity]?.find(x=>x.id===c.id)?.version??0}))}};
+ try{
+ await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+ await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[w]);
+ await seed('accounts',{id:'1102',code:'1102',name:'Banks',type:'asset',balance:0});
+ const request=r('usd','treasury',bank,100,'USD',3.5),c=await cmd(request);
+ const forged=structuredClone(c);forged.changes.find(x=>x.entity==='treasuries').value.balance=500;
+ await assert.rejects(svc.push(w,forged),/FINANCIAL_OPENING_EFFECT_MISMATCH/);
+ const receipt=await svc.push(w,c);assert.deepEqual(await svc.push(w,c),receipt);
+ const t=await get('treasuries',bank.id);
+ assert.deepEqual(t.currencyBalances,{USD:100});assert.equal(t.balance,350);assert.equal(t.transactions[0].baseAmount,350);assert.equal(t.transactions[0].referenceType,'opening');
+ assert.equal((await get('accounts','1102')).balance,350);
+ assert.equal((await get('accounts','account-opening-equity-3190')).balance,350);
+ assert.equal((await snap()).filter(x=>x.entity==='accounts'&&x.value.code.startsWith('CASH-')).length,0);
+ await assert.rejects(cmd(r('dupe','treasury',{...bank,id:'treasury-other'},0)),/FINANCIAL_OPENING_TREASURY_IDENTITY/);
+ await svc.push(w,await cmd(r('asset','account',{code:'1509',name:'Equipment',type:'asset'},500)));
+ await svc.push(w,await cmd(r('liability','account',{code:'2209',name:'Opening loan',type:'liability'},200)));
+ assert.equal((await get('accounts','1509')).balance,500);assert.equal((await get('accounts','2209')).balance,200);
+ assert.equal((await get('accounts','account-opening-equity-3190')).balance,650);
+ await svc.push(w,await cmd(r('empty','treasury',{...bank,id:'treasury-empty',accountCode:'CASH-1103',currency:undefined},0)));
+ assert.equal((await get('treasuries','treasury-empty')).balance,0);
+ await assert.rejects(cmd(r('revenue','account',{code:'4409',name:'Revenue',type:'revenue'},100)),/FINANCIAL_OPENING_ACCOUNT_INVALID/);
+ await assert.rejects(svc.push(w,{id:'legacy-nonzero',workspaceId:w,changes:[{entity:'treasuries',id:'treasury-legacy',expectedVersion:0,value:{...bank,id:'treasury-legacy',accountCode:'CASH-1104',balance:350,currencyBalances:{USD:100}}}]}),/FINANCIAL_OPENING_ATOMIC_REQUIRED/);
+ await assert.rejects(svc.push(w,{id:'legacy-shadow',workspaceId:w,changes:[{entity:'accounts',id:'CASH-1104',expectedVersion:0,value:{code:'CASH-1104',name:'Duplicate',type:'asset',balance:0}}]}),/TREASURY_CODE_IS_NOT_LEDGER_ACCOUNT/);
+ await assert.rejects(svc.push(w,{id:'legacy-account',workspaceId:w,changes:[{entity:'accounts',id:'1508',expectedVersion:0,value:{code:'1508',name:'Unposted',type:'asset',balance:20}}]}),/NEW_ACCOUNT_BALANCE_REQUIRES_JOURNAL/);
+ const journals=(await snap()).filter(x=>x.entity==='journalEntries');assert.equal(journals.length,3);
+ assert.ok(journals.every(x=>Math.round(x.value.lines.reduce((n,l)=>n+l.debit-l.credit,0)*100)===0));
+ console.log('FINANCIAL_OPENING_PG_VERIFIED: USD100/ILS350, asset500, liability200, equity650, balanced and idempotent');
+ }finally{await pool.end()}
+});

@@ -1,3 +1,4 @@
+import {buildFinancialOpening,financialOpeningCommandId,type FinancialOpeningRequest} from '../sync-next/financialOpeningPosting';
 import {buildPartyOpeningPosting,partyOpeningCommandId,signedPartyOpening,type OpeningRequest} from '../sync-next/partyOpeningPosting';
 import {nativeBalances} from '../utils/treasuryCurrencyBook';
 import {buildExpensePosting,expenseCommandId,type ExpenseOperation} from '../sync-next/expensePosting';
@@ -156,12 +157,12 @@ interface AccountingContextType {
   updateSettings: (newSettings: Partial<BusinessSettings> | BusinessSettings) => Promise<boolean>;
   
   accounts: Account[];
-  addAccount: (account: Omit<Account, 'balance'> & { initialBalance?: number }) => void;
+  addAccount: (account: Omit<Account, 'balance'> & { initialBalance?: number }) => Promise<void>;
   updateAccount: (code: string, updated: Partial<Account>) => void;
   
   // Treasuries & Bank Apps (بند الخزنات والصناديق والتطبيقات البنكية)
   treasuries: Treasury[];
-  addTreasury: (treasury: Omit<Treasury, 'id' | 'createdAt'>) => { success: boolean; treasury?: Treasury; message?: string };
+  addTreasury: (treasury: Omit<Treasury, 'id' | 'createdAt'>,openingCurrency?:string,openingRate?:number) => Promise<{ success: boolean; treasury?: Treasury; message?: string }>;
   updateTreasury: (id: string, updated: Partial<Treasury>) => { success: boolean; message?: string };
   deleteTreasury: (id: string) => { success: boolean; message?: string };
   transferBetweenTreasuries: (
@@ -4026,116 +4027,44 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
-  const addAccount = (accountData: Omit<Account, 'balance'> & { initialBalance?: number }) => {
-    const newAcc: Account = {
-      ...accountData,
-      balance: accountData.initialBalance || 0
-    };
-    setAccounts(prev => [...prev, newAcc]);
+  const commitFinancialOpening=async(kind:'treasury'|'account',record:any,amount:number,currency='ILS',rate=1)=>{
+    const repo=unifiedRepoRef.current;if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    if(roles.find(r=>r.id===currentUser.roleId)?.code!=='SYS_ADMIN'||!hasPermission('add'))throw Error('FINANCIAL_OPENING_ADMIN_REQUIRED');
+    const rows=await repo.getLocalDb().listVisibleGrouped(['treasuries','accounts','journalEntries']);
+    const now=new Date().toISOString(),request:FinancialOpeningRequest={kind,id:crypto.randomUUID(),date:now.slice(0,10),now,amount,currency,rate,record:JSON.parse(JSON.stringify(record))};
+    const changes=buildFinancialOpening(rows,request);
+    const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
+    await repo.commit(changes,financialOpeningCommandId(request),undefined,expected);
+    return changes;
   };
-
-  const updateAccount = (code: string, updated: Partial<Account>) => {
-    setAccounts(prev => prev.map(acc => acc.code === code ? { ...acc, ...updated } : acc));
+  const addAccount=async(accountData:Omit<Account,'balance'>&{initialBalance?:number})=>{
+    await commitFinancialOpening('account',{code:accountData.code.trim(),name:accountData.name.trim(),type:accountData.type,description:accountData.description},accountData.initialBalance??0);
   };
-
-  // Treasury Management (إدارة الخزنات والصناديق والتطبيقات البنكية)
-  const addTreasury = (treasuryData: Omit<Treasury, 'id' | 'createdAt'>): { success: boolean; treasury?: Treasury; message?: string } => {
-    const id = 'treasury-' + Date.now();
-    const today = new Date().toISOString().split('T')[0];
-
-    let accountCode = treasuryData.accountCode ? String(treasuryData.accountCode).trim() : '';
-    if (accountCode) {
-      if (!accountCode.startsWith('CASH-')) {
-        accountCode = `CASH-${accountCode}`;
-      }
-      const isDuplicateTreasury = treasuries.some(t => t.accountCode === accountCode);
-      if (isDuplicateTreasury) {
-        return { success: false, message: `كود الصندوق (${accountCode}) مستخدم مسبقاً في النظام. يرجى اختيار كود فريد غير مكرر.` };
-      }
-    } else {
-      let num = 1101;
-      while (treasuries.some(t => t.accountCode === `CASH-${num}`)) {
-        num++;
-      }
-      accountCode = `CASH-${num}`;
-    }
-
-    // Ensure account exists in Chart of Accounts
-    const existingAccount = accounts.find(a => a.code === accountCode);
-    if (!existingAccount) {
-      const newAccount: Account = {
-        code: accountCode,
-        name: treasuryData.name,
-        type: 'asset',
-        balance: Number(treasuryData.balance) || 0,
-        description: treasuryData.notes || `خزينة / حساب: ${treasuryData.name}`
-      };
-      setAccounts(prev => [...prev, newAccount]);
-    }
-
-    const initBal = Number(treasuryData.balance) || 0;
-    const initialBalances = treasuryData.currencyBalances || { ILS: initBal };
-
-    const initialTransactions: TreasuryTransaction[] = initBal > 0 ? [
-      {
-        id: 'tx-init-' + Date.now(),
-        treasuryId: id,
-        treasuryName: treasuryData.name,
-        date: today,
-        type: 'deposit',
-        amount: initBal,
-        currency: 'ILS',
-        currencySymbol: '₪',
-        exchangeRate: 1.0,
-        baseCurrency: 'ILS',
-        baseAmount: initBal,
-        balanceAfter: initBal,
-        balanceAfterCurrency: initBal,
-        description: 'رصيد افتتاحي عند تدشين الخزنة / التطبيق',
-        referenceType: 'opening'
-      }
-    ] : [];
-
-    const newTreasury: Treasury = {
-      ...treasuryData,
-      id,
-      accountCode,
-      balance: initBal,
-      currencyBalances: initialBalances,
-      status: treasuryData.status || 'active',
-      createdAt: today,
-      transactions: initialTransactions
-    };
-
-    setTreasuries(prev => [...prev, newTreasury]);
-    persistLocalRecord(localRecordRef( 'treasuries', newTreasury.id), sanitizeLocalAccountingRecord(newTreasury)).catch(() => {});
-    return { success: true, treasury: newTreasury, message: `تمت إضافة الخزنة برقم حساب (${accountCode}) بنجاح` };
+  const updateAccount=(code:string,updated:Partial<Account>)=>{
+    if(updated.balance!==undefined||updated.code!==undefined||updated.type!==undefined)throw Error('ACCOUNT_BALANCE_REQUIRES_JOURNAL');
+    setAccounts(prev=>prev.map(a=>a.code===code?{...a,...updated}:a));
+  };
+  const addTreasury=async(treasuryData:Omit<Treasury,'id'|'createdAt'>,openingCurrency='ILS',openingRate=1):Promise<{success:boolean;treasury?:Treasury;message?:string}>=>{
+    try{
+      let accountCode=String(treasuryData.accountCode||'').trim();
+      if(accountCode&&!accountCode.startsWith('CASH-'))accountCode='CASH-'+accountCode;
+      if(!accountCode){let n=1102;while(treasuries.some(t=>t.accountCode==='CASH-'+n)||accounts.some(a=>a.code==='CASH-'+n))n++;accountCode='CASH-'+n;}
+      const changes=await commitFinancialOpening('treasury',{...treasuryData,id:'treasury-'+crypto.randomUUID(),accountCode},Number(treasuryData.balance),openingCurrency,openingRate);
+      return {success:true,treasury:changes.find(c=>c.entity==='treasuries')?.value as unknown as Treasury};
+    }catch(e){return {success:false,message:e instanceof Error?e.message:String(e)}}
   };
 
   const updateTreasury = (id: string, updated: Partial<Treasury>): { success: boolean; message?: string } => {
     const target = treasuries.find(t => t.id === id);
     if (!target) return { success: false, message: 'الخزنة غير موجودة' };
 
-    if (updated.accountCode && updated.accountCode !== target.accountCode) {
-      const hasTransactions = (target.transactions && target.transactions.length > 0) || (target.balance !== 0);
-      if (hasTransactions) {
-        return { success: false, message: `لا يمكن تعديل كود الحساب لخزنة (${target.name}) لأنه تم إدخال حركات أو رصيد عليها بالفعل (تم قفل وتثبيت الكود لحماية السلامة المحاسبية).` };
-      }
-      const isDuplicate = treasuries.some(t => t.id !== id && t.accountCode === updated.accountCode) || accounts.some(a => a.code === updated.accountCode);
-      if (isDuplicate) {
-        return { success: false, message: `كود الحساب (${updated.accountCode}) مستخدم مسبقاً في النظام.` };
-      }
-    }
-
+    if(updated.balance!==undefined||updated.currencyBalances!==undefined||updated.transactions!==undefined||updated.currency!==undefined||updated.type&&updated.type!==target.type||updated.accountCode&&updated.accountCode!==target.accountCode)return {success:false,message:'TREASURY_FINANCIAL_FIELDS_REQUIRE_POSTING'};
     setTreasuries(prev =>
       prev.map(t => {
         if (t.id === id) {
           const updatedTreasury = { ...t, ...updated, updatedAt: new Date().toISOString() };
           if (updated.name && updated.name !== t.name) {
             setAccounts(accs => accs.map(a => a.code === t.accountCode ? { ...a, name: updated.name!, updatedAt: new Date().toISOString() } : a));
-          }
-          if (updated.accountCode && updated.accountCode !== t.accountCode) {
-            setAccounts(accs => accs.map(a => a.code === t.accountCode ? { ...a, code: updated.accountCode! } : a));
           }
           pushDeltaToServer('treasuries', 'upsert', updatedTreasury);
           persistLocalRecord(localRecordRef( 'treasuries', id), sanitizeLocalAccountingRecord(updatedTreasury)).catch(() => {});

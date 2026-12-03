@@ -71,6 +71,8 @@ export const AccountingView: React.FC = () => {
   const [newAccName, setNewAccName] = useState('');
   const [newAccType, setNewAccType] = useState<AccountType>('expense');
   const [newAccDesc, setNewAccDesc] = useState('');
+  const [newAccOpening,setNewAccOpening]=useState(0);
+  const [newAccSaving,setNewAccSaving]=useState(false);
 
   // Total debits and credits in manual entry
   const totalDebit = entryLines.reduce((acc, l) => acc + (Number(l.debit) || 0), 0);
@@ -138,18 +140,18 @@ export const AccountingView: React.FC = () => {
     ]);
   };
 
-  const handleSaveAccount = (e: React.FormEvent) => {
+  const handleSaveAccount = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newAccCode || !newAccName) return;
-
-    addAccount({
+    if (!newAccCode || !newAccName||newAccSaving) return;
+    setNewAccSaving(true);
+    try{await addAccount({
       code: newAccCode,
       name: newAccName,
       type: newAccType,
       description: newAccDesc,
-      initialBalance: 0
-    });
-
+      initialBalance: ['asset','liability','equity'].includes(newAccType)?newAccOpening:0
+    });}catch(e){alert(e instanceof Error?e.message:String(e));return;}finally{setNewAccSaving(false);}
+    setNewAccOpening(0);
     setShowNewAccountModal(false);
     setNewAccCode('');
     setNewAccName('');
@@ -479,6 +481,7 @@ export const AccountingView: React.FC = () => {
                 </select>
               </div>
 
+              {['asset','liability','equity'].includes(newAccType)&&<label className="block">الرصيد الافتتاحي (شيكل)<input type="number" min="0" step=".01" value={newAccOpening} onChange={e=>setNewAccOpening(Number(e.target.value))} className="block w-full border rounded p-2"/></label>}
               <div>
                 <label className="block text-slate-700 font-semibold mb-1 text-[11px]">الوصف والغرض:</label>
                 <textarea

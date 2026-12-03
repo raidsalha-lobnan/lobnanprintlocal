@@ -94,10 +94,12 @@ test('isolated PostgreSQL: purchase deletion reverses supplier, stock and origin
  const permissions={view:true,view_inventory:true,soft_delete:true,view_accounting:true};
  await push('seed',[
   record('parties',supplier.id,supplier),record('inventory','paper',item),record('warehouses','wh',{id:'wh',name:'main',status:'active',branchId:'b1'}),
-  record('treasuries',t.id,t),record('roles','purchase-delete-role',{id:'purchase-delete-role',code:'WORKER',permissions}),
+  record('roles','purchase-delete-role',{id:'purchase-delete-role',code:'WORKER',permissions}),
   ...[['2101','liability'],['1301','asset'],['2103','liability'],['1101','asset'],['3101','equity']].map(([code,type])=>record('accounts','acc-'+code,{id:'acc-'+code,code,name:code,type,balance:['1101','3101'].includes(code)?100:0})),
   record('journalEntries','opening',{id:'opening',referenceType:'opening',lines:[{accountCode:'1101',debit:100,credit:0},{accountCode:'3101',debit:0,credit:100}]})
  ]);
+ // Existing historical treasury in the isolated fixture.
+ await pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[workspace,'treasuries',t.id,t]);
  const access=await resolveAccess(pool,workspace,{id:'u1',status:'active',roleId:'purchase-delete-role',allowedBranchIds:['b1']});
  const denied=await resolveAccess(pool,workspace,{id:'u2',status:'active',roleId:'purchase-delete-role',allowedBranchIds:['b1'],customPermissions:{soft_delete:false}});
  const wrongBranch=await resolveAccess(pool,workspace,{id:'u3',status:'active',roleId:'purchase-delete-role',allowedBranchIds:['b2']});

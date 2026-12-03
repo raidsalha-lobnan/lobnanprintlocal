@@ -86,7 +86,7 @@ test('conflicting update does not overwrite existing invoice or advance cursor',
 });
 test('transaction rolls back all changes if any record fails version validation',async()=>{
  const pool=new FakePostgres(),svc=new SyncService(pool);
- await svc.push('lobnan_main',make('seed-cash',[record('treasuries','treasury-cash-main',{id:'treasury-cash-main',type:'cash_box',accountCode:'CASH-1101',isDefault:true,status:'active',balance:500})]));
+ await svc.push('lobnan_main',make('seed-cash',[record('treasuries','treasury-cash-main',{id:'treasury-cash-main',type:'cash_box',accountCode:'CASH-1101',isDefault:true,status:'active',balance:0})]));
  const cmd=make('transaction-reject',[record('parties','new-customer',{id:'new-customer',code:'CUST-NEW',name:'New'}),record('treasuries','treasury-cash-main',{id:'treasury-cash-main',balance:0},0)]);
  await assert.rejects(svc.push('lobnan_main',cmd),/VERSION_CONFLICT/);
  assert.equal((await svc.bootstrap('lobnan_main')).records.some(r=>r.id==='new-customer'),false);
