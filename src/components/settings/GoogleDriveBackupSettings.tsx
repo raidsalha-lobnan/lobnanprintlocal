@@ -20,13 +20,14 @@ interface WebDriveOwnerStatus {
   backend: 'encrypted-rclone' | 'google-oauth';
   ownerOAuthReady: boolean;
   remoteAccessible: boolean;
+  activeAccountEmail: string | null;
   originalAttachmentVerifiedAt: number | null;
   backupRemoteVerified: boolean;
 }
 type OwnerDriveState={available:boolean;status:string;running:boolean};
 type OwnerBridge={
  driveReconnectCapability?:()=>Promise<OwnerDriveState>;
- startDriveReconnect?:(token:string)=>Promise<{started:boolean;reason:string}>;
+ startDriveReconnect?:(token:string,email:string)=>Promise<{started:boolean;reason:string}>;
 };
 const ownerBridge=()=> (globalThis as unknown as {electronAPI?:OwnerBridge}).electronAPI;
 
@@ -62,6 +63,7 @@ export const GoogleDriveBackupSettings: React.FC = () => {
     }
   },[isAdmin]);
   const [webOwner, setWebOwner] = useState<WebDriveOwnerStatus | null>(null);
+  const [ownerEmail,setOwnerEmail]=useState('');
   const [startingWebOwner, setStartingWebOwner] = useState(false);
   const refreshWebOwner = useCallback(async () => {
     if (!secureLoginEnabled()) return;
@@ -71,7 +73,9 @@ export const GoogleDriveBackupSettings: React.FC = () => {
         headers:authHeaders(base),cache:'no-store'
       });
       if(!response.ok)throw new Error('DRIVE_OWNER_STATUS_UNAVAILABLE');
-      setWebOwner(await response.json() as WebDriveOwnerStatus);
+      const status=await response.json() as WebDriveOwnerStatus;
+      setWebOwner(status);
+      setOwnerEmail(old=>old||status.activeAccountEmail||'lobnanprint@gmail.com');
     }catch{setWebOwner(null);}
   },[]);
   useEffect(()=>{
@@ -83,22 +87,30 @@ export const GoogleDriveBackupSettings: React.FC = () => {
   const startWebOwnerConsent=async()=>{
     if(!isAdmin||startingWebOwner||!webOwner?.ownerOAuthReady||
        webOwner.backend!=='encrypted-rclone')return;
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail.trim())||ownerEmail.length>254){
+      setNotice({type:'error',text:'أدخل بريد Google صحيحاً قبل بدء التفويض.'});
+      return;
+    }
     setStartingWebOwner(true);
     setNotice(null);
     try{
       const base=publicSyncApiUrl();
       const response=await fetch(base+'/api/v1/drive/owner/start',{
-        method:'POST',headers:authHeaders(base),cache:'no-store'
+        method:'POST',headers:{...authHeaders(base),'Content-Type':'application/json'},
+        body:JSON.stringify({email:ownerEmail.trim().toLowerCase()}),cache:'no-store'
       });
       const data=await response.json();
       if(!response.ok||typeof data.authorizationUrl!=='string')
-        throw new Error('GOOGLE_OWNER_START_FAILED');
+        throw new Error(String(data?.code||'GOOGLE_OWNER_START_FAILED'));
       const url=new URL(data.authorizationUrl);
       if(url.protocol!=='https:'||url.hostname!=='accounts.google.com')
         throw new Error('GOOGLE_OWNER_URL_INVALID');
       window.location.assign(url.href);
-    }catch{
-      setNotice({type:'error',text:'تعذر بدء تفويض Google من المتصفح؛ تحقق من الاتصال وصلاحية مدير النظام أو انتظر قبل إعادة المحاولة.'});
+    }catch(error){
+      const setup=String(error).includes('DRIVE_WEB_RECONNECT_NOT_CONFIGURED');
+      setNotice({type:'error',text:setup?
+        'تفويض Google عبر المتصفح غير مُهيأ على الخدمة؛ لا يمكن تفعيل ربط غير مكتمل.' :
+        'تعذر بدء موافقة Google لهذا البريد. تحقق من الاتصال وصلاحية المدير وإعداد OAuth.'});
     }finally{setStartingWebOwner(false);}
   };
   const [ownerDrive,setOwnerDrive]=useState<OwnerDriveState|null>(null);
@@ -120,9 +132,12 @@ export const GoogleDriveBackupSettings: React.FC = () => {
    try{
     const token=getCurrentSessionToken();
     if(!token||!ownerBridge()?.startDriveReconnect)throw Error('NO_ADMIN_SESSION');
-    const result=await ownerBridge().startDriveReconnect!(token);
+    const email=ownerEmail.trim().toLowerCase();
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254)
+      throw Error('INVALID_GOOGLE_EMAIL');
+    const result=await ownerBridge().startDriveReconnect!(token,email);
     setNotice(result.started?{
-     type:'info',text:'فُتحت نافذة موافقة Google على جهاز الخادم. اختر الحساب القديم. سيُختبر استرجاع المرفق الأصلي، ويبقى نجاح النسخ الاحتياطي بحاجة تحقق مستقل.'
+     type:'info',text:'فُتحت موافقة Google على جهاز الخادم للبريد '+email+'. لن يُعتمد إلا بعد تطابق الحساب واختبار النسخ القديمة والملف الأصلي؛ النسخ المجدولة تحتاج تحققاً منفصلاً.'
     }:{
      type:'info',text:result.reason==='ALREADY_RUNNING'?'نافذة التفويض مفتوحة بالفعل.':'أُلغيت العملية.'
     });
@@ -252,6 +267,57 @@ export const GoogleDriveBackupSettings: React.FC = () => {
         </p>
       </section>
 
+      <section className="rounded-lg border border-indigo-200 bg-white p-3" aria-label="حساب Google Drive للمرفقات والنسخ الاحتياطية">
+        <h3 className="mb-2 flex items-center gap-2 font-bold text-slate-900">
+          <ShieldCheck className="h-5 w-5 text-indigo-700"/> حساب Google Drive للمرفقات والنسخ الاحتياطية
+        </h3>
+        <p className="mb-2 text-xs text-slate-600">
+          أدخل أي بريد لحساب Google تريد اعتماده، ثم وافق عبر صفحة Google الرسمية.
+          لن تتغير مساحة التخزين إلا بعد التحقق من الحساب والنسخ القديمة ورفع ملف أصلي واسترجاعه.
+        </p>
+        <label htmlFor="lobnan-drive-owner-email" className="mb-1 block font-semibold text-slate-800">
+          البريد الإلكتروني لحساب التخزين
+        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <input id="lobnan-drive-owner-email" type="email" dir="ltr" autoComplete="email"
+            value={ownerEmail} onChange={event=>setOwnerEmail(event.target.value)}
+            placeholder="name@gmail.com" maxLength={254}
+            className="min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm"
+          />
+          <button type="button" onClick={()=>void(
+            webOwner?.ownerOAuthReady&&webOwner.backend==='encrypted-rclone'
+              ?startWebOwnerConsent():startOwnerConsent()
+          )}
+            disabled={startingWebOwner||launchingOwner||ownerDrive?.running||
+              !(webOwner?.ownerOAuthReady&&webOwner.backend==='encrypted-rclone')&&!ownerDrive?.available}
+            className="rounded-md bg-indigo-700 px-3 py-2 font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
+            {startingWebOwner||launchingOwner?'جارٍ بدء التفويض...':'ربط الحساب والتحقق الفعلي'}
+          </button>
+        </div>
+        <div className="mt-2 space-y-1 text-xs">
+          <p>الحساب الذي تحققت منه Google:
+            <strong dir="ltr" className="mx-1">{webOwner?.remoteAccessible&&webOwner.activeAccountEmail
+              ?webOwner.activeAccountEmail:'لم يُتحقق من حساب حالي'}</strong>
+          </p>
+          <p>المرفقات الأصلية:
+            <strong className="mx-1">{webOwner?.originalAttachmentVerifiedAt&&webOwner.remoteAccessible
+              ?'سبق نجاح اختبار رفع الأصل واسترجاعه في الجلسة':'لم يثبت اختبار جديد في الجلسة'}</strong>
+          </p>
+          <p>النسخ الاحتياطية المجدولة:
+            <strong className="mx-1">{webOwner?.backupRemoteVerified
+              ?'تأكد آخر رفع مسجل':'آخر رفع غير مؤكد؛ يحتاج تحققاً مستقلاً'}</strong>
+          </p>
+          {!webOwner?.ownerOAuthReady&&!ownerDrive?.available&&
+            <p role="alert" className="text-amber-800">
+              خدمة تفويض Google غير مهيأة حالياً. لن يظهر نجاح وهمي: يلزم إعداد عميل OAuth
+              على الخادم مرة واحدة، أو فتح برنامج Windows على جهاز الخادم.
+            </p>}
+          <p className="text-amber-800">
+            عند اختيار حساب مختلف، لن يُستبدل حساب النسخ القديم إذا لم يكن قادراً على قراءة ملفاته السابقة.
+          </p>
+        </div>
+      </section>
+
       <section className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white p-3">
         <button type="button" onClick={() => void startServerBackup()}
           disabled={requestingBackup || !secureLoginEnabled()}
@@ -264,21 +330,7 @@ export const GoogleDriveBackupSettings: React.FC = () => {
           <Download className={exportingJson ? 'h-4 w-4 animate-pulse' : 'h-4 w-4'}/>
           {exportingJson ? 'جارٍ إعداد الملف...' : 'تنزيل بيانات الجهاز (JSON)'}
         </button>
-        {webOwner?.ownerOAuthReady && webOwner.backend==='encrypted-rclone' && (
-          <button type="button" onClick={()=>void startWebOwnerConsent()}
-            disabled={startingWebOwner}
-            className="rounded-md border border-indigo-300 bg-indigo-50 px-3 py-2 font-bold text-indigo-800 disabled:opacity-50">
-            {startingWebOwner?'جارٍ بدء موافقة Google...':'إعادة تفويض Google من المتصفح'}
-          </button>
-        )}
-        {ownerDrive?.available && (
-          <button type="button" onClick={()=>void startOwnerConsent()}
-           disabled={launchingOwner||ownerDrive.running}
-           className="rounded-md border border-blue-300 bg-blue-50 px-3 py-2 font-bold text-blue-800 disabled:opacity-50">
-           {ownerDrive.running?'نافذة تفويض Google مفتوحة':launchingOwner?'جارٍ التحقق من المدير...':'إعادة تفويض Google Drive'}
-          </button>
-        )}
-        {ownerDrive?.available && ownerDrive.status==='CONNECTED_AND_ORIGINAL_ATTACHMENT_BYTES_VERIFIED_BACKUP_PENDING' && (
+          {ownerDrive?.available && ownerDrive.status==='CONNECTED_AND_ORIGINAL_ATTACHMENT_BYTES_VERIFIED_BACKUP_PENDING' && (
           <span className="text-xs font-semibold text-emerald-800">تأكد رفع مرفق تجريبي أصلي واسترجاعه؛ يجب التحقق من النسخ الاحتياطي التالية.</span>
         )}
         {ownerDrive?.available && ownerDrive.status.startsWith('ERROR_') && (

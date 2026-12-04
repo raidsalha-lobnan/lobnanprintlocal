@@ -48,11 +48,15 @@ test('backend requires admin for central backup requests and OAuth consent', () 
   assert.match(backend, /currentBackupScheduler\(\)\.runOnce\(\)/);
 });
 
-test('unnecessary Drive email consent is deleted from the backup UI and code', () => {
+test('one account form uses authenticated Google OAuth; obsolete send-email flow is absent', () => {
   const component = source('src/components/settings/GoogleDriveBackupSettings.tsx');
   assert.doesNotMatch(component,
     /canOfferDriveEmailConsent|OAuthStatus|oauthStatus|driveEmail|sendConsentEmail|sendingConsent/);
   assert.doesNotMatch(component,
-    /\/api\/v1\/drive\/oauth\/|<input[^>]*type=["']email|إرسال رابط الموافقة|إعداد ربط Google Drive/);
+    /\/api\/v1\/drive\/oauth\/|إرسال رابط الموافقة|إعداد ربط Google Drive/);
+  assert.match(component,/type="email"/);
+  assert.match(component,/ربط الحساب والتحقق الفعلي/);
+  assert.match(component,/body:JSON\.stringify\(\{email:ownerEmail\.trim\(\)\.toLowerCase\(\)\}\)/);
+  assert.match(component,/activeAccountEmail/);
   assert.equal(existsSync(new URL('../src/utils/driveConsentVisibility.ts', import.meta.url)), false);
 });

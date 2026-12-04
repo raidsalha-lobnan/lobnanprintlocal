@@ -20,12 +20,17 @@ test('installer includes reconnect code but not OAuth credentials',()=>{
  assert.match(s,/rclone lsf 'lobnan-encrypted:'/);
  assert.doesNotMatch(s,/rclone lsf 'lobnan-encrypted:backups'/);
  assert.match(s,/ATTACHMENT_ORIGINAL_READBACK_FAILED/);
+ assert.match(s,/GOOGLE_OWNER_EMAIL_MISMATCH/);
+ assert.match(s,/--config \$candidate/);
+ assert.match(s,/\[IO\.File\]::Replace\(\$candidate,\$cfg,\$backup\)/);
  assert.doesNotMatch(s,/client_secret\s*=|refresh_token\s*=/i);
 });
 test('only server desktop shows reconnect UI',()=>{
  const s=read('src/components/settings/GoogleDriveBackupSettings.tsx');
  assert.match(s,/ownerDrive\?\.available/);
  assert.match(s,/getCurrentSessionToken\(\)/);
- assert.match(s,/إعادة تفويض Google Drive/);
- assert.doesNotMatch(s,/type="email"|إرسال رابط الموافقة/);
+ assert.match(s,/حساب Google Drive للمرفقات والنسخ الاحتياطية/);
+ assert.match(s,/type="email"/);
+ assert.match(s,/ربط الحساب والتحقق الفعلي/);
+ assert.match(s,/body:JSON\.stringify\(\{email:ownerEmail\.trim\(\)\.toLowerCase\(\)\}\)/);
 });

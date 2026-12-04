@@ -20,7 +20,7 @@ contextBridge.exposeInMainWorld('electronAPI',{
  },
  openDisplaySettings:()=>ipcRenderer.invoke('lobnan:display-menu'),
  driveReconnectCapability:()=>ipcRenderer.invoke('lobnan:drive-reconnect-capability'),
- startDriveReconnect:(token)=>ipcRenderer.invoke('lobnan:drive-reconnect-start',token),
+ startDriveReconnect:(token,email)=>ipcRenderer.invoke('lobnan:drive-reconnect-start',token,email),
  googleOwnerDriveCapability:()=>ipcRenderer.invoke('lobnan:google-owner-direct-capability'),
  googleOwnerDriveToken:(interactive)=>ipcRenderer.invoke('lobnan:google-owner-direct-token',interactive),
  rememberLogin:(credentials)=>ipcRenderer.invoke('lobnan:remember-login',credentials),

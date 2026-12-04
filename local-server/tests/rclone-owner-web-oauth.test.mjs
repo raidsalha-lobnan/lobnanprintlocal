@@ -10,6 +10,7 @@ const secureEnv={
   LOBNAN_RCLONE_WEB_OAUTH_ENABLED:'1',
   GOOGLE_OAUTH_CLIENT_ID:'verified-web-oauth-client',
   GOOGLE_OAUTH_CLIENT_SECRET:'fake-secret-for-tests-only',
+  GOOGLE_DRIVE_OWNER_EMAIL:'owner@example.org',
   GOOGLE_OAUTH_REDIRECT_URI:'https://secure-sync.example.com/api/v1/drive/oauth/callback'
 };
 async function fixture({existing=true,email='owner@example.org',now=Date.now()}={}){
@@ -39,6 +40,8 @@ async function fixture({existing=true,email='owner@example.org',now=Date.now()}=
     }
     if(url.includes('www.googleapis.com/oauth2/v3/userinfo'))
       return {ok:true,json:async()=>({email,email_verified:true})};
+    if(url.includes('www.googleapis.com/drive/v3/about?'))
+      return {ok:true,json:async()=>({user:{emailAddress:email}})};
     throw Error('Unexpected test external request');
   };
   const oauth=new RcloneOwnerWebOAuth({
@@ -121,5 +124,46 @@ test('incomplete Web OAuth setup does not expose a dead connect action',async()=
     f.oauth.env={...secureEnv,LOBNAN_RCLONE_WEB_OAUTH_ENABLED:undefined};
     assert.equal(await f.oauth.ready(),false);
     await assert.rejects(f.oauth.begin({actorId:'admin-5'}),/DRIVE_WEB_RECONNECT_NOT_CONFIGURED/);
+  }finally{await f.cleanup();}
+});
+
+test('any administrator-selected Google email is passed to Google and verified before account cutover',async()=>{
+  const f=await fixture({email:'new-owner@gmail.com'});
+  try{
+    const started=await f.oauth.begin({actorId:'admin-new',email:'NEW-OWNER@gmail.com'});
+    const uri=new URL(started.authorizationUrl);
+    assert.equal(uri.searchParams.get('login_hint'),'new-owner@gmail.com');
+    assert.equal(uri.searchParams.get('prompt'),'consent select_account');
+    assert.equal(uri.searchParams.has('client_secret'),false);
+    const result=await f.oauth.callback({state:uri.searchParams.get('state'),code:'valid-google-code'});
+    assert.equal(result.ok,true);
+    assert.equal(f.oauth.lastLinkedEmail,'new-owner@gmail.com');
+    assert.ok(f.commands.some(parts=>parts[0]==='rcat'));
+    assert.ok(f.commands.some(parts=>parts[0]==='cat'));
+    assert.match(await fs.readFile(f.configPath,'utf8'),/new-test-refresh-token/);
+    assert.equal(await f.oauth.activeAccountEmail(),'new-owner@gmail.com');
+  }finally{await f.cleanup();}
+});
+test('a different Google account is rejected before the encrypted config is replaced',async()=>{
+  const f=await fixture({email:'unapproved@gmail.com'});
+  try{
+    const uri=new URL((await f.oauth.begin({actorId:'admin-wrong',email:'selected@gmail.com'})).authorizationUrl);
+    await assert.rejects(
+      f.oauth.callback({state:uri.searchParams.get('state'),code:'valid-google-code'}),
+      /GOOGLE_OWNER_WRONG_GOOGLE_ACCOUNT/
+    );
+    assert.equal(await fs.readFile(f.configPath,'utf8'),baseConfig);
+    assert.equal(f.commands.length,0);
+  }finally{await f.cleanup();}
+});
+test('a valid Google address is mandatory, invalid inputs do not start consent',async()=>{
+  const f=await fixture();
+  try{
+    await assert.rejects(f.oauth.begin({actorId:'admin-email',email:'not-an-email'}),
+      /GOOGLE_OWNER_VALID_EMAIL_REQUIRED/);
+    assert.equal(f.oauth.pending.size,0);
+    await assert.rejects(f.oauth.begin({actorId:'admin-email',email:'line\nbreak@gmail.com'}),
+      /GOOGLE_OWNER_VALID_EMAIL_REQUIRED/);
+    assert.equal(f.oauth.pending.size,0);
   }finally{await f.cleanup();}
 });

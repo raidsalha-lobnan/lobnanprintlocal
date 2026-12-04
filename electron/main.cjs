@@ -191,10 +191,14 @@ function registerIpc(){
   trusted(event);
   return {available:driveReconnectEnabled(),status:driveReconnectStatus(),running:!!driveReconnectChild};
  });
- ipcMain.handle('lobnan:drive-reconnect-start',async(event,token)=>{
+ ipcMain.handle('lobnan:drive-reconnect-start',async(event,token,email)=>{
   trusted(event);
   if(!driveReconnectEnabled())throw Error('DRIVE_SERVER_REQUIRED');
   if(driveReconnectChild)return {started:false,reason:'ALREADY_RUNNING'};
+  if(typeof email!=='string'||email.length>254||
+     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))
+    throw Error('GOOGLE_EMAIL_REQUIRED');
+  const expectedEmail=email.trim().toLowerCase();
   if(typeof token!=='string'||token.length<16||token.length>4096||/[\r\n\x00]/.test(token))
    throw Error('DRIVE_ADMIN_SESSION_REQUIRED');
   let response;
@@ -212,11 +216,11 @@ function registerIpc(){
   const approval=await dialog.showMessageBox(mainWindow,{
    type:'question',title:'إعادة تفويض Google Drive',
    message:'فتح موافقة Google لحماية النسخ والمرفقات الأصلية؟',
-   detail:'اختر حساب Google القديم على جهاز الخادم. لا حاجة إلى تغيير كلمة المرور.',
+   detail:'الحساب المطلوب: '+expectedEmail+'\nيرفض البرنامج تبديل الحساب إذا لم يمكن الوصول إلى النسخ القديمة. لا حاجة لتغيير كلمة المرور.',
    buttons:['إلغاء','فتح موافقة Google'],defaultId:0,cancelId:0,noLink:true
   });
   if(approval.response!==1)return {started:false,reason:'CANCELLED'};
-  const child=spawn('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',driveOwnerScript()],{
+  const child=spawn('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',driveOwnerScript(),'-ExpectedEmail',expectedEmail],{
    cwd:path.dirname(driveOwnerScript()),detached:true,stdio:'ignore',windowsHide:false
   });
   await new Promise((resolve,reject)=>{

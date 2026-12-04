@@ -70,6 +70,27 @@ export class RcloneOwnerWebOAuth {
     this.pending=new Map();
     this.lastStarted=new Map();
     this.lastVerifiedAt=null;
+    this.lastLinkedEmail=null;
+  }
+  async activeAccountEmail(){
+    // Read the current live rclone access token in memory only. No refresh
+    // token or credential is ever sent to the program or logged.
+    try{
+      const cfg=await this.store.readFile(this.configPath,'utf8');
+      const section=cfg.split(/\r?\n(?=\[)/).find(s=>s.startsWith('[lobnan-gdrive]'));
+      if(!section)return null;
+      const row=section.split(/\r?\n/).find(line=>/^\s*token\s*=/.test(line));
+      const token=row&&JSON.parse(row.replace(/^\s*token\s*=\s*/,''));
+      if(!token?.access_token)return null;
+      const res=await this.fetcher('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)',{
+        headers:{Authorization:'Bearer '+token.access_token},
+        signal:AbortSignal.timeout(15000)
+      });
+      if(!res.ok)return null;
+      const about=await res.json();
+      const email=about?.user?.emailAddress;
+      return validEmail(email)?canonicalEmail(email):null;
+    }catch{return null;}
   }
   callbackUrl(){
     try{
@@ -102,16 +123,20 @@ export class RcloneOwnerWebOAuth {
       for(const key of eldest)this.pending.delete(key);
     }
   }
-  async begin({actorId}){
+  async begin({actorId,email}){
     if(!(await this.ready()))throw safeError('DRIVE_WEB_RECONNECT_NOT_CONFIGURED',503);
     if(!actorId||String(actorId).length>180)
       throw safeError('DRIVE_OWNER_ACTOR_INVALID',422);
+    // The admin may choose ANY existing Google Account. Google identity must
+    // match this exact email after consent, not only its login_hint.
+    const requestedEmail=canonicalEmail(email||this.env.GOOGLE_DRIVE_OWNER_EMAIL);
+    if(!validEmail(requestedEmail)||requestedEmail.length>254)
+      throw safeError('GOOGLE_OWNER_VALID_EMAIL_REQUIRED',422);
     this.cleanPending();
     const previous=this.lastStarted.get(actorId)||0;
     if(this.lastStarted.has(actorId)&&this.now()-previous<45_000)
       throw safeError('DRIVE_CONSENT_RATE_LIMIT',429);
-    const normalized=this.env.GOOGLE_DRIVE_OWNER_EMAIL
-      ?canonicalEmail(this.env.GOOGLE_DRIVE_OWNER_EMAIL):null;
+    const normalized=requestedEmail;
     const state='lbr_'+crypto.randomBytes(30).toString('base64url');
     const verifier=crypto.randomBytes(48).toString('base64url');
     const challenge=crypto.createHash('sha256').update(verifier).digest('base64url');
@@ -218,6 +243,7 @@ export class RcloneOwnerWebOAuth {
       // The scheduled backup and attachment server both use this config;
       // no change to encrypted remote path or key has been made.
       this.lastVerifiedAt=this.now();
+      this.lastLinkedEmail=canonicalEmail(identity.email);
       return {ok:true,verifiedOriginalBytes:true,existingBackupsFound:true};
     }finally{
       if(!applied)await this.store.unlink(temp).catch(()=>{});

@@ -338,6 +338,7 @@ const srv=http.createServer(async(req,res)=>{
         backend:encrypted?'encrypted-rclone':'google-oauth',
         ownerOAuthReady:encrypted&&await driveOwnerWeb.ready(),
         remoteAccessible:encrypted?await driveStorage.ready():false,
+        activeAccountEmail:encrypted?await driveOwnerWeb.activeAccountEmail():null,
         originalAttachmentVerifiedAt:driveOwnerWeb.lastVerifiedAt||null,
         backupRemoteVerified:hourly?hourly.remoteVerified:lastBackupResult.remoteVerified===true,
         lastBackupUploadAt:hourly?.lastVerifiedAt||null
@@ -346,7 +347,8 @@ const srv=http.createServer(async(req,res)=>{
     if(url.pathname==='/api/v1/drive/owner/start'&&req.method==='POST'){
       if(!STRICT_AUTH||!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
       if(!(driveStorage instanceof RcloneDriveStorage))throw new InputError('ENCRYPTED_RCLONE_REQUIRED',503);
-      const consent=await driveOwnerWeb.begin({actorId:user.id});
+      const payload=await parseBody(req,1024);
+      const consent=await driveOwnerWeb.begin({actorId:user.id,email:payload?.email});
       return json(res,200,consent,cors);
     }
     if(url.pathname==='/api/v1/drive/oauth/status'&&req.method==='GET'){
