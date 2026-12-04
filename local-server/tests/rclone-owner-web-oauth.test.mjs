@@ -68,7 +68,7 @@ test('web consent uses PKCE, exact HTTPS callback, single-use state, no browser 
     assert.match(updated,/new-test-refresh-token/);
     assert.match(updated,/remote = lobnan-gdrive:old-production-folder/);
     assert.match(updated,/password = PRESERVE_EXISTING_CRYPT_PASSWORD/);
-    assert.ok(f.commands.some(c=>c[0]==='lsf'));
+    assert.ok(f.commands.some(c=>c[0]==='lsf'&&c[1]==='lobnan-encrypted:'));
     assert.ok(f.commands.some(c=>c[0]==='rcat'));
     assert.ok(f.commands.some(c=>c[0]==='cat'));
     assert.ok(f.commands.some(c=>c[0]==='deletefile'));

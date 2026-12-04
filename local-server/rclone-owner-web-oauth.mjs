@@ -167,9 +167,12 @@ export class RcloneOwnerWebOAuth {
     const flags=['--config',configFile,'--timeout','30s','--contimeout','10s',
       '--retries','1','--low-level-retries','1'];
     const list=await this.runner.run([
-      'lsf','lobnan-encrypted:backups','--files-only','--max-depth','1',...flags
+      'lsf','lobnan-encrypted:','--files-only','--max-depth','1',...flags
     ],{maxBytes:1024*1024});
-    if(!String(list).trim())throw safeError('GOOGLE_OWNER_EXISTING_BACKUPS_NOT_FOUND',409);
+    // The Windows hourly task puts encrypted PostgreSQL .dump files at root.
+    // Checking a non-existent /backups folder falsely rejects a valid grant.
+    if(!String(list).split(/\r?\n/).some(name=>name.trim().endsWith('.dump')))
+      throw safeError('GOOGLE_OWNER_EXISTING_BACKUPS_NOT_FOUND',409);
     const marker='lobnan-encrypted:attachments/att_'+crypto.randomUUID();
     const expected=Buffer.from('lobnan-original-verification-'+crypto.randomUUID(),'utf8');
     try{

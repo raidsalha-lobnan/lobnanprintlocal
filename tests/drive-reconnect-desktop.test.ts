@@ -17,6 +17,8 @@ test('installer includes reconnect code but not OAuth credentials',()=>{
  const s=read('electron/drive-reconnect.ps1');
  assert.match(s,/config reconnect 'lobnan-gdrive:'/);
  assert.match(s,/HISTORICAL_BACKUPS_NOT_FOUND/);
+ assert.match(s,/rclone lsf 'lobnan-encrypted:'/);
+ assert.doesNotMatch(s,/rclone lsf 'lobnan-encrypted:backups'/);
  assert.match(s,/ATTACHMENT_ORIGINAL_READBACK_FAILED/);
  assert.doesNotMatch(s,/client_secret\s*=|refresh_token\s*=/i);
 });

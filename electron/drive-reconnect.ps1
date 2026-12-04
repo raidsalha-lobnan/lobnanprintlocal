@@ -1,5 +1,8 @@
 # Packaged owner-only Google Drive reauthorization. NO credentials inside.
 $ErrorActionPreference='Stop'
+# Preserve Arabic filenames as UTF-8, matching the production hourly backup script.
+[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
+$OutputEncoding=[Console]::OutputEncoding
 $rclone='D:\LobnanData\tools\rclone\rclone.exe'
 $statusFile='D:\LobnanData\logs\lobnan-drive-owner-status.txt'
 $localProbe=$null
@@ -24,8 +27,10 @@ try{
  & $rclone config reconnect 'lobnan-gdrive:'
  if($LASTEXITCODE -ne 0){throw 'CONSENT_FAILED'}
  Status 'CHECKING_HISTORICAL_BACKUPS'
- $history=@(& $rclone lsf 'lobnan-encrypted:backups' --files-only --max-depth 1 --log-level ERROR)
- if($LASTEXITCODE -ne 0 -or @($history|Where-Object{$_ -match '^.+$'}).Count -lt 1){throw 'HISTORICAL_BACKUPS_NOT_FOUND'}
+ $history=@(& $rclone lsf 'lobnan-encrypted:' --files-only --max-depth 1 --log-level ERROR)
+ # Hourly PostgreSQL .dump files are stored at the crypt REMOTE ROOT, not /backups.
+ $oldBackups=@($history|Where-Object{$_ -match '\.dump$'})
+ if($LASTEXITCODE -ne 0 -or $oldBackups.Count -lt 1){throw 'HISTORICAL_BACKUPS_NOT_FOUND'}
  Status 'VERIFYING_ORIGINAL_ATTACHMENT_STORAGE'
  $localProbe=Join-Path $env:TEMP ('lobnan-probe-'+[Guid]::NewGuid().ToString('N')+'.txt')
  $remoteProbe='lobnan-encrypted:attachments/att_'+[Guid]::NewGuid().ToString()
