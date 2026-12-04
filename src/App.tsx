@@ -74,6 +74,19 @@ const MainLayout: React.FC = () => {
     selectedSalesReturnForPrint,
   } = useAccounting();
 
+  // Telegram's admin link contains NO login or OAuth credentials. The app
+  // navigates only after its ordinary login and admin role checks succeed.
+  React.useEffect(() => {
+    if (!currentUser?.id) return;
+    const url=new URL(window.location.href);
+    if (url.searchParams.get('open')!=='settings_backup') return;
+    url.searchParams.delete('open');
+    window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);
+    const isAdmin=currentUser.roleId==='role-admin'||currentUser.id==='usr-1'||
+      currentUser.roleName==='مدير النظام';
+    if (isAdmin && hasPermission('view_settings')) setActiveTab('settings_backup');
+  },[currentUser?.id,currentUser?.roleId,currentUser?.roleName,hasPermission,setActiveTab]);
+
   // Independent tax-print outbox: retry after reconnection, even outside its screen.
   React.useEffect(()=>{
     if(!currentUser?.id)return;

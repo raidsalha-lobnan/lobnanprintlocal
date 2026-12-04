@@ -96,7 +96,7 @@ test('bot has Mini App entry and quick-message opener but not public financial p
  assert.match(menu.inline_keyboard[1][0].web_app.url,/mode=voucher/);
  assert.ok(menu.inline_keyboard.flat().some(b=>b.callback_data==='menu_customer_statement'));
  assert.deepEqual(telegramPersistentMainMenuKeyboard(),{remove_keyboard:true});
- assert.equal(TELEGRAM_REPORT_COMMANDS.length,4);
+ assert.equal(TELEGRAM_REPORT_COMMANDS.length,5);
  assert.ok(isTelegramReportsMessage('/reports'));
  assert.ok(isTelegramVoucherMessage('/voucher'));
  assert.ok(telegramReportsInlineMenu().inline_keyboard.flat().some(b=>b.callback_data==='menu_customer_statement'));

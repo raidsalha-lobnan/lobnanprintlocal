@@ -4,12 +4,14 @@ export const TELEGRAM_PROGRAM_URL='https://lobnanprintlocal.vercel.app/?telegram
 export const TELEGRAM_LAUNCHER_URL=TELEGRAM_MINI_POS_URL+'?mode=menu';
 export const TELEGRAM_LAUNCHER_REVISION='telegram-launcher-v1';
 export const TELEGRAM_VOUCHERS_URL='https://lobnanprintlocal.vercel.app/telegram-pos?mode=voucher';
+export const TELEGRAM_DRIVE_ADMIN_URL='https://lobnanprintlocal.vercel.app/?open=settings_backup';
 
 export const TELEGRAM_REPORT_COMMANDS = Object.freeze([
   {command:'menu',description:'القائمة الرئيسية'},
   {command:'invoice',description:'فاتورة مبيعات - مشتريات - مصروفات'},
   {command:'voucher',description:'سند قبض - صرف'},
-  {command:'reports',description:'الكشوفات والتقارير'}
+  {command:'reports',description:'الكشوفات والتقارير'},
+  {command:'drive',description:'حالة النسخ والمرفقات لمدير النظام'}
 ]);
 
 export function telegramMainInlineMenu(){

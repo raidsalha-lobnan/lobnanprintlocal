@@ -4,7 +4,7 @@ import {normalizeMiniVoucher,miniPaymentChanges,commitMiniVoucher} from '../tele
 import {TELEGRAM_REPORT_COMMANDS,telegramMainInlineMenu,telegramReportsInlineMenu,telegramPersistentMainMenuKeyboard} from '../telegram-bot-menu.mjs';
 const body={type:'receipt',date:'2026-11-30',partyId:'customer-1',amount:100,discount:10,method:'cash'};
 test('native command menu has exact four choices, main menu expands report list, no reply keyboard',()=>{
- assert.deepEqual(TELEGRAM_REPORT_COMMANDS.map(x=>x.description),['القائمة الرئيسية','فاتورة مبيعات - مشتريات - مصروفات','سند قبض - صرف','الكشوفات والتقارير']);
+ assert.deepEqual(TELEGRAM_REPORT_COMMANDS.map(x=>x.command),['menu','invoice','voucher','reports','drive']);
  const main=telegramMainInlineMenu().inline_keyboard.flat();
  assert.match(main[0].web_app.url,/\/telegram-pos$/);
  assert.match(main[1].web_app.url,/\/telegram-pos\?mode=voucher$/);

@@ -14,6 +14,7 @@ import {renderPrintSurfacePdf} from './print-surface-pdf.mjs';
 import {decodePdfSnapshot} from './pdf-snapshot-transport.mjs';
 import {TelegramDelivery} from './telegram-delivery.mjs';
 import {TelegramHub} from './telegram-hub.mjs';
+import {telegramDriveAdminIdentity} from './telegram-drive-admin.mjs';
 import {TelegramMiniPos} from './telegram-mini-pos.mjs';
 import {TelegramReportGateway} from './telegram-report-gateway.mjs';
 import {TelegramServerReportWorker} from './telegram-report-worker.mjs';
@@ -36,6 +37,9 @@ import {auditLegacyInvoicesReadOnly} from './legacy-invoice-reconciliation.mjs';
 import {runWorkspaceReadOnlyAudit} from './operational-health-audit.mjs';
 import {DriveStorage,readAttachmentBody,prepareAttachmentTable,recordUploadedAttachment,findUploadedAttachment,startBackupScheduler,safeName,safeMime} from './drive-storage.mjs';
 import {RcloneDriveStorage,useRcloneDrive} from './rclone-drive-storage.mjs';
+import {RcloneOwnerWebOAuth} from './rclone-owner-web-oauth.mjs';
+import {readHourlyDriveBackupStatus} from './hourly-drive-backup-status.mjs';
+import {windowsHourlyBackupDispatcher} from './windows-hourly-backup.mjs';
 import {GoogleDriveAuthorization} from './drive-oauth.mjs';
 import {sanitizedDriveHttpError} from './drive-error-response.mjs';
 const dir=path.dirname(fileURLToPath(import.meta.url));
@@ -73,16 +77,19 @@ const service=new SyncService(pool);
 await prepareAttachmentTable(pool);
 const driveAuthorization=new GoogleDriveAuthorization({pool,workspace:WORKSPACE});
 await driveAuthorization.prepare();
-const driveStorage=driveAuthorization.ready()
-  ?new DriveStorage({refreshTokenProvider:()=>driveAuthorization.refreshToken()})
-  :useRcloneDrive()?new RcloneDriveStorage():new DriveStorage();
+// Keep the existing encrypted original-file storage and hourly backups.
+// Configuring a separate Google OAuth web client must NOT switch storage.
+const driveStorage=useRcloneDrive()?new RcloneDriveStorage():
+  driveAuthorization.ready()?new DriveStorage({refreshTokenProvider:()=>driveAuthorization.refreshToken()}):new DriveStorage();
+const driveOwnerWeb=new RcloneOwnerWebOAuth();
+const windowsBackup=windowsHourlyBackupDispatcher();
 let lastBackupResult={ok:false,remoteVerified:false,error:'NOT_YET_RUN'};
 let backupScheduler=null;
 // The Windows hourly task remains untouched. A second, encrypted Google
 // backup worker starts only after the admin has authorized this OAuth app.
 async function enableVerifiedCloudBackups(){
-  if(backupScheduler||process.env.LOBNAN_ENABLE_SERVER_BACKUPS==='0'||
-     !driveAuthorization.ready())return false;
+  if(backupScheduler||driveStorage instanceof RcloneDriveStorage||
+     process.env.LOBNAN_ENABLE_SERVER_BACKUPS==='0'||!driveAuthorization.ready())return false;
   if(!(await driveAuthorization.status()).connected)return false;
   backupScheduler=startBackupScheduler({
     drive:driveStorage,onResult:result=>{lastBackupResult=result;}
@@ -95,7 +102,18 @@ const currentBackupScheduler=()=>backupScheduler||{
   stop:()=>{},getStatus:()=>({running:false,lastCompletedAt:0})
 };
 const telegramDelivery=new TelegramDelivery(pool,WORKSPACE);
-const telegramHub=new TelegramHub(pool,WORKSPACE);
+const telegramHub=new TelegramHub(pool,WORKSPACE,fetch,async telegramId=>{
+  const profile=await telegramDriveAdminIdentity(pool,WORKSPACE,telegramId,ADMIN_USER_ID);
+  if(!profile)return {authorized:false};
+  const encrypted=driveStorage instanceof RcloneDriveStorage;
+  const hourly=encrypted?await readHourlyDriveBackupStatus():null;
+  return {
+    authorized:true,backend:encrypted?'encrypted-rclone':'google-oauth',
+    remoteAccessible:encrypted?await driveStorage.ready():false,
+    ownerOAuthReady:encrypted&&await driveOwnerWeb.ready(),
+    backupRemoteVerified:hourly?hourly.remoteVerified:lastBackupResult.remoteVerified===true
+  };
+});
 const telegramMiniPos=new TelegramMiniPos(pool,WORKSPACE,service,ADMIN_USER_ID);
 const telegramReportGateway=new TelegramReportGateway(pool,WORKSPACE);
 const telegramServerReportWorker=new TelegramServerReportWorker(pool,WORKSPACE,telegramReportGateway,ADMIN_USER_ID,driveStorage);
@@ -175,17 +193,36 @@ const srv=http.createServer(async(req,res)=>{
     try{
       const callbackUrl=new URL(req.url,'http://localhost');
       if(callbackUrl.searchParams.get('error'))throw new Error('GOOGLE_ACCESS_DENIED');
-      await driveAuthorization.callback({
-        state:callbackUrl.searchParams.get('state'),
-        code:callbackUrl.searchParams.get('code')
-      });
-      await enableVerifiedCloudBackups();
+      const state=callbackUrl.searchParams.get('state');
+      if(state?.startsWith('lbr_')){
+        if(!(driveStorage instanceof RcloneDriveStorage))throw new InputError('ENCRYPTED_RCLONE_REQUIRED',503);
+        await driveOwnerWeb.callback({state,code:callbackUrl.searchParams.get('code')});
+        // The one-time Google code must not remain in the visible browser URL.
+        res.writeHead(303,{
+          location:'https://lobnanprintlocal.vercel.app/?open=settings_backup&driveConsent=ok',
+          'cache-control':'no-store','referrer-policy':'no-referrer'
+        });
+        res.end();
+        return;
+      }else{
+        await driveAuthorization.callback({state,code:callbackUrl.searchParams.get('code')});
+        await enableVerifiedCloudBackups();
+      }
       res.writeHead(200,{'content-type':'text/html; charset=utf-8',
         'cache-control':'no-store','x-content-type-options':'nosniff'});
       res.end('<!doctype html><meta charset="utf-8"><title>تم ربط Google Drive</title><p dir="rtl">تم ربط حساب Google Drive بالبرنامج. يمكنك إغلاق هذه الصفحة والعودة إلى إعدادات البرنامج.</p>');
     }catch(error){
+      const ownerState=new URL(req.url,'http://localhost').searchParams.get('state');
+      if(ownerState?.startsWith('lbr_')){
+        res.writeHead(303,{
+          location:'https://lobnanprintlocal.vercel.app/?open=settings_backup&driveConsent=failed',
+          'cache-control':'no-store','referrer-policy':'no-referrer'
+        });
+        res.end();
+        return;
+      }
       res.writeHead(400,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'});
-      res.end('<!doctype html><meta charset="utf-8"><p dir="rtl">تعذر إتمام التفويض. أعد إرسال رابط تفويض جديد من إعدادات البرنامج.</p>');
+      res.end('<!doctype html><meta charset="utf-8"><p dir="rtl">تعذر إتمام التفويض. ابدأ موافقة جديدة من إعدادات البرنامج.</p>');
     }
     return;
   }
@@ -278,15 +315,39 @@ const srv=http.createServer(async(req,res)=>{
     // no OAuth token, shareable public link or actual file bytes enter PostgreSQL.
     if(url.pathname==='/api/v1/drive/status' && req.method==='GET'){
       if(!STRICT_AUTH)throw new InputError('SECURE_LOGIN_REQUIRED',403);
+      const hourly=driveStorage instanceof RcloneDriveStorage
+        ?await readHourlyDriveBackupStatus():null;
       return json(res,200,{
-        configured:driveAuthorization.ready()
-          ?(await driveAuthorization.status()).connected
-          :driveStorage.configured() && (typeof driveStorage.ready!=='function'||await driveStorage.ready()),
+        configured:driveStorage instanceof RcloneDriveStorage
+          ?driveStorage.configured() && await driveStorage.ready()
+          :driveAuthorization.ready()?(await driveAuthorization.status()).connected:false,
         backend:driveStorage instanceof RcloneDriveStorage?'encrypted-rclone':'google-oauth',
-        backup:{ok:lastBackupResult.ok,remoteVerified:lastBackupResult.remoteVerified,
-          lastCompletedAt:currentBackupScheduler().getStatus().lastCompletedAt,
-          error:lastBackupResult.error||null}
+        backup:{ok:hourly?hourly.remoteVerified:lastBackupResult.ok,
+          remoteVerified:hourly?hourly.remoteVerified:lastBackupResult.remoteVerified,
+          lastCompletedAt:hourly?hourly.lastAttemptAt:currentBackupScheduler().getStatus().lastCompletedAt,
+          lastVerifiedAt:hourly?.lastVerifiedAt||null,
+          error:hourly?hourly.error:lastBackupResult.error||null}
       },cors);
+    }
+    // Owner-managed web consent never returns Google OAuth tokens to clients.
+    if(url.pathname==='/api/v1/drive/owner/status'&&req.method==='GET'){
+      if(!STRICT_AUTH||!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
+      const encrypted=driveStorage instanceof RcloneDriveStorage;
+      const hourly=encrypted?await readHourlyDriveBackupStatus():null;
+      return json(res,200,{
+        backend:encrypted?'encrypted-rclone':'google-oauth',
+        ownerOAuthReady:encrypted&&await driveOwnerWeb.ready(),
+        remoteAccessible:encrypted?await driveStorage.ready():false,
+        originalAttachmentVerifiedAt:driveOwnerWeb.lastVerifiedAt||null,
+        backupRemoteVerified:hourly?hourly.remoteVerified:lastBackupResult.remoteVerified===true,
+        lastBackupUploadAt:hourly?.lastVerifiedAt||null
+      },cors);
+    }
+    if(url.pathname==='/api/v1/drive/owner/start'&&req.method==='POST'){
+      if(!STRICT_AUTH||!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
+      if(!(driveStorage instanceof RcloneDriveStorage))throw new InputError('ENCRYPTED_RCLONE_REQUIRED',503);
+      const consent=await driveOwnerWeb.begin({actorId:user.id});
+      return json(res,200,consent,cors);
     }
     if(url.pathname==='/api/v1/drive/oauth/status'&&req.method==='GET'){
       if(!STRICT_AUTH||!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
@@ -300,8 +361,14 @@ const srv=http.createServer(async(req,res)=>{
     }
     if(url.pathname==='/api/v1/backups/run' && req.method==='POST'){
       if(!STRICT_AUTH || !access?.admin)throw new InputError('ADMIN_REQUIRED',403);
-      // Do not hold a browser request open while PostgreSQL is being dumped.
-      void currentBackupScheduler().runOnce().catch(error=>{lastBackupResult={ok:false,error:error.message};});
+      // Real Windows hourly task for the existing encrypted rclone backend.
+      // A 202 response confirms Task Scheduler accepted the request, NOT
+      // that pg_dump or remote upload has finished successfully.
+      if(driveStorage instanceof RcloneDriveStorage)
+        return json(res,202,await windowsBackup.request(),cors);
+      void currentBackupScheduler().runOnce().catch(error=>{
+        lastBackupResult={ok:false,error:error.message};
+      });
       return json(res,202,{accepted:true,operation:'postgresql-backup'},cors);
     }
     if(url.pathname==='/api/v1/attachments/upload' && req.method==='POST'){

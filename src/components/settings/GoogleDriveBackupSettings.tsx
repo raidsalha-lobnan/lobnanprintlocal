@@ -16,6 +16,13 @@ interface DriveStatus {
   };
 }
 type Feedback = { text: string; type: 'success' | 'error' | 'info' };
+interface WebDriveOwnerStatus {
+  backend: 'encrypted-rclone' | 'google-oauth';
+  ownerOAuthReady: boolean;
+  remoteAccessible: boolean;
+  originalAttachmentVerifiedAt: number | null;
+  backupRemoteVerified: boolean;
+}
 type OwnerDriveState={available:boolean;status:string;running:boolean};
 type OwnerBridge={
  driveReconnectCapability?:()=>Promise<OwnerDriveState>;
@@ -41,6 +48,59 @@ export const GoogleDriveBackupSettings: React.FC = () => {
   const [exportingJson, setExportingJson] = useState(false);
   const [statusError, setStatusError] = useState('');
   const [notice, setNotice] = useState<Feedback | null>(null);
+  useEffect(()=>{
+    if(!isAdmin)return;
+    const url=new URL(window.location.href);
+    const result=url.searchParams.get('driveConsent');
+    if(result==='ok')setNotice({type:'info',
+      text:'قُبل تفويض Google بعد فحص الوصول إلى النسخ القديمة والمرفق التجريبي. تحقّق من حالة الرفع الدوري قبل اعتماد النسخ السحابية.'});
+    else if(result==='failed')setNotice({type:'error',
+      text:'لم يكتمل التفويض أو فشل التحقق من المساحة القديمة. لم تُستبدل إعدادات التخزين الحالية.'});
+    if(result==='ok'||result==='failed'){
+      url.searchParams.delete('driveConsent');
+      window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);
+    }
+  },[isAdmin]);
+  const [webOwner, setWebOwner] = useState<WebDriveOwnerStatus | null>(null);
+  const [startingWebOwner, setStartingWebOwner] = useState(false);
+  const refreshWebOwner = useCallback(async () => {
+    if (!secureLoginEnabled()) return;
+    try {
+      const base=publicSyncApiUrl();
+      const response=await fetch(base+'/api/v1/drive/owner/status',{
+        headers:authHeaders(base),cache:'no-store'
+      });
+      if(!response.ok)throw new Error('DRIVE_OWNER_STATUS_UNAVAILABLE');
+      setWebOwner(await response.json() as WebDriveOwnerStatus);
+    }catch{setWebOwner(null);}
+  },[]);
+  useEffect(()=>{
+    if(!isAdmin)return;
+    void refreshWebOwner();
+    const timer=window.setInterval(()=>{void refreshWebOwner();},60_000);
+    return ()=>window.clearInterval(timer);
+  },[isAdmin,refreshWebOwner]);
+  const startWebOwnerConsent=async()=>{
+    if(!isAdmin||startingWebOwner||!webOwner?.ownerOAuthReady||
+       webOwner.backend!=='encrypted-rclone')return;
+    setStartingWebOwner(true);
+    setNotice(null);
+    try{
+      const base=publicSyncApiUrl();
+      const response=await fetch(base+'/api/v1/drive/owner/start',{
+        method:'POST',headers:authHeaders(base),cache:'no-store'
+      });
+      const data=await response.json();
+      if(!response.ok||typeof data.authorizationUrl!=='string')
+        throw new Error('GOOGLE_OWNER_START_FAILED');
+      const url=new URL(data.authorizationUrl);
+      if(url.protocol!=='https:'||url.hostname!=='accounts.google.com')
+        throw new Error('GOOGLE_OWNER_URL_INVALID');
+      window.location.assign(url.href);
+    }catch{
+      setNotice({type:'error',text:'تعذر بدء تفويض Google من المتصفح؛ تحقق من الاتصال وصلاحية مدير النظام أو انتظر قبل إعادة المحاولة.'});
+    }finally{setStartingWebOwner(false);}
+  };
   const [ownerDrive,setOwnerDrive]=useState<OwnerDriveState|null>(null);
   const [launchingOwner,setLaunchingOwner]=useState(false);
   const refreshOwner=useCallback(async()=>{
@@ -204,6 +264,13 @@ export const GoogleDriveBackupSettings: React.FC = () => {
           <Download className={exportingJson ? 'h-4 w-4 animate-pulse' : 'h-4 w-4'}/>
           {exportingJson ? 'جارٍ إعداد الملف...' : 'تنزيل بيانات الجهاز (JSON)'}
         </button>
+        {webOwner?.ownerOAuthReady && webOwner.backend==='encrypted-rclone' && (
+          <button type="button" onClick={()=>void startWebOwnerConsent()}
+            disabled={startingWebOwner}
+            className="rounded-md border border-indigo-300 bg-indigo-50 px-3 py-2 font-bold text-indigo-800 disabled:opacity-50">
+            {startingWebOwner?'جارٍ بدء موافقة Google...':'إعادة تفويض Google من المتصفح'}
+          </button>
+        )}
         {ownerDrive?.available && (
           <button type="button" onClick={()=>void startOwnerConsent()}
            disabled={launchingOwner||ownerDrive.running}
@@ -216,6 +283,9 @@ export const GoogleDriveBackupSettings: React.FC = () => {
         )}
         {ownerDrive?.available && ownerDrive.status.startsWith('ERROR_') && (
           <span role="alert" className="text-xs font-semibold text-rose-800">لم يكتمل تفويض Google Drive؛ راجع نافذة التفويض على الخادم.</span>
+        )}
+        {webOwner?.backend==='encrypted-rclone' && !webOwner.ownerOAuthReady && (
+          <span className="text-xs text-amber-800">التفويض من الويب يحتاج إعداد OAuth للويب على الخادم؛ يمكن استخدام زر Windows على جهاز الخادم.</span>
         )}
         <span className="text-xs text-slate-500">نسخة JSON المحلية ليست بديلاً عن PostgreSQL. الملفات الأصلية تُحفظ منفصلة عن الصور المصغرة.</span>
       </section>

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import {TELEGRAM_REPORT_COMMANDS,telegramMainInlineMenu,telegramReportsText,isTelegramReportsMessage,isTelegramVoucherMessage,TELEGRAM_VOUCHERS_URL,TELEGRAM_LAUNCHER_URL,TELEGRAM_LAUNCHER_REVISION,telegramReportsInlineMenu,telegramPersistentMainMenuKeyboard,telegramMenuText,isTelegramMenuMessage,isTelegramStartMessage,isTelegramMainMenuCallback,isTelegramQuickInvoiceMessage,telegramQuickInvoiceUrl} from './telegram-bot-menu.mjs';
+import {telegramDriveStatusMessage} from './telegram-drive-admin.mjs';
+import {TELEGRAM_DRIVE_ADMIN_URL,TELEGRAM_REPORT_COMMANDS,telegramMainInlineMenu,telegramReportsText,isTelegramReportsMessage,isTelegramVoucherMessage,TELEGRAM_VOUCHERS_URL,TELEGRAM_LAUNCHER_URL,TELEGRAM_LAUNCHER_REVISION,telegramReportsInlineMenu,telegramPersistentMainMenuKeyboard,telegramMenuText,isTelegramMenuMessage,isTelegramStartMessage,isTelegramMainMenuCallback,isTelegramQuickInvoiceMessage,telegramQuickInvoiceUrl} from './telegram-bot-menu.mjs';
 
 // A single server-side poller handles public Telegram /start and /stop even
 // when no sales dashboard is open. Interactive report commands are queued for
@@ -7,8 +8,9 @@ import {TELEGRAM_REPORT_COMMANDS,telegramMainInlineMenu,telegramReportsText,isTe
 const validChat=id=>/^-?\d{1,20}$/.test(String(id||''));
 const updateText=x=>String(x||'').trim();
 export class TelegramHub {
- constructor(pool,workspace,fetchImpl=fetch){
+ constructor(pool,workspace,fetchImpl=fetch,driveStatusProvider=null){
   this.pool=pool;this.workspace=workspace;this.fetch=fetchImpl;
+  this.driveStatusProvider=driveStatusProvider;
   this.polling=false;this.nextPoll=0;
   this.serverReportQueue=false;
   this.inboxWaiters=new Set();
@@ -91,7 +93,8 @@ export class TelegramHub {
   const isStart=isTelegramStartMessage(text)||text==='اشتراك'||text==='مرحبا';
   const showMenu=(isTelegramMenuMessage(text)||isStart||
     isTelegramMainMenuCallback(callback?.data));
-  const showReports=!showMenu&&(isTelegramReportsMessage(text)||callback?.data==='menu_reports');
+  const showDrive=!showMenu&&(/\/drive(?:@\w+)?$/i.test(text)||callback?.data==='admin_drive_status');
+  const showReports=!showMenu&&!showDrive&&(isTelegramReportsMessage(text)||callback?.data==='menu_reports');
   const showVoucher=!showMenu&&!showReports&&isTelegramVoucherMessage(text);
   const showInvoice=!showMenu&&!showReports&&!showVoucher&&isTelegramQuickInvoiceMessage(text);
   const sender=message?.from||callback?.from;
@@ -138,6 +141,8 @@ export class TelegramHub {
       // The public navigation menu must work even when the accounting browser
       // is closed. Do NOT enqueue another copy for the browser to repeat.
       action='menu';
+     }else if(showDrive){
+      action='drive';
      }else if(showReports){
       action='reports';
      }else if(showVoucher){
@@ -171,6 +176,25 @@ export class TelegramHub {
     }
    }
    await this.sendMainMenu(token,chatId,{persistent:true});
+  }else if(action==='drive'){
+   if(callback?.id)await this.callBotApi(token,'answerCallbackQuery',{
+    callback_query_id:String(callback.id)}).catch(()=>{});
+   try{
+    const state=await this.driveStatusProvider?.(payload.telegramUserId);
+    if(!state?.authorized){
+     await this.sendReply(token,chatId,
+      'إدارة Google Drive مخصصة لمدير النظام المرتبط بحساب البرنامج. اربط حساب Telegram بحساب المدير أولاً.');
+    }else{
+     await this.sendReply(token,chatId,telegramDriveStatusMessage(state),{
+      inline_keyboard:[
+       [{text:'تحديث الحالة',callback_data:'admin_drive_status'}],
+       [{text:'فتح إعدادات النسخ والإدارة',url:TELEGRAM_DRIVE_ADMIN_URL}]
+      ]
+     });
+    }
+   }catch{
+    await this.sendReply(token,chatId,'تعذر التحقق من حالة Drive على الخادم الآن. لم يتم بدء أي تفويض أو رفع.');
+   }
   }else if(action==='reports'){
    if(callback?.id)await this.callBotApi(token,'answerCallbackQuery',{callback_query_id:String(callback.id)}).catch(()=>{});
    await this.sendReply(token,chatId,telegramReportsText,telegramReportsInlineMenu());

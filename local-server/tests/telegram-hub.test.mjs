@@ -84,7 +84,7 @@ test('bot report commands and Telegram menu button are set once per token',async
  assert.equal(f.replies.length,2);
  // The same mocked fetch is used for all Bot API methods.
  const commands=f.replies[0].commands;
- assert.deepEqual(commands.map(x=>x.command),['menu','invoice','voucher','reports']);
+ assert.deepEqual(commands.map(x=>x.command),['menu','invoice','voucher','reports','drive']);
  assert.deepEqual(f.replies[1].menu_button,{type:'web_app',text:'المنيو',web_app:{url:'https://lobnanprintlocal.vercel.app/telegram-pos?mode=menu'}});
 });
 

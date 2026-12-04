@@ -1,0 +1,223 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {RcloneDriveStorage} from './rclone-drive-storage.mjs';
+
+// A deliberately separate web consent flow for the EXISTING encrypted rclone
+// remote. The old DriveStorage OAuth flow must never replace the crypt remote.
+// Tokens are consumed server-side, never sent to browsers, Telegram or logs.
+const TTL=10*60*1000;
+const fullDriveScope='https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/userinfo.email';
+const safeError=(code,status=400)=>Object.assign(new Error(code),{status});
+const validEmail=value=>typeof value==='string'&&value.length<=254&&
+ /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+const sha=value=>crypto.createHash('sha256').update(value).digest('hex');
+const canonicalEmail=value=>String(value||'').trim().toLowerCase();
+
+export function updateRcloneDriveConfig(input,clientId,clientSecret,token){
+  if(typeof input!=='string'||!input.includes('[lobnan-gdrive]')||
+     !input.includes('[lobnan-encrypted]'))throw safeError('RCLONE_CRYPT_CONFIG_MISSING',503);
+  const eol=input.includes('\r\n')?'\r\n':'\n';
+  const lines=input.replace(/\r\n/g,'\n').split('\n');
+  let section='',gdrive=[],crypt=[];
+  for(let i=0;i<lines.length;i++){
+    const sec=lines[i].trim().match(/^\[([^\]]+)\]$/);
+    if(sec){section=sec[1];continue;}
+    if(section==='lobnan-gdrive')gdrive.push(i);
+    if(section==='lobnan-encrypted')crypt.push(i);
+  }
+  if(!gdrive.length||!crypt.length)throw safeError('RCLONE_CRYPT_CONFIG_MISSING',503);
+  const getSetting=(positions,key)=>positions.map(i=>lines[i].match(
+    new RegExp('^\\s*'+key+'\\s*=\\s*(.*)$'))?.[1]?.trim()).filter(Boolean);
+  if(getSetting(gdrive,'type').length!==1||getSetting(gdrive,'type')[0]!=='drive'||
+     getSetting(crypt,'type').length!==1||getSetting(crypt,'type')[0]!=='crypt')
+    throw safeError('RCLONE_CRYPT_BACKEND_CHANGED',503);
+  const cryptPaths=crypt.map(i=>lines[i].match(/^\s*remote\s*=\s*(.*)$/)?.[1]?.trim()).filter(Boolean);
+  const cryptRemote=cryptPaths[0];
+  if(cryptPaths.length!==1||!cryptRemote?.startsWith('lobnan-gdrive:'))
+    throw safeError('RCLONE_CRYPT_REMOTE_MISMATCH',503);
+  const setting={client_id:clientId,client_secret:clientSecret,scope:'drive',token:JSON.stringify(token)};
+  for(const [key,value] of Object.entries(setting)){
+    if(/[\r\n]/.test(String(value)))throw safeError('RCLONE_INVALID_OAUTH_VALUE',422);
+    const matches=gdrive.filter(i=>new RegExp('^\\s*'+key+'\\s*=').test(lines[i]));
+    if(matches.length>1)throw safeError('RCLONE_DUPLICATE_OAUTH_FIELD',409);
+    const match=matches[0];
+    if(match!==undefined)lines[match]=key+' = '+value;
+    else {
+      const insertAt=gdrive[gdrive.length-1]+1;
+      lines.splice(insertAt,0,key+' = '+value);
+      gdrive=gdrive.map(i=>i>=insertAt?i+1:i);
+      gdrive.push(insertAt);
+      crypt=crypt.map(i=>i>=insertAt?i+1:i);
+    }
+  }
+  return lines.join(eol);
+}
+
+export class RcloneOwnerWebOAuth {
+  constructor({env=process.env,fetcher=fetch,runner=null,now=()=>Date.now(),
+    configPath=null,store=fs,exe=null}={}){
+    this.env=env;this.fetcher=fetcher;this.now=now;this.store=store;
+    this.configPath=configPath||env.RCLONE_CONFIG||
+      path.join(env.APPDATA||path.join(os.homedir(),'.config'),'rclone','rclone.conf');
+    this.executable=exe||env.LOBNAN_RCLONE_PATH||
+      (process.platform==='win32'?'D:\\LobnanData\\tools\\rclone\\rclone.exe':'rclone');
+    this.runner=runner||new RcloneDriveStorage({
+      env:{LOBNAN_RCLONE_PATH:this.executable,LOBNAN_RCLONE_REMOTE:'lobnan-encrypted:'}
+    });
+    this.pending=new Map();
+    this.lastStarted=new Map();
+    this.lastVerifiedAt=null;
+  }
+  callbackUrl(){
+    try{
+      const url=new URL(this.env.GOOGLE_OAUTH_REDIRECT_URI||'');
+      if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||
+        url.pathname!=='/api/v1/drive/oauth/callback')return null;
+      return url.href;
+    }catch{return null;}
+  }
+  configured(){
+    return !!(this.env.LOBNAN_RCLONE_WEB_OAUTH_ENABLED==='1'&&
+      this.env.GOOGLE_OAUTH_CLIENT_ID&&this.env.GOOGLE_OAUTH_CLIENT_SECRET&&
+      (!this.env.GOOGLE_DRIVE_OWNER_EMAIL||validEmail(this.env.GOOGLE_DRIVE_OWNER_EMAIL))&&
+      this.callbackUrl()&&fsSync.existsSync(this.configPath)&&
+      (this.executable==='rclone'||fsSync.existsSync(this.executable)));
+  }
+  async ready(){
+    if(!this.configured())return false;
+    try{
+      const config=await this.store.readFile(this.configPath,'utf8');
+      updateRcloneDriveConfig(config,'test-client','test-secret',{access_token:'test'});
+      return true;
+    }catch{return false;}
+  }
+  cleanPending(){
+    for(const [key,entry] of this.pending)
+      if(entry.expires<this.now())this.pending.delete(key);
+    if(this.pending.size>60){
+      const eldest=[...this.pending.keys()].slice(0,this.pending.size-60);
+      for(const key of eldest)this.pending.delete(key);
+    }
+  }
+  async begin({actorId}){
+    if(!(await this.ready()))throw safeError('DRIVE_WEB_RECONNECT_NOT_CONFIGURED',503);
+    if(!actorId||String(actorId).length>180)
+      throw safeError('DRIVE_OWNER_ACTOR_INVALID',422);
+    this.cleanPending();
+    const previous=this.lastStarted.get(actorId)||0;
+    if(this.lastStarted.has(actorId)&&this.now()-previous<45_000)
+      throw safeError('DRIVE_CONSENT_RATE_LIMIT',429);
+    const normalized=this.env.GOOGLE_DRIVE_OWNER_EMAIL
+      ?canonicalEmail(this.env.GOOGLE_DRIVE_OWNER_EMAIL):null;
+    const state='lbr_'+crypto.randomBytes(30).toString('base64url');
+    const verifier=crypto.randomBytes(48).toString('base64url');
+    const challenge=crypto.createHash('sha256').update(verifier).digest('base64url');
+    this.pending.set(sha(state),{email:normalized,actorId,verifier,expires:this.now()+TTL});
+    this.lastStarted.set(actorId,this.now());
+    const query=new URLSearchParams({
+      ...(normalized?{login_hint:normalized}:{}),
+      client_id:this.env.GOOGLE_OAUTH_CLIENT_ID,
+      redirect_uri:this.callbackUrl(),
+      response_type:'code',
+      access_type:'offline',
+      prompt:'consent select_account',
+      scope:fullDriveScope,
+      code_challenge:challenge,
+      code_challenge_method:'S256',
+      state
+    });
+    return {
+      authorizationUrl:'https://accounts.google.com/o/oauth2/v2/auth?'+query.toString(),
+      expiresInSeconds:600
+    };
+  }
+  async googleIdentity(accessToken){
+    const res=await this.fetcher('https://www.googleapis.com/oauth2/v3/userinfo',{
+      headers:{Authorization:'Bearer '+accessToken},signal:AbortSignal.timeout(15000)
+    });
+    if(!res.ok)throw safeError('GOOGLE_OWNER_IDENTITY_UNAVAILABLE',502);
+    return res.json();
+  }
+  async exchangeCode(code,verifier){
+    const params=new URLSearchParams({
+      code,client_id:this.env.GOOGLE_OAUTH_CLIENT_ID,
+      client_secret:this.env.GOOGLE_OAUTH_CLIENT_SECRET,
+      redirect_uri:this.callbackUrl(),
+      code_verifier:verifier,grant_type:'authorization_code'
+    });
+    const res=await this.fetcher('https://oauth2.googleapis.com/token',{
+      method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+      body:params,signal:AbortSignal.timeout(15000)
+    });
+    if(!res.ok)throw safeError('GOOGLE_OWNER_TOKEN_EXCHANGE_FAILED',502);
+    const token=await res.json();
+    if(typeof token.access_token!=='string'||typeof token.refresh_token!=='string'||
+       token.refresh_token.length<10)throw safeError('GOOGLE_OWNER_REFRESH_TOKEN_MISSING',502);
+    return {
+      access_token:token.access_token,
+      refresh_token:token.refresh_token,
+      token_type:'Bearer',
+      expiry:new Date(this.now()+Math.max(60,Number(token.expires_in)||3600)*1000).toISOString()
+    };
+  }
+  async verifyCandidate(configFile){
+    const flags=['--config',configFile,'--timeout','30s','--contimeout','10s',
+      '--retries','1','--low-level-retries','1'];
+    const list=await this.runner.run([
+      'lsf','lobnan-encrypted:backups','--files-only','--max-depth','1',...flags
+    ],{maxBytes:1024*1024});
+    if(!String(list).trim())throw safeError('GOOGLE_OWNER_EXISTING_BACKUPS_NOT_FOUND',409);
+    const marker='lobnan-encrypted:attachments/att_'+crypto.randomUUID();
+    const expected=Buffer.from('lobnan-original-verification-'+crypto.randomUUID(),'utf8');
+    try{
+      await this.runner.run(['rcat',marker,...flags],{input:expected,maxBytes:8192});
+      const actual=await this.runner.run(['cat',marker,...flags],{maxBytes:4096});
+      if(!Buffer.isBuffer(actual)||actual.length!==expected.length||
+         !crypto.timingSafeEqual(actual,expected))
+        throw safeError('GOOGLE_OWNER_ORIGINAL_READBACK_MISMATCH',409);
+    }finally{
+      await this.runner.run(['deletefile',marker,...flags],{maxBytes:4096}).catch(()=>{});
+    }
+  }
+  async callback({state,code}){
+    if(typeof state!=='string'||!/^lbr_[a-zA-Z0-9_-]{35,100}$/.test(state)||
+       typeof code!=='string'||code.length<4||code.length>4096)
+      throw safeError('GOOGLE_OWNER_INVALID_CALLBACK',400);
+    const key=sha(state),entry=this.pending.get(key);
+    this.pending.delete(key); // atomic single-use before any external requests
+    if(!entry||entry.expires<this.now())throw safeError('GOOGLE_OWNER_STATE_EXPIRED',403);
+    if(!(await this.ready()))throw safeError('GOOGLE_OWNER_RECONNECT_UNAVAILABLE',503);
+    const token=await this.exchangeCode(code,entry.verifier);
+    const identity=await this.googleIdentity(token.access_token);
+    if(identity.email_verified!==true||
+      (entry.email&&canonicalEmail(identity.email)!==entry.email))
+      throw safeError('GOOGLE_OWNER_WRONG_GOOGLE_ACCOUNT',403);
+    const original=await this.store.readFile(this.configPath,'utf8');
+    const updated=updateRcloneDriveConfig(original,
+      this.env.GOOGLE_OAUTH_CLIENT_ID,this.env.GOOGLE_OAUTH_CLIENT_SECRET,token);
+    const temp=this.configPath+'.pending-'+crypto.randomUUID();
+    const backup=this.configPath+'.before-web-consent-'+new Date(this.now()).toISOString()
+      .replace(/[^0-9]/g,'').slice(0,14)+'.bak';
+    await this.store.writeFile(temp,updated,{encoding:'utf8',mode:0o600,flag:'wx'});
+    let applied=false;
+    try{
+      await this.verifyCandidate(temp);
+      // Do not replace a config that changed during Google login/verification.
+      if(sha(await this.store.readFile(this.configPath,'utf8'))!==sha(original))
+        throw safeError('RCLONE_CONFIG_CHANGED_RETRY',409);
+      await this.store.copyFile(this.configPath,backup);
+      await this.store.chmod(backup,0o600).catch(()=>{});
+      await this.store.rename(temp,this.configPath);
+      applied=true;
+      // The scheduled backup and attachment server both use this config;
+      // no change to encrypted remote path or key has been made.
+      this.lastVerifiedAt=this.now();
+      return {ok:true,verifiedOriginalBytes:true,existingBackupsFound:true};
+    }finally{
+      if(!applied)await this.store.unlink(temp).catch(()=>{});
+    }
+  }
+}

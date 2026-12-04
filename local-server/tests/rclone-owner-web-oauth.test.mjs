@@ -1,0 +1,125 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {RcloneOwnerWebOAuth,updateRcloneDriveConfig} from '../rclone-owner-web-oauth.mjs';
+
+const baseConfig='[lobnan-gdrive]\ntype = drive\nscope = drive\nclient_id = old-desktop-client\nclient_secret = old-desktop-secret\ntoken = {"refresh_token":"old-token"}\n\n[other]\ntype = local\n\n[lobnan-encrypted]\ntype = crypt\nremote = lobnan-gdrive:old-production-folder\npassword = PRESERVE_EXISTING_CRYPT_PASSWORD\npassword2 = PRESERVE_EXISTING_CRYPT_SALT\n';
+const secureEnv={
+  LOBNAN_RCLONE_WEB_OAUTH_ENABLED:'1',
+  GOOGLE_OAUTH_CLIENT_ID:'verified-web-oauth-client',
+  GOOGLE_OAUTH_CLIENT_SECRET:'fake-secret-for-tests-only',
+  GOOGLE_OAUTH_REDIRECT_URI:'https://secure-sync.example.com/api/v1/drive/oauth/callback'
+};
+async function fixture({existing=true,email='owner@example.org',now=Date.now()}={}){
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'lobnan-owner-oauth-test-'));
+  const configPath=path.join(dir,'rclone.conf');
+  await fs.writeFile(configPath,baseConfig);
+  const commands=[];
+  let originalMarker=null;
+  const runner={async run(args,{input=null}={}){
+    commands.push(args);
+    const command=args[0];
+    if(command==='lsf')return Buffer.from(existing?'old-encrypted-backup.dump\n':'');
+    if(command==='rcat'){originalMarker=Buffer.from(input);return Buffer.alloc(0);}
+    if(command==='cat')return Buffer.from(originalMarker||'');
+    if(command==='deletefile')return Buffer.alloc(0);
+    throw Error('Unexpected test rclone command '+command);
+  }};
+  const fetcher=async(url,opts)=>{
+    if(url.includes('oauth2.googleapis.com/token')){
+      const body=new URLSearchParams(opts.body);
+      assert.equal(body.get('grant_type'),'authorization_code');
+      assert.ok(body.get('code_verifier'));
+      return {ok:true,json:async()=>({
+        access_token:'new-test-access',refresh_token:'new-test-refresh-token',
+        expires_in:3600
+      })};
+    }
+    if(url.includes('www.googleapis.com/oauth2/v3/userinfo'))
+      return {ok:true,json:async()=>({email,email_verified:true})};
+    throw Error('Unexpected test external request');
+  };
+  const oauth=new RcloneOwnerWebOAuth({
+    env:secureEnv,fetcher,runner,configPath,exe:process.execPath,now:()=>now
+  });
+  return {oauth,dir,configPath,commands,cleanup:async()=>fs.rm(dir,{recursive:true,force:true})};
+}
+test('web consent uses PKCE, exact HTTPS callback, single-use state, no browser secrets',async()=>{
+  const f=await fixture();
+  try{
+    assert.equal(await f.oauth.ready(),true);
+    const result=await f.oauth.begin({actorId:'admin-1'});
+    const url=new URL(result.authorizationUrl);
+    assert.equal(url.origin,'https://accounts.google.com');
+    assert.equal(url.searchParams.get('redirect_uri'),secureEnv.GOOGLE_OAUTH_REDIRECT_URI);
+    assert.equal(url.searchParams.get('code_challenge_method'),'S256');
+    assert.ok(url.searchParams.get('code_challenge')?.length>=40);
+    assert.equal(url.searchParams.get('scope').includes('https://www.googleapis.com/auth/drive'),true);
+    assert.equal(url.searchParams.has('client_secret'),false);
+    assert.equal(url.searchParams.has('refresh_token'),false);
+    const state=url.searchParams.get('state');
+    const success=await f.oauth.callback({state,code:'temporary-google-code'});
+    assert.equal(success.ok,true);
+    assert.equal(success.verifiedOriginalBytes,true);
+    const updated=await fs.readFile(f.configPath,'utf8');
+    assert.match(updated,/client_id = verified-web-oauth-client/);
+    assert.match(updated,/new-test-refresh-token/);
+    assert.match(updated,/remote = lobnan-gdrive:old-production-folder/);
+    assert.match(updated,/password = PRESERVE_EXISTING_CRYPT_PASSWORD/);
+    assert.ok(f.commands.some(c=>c[0]==='lsf'));
+    assert.ok(f.commands.some(c=>c[0]==='rcat'));
+    assert.ok(f.commands.some(c=>c[0]==='cat'));
+    assert.ok(f.commands.some(c=>c[0]==='deletefile'));
+    await assert.rejects(f.oauth.callback({state,code:'replay'}),/GOOGLE_OWNER_STATE_EXPIRED/);
+    assert.ok(f.oauth.lastVerifiedAt);
+  }finally{await f.cleanup();}
+});
+test('refuses account mismatch before any original data or rclone config changes',async()=>{
+  const f=await fixture({email:'different-owner@example.org'});
+  f.oauth.env={...secureEnv,GOOGLE_DRIVE_OWNER_EMAIL:'expected-owner@example.org'};
+  try{
+    const started=await f.oauth.begin({actorId:'admin-2'});
+    const state=new URL(started.authorizationUrl).searchParams.get('state');
+    await assert.rejects(f.oauth.callback({state,code:'google-code'}),/GOOGLE_OWNER_WRONG_GOOGLE_ACCOUNT/);
+    assert.equal(await fs.readFile(f.configPath,'utf8'),baseConfig);
+    assert.equal(f.commands.length,0);
+  }finally{await f.cleanup();}
+});
+test('wrong Drive account without previous encrypted backups does not replace config',async()=>{
+  const f=await fixture({existing:false});
+  try{
+    const started=await f.oauth.begin({actorId:'admin-3'});
+    const state=new URL(started.authorizationUrl).searchParams.get('state');
+    await assert.rejects(f.oauth.callback({state,code:'google-code'}),/GOOGLE_OWNER_EXISTING_BACKUPS_NOT_FOUND/);
+    assert.equal(await fs.readFile(f.configPath,'utf8'),baseConfig);
+  }finally{await f.cleanup();}
+});
+test('rate limits repeated browser starts and does not reveal OAuth code',async()=>{
+  const f=await fixture({now:100000});
+  try{
+    await f.oauth.begin({actorId:'admin-4'});
+    await assert.rejects(f.oauth.begin({actorId:'admin-4'}),/DRIVE_CONSENT_RATE_LIMIT/);
+  }finally{await f.cleanup();}
+});
+test('encrypted remote names/keys are immutable and public redirect must be secure',async()=>{
+  const patched=updateRcloneDriveConfig(baseConfig,'client-id','client-secret',{access_token:'abc'});
+  assert.match(patched,/remote = lobnan-gdrive:old-production-folder/);
+  assert.match(patched,/password2 = PRESERVE_EXISTING_CRYPT_SALT/);
+  assert.throws(()=>updateRcloneDriveConfig(baseConfig.replace('lobnan-gdrive:old-production-folder','other-remote:'),'c','s',{}),/RCLONE_CRYPT_REMOTE_MISMATCH/);
+  const f=await fixture();
+  try{
+    f.oauth.env={...secureEnv,GOOGLE_OAUTH_REDIRECT_URI:'http://insecure.example.com/api/v1/drive/oauth/callback'};
+    assert.equal(await f.oauth.ready(),false);
+  }finally{await f.cleanup();}
+});
+
+test('incomplete Web OAuth setup does not expose a dead connect action',async()=>{
+  const f=await fixture();
+  try{
+    f.oauth.env={...secureEnv,LOBNAN_RCLONE_WEB_OAUTH_ENABLED:undefined};
+    assert.equal(await f.oauth.ready(),false);
+    await assert.rejects(f.oauth.begin({actorId:'admin-5'}),/DRIVE_WEB_RECONNECT_NOT_CONFIGURED/);
+  }finally{await f.cleanup();}
+});
