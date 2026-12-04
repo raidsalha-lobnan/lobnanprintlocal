@@ -104,7 +104,7 @@ export const AccountStatementModal: React.FC = () => {
   const [toDate, setToDate] = useState<string>('');
   const [filterType, setFilterType] = useState<'all' | 'debit' | 'credit'>('all');
   const [showItemDetails, setShowItemDetails] = useState<boolean>(true);
-  const [showImageThumbnailsInStatement, setShowImageThumbnailsInStatement] = useState<boolean>(true);
+  const [showImageThumbnailsInStatement, setShowImageThumbnailsInStatement] = useState<boolean>(false);
   const [previewModalImage, setPreviewModalImage] = useState<{ url: string; name: string } | null>(null);
 
 
@@ -498,6 +498,7 @@ export const AccountStatementModal: React.FC = () => {
 
                   <button
                     type="button"
+                    aria-pressed={showImageThumbnailsInStatement}
                     onClick={() => setShowImageThumbnailsInStatement(prev => !prev)}
                     className={`px-2 py-0.5 rounded text-xs font-bold cursor-pointer transition-all flex items-center gap-1 border select-none ${
                       showImageThumbnailsInStatement
@@ -507,7 +508,7 @@ export const AccountStatementModal: React.FC = () => {
                     title={showImageThumbnailsInStatement ? 'إخفاء مصغرات صور الأصناف من الكشف' : 'إظهار مصغرات صور الأصناف تحت جدول الفاتورة'}
                   >
                     <ImageIcon className={`w-3.5 h-3.5 ${showImageThumbnailsInStatement ? 'text-amber-300' : 'text-purple-600'}`} />
-                    <span>صور الأصناف</span>
+                    <span>{showImageThumbnailsInStatement ? 'إخفاء صور الأصناف' : 'إظهار صور الأصناف'}</span>
                   </button>
 
                   <div className="text-[10px] text-slate-500 font-bold bg-slate-100 border border-slate-200 rounded px-2 py-0.5">

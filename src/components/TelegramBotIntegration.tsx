@@ -378,7 +378,7 @@ ${salaryText ? `💰 الراتب: <b>${salaryText}</b>\n` : ''}${best.phone ? `
         const { blob, filename } = await createReportPdf({
           reportType:requestedReport,
           partyId:party.id,fromDate,toDate,
-          filename:statementPdfFilename({primaryName:party.name,fromDate,toDate,showItemDetails:true,showImages:true})
+          filename:statementPdfFilename({primaryName:party.name,fromDate,toDate,showItemDetails:true,showImages:false})
         });
 
         const caption = 'كشف حساب تفصيلي: '+party.name+' — '+periodLabel;

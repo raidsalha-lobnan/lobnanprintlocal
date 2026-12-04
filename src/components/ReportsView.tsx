@@ -352,7 +352,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
   // REPORT 1: Detailed Customer Statement (كشف حساب تفصيلي عميل)
   // -------------------------------------------------------------
   const [showStatementItemDetails, setShowStatementItemDetails] = useState<boolean>(exportSelection?.showItemDetails ?? true);
-  const [showStatementImageThumbnails, setShowStatementImageThumbnails] = useState<boolean>(exportSelection?.showImages ?? true);
+  const [showStatementImageThumbnails, setShowStatementImageThumbnails] = useState<boolean>(exportSelection?.showImages ?? false);
   const [previewModalImage, setPreviewModalImage] = useState<{ url: string; name: string } | null>(null);
 
   const selectedSubCustObj = useMemo(() => {
@@ -1320,6 +1320,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
 
                   <button
                     type="button"
+                    aria-pressed={showStatementImageThumbnails}
                     onClick={() => setShowStatementImageThumbnails(prev => !prev)}
                     className={`px-2 py-1 rounded-lg font-bold text-[10.5px] cursor-pointer transition-all flex items-center gap-1 border select-none ${
                       showStatementImageThumbnails
@@ -1329,7 +1330,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
                     title={showStatementImageThumbnails ? 'إخفاء مصغرات صور الأصناف من الكشف' : 'إظهار مصغرات صور الأصناف تحت جدول الفاتورة'}
                   >
                     <ImageIcon className={`w-3 h-3 ${showStatementImageThumbnails ? 'text-amber-300' : 'text-purple-600'}`} />
-                    <span>{showStatementImageThumbnails ? 'إخفاء صور الأصناف' : 'إظهار صور الأصناف 🖼️'}</span>
+                    <span>{showStatementImageThumbnails ? 'إخفاء صور الأصناف' : 'إظهار صور الأصناف'}</span>
                   </button>
 
 
@@ -1351,7 +1352,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
                     <span>{showStatementItemDetails ? 'إخفاء تفاصيل الفواتير' : 'إظهار تفاصيل الفواتير والمقاسات'}</span>
                   </button>
 
-
+                  <button
+                    type="button"
+                    aria-pressed={showStatementImageThumbnails}
+                    onClick={() => setShowStatementImageThumbnails(prev => !prev)}
+                    className={`px-2 py-1 rounded-lg font-bold text-[10.5px] cursor-pointer transition-all flex items-center gap-1 border select-none ${
+                      showStatementImageThumbnails
+                        ? 'bg-purple-600 text-white border-purple-700 shadow-2xs hover:bg-purple-700'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                    title={showStatementImageThumbnails ? 'إخفاء مصغرات صور الأصناف من الكشف' : 'إظهار مصغرات صور الأصناف تحت جدول الفاتورة'}
+                  >
+                    <ImageIcon className={`w-3 h-3 ${showStatementImageThumbnails ? 'text-amber-300' : 'text-purple-600'}`} />
+                    <span>{showStatementImageThumbnails ? 'إخفاء صور الأصناف' : 'إظهار صور الأصناف'}</span>
+                  </button>
                 </div>
               )}
             </div>
