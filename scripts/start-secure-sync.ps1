@@ -30,6 +30,7 @@ $encryptedText=(Get-Content -LiteralPath $passwordFile -Raw).Trim()
 $secure=ConvertTo-SecureString -String $encryptedText
 $credential=New-Object System.Management.Automation.PSCredential('lobnan_pg_admin',$secure)
 $pwd=$credential.GetNetworkCredential().Password
+$driveWebCredentialsLoaded=$false
 try{
   $env:DATABASE_URL='postgres://lobnan_pg_admin:'+([Uri]::EscapeDataString($pwd))+'@127.0.0.1:5432/lobnan_main'
   $env:SYNC_WORKSPACE='lobnan_main'
@@ -62,6 +63,19 @@ try{
       exit 0
     }catch{throw 'Port 4577 is occupied by an unknown or unhealthy service; refusing to replace it.'}
   }
+  # Publisher OAuth credentials are encrypted at rest for this Windows user.
+  # The program never asks staff or clients to configure Google Cloud.
+  $webOAuthPath=Join-Path $pgRoot 'private\google-drive-web-oauth.dpapi.json'
+  if(Test-Path -LiteralPath $webOAuthPath -PathType Leaf){
+    . (Join-Path $PSScriptRoot 'drive-web-oauth-config.ps1')
+    $webOAuth=Read-LobnanDriveWebOAuth -StoragePath $webOAuthPath
+    $env:GOOGLE_OAUTH_CLIENT_ID=$webOAuth.ClientId
+    $env:GOOGLE_OAUTH_CLIENT_SECRET=$webOAuth.ClientSecret
+    $env:GOOGLE_OAUTH_REDIRECT_URI=$webOAuth.RedirectUri
+    $env:LOBNAN_RCLONE_WEB_OAUTH_ENABLED='1'
+    $driveWebCredentialsLoaded=$true
+    $webOAuth=$null
+  }
   $stdout=Join-Path $logdir 'sync-api.stdout.log'
   $stderr=Join-Path $logdir 'sync-api.stderr.log'
   $process=Start-Process -FilePath 'node.exe' -ArgumentList @('"' + $server + '"') -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
@@ -76,6 +90,12 @@ try{
   }
 }finally{
   $pwd=$null
+  if($driveWebCredentialsLoaded){
+    foreach($key in @('GOOGLE_OAUTH_CLIENT_ID','GOOGLE_OAUTH_CLIENT_SECRET',
+        'GOOGLE_OAUTH_REDIRECT_URI','LOBNAN_RCLONE_WEB_OAUTH_ENABLED')){
+      Remove-Item -Path ('Env:'+$key) -ErrorAction SilentlyContinue
+    }
+  }
   $env:DATABASE_URL=$null
   Remove-Item Env:LOBNAN_REPORT_RUNTIME_REVISION -ErrorAction SilentlyContinue
   Remove-Item Env:LOBNAN_PDF_ELECTRON_PATH -ErrorAction SilentlyContinue

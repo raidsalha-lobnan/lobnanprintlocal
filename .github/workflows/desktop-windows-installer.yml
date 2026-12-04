@@ -30,6 +30,11 @@ jobs:
         run: npm run lint
       - name: Verify latest shared cashier, quotation and A4 report behavior before packaging
         run: node --import tsx --test tests/sales-invoice-pagination.test.ts tests/quotation-separation.test.ts tests/statement-compact-preview.test.ts tests/pos-save-shortcut.test.ts tests/pos-daily-log-focus.test.ts tests/desktop-keyboard-recovery.test.ts tests/telegram-quick-vouchers.test.ts
+      - name: Verify publisher Google Web OAuth secret import stays DPAPI protected
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/drive-web-oauth-config-windows.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'GOOGLE_WEB_OAUTH_DPAPI_TEST_FAILED' }
       - name: Test pinned database identity and Windows local storage
         run: node --test tests/desktop-storage.test.cjs
       - name: Test desktop mirror and existing browser financial storage
