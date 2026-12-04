@@ -28,3 +28,10 @@ test('customer is not instructed to manage Google Cloud or visit the server comp
   assert.match(page, /ناشر البرنامج/);
   assert.doesNotMatch(page, /فتح برنامج Windows على جهاز الخادم/);
 });
+
+test('callback returns to the verified application origin instead of a hardcoded shop', () => {
+  const server = source('local-server/server.mjs');
+  assert.match(server, /returnOrigin:cors\|\|null/);
+  assert.match(server, /driveConsentReturnUrl/);
+  assert.doesNotMatch(server, /location:'https:\/\/lobnanprintlocal\.vercel\.app/);
+});
