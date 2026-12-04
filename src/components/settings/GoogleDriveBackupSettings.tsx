@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { authHeaders, publicSyncApiUrl, secureLoginEnabled } from '../../services/secureAuth';
+import { canOfferDriveEmailConsent } from '../../utils/driveConsentVisibility';
 import {
   AlertTriangle, CheckCircle2, Cloud, Database, Download, HardDrive,
   Mail, RefreshCw, ShieldCheck
@@ -224,6 +225,7 @@ export const GoogleDriveBackupSettings: React.FC = () => {
         <span className="text-xs text-slate-500">احتفظ بملف JSON في مكان آمن؛ قد يتضمن بيانات إدارية حساسة.</span>
       </section>
 
+      {canOfferDriveEmailConsent(serverStatus, oauthStatus) && (
       <details className="rounded-lg border border-slate-200 bg-white">
         <summary className="cursor-pointer select-none p-3 font-bold text-slate-800">
           <span className="inline-flex items-center gap-2">
@@ -234,12 +236,7 @@ export const GoogleDriveBackupSettings: React.FC = () => {
           <p className="text-xs text-slate-600">
             يتم التفويض من حساب Google عن طريق رابط يرسله الخادم. لا تُدخل كلمة المرور أو مفتاح Google هنا.
           </p>
-          <p className="text-slate-700">
-            {oauthStatus?.connected ? 'الحساب المفوّض: ' + (oauthStatus.email || 'مرتبط')
-              : oauthStatus?.oauthReady && oauthStatus.mailReady
-                ? 'الربط جاهز لإرسال طلب الموافقة'
-                : 'إعداد OAuth أو خدمة البريد غير مكتمل على الخادم'}
-          </p>
+          <p className="text-slate-700">الربط جاهز على الخادم؛ يمكنك الآن إرسال رابط الموافقة إلى البريد المحدد.</p>
           <div className="flex flex-wrap items-center gap-2">
             <label className="min-w-[220px] flex-1">
               <span className="mb-1 block font-semibold text-slate-700">بريد حساب Google المراد تفويضه</span>
@@ -253,13 +250,9 @@ export const GoogleDriveBackupSettings: React.FC = () => {
               <Mail className="h-4 w-4"/> {sendingConsent ? 'جارٍ الطلب...' : 'إرسال رابط الموافقة'}
             </button>
           </div>
-          {!oauthStatus?.oauthReady || !oauthStatus?.mailReady ? (
-            <p className="text-xs text-amber-800">
-              الربط يتطلب تجهيز الخادم من الإدارة أولاً؛ لا نستخدم رموزاً محفوظة على متصفح الموظف.
-            </p>
-          ) : null}
         </div>
       </details>
+      )}
 
       {notice && (
         <div role={notice.type === 'error' ? 'alert' : 'status'}

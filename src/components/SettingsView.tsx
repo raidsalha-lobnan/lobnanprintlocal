@@ -434,7 +434,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
           {settingsSaveError}
         </div>
       )}
-      {activeTab !== 'general' && (
+      {activeTab !== 'general' && activeTab !== 'backup' && (
       <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
         إعدادات المنشأة والوحدات والعملات والتصنيفات مشتركة بين الأجهزة من قاعدة البيانات الموحدة.
         {syncCoordinatorState.conflict > 0
