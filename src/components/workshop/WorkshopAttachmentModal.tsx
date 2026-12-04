@@ -16,8 +16,9 @@ import {
 } from 'lucide-react';
 import { posSound } from '../../utils/audio';
 import { getBinaryAttachment, downloadBlobFile, saveBinaryAttachment } from '../../utils/fileStorage';
-import { resizeAndCompressImage } from '../../utils/imageCompress';
 import {uploadCentralAttachment, downloadCentralAttachment, isCentralAttachmentId} from '../../services/centralAttachmentApi';
+import {canOfferDirectGoogleConsent,connectDirectGoogleDrive,directDriveConnected,
+  prepareDirectGoogleConsent} from '../../services/googleDriveDirect';
 
 interface WorkshopAttachmentModalProps {
   isOpen: boolean;
@@ -26,7 +27,7 @@ interface WorkshopAttachmentModalProps {
   item: InvoiceItem | null;
   itemIndex: number;
   currentUserName: string;
-  onAddAttachment: (itemIndex: number, attachment: LineAttachment) => void;
+  onAddAttachment: (itemIndex: number, attachment: LineAttachment) => Promise<void>;
   onRemoveAttachment: (itemIndex: number, attachmentId: string) => { success: boolean; message?: string };
   onUpdateAttachment: (itemIndex: number, attachmentId: string, attachment: LineAttachment) => void;
 }
@@ -46,6 +47,20 @@ export const WorkshopAttachmentModal: React.FC<WorkshopAttachmentModalProps> = (
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [retryingAttachmentId, setRetryingAttachmentId] = useState<string | null>(null);
+  const [linkingGoogle, setLinkingGoogle] = useState(false);
+  React.useEffect(()=>{
+    if(isOpen && canOfferDirectGoogleConsent())
+      void prepareDirectGoogleConsent().catch(()=>{});
+  },[isOpen]);
+  const connectGoogle=async()=>{
+    setLinkingGoogle(true);
+    try{
+      await connectDirectGoogleDrive();
+      setFeedbackMsg({type:'success',text:'اتصل Google Drive على هذا الجهاز. يمكن رفع الملف الأصلي دون الخادم المحلي.'});
+    }catch{
+      setFeedbackMsg({type:'error',text:'فشل تفويض Google. تحقق من حساب Google وصلاحياته على مساحة الملفات.'});
+    }finally{setLinkingGoogle(false);}
+  };
 
   if (!isOpen || !item) return null;
 
@@ -58,8 +73,8 @@ export const WorkshopAttachmentModal: React.FC<WorkshopAttachmentModalProps> = (
     posSound.click();
 
     // 1. Check local lossless binary storage first
-    if (att.localBlobId) {
-      const stored = await getBinaryAttachment(att.localBlobId);
+    if (att.localBlobId || att.storageType === 'local') {
+      const stored = await getBinaryAttachment(att.localBlobId || att.id);
       if (stored?.blob) {
         downloadBlobFile(stored.blob, att.name);
         return;
@@ -80,22 +95,19 @@ export const WorkshopAttachmentModal: React.FC<WorkshopAttachmentModalProps> = (
       return;
     }
 
-    // 3. Check dataUrl
-    if (att.data) {
-      const link = document.createElement('a');
-      link.href = att.data;
-      link.download = att.name;
+    // Legacy inline data qualifies only when no cloud/local original exists.
+    // Modern "data" may be a compressed thumbnail. Never present it as a
+    // Photoshop/PDF/CDR original or invent a text file under that extension.
+    if (!att.localBlobId && !att.driveFileId && att.data?.startsWith('data:')) {
+      const link=document.createElement('a');
+      link.href=att.data;
+      link.download=att.name;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       return;
     }
-
-    // 4. Fallback info file
-    const sampleBlob = new Blob([`ملف أمر طباعة رقم: ${invoiceNumber}\nاسم الصنف: ${item.itemName}\nاسم الملف: ${att.name}\nتاريخ الرفع: ${att.uploadedAt || 'غير محدد'}\nبواسطة: ${att.uploadedBy || 'المستخدم'}`], {
-      type: att.type || 'text/plain;charset=utf-8'
-    });
-    downloadBlobFile(sampleBlob, att.name);
+    setFeedbackMsg({type:'error',text:'الملف الأصلي غير متاح على هذا الجهاز أو Google Drive. لم يتم تنزيل مصغّر أو ملف وهمي مكانه.'});
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -105,21 +117,13 @@ export const WorkshopAttachmentModal: React.FC<WorkshopAttachmentModalProps> = (
     const attId = 'att-rev-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
     const now = new Date();
 
-    // Save locally to high fidelity binary DB
-    await saveBinaryAttachment(attId, file, file.name, file.type);
-
-    let previewDataUrl: string | undefined = undefined;
-    if (file.type.startsWith('image/')) {
-      try {
-        previewDataUrl = await resizeAndCompressImage(file, 800, 800, 0.75);
-      } catch {
-        previewDataUrl = await new Promise((res) => {
-          const reader = new FileReader();
-          reader.onload = (ev) => res(ev.target?.result as string);
-          reader.onerror = () => res(undefined);
-          reader.readAsDataURL(file);
-        });
-      }
+    // Persist the unmodified original in local IndexedDB before exposing it as pending.
+    // The cloud upload is independent of this modal and of saving the invoice.
+    try {
+      await saveBinaryAttachment(attId,file,file.name,file.type);
+    } catch {
+      setFeedbackMsg({type:'error',text:'تعذر حفظ أصل الملف مؤقتاً؛ لم يُضف إلى أمر الطباعة.'});
+      return;
     }
 
     const newAtt: LineAttachment = {
@@ -127,38 +131,25 @@ export const WorkshopAttachmentModal: React.FC<WorkshopAttachmentModalProps> = (
       name: file.name,
       size: file.size,
       type: file.type || 'application/octet-stream',
-      data: previewDataUrl,
-      localBlobId: attId,
+      // The local Blob is looked up by att.id; its key is not synced.
       storageType: 'local',
       uploadedAt: now.toLocaleDateString('ar-EG') + ' ' + now.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', hour12: true }),
       isOriginal: false, // نسخة معدلة وليست أصلية
       uploadedBy: currentUserName || 'فني الورشة'
     };
 
-    // Await the Drive receipt BEFORE persisting metadata for this invoice.
-    // On failure retain the original local Blob and show an explicit warning.
-    if(navigator.onLine){
-      try{
-        const receipt=await uploadCentralAttachment(file);
-        newAtt.driveFileId=receipt.fileId;
-        newAtt.driveWebViewLink=undefined;
-        newAtt.driveDownloadLink=undefined;
-        newAtt.data=undefined;
-        newAtt.storageType='drive';
-      }catch(error){
-        console.warn('Workshop Drive upload pending on this device:',error);
-        setFeedbackMsg({type:'error',text:'تعذر رفع المرفق إلى Drive؛ حفظ محليًا على هذا الجهاز فقط. يلزم إعادة المحاولة قبل إتاحته لباقي الأجهزة.'});
-      }
+    // Save the invoice attachment reference immediately. The persistent
+    // AccountingContext uploader takes over after this function returns.
+    try{
+      await onAddAttachment(itemIndex,newAtt);
+    }catch{
+      setFeedbackMsg({type:'error',text:'تعذر تسجيل مرجع المرفق محلياً في الفاتورة؛ الأصل محفوظ مؤقتاً على هذا الجهاز.'});
+      return;
     }
-
-    onAddAttachment(itemIndex, newAtt);
     setSelectedPreview(newAtt);
     posSound.beep();
-    if(newAtt.storageType==='drive')setFeedbackMsg({
-      type: 'success',
-      text: `تم إرفاق النسخة المعدلة "${file.name}" بجودة أصلية 100% بنجاح`
-    });
-    setTimeout(() => setFeedbackMsg(null), 4000);
+    setFeedbackMsg({type:'success',text:'حُفظ الملف مؤقتاً. يمكنك متابعة العمل؛ الرفع إلى Drive يتم في الخلفية.'});
+    setTimeout(()=>setFeedbackMsg(null),4000);
 
     // Reset input
     if (fileInputRef.current) {
@@ -167,13 +158,13 @@ export const WorkshopAttachmentModal: React.FC<WorkshopAttachmentModalProps> = (
   };
 
   const retryPendingAttachment = async (att: LineAttachment) => {
-    if (att.driveFileId || !att.localBlobId || retryingAttachmentId) return;
+    if (att.driveFileId || !(att.localBlobId || att.storageType === 'local') || retryingAttachmentId) return;
     setRetryingAttachmentId(att.id);
     try {
-      const local = await getBinaryAttachment(att.localBlobId);
+      const local = await getBinaryAttachment(att.localBlobId || att.id);
       if (!local?.blob) throw new Error('LOCAL_ORIGINAL_NOT_ON_THIS_DEVICE');
       const file = new File([local.blob], att.name, {type: att.type || 'application/octet-stream'});
-      const receipt = await uploadCentralAttachment(file);
+      const receipt = await uploadCentralAttachment(file,att.id);
       const uploaded: LineAttachment = {
         ...att, driveFileId: receipt.fileId,
         driveWebViewLink: undefined, driveDownloadLink: undefined,
@@ -252,6 +243,20 @@ export const WorkshopAttachmentModal: React.FC<WorkshopAttachmentModalProps> = (
           </button>
         </div>
 
+        {canOfferDirectGoogleConsent() && (
+          <div className="border-b border-blue-200 bg-blue-50 px-4 py-2 flex items-center justify-between gap-2 text-xs text-blue-950">
+            <span>{directDriveConnected() ?
+              'Google Drive متصل مباشرة؛ الرفع مستقل عن خادم المطبعة' :
+              'يمكن تفويض Google Drive لرفع الملفات الأصلية مباشرة من هذا الجهاز'}</span>
+            {!directDriveConnected() && (
+              <button type="button" disabled={linkingGoogle}
+                onClick={()=>void connectGoogle()}
+                className="rounded-md bg-blue-800 px-3 py-1.5 font-bold text-white disabled:opacity-50">
+                {linkingGoogle?'جارٍ الربط...':'تفويض Google'}
+              </button>
+            )}
+          </div>
+        )}
         {/* Feedback Alert */}
         {feedbackMsg && (
           <div

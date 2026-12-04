@@ -1013,8 +1013,8 @@ export const PrintOrdersView: React.FC = () => {
           item={activeAttachmentTarget.item}
           itemIndex={activeAttachmentTarget.itemIndex}
           currentUserName={currentUser?.fullName || currentUser?.username || 'فني الورشة'}
-          onAddAttachment={(itemIdx, attachment) => {
-            addInvoiceItemAttachment(activeAttachmentTarget.invoice.id, itemIdx, attachment);
+          onAddAttachment={async (itemIdx, attachment) => {
+            await addInvoiceItemAttachment(activeAttachmentTarget.invoice.id, itemIdx, attachment);
             setActiveAttachmentTarget(prev => prev ? ({
               ...prev, item: {...prev.item, attachments: [...(prev.item.attachments || []), attachment]}
             }) : prev);

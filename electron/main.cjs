@@ -8,6 +8,8 @@ const {spawn}=require('node:child_process');
 const {selectPinnedStorage,openPinnedSQLite}=require('./storage.cjs');
 const {createDesktopUpdateService}=require('./update-manager.cjs');
 const {downloadDifferential}=require('./differential-update.cjs');
+const {OwnerGoogleDesktopGrant}=require('./google-drive-owner-native.cjs');
+const GOOGLE_DESKTOP_PUBLIC_CLIENT_ID=require('./owner-google-public-client.cjs');
 
 const API_ORIGIN='https://lobnan-api.shares.zrok.io';
 const MAX_API_BYTES=48*1024*1024;
@@ -84,6 +86,35 @@ const {savePdfToDownloads}=require('./pdf-download.cjs');
 const reportPrintWindows=new Map();
 function registerIpc(){
  let generatingReportPdf=false;
+ // OS-encrypted per-device Google grant. No server refresh token is copied.
+ const ownerDriveGrant=new OwnerGoogleDesktopGrant({
+  clientId:GOOGLE_DESKTOP_PUBLIC_CLIENT_ID,
+  openExternal:url=>shell.openExternal(url),
+  safeStorage:require('electron').safeStorage,
+  dir:storage.profileDir
+ });
+ ipcMain.handle('lobnan:google-owner-direct-capability',event=>{
+  trusted(event);
+  return {available:ownerDriveGrant.canProvision(),configured:ownerDriveGrant.available()};
+ });
+ ipcMain.handle('lobnan:google-owner-direct-token',async(event,interactive)=>{
+  trusted(event);
+  if(typeof interactive!=='boolean')throw Error('GOOGLE_OWNER_INTERACTIVE_FLAG_REQUIRED');
+  if(!ownerDriveGrant.canProvision())
+   throw Error('GOOGLE_OWNER_SECURE_STORAGE_UNAVAILABLE');
+  if(interactive&&!ownerDriveGrant.available()){
+   // One-time owner setup: select the Google Desktop OAuth JSON already
+   // downloaded from the owner's Google Cloud project. The client secret
+   // never enters the renderer, build artifacts, or the Git repository.
+   const selection=await dialog.showOpenDialog(mainWindow,{
+    title:'Google Drive - اختر ملف OAuth Desktop JSON',
+    properties:['openFile'],filters:[{name:'Google OAuth Desktop JSON',extensions:['json']}]
+   });
+   if(selection.canceled||selection.filePaths.length!==1)return null;
+   ownerDriveGrant.provisionFromFile(selection.filePaths[0]);
+  }
+  return ownerDriveGrant.authorize(interactive);
+ });
  ipcMain.handle('lobnan:save-pdf-download',async(event,request)=>{
   trusted(event);
   if(typeof request?.filename!=='string'||!(request.bytes instanceof Uint8Array))throw Error('INVALID_PDF_SAVE_REQUEST');

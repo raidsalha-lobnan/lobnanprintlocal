@@ -1,7 +1,7 @@
-// Compatibility facade for app UI. The accounting server owns the single
-// Google Drive authorization and all cloud storage; browsers never hold OAuth.
+// Compatibility facade: new originals go directly to the owner's Google Drive;
+// old encrypted originals still use the accounting server for reads.
 import {authHeaders, publicSyncApiUrl, secureLoginEnabled} from './secureAuth';
-import {uploadCentralAttachment, isCentralAttachmentId} from './centralAttachmentApi';
+import {uploadCentralAttachment, isCentralAttachmentId,fetchCentralAttachmentBlob} from './centralAttachmentApi';
 
 export interface DriveUploadResult {
   fileId: string;
@@ -44,13 +44,6 @@ export async function uploadFileToGoogleDrive(
 }
 
 export async function downloadProgramDriveAttachment(fileId: string): Promise<Blob> {
-  if (!isCentralAttachmentId(fileId) || !secureLoginEnabled())
-    throw new Error('CENTRAL_ATTACHMENT_REQUIRED');
-  const base = publicSyncApiUrl();
-  const response = await fetch(
-    base + '/api/v1/attachments/content/' + encodeURIComponent(fileId), {
-      headers: authHeaders(base), cache: 'no-store'
-    });
-  if (!response.ok) throw new Error('ATTACHMENT_DOWNLOAD_FAILED_' + response.status);
-  return response.blob();
+  if(!isCentralAttachmentId(fileId))throw new Error('CENTRAL_ATTACHMENT_REQUIRED');
+  return fetchCentralAttachmentBlob(fileId);
 }

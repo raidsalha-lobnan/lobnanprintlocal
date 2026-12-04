@@ -19,10 +19,13 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { createUnifiedDataLayer } from '../sync-next/boot';
 import {repositoryStartupNeedsManualAction,repositoryStartupRetryDelay} from '../sync-next/repositoryStartupRetry';
 import { secureLoginEnabled,getCurrentSessionActorId,getCurrentSessionProfile } from '../services/secureAuth';
-import { getBinaryAttachment } from '../utils/fileStorage';
+import {getBinaryAttachment,deleteBinaryAttachment,listBinaryAttachmentIds} from '../utils/fileStorage';
+import {cleanServerAcknowledgedOriginals} from '../services/attachmentLocalAckCleanup';
+import {patchInvoiceAttachment,type AttachmentPatch} from '../services/attachmentMetadataPatch';
 import {registeredSubCustomer,findSubCustomerForSale,normalizeSubCustomerName} from '../utils/subCustomerIdentity';
 import {stablePosJournalId,stablePosStockMovementFromSale} from '../utils/posPostingIdentity';
 import { uploadCentralAttachment } from '../services/centralAttachmentApi';
+import {directDriveConnected,isDirectOwnerUploadEnabled,restoreDirectOwnerConnection} from '../services/googleDriveDirect';
 import { prepareSecureInvoiceDescriptionEdit } from '../sync-next/invoiceEdits';
 import { UnifiedRepository } from '../sync-next/repository';
 import {appendProductionVersion} from '../sync-next/productionStandardCost';
@@ -463,7 +466,7 @@ interface AccountingContextType {
   recoverInvoicesFromAllBackups: () => Promise<{ success: boolean; message: string; recoveredCount: number }>;
   getInvoiceDeleteAuditLogs: (invoiceId?: string) => Promise<AuditLogEntry[]>;
   addInvoiceTechnicalNote: (invoiceId: string, text: string) => void;
-  addInvoiceItemAttachment: (invoiceId: string, itemIndexOrId: string | number, attachment: LineAttachment) => void;
+  addInvoiceItemAttachment: (invoiceId: string, itemIndexOrId: string | number, attachment: LineAttachment) => Promise<void>;
   updateInvoiceItemAttachment: (invoiceId: string, itemIndexOrId: string | number, attachmentId: string, attachment: LineAttachment) => void;
   removeInvoiceItemAttachment: (invoiceId: string, itemIndexOrId: string | number, attachmentId: string) => { success: boolean; message?: string };
   startInvoicePrinting: (invoiceId: string) => void;
@@ -7504,11 +7507,42 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
   };
 
+  // Serialize nonfinancial attachment metadata writes through the SAME
+  // durable PostgreSQL outbox as the invoice. Never update React state only:
+  // that would falsely mark a Drive upload as visible on other devices.
+  const attachmentMetadataQueueRef=React.useRef(new Map<string,Promise<void>>());
+  const enqueueInvoiceAttachmentPatch=(
+    invoiceId:string,itemIndexOrId:string|number,patch:AttachmentPatch
+  ):Promise<void>=>{
+    const previous=attachmentMetadataQueueRef.current.get(invoiceId)||Promise.resolve();
+    const work=previous.catch(()=>{}).then(async()=>{
+      const repo=unifiedRepoRef.current;
+      if(!repo)throw new Error('INVOICE_ATTACHMENT_DURABLE_REPOSITORY_UNAVAILABLE');
+      const key=recordKey('invoices',invoiceId);
+      const records=await repo.getVisibleByIds([{entity:'invoices',id:invoiceId}]);
+      const current=records[key]?.value as unknown as Invoice|null;
+      if(!current)throw new Error('INVOICE_ATTACHMENT_LOCAL_INVOICE_MISSING');
+      const next=patchInvoiceAttachment(current,{...patch,itemIndexOrId});
+      if(next===current)return;
+      await repo.put('invoices',invoiceId,
+        sanitizeLocalAccountingRecord(next) as JsonObject);
+    });
+    attachmentMetadataQueueRef.current.set(invoiceId,work);
+    void work.finally(()=>{
+      if(attachmentMetadataQueueRef.current.get(invoiceId)===work)
+        attachmentMetadataQueueRef.current.delete(invoiceId);
+    }).catch(()=>{});
+    return work;
+  };
+
   const addInvoiceItemAttachment = (
     invoiceId: string,
     itemIndexOrId: string | number,
     attachment: LineAttachment
   ) => {
+    const persisted=enqueueInvoiceAttachmentPatch(invoiceId,itemIndexOrId,{
+      mode:'add',itemIndexOrId,attachment
+    });
     setInvoices(prev => prev.map(inv => {
       if (inv.id !== invoiceId) return inv;
       const updatedItems = inv.items.map((item, idx) => {
@@ -7521,12 +7555,17 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
       return { ...inv, items: updatedItems };
     }));
+    return persisted;
   };
 
   const updateInvoiceItemAttachment = (
     invoiceId: string, itemIndexOrId: string | number,
-    attachmentId: string, attachment: LineAttachment
+    attachmentId: string, attachment: LineAttachment,
+    durableQueued=false
   ) => {
+    if(!durableQueued)void enqueueInvoiceAttachmentPatch(invoiceId,itemIndexOrId,{
+      mode:'update',itemIndexOrId,attachment
+    }).catch(()=>{ /* Preserve local original; never claim server acknowledgement. */ });
     setInvoices(prev => prev.map(inv => {
       if (inv.id !== invoiceId) return inv;
       const updatedItems = inv.items.map((item, idx) => {
@@ -7544,15 +7583,35 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }));
   };
 
+  // Restore a per-device, OS-encrypted Google owner grant on Windows without
+  // requiring the local accounting API to be reachable. Missing/expired grants
+  // leave the invoice's staged originals untouched until explicit consent.
+  useEffect(()=>{
+    if(!currentUser?.id)return;
+    const restore=()=>void restoreDirectOwnerConnection().catch(()=>{});
+    restore();
+    // Refresh per-device Google access without browser prompts when its
+    // OS-protected refresh grant exists; invoices never wait for this.
+    const timer=window.setInterval(restore,30*60*1000);
+    return ()=>window.clearInterval(timer);
+  },[currentUser?.id]);
+
   // One durable, program-wide retry path for offline invoice/workshop originals.
   // The binary stays in this device's IndexedDB until the central API confirms
   // cloud upload; only the nonfinancial file reference is updated afterwards.
   const attachmentUploadInFlightRef = React.useRef(new Set<string>());
+  const printOrdersUploadRef=React.useRef(printOrders);
+  printOrdersUploadRef.current=printOrders;
   const attachmentRetryAfterRef = React.useRef(new Map<string, number>());
   const attachmentSweepInFlightRef = React.useRef(false);
   useEffect(() => {
-    if (!isOnline || !secureLoginEnabled() || !currentUser?.id) return;
+    // Google upload is independent of whether the *local accounting server*
+    // is online. Keep the invoice locally, and retry its original Blob whenever
+    // internet access and this device's Google consent are available.
+    if (!currentUser?.id) return;
     const uploadPending = async () => {
+      if(!navigator.onLine)return;
+      if(isDirectOwnerUploadEnabled()&&!directDriveConnected())return;
       if (attachmentSweepInFlightRef.current) return;
       attachmentSweepInFlightRef.current = true;
       try {
@@ -7561,24 +7620,31 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         for (let itemIndex = 0; itemIndex < invoice.items.length; itemIndex++) {
           const attachments = invoice.items[itemIndex]?.attachments || [];
           for (const attachment of attachments) {
-            if (attachment.storageType !== 'local' || attachment.driveFileId || !attachment.localBlobId)
+            if (attachment.storageType !== 'local' || attachment.driveFileId)
               continue;
             if (attachmentUploadInFlightRef.current.has(attachment.id) ||
                 Date.now() < (attachmentRetryAfterRef.current.get(attachment.id) || 0))
               continue;
             // Files from another computer cannot be uploaded by this device.
-            const stored = await getBinaryAttachment(attachment.localBlobId);
+            const stored = await getBinaryAttachment(attachment.localBlobId || attachment.id);
             if (!stored?.blob) continue;
             attachmentUploadInFlightRef.current.add(attachment.id);
             try {
               const file = new File([stored.blob], attachment.name, {
                 type: attachment.type || stored.blob.type || 'application/octet-stream'
               });
-              const receipt = await uploadCentralAttachment(file);
-              updateInvoiceItemAttachment(invoice.id, itemIndex, attachment.id, {
-                ...attachment, driveFileId: receipt.fileId, storageType: 'drive',
-                data: undefined
+              const receipt = await uploadCentralAttachment(file,attachment.id);
+              const uploaded:LineAttachment={
+                ...attachment,driveFileId:receipt.fileId,storageType:'drive',
+                localBlobId:undefined,data:undefined
+              };
+              // The upload is complete only after its metadata is durable in
+              // the device's PostgreSQL outbox (not yet server-acknowledged).
+              await enqueueInvoiceAttachmentPatch(invoice.id,itemIndex,{
+                mode:'update',itemIndexOrId:itemIndex,attachment:uploaded
               });
+              updateInvoiceItemAttachment(invoice.id,itemIndex,
+                attachment.id,uploaded,true);
               attachmentRetryAfterRef.current.delete(attachment.id);
             } catch {
               // Never claim a failed upload is shared. Retry after a quiet interval
@@ -7590,14 +7656,91 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           }
         }
       }
+      // Standalone print orders also have item-level originals. They need
+      // the SAME queue as invoices, but only attachment metadata is revised:
+      // no payment, cost, journal or order status is changed.
+      for(const order of printOrders){
+        for(const item of order.items||[]){
+          for(const attachment of item.attachments||[]){
+            if(attachment.storageType!=='local'||attachment.driveFileId)continue;
+            if(attachmentUploadInFlightRef.current.has(attachment.id)||
+               Date.now()<(attachmentRetryAfterRef.current.get(attachment.id)||0))continue;
+            const stored=await getBinaryAttachment(attachment.localBlobId||attachment.id);
+            if(!stored?.blob)continue;
+            attachmentUploadInFlightRef.current.add(attachment.id);
+            try{
+              const file=new File([stored.blob],attachment.name,{
+                type:attachment.type||stored.blob.type||'application/octet-stream'
+              });
+              const receipt=await uploadCentralAttachment(file,attachment.id);
+              const latest=printOrdersUploadRef.current.find(o=>o.id===order.id);
+              if(!latest)continue;
+              let found=false;
+              const items=(latest.items||[]).map(line=>({
+                ...line,attachments:(line.attachments||[]).map(current=>{
+                  if(current.id!==attachment.id||current.driveFileId)return current;
+                  found=true;
+                  return {...current,driveFileId:receipt.fileId,storageType:'drive' as const,
+                    localBlobId:undefined,data:undefined};
+                })
+              }));
+              if(found){
+                printOrdersUploadRef.current=printOrdersUploadRef.current.map(
+                  o=>o.id===order.id?{...o,items}:o);
+                updatePrintOrder(order.id,{items});
+              }
+              attachmentRetryAfterRef.current.delete(attachment.id);
+            }catch{
+              attachmentRetryAfterRef.current.set(attachment.id,Date.now()+60000);
+            }finally{
+              attachmentUploadInFlightRef.current.delete(attachment.id);
+            }
+          }
+        }
+      }
       } finally {
         attachmentSweepInFlightRef.current = false;
       }
     };
     void uploadPending();
-    const retryTimer = window.setInterval(() => void uploadPending(), 60000);
-    return () => window.clearInterval(retryTimer);
-  }, [isOnline, currentUser?.id, invoices]);
+    const retryTimer=window.setInterval(()=>void uploadPending(),60000);
+    window.addEventListener('online',uploadPending);
+    window.addEventListener('lobnan-direct-drive-connected',uploadPending);
+    return ()=>{
+      window.clearInterval(retryTimer);
+      window.removeEventListener('online',uploadPending);
+      window.removeEventListener('lobnan-direct-drive-connected',uploadPending);
+    };
+  }, [currentUser?.id,invoices,printOrders]);
+
+  // Remove an original from this device ONLY after the authoritative
+  // PostgreSQL invoice record contains the exact Drive ID acknowledged by
+  // Google. When sync server is down the file stays preserved, not deleted.
+  const originalCleanupRunningRef=React.useRef(false);
+  useEffect(()=>{
+    if(!currentUser?.id||!secureLoginEnabled()||!isOnline)return;
+    const cleanup=async()=>{
+      if(originalCleanupRunningRef.current)return;
+      originalCleanupRunningRef.current=true;
+      try{
+        const knownOriginals=await listBinaryAttachmentIds();
+        if(!knownOriginals.size)return;
+        const config=getLocalSyncConfig();
+        const remote=new LocalHttpSyncTransport(config.url,config.token,config.workspace);
+        await cleanServerAcknowledgedOriginals({
+          invoices,printOrders,
+          resolve:keys=>remote.fetchRecordsById(keys),
+          localExists:async id=>knownOriginals.has(id),
+          removeLocal:id=>deleteBinaryAttachment(id)
+        });
+      }catch{
+        // No authoritative confirmation => retain every original.
+      }finally{originalCleanupRunningRef.current=false;}
+    };
+    void cleanup();
+    const timer=window.setInterval(()=>void cleanup(),180000);
+    return ()=>window.clearInterval(timer);
+  },[currentUser?.id,isOnline,invoices,printOrders]);
 
   const removeInvoiceItemAttachment = (
     invoiceId: string,
@@ -7605,6 +7748,11 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     attachmentId: string
   ): { success: boolean; message?: string } => {
     let result = { success: true, message: 'تم حذف المرفق بنجاح' };
+    const existing=invoices.find(x=>x.id===invoiceId)?.items.flatMap(
+      x=>x.attachments||[]).find(a=>a.id===attachmentId);
+    if(existing)void enqueueInvoiceAttachmentPatch(invoiceId,itemIndexOrId,{
+      mode:'remove',itemIndexOrId,attachment:existing
+    }).catch(()=>{ /* Do not delete local bytes while unacknowledged. */ });
     setInvoices(prev => prev.map(inv => {
       if (inv.id !== invoiceId) return inv;
       const updatedItems = inv.items.map((item, idx) => {

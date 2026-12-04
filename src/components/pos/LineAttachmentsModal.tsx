@@ -23,6 +23,8 @@ import { LineAttachment } from '../../types';
 import { saveBinaryAttachment, getBinaryAttachment, downloadBlobFile } from '../../utils/fileStorage';
 import { resizeAndCompressImage } from '../../utils/imageCompress';
 import {centralAttachmentStatus, uploadCentralAttachment, downloadCentralAttachment, isCentralAttachmentId} from '../../services/centralAttachmentApi';
+import {canOfferDirectGoogleConsent,connectDirectGoogleDrive,directDriveConnected,
+  prepareDirectGoogleConsent} from '../../services/googleDriveDirect';
 import { useAccounting } from '../../context/AccountingContext';
 
 interface LineAttachmentsModalProps {
@@ -61,7 +63,12 @@ export const LineAttachmentsModal: React.FC<LineAttachmentsModalProps> = ({
   useEffect(() => {
     const initialList = attachments || [];
     setItems(initialList);
-    if (isOpen) void centralAttachmentStatus().then(setIsDriveConnected).catch(() => setIsDriveConnected(false));
+    if (isOpen) {
+      void centralAttachmentStatus().then(setIsDriveConnected).catch(()=>setIsDriveConnected(false));
+      // Load GIS before the user clicks the connect button so browser popups
+      // remain associated with that explicit gesture.
+      if(canOfferDirectGoogleConsent())void prepareDirectGoogleConsent().catch(()=>{});
+    }
 
     // Restore any image data from IndexedDB if not in memory
     initialList.forEach(async (att) => {
@@ -86,12 +93,18 @@ export const LineAttachmentsModal: React.FC<LineAttachmentsModalProps> = ({
   const handleConnectDrive = async () => {
     setIsConnectingDrive(true);
     try {
+      if(canOfferDirectGoogleConsent()){
+        await connectDirectGoogleDrive();
+        setIsDriveConnected(true);
+        setCloudError(null);
+        return;
+      }
       const ready = await centralAttachmentStatus();
       setIsDriveConnected(ready);
-      setCloudError(ready ? null : 'خادم المرفقات غير جاهز');
+      setCloudError(ready ? null : 'خادم المرفقات غير متاح. لا يوجد تفويض مباشر مهيأ لهذا الجهاز.');
     } catch {
       setIsDriveConnected(false);
-      setCloudError('تعذر الاتصال بخادم المرفقات. تحقق من الإنترنت وتسجيل الدخول.');
+      setCloudError('تعذر تفويض Google على هذا الجهاز. تأكد من اختيار الحساب الذي له صلاحية ملفات المطبعة.');
     } finally {
       setIsConnectingDrive(false);
     }
@@ -100,8 +113,8 @@ export const LineAttachmentsModal: React.FC<LineAttachmentsModalProps> = ({
   // Pending local originals remain on the originating device until a verified receipt
   // is returned by the central server. Retrying never marks a file as synced early.
   const retryAttachmentUpload = async (att: LineAttachment) => {
-    if (att.driveFileId || !att.localBlobId) return;
-    const stored = await getBinaryAttachment(att.localBlobId);
+    if (att.driveFileId || !(att.localBlobId || att.storageType === 'local')) return;
+    const stored = await getBinaryAttachment(att.localBlobId || att.id);
     if (!stored?.blob) {
       setCloudError('الملف المحلي غير موجود على هذا الجهاز. يرجى إرفاق الأصل مجددًا.');
       return;
@@ -109,7 +122,7 @@ export const LineAttachmentsModal: React.FC<LineAttachmentsModalProps> = ({
     setUploadingFiles(prev => ({...prev, [att.id]: {name: att.name, progress: 10}}));
     try {
       const file = new File([stored.blob], att.name, {type: att.type || stored.blob.type || 'application/octet-stream'});
-      const receipt = await uploadCentralAttachment(file);
+      const receipt = await uploadCentralAttachment(file,att.id);
       setItems(prev => prev.map(item => item.id === att.id
         ? {...item, driveFileId: receipt.fileId, storageType: 'drive', data: undefined}
         : item));
@@ -130,32 +143,22 @@ export const LineAttachmentsModal: React.FC<LineAttachmentsModalProps> = ({
       const attId = 'att-' + crypto.randomUUID();
       setUploadingFiles(prev => ({...prev, [attId]: {name: file.name, progress: 10}}));
       try {
-        // Offline retention is lossless, but it is NOT a cloud upload receipt.
+        // Only stage the ORIGINAL bytes in device-local IndexedDB.
+        // After the invoice is saved, AccountingContext owns the durable
+        // background upload; closing this modal never aborts or loses it.
         await saveBinaryAttachment(attId, file, file.name, file.type);
         const attachment: LineAttachment = {
-          id: attId, name: file.name, size: file.size,
-          type: file.type || 'application/octet-stream',
-          localBlobId: attId, storageType: 'local',
-          uploadedAt: new Date().toLocaleTimeString('ar-SA'),
-          uploadedBy: currentUser?.fullName || currentUser?.username || '',
-          uploadedByUserId: currentUser?.id, isOriginal: true
+          id:attId,name:file.name,size:file.size,
+          type:file.type||'application/octet-stream',
+          storageType:'local',
+          uploadedAt:new Date().toLocaleTimeString('ar-SA'),
+          uploadedBy:currentUser?.fullName||currentUser?.username||'',
+          uploadedByUserId:currentUser?.id,isOriginal:true
         };
-        setItems(prev => [...prev, attachment]);
-        if (!navigator.onLine) {
-          setCloudError('لا يوجد اتصال. المرفق محفوظ على هذا الجهاز فقط، ولم يُرفع بعد.');
-          continue;
-        }
-        try {
-          const receipt = await uploadCentralAttachment(file);
-          setItems(prev => prev.map(item => item.id === attId
-            ? {...item, driveFileId: receipt.fileId, storageType: 'drive'} : item));
-          setIsDriveConnected(true);
-          setCloudError(null);
-        } catch {
-          setCloudError('تعذر رفع أحد المرفقات. بقي على هذا الجهاز فقط؛ أعد المحاولة قبل الاعتماد عليه من جهاز آخر.');
-        }
+        setItems(prev=>[...prev,attachment]);
+        setCloudError('المرفق محفوظ مؤقتاً على هذا الجهاز؛ احفظ الفاتورة الآن، وسيُرفع في الخلفية ثم يُزامَن معرّفه فقط.');
       } catch {
-        setCloudError('تعذر حفظ المرفق. لم تتم إضافته إلى الفاتورة.');
+        setCloudError('تعذر حفظ أصل الملف مؤقتاً على هذا الجهاز. لم يُضف إلى الفاتورة.');
       } finally {
         setUploadingFiles(prev => {
           const next = {...prev}; delete next[attId]; return next;
@@ -166,17 +169,26 @@ export const LineAttachmentsModal: React.FC<LineAttachmentsModalProps> = ({
   };
 
   const handleDownloadAttachment = async (att: LineAttachment) => {
-    // Server-managed files must be available from any authorized device.
+    // Distinct gd3_ references use Google directly; legacy att_UUID files
+    // still require the original encrypted local API. Never use a thumbnail.
     if (isCentralAttachmentId(att.driveFileId)) {
       try {
         await downloadCentralAttachment(att.driveFileId!, att.name);
       } catch {
-        setCloudError('تعذر تنزيل المرفق من الخادم؛ يرجى التحقق من الاتصال والصلاحيات.');
+        if(att.localBlobId){
+          const saved=await getBinaryAttachment(att.localBlobId);
+          if(saved?.blob){
+            downloadBlobFile(saved.blob,att.name);
+            setCloudError('تعذر تنزيل الأصل من التخزين؛ نُزلت النسخة المحلية الأصلية على هذا الجهاز.');
+            return;
+          }
+        }
+        setCloudError('تعذر تحميل الملف الأصلي. تحقق من تفويض Google وصلاحية الوصول إلى الملف أو من اتصال الخادم للمرفقات القديمة.');
       }
       return;
     }
-    if (att.localBlobId) {
-      const stored = await getBinaryAttachment(att.localBlobId);
+    if (att.localBlobId || att.storageType === 'local') {
+      const stored = await getBinaryAttachment(att.localBlobId || att.id);
       if (stored?.blob) {
         downloadBlobFile(stored.blob, att.name);
         return;
@@ -252,12 +264,13 @@ export const LineAttachmentsModal: React.FC<LineAttachmentsModalProps> = ({
 
   const handleSaveAndClose = () => {
     if (Object.keys(uploadingFiles).length) {
-      setCloudError('جارٍ رفع المرفقات، لم يكتمل تأكيد السحابة بعد.');
+      // Only a local IndexedDB write is awaited, NEVER the cloud transfer.
+      setCloudError('جارٍ حفظ أصل الملف مؤقتاً على الجهاز؛ أعد الحفظ بعد اكتمال النسخ المحلي.');
       return;
     }
-    if (items.some(att => att.storageType === 'local' && !att.driveFileId)) {
-      if (!window.confirm('توجد مرفقات لم تُرفع إلى السحابة؛ لن تتوفر من الأجهزة الأخرى حتى إعادة المحاولة. هل تريد الاحتفاظ بها محليًا؟')) return;
-    }
+    // The invoice can be saved and closed with pending attachments.
+    // The program-wide background worker uploads them independently.
+    // Other devices receive the verified Google ID only after success.
     onSaveAttachments(items);
     onClose();
   };
@@ -319,14 +332,16 @@ export const LineAttachmentsModal: React.FC<LineAttachmentsModalProps> = ({
           </button>
         </div>
 
-        {/* Unified cloud storage status: no individual Google accounts are needed. */}
+        {/* Direct Google consent is per device, never a copied server refresh token. */}
         <div className="bg-slate-800 text-white px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
           <span className={isDriveConnected ? 'text-emerald-300' : 'text-amber-300'}>
-            {isDriveConnected ? 'المرفقات متصلة بالخادم المركزي المشفّر' : 'خادم المرفقات غير متاح؛ تحقق من الاتصال'}
+            {directDriveConnected() ? 'Google Drive متصل مباشرة من هذا الجهاز؛ لا يحتاج خادم المطبعة' :
+              isDriveConnected ? 'خادم المرفقات متاح؛ الرفع يمر عبر الخادم حتى تُفعّل Google مباشرة' :
+              'المرفقات محلية إلى حين اتصال Google مباشرة أو عودة خادم المطبعة'}
           </span>
           <button type="button" disabled={isConnectingDrive} onClick={handleConnectDrive}
             className="rounded-lg bg-blue-700 px-3 py-1.5 text-white disabled:opacity-50">
-            {isConnectingDrive ? 'جارٍ الفحص' : 'فحص الاتصال'}
+            {isConnectingDrive ? 'جارٍ الربط...' : canOfferDirectGoogleConsent() ? 'تفويض Google على هذا الجهاز' : 'فحص الخادم'}
           </button>
         </div>
         {cloudError && <div role="alert" className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-950">{cloudError}</div>}
@@ -368,7 +383,7 @@ export const LineAttachmentsModal: React.FC<LineAttachmentsModalProps> = ({
                 انقر لاختيار ملفات أو اسحب وأفلت ملفات الطباعة والتصاميم هنا (يمكن إرفاق أكثر من ملف للبند)
               </div>
               <div className="text-xs text-slate-600 font-medium">
-                يتم رفع الملفات مباشرة إلى Google Drive وحفظها بجودتها الأصلية بدون أي ضغط
+                تُرفع الملفات الأصلية دون ضغط؛ يتحقق البرنامج من سلامة النسخة السحابية قبل تأكيدها.
               </div>
               {/* Badges for Supported Print Formats */}
               <div className="flex flex-wrap items-center justify-center gap-1.5 mt-1">
