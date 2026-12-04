@@ -5,9 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import {RcloneDriveStorage} from './rclone-drive-storage.mjs';
 import {permittedReturnOrigin} from './drive-owner-return-url.mjs';
+import {createInitialRcloneConfig} from './rclone-first-install.mjs';
 
-// A deliberately separate web consent flow for the EXISTING encrypted rclone
-// remote. The old DriveStorage OAuth flow must never replace the crypt remote.
+// Web OAuth for the established encrypted remote or a genuinely fresh installation.
+// Never replace existing crypt keys or bypass historical-backup checks for a bound account.
 // Tokens are consumed server-side, never sent to browsers, Telegram or logs.
 const TTL=10*60*1000;
 const fullDriveScope='https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/userinfo.email';
@@ -105,13 +106,17 @@ export class RcloneOwnerWebOAuth {
     return !!(this.env.LOBNAN_RCLONE_WEB_OAUTH_ENABLED==='1'&&
       this.env.GOOGLE_OAUTH_CLIENT_ID&&this.env.GOOGLE_OAUTH_CLIENT_SECRET&&
       (!this.env.GOOGLE_DRIVE_OWNER_EMAIL||validEmail(this.env.GOOGLE_DRIVE_OWNER_EMAIL))&&
-      this.callbackUrl()&&fsSync.existsSync(this.configPath)&&
+      this.callbackUrl()&&
       (this.executable==='rclone'||fsSync.existsSync(this.executable)));
   }
   async ready(){
     if(!this.configured())return false;
     try{
-      const config=await this.store.readFile(this.configPath,'utf8');
+      const config=await this.store.readFile(this.configPath,'utf8').catch(error=>{
+        if(error?.code==='ENOENT')return null;
+        throw error;
+      });
+      if(config===null)return true; // first installation, no account has ever been bound
       updateRcloneDriveConfig(config,'test-client','test-secret',{access_token:'test'});
       return true;
     }catch{return false;}
@@ -200,15 +205,26 @@ export class RcloneOwnerWebOAuth {
       expiry:new Date(this.now()+Math.max(60,Number(token.expires_in)||3600)*1000).toISOString()
     };
   }
-  async verifyCandidate(configFile){
+  async verifyCandidate(configFile,{initial=false}={}){
     const flags=['--config',configFile,'--timeout','30s','--contimeout','10s',
       '--retries','1','--low-level-retries','1'];
+    if(initial){
+      // A new customer has no historical backups. Create the application's
+      // encrypted folders on their Google Drive without touching any old account.
+      for(const folder of ['lobnan-encrypted:','lobnan-encrypted:attachments',
+        'lobnan-encrypted:backups']){
+        await this.runner.run(['mkdir',folder,...flags],{maxBytes:4096});
+      }
+    }
     const list=await this.runner.run([
       'lsf','lobnan-encrypted:','--files-only','--max-depth','1',...flags
     ],{maxBytes:1024*1024});
-    // The Windows hourly task puts encrypted PostgreSQL .dump files at root.
-    // Checking a non-existent /backups folder falsely rejects a valid grant.
-    if(!String(list).split(/\r?\n/).some(name=>name.trim().endsWith('.dump')))
+    // Old installations must prove access to their historical encrypted dumps.
+    // Only a never-initialized installation may start with an empty Drive folder.
+    const names=Buffer.from(list).toString('utf8').split(/\r?\n/).filter(Boolean);
+    if(initial&&names.length)
+      throw safeError('GOOGLE_OWNER_NEW_FOLDER_NOT_EMPTY',409);
+    if(!initial&&!names.some(name=>name.trim().endsWith('.dump')))
       throw safeError('GOOGLE_OWNER_EXISTING_BACKUPS_NOT_FOUND',409);
     const marker='lobnan-encrypted:attachments/att_'+crypto.randomUUID();
     const expected=Buffer.from('lobnan-original-verification-'+crypto.randomUUID(),'utf8');
@@ -221,6 +237,7 @@ export class RcloneOwnerWebOAuth {
     }finally{
       await this.runner.run(['deletefile',marker,...flags],{maxBytes:4096}).catch(()=>{});
     }
+    return {existingBackupsFound:!initial};
   }
   async callback({state,code}){
     if(typeof state!=='string'||!/^lbr_[a-zA-Z0-9_-]{35,100}$/.test(state)||
@@ -235,28 +252,51 @@ export class RcloneOwnerWebOAuth {
     if(identity.email_verified!==true||
       (entry.email&&canonicalEmail(identity.email)!==entry.email))
       throw safeError('GOOGLE_OWNER_WRONG_GOOGLE_ACCOUNT',403);
-    const original=await this.store.readFile(this.configPath,'utf8');
-    const updated=updateRcloneDriveConfig(original,
-      this.env.GOOGLE_OAUTH_CLIENT_ID,this.env.GOOGLE_OAUTH_CLIENT_SECRET,token);
+    const original=await this.store.readFile(this.configPath,'utf8').catch(error=>{
+      if(error?.code==='ENOENT')return null;
+      throw error;
+    });
+    const initial=original===null;
+    const updated=initial
+      ?await createInitialRcloneConfig({
+        clientId:this.env.GOOGLE_OAUTH_CLIENT_ID,
+        clientSecret:this.env.GOOGLE_OAUTH_CLIENT_SECRET,token,runner:this.runner
+      })
+      :updateRcloneDriveConfig(original,
+        this.env.GOOGLE_OAUTH_CLIENT_ID,this.env.GOOGLE_OAUTH_CLIENT_SECRET,token);
     const temp=this.configPath+'.pending-'+crypto.randomUUID();
     const backup=this.configPath+'.before-web-consent-'+new Date(this.now()).toISOString()
       .replace(/[^0-9]/g,'').slice(0,14)+'.bak';
+    if(initial)await this.store.mkdir(path.dirname(this.configPath),
+      {recursive:true,mode:0o700});
     await this.store.writeFile(temp,updated,{encoding:'utf8',mode:0o600,flag:'wx'});
     let applied=false;
     try{
-      await this.verifyCandidate(temp);
-      // Do not replace a config that changed during Google login/verification.
-      if(sha(await this.store.readFile(this.configPath,'utf8'))!==sha(original))
-        throw safeError('RCLONE_CONFIG_CHANGED_RETRY',409);
-      await this.store.copyFile(this.configPath,backup);
-      await this.store.chmod(backup,0o600).catch(()=>{});
-      await this.store.rename(temp,this.configPath);
-      applied=true;
-      // The scheduled backup and attachment server both use this config;
-      // no change to encrypted remote path or key has been made.
+      const verified=await this.verifyCandidate(temp,{initial});
+      if(initial){
+        // Atomic create-only: never overwrite an installation that another
+        // consent operation initialized while the Google popup was open.
+        try{await this.store.link(temp,this.configPath);}
+        catch(error){
+          if(error?.code==='EEXIST')throw safeError('RCLONE_CONFIG_CHANGED_RETRY',409);
+          throw error;
+        }
+        applied=true;
+        await this.store.unlink(temp);
+      }else{
+        // Historical account changes still require access to old encrypted
+        // backups, and preserve the original crypt keys and remote location.
+        if(sha(await this.store.readFile(this.configPath,'utf8'))!==sha(original))
+          throw safeError('RCLONE_CONFIG_CHANGED_RETRY',409);
+        await this.store.copyFile(this.configPath,backup);
+        await this.store.chmod(backup,0o600).catch(()=>{});
+        await this.store.rename(temp,this.configPath);
+        applied=true;
+      }
       this.lastVerifiedAt=this.now();
       this.lastLinkedEmail=canonicalEmail(identity.email);
-      return {ok:true,verifiedOriginalBytes:true,existingBackupsFound:true};
+      return {ok:true,verifiedOriginalBytes:true,
+        existingBackupsFound:verified.existingBackupsFound,newInstallation:initial};
     }finally{
       if(!applied)await this.store.unlink(temp).catch(()=>{});
     }

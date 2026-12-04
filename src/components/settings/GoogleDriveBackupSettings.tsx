@@ -54,7 +54,7 @@ export const GoogleDriveBackupSettings: React.FC = () => {
     const url=new URL(window.location.href);
     const result=url.searchParams.get('driveConsent');
     if(result==='ok')setNotice({type:'info',
-      text:'قُبل تفويض Google بعد فحص الوصول إلى النسخ القديمة والمرفق التجريبي. تحقّق من حالة الرفع الدوري قبل اعتماد النسخ السحابية.'});
+      text:'اكتمل تفويض Google بعد التحقق من الحساب والمرفق التجريبي. في أول ربط أُنشئت مجلدات Drive المشفّرة تلقائياً. تحقّق من الرفع الدوري للنسخ الاحتياطية بصورة مستقلة.'});
     else if(result==='failed')setNotice({type:'error',
       text:'لم يكتمل التفويض أو فشل التحقق من المساحة القديمة. لم تُستبدل إعدادات التخزين الحالية.'});
     if(result==='ok'||result==='failed'){
@@ -273,7 +273,7 @@ export const GoogleDriveBackupSettings: React.FC = () => {
         </h3>
         <p className="mb-2 text-xs text-slate-600">
           أدخل أي بريد لحساب Google تريد اعتماده، ثم وافق عبر صفحة Google الرسمية.
-          لن تتغير مساحة التخزين إلا بعد التحقق من الحساب والنسخ القديمة ورفع ملف أصلي واسترجاعه.
+          في أول ربط تُنشأ مساحة التخزين المشفّرة ومجلدات المرفقات والنسخ تلقائياً بعد موافقة Google. عند إعادة الربط تُحمى النسخ القديمة ويُختبر رفع مرفق أصلي واسترجاعه.
         </p>
         <label htmlFor="lobnan-drive-owner-email" className="mb-1 block font-semibold text-slate-800">
           البريد الإلكتروني لحساب التخزين
