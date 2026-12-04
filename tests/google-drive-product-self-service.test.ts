@@ -35,3 +35,11 @@ test('callback returns to the verified application origin instead of a hardcoded
   assert.match(server, /driveConsentReturnUrl/);
   assert.doesNotMatch(server, /location:'https:\/\/lobnanprintlocal\.vercel\.app/);
 });
+
+test('web consent stays enabled while a Windows-only owner authorization task is running', () => {
+  const page = source('src/components/settings/GoogleDriveBackupSettings.tsx');
+  assert.match(page, /\(ownerDrive\?\.running\|\|!ownerDrive\?\.available\)/);
+  assert.match(page, /!\(webOwner\?\.ownerOAuthReady&&webOwner\.backend==='encrypted-rclone'\)/);
+  assert.doesNotMatch(page, /disabled=\{startingWebOwner\|\|launchingOwner\|\|ownerDrive\?\.running/);
+  assert.match(page, /webOwner\?\.ownerOAuthReady&&webOwner\.backend==='encrypted-rclone'[\s\S]{0,100}\?startWebOwnerConsent\(\):startOwnerConsent\(\)/);
+});

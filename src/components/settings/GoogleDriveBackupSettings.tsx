@@ -288,8 +288,9 @@ export const GoogleDriveBackupSettings: React.FC = () => {
             webOwner?.ownerOAuthReady&&webOwner.backend==='encrypted-rclone'
               ?startWebOwnerConsent():startOwnerConsent()
           )}
-            disabled={startingWebOwner||launchingOwner||ownerDrive?.running||
-              !(webOwner?.ownerOAuthReady&&webOwner.backend==='encrypted-rclone')&&!ownerDrive?.available}
+            disabled={startingWebOwner||launchingOwner||
+              (!(webOwner?.ownerOAuthReady&&webOwner.backend==='encrypted-rclone')&&
+                (ownerDrive?.running||!ownerDrive?.available))}
             className="rounded-md bg-indigo-700 px-3 py-2 font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
             {startingWebOwner||launchingOwner?'جارٍ بدء التفويض...':'ربط الحساب والتحقق الفعلي'}
           </button>
