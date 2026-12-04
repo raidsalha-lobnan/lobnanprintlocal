@@ -4,12 +4,16 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import {spawnSync} from 'node:child_process';
 import {RcloneDriveStorage} from '../rclone-drive-storage.mjs';
 import {createInitialRcloneConfig} from '../rclone-first-install.mjs';
 
 const executable=process.env.LOBNAN_RCLONE_PATH||
   (process.platform==='win32'?'D:\\LobnanData\\tools\\rclone\\rclone.exe':'rclone');
-const installed=executable==='rclone'||fs.existsSync(executable);
+// The Linux CI runner does not ship rclone. Run the integration when installed;
+// all other first-install behavior is covered by dependency-free unit tests.
+const installed=fs.existsSync(executable)||
+  spawnSync(executable,['version'],{stdio:'ignore',timeout:2000}).status===0;
 
 test('first install crypt secrets and folder names are accepted by a real rclone', {skip:!installed},async()=>{
   const dir=await fsp.mkdtemp(path.join(os.tmpdir(),'lobnan-new-drive-crypt-'));
