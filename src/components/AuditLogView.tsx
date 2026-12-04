@@ -2,7 +2,6 @@ import {ReportPdfButton} from './common/ReportPdfButton';
 import React, { useState, useMemo } from 'react';
 import { DateInput } from '../components/common/DateInput';
 import { useAccounting } from '../context/AccountingContext';
-import { ApiRequestLogsModal } from './ApiRequestLogsModal';
 import {
   History,
   Search,
@@ -62,7 +61,6 @@ export const AuditLogView: React.FC = () => {
   } = useAccounting();
 
   const [activeViewTab, setActiveViewTab] = useState<'audit_logs' | 'sync_statement'>('audit_logs');
-  const [showApiLogsModal, setShowApiLogsModal] = useState(false);
 
   // Aggregate operations into chronological audit log entries
   const allLogs = useMemo(() => {
@@ -73,16 +71,16 @@ export const AuditLogView: React.FC = () => {
       const itemsCount = inv.items?.length || 0;
       list.push({
         id: `inv-${inv.id}`,
-        timestamp: inv.createdAt || `${inv.date || '2026-09-01'}T10:00:00Z`,
-        date: inv.date || '2026-09-01',
-        time: inv.time || '10:00',
+        timestamp: inv.createdAt || inv.date || '',
+        date: inv.date || inv.createdAt?.slice(0,10) || '',
+        time: inv.time || (inv.createdAt?.includes('T') ? inv.createdAt.slice(11,16) : '—'),
         category: 'sales',
         categoryLabel: 'المبيعات والكاشير',
         actionType: 'إصدار فاتورة بيع',
         documentNumber: inv.invoiceNumber || 'INV',
-        userName: inv.cashierName || 'كاشير المبيعات',
-        userRole: 'كاشير',
-        branchName: inv.branch || 'الفرع الرئيسي',
+        userName: inv.cashierName || '—',
+        userRole: '—',
+        branchName: inv.branch || '—',
         details: `فاتورة بيع للعميل: ${inv.customerName || 'عميل'} - عدد الأصناف: ${itemsCount}`,
         amount: inv.totalAmount ?? (inv as any).total ?? 0
       });
@@ -92,16 +90,16 @@ export const AuditLogView: React.FC = () => {
     (salesReturns || []).forEach(ret => {
       list.push({
         id: `sret-${ret.id}`,
-        timestamp: ret.createdAt || `${ret.date || '2026-09-01'}T12:00:00Z`,
-        date: ret.date || '2026-09-01',
-        time: ret.time || '12:00',
+        timestamp: ret.createdAt || ret.date || '',
+        date: ret.date || ret.createdAt?.slice(0,10) || '',
+        time: ret.time || (ret.createdAt?.includes('T') ? ret.createdAt.slice(11,16) : '—'),
         category: 'sales',
         categoryLabel: 'المبيعات والكاشير',
         actionType: 'إشعار دائن (مرتجع مبيعات)',
         documentNumber: ret.returnNumber || 'SR',
-        userName: ret.approvedBy || 'مسؤول المبيعات',
-        userRole: 'محاسب مبيعات',
-        branchName: ret.branchName || 'الفرع الرئيسي',
+        userName: ret.approvedBy || '—',
+        userRole: '—',
+        branchName: ret.branchName || '—',
         details: `مرتجع مبيعات للعميل: ${ret.customerName || 'عميل'} - السبب: ${ret.reason || 'إرجاع أصناف'}`,
         amount: ret.totalAmount ?? (ret as any).total ?? 0
       });
@@ -111,16 +109,16 @@ export const AuditLogView: React.FC = () => {
     (purchases || []).forEach(pur => {
       list.push({
         id: `pur-${pur.id}`,
-        timestamp: pur.createdAt || `${pur.date || '2026-09-01'}T09:00:00Z`,
-        date: pur.date || '2026-09-01',
-        time: '09:00',
+        timestamp: pur.createdAt || pur.date || '',
+        date: pur.date || pur.createdAt?.slice(0,10) || '',
+        time: pur.createdAt?.includes('T') ? pur.createdAt.slice(11,16) : '—',
         category: 'purchases',
         categoryLabel: 'المشتريات والمصروفات',
         actionType: 'تسجيل فاتورة شراء',
         documentNumber: pur.invoiceNumber || 'PUR',
-        userName: pur.createdBy || 'أمين المشتريات',
-        userRole: 'مسؤول المشتريات',
-        branchName: pur.branchId || 'الفرع الرئيسي',
+        userName: pur.createdBy || '—',
+        userRole: '—',
+        branchName: pur.branchId || '—',
         details: `فاتورة توريد خامات من المورد: ${pur.supplierName || 'مورد'}`,
         amount: (pur as any).totalAmount ?? pur.total ?? 0
       });
@@ -130,16 +128,16 @@ export const AuditLogView: React.FC = () => {
     (purchaseReturns || []).forEach(pret => {
       list.push({
         id: `pret-${pret.id}`,
-        timestamp: pret.createdAt || `${pret.date || '2026-09-01'}T11:00:00Z`,
-        date: pret.date || '2026-09-01',
-        time: '11:00',
+        timestamp: pret.createdAt || pret.date || '',
+        date: pret.date || pret.createdAt?.slice(0,10) || '',
+        time: pret.createdAt?.includes('T') ? pret.createdAt.slice(11,16) : '—',
         category: 'purchases',
         categoryLabel: 'المشتريات والمصروفات',
         actionType: 'مرتجع مشتريات لمورد',
         documentNumber: pret.returnNumber || 'PR',
-        userName: pret.createdBy || 'أمين المشتريات',
-        userRole: 'مسؤول المشتريات',
-        branchName: 'الفرع الرئيسي',
+        userName: pret.createdBy || '—',
+        userRole: '—',
+        branchName: '—',
         details: `إرجاع خامات للمورد: ${pret.supplierName || 'مورد'} - السبب: ${pret.reason || 'مرتجع خامات'}`,
         amount: (pret as any).totalAmount ?? pret.total ?? 0
       });
@@ -150,16 +148,16 @@ export const AuditLogView: React.FC = () => {
       const isReceipt = v.type === 'receipt';
       list.push({
         id: `vouch-${v.id}`,
-        timestamp: `${v.date || '2026-09-01'}T14:00:00Z`,
-        date: v.date || '2026-09-01',
-        time: '14:00',
+        timestamp: v.date || '',
+        date: v.date || '',
+        time: '—',
         category: 'finance',
         categoryLabel: 'المالية والخزائن',
         actionType: isReceipt ? 'تحرير سند قبض' : 'تحرير سند صرف',
         documentNumber: v.voucherNumber || 'VOUCH',
-        userName: 'المدير المالي',
-        userRole: 'محاسب عام',
-        branchName: 'الفرع الرئيسي',
+        userName: '—',
+        userRole: '—',
+        branchName: '—',
         details: `${isReceipt ? 'قبض من:' : 'صرف إلى:'} ${v.partyName || ''} (${v.description || ''})`,
         amount: v.amount || 0
       });
@@ -169,15 +167,15 @@ export const AuditLogView: React.FC = () => {
     (warehouseOperations || []).forEach(op => {
       list.push({
         id: `whop-${op.id}`,
-        timestamp: op.createdAt || `${op.date || '2026-09-01'}T15:00:00Z`,
-        date: op.date || '2026-09-01',
-        time: op.time || '15:00',
+        timestamp: op.createdAt || op.date || '',
+        date: op.date || op.createdAt?.slice(0,10) || '',
+        time: op.time || (op.createdAt?.includes('T') ? op.createdAt.slice(11,16) : '—'),
         category: 'inventory',
         categoryLabel: 'المخازن والأصناف',
         actionType: `عملية مخزنية (${op.operationType || 'حركة'})`,
         documentNumber: op.documentNumber || 'WH',
-        userName: op.createdBy || 'أمين المستودع',
-        userRole: 'أمين مستودع',
+        userName: op.createdBy || '—',
+        userRole: '—',
         branchName: op.branchId ? (branches?.find(b => b.id === op.branchId)?.name || op.branchId) : 'الفرع الرئيسي',
         details: `${op.sourceWarehouseName || 'المستودع'} - ${op.reason || 'حركة صنف'}`,
         amount: op.totalValue || 0
@@ -190,16 +188,16 @@ export const AuditLogView: React.FC = () => {
       const employeesNum = sheetItems.length || sheet.employeesCount || 0;
       list.push({
         id: `pay-${sheet.id}`,
-        timestamp: sheet.createdAt ? `${sheet.createdAt}T16:00:00Z` : `${sheet.disbursedAt || '2026-09-01'}T16:00:00Z`,
-        date: sheet.createdAt || sheet.disbursedAt || (sheet as any).periodMonth || '2026-09-01',
-        time: '16:00',
+        timestamp: sheet.createdAt || sheet.disbursedAt || '',
+        date: (sheet.createdAt || sheet.disbursedAt || (sheet as any).periodMonth || '').slice(0,10),
+        time: sheet.createdAt?.includes('T') ? sheet.createdAt.slice(11,16) : '—',
         category: 'payroll',
         categoryLabel: 'الموارد البشرية',
         actionType: sheet.status === 'approved' ? 'اعتماد مسير رواتب' : 'مسودة مسير رواتب',
         documentNumber: sheet.sheetNumber || 'PR',
-        userName: 'مدير الموارد البشرية',
-        userRole: 'مدير شؤون الموظفين',
-        branchName: 'الفرع الرئيسي',
+        userName: '—',
+        userRole: '—',
+        branchName: '—',
         details: `مسير رواتب (${sheet.title || sheet.period || ''}) - لعدد ${employeesNum} موظف`,
         amount: sheet.totalNet || 0
       });
@@ -209,16 +207,16 @@ export const AuditLogView: React.FC = () => {
     (journalEntries || []).forEach(je => {
       list.push({
         id: `je-${je.id}`,
-        timestamp: je.createdAt || `${je.date || '2026-09-01'}T13:00:00Z`,
-        date: je.date || '2026-09-01',
-        time: '13:00',
+        timestamp: je.createdAt || je.date || '',
+        date: je.date || je.createdAt?.slice(0,10) || '',
+        time: je.createdAt?.includes('T') ? je.createdAt.slice(11,16) : '—',
         category: 'finance',
         categoryLabel: 'المالية والخزائن',
         actionType: je.referenceType === 'debt_clearing' ? 'مقاصة عميل ومورد' : 'قيد يومية محاسبي',
         documentNumber: je.entryNumber || 'JE',
-        userName: je.createdByName || 'المحاسب المالي',
-        userRole: 'مدقق حسابات',
-        branchName: 'الفرع الرئيسي',
+        userName: je.createdByName || '—',
+        userRole: '—',
+        branchName: '—',
         details: je.description || 'تسجيل قيد محاسبي',
         amount: je.totalDebit || 0
       });
@@ -253,7 +251,12 @@ export const AuditLogView: React.FC = () => {
     });
   }, [allLogs, categoryFilter, fromDate, toDate, searchQuery]);
 
-  // Export CSV
+  // Spreadsheet-safe CSV quoting: descriptions and user-entered fields must never become formulas.
+  const csvCell = (value: string | number) => {
+    const raw = String(value ?? '');
+    const safe = typeof value === 'string' && /^[\t\r\n ]*[=+@-]/.test(value) ? "'" + raw : raw;
+    return '"' + safe.replace(/"/g, '""') + '"';
+  };
   const handleExportCSV = () => {
     const headers = ['التاريخ', 'الوقت', 'التصنيف', 'نوع العملية', 'رقم المستند', 'المستخدم', 'الدور', 'الفرع', 'التفاصيل', 'المبلغ'];
     const rows = filteredLogs.map(l => [
@@ -265,10 +268,10 @@ export const AuditLogView: React.FC = () => {
       l.userName,
       l.userRole,
       l.branchName,
-      `"${l.details.replace(/"/g, '""')}"`,
+      l.details,
       l.amount || 0
     ]);
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const csvContent = '\uFEFF' + [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -320,7 +323,7 @@ export const AuditLogView: React.FC = () => {
   }
 
   return (
-    <div data-pdf-document className="space-y-4" dir="rtl">
+    <div data-pdf-document className="space-y-2" dir="rtl">
       {/* Navigation Switcher Tabs */}
       <div className="bg-white p-1.5 rounded-xl border border-slate-300 shadow-xs flex items-center gap-1.5 print:hidden">
         <button
@@ -340,91 +343,42 @@ export const AuditLogView: React.FC = () => {
       </div>
 
       {/* Top Header */}
-      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-white p-2 rounded-lg border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-2">
         <div>
           <div className="flex items-center gap-2">
             <span className="p-2 bg-slate-100 text-slate-700 rounded-lg">
               <History className="w-5 h-5" />
             </span>
-            <h1 className="text-xl font-bold text-slate-800">سجل العمليات والرقابة الداخلية (Audit Trail)</h1>
+            <h1 className="text-xl font-bold text-slate-800">حركات المستندات المسجلة</h1>
           </div>
           <p className="text-[10px] text-slate-400 font-light mt-1">
-            توثيق لحظي وتاريخي شامل لكافة الحركات المالية والفواتير وسندات القبض والصرف وحركات المخزون والمستخدمين
+            عرض تجميعي من المستندات الظاهرة على الجهاز، وليس سجلاً خادمياً غير قابل للتعديل. يُعرض «—» عندما لا يسجل المستند الوقت أو المنفذ.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setShowApiLogsModal(true)}
-            className="bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs px-3.5 py-2.5 rounded-lg flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer border border-slate-700"
-            title="تقرير طلبات API وخطأ 405"
-          >
-            <Activity className="w-4 h-4 text-blue-400 animate-pulse" />
-            <span>تقرير طلبات API (خطأ 405)</span>
-          </button>
-          <button
             onClick={handleExportCSV}
             className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-xs px-3.5 py-2.5 rounded-lg flex items-center justify-center gap-2 transition-colors cursor-pointer border border-slate-200"
           >
             <Download className="w-4 h-4" />
-            <span>تصدير إكسل (CSV)</span>
+            <span>تصدير CSV</span>
           </button>
-          <ReportPdfButton filename="سجل حركات النظام" numberPages selector="[data-pdf-document]" scope="[data-pdf-document]" />
+          <ReportPdfButton filename="حركات المستندات" numberPages selector="[data-pdf-document]" scope="[data-pdf-document]" />
             <button
             onClick={() => window.print()}
             className="bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs px-4 py-2.5 rounded-lg flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer"
           >
             <Printer className="w-4 h-4" />
-            <span>طباعة السجل</span>
+            <span>طباعة الحركات</span>
           </button>
         </div>
       </div>
 
-      {/* KPI Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-          <span className="text-[10px] text-slate-400 font-light font-medium block">إجمالي السجلات المؤرشفة</span>
-          <div className="flex items-baseline gap-2 mt-1">
-            <strong className="text-xl font-mono font-bold text-slate-900">
-              {allLogs.length.toLocaleString('ar-SA')}
-            </strong>
-            <span className="text-xs text-slate-400">حركة موثقة</span>
-          </div>
-          <span className="text-[10px] text-emerald-600 mt-1 block">تتبع دقيق مع المستخدم والفرع</span>
-        </div>
-
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-          <span className="text-[10px] text-slate-400 font-light font-medium block">حركات المبيعات والتحصيل</span>
-          <div className="flex items-baseline gap-2 mt-1">
-            <strong className="text-xl font-mono font-bold text-emerald-600">
-              {allLogs.filter(l => l.category === 'sales').length.toLocaleString('ar-SA')}
-            </strong>
-            <span className="text-xs text-slate-400">عملية</span>
-          </div>
-          <span className="text-[10px] text-slate-400 mt-1 block">فواتير ومردودات وسندات</span>
-        </div>
-
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-          <span className="text-[10px] text-slate-400 font-light font-medium block">حركات المخازن والتوريد</span>
-          <div className="flex items-baseline gap-2 mt-1">
-            <strong className="text-xl font-mono font-bold text-indigo-600">
-              {allLogs.filter(l => l.category === 'inventory' || l.category === 'purchases').length.toLocaleString('ar-SA')}
-            </strong>
-            <span className="text-xs text-slate-400">عملية</span>
-          </div>
-          <span className="text-[10px] text-slate-400 mt-1 block">أذون صرف وتحويل وتوريد</span>
-        </div>
-
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-          <span className="text-[10px] text-slate-400 font-light font-medium block">حركات المالية والخزائن</span>
-          <div className="flex items-baseline gap-2 mt-1">
-            <strong className="text-xl font-mono font-bold text-blue-600">
-              {allLogs.filter(l => l.category === 'finance' || l.category === 'payroll').length.toLocaleString('ar-SA')}
-            </strong>
-            <span className="text-xs text-slate-400">عملية</span>
-          </div>
-          <span className="text-[10px] text-slate-400 mt-1 block">سندات صرف وقبض ورواتب</span>
-        </div>
+      <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
+        <strong>مستندات ظاهرة: {allLogs.length}</strong>
+        <span>نتائج بعد التصفية: {filteredLogs.length}</span>
+        <span className="text-slate-500">الأسماء والأوقات غير المحفوظة لا تُستنتج.</span>
       </div>
 
       {/* Filter and Search Bar */}
@@ -539,7 +493,6 @@ export const AuditLogView: React.FC = () => {
           </table>
         </div>
       </div>
-      <ApiRequestLogsModal isOpen={showApiLogsModal} onClose={() => setShowApiLogsModal(false)} />
     </div>
   );
 };

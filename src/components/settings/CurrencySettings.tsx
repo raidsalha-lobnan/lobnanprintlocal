@@ -109,7 +109,7 @@ export const CurrencySettings: React.FC = () => {
   };
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-4">
+    <div className="bg-white rounded-lg border border-slate-200 shadow-xs p-3 space-y-2">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
         <div className="flex items-center gap-2.5">
@@ -124,7 +124,7 @@ export const CurrencySettings: React.FC = () => {
               </span>
             </div>
             <p className="text-[10px] text-slate-400 font-light">
-              تحديد العملات المتاحة في نقطة البيع والمشتريات وتحويل كل العمليات والقيود آلياً للشيكل الفلسطيني.
+              إدارة العملات وأسعار الصرف مع الاحتفاظ بعملة الحركة الأصلية وإظهار المعادل المحاسبي بالشيكل.
             </p>
           </div>
         </div>
@@ -174,7 +174,7 @@ export const CurrencySettings: React.FC = () => {
       <div className="bg-amber-50/70 border border-amber-200/80 rounded-xl p-3 flex items-start gap-2.5 text-xs text-amber-900">
         <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
         <div>
-          <span className="font-bold">ملاحظة محاسبية هامة:</span> يتم تسجيل جميع القيود اليومية، كشوفات حسابات العملاء والموردين، وتقارير الأرباح والميزانية بالعملة الأساسية للنظام وهي <strong>الشيكل الفلسطيني (₪ / ILS)</strong>. عند اختيار عملة أجنبية في شاشة الكاشير، يقوم النظام بتحويل الإجمالي تلقائياً إلى الشيكل اعتماداً على سعر الصرف المحدد أدناه.
+          الشيكل (ILS) هو العملة المحاسبية الأساسية. تحتفظ الحركة بعملتها الأصلية، ويُستخدم السعر المعتمد لحساب المعادل المحاسبي عند الحاجة.
         </div>
       </div>
 
@@ -265,7 +265,7 @@ export const CurrencySettings: React.FC = () => {
                     )}
                   </td>
                   <td className="py-2 px-3 text-center text-slate-500 font-mono text-[11px]">
-                    {curr.updatedAt || 'اليوم'}
+                    {curr.updatedAt || 'غير مسجل'}
                   </td>
                   <td className="py-2 px-3 text-center">
                     {isBase ? (

@@ -51,6 +51,7 @@ interface SubMenuItem {
   badge?: string | null;
   badgeColor?: string;
   perm?: string;
+  adminOnly?: boolean;
 }
 
 interface MainMenuSection {
@@ -66,16 +67,12 @@ interface MainMenuSection {
 interface MobileNavigationModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onOpenLocalDatabase?: () => void;
-  onImportMasterSnapshot?: () => void;
   onOpenAbout?: () => void;
 }
 
 export const MobileNavigationModal: React.FC<MobileNavigationModalProps> = ({
   isOpen,
   onClose,
-  onOpenLocalDatabase,
-  onImportMasterSnapshot,
   onOpenAbout,
 }) => {
   const {
@@ -310,13 +307,6 @@ export const MobileNavigationModal: React.FC<MobileNavigationModalProps> = ({
           perm: 'view_accounting'
         },
         {
-          id: 'branches',
-          label: '3. إدارة الفروع والمراكز المالية',
-          sublabel: 'تخصيص الفروع، وتعيين المخازن والصناديق التابعة لكل فرع',
-          icon: Store,
-          perm: 'view_settings'
-        },
-        {
           id: 'accounting',
           label: '4. القيود المحاسبية ودليل الحسابات',
           sublabel: 'شجرة الحسابات المالية، قيود اليومية اليدوية، وميزان المراجعة',
@@ -394,46 +384,59 @@ export const MobileNavigationModal: React.FC<MobileNavigationModalProps> = ({
     {
       id: 'settings_menu',
       title: 'الإعدادات والإدارة',
-      subtitle: 'البيانات الرسمية، المستخدمين والصلاحيات، ونسخ وتصفير البيانات',
+      subtitle: 'المستخدمون والفروع والاتصال والنسخ الاحتياطي',
       icon: Settings,
       colorClass: 'text-rose-500',
       bgClass: 'bg-rose-500/10 border-rose-500/30 text-rose-300',
       items: [
         {
           id: 'users_permissions',
-          label: '1. المستخدمون والصلاحيات الأمنية',
-          sublabel: 'إدارة حسابات المستخدمين والأدوار والصلاحيات الممنوحة',
+          label: 'المستخدمون والصلاحيات',
+          sublabel: 'إدارة الحسابات والأدوار وحقوق الوصول',
           icon: ShieldCheck,
-          badge: users.length > 0 ? `${users.length}` : null,
+          badge: users.length > 0 ? String(users.length) : null,
           badgeColor: 'bg-emerald-500/20 text-emerald-300',
-          perm: 'view_settings'
+          perm: 'view_settings',
+          adminOnly: true
+        },
+        {
+          id: 'branches',
+          label: 'الشركات والفروع',
+          sublabel: 'إدارة الفروع والمستودعات والصناديق',
+          icon: Store,
+          perm: 'view_settings',
+          adminOnly: true
         },
         {
           id: 'settings_general',
-          label: '2. البيانات الرسمية والضريبية والختم',
-          sublabel: 'اسم المنشأة، السجل التجاري، الرقم الضريبي، والختم الرسمي',
+          label: 'بيانات المنشأة والطباعة',
+          sublabel: 'الهوية الرسمية والعناوين والترويسة والختم',
           icon: Settings,
           perm: 'view_settings'
         },
         {
           id: 'settings_sql',
-          label: '3. الربط والتشغيل المحلي SQL',
-          sublabel: 'إعدادات الاتصال المباشر بقاعدة بيانات SQL المحلية',
+          label: 'الاتصال والمزامنة',
+          sublabel: 'حالة الخادم والعمليات المعلقة والتعارضات',
           icon: Layers,
           perm: 'view_settings'
         },
-        { id: 'sync_statement', label: 'سند وتدقيق المزامنة مع السيرفر', icon: History, perm: 'view_accounting' },
-        { id: 'action_local_database', label: 'القاعدة المحلية والاتصال', icon: Layers, perm: 'view_settings' },
-        { id: 'action_import_master_snapshot', label: 'استيعاب النسخة الرئيسية (إجراء إداري)', icon: Download, perm: 'view_settings' },
-        { id: 'audit_log', label: 'سجل العمليات والتدقيق', icon: History, perm: 'view_settings' },
-        { id: 'action_about', label: 'حول البرنامج', icon: Compass },
+        {
+          id: 'sync_statement',
+          label: 'تقرير المزامنة',
+          sublabel: 'مطابقة السجلات والأخطاء ونتائج الترحيل',
+          icon: History,
+          perm: 'view_accounting'
+        },
+        { id: 'audit_log', label: 'حركات المستندات', icon: History, perm: 'view_settings' },
         {
           id: 'settings_backup',
-          label: '4. النسخ الاحتياطي وتصفير البيانات',
-          sublabel: 'تصدير واستيراد قواعد البيانات وإجراءات التصفير والصيانة',
+          label: 'النسخ الاحتياطي والصيانة',
+          sublabel: 'حالة نسخ PostgreSQL والرفع والتحقق',
           icon: Download,
           perm: 'view_settings'
-        }
+        },
+        { id: 'action_about', label: 'حول البرنامج', icon: Compass }
       ]
     }
   ], [users.length]);
@@ -446,11 +449,11 @@ export const MobileNavigationModal: React.FC<MobileNavigationModalProps> = ({
       items: (section.id === 'hr_menu'
         ? section.items.filter(item => item.id !== 'report_employee_statement')
         : section.id === 'reports_menu' && staffReport ? [...section.items, staffReport] : section.items)
-        .filter(item => !item.perm || hasPermission(item.perm as any)),
+        .filter(item => (!item.adminOnly || currentUser?.roleId === 'role-admin' || currentUser?.id === 'usr-1' || currentUser?.roleName === 'مدير النظام') && (!item.perm || hasPermission(item.perm as any))),
     }))
     .filter(section => section.items.length > 0)
     .sort((a,b) => order.indexOf(a.id)-order.indexOf(b.id));
-  }, [mainSections,hasPermission]);
+  }, [mainSections,hasPermission,currentUser]);
 
 
   // Quick Shortcuts for top requested features ("اختصارات سريعة للأكثر طلباً")
@@ -492,8 +495,6 @@ export const MobileNavigationModal: React.FC<MobileNavigationModalProps> = ({
 
   const handleSelectItem = (tabId: string) => {
     const adminActions: Record<string, (() => void) | undefined> = {
-      action_local_database: onOpenLocalDatabase,
-      action_import_master_snapshot: onImportMasterSnapshot,
       action_about: onOpenAbout,
     };
     if (Object.prototype.hasOwnProperty.call(adminActions, tabId)) {

@@ -4,7 +4,6 @@ import React, { useState } from 'react';
 import { useAccounting } from '../context/AccountingContext';
 import { CurrencySettings } from './settings/CurrencySettings';
 import { OfflineSqlSettings } from './settings/OfflineSqlSettings';
-import { DatabaseZeroingSettings } from './settings/DatabaseZeroingSettings';
 import { TelegramSettings } from './settings/TelegramSettings';
 import { GoogleDriveBackupSettings } from './settings/GoogleDriveBackupSettings';
 import { PrintHeader, ThermalReceiptHeader } from './common/PrintHeader';
@@ -42,7 +41,7 @@ import {
 } from 'lucide-react';
 
 interface SettingsViewProps {
-  initialTab?: 'general' | 'units' | 'shortcuts' | 'currency' | 'sql' | 'backup' | 'reset_db';
+  initialTab?: 'general' | 'shortcuts' | 'currency' | 'sql' | 'backup' | 'telegram';
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'general' }) => {
@@ -88,7 +87,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
     return !role || role.code === 'SYS_ADMIN' || role.code === 'GEN_MGR';
   }, [currentUser, roles]);
 
-  type SettingsSection = 'general' | 'units' | 'shortcuts' | 'currency' | 'sql' | 'backup' | 'reset_db' | 'telegram';
+  type SettingsSection = 'general' | 'shortcuts' | 'currency' | 'sql' | 'backup' | 'telegram';
   // An explicit section selected from the main menu always wins over an
   // earlier locally remembered section (for example backup vs currency).
   const [activeTab, setActiveTabState] = useState<SettingsSection>(initialTab);
@@ -123,14 +122,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
     };
   }, [showSettingsOptions]);
 
-  const settingsSections: Array<{id: SettingsSection;label: string; icon: React.ComponentType<{className?:string}>;danger?:boolean}> = [
-    {id:'general',label:'البيانات الرسمية والضريبة',icon:Building},
+  const settingsSections: Array<{id: SettingsSection;label: string;icon: React.ComponentType<{className?:string}>}> = [
+    {id:'general',label:'بيانات المنشأة والطباعة',icon:Building},
     {id:'currency',label:'العملات وأسعار الصرف',icon:Coins},
     {id:'shortcuts',label:'اختصارات الشاشة الرئيسية',icon:SlidersHorizontal},
-    {id:'sql',label:'التشغيل المحلي وربط خادم SQL',icon:Server},
-    {id:'telegram',label:'تكامل تليجرام (البوت)',icon:Cloud},
-    {id:'backup',label:'النسخ الاحتياطي والصيانة',icon:ShieldAlert},
-    {id:'reset_db',label:'تصفير قاعدة البيانات (التشغيل الفعلي)',icon:Trash2,danger:true}
+    {id:'telegram',label:'تكامل Telegram',icon:Cloud},
+    {id:'sql',label:'حالة الاتصال والمزامنة',icon:Server},
+    {id:'backup',label:'النسخ الاحتياطي والصيانة',icon:ShieldAlert}
   ];
 
   const [appTitle, setAppTitle] = useState(settings.appTitle || 'برنامج الأيهم المحاسبي - مطبعة ومكتبة لبنان - م.رائد صالحة');
@@ -357,9 +355,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
   };
 
   return (
-    <div className={activeTab === 'backup' ? 'w-full min-w-0 space-y-2 pb-1' : 'space-y-3 w-full pb-8'}>
+    <div className="w-full min-w-0 space-y-2 pb-2">
       {/* Header */}
-      <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+      <div className="bg-white p-2 rounded-lg border border-slate-200 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
             <Settings className="w-4 h-4" />
@@ -370,7 +368,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
             </h2>
             <p className="text-[10px] text-slate-400 font-light">
               {activeTab === 'general' ? 'بيانات المنشأة والترويسة والأرقام الضريبية الرسمية'
-                : activeTab === 'backup' ? 'النسخ الاحتياطية والاستعادة ومتابعة صيانة البيانات'
+                : activeTab === 'backup' ? 'حالة النسخ وعمليات الصيانة الموثقة'
                 : 'خيارات هذا القسم فقط، وبقية الإعدادات من زر خيارات الإعدادات'}
             </p>
           </div>
@@ -414,9 +412,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
                     className={`flex items-center gap-2 rounded-md px-2.5 py-2 text-right text-xs font-bold transition-colors ${
                       activeTab === section.id
                         ? 'bg-blue-600 text-white'
-                        : section.danger
-                          ? 'bg-rose-50 text-rose-700 hover:bg-rose-100'
-                          : 'text-slate-700 hover:bg-slate-100'
+                        : 'text-slate-700 hover:bg-slate-100'
                     }`}
                   >
                     <section.icon className="h-3.5 w-3.5 shrink-0" />
@@ -434,18 +430,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
           {settingsSaveError}
         </div>
       )}
-      {activeTab !== 'general' && activeTab !== 'backup' && (
-      <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
-        إعدادات المنشأة والوحدات والعملات والتصنيفات مشتركة بين الأجهزة من قاعدة البيانات الموحدة.
-        {syncCoordinatorState.conflict > 0
-          ? ' توجد تعارضات مزامنة تحتاج مراجعة قبل اعتبار الإعدادات معتمدة.'
-          : syncCoordinatorState.pending > 0
-            ? ' توجد تغييرات محلية بانتظار تأكيد الخادم.'
-            : ' لا توجد تغييرات معلقة مسجلة حاليًا.'}
-        <span className="block mt-0.5 text-[10px]">إعداد اتصال الجهاز يبقى محليًا؛ ولا تُنقل جلسات الدخول أو المفاتيح الخاصة.</span>
-      </div>
-      )}
-      {legacyImageBackup && isSystemAdmin && (
+      {activeTab === 'general' && legacyImageBackup && isSystemAdmin && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
           <span>توجد صورة ترويسة أو شعار أقدم محفوظ على هذا الجهاز تختلف عن الإعدادات المعتمدة. لن تُنشر تلقائيًا حتى لا تحل نسخة قديمة محل الأحدث.</span>
           <button type="button" onClick={() => { void recoverDeviceImages(); }} disabled={isSavingSettings}
@@ -751,19 +736,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
       )}
 
       {/* Tab: Units of Measure & Calculation */}
-      {activeTab === 'units' && <div className="rounded border bg-white p-4">تم نقل إدارة وحدات القياس إلى قائمة الأصناف.</div>}
 
       {/* Tab: Home Screen Shortcuts Customization */}
       {activeTab === 'shortcuts' && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-4 text-xs">
+        <div className="bg-white rounded-lg border border-slate-200 shadow-xs p-3 space-y-2 text-xs">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <div>
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <SlidersHorizontal className="w-4 h-4 text-blue-600" />
-                <span>تخصيص اختصارات الشاشة الرئيسية للمستخدم</span>
+                <span>اختصارات الشاشة الرئيسية للمنشأة</span>
               </h3>
               <p className="text-[10px] text-slate-400 font-light mt-0.5">
-                اختر العمليات الدائمة التي ترغب في عرضها كأزرار وصول سريع على شاشتك الرئيسية
+                حدد الأزرار الظاهرة في الشاشة الرئيسية. التغيير مشترك بين أجهزة المنشأة.
               </p>
             </div>
 
@@ -803,7 +787,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-1.5">
             {[
               { id: 'pos', label: 'كاشير المبيعات (POS)', desc: 'إنشاء فواتير المبيعات السريعة', icon: ShoppingCart },
               { id: 'customer_statement', label: 'كشف حساب عميل', desc: 'كشف حساب تفصيلي ومديونيات العملاء', icon: Users },
@@ -831,7 +815,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
               return (
                 <label
                   key={item.id}
-                  className={`flex items-start gap-2.5 p-3 rounded-xl border transition-all cursor-pointer ${
+                  className={`flex items-center gap-2 p-2 rounded-md border transition-all cursor-pointer ${
                     isChecked
                       ? 'bg-blue-50/60 border-blue-200 text-slate-900'
                       : 'bg-white border-slate-200 text-slate-400 opacity-60 hover:opacity-80'
@@ -857,7 +841,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
                       <ItemIcon className="w-3.5 h-3.5 text-blue-600" />
                       <span>{item.label}</span>
                     </div>
-                    <p className="text-[9px] text-slate-400 font-light mt-0.5">{item.desc}</p>
                   </div>
                 </label>
               );
@@ -905,7 +888,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
       )}
 
       {/* Tab 5: Database Zeroing for Go-Live */}
-      {activeTab === 'reset_db' && <DatabaseZeroingSettings />}
     </div>
   );
 };

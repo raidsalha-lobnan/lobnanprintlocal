@@ -59,8 +59,7 @@ import {
 } from 'lucide-react';
 import { CalculatorModal } from './pos/CalculatorModal';
 import { AboutAppModal } from './AboutAppModal';
-import { LocalDatabaseModal } from './LocalDatabaseModal';
-import { ServerOff, Monitor } from 'lucide-react';
+import { Server, ServerOff, Monitor } from 'lucide-react';
 import {authHeaders,clearSession,getCurrentSessionToken,publicSyncApiUrl,secureLoginEnabled} from '../services/secureAuth';
 
 interface SubMenuItem {
@@ -109,26 +108,17 @@ export const Navbar: React.FC = () => {
     lastLocalSaveTime,
     forceSyncNow,
     hasPermission,
-    importMasterDatabaseSnapshot,
     syncCoordinatorState,
     openConflictModal
   } = useAccounting();
 
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
-  const [isLocalDbModalOpen, setIsLocalDbModalOpen] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState<{ message: string; success: boolean } | null>(null);
 
   const handleManualSync = async () => {
     const res = await forceSyncNow();
     setSyncFeedback(res);
     setTimeout(() => setSyncFeedback(null), 4500);
-  };
-
-  const handleImportMasterSnapshot = async () => {
-    if (window.confirm('هل تريد استيعاب واعتماد أحدث نسخة رئيسية لقاعدة البيانات فوراً؟ (سيتم تحميل كافة الفواتير والبيانات المحدثة)')) {
-      const res = await importMasterDatabaseSnapshot();
-      setSyncFeedback(res);
-    }
   };
 
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
@@ -392,14 +382,6 @@ export const Navbar: React.FC = () => {
       icon: Wallet,
       items: [
         {
-          id: 'branches',
-          label: '1. الفروع والشركات',
-          sublabel: 'إدارة الفروع والمراكز المتعددة والربط المالي والصلاحيات',
-          icon: Building2,
-          badge: branches.length > 0 ? `${branches.length}` : null,
-          badgeColor: 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'
-        },
-        {
           id: 'treasuries',
           label: '3. الصناديق والعملات',
           sublabel: 'حركة الخزينة النقدية والحسابات البنكية وأسعار العملات',
@@ -519,7 +501,7 @@ export const Navbar: React.FC = () => {
         }
       ]
     },
-    // 7. إعدادات النظام والمنشأة : قائمة منسدلة
+    // Administration: only working screens and reports, in one consistent order.
     {
       id: 'settings_menu',
       title: 'الإعدادات والإدارة',
@@ -527,42 +509,46 @@ export const Navbar: React.FC = () => {
       items: [
         {
           id: 'users_permissions',
-          label: '1. المستخدمون والصلاحيات',
-          sublabel: 'إدارة حسابات المستخدمين والأدوار والصلاحيات الأمنية',
+          label: 'المستخدمون والصلاحيات',
+          sublabel: 'حسابات المستخدمين والأدوار وحقوق الوصول',
           icon: ShieldCheck,
-          badge: users.length > 0 ? `${users.length}` : null,
+          badge: users.length > 0 ? String(users.length) : null,
           badgeColor: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
         },
         {
+          id: 'branches',
+          label: 'الشركات والفروع',
+          sublabel: 'الفروع والمستودعات والصناديق التابعة لها',
+          icon: Building2
+        },
+        {
           id: 'settings_general',
-          label: '2. البيانات الرسمية والضريبة',
-          sublabel: 'اسم المنشأة والسجل التجاري والرقم الضريبي والعملة',
+          label: 'بيانات المنشأة والطباعة',
+          sublabel: 'الهوية الرسمية والعناوين والترويسة والختم',
           icon: Settings
         },
         {
           id: 'settings_sql',
-          label: '3. التشغيل المحلي وربط خادم SQL',
-          sublabel: 'إعدادات الاتصال المباشر بقاعدة بيانات SQL المحلية',
-          icon: Layers
+          label: 'الاتصال والمزامنة',
+          sublabel: 'فحص الخادم المعتمد والعمليات المعلقة والتعارضات',
+          icon: Server
         },
         {
           id: 'sync_statement',
-          label: 'سند وتدقيق المزامنة مع السيرفر',
-          sublabel: 'كشف تفصيلي بما تم نقله للسيرفر وما تم جلبه وما لم يتم نقله وسجل الأخطاء',
+          label: 'تقرير المزامنة',
+          sublabel: 'مراجعة النقل والمطابقة والأخطاء المؤرشفة',
           icon: Activity,
-          badge: pendingSyncCount > 0 ? `${pendingSyncCount} معلق` : null,
+          badge: pendingSyncCount > 0 ? String(pendingSyncCount) + ' معلق' : null,
           badgeColor: 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
         },
-        { id: 'action_local_database', label: 'القاعدة المحلية والاتصال', icon: HardDrive },
-        { id: 'action_import_master_snapshot', label: 'استيعاب النسخة الرئيسية (إجراء إداري)', icon: Database },
-        { id: 'audit_log', label: 'سجل العمليات والتدقيق', icon: History },
-        { id: 'action_about', label: 'حول البرنامج', icon: Info },
+        { id: 'audit_log', label: 'حركات المستندات', sublabel: 'الحركات المستخلصة من بيانات البرنامج', icon: History },
         {
           id: 'settings_backup',
-          label: '4. النسخ الاحتياطي والصيانة',
-          sublabel: 'تصدير واستيراد قواعد البيانات والصيانة الشاملة للسجلات',
+          label: 'النسخ الاحتياطي والصيانة',
+          sublabel: 'حالة PostgreSQL والنسخ والرفع إلى Drive',
           icon: Download
-        }
+        },
+        { id: 'action_about', label: 'حول البرنامج', icon: Info }
       ]
     },
 
@@ -580,16 +566,6 @@ export const Navbar: React.FC = () => {
     }
     if (itemId === 'action_calculator') {
       setIsCalculatorOpen(true);
-      setOpenDropdownId(null);
-      return;
-    }
-    if (itemId === 'action_local_database') {
-      setIsLocalDbModalOpen(true);
-      setOpenDropdownId(null);
-      return;
-    }
-    if (itemId === 'action_import_master_snapshot') {
-      void handleImportMasterSnapshot();
       setOpenDropdownId(null);
       return;
     }
@@ -614,6 +590,8 @@ export const Navbar: React.FC = () => {
     return sections.map(section => {
       const filteredItems = section.items.filter(item => {
         if (!item) return false;
+        if ((item.id === 'users_permissions' || item.id === 'branches') &&
+            !(currentUser?.roleId === 'role-admin' || currentUser?.id === 'usr-1' || currentUser?.roleName === 'مدير النظام')) return false;
         
         // Define screen permissions based on tab id
         let reqPerm: string | null = null;
@@ -666,8 +644,6 @@ export const Navbar: React.FC = () => {
           case 'settings_general':
           case 'settings_sql':
           case 'settings_backup':
-          case 'action_local_database':
-          case 'action_import_master_snapshot':
           case 'audit_log':
           case 'users_permissions':
           case 'branches':
@@ -696,9 +672,9 @@ export const Navbar: React.FC = () => {
     if (section.id === 'purchases_expenses_menu' && ['purchases', 'purchases_suppliers', 'purchases_invoices', 'purchases_returns', 'payment_vouchers', 'expenses'].includes(activeTab)) return true;
     if (section.id === 'items_menu' && ['inventory', 'warehouses'].includes(activeTab)) return true;
     if (section.id === 'hr_menu' && ['employees', 'employees_adjustments', 'employees_payroll'].includes(activeTab)) return true;
-    if (section.id === 'finance_accounting_menu' && ['branches', 'warehouses', 'treasuries', 'debt_clearing', 'accounting'].includes(activeTab)) return true;
+    if (section.id === 'finance_accounting_menu' && ['warehouses', 'treasuries', 'debt_clearing', 'accounting'].includes(activeTab)) return true;
     if (section.id === 'reports_menu' && (activeTab === 'reports' || activeTab.startsWith('report_'))) return true;
-    if (section.id === 'settings_menu' && (activeTab === 'settings' || activeTab.startsWith('settings_') || activeTab === 'users_permissions' || activeTab === 'audit_log' || activeTab === 'sync_statement' || activeTab === 'sync_audit')) return true;
+    if (section.id === 'settings_menu' && (activeTab === 'settings' || activeTab.startsWith('settings_') || activeTab === 'users_permissions' || activeTab === 'branches' || activeTab === 'audit_log' || activeTab === 'sync_statement' || activeTab === 'sync_audit')) return true;
     return section.items.some(item => item.id === activeTab);
   };
 
@@ -1146,18 +1122,10 @@ export const Navbar: React.FC = () => {
         onClose={() => setIsAboutOpen(false)}
       />
 
-      {/* Local Database Modal */}
-      <LocalDatabaseModal
-        isOpen={isLocalDbModalOpen}
-        onClose={() => setIsLocalDbModalOpen(false)}
-      />
-
       {/* Mobile Navigation Hub / Modal */}
       <MobileNavigationModal
         isOpen={isMobileNavOpen}
         onClose={() => setIsMobileNavOpen(false)}
-        onOpenLocalDatabase={() => setIsLocalDbModalOpen(true)}
-        onImportMasterSnapshot={() => { void handleImportMasterSnapshot(); }}
         onOpenAbout={() => setIsAboutOpen(true)}
       />
     </header>

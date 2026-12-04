@@ -520,7 +520,6 @@ interface AccountingContextType {
   syncWithCoordinator: (force?: boolean) => Promise<boolean>;
   forceSyncNow: () => Promise<{ success: boolean; message: string }>;
   forcePushAndPullSync: () => Promise<{ success: boolean; message: string; invoicesCount: number }>;
-  importMasterDatabaseSnapshot: () => Promise<{ success: boolean; message: string }>;
   unifiedRepository: UnifiedRepository | null;
   refreshEmployeeDirectory: (options?: {allowVerifiedEmpty?: boolean}) => Promise<number>;
   syncCoordinatorState: SyncState;
@@ -3927,111 +3926,6 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         success: false,
         message: `فشلت المزامنة: ${e?.message || 'خطأ في الاتصال بالسيرفر'}`
       };
-    }
-  };
-
-  const importMasterDatabaseSnapshot = async (): Promise<{ success: boolean; message: string }> => {
-    // Old server snapshots may belong to another device/version; never merge live.
-    return { success: false, message: 'استيراد الخادم القديم متوقف؛ يجب مطابقة البيانات في أداة الترحيل أولاً.' };
-    try {
-      // Fetch live server database state directly from the authoritative server sync store
-      const sRes = await fetch('/api/sync/state');
-      if (!sRes.ok) {
-        throw new Error('تعذر الاتصال بالسيرفر المركزي');
-      }
-      const sJson = await sRes.json();
-      if (!sJson || !sJson.data) {
-        throw new Error('بيانات السيرفر غير متوفرة حالياً');
-      }
-      const serverData = sJson.data;
-
-      const getList = (ent: string): any[] => {
-        return (serverData[ent] && Array.isArray(serverData[ent].items)) ? serverData[ent].items : [];
-      };
-
-      const finalInvoices = getList('invoices');
-      const finalParties = getList('parties');
-      const finalInventory = getList('inventory');
-      const finalPrintOrders = getList('printOrders');
-      const finalVouchers = getList('vouchers');
-      const finalPurchases = getList('purchases');
-      const finalPurchaseReturns = getList('purchaseReturns');
-      const finalSalesReturns = getList('salesReturns');
-      const finalAccounts = getList('accounts');
-      const finalTreasuries = getList('treasuries');
-      const finalEmployees = getList('employees');
-      const finalBranches = getList('branches');
-      const finalWarehouses = getList('warehouses');
-      const finalJournals = getList('journalEntries');
-      const finalExpenses = getList('expenses');
-
-      if (finalInvoices.length > 0) {
-        setInvoices(finalInvoices);
-        localStorage.setItem(`${STORAGE_KEY}_invoices`, JSON.stringify(finalInvoices));
-      }
-      if (finalParties.length > 0) {
-        setParties(finalParties);
-        localStorage.setItem(`${STORAGE_KEY}_parties`, JSON.stringify(finalParties));
-      }
-      if (finalInventory.length > 0) {
-        setInventory(finalInventory);
-        localStorage.setItem(`${STORAGE_KEY}_inventory`, JSON.stringify(finalInventory));
-      }
-      if (finalPrintOrders.length > 0) {
-        setPrintOrders(finalPrintOrders);
-        localStorage.setItem(`${STORAGE_KEY}_printOrders`, JSON.stringify(finalPrintOrders));
-      }
-      if (finalVouchers.length > 0) {
-        setVouchers(finalVouchers);
-        localStorage.setItem(`${STORAGE_KEY}_vouchers`, JSON.stringify(finalVouchers));
-      }
-      if (finalPurchases.length > 0) {
-        setPurchases(finalPurchases);
-        localStorage.setItem(`${STORAGE_KEY}_purchases`, JSON.stringify(finalPurchases));
-      }
-      if (finalPurchaseReturns.length > 0) {
-        setPurchaseReturns(finalPurchaseReturns);
-        localStorage.setItem(`${STORAGE_KEY}_purchaseReturns`, JSON.stringify(finalPurchaseReturns));
-      }
-      if (finalSalesReturns.length > 0) {
-        setSalesReturns(finalSalesReturns);
-        localStorage.setItem(`${STORAGE_KEY}_salesReturns`, JSON.stringify(finalSalesReturns));
-      }
-      if (finalAccounts.length > 0) {
-        setAccounts(finalAccounts);
-        localStorage.setItem(`${STORAGE_KEY}_accounts`, JSON.stringify(finalAccounts));
-      }
-      if (finalTreasuries.length > 0) {
-        setTreasuries(finalTreasuries);
-        localStorage.setItem(`${STORAGE_KEY}_treasuries`, JSON.stringify(finalTreasuries));
-      }
-      if (finalEmployees.length > 0) {
-        setEmployees(finalEmployees);
-        localStorage.setItem(`${STORAGE_KEY}_employees`, JSON.stringify(finalEmployees));
-      }
-      if (finalJournals.length > 0) {
-        setJournalEntries(finalJournals);
-        localStorage.setItem(`${STORAGE_KEY}_journals`, JSON.stringify(finalJournals));
-      }
-      if (finalExpenses.length > 0) {
-        setExpenses(finalExpenses);
-        localStorage.setItem(`${STORAGE_KEY}_expenses`, JSON.stringify(finalExpenses));
-      }
-
-      window.dispatchEvent(new CustomEvent('accounting_database_updated'));
-      if (syncChannelRef.current) {
-        try {
-          syncChannelRef.current.postMessage({ type: 'DATABASE_IMPORTED', payload: { timestamp: Date.now() } });
-        } catch {}
-      }
-
-      return {
-        success: true,
-        message: `تم تحميل وتحديث البيانات الموحدة من السيرفر السحابي بنجاح (${finalInvoices.length} فاتورة، ${finalParties.length} حساب/عميل)`
-      };
-    } catch (err: any) {
-      console.error('Failed to import master database snapshot:', err);
-      return { success: false, message: err?.message || 'فشل استيراد وتحديث قاعدة البيانات' };
     }
   };
 
@@ -10271,8 +10165,7 @@ return (
         syncToServer,
         forceSyncNow,
         forcePushAndPullSync,
-        importMasterDatabaseSnapshot,
-        unifiedRepository,
+            unifiedRepository,
         refreshEmployeeDirectory,
         syncCoordinatorState,
         openConflictModal,

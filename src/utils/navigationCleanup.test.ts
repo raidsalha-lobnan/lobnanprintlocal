@@ -36,8 +36,7 @@ test('all financial and operational screens remain reachable exactly once from d
    'report_supplier_statement','report_supplier_items','report_receipt_vouchers',
    'report_payment_vouchers','report_employee_statement','report_payroll_sheets',
    'report_treasuries_movement','reports','users_permissions','settings_general',
-   'settings_sql','settings_backup','action_local_database',
-   'action_import_master_snapshot','audit_log','action_about'
+   'settings_sql','settings_backup','audit_log','action_about'
  ];
  const ids=[...menu.matchAll(/\bid: '([a-z_]+)'/g)].map(x=>x[1]);
  for(const id of featureIds){
@@ -48,7 +47,7 @@ test('only one manual synchronization shortcut remains, conflict display and set
  assert.equal((desktop.match(/onClick=\{handleManualSync\}/g)||[]).length,1);
  assert.match(desktop,/syncCoordinatorState\?\.conflict/);
  assert.match(desktop,/pendingSyncCount/);
- assert.match(desktop,/id: 'action_import_master_snapshot'/);
+ assert.doesNotMatch(desktop,/id: 'action_import_master_snapshot'|id: 'action_local_database'/);
  assert.match(desktop,/id: 'audit_log'/);
  assert.match(desktop,/id: 'sync_statement'/);
  assert.doesNotMatch(desktop,/Visual Basic Menu/);
@@ -65,15 +64,14 @@ test('mobile navigation shares eight-section ordering and respects permissions',
  assert.match(mobile,/\{subItem\.label\.replace\(/);
 });
 test('mobile administration preserves protected maintenance, audit and sync routes',()=>{
- assert.match(mobile,/action_local_database: onOpenLocalDatabase/);
- assert.match(mobile,/action_import_master_snapshot: onImportMasterSnapshot/);
+ assert.doesNotMatch(mobile,/action_local_database|action_import_master_snapshot|onImportMasterSnapshot|onOpenLocalDatabase/);
  assert.match(mobile,/action_about: onOpenAbout/);
  assert.doesNotMatch(mobile,/action_firebase_quota|onOpenLegacyDiagnostic/);
  assert.match(mobile,/id: 'audit_log'/);
  assert.match(mobile,/id: 'sync_statement'/);
  assert.match(mobile,/hasPermission\(item\.perm as any\)/);
- assert.match(desktop,/onImportMasterSnapshot=\{\(\) =>/);
- assert.match(desktop,/onOpenLocalDatabase=\{\(\) =>/);
+ assert.match(mobile,/adminOnly/);
+ assert.doesNotMatch(desktop,/onImportMasterSnapshot|onOpenLocalDatabase|handleImportMasterSnapshot/);
 });
 test('mobile signout uses secure account session, not legacy Firebase',()=>{
  assert.match(mobile,/secureLoginEnabled\(\)/);
