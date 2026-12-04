@@ -1,27 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { authHeaders, publicSyncApiUrl, secureLoginEnabled } from '../../services/secureAuth';
-import { canOfferDriveEmailConsent } from '../../utils/driveConsentVisibility';
 import {
-  AlertTriangle, CheckCircle2, Cloud, Database, Download, HardDrive,
-  Mail, RefreshCw, ShieldCheck
+  AlertTriangle, CheckCircle2, Database, Download, HardDrive,
+  RefreshCw, ShieldCheck
 } from 'lucide-react';
 
 interface DriveStatus {
   configured: boolean;
-  backend?: string;
   backup?: {
     ok?: boolean;
     remoteVerified?: boolean;
     lastCompletedAt?: number;
     error?: string | null;
   };
-}
-interface OAuthStatus {
-  connected: boolean;
-  email: string | null;
-  oauthReady: boolean;
-  mailReady: boolean;
 }
 type Feedback = { text: string; type: 'success' | 'error' | 'info' };
 
@@ -38,12 +30,9 @@ export const GoogleDriveBackupSettings: React.FC = () => {
   const { currentUser, exportDataJSON } = useAccounting();
   const isAdmin = currentUser?.roleId === 'role-admin' || currentUser?.roleName === 'مدير النظام';
   const [serverStatus, setServerStatus] = useState<DriveStatus | null>(null);
-  const [oauthStatus, setOauthStatus] = useState<OAuthStatus | null>(null);
-  const [driveEmail, setDriveEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [requestingBackup, setRequestingBackup] = useState(false);
   const [exportingJson, setExportingJson] = useState(false);
-  const [sendingConsent, setSendingConsent] = useState(false);
   const [statusError, setStatusError] = useState('');
   const [notice, setNotice] = useState<Feedback | null>(null);
 
@@ -62,25 +51,8 @@ export const GoogleDriveBackupSettings: React.FC = () => {
       if (!response.ok) throw new Error('HTTP_' + response.status);
       setServerStatus(await response.json() as DriveStatus);
       setStatusError('');
-      // OAuth setup is a separate admin-only endpoint; a failure there
-      // must not suppress the already verified server backup status.
-      try {
-        const oauthResponse = await fetch(base + '/api/v1/drive/oauth/status', {
-          headers: authHeaders(base), cache: 'no-store'
-        });
-        if (oauthResponse.ok) {
-          const state = await oauthResponse.json() as OAuthStatus;
-          setOauthStatus(state);
-          if (state.email) setDriveEmail(prev => prev || state.email || '');
-        } else {
-          setOauthStatus(null);
-        }
-      } catch {
-        setOauthStatus(null);
-      }
     } catch {
       setServerStatus(null);
-      setOauthStatus(null);
       setStatusError('تعذر التحقق من حالة النسخ على الخادم. حاول تحديث الحالة بعد التأكد من الاتصال.');
     } finally {
       if (!silent) setLoading(false);
@@ -135,32 +107,6 @@ export const GoogleDriveBackupSettings: React.FC = () => {
       setNotice({ text: 'تعذر تنزيل ملف JSON المحلي. لم يتم تأكيد إنشاء نسخة.', type: 'error' });
     } finally {
       setExportingJson(false);
-    }
-  };
-
-  const sendConsentEmail = async () => {
-    if (!isAdmin || sendingConsent || !oauthStatus?.oauthReady || !oauthStatus?.mailReady ||
-        !/^\S+@\S+\.\S+$/.test(driveEmail.trim())) return;
-    setSendingConsent(true);
-    setNotice(null);
-    try {
-      const base = publicSyncApiUrl();
-      const response = await fetch(base + '/api/v1/drive/oauth/send', {
-        method: 'POST',
-        headers: { ...authHeaders(base), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: driveEmail.trim() }),
-        cache: 'no-store'
-      });
-      if (response.status !== 202) throw new Error('HTTP_' + response.status);
-      setNotice({
-        text: 'قبل الخادم إرسال رابط الموافقة إلى البريد المحدد. يكتمل الربط بعد موافقة صاحب الحساب.',
-        type: 'info'
-      });
-      await refreshStatus(true);
-    } catch {
-      setNotice({ text: 'تعذر إرسال رابط الموافقة. راجع تجهيز OAuth والبريد على الخادم.', type: 'error' });
-    } finally {
-      setSendingConsent(false);
     }
   };
 
@@ -224,35 +170,6 @@ export const GoogleDriveBackupSettings: React.FC = () => {
         </button>
         <span className="text-xs text-slate-500">احتفظ بملف JSON في مكان آمن؛ قد يتضمن بيانات إدارية حساسة.</span>
       </section>
-
-      {canOfferDriveEmailConsent(serverStatus, oauthStatus) && (
-      <details className="rounded-lg border border-slate-200 bg-white">
-        <summary className="cursor-pointer select-none p-3 font-bold text-slate-800">
-          <span className="inline-flex items-center gap-2">
-            <Cloud className="h-4 w-4 text-blue-700"/> إعداد ربط Google Drive
-          </span>
-        </summary>
-        <div className="space-y-2 border-t border-slate-100 p-3">
-          <p className="text-xs text-slate-600">
-            يتم التفويض من حساب Google عن طريق رابط يرسله الخادم. لا تُدخل كلمة المرور أو مفتاح Google هنا.
-          </p>
-          <p className="text-slate-700">الربط جاهز على الخادم؛ يمكنك الآن إرسال رابط الموافقة إلى البريد المحدد.</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="min-w-[220px] flex-1">
-              <span className="mb-1 block font-semibold text-slate-700">بريد حساب Google المراد تفويضه</span>
-              <input type="email" value={driveEmail} onChange={e => setDriveEmail(e.target.value)}
-                autoComplete="email" placeholder="account@gmail.com"
-                className="h-9 w-full rounded-md border border-slate-300 px-2 outline-none focus:border-blue-600"/>
-            </label>
-            <button type="button" onClick={() => void sendConsentEmail()}
-              disabled={sendingConsent || !oauthStatus?.oauthReady || !oauthStatus?.mailReady || !/^\S+@\S+\.\S+$/.test(driveEmail.trim())}
-              className="inline-flex items-center gap-1.5 self-end rounded-md bg-blue-700 px-3 py-2 font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">
-              <Mail className="h-4 w-4"/> {sendingConsent ? 'جارٍ الطلب...' : 'إرسال رابط الموافقة'}
-            </button>
-          </div>
-        </div>
-      </details>
-      )}
 
       {notice && (
         <div role={notice.type === 'error' ? 'alert' : 'status'}

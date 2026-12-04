@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 
 const source = (path: string) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 
@@ -20,11 +20,9 @@ test('backup page does not expose old restore, reset or duplicate JSON import', 
   assert.doesNotMatch(backupSection, /resetAllData|importDataJSON|handleImportBackup|<input[^>]+type="file"|setActiveTab\('reset_db'\)/);
 });
 
-test('Drive backup controls use only authenticated central endpoints', () => {
+test('Drive backup controls use only authenticated central backup endpoints', () => {
   const component = source('src/components/settings/GoogleDriveBackupSettings.tsx');
   assert.match(component, /\/api\/v1\/drive\/status/);
-  assert.match(component, /\/api\/v1\/drive\/oauth\/status/);
-  assert.match(component, /\/api\/v1\/drive\/oauth\/send/);
   assert.match(component, /\/api\/v1\/backups\/run/);
   assert.match(component, /authHeaders\(base\)/);
   assert.match(component, /method: 'POST'/);
@@ -48,4 +46,13 @@ test('backend requires admin for central backup requests and OAuth consent', () 
   assert.match(backend, /url\.pathname==='\/api\/v1\/backups\/run'[\s\S]{0,190}access\?\.admin/);
   assert.match(backend, /url\.pathname==='\/api\/v1\/drive\/oauth\/send'[\s\S]{0,190}access\?\.admin/);
   assert.match(backend, /currentBackupScheduler\(\)\.runOnce\(\)/);
+});
+
+test('unnecessary Drive email consent is deleted from the backup UI and code', () => {
+  const component = source('src/components/settings/GoogleDriveBackupSettings.tsx');
+  assert.doesNotMatch(component,
+    /canOfferDriveEmailConsent|OAuthStatus|oauthStatus|driveEmail|sendConsentEmail|sendingConsent/);
+  assert.doesNotMatch(component,
+    /\/api\/v1\/drive\/oauth\/|<input[^>]*type=["']email|إرسال رابط الموافقة|إعداد ربط Google Drive/);
+  assert.equal(existsSync(new URL('../src/utils/driveConsentVisibility.ts', import.meta.url)), false);
 });
