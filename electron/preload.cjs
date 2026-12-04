@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('electronAPI',{
   return ()=>ipcRenderer.removeListener('lobnan:window-state',listener);
  },
  openDisplaySettings:()=>ipcRenderer.invoke('lobnan:display-menu'),
+ driveReconnectCapability:()=>ipcRenderer.invoke('lobnan:drive-reconnect-capability'),
+ startDriveReconnect:(token)=>ipcRenderer.invoke('lobnan:drive-reconnect-start',token),
  rememberLogin:(credentials)=>ipcRenderer.invoke('lobnan:remember-login',credentials),
  readRememberedLogin:()=>ipcRenderer.invoke('lobnan:read-remembered-login'),
  forgetLogin:()=>ipcRenderer.invoke('lobnan:forget-login'),

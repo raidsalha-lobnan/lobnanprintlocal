@@ -61,6 +61,10 @@
       {
         "from": "electron/LobnanUpdateHelper.exe",
         "to": "LobnanUpdateHelper.exe"
+      },
+      {
+        "from": "electron/drive-reconnect.ps1",
+        "to": "drive-reconnect.ps1"
       }
     ]
   },

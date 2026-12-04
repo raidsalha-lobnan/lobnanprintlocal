@@ -3,12 +3,32 @@ const {app,BrowserWindow,Menu,shell,ipcMain,dialog}=require('electron');
 const fs=require('node:fs');
 const {nativePdfOptions,assertPdf}=require('../local-server/pdf-render-policy.cjs');
 const path=require('node:path');
+const os=require('node:os');
+const {spawn}=require('node:child_process');
 const {selectPinnedStorage,openPinnedSQLite}=require('./storage.cjs');
 const {createDesktopUpdateService}=require('./update-manager.cjs');
 const {downloadDifferential}=require('./differential-update.cjs');
 
 const API_ORIGIN='https://lobnan-api.shares.zrok.io';
 const MAX_API_BYTES=48*1024*1024;
+// OAuth credentials and crypt keys remain on the designated server, not in this app.
+const DRIVE_SERVER_HOST='DESKTOP-DFLR51F';
+const DRIVE_RCLONE='D:\\LobnanData\\tools\\rclone\\rclone.exe';
+const DRIVE_STATUS='D:\\LobnanData\\logs\\lobnan-drive-owner-status.txt';
+function driveOwnerScript(){
+ return app.isPackaged?path.join(process.resourcesPath,'drive-reconnect.ps1'):path.join(__dirname,'drive-reconnect.ps1');
+}
+function driveReconnectEnabled(){
+ return process.platform==='win32'&&os.hostname().toUpperCase()===DRIVE_SERVER_HOST&&
+  fs.existsSync(DRIVE_RCLONE)&&fs.existsSync(driveOwnerScript());
+}
+function driveReconnectStatus(){
+ try{
+  const line=fs.readFileSync(DRIVE_STATUS,'utf8').trim().split(/\r?\n/).at(-1)||'';
+  const status=line.split(' | ').at(-1)||'';
+  return /^[A-Z0-9_]{5,100}$/.test(status)?status:'NOT_STARTED';
+ }catch{return 'NOT_STARTED';}
+}
 let mainWindow=null,storage=null,nativeDb=null,startupError=null,desktopUpdater=null;
 let startupWindow=null, startupFinished=false;
 let updateHandoffActive=false;
@@ -134,6 +154,50 @@ function registerIpc(){
   }
  });
 
+ // Only this server machine and a server-verified admin can open OAuth.
+ let driveReconnectChild=null;
+ ipcMain.handle('lobnan:drive-reconnect-capability',event=>{
+  trusted(event);
+  return {available:driveReconnectEnabled(),status:driveReconnectStatus(),running:!!driveReconnectChild};
+ });
+ ipcMain.handle('lobnan:drive-reconnect-start',async(event,token)=>{
+  trusted(event);
+  if(!driveReconnectEnabled())throw Error('DRIVE_SERVER_REQUIRED');
+  if(driveReconnectChild)return {started:false,reason:'ALREADY_RUNNING'};
+  if(typeof token!=='string'||token.length<16||token.length>4096||/[\r\n\x00]/.test(token))
+   throw Error('DRIVE_ADMIN_SESSION_REQUIRED');
+  let response;
+  try{
+   response=await fetch(API_ORIGIN+'/api/v1/drive/oauth/status',{
+    headers:{authorization:'Bearer '+token,skip_zrok_interstitial:'true',accept:'application/json'},
+    redirect:'error',signal:AbortSignal.timeout(12000)
+   });
+  }catch{throw Error('DRIVE_ADMIN_AUTH_UNAVAILABLE');}
+  if(response.status!==200||!String(response.headers.get('content-type')||'').includes('application/json'))
+   throw Error('DRIVE_ADMIN_PERMISSION_REQUIRED');
+  const proof=await response.json().catch(()=>null);
+  if(typeof proof?.connected!=='boolean'||typeof proof?.oauthReady!=='boolean')
+   throw Error('DRIVE_ADMIN_PERMISSION_REQUIRED');
+  const approval=await dialog.showMessageBox(mainWindow,{
+   type:'question',title:'إعادة تفويض Google Drive',
+   message:'فتح موافقة Google لحماية النسخ والمرفقات الأصلية؟',
+   detail:'اختر حساب Google القديم على جهاز الخادم. لا حاجة إلى تغيير كلمة المرور.',
+   buttons:['إلغاء','فتح موافقة Google'],defaultId:0,cancelId:0,noLink:true
+  });
+  if(approval.response!==1)return {started:false,reason:'CANCELLED'};
+  const child=spawn('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',driveOwnerScript()],{
+   cwd:path.dirname(driveOwnerScript()),detached:true,stdio:'ignore',windowsHide:false
+  });
+  await new Promise((resolve,reject)=>{
+   child.once('spawn',resolve);
+   child.once('error',()=>reject(Error('DRIVE_CONSENT_WINDOW_UNAVAILABLE')));
+  });
+  driveReconnectChild=child;
+  child.once('exit',()=>{if(driveReconnectChild===child)driveReconnectChild=null;});
+  child.once('error',()=>{if(driveReconnectChild===child)driveReconnectChild=null;});
+  child.unref();
+  return {started:true,reason:'OWNER_GOOGLE_CONSENT_WINDOW_OPENED'};
+ });
  ipcMain.handle('lobnan:display-menu',event=>{
   trusted(event);
   Menu.buildFromTemplate(displayMenuItems()).popup({window:mainWindow});

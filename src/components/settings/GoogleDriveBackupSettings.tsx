@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
-import { authHeaders, publicSyncApiUrl, secureLoginEnabled } from '../../services/secureAuth';
+import { authHeaders, getCurrentSessionToken, publicSyncApiUrl, secureLoginEnabled } from '../../services/secureAuth';
 import {
   AlertTriangle, CheckCircle2, Database, Download, HardDrive,
   RefreshCw, ShieldCheck
@@ -16,6 +16,12 @@ interface DriveStatus {
   };
 }
 type Feedback = { text: string; type: 'success' | 'error' | 'info' };
+type OwnerDriveState={available:boolean;status:string;running:boolean};
+type OwnerBridge={
+ driveReconnectCapability?:()=>Promise<OwnerDriveState>;
+ startDriveReconnect?:(token:string)=>Promise<{started:boolean;reason:string}>;
+};
+const ownerBridge=()=> (globalThis as unknown as {electronAPI?:OwnerBridge}).electronAPI;
 
 const displayDate = (value?: number) =>
   value && Number.isFinite(value) && !Number.isNaN(new Date(value).getTime())
@@ -35,6 +41,36 @@ export const GoogleDriveBackupSettings: React.FC = () => {
   const [exportingJson, setExportingJson] = useState(false);
   const [statusError, setStatusError] = useState('');
   const [notice, setNotice] = useState<Feedback | null>(null);
+  const [ownerDrive,setOwnerDrive]=useState<OwnerDriveState|null>(null);
+  const [launchingOwner,setLaunchingOwner]=useState(false);
+  const refreshOwner=useCallback(async()=>{
+   if(!ownerBridge()?.driveReconnectCapability)return;
+   try{setOwnerDrive(await ownerBridge().driveReconnectCapability!());}
+   catch{setOwnerDrive(null);}
+  },[]);
+  useEffect(()=>{
+   if(!isAdmin)return;
+   void refreshOwner();
+   const timer=window.setInterval(()=>{void refreshOwner();},15000);
+   return ()=>window.clearInterval(timer);
+  },[isAdmin,refreshOwner]);
+  const startOwnerConsent=async()=>{
+   if(!isAdmin||launchingOwner||!ownerDrive?.available)return;
+   setLaunchingOwner(true);setNotice(null);
+   try{
+    const token=getCurrentSessionToken();
+    if(!token||!ownerBridge()?.startDriveReconnect)throw Error('NO_ADMIN_SESSION');
+    const result=await ownerBridge().startDriveReconnect!(token);
+    setNotice(result.started?{
+     type:'info',text:'فُتحت نافذة موافقة Google على جهاز الخادم. اختر الحساب القديم. سيُختبر استرجاع المرفق الأصلي، ويبقى نجاح النسخ الاحتياطي بحاجة تحقق مستقل.'
+    }:{
+     type:'info',text:result.reason==='ALREADY_RUNNING'?'نافذة التفويض مفتوحة بالفعل.':'أُلغيت العملية.'
+    });
+    await refreshOwner();
+   }catch{
+    setNotice({type:'error',text:'تعذر بدء التفويض. افتح تطبيق Windows على جهاز الخادم بحساب مدير النظام.'});
+   }finally{setLaunchingOwner(false);}
+  };
 
   const refreshStatus = useCallback(async (silent = false) => {
     if (!secureLoginEnabled()) {
@@ -168,7 +204,20 @@ export const GoogleDriveBackupSettings: React.FC = () => {
           <Download className={exportingJson ? 'h-4 w-4 animate-pulse' : 'h-4 w-4'}/>
           {exportingJson ? 'جارٍ إعداد الملف...' : 'تنزيل بيانات الجهاز (JSON)'}
         </button>
-        <span className="text-xs text-slate-500">احتفظ بملف JSON في مكان آمن؛ قد يتضمن بيانات إدارية حساسة.</span>
+        {ownerDrive?.available && (
+          <button type="button" onClick={()=>void startOwnerConsent()}
+           disabled={launchingOwner||ownerDrive.running}
+           className="rounded-md border border-blue-300 bg-blue-50 px-3 py-2 font-bold text-blue-800 disabled:opacity-50">
+           {ownerDrive.running?'نافذة تفويض Google مفتوحة':launchingOwner?'جارٍ التحقق من المدير...':'إعادة تفويض Google Drive'}
+          </button>
+        )}
+        {ownerDrive?.available && ownerDrive.status==='CONNECTED_AND_ORIGINAL_ATTACHMENT_BYTES_VERIFIED_BACKUP_PENDING' && (
+          <span className="text-xs font-semibold text-emerald-800">تأكد رفع مرفق تجريبي أصلي واسترجاعه؛ يجب التحقق من النسخ الاحتياطي التالية.</span>
+        )}
+        {ownerDrive?.available && ownerDrive.status.startsWith('ERROR_') && (
+          <span role="alert" className="text-xs font-semibold text-rose-800">لم يكتمل تفويض Google Drive؛ راجع نافذة التفويض على الخادم.</span>
+        )}
+        <span className="text-xs text-slate-500">نسخة JSON المحلية ليست بديلاً عن PostgreSQL. الملفات الأصلية تُحفظ منفصلة عن الصور المصغرة.</span>
       </section>
 
       {notice && (
