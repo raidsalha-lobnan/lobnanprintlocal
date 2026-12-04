@@ -1,25 +1,89 @@
-// Vercel hosts the static application only. PostgreSQL remains on the owner's PC.
-// Never acknowledge a financial write unless the real PostgreSQL sync service commits it.
-export default function handler(req, res) {
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
+// Vercel hosts the static application only. PostgreSQL stays on the owner's server.
+// Google consent can return via Vercel because public zrok GET requests show an
+// interstitial unless the trusted reverse proxy supplies skip_zrok_interstitial.
+// Never exchange/store Google OAuth tokens here: only the authenticated owner's
+// server holds the PKCE verifier, single-use state, refresh token and crypt keys.
+const CALLBACK='/api/v1/drive/oauth/callback';
+const API_FALLBACK='https://lobnan-api.shares.zrok.io';
 
-  if (req.method === 'GET' && req.url?.split('?')[0] === '/api/app-version') {
+function finish(res,status,message) {
+  res.statusCode=status;
+  res.setHeader('Content-Type','text/plain; charset=utf-8');
+  res.end(message);
+}
+
+export async function relayGoogleDriveCallback(req,res,{
+  fetcher=fetch,
+  apiBase=process.env.GOOGLE_OAUTH_UPSTREAM_API_URL||
+    process.env.VITE_PUBLIC_SYNC_API_URL||API_FALLBACK
+}={}){
+  res.setHeader('Cache-Control','no-store');
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('Referrer-Policy','no-referrer');
+  res.setHeader('X-Frame-Options','DENY');
+  if(req.method!=='GET'){
+    res.setHeader('Allow','GET');
+    return finish(res,405,'Method not allowed');
+  }
+  let url,upstream;
+  try{
+    url=new URL(req.url,'https://app.invalid');
+    upstream=new URL(String(apiBase));
+    if(url.pathname!==CALLBACK||upstream.protocol!=='https:'||
+      upstream.username||upstream.password||upstream.search||upstream.hash||
+      upstream.pathname!=='/')
+      return finish(res,400,'Invalid callback configuration');
+  }catch{return finish(res,400,'Invalid callback configuration');}
+  const state=url.searchParams.get('state');
+  const code=url.searchParams.get('code');
+  const error=url.searchParams.get('error');
+  if(typeof state!=='string'||!/^lbr_[a-zA-Z0-9_-]{35,100}$/.test(state)||
+    (!code&&!error)||(code&&(!error&&
+      (code.length<4||code.length>4096||Array.from(code).some(ch=>ch.charCodeAt(0)<32))))||
+    (error&&(!/^[a-zA-Z0-9_]{3,80}$/.test(error)||code)))
+    return finish(res,400,'Invalid consent response');
+  const target=new URL(CALLBACK,upstream);
+  target.searchParams.set('state',state);
+  if(code)target.searchParams.set('code',code);
+  else target.searchParams.set('error',error);
+  try{
+    const reply=await fetcher(target.href,{
+      method:'GET',headers:{skip_zrok_interstitial:'1',Accept:'text/html'},
+      redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(90_000)
+    });
+    if(reply.status!==303)
+      return finish(res,502,'Google consent could not be confirmed by the program server');
+    const location=reply.headers.get('location');
+    const destination=new URL(location);
+    if(destination.protocol!=='https:'||destination.username||destination.password||
+       destination.hash)
+      return finish(res,502,'Unsafe consent return destination');
+    res.statusCode=303;
+    res.setHeader('Location',destination.href);
+    return res.end();
+  }catch{
+    return finish(res,502,'Program server unavailable to complete Google consent');
+  }
+}
+
+export default async function handler(req,res) {
+  res.setHeader('Cache-Control','no-store');
+  res.setHeader('X-Content-Type-Options','nosniff');
+
+  if(req.url?.split('?')[0]===CALLBACK)
+    return relayGoogleDriveCallback(req,res);
+
+  if(req.method==='GET'&&req.url?.split('?')[0]==='/api/app-version'){
     return res.status(200).json({
-      // Each Vercel deployment exposes a different immutable build ID.
-      version: process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || '1.0.0',
-      storage: 'local-postgresql',
-      syncApi: 'external',
+      version:process.env.VERCEL_GIT_COMMIT_SHA||process.env.VERCEL_DEPLOYMENT_ID||'1.0.0',
+      storage:'local-postgresql',syncApi:'external'
     });
   }
 
-  // In particular, /api/sync/push, /api/sync/full-sync, and /api/sync/state
-  // must NEVER return success from this stateless function.
-  // The browser uses VITE_PUBLIC_SYNC_API_URL for the authenticated zrok API.
-  res.setHeader('Allow', 'GET');
+  // Never claim a committed financial write from a stateless function.
+  res.setHeader('Allow','GET');
   return res.status(503).json({
-    ok: false,
-    code: 'POSTGRES_SYNC_API_REQUIRED',
-    message: 'خادم Vercel لا يحفظ البيانات. يجب الاتصال بخادم PostgreSQL المحلي عبر جسر HTTPS الموثق.',
+    ok:false,code:'POSTGRES_SYNC_API_REQUIRED',
+    message:'خادم Vercel لا يحفظ البيانات. يجب الاتصال بخادم PostgreSQL المحلي عبر جسر HTTPS الموثق.'
   });
 }
