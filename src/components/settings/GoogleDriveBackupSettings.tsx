@@ -75,7 +75,7 @@ export const GoogleDriveBackupSettings: React.FC = () => {
       if(!response.ok)throw new Error('DRIVE_OWNER_STATUS_UNAVAILABLE');
       const status=await response.json() as WebDriveOwnerStatus;
       setWebOwner(status);
-      setOwnerEmail(old=>old||status.activeAccountEmail||'lobnanprint@gmail.com');
+      setOwnerEmail(old=>old||status.activeAccountEmail||'');
     }catch{setWebOwner(null);}
   },[]);
   useEffect(()=>{
@@ -309,8 +309,8 @@ export const GoogleDriveBackupSettings: React.FC = () => {
           </p>
           {!webOwner?.ownerOAuthReady&&!ownerDrive?.available&&
             <p role="alert" className="text-amber-800">
-              خدمة تفويض Google غير مهيأة حالياً. لن يظهر نجاح وهمي: يلزم إعداد عميل OAuth
-              على الخادم مرة واحدة، أو فتح برنامج Windows على جهاز الخادم.
+              ربط Google Drive من أي جهاز غير متاح حالياً حتى يُكمل ناشر البرنامج إعداد تفويض Google المركزي.
+              لا يحتاج مدير النظام إلى إنشاء تطبيق Google Cloud أو استخدام جهاز خادم محدد.
             </p>}
           <p className="text-amber-800">
             عند اختيار حساب مختلف، لن يُستبدل حساب النسخ القديم إذا لم يكن قادراً على قراءة ملفاته السابقة.

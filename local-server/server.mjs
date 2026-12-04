@@ -38,6 +38,7 @@ import {runWorkspaceReadOnlyAudit} from './operational-health-audit.mjs';
 import {DriveStorage,readAttachmentBody,prepareAttachmentTable,recordUploadedAttachment,findUploadedAttachment,startBackupScheduler,safeName,safeMime} from './drive-storage.mjs';
 import {RcloneDriveStorage,useRcloneDrive} from './rclone-drive-storage.mjs';
 import {RcloneOwnerWebOAuth} from './rclone-owner-web-oauth.mjs';
+import {driveConsentReturnUrl} from './drive-owner-return-url.mjs';
 import {readHourlyDriveBackupStatus} from './hourly-drive-backup-status.mjs';
 import {windowsHourlyBackupDispatcher} from './windows-hourly-backup.mjs';
 import {GoogleDriveAuthorization} from './drive-oauth.mjs';
@@ -190,6 +191,8 @@ const srv=http.createServer(async(req,res)=>{
     catch (error) { return json(res,403,{code:'CLOUDFLARE_ACCESS_REQUIRED'},cors); }
   }
   if(isOauthCallback){
+    const callbackState=new URL(req.url,'http://localhost').searchParams.get('state');
+    const approvedReturnOrigin=driveOwnerWeb.returnOriginForState(callbackState);
     try{
       const callbackUrl=new URL(req.url,'http://localhost');
       if(callbackUrl.searchParams.get('error'))throw new Error('GOOGLE_ACCESS_DENIED');
@@ -198,11 +201,17 @@ const srv=http.createServer(async(req,res)=>{
         if(!(driveStorage instanceof RcloneDriveStorage))throw new InputError('ENCRYPTED_RCLONE_REQUIRED',503);
         await driveOwnerWeb.callback({state,code:callbackUrl.searchParams.get('code')});
         // The one-time Google code must not remain in the visible browser URL.
-        res.writeHead(303,{
-          location:'https://lobnanprintlocal.vercel.app/?open=settings_backup&driveConsent=ok',
-          'cache-control':'no-store','referrer-policy':'no-referrer'
-        });
-        res.end();
+        const returnUrl=driveConsentReturnUrl({requestedOrigin:approvedReturnOrigin,
+          allowedOrigins,result:'ok'});
+        if(returnUrl){
+          res.writeHead(303,{location:returnUrl,
+            'cache-control':'no-store','referrer-policy':'no-referrer'});
+          res.end();
+        }else{
+          res.writeHead(200,{'content-type':'text/html; charset=utf-8',
+            'cache-control':'no-store'});
+          res.end('<!doctype html><meta charset="utf-8"><p dir="rtl">تم ربط Google Drive بنجاح. ارجع إلى إعدادات البرنامج.</p>');
+        }
         return;
       }else{
         await driveAuthorization.callback({state,code:callbackUrl.searchParams.get('code')});
@@ -214,11 +223,17 @@ const srv=http.createServer(async(req,res)=>{
     }catch(error){
       const ownerState=new URL(req.url,'http://localhost').searchParams.get('state');
       if(ownerState?.startsWith('lbr_')){
-        res.writeHead(303,{
-          location:'https://lobnanprintlocal.vercel.app/?open=settings_backup&driveConsent=failed',
-          'cache-control':'no-store','referrer-policy':'no-referrer'
-        });
-        res.end();
+        const returnUrl=driveConsentReturnUrl({requestedOrigin:approvedReturnOrigin,
+          allowedOrigins,result:'failed'});
+        if(returnUrl){
+          res.writeHead(303,{location:returnUrl,
+            'cache-control':'no-store','referrer-policy':'no-referrer'});
+          res.end();
+        }else{
+          res.writeHead(400,{'content-type':'text/html; charset=utf-8',
+            'cache-control':'no-store'});
+          res.end('<!doctype html><meta charset="utf-8"><p dir="rtl">لم يكتمل تفويض Google Drive. ارجع إلى إعدادات البرنامج.</p>');
+        }
         return;
       }
       res.writeHead(400,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'});
@@ -348,7 +363,8 @@ const srv=http.createServer(async(req,res)=>{
       if(!STRICT_AUTH||!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
       if(!(driveStorage instanceof RcloneDriveStorage))throw new InputError('ENCRYPTED_RCLONE_REQUIRED',503);
       const payload=await parseBody(req,1024);
-      const consent=await driveOwnerWeb.begin({actorId:user.id,email:payload?.email});
+      const consent=await driveOwnerWeb.begin({actorId:user.id,email:payload?.email,
+        returnOrigin:cors||null});
       return json(res,200,consent,cors);
     }
     if(url.pathname==='/api/v1/drive/oauth/status'&&req.method==='GET'){

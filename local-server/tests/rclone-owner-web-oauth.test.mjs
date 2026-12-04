@@ -11,7 +11,8 @@ const secureEnv={
   GOOGLE_OAUTH_CLIENT_ID:'verified-web-oauth-client',
   GOOGLE_OAUTH_CLIENT_SECRET:'fake-secret-for-tests-only',
   GOOGLE_DRIVE_OWNER_EMAIL:'owner@example.org',
-  GOOGLE_OAUTH_REDIRECT_URI:'https://secure-sync.example.com/api/v1/drive/oauth/callback'
+  GOOGLE_OAUTH_REDIRECT_URI:'https://secure-sync.example.com/api/v1/drive/oauth/callback',
+  SYNC_ALLOWED_ORIGINS:'https://admin-app.example'
 };
 async function fixture({existing=true,email='owner@example.org',now=Date.now()}={}){
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'lobnan-owner-oauth-test-'));
@@ -53,7 +54,7 @@ test('web consent uses PKCE, exact HTTPS callback, single-use state, no browser 
   const f=await fixture();
   try{
     assert.equal(await f.oauth.ready(),true);
-    const result=await f.oauth.begin({actorId:'admin-1'});
+    const result=await f.oauth.begin({actorId:'admin-1',returnOrigin:'https://admin-app.example'});
     const url=new URL(result.authorizationUrl);
     assert.equal(url.origin,'https://accounts.google.com');
     assert.equal(url.searchParams.get('redirect_uri'),secureEnv.GOOGLE_OAUTH_REDIRECT_URI);
@@ -63,7 +64,9 @@ test('web consent uses PKCE, exact HTTPS callback, single-use state, no browser 
     assert.equal(url.searchParams.has('client_secret'),false);
     assert.equal(url.searchParams.has('refresh_token'),false);
     const state=url.searchParams.get('state');
+    assert.equal(f.oauth.returnOriginForState(state),'https://admin-app.example');
     const success=await f.oauth.callback({state,code:'temporary-google-code'});
+    assert.equal(f.oauth.returnOriginForState(state),null);
     assert.equal(success.ok,true);
     assert.equal(success.verifiedOriginalBytes,true);
     const updated=await fs.readFile(f.configPath,'utf8');
@@ -164,6 +167,9 @@ test('a valid Google address is mandatory, invalid inputs do not start consent',
     assert.equal(f.oauth.pending.size,0);
     await assert.rejects(f.oauth.begin({actorId:'admin-email',email:'line\nbreak@gmail.com'}),
       /GOOGLE_OWNER_VALID_EMAIL_REQUIRED/);
+    assert.equal(f.oauth.pending.size,0);
+    await assert.rejects(f.oauth.begin({actorId:'admin-cross-origin',email:'owner@example.org',
+      returnOrigin:'https://untrusted.example'}),/GOOGLE_OWNER_RETURN_ORIGIN_NOT_ALLOWED/);
     assert.equal(f.oauth.pending.size,0);
   }finally{await f.cleanup();}
 });

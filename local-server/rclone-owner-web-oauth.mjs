@@ -4,6 +4,7 @@ import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {RcloneDriveStorage} from './rclone-drive-storage.mjs';
+import {permittedReturnOrigin} from './drive-owner-return-url.mjs';
 
 // A deliberately separate web consent flow for the EXISTING encrypted rclone
 // remote. The old DriveStorage OAuth flow must never replace the crypt remote.
@@ -123,7 +124,12 @@ export class RcloneOwnerWebOAuth {
       for(const key of eldest)this.pending.delete(key);
     }
   }
-  async begin({actorId,email}){
+  returnOriginForState(state){
+    if(typeof state!=='string'||!/^lbr_[a-zA-Z0-9_-]{35,100}$/.test(state))return null;
+    const entry=this.pending.get(sha(state));
+    return entry&&entry.expires>this.now()?entry.returnOrigin||null:null;
+  }
+  async begin({actorId,email,returnOrigin=null}){
     if(!(await this.ready()))throw safeError('DRIVE_WEB_RECONNECT_NOT_CONFIGURED',503);
     if(!actorId||String(actorId).length>180)
       throw safeError('DRIVE_OWNER_ACTOR_INVALID',422);
@@ -137,10 +143,16 @@ export class RcloneOwnerWebOAuth {
     if(this.lastStarted.has(actorId)&&this.now()-previous<45_000)
       throw safeError('DRIVE_CONSENT_RATE_LIMIT',429);
     const normalized=requestedEmail;
+    const origins=String(this.env.SYNC_ALLOWED_ORIGINS||'').split(',').map(s=>s.trim());
+    const approvedReturnOrigin=returnOrigin?
+      permittedReturnOrigin(returnOrigin,origins):null;
+    if(returnOrigin&&!approvedReturnOrigin)
+      throw safeError('GOOGLE_OWNER_RETURN_ORIGIN_NOT_ALLOWED',403);
     const state='lbr_'+crypto.randomBytes(30).toString('base64url');
     const verifier=crypto.randomBytes(48).toString('base64url');
     const challenge=crypto.createHash('sha256').update(verifier).digest('base64url');
-    this.pending.set(sha(state),{email:normalized,actorId,verifier,expires:this.now()+TTL});
+    this.pending.set(sha(state),{email:normalized,actorId,verifier,
+      returnOrigin:approvedReturnOrigin,expires:this.now()+TTL});
     this.lastStarted.set(actorId,this.now());
     const query=new URLSearchParams({
       ...(normalized?{login_hint:normalized}:{}),
