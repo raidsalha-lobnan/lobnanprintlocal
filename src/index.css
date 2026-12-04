@@ -3383,3 +3383,23 @@ div.a4-notes-box {
 .sales-signature-center {display:flex;align-items:center;justify-content:center;}
 .sales-signatures-with-center .sales-invoice-signature-receiver {padding-top:0;}
 @media print {.sales-signatures-with-center {display:grid!important;break-inside:avoid;} .sales-pagination-probe .sales-signatures-with-center {display:none!important;}}
+
+
+/* Compact on-screen workspace: keep the required 14px minimum font while
+   reducing oversized text line boxes. Print documents are not affected. */
+@media screen and (min-width: 960px) {
+  .accounting-compact-main .text-xs,
+  .accounting-compact-main .text-sm,
+  .accounting-compact-main [class*="text-[10px]"],
+  .accounting-compact-main [class*="text-[11px]"],
+  .accounting-compact-main [class*="text-[12px]"],
+  .accounting-compact-main [class*="text-[13px]"] {
+    line-height: 1.3 !important;
+  }
+  .accounting-compact-main :is(input, button, select, textarea) {
+    line-height: 1.3;
+  }
+}
+.accounting-compact-main :is([role="region"], .overflow-x-auto, .overflow-auto) {
+  scrollbar-width: thin;
+}

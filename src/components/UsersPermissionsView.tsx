@@ -74,6 +74,7 @@ export const UsersPermissionsView: React.FC = () => {
   }, []);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('all');
+  const [selectedStatusFilter, setSelectedStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
 
   // Modal states
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
@@ -141,9 +142,10 @@ export const UsersPermissionsView: React.FC = () => {
         u.username.toLowerCase().includes(searchQuery.toLowerCase()) ||
         (u.email && u.email.toLowerCase().includes(searchQuery.toLowerCase()));
       const matchRole = selectedRoleFilter === 'all' || u.roleId === selectedRoleFilter;
-      return matchSearch && matchRole;
+      const matchStatus = selectedStatusFilter === 'all' || u.status === selectedStatusFilter;
+      return matchSearch && matchRole && matchStatus;
     });
-  }, [users, searchQuery, selectedRoleFilter]);
+  }, [users, searchQuery, selectedRoleFilter, selectedStatusFilter]);
 
   // Open User Modal
   const [saveSuccessNotice, setSaveSuccessNotice] = useState<string | null>(null);
@@ -386,45 +388,28 @@ export const UsersPermissionsView: React.FC = () => {
   }, []);
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-200">
-      {/* Top Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-6 rounded-2xl shadow-sm border border-slate-700/80 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-2xl bg-blue-500/20 border border-blue-400/30 flex items-center justify-center text-blue-400 shadow-inner">
-            <ShieldCheck className="w-7 h-7" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-xl sm:text-2xl font-black tracking-tight">نظام المستخدمين والصلاحيات الدقيقة</h1>
-              <span className="text-xs bg-blue-500/30 text-blue-300 font-semibold px-2.5 py-0.5 rounded-full border border-blue-400/40">
-                Granular RBAC
-              </span>
-            </div>
-            <p className="text-sm text-slate-300 mt-1">
-              إدارة أدوار المنظومة (12 دوراً وظيفياً و 20 صلاحية تشغيلية ومحاسبية مستقلة) مع تحديد الفروع المسموح لكل مستخدم بالوصول إليها.
-            </p>
+    <div className="flex h-full min-h-0 min-w-0 flex-col gap-2 overflow-hidden animate-in fade-in duration-200">
+      {/* Compact page title; details remain in their dedicated tabs and forms. */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-700 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 px-3 py-2 text-white">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <ShieldCheck className="h-6 w-6 shrink-0 text-blue-300" />
+          <div className="min-w-0">
+            <h1 className="text-base font-bold sm:text-lg">المستخدمون والصلاحيات</h1>
+            <p className="text-xs text-slate-300">إدارة الحسابات والأدوار وإمكانية الوصول</p>
           </div>
         </div>
-
-        {/* Current User Persona Quick Info */}
-        <div className="flex items-center gap-3 bg-slate-800/80 px-4 py-2.5 rounded-xl border border-slate-700 self-stretch md:self-auto">
-          <div className={`w-9 h-9 rounded-lg ${currentUser.avatarColor || 'bg-indigo-600'} flex items-center justify-center font-bold text-white shadow-xs`}>
-            {currentUser.fullName.charAt(0)}
-          </div>
-          <div className="text-xs">
-            <span className="text-slate-400 block text-[10px]">المستخدم الحالي:</span>
-            <strong className="text-white font-bold">{currentUser.fullName}</strong>
-            <span className="text-blue-300 font-semibold block text-[11px]">[{currentUser.roleName}]</span>
-          </div>
+        <div className="hidden min-w-0 items-center gap-2 text-xs text-slate-200 sm:flex" title="المستخدم الحالي">
+          <span className="truncate font-bold text-white">{currentUser.fullName}</span>
+          <span className="rounded bg-white/10 px-2 py-0.5">{currentUser.roleName}</span>
         </div>
       </div>
 
       {/* Navigation Sub-Tabs & Actions */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-2.5 rounded-xl border border-slate-200 shadow-2xs">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-1.5 shadow-2xs">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
           <button
             onClick={() => setActiveTab('users')}
-            className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer transition whitespace-nowrap ${
+            className={`px-2.5 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
               activeTab === 'users'
                 ? 'bg-indigo-600 text-white shadow-xs'
                 : 'text-slate-600 hover:bg-slate-100'
@@ -441,7 +426,7 @@ export const UsersPermissionsView: React.FC = () => {
 
           <button
             onClick={() => setActiveTab('roles_matrix')}
-            className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer transition whitespace-nowrap ${
+            className={`px-2.5 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
               activeTab === 'roles_matrix'
                 ? 'bg-indigo-600 text-white shadow-xs'
                 : 'text-slate-600 hover:bg-slate-100'
@@ -458,7 +443,7 @@ export const UsersPermissionsView: React.FC = () => {
 
           <button
             onClick={() => setActiveTab('audit')}
-            className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer transition whitespace-nowrap ${
+            className={`px-2.5 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
               activeTab === 'audit'
                 ? 'bg-indigo-600 text-white shadow-xs'
                 : 'text-slate-600 hover:bg-slate-100'
@@ -473,7 +458,7 @@ export const UsersPermissionsView: React.FC = () => {
           {activeTab === 'users' && (
             <button
               onClick={() => handleOpenUserModal()}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition"
+              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-md text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition"
             >
               <Plus className="w-4 h-4" />
               <span>إضافة مستخدم جديد</span>
@@ -483,7 +468,7 @@ export const UsersPermissionsView: React.FC = () => {
           {activeTab === 'roles_matrix' && (
             <button
               onClick={() => handleOpenRoleModal()}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition"
+              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-md text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition"
             >
               <Plus className="w-4 h-4" />
               <span>إنشاء دور مخصص</span>
@@ -496,221 +481,122 @@ export const UsersPermissionsView: React.FC = () => {
       {/* 1. USERS TAB */}
       {/* ========================================================= */}
       {activeTab === 'users' && (
-        <div className="space-y-4">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
           {saveSuccessNotice && (
-            <div className="p-3 bg-emerald-50 text-emerald-800 border border-emerald-300 rounded-xl text-xs font-bold flex items-center justify-between shadow-xs animate-in fade-in duration-200">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                <span>{saveSuccessNotice}</span>
-              </div>
-              <button onClick={() => setSaveSuccessNotice(null)} className="text-emerald-600 hover:text-emerald-900 font-bold p-1">✕</button>
+            <div role="status" className="flex shrink-0 items-center justify-between gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800">
+              <span>{saveSuccessNotice}</span>
+              <button type="button" onClick={() => setSaveSuccessNotice(null)} aria-label="إغلاق إشعار الحفظ">✕</button>
             </div>
           )}
-
-          {/* Filter Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200">
-            <div className="relative min-w-[260px] flex-1 sm:flex-initial">
-              <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="بحث باسم المستخدم، البريد، الاسم الكامل..."
-                className="w-full pl-3 pr-9 py-1.5 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:bg-white"
-              />
-            </div>
-
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[10px] text-slate-400 font-light font-bold">تصفية حسب الدور:</span>
-              <select
-                value={selectedRoleFilter}
-                onChange={(e) => setSelectedRoleFilter(e.target.value)}
-                className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg"
-              >
-                <option value="all">كافة الأدوار ({roles.length})</option>
-                {roles.map(r => (
-                  <option key={r.id} value={r.id}>{r.name}</option>
-                ))}
-              </select>
-            </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white p-2">
+            <label className="relative min-w-[220px] flex-1">
+              <Search className="absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input type="search" value={searchQuery} onChange={e => setSearchQuery(e.target.value)}
+                placeholder="البحث بالاسم أو البريد أو اسم الدخول" aria-label="البحث عن المستخدمين"
+                className="h-8 w-full rounded-md border border-slate-200 bg-slate-50 pr-8 pl-2 text-xs outline-none focus:border-indigo-500" />
+            </label>
+            <select value={selectedRoleFilter} onChange={e => setSelectedRoleFilter(e.target.value)}
+              aria-label="تصفية المستخدمين حسب الدور" className="h-8 max-w-[190px] rounded-md border border-slate-200 bg-white px-2 text-xs">
+              <option value="all">كل الأدوار</option>
+              {roles.map(role => <option key={role.id} value={role.id}>{role.name}</option>)}
+            </select>
+            <select value={selectedStatusFilter} onChange={e => setSelectedStatusFilter(e.target.value)}
+              aria-label="تصفية المستخدمين حسب الحالة" className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs">
+              <option value="all">كل الحالات</option>
+              <option value="active">نشط</option>
+              <option value="inactive">معطل</option>
+            </select>
+            {(searchQuery || selectedRoleFilter !== 'all' || selectedStatusFilter !== 'all') && (
+              <button type="button" className="h-8 rounded-md border border-slate-200 px-2 text-xs text-slate-700 hover:bg-slate-50"
+                onClick={() => {setSearchQuery('');setSelectedRoleFilter('all');setSelectedStatusFilter('all');}}>
+                مسح التصفية
+              </button>
+            )}
+            <span role="status" className="ms-auto whitespace-nowrap text-xs text-slate-600">{filteredUsers.length} من {users.length}</span>
           </div>
-
-          {/* Users Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {filteredUsers.map(user => {
-              const isCurrent = user.id === currentUserId;
-              const role = roles.find(r => r.id === user.roleId);
-              const defaultBranch = branches.find(b => b.id === user.defaultBranchId);
-              const hasAllBranches = user.allowedBranchIds.includes('*');
-              const allowedBranchesList = branches.filter(b => user.allowedBranchIds.includes(b.id));
-
-              return (
-                <div
-                  key={user.id}
-                  className={`bg-white rounded-2xl border p-5 shadow-xs hover:shadow-md transition flex flex-col justify-between ${
-                    isCurrent ? 'border-indigo-500 ring-2 ring-indigo-500/20' : 'border-slate-200'
-                  }`}
-                >
-                  <div>
-                    {/* Header */}
-                    <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
-                      <div className="flex items-center gap-3">
-                        <div className={`w-11 h-11 rounded-xl ${user.avatarColor || 'bg-indigo-600'} text-white font-black text-base flex items-center justify-center shadow-xs`}>
-                          {user.fullName.charAt(0)}
-                        </div>
-                        <div>
-                          <h3 className="font-black text-slate-900 text-base flex items-center gap-1.5">
-                            <span>{user.fullName}</span>
-                            {isCurrent && (
-                              <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold">
-                                أنت الآن 👤
-                              </span>
-                            )}
-                          </h3>
-                          <div className="flex items-center gap-2 text-[10px] text-slate-400 font-light font-mono">
-                            <span>@{user.username}</span>
-                            <span>•</span>
-                            <span className="font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded">
-                              {role?.name || user.roleName}
-                            </span>
+          <div role="region" tabIndex={0} aria-label="جدول المستخدمين"
+            className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain rounded-lg border border-slate-200 bg-white">
+            <table className="w-full min-w-[1040px] border-collapse text-right text-xs">
+              <thead className="sticky top-0 z-10 bg-slate-100 text-slate-800">
+                <tr>
+                  {['المستخدم','البريد الإلكتروني','الهاتف','الدور','الفرع','الوصول','الحالة','الإجراءات'].map(label => (
+                    <th key={label} scope="col" className="whitespace-nowrap border-b border-slate-200 px-2 py-2 font-bold">{label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredUsers.map(user => {
+                  const isCurrent = user.id === currentUserId;
+                  const role = roles.find(r => r.id === user.roleId);
+                  const defaultBranch = branches.find(b => b.id === user.defaultBranchId);
+                  const hasAllBranches = user.allowedBranchIds.includes('*');
+                  const allowedBranchNames = branches.filter(b => user.allowedBranchIds.includes(b.id)).map(b => b.name).join('، ');
+                  return (
+                    <tr key={user.id} className={'hover:bg-indigo-50/40 '+(isCurrent ? 'bg-indigo-50/50' : '')}>
+                      <td className="px-2 py-1.5">
+                        <div className="flex items-center gap-2">
+                          <span className={'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white '+(user.avatarColor || 'bg-indigo-600')} aria-hidden="true">{user.fullName.charAt(0)}</span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                              <span className="max-w-[170px] truncate" title={user.fullName}>{user.fullName}</span>
+                              {isCurrent && <span className="rounded bg-indigo-100 px-1 text-indigo-700" title="المستخدم الحالي">حالي</span>}
+                            </div>
+                            <span className="block text-xs text-slate-500" dir="ltr">@{user.username}</span>
                           </div>
                         </div>
-                      </div>
-
-                      <div className="flex flex-col items-end gap-1">
-                        <span className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${
-                          user.status === 'active'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : 'bg-rose-50 text-rose-700 border border-rose-200'
-                        }`}>
+                      </td>
+                      <td className="max-w-[245px] px-2 py-1.5">
+                        <div className="truncate text-slate-700" dir="ltr" title={user.email || ''}>{user.email || '—'}</div>
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-1.5 font-mono text-slate-600" dir="ltr">{user.phone || '—'}</td>
+                      <td className="whitespace-nowrap px-2 py-1.5"><span className="rounded bg-indigo-50 px-2 py-0.5 font-bold text-indigo-700">{role?.name || user.roleName}</span></td>
+                      <td className="max-w-[160px] px-2 py-1.5"><span className="block truncate" title={defaultBranch?.name || 'غير محدد'}>{defaultBranch?.name || 'غير محدد'}</span></td>
+                      <td className="max-w-[180px] px-2 py-1.5">
+                        <span className="block truncate font-semibold text-emerald-800" title={hasAllBranches ? 'الوصول إلى كل الفروع' : allowedBranchNames || 'لا توجد فروع'}>
+                          {hasAllBranches ? 'كل الفروع' : allowedBranchNames || 'لا توجد فروع'}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-1.5">
+                        <span className={'rounded-md px-2 py-0.5 font-semibold '+(user.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700')}>
                           {user.status === 'active' ? 'نشط' : 'معطل'}
                         </span>
-                        {user.shareDriveAttachments && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200" title="مشاركة مجلد Google Drive بكامل صلاحيات رفع وتحميل وتعديل المرفقات">
-                            📁 درايف (رفع وتحميل) ✓
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Details */}
-                    <div className="py-3 space-y-2 text-xs text-slate-600">
-                      {user.email && (
-                        <div className="flex items-center gap-2">
-                          <span className="text-slate-400">البريد:</span>
-                          <span className="font-mono text-slate-800" dir="ltr">{user.email}</span>
-                        </div>
-                      )}
-
-                      {user.phone && (
-                        <div className="flex items-center gap-2">
-                          <span className="text-slate-400">الهاتف:</span>
-                          <span className="font-mono text-slate-800" dir="ltr">{user.phone}</span>
-                        </div>
-                      )}
-
-                      <div className="flex items-center gap-2">
-                        <Store className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span className="text-slate-400">الفرع الافتراضي:</span>
-                        <span className="font-bold text-slate-800">{defaultBranch?.name || 'غير محدد'}</span>
-                      </div>
-
-                      {/* Allowed Branches (تحديد الفروع التي يستطيع الوصول إليها) */}
-                      <div className="pt-2 border-t border-slate-100">
-                        <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1 mb-1">
-                          <Building2 className="w-3.5 h-3.5 text-indigo-500" />
-                          <span>الفروع المصرح بالوصول إليها:</span>
-                        </span>
-                        <div className="flex flex-wrap gap-1">
-                          {hasAllBranches ? (
-                            <span className="text-[11px] bg-emerald-50 text-emerald-800 font-bold px-2.5 py-0.5 rounded-md border border-emerald-200">
-                              ✓ الوصول لكافة فروع المنشأة ({branches.length})
-                            </span>
-                          ) : (
-                            allowedBranchesList.map(b => (
-                              <span key={b.id} className="text-[10px] bg-slate-100 text-slate-800 font-semibold px-2 py-0.5 rounded border border-slate-200">
-                                {b.name} ({b.branchCode})
-                              </span>
-                            ))
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <div className="flex items-center gap-1 whitespace-nowrap">
+                          {isAdmin && (
+                            <button type="button" onClick={() => setCurrentUserId(user.id)}
+                              className={'rounded-md border p-1.5 '+(isCurrent ? 'border-emerald-200 text-emerald-700' : 'border-indigo-200 text-indigo-700 hover:bg-indigo-50')}
+                              title={isCurrent ? 'الحساب الحالي' : 'الدخول بهذا المستخدم'} aria-label={isCurrent ? 'الحساب الحالي' : 'الدخول بهذا المستخدم'}>
+                              <UserCheck className="h-4 w-4"/>
+                            </button>
+                          )}
+                          <button type="button" onClick={() => handleOpenUserModal(user)} className="rounded-md border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-100"
+                            title="تعديل المستخدم والصلاحيات" aria-label={'تعديل '+user.fullName}><Edit2 className="h-4 w-4"/></button>
+                          {users.length > 1 && (
+                            <button type="button" onClick={() => {
+                              if(window.confirm('هل أنت متأكد من حذف المستخدم '+user.fullName+'؟')){
+                                if(secureLoginEnabled()){
+                                  void sendAdminDirectoryAction('user.disable',{id:user.id})
+                                    .then(()=>setSaveSuccessNotice('تم تعطيل حساب الموظف على الخادم؛ لم تُحذف سجلاته المالية.'))
+                                    .catch(error=>alert('تعذر تعطيل المستخدم: '+String(error.message||error)));
+                                }else{
+                                  const res=deleteUser(user.id);
+                                  if(!res.success)alert(res.message);
+                                }
+                              }
+                            }} className="rounded-md border border-rose-200 p-1.5 text-rose-700 hover:bg-rose-50"
+                              title="تعطيل أو حذف المستخدم" aria-label={'تعطيل أو حذف '+user.fullName}><Trash2 className="h-4 w-4"/></button>
                           )}
                         </div>
-                      </div>
-
-                      {/* Price Policy & Edit Permission */}
-                      <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                        <span className="text-slate-500 font-medium">فئة السعر والتعديل:</span>
-                        <div className="flex items-center gap-1">
-                          <span className="bg-amber-50 text-amber-800 font-bold px-1.5 py-0.5 rounded border border-amber-200">
-                            {user.allowedPriceTier === 'price1'
-                              ? 'سعر 1 فقط'
-                              : user.allowedPriceTier === 'price2'
-                              ? 'سعر 2 فقط'
-                              : user.allowedPriceTier === 'price3'
-                              ? 'سعر 3 فقط'
-                              : 'كافة الفئات'}
-                          </span>
-                          <span className={`px-1.5 py-0.5 rounded font-bold border ${
-                            (user.customPermissions?.edit_prices ?? role?.permissions?.edit_prices)
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              : 'bg-slate-100 text-slate-500 border-slate-200'
-                          }`}>
-                            {(user.customPermissions?.edit_prices ?? role?.permissions?.edit_prices) ? '✏️ تعديل السعر' : '🔒 سعر مقفل'}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Actions */}
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                    {isAdmin && (
-                      <button
-                        onClick={() => setCurrentUserId(user.id)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
-                          isCurrent
-                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                            : 'bg-slate-100 hover:bg-indigo-600 hover:text-white text-slate-700'
-                        }`}
-                        title="التبديل إلى هذا المستخدم لتجربة صلاحياته وشاشته (خاص بمدير النظام)"
-                      >
-                        <UserCheck className="w-3.5 h-3.5" />
-                        <span>{isCurrent ? 'أنت تستخدم هذا الحساب' : 'الدخول بهذا المستخدم'}</span>
-                      </button>
-                    )}
-
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={() => handleOpenUserModal(user)}
-                        className="p-1.5 hover:bg-slate-100 text-slate-500 hover:text-indigo-600 rounded-lg transition cursor-pointer"
-                        title="تعديل المستخدم والصلاحيات"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                      {users.length > 1 && (
-                        <button
-                          onClick={() => {
-                            if (window.confirm(`هل أنت متأكد من حذف المستخدم ${user.fullName}؟`)) {
-                              if (secureLoginEnabled()) {
-                                void sendAdminDirectoryAction('user.disable',{id:user.id})
-                                  .then(()=>setSaveSuccessNotice('تم تعطيل حساب الموظف على الخادم؛ لم تُحذف سجلاته المالية.'))
-                                  .catch(error=>alert('تعذر تعطيل المستخدم: '+String(error.message||error)));
-                              } else {
-                                const res=deleteUser(user.id);
-                                if(!res.success)alert(res.message);
-                              }
-                            }
-                          }}
-                          className="p-1.5 hover:bg-rose-50 text-slate-400 hover:text-rose-600 rounded-lg transition cursor-pointer"
-                          title="حذف المستخدم"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filteredUsers.length === 0 && (
+                  <tr><td colSpan={8} className="p-8 text-center text-slate-500">لا يوجد مستخدمون مطابقون للتصفية.</td></tr>
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
@@ -719,18 +605,7 @@ export const UsersPermissionsView: React.FC = () => {
       {/* 2. ROLES & PERMISSIONS MATRIX TAB */}
       {/* ========================================================= */}
       {activeTab === 'roles_matrix' && (
-        <div className="space-y-6">
-          {/* Introduction Card */}
-          <div className="bg-indigo-50 border border-indigo-200 p-4 rounded-xl text-xs text-indigo-950 flex items-start gap-3">
-            <Info className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
-            <div>
-              <h4 className="font-bold text-sm text-indigo-900 mb-1">مصفوفة الصلاحيات الموحدة (20 صلاحية تشغيلية ومحاسبية)</h4>
-              <p className="text-indigo-800/90 leading-relaxed">
-                لكل وظيفة أو دور صلاحيات مستقلة تماماً تشمل: (مشاهدة، إضافة، تعديل، اعتماد، إلغاء، حذف منطقي، طباعة، تصدير، تعديل الأسعار، تعديل التكلفة، تعديل سعر الصرف، إنشاء قبض، اعتماد قبض، إنشاء صرف، اعتماد صرف، إنشاء مقاصة، اعتماد مقاصة، تحويل أموال، إغلاق صندوق، وفتح فترة محاسبية مغلقة).
-              </p>
-            </div>
-          </div>
-
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain">
           {/* Detailed Roles Matrix Table */}
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
             <div className="overflow-x-auto">
@@ -807,55 +682,31 @@ export const UsersPermissionsView: React.FC = () => {
             </div>
           </div>
 
-          {/* Full Visual Permissions Table */}
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs p-5">
-            <h3 className="text-base font-black text-slate-900 mb-3 flex items-center gap-2">
-              <Sliders className="w-5 h-5 text-indigo-600" />
-              <span>جدول تفصيل الصلاحيات الـ 20 للأدوار القياسية</span>
-            </h3>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-center border-collapse">
-                <thead>
-                  <tr className="bg-slate-100 text-slate-700 border-b border-slate-300">
-                    <th className="p-2.5 text-right font-black sticky right-0 bg-slate-100 z-10 w-44">الصلاحية</th>
-                    {roles.map(r => (
-                      <th key={r.id} className="p-2 font-bold whitespace-nowrap min-w-[70px]">
-                        <span className="block text-[11px]">{r.name}</span>
-                      </th>
-                    ))}
+          {/* All role rights remain accessible without occupying the initial screen. */}
+          <details className="rounded-lg border border-slate-200 bg-white">
+            <summary className="cursor-pointer select-none px-3 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-50">
+              عرض مصفوفة الصلاحيات التفصيلية ({PERMISSION_DEFINITIONS.length} صلاحية)
+            </summary>
+            <div className="overflow-x-auto border-t border-slate-200 p-2">
+              <table className="w-full min-w-[960px] border-collapse text-center text-xs">
+                <thead className="bg-slate-100">
+                  <tr>
+                    <th scope="col" className="sticky right-0 z-10 bg-slate-100 px-2 py-1.5 text-right">الصلاحية</th>
+                    {roles.map(role => <th key={role.id} scope="col" className="whitespace-nowrap px-2 py-1.5">{role.name}</th>)}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 text-[11px]">
-                  {Object.entries(groupedPermissions).map(([category, perms]) => (
+                <tbody className="divide-y divide-slate-100">
+                  {Object.entries(groupedPermissions).map(([category, permissions]) => (
                     <React.Fragment key={category}>
-                      <tr className="bg-indigo-950 text-indigo-200 font-black">
-                        <td colSpan={roles.length + 1} className="p-2 text-right">
-                          {category}
-                        </td>
-                      </tr>
-                      {perms.map(p => (
-                        <tr key={p.key} className="hover:bg-slate-50 transition">
-                          <td className="p-2 text-right font-bold text-slate-800 sticky right-0 bg-white z-10 border-l border-slate-200">
-                            <div>{p.label}</div>
-                            <span className="text-[10px] text-slate-400 font-normal">{p.description}</span>
-                          </td>
-                          {roles.map(role => {
-                            const isAllowed = role.permissions[p.key];
-                            return (
-                              <td key={role.id} className="p-2">
-                                {isAllowed ? (
-                                  <span className="inline-flex w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 items-center justify-center font-bold">
-                                    ✓
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex w-5 h-5 rounded-full bg-slate-100 text-slate-400 items-center justify-center font-bold">
-                                    ✕
-                                  </span>
-                                )}
-                              </td>
-                            );
-                          })}
+                      <tr className="bg-indigo-950 text-white"><td colSpan={roles.length+1} className="px-2 py-1 text-right font-bold">{category}</td></tr>
+                      {permissions.map(permission => (
+                        <tr key={permission.key}>
+                          <td className="sticky right-0 z-10 bg-white px-2 py-1.5 text-right font-semibold" title={permission.description}>{permission.label}</td>
+                          {roles.map(role => (
+                            <td key={role.id} className="px-2 py-1.5" aria-label={role.permissions[permission.key] ? 'مسموح' : 'محظور'}>
+                              {role.permissions[permission.key] ? <span className="font-bold text-emerald-700">✓</span> : <span className="text-slate-400">✕</span>}
+                            </td>
+                          ))}
                         </tr>
                       ))}
                     </React.Fragment>
@@ -863,7 +714,8 @@ export const UsersPermissionsView: React.FC = () => {
                 </tbody>
               </table>
             </div>
-          </div>
+          </details>
+
         </div>
       )}
 
@@ -871,8 +723,8 @@ export const UsersPermissionsView: React.FC = () => {
       {/* 3. PERMISSIONS AUDIT TAB */}
       {/* ========================================================= */}
       {activeTab === 'audit' && (
-        <div className="space-y-5">
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain">
+          <div className="bg-white rounded-lg border border-slate-200 p-3 shadow-xs">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
               <div className="flex items-center gap-3">
                 <div className={`w-12 h-12 rounded-xl ${currentUser.avatarColor || 'bg-indigo-600'} text-white font-black text-xl flex items-center justify-center shadow-xs`}>
@@ -942,7 +794,7 @@ export const UsersPermissionsView: React.FC = () => {
             {/* Live 20-Permissions Checker for current user */}
             <div className="pt-4">
               <h4 className="text-xs font-bold text-slate-700 mb-3">حالة الصلاحيات الـ 20 للمستخدم النشط الآن:</h4>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
                 {PERMISSION_DEFINITIONS.map(p => {
                   const allowed = hasPermission(p.key);
                   return (
@@ -982,7 +834,7 @@ export const UsersPermissionsView: React.FC = () => {
       {isUserModalOpen && (
         <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden my-8 animate-in zoom-in-95 duration-150">
-            <div className="bg-gradient-to-r from-slate-900 to-indigo-950 text-white px-6 py-4 flex items-center justify-between">
+            <div className="bg-gradient-to-r from-slate-900 to-indigo-950 text-white px-4 py-2.5 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <User className="w-5 h-5 text-indigo-400" />
                 <h3 className="font-bold text-base">
@@ -997,7 +849,7 @@ export const UsersPermissionsView: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleSaveUser} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+            <form onSubmit={handleSaveUser} className="p-4 space-y-3 max-h-[calc(100dvh-8rem)] overflow-y-auto">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">اسم الدخول (Username) *</label>
@@ -1255,7 +1107,7 @@ export const UsersPermissionsView: React.FC = () => {
       {isRoleModalOpen && (
         <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden my-8 animate-in zoom-in-95 duration-150">
-            <div className="bg-gradient-to-r from-slate-900 to-indigo-950 text-white px-6 py-4 flex items-center justify-between">
+            <div className="bg-gradient-to-r from-slate-900 to-indigo-950 text-white px-4 py-2.5 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-5 h-5 text-indigo-400" />
                 <h3 className="font-bold text-base">
