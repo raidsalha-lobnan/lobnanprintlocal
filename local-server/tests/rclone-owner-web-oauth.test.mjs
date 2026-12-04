@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import {RcloneOwnerWebOAuth,updateRcloneDriveConfig} from '../rclone-owner-web-oauth.mjs';
@@ -14,16 +15,18 @@ const secureEnv={
   GOOGLE_OAUTH_REDIRECT_URI:'https://secure-sync.example.com/api/v1/drive/oauth/callback',
   SYNC_ALLOWED_ORIGINS:'https://admin-app.example'
 };
-async function fixture({existing=true,email='owner@example.org',now=Date.now()}={}){
+async function fixture({existing=true,fresh=false,email='owner@example.org',now=Date.now()}={}){
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'lobnan-owner-oauth-test-'));
   const configPath=path.join(dir,'rclone.conf');
-  await fs.writeFile(configPath,baseConfig);
+  if(!fresh)await fs.writeFile(configPath,baseConfig);
   const commands=[];
   let originalMarker=null;
   const runner={async run(args,{input=null}={}){
     commands.push(args);
     const command=args[0];
-    if(command==='lsf')return Buffer.from(existing?'old-encrypted-backup.dump\n':'');
+    if(command==='obscure')return Buffer.from(crypto.createHash('sha256').update(input).digest('base64url'));
+    if(command==='mkdir')return Buffer.alloc(0);
+    if(command==='lsf')return Buffer.from(existing&&!fresh?'old-encrypted-backup.dump\n':'');
     if(command==='rcat'){originalMarker=Buffer.from(input);return Buffer.alloc(0);}
     if(command==='cat')return Buffer.from(originalMarker||'');
     if(command==='deletefile')return Buffer.alloc(0);
@@ -171,5 +174,64 @@ test('a valid Google address is mandatory, invalid inputs do not start consent',
     await assert.rejects(f.oauth.begin({actorId:'admin-cross-origin',email:'owner@example.org',
       returnOrigin:'https://untrusted.example'}),/GOOGLE_OWNER_RETURN_ORIGIN_NOT_ALLOWED/);
     assert.equal(f.oauth.pending.size,0);
+  }finally{await f.cleanup();}
+});
+
+test('fresh customer: email consent automatically creates encrypted folders without historical backups',async()=>{
+  const f=await fixture({fresh:true,existing:false,email:'first-buyer@gmail.com'});
+  try{
+    assert.equal(await f.oauth.ready(),true);
+    const started=await f.oauth.begin({actorId:'admin-first',email:'first-buyer@gmail.com',
+      returnOrigin:'https://admin-app.example'});
+    assert.equal(started.authorizationUrl.startsWith('https://accounts.google.com/'),true);
+    assert.equal(await fs.stat(f.configPath).then(()=>true).catch(()=>false),false);
+    const state=new URL(started.authorizationUrl).searchParams.get('state');
+    const success=await f.oauth.callback({state,code:'first-time-google-code'});
+    assert.equal(success.ok,true);
+    assert.equal(success.newInstallation,true);
+    assert.equal(success.existingBackupsFound,false);
+    assert.equal(success.verifiedOriginalBytes,true);
+    const config=await fs.readFile(f.configPath,'utf8');
+    assert.match(config,/\[lobnan-encrypted\]/);
+    assert.match(config,/remote = lobnan-gdrive:lobnan-accounting-[0-9a-f]{32}\/encrypted/);
+    assert.match(config,/client_id = verified-web-oauth-client/);
+    assert.match(config,/new-test-refresh-token/);
+    assert.match(config,/filename_encryption = standard/);
+    assert.ok(f.commands.filter(args=>args[0]==='obscure'&&args[1]==='-').length===2);
+    assert.deepEqual(f.commands.filter(args=>args[0]==='mkdir')
+      .map(args=>args[1]),[
+        'lobnan-encrypted:','lobnan-encrypted:attachments','lobnan-encrypted:backups'
+      ]);
+    assert.ok(f.commands.some(args=>args[0]==='rcat'));
+    assert.ok(f.commands.some(args=>args[0]==='cat'));
+    assert.ok(f.commands.some(args=>args[0]==='deletefile'));
+    await assert.rejects(f.oauth.callback({state,code:'replay'}),/GOOGLE_OWNER_STATE_EXPIRED/);
+  }finally{await f.cleanup();}
+});
+
+test('new customer wrong Google account cannot create credentials or Drive folders',async()=>{
+  const f=await fixture({fresh:true,existing:false,email:'different@example.com'});
+  try{
+    const started=await f.oauth.begin({actorId:'admin-first-mismatch',email:'chosen@example.com'});
+    const state=new URL(started.authorizationUrl).searchParams.get('state');
+    await assert.rejects(f.oauth.callback({state,code:'google-code'}),/GOOGLE_OWNER_WRONG_GOOGLE_ACCOUNT/);
+    assert.equal(await fs.stat(f.configPath).then(()=>true).catch(()=>false),false);
+    assert.equal(f.commands.length,0);
+  }finally{await f.cleanup();}
+});
+
+test('new customer remote is not silently overwritten if it has unexpected files',async()=>{
+  const f=await fixture({fresh:true,existing:false,email:'owner@example.org'});
+  try{
+    const previousRun=f.oauth.runner.run;
+    f.oauth.runner.run=async(args,opts)=>{
+      if(args[0]==='lsf')return Buffer.from('unexpected-other-customer.dump');
+      return previousRun(args,opts);
+    };
+    const started=await f.oauth.begin({actorId:'admin-nonempty',email:'owner@example.org'});
+    const state=new URL(started.authorizationUrl).searchParams.get('state');
+    await assert.rejects(f.oauth.callback({state,code:'google-code'}),
+      /GOOGLE_OWNER_NEW_FOLDER_NOT_EMPTY/);
+    assert.equal(await fs.stat(f.configPath).then(()=>true).catch(()=>false),false);
   }finally{await f.cleanup();}
 });

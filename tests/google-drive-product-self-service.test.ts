@@ -20,7 +20,7 @@ test('central consent is administrator-only and belongs to the selected account'
   assert.match(oauth, /requestedEmail=canonicalEmail\(email\|\|this\.env\.GOOGLE_DRIVE_OWNER_EMAIL\)/);
   assert.match(oauth, /canonicalEmail\(identity\.email\)!==entry\.email/);
   assert.match(oauth, /code_challenge_method:'S256'/);
-  assert.match(oauth, /await this\.verifyCandidate\(temp\)/);
+  assert.match(oauth, /await this\.verifyCandidate\(temp,\{initial\}\)/);
 });
 
 test('customer is not instructed to manage Google Cloud or visit the server computer', () => {
