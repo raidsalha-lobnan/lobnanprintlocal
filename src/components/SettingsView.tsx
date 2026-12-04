@@ -13,9 +13,7 @@ import {
   Settings,
   Building,
   Save,
-  Download,
   Upload,
-  RefreshCw,
   CheckCircle,
   Printer,
   ShieldAlert,
@@ -37,7 +35,6 @@ import {
   Phone as PhoneIcon,
   MapPin,
   Eye,
-  AlertCircle,
   FileSpreadsheet,
   Database,
   Cloud,
@@ -52,9 +49,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
   const {
     settings,
     updateSettings,
-    resetAllData,
-    exportDataJSON,
-    importDataJSON,
     forceSyncNow,
     invoices,
     parties,
@@ -72,6 +66,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
     syncCoordinatorState,
   } = useAccounting();
   const [isSyncingToCloud, setIsSyncingToCloud] = useState(false);
+  const [syncFeedback, setSyncFeedback] = useState<{message:string;success:boolean}|null>(null);
 
   const totalDatabaseRecords = React.useMemo(() => {
     return (invoices?.length || 0) +
@@ -347,52 +342,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
     }
   };
 
-  const [isImporting, setIsImporting] = useState(false);
-  const [isExportingBackup, setIsExportingBackup] = useState(false);
-  const [backupStatusMessage, setBackupStatusMessage] = useState<{ text: string; success: boolean } | null>(null);
-
-  const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      try {
-        const json = event.target?.result as string;
-        
-        // Always ask about facility settings separately to give granular control
-        const replaceFacilitySettings = window.confirm("هل ترغب في استبدال إعدادات المنشأة الحالية (كالاسم، الشعار، الفروع، الترويسة، الضريبة) بتلك الموجودة في النسخة الاحتياطية؟\n\nاختر 'موافق' للاستبدال.\nاختر 'إلغاء' للاحتفاظ بإعدادات المنشأة الحالية.");
-        const keepFacilitySettings = !replaceFacilitySettings;
-
-        // Ask about other settings (roles, users, etc.)
-        const includeSettings = window.confirm("هل ترغب في استيراد إعدادات النظام الأخرى والمستخدمين والصلاحيات من النسخة الاحتياطية؟\n\nاختر 'موافق' لاستيرادها.\nاختر 'إلغاء' لاستيراد البيانات المالية فقط والإبقاء على إعداداتك الحالية.");
-        
-        let keepTelegramSettings = true;
-        if (includeSettings || !keepFacilitySettings) {
-           const replaceTelegram = window.confirm("هل ترغب في استبدال إعدادات التلجرام الحالية بتلك الموجودة في النسخة الاحتياطية؟\n\nاختر 'موافق' للاستبدال.\nاختر 'إلغاء' للاحتفاظ بإعدادات التلجرام الحالية.");
-           keepTelegramSettings = !replaceTelegram;
-        }
-        
-        setIsImporting(true);
-        const ok = await importDataJSON(json, includeSettings, keepTelegramSettings, keepFacilitySettings);
-        setIsImporting(false);
-        if (ok) {
-          alert('تم استيراد كافة البيانات ومزامنتها بنجاح مع قاعدة البيانات السحابية لكافة الشاشات.');
-          setTimeout(() => {
-            window.location.reload();
-          }, 1500);
-        } else {
-          alert('ملف النسخ الاحتياطي غير صالح أو تالف.');
-        }
-      } catch (err) {
-        setIsImporting(false);
-        alert('ملف النسخ الاحتياطي غير صالح.');
-      }
-    };
-    reader.readAsText(file);
+  const handleSyncPending = async () => {
+    if (isSyncingToCloud) return;
+    setIsSyncingToCloud(true);
+    setSyncFeedback(null);
+    try {
+      const res = await forceSyncNow();
+      setSyncFeedback({ message: res.message, success: res.success });
+    } catch {
+      setSyncFeedback({ message: 'تعذر التحقق من المزامنة؛ لم يتم تأكيد ترحيل العمليات المعلقة.', success: false });
+    } finally {
+      setIsSyncingToCloud(false);
+    }
   };
 
   return (
-    <div className="space-y-3 w-full pb-8">
+    <div className={activeTab === 'backup' ? 'w-full min-w-0 space-y-2 pb-1' : 'space-y-3 w-full pb-8'}>
       {/* Header */}
       <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
@@ -909,118 +874,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
 
       {activeTab === 'telegram' && <TelegramSettings />}
 
-      {/* Tab 4: Backup and Data Maintenance */}
+      {/* Backup operations are centrally managed; legacy local restore/erase controls are not offered here. */}
       {activeTab === 'backup' && (
-        <div className="space-y-4">
-          {/* Main Google Drive Automated Hourly Backup & 7-Day Retention */}
+        <div className="flex min-w-0 flex-col gap-2">
           <GoogleDriveBackupSettings />
-
-          {/* Local JSON Backup & Manual Reset */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-3 text-xs">
-            <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-              <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
-              <span>النسخ الاحتياطي المحلي واستعادة البيانات</span>
-            </h3>
-            <p className="text-[10px] text-slate-400 font-light">
-              يمكنك تصدير قاعدة البيانات المحاسبية كاملة كملف JSON محلي على جهازك للرجوع إليها في أي وقت أو نقلها لجهاز آخر، كما يمكنك استعادة البيانات الأولية للتجربة.
-            </p>
-
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={async () => {
-                  setIsExportingBackup(true);
-                  setBackupStatusMessage({ text: 'جاري إنشاء وتصدير نسخة احتياطية مطابقة للشاشة وفيربيس 100%...', success: true });
-                  try {
-                    const res = await exportDataJSON();
-                    setBackupStatusMessage({
-                      text: `تم تصدير نسخة احتياطية مطابقة 100% للشاشة وفيربيس بنجاح (${res.totalRecords} سجل)!`,
-                      success: true
-                    });
-                  } catch (e: any) {
-                    setBackupStatusMessage({ text: 'فشل تصدير النسخة: ' + e.message, success: false });
-                  } finally {
-                    setIsExportingBackup(false);
-                    setTimeout(() => setBackupStatusMessage(null), 6000);
-                  }
-                }}
-                disabled={isExportingBackup}
-                className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold px-3 py-2 rounded-lg transition-colors cursor-pointer text-xs disabled:opacity-50"
-                title="تصدير نسخة احتياطية مطابقة 100% لكافة الإدخالات المعروضة على الشاشة وفيربيس"
-              >
-                <Download className={`w-3.5 h-3.5 ${isExportingBackup ? 'animate-spin' : ''}`} />
-                <span>{isExportingBackup ? 'جاري إنشاء النسخة المطابقة...' : 'تصدير نسخة احتياطية محلية (مطابقة للشاشة 100%)'}</span>
-              </button>
-
-              <label className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold px-3 py-2 rounded-lg transition-colors cursor-pointer text-xs">
-                <Upload className="w-3.5 h-3.5" />
-                <span>استيراد نسخة احتياطية من ملف</span>
-                <input type="file" accept=".json" onChange={handleImportBackup} className="hidden" />
-              </label>
-
-              <button
-                type="button"
-                onClick={async () => {
-                  setIsSyncingToCloud(true);
-                  const res = await forceSyncNow();
-                  setIsSyncingToCloud(false);
-                  if (res.success) {
-                    alert(res.message);
-                  } else {
-                    alert('فشلت المزامنة: ' + res.message);
-                  }
-                }}
-                disabled={isSyncingToCloud}
-                className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-2 rounded-lg transition-colors cursor-pointer text-xs disabled:opacity-50 shadow-xs"
-                title="مزامنة العمليات المعلقة والتحقق من اعتمادها في قاعدة PostgreSQL الحالية دون استبدال بيانات الأجهزة الأخرى"
-              >
-                <Cloud className={`w-3.5 h-3.5 ${isSyncingToCloud ? 'animate-spin' : ''}`} />
-                <span>{isSyncingToCloud ? 'جاري مزامنة العمليات المعلقة...' : 'مزامنة العمليات المعلقة مع الخادم الآن'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (confirm('هل أنت متأكد من إعادة ضبط البيانات إلى القيم الافتراضية؟')) {
-                    resetAllData();
-                  }
-                }}
-                className="flex items-center gap-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold px-3 py-2 rounded-lg border border-rose-200 transition-colors cursor-pointer mr-auto text-xs"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>إعادة ضبط البيانات الافتراضية</span>
-              </button>
-            </div>
-
-            {backupStatusMessage && (
-              <div className={`p-2 rounded-lg text-xs font-bold flex items-center gap-2 ${
-                backupStatusMessage.success ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-800 border border-rose-200'
-              }`}>
-                {backupStatusMessage.success ? <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" /> : <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />}
-                <span>{backupStatusMessage.text}</span>
-              </div>
-            )}
-          </div>
-
-          {/* Quick link to Database Zeroing */}
-          <div className="mt-4 p-3.5 bg-rose-50/80 border border-rose-200 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <div className="flex items-center gap-1.5 font-bold text-rose-950 text-xs">
-                <Trash2 className="w-4 h-4 text-rose-600" />
-                <span>تصفير قاعدة البيانات وبدء التشغيل الفعلي (خاص بالمدير)</span>
-              </div>
-              <p className="text-[11px] text-rose-800 leading-relaxed">
-                تصفير كافة الحركات التجريبية والعملاء والموردين والأصناف ضمن نطاق تاريخ معين، وتصفير أرصدة المخزون والديون للبدء الفعلي.
+          <section className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-3">
+            <div className="min-w-0">
+              <h3 className="font-bold text-slate-900">صيانة المزامنة</h3>
+              <p className="text-xs text-slate-600">
+                العمليات المعلقة: {syncCoordinatorState.pending}،
+                التعارضات: {syncCoordinatorState.conflict}،
+                المؤرشفة للمراجعة: {syncCoordinatorState.archived || 0}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setActiveTab('reset_db')}
-              className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-lg shadow-xs cursor-pointer shrink-0 transition-colors"
-            >
-              الانتقال لشاشة التصفير والاعتماد
+            <button type="button" disabled={isSyncingToCloud} onClick={() => void handleSyncPending()}
+              className="rounded-md bg-emerald-700 px-3 py-2 font-bold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50">
+              {isSyncingToCloud ? 'جارٍ فحص المزامنة...' : 'مزامنة العمليات المعلقة'}
             </button>
-          </div>
+            {syncFeedback && (
+              <p role={syncFeedback.success ? 'status' : 'alert'} className={'w-full text-xs font-semibold ' +
+                (syncFeedback.success ? 'text-emerald-800' : 'text-rose-800')}>
+                {syncFeedback.message}
+              </p>
+            )}
+          </section>
+          <p className="px-1 text-xs text-slate-500">
+            استعادة PostgreSQL أو تصفير البيانات عملية إدارية مستقلة بعد التحقق من النسخة، ولا تُنفذ باستيراد ملف JSON فوق بيانات الإنتاج.
+          </p>
         </div>
       )}
 
