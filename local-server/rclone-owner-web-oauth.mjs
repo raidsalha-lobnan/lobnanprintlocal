@@ -11,14 +11,33 @@ import {createInitialRcloneConfig} from './rclone-first-install.mjs';
 // Never replace existing crypt keys or bypass historical-backup checks for a bound account.
 // Tokens are consumed server-side, never sent to browsers, Telegram or logs.
 const TTL=10*60*1000;
-const fullDriveScope='https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/userinfo.email';
+const legacyDriveScope='https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/userinfo.email';
+const appFilesScope='https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email';
+
+// The existing encrypted archive was created by another OAuth client. Do not
+// reduce legacy access on reconnect: drive.file cannot see older-client files.
+function driveScopeForConfig(config){
+  if(config===null)return 'drive.file';
+  let section='',scope='drive';
+  for(const line of config.split(/\r?\n/)){
+    const header=line.trim().match(/^\[([^\]]+)\]$/);
+    if(header){section=header[1];continue;}
+    if(section==='lobnan-gdrive'){
+      const value=line.match(/^\s*scope\s*=\s*(\S+)\s*$/)?.[1];
+      if(value)scope=value;
+    }
+  }
+  return scope==='drive.file'?'drive.file':'drive';
+}
 const safeError=(code,status=400)=>Object.assign(new Error(code),{status});
 const validEmail=value=>typeof value==='string'&&value.length<=254&&
  /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 const sha=value=>crypto.createHash('sha256').update(value).digest('hex');
 const canonicalEmail=value=>String(value||'').trim().toLowerCase();
 
-export function updateRcloneDriveConfig(input,clientId,clientSecret,token){
+export function updateRcloneDriveConfig(input,clientId,clientSecret,token,{scope='drive'}={}){
+  if(!['drive','drive.file'].includes(scope))
+    throw safeError('RCLONE_OAUTH_SCOPE_INVALID',422);
   if(typeof input!=='string'||!input.includes('[lobnan-gdrive]')||
      !input.includes('[lobnan-encrypted]'))throw safeError('RCLONE_CRYPT_CONFIG_MISSING',503);
   const eol=input.includes('\r\n')?'\r\n':'\n';
@@ -40,7 +59,7 @@ export function updateRcloneDriveConfig(input,clientId,clientSecret,token){
   const cryptRemote=cryptPaths[0];
   if(cryptPaths.length!==1||!cryptRemote?.startsWith('lobnan-gdrive:'))
     throw safeError('RCLONE_CRYPT_REMOTE_MISMATCH',503);
-  const setting={client_id:clientId,client_secret:clientSecret,scope:'drive',token:JSON.stringify(token)};
+  const setting={client_id:clientId,client_secret:clientSecret,scope,token:JSON.stringify(token)};
   for(const [key,value] of Object.entries(setting)){
     if(/[\r\n]/.test(String(value)))throw safeError('RCLONE_INVALID_OAUTH_VALUE',422);
     const matches=gdrive.filter(i=>new RegExp('^\\s*'+key+'\\s*=').test(lines[i]));
@@ -143,6 +162,13 @@ export class RcloneOwnerWebOAuth {
     const requestedEmail=canonicalEmail(email||this.env.GOOGLE_DRIVE_OWNER_EMAIL);
     if(!validEmail(requestedEmail)||requestedEmail.length>254)
       throw safeError('GOOGLE_OWNER_VALID_EMAIL_REQUIRED',422);
+    const configAtStart=await this.store.readFile(this.configPath,'utf8').catch(error=>{
+      if(error?.code==='ENOENT')return null;
+      throw error;
+    });
+    // New and previously file-scoped installations need access only to files
+    // created by this publisher's OAuth client.
+    const scopeMode=driveScopeForConfig(configAtStart);
     this.cleanPending();
     const previous=this.lastStarted.get(actorId)||0;
     if(this.lastStarted.has(actorId)&&this.now()-previous<45_000)
@@ -157,6 +183,7 @@ export class RcloneOwnerWebOAuth {
     const verifier=crypto.randomBytes(48).toString('base64url');
     const challenge=crypto.createHash('sha256').update(verifier).digest('base64url');
     this.pending.set(sha(state),{email:normalized,actorId,verifier,
+      scopeMode,initial:configAtStart===null,
       returnOrigin:approvedReturnOrigin,expires:this.now()+TTL});
     this.lastStarted.set(actorId,this.now());
     const query=new URLSearchParams({
@@ -166,7 +193,7 @@ export class RcloneOwnerWebOAuth {
       response_type:'code',
       access_type:'offline',
       prompt:'consent select_account',
-      scope:fullDriveScope,
+      scope:scopeMode==='drive.file'?appFilesScope:legacyDriveScope,
       code_challenge:challenge,
       code_challenge_method:'S256',
       state
@@ -205,7 +232,7 @@ export class RcloneOwnerWebOAuth {
       expiry:new Date(this.now()+Math.max(60,Number(token.expires_in)||3600)*1000).toISOString()
     };
   }
-  async verifyCandidate(configFile,{initial=false}={}){
+  async verifyCandidate(configFile,{initial=false,fileScoped=false}={}){
     const flags=['--config',configFile,'--timeout','30s','--contimeout','10s',
       '--retries','1','--low-level-retries','1'];
     if(initial){
@@ -224,7 +251,18 @@ export class RcloneOwnerWebOAuth {
     const names=Buffer.from(list).toString('utf8').split(/\r?\n/).filter(Boolean);
     if(initial&&names.length)
       throw safeError('GOOGLE_OWNER_NEW_FOLDER_NOT_EMPTY',409);
-    if(!initial&&!names.some(name=>name.trim().endsWith('.dump')))
+    if(!initial&&fileScoped){
+      // For brand-new customers reauthorizing before their first scheduled
+      // dump, prove the original app-created encrypted directories exist.
+      // A wrong Google account must never silently initialize a new location.
+      const dirs=await this.runner.run([
+        'lsf','lobnan-encrypted:','--dirs-only','--max-depth','1',...flags
+      ],{maxBytes:32768});
+      const names=Buffer.from(dirs).toString('utf8').split(/\r?\n/);
+      if(!['attachments/','backups/'].every(folder=>names.includes(folder)))
+        throw safeError('GOOGLE_OWNER_ORIGINAL_ENCRYPTED_FOLDERS_NOT_FOUND',409);
+    }
+    if(!initial&&!fileScoped&&!names.some(name=>name.trim().endsWith('.dump')))
       throw safeError('GOOGLE_OWNER_EXISTING_BACKUPS_NOT_FOUND',409);
     const marker='lobnan-encrypted:attachments/att_'+crypto.randomUUID();
     const expected=Buffer.from('lobnan-original-verification-'+crypto.randomUUID(),'utf8');
@@ -237,7 +275,7 @@ export class RcloneOwnerWebOAuth {
     }finally{
       await this.runner.run(['deletefile',marker,...flags],{maxBytes:4096}).catch(()=>{});
     }
-    return {existingBackupsFound:!initial};
+    return {existingBackupsFound:names.some(name=>name.trim().endsWith('.dump'))};
   }
   async callback({state,code}){
     if(typeof state!=='string'||!/^lbr_[a-zA-Z0-9_-]{35,100}$/.test(state)||
@@ -257,13 +295,16 @@ export class RcloneOwnerWebOAuth {
       throw error;
     });
     const initial=original===null;
+    if(initial!==entry.initial||driveScopeForConfig(original)!==entry.scopeMode)
+      throw safeError('RCLONE_CONFIG_CHANGED_RETRY',409);
     const updated=initial
       ?await createInitialRcloneConfig({
         clientId:this.env.GOOGLE_OAUTH_CLIENT_ID,
         clientSecret:this.env.GOOGLE_OAUTH_CLIENT_SECRET,token,runner:this.runner
       })
       :updateRcloneDriveConfig(original,
-        this.env.GOOGLE_OAUTH_CLIENT_ID,this.env.GOOGLE_OAUTH_CLIENT_SECRET,token);
+        this.env.GOOGLE_OAUTH_CLIENT_ID,this.env.GOOGLE_OAUTH_CLIENT_SECRET,token,
+        {scope:entry.scopeMode});
     const temp=this.configPath+'.pending-'+crypto.randomUUID();
     const backup=this.configPath+'.before-web-consent-'+new Date(this.now()).toISOString()
       .replace(/[^0-9]/g,'').slice(0,14)+'.bak';
@@ -272,7 +313,8 @@ export class RcloneOwnerWebOAuth {
     await this.store.writeFile(temp,updated,{encoding:'utf8',mode:0o600,flag:'wx'});
     let applied=false;
     try{
-      const verified=await this.verifyCandidate(temp,{initial});
+      const verified=await this.verifyCandidate(temp,
+        {initial,fileScoped:entry.scopeMode==='drive.file'});
       if(initial){
         // Atomic create-only: never overwrite an installation that another
         // consent operation initialized while the Google popup was open.
