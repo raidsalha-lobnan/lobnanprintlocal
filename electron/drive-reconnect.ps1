@@ -33,7 +33,9 @@ try{
  Status 'AWAITING_GOOGLE_CONSENT'
  Write-Host ('LOBNAN Google Drive. Approve ONLY this Google Account: '+$ExpectedEmail) -ForegroundColor Yellow
  Write-Host 'Approve permissions in the official Google browser window. Do not disclose passwords or authorization codes.'
- & $rclone config reconnect 'lobnan-gdrive:' --config $candidate
+ # rclone asks whether to launch the browser. Answer only its local setup
+ # prompts automatically; the user must still grant Google OAuth explicitly.
+ ('y','y') | & $rclone config reconnect 'lobnan-gdrive:' --config $candidate
  if($LASTEXITCODE -ne 0){throw 'CONSENT_FAILED'}
  # The Google login_hint is not an authorization proof. Verify Google itself
  # reports the expected email from the newly authorized token.
