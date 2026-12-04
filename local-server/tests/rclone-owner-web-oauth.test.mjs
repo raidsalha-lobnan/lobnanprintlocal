@@ -26,7 +26,9 @@ async function fixture({existing=true,fresh=false,email='owner@example.org',now=
     const command=args[0];
     if(command==='obscure')return Buffer.from(crypto.createHash('sha256').update(input).digest('base64url'));
     if(command==='mkdir')return Buffer.alloc(0);
-    if(command==='lsf')return Buffer.from(existing&&!fresh?'old-encrypted-backup.dump\n':'');
+    if(command==='lsf')return Buffer.from(args.includes('--dirs-only')
+      ?(fresh?'attachments/\nbackups/\n':'')
+      :(existing&&!fresh?'old-encrypted-backup.dump\n':''));
     if(command==='rcat'){originalMarker=Buffer.from(input);return Buffer.alloc(0);}
     if(command==='cat')return Buffer.from(originalMarker||'');
     if(command==='deletefile')return Buffer.alloc(0);
@@ -184,6 +186,10 @@ test('fresh customer: email consent automatically creates encrypted folders with
     const started=await f.oauth.begin({actorId:'admin-first',email:'first-buyer@gmail.com',
       returnOrigin:'https://admin-app.example'});
     assert.equal(started.authorizationUrl.startsWith('https://accounts.google.com/'),true);
+    const requestedScopes=new URL(started.authorizationUrl).searchParams.get('scope').split(' ');
+    assert.ok(requestedScopes.includes('https://www.googleapis.com/auth/drive.file'));
+    assert.ok(requestedScopes.includes('https://www.googleapis.com/auth/userinfo.email'));
+    assert.equal(requestedScopes.includes('https://www.googleapis.com/auth/drive'),false);
     assert.equal(await fs.stat(f.configPath).then(()=>true).catch(()=>false),false);
     const state=new URL(started.authorizationUrl).searchParams.get('state');
     const success=await f.oauth.callback({state,code:'first-time-google-code'});
@@ -193,6 +199,7 @@ test('fresh customer: email consent automatically creates encrypted folders with
     assert.equal(success.verifiedOriginalBytes,true);
     const config=await fs.readFile(f.configPath,'utf8');
     assert.match(config,/\[lobnan-encrypted\]/);
+    assert.match(config,/scope = drive\.file/);
     assert.match(config,/remote = lobnan-gdrive:lobnan-accounting-[0-9a-f]{32}\/encrypted/);
     assert.match(config,/client_id = verified-web-oauth-client/);
     assert.match(config,/new-test-refresh-token/);
@@ -233,5 +240,61 @@ test('new customer remote is not silently overwritten if it has unexpected files
     await assert.rejects(f.oauth.callback({state,code:'google-code'}),
       /GOOGLE_OWNER_NEW_FOLDER_NOT_EMPTY/);
     assert.equal(await fs.stat(f.configPath).then(()=>true).catch(()=>false),false);
+  }finally{await f.cleanup();}
+});
+
+test('reauthorizing a new file-scoped account still requests only drive.file and preserves crypt keys',async()=>{
+  const f=await fixture({fresh:true,existing:false,email:'new-customer@gmail.com'});
+  try{
+    const first=await f.oauth.begin({actorId:'first-admin',email:'new-customer@gmail.com'});
+    await f.oauth.callback({state:new URL(first.authorizationUrl).searchParams.get('state'),code:'first-code'});
+    const before=await fs.readFile(f.configPath,'utf8');
+    const second=await f.oauth.begin({actorId:'second-admin',email:'new-customer@gmail.com'});
+    const scopes=new URL(second.authorizationUrl).searchParams.get('scope').split(' ');
+    assert.ok(scopes.includes('https://www.googleapis.com/auth/drive.file'));
+    assert.equal(scopes.includes('https://www.googleapis.com/auth/drive'),false);
+    const reply=await f.oauth.callback({
+      state:new URL(second.authorizationUrl).searchParams.get('state'),code:'second-code'
+    });
+    assert.equal(reply.ok,true);
+    assert.equal(reply.existingBackupsFound,false);
+    const after=await fs.readFile(f.configPath,'utf8');
+    assert.match(after,/scope = drive\.file/);
+    for(const key of ['remote','password','password2']){
+      const get=val=>val.match(new RegExp('^'+key+' = (.+)$','m'))?.[1];
+      assert.equal(get(after),get(before),'preserve '+key);
+    }
+    assert.ok(f.commands.some(c=>c[0]==='lsf'&&c.includes('--dirs-only')));
+  }finally{await f.cleanup();}
+});
+
+test('file-scoped reconnect fails closed when the original encrypted Drive folders are missing',async()=>{
+  const f=await fixture({fresh:true,existing:false,email:'owner@example.org'});
+  try{
+    const first=await f.oauth.begin({actorId:'first-file-auth',email:'owner@example.org'});
+    await f.oauth.callback({state:new URL(first.authorizationUrl).searchParams.get('state'),code:'initial-code'});
+    const previousConfig=await fs.readFile(f.configPath,'utf8');
+    const previousRun=f.oauth.runner.run;
+    f.oauth.runner.run=async(args,opts)=>{
+      if(args[0]==='lsf'&&args.includes('--dirs-only'))return Buffer.from('');
+      return previousRun(args,opts);
+    };
+    const second=await f.oauth.begin({actorId:'second-file-auth',email:'owner@example.org'});
+    await assert.rejects(f.oauth.callback({
+      state:new URL(second.authorizationUrl).searchParams.get('state'),code:'second-code'
+    }),/GOOGLE_OWNER_ORIGINAL_ENCRYPTED_FOLDERS_NOT_FOUND/);
+    assert.equal(await fs.readFile(f.configPath,'utf8'),previousConfig);
+  }finally{await f.cleanup();}
+});
+
+test('first-install consent cannot overwrite a legacy config installed while Google was open',async()=>{
+  const f=await fixture({fresh:true,existing:false,email:'owner@example.org'});
+  try{
+    const start=await f.oauth.begin({actorId:'first-install-race',email:'owner@example.org'});
+    await fs.writeFile(f.configPath,baseConfig);
+    await assert.rejects(f.oauth.callback({
+      state:new URL(start.authorizationUrl).searchParams.get('state'),code:'late-code'
+    }),/RCLONE_CONFIG_CHANGED_RETRY/);
+    assert.equal(await fs.readFile(f.configPath,'utf8'),baseConfig);
   }finally{await f.cleanup();}
 });

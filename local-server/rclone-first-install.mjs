@@ -25,7 +25,7 @@ export async function createInitialRcloneConfig({
   const password=await obscure();
   const password2=await obscure();
   const sections=[
-    '[lobnan-gdrive]','type = drive','scope = drive',
+    '[lobnan-gdrive]','type = drive','scope = drive.file',
     'client_id = '+clientId,'client_secret = '+clientSecret,
     'token = '+JSON.stringify(token),'',
     '[lobnan-encrypted]','type = crypt',
