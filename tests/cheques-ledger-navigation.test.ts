@@ -45,7 +45,7 @@ test('actual React cheque screen renders without adding financial movement on mo
  mod.paths=Module._nodeModulePaths(path.dirname(filename));
  mod._compile(bundled.outputFiles[0].text,filename);
  const html=renderToStaticMarkup(React.createElement(mod.exports.ChequesView));
- assert.match(html,/دفتر الشيكات والمقاصة/);
+ assert.match(html,/دفتر الشيكات والتظهير/);
  assert.match(html,/تسجيل شيك جديد/);
  assert.match(html,/شيكات بالخزنة|بالخزنة/);
  assert.match(html,/مودعة غير محصّلة/);

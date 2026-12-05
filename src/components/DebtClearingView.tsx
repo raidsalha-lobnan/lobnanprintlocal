@@ -79,7 +79,7 @@ export const DebtClearingView:React.FC=()=>{
  return <div dir="rtl" className="flex flex-col gap-2 text-xs">
   <style>{CLEARING_PRINT_CSS+CLEARING_PREVIEW_CSS}</style>
   <section className="flex flex-wrap items-center gap-2 rounded-lg border bg-white p-2">
-   <strong className="text-sm">المقاصة والتحويل بين الحسابات</strong>
+   <strong className="text-sm">المقاصة وتسوية الذمم</strong><span className="text-[10px] text-slate-600">تسوية محاسبية للأرصدة دون شيك أو حركة صندوق أو بنك</span>
    <button onClick={()=>open('new')} className="inline-flex items-center gap-1 rounded bg-indigo-600 text-white px-3 py-1.5"><Plus size={14}/>مقاصة جديدة</button>
    <div className="relative flex-1 min-w-[180px]"><Search size={14} className="absolute right-2 top-2 text-slate-400"/><input className="w-full rounded border pr-7 pl-2 py-1.5" placeholder="بحث بالرقم أو الاسم أو البيان..." value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}}/></div>
    <button onClick={()=>{unifiedRepository?.requestSync();setNotice('تم طلب تحديث السجل');}} className="rounded border p-1.5" title="تحديث"><RefreshCw size={14}/></button>

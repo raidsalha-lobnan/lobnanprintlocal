@@ -1282,7 +1282,7 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialSubTab = 'e
                     className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-bold flex items-center gap-1 cursor-pointer"
                   >
                     <DollarSign className="w-3 h-3" />
-                    <span>+ صرف دفعة جديدة</span>
+                    <span>+ صرف دفعة عبر مسير الموظف</span>
                   </button>
                 </div>
 

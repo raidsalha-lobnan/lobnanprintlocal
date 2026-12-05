@@ -226,7 +226,7 @@ export const ExpensesView: React.FC<{clearingDraft?:ClearingExpenseDraft}> = ({c
               <td className="px-2 py-1.5"><div className="flex gap-1 items-center whitespace-nowrap">
                <button type="button" className="text-blue-700 px-1" title="عرض وطباعة المصروف" onClick={()=>setSelectedInvoiceId(exp.id)}><Printer className="w-4 h-4"/></button>
                {editable&&<button type="button" disabled={saving} className="px-1 text-blue-700" onClick={()=>openEdit(exp)}>تعديل</button>}
-               {exp.expensePostingVersion===1&&exp.status!=='reversed'&&<>{(exp.remainingAmount||0)>0&&<button type="button" className="px-1 text-emerald-700" disabled={saving} onClick={()=>openAction(exp,'settle')}>سداد</button>}<button type="button" className="px-1 text-rose-700" disabled={saving} onClick={()=>openAction(exp,'reverse')}>عكس</button></>}
+               {exp.expensePostingVersion===1&&exp.status!=='reversed'&&<>{(exp.remainingAmount||0)>0&&<button type="button" className="px-1 text-emerald-700" disabled={saving} onClick={()=>openAction(exp,'settle')} title="سداد المتبقي لهذه الفاتورة دون تسجيل المصروف مرة أخرى">سداد</button>}<button type="button" className="px-1 text-rose-700" disabled={saving} onClick={()=>openAction(exp,'reverse')}>عكس</button></>}
               </div></td>
             </tr>;
           })}</tbody>
