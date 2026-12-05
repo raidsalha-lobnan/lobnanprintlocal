@@ -58,11 +58,11 @@ export const HomeScreenView: React.FC = () => {
   const [isCustomizeModalOpen, setIsCustomizeModalOpen] = useState(false);
 
   const handleOpenCustomerStatement = () => {
-    setActiveTab('customers');
+    setActiveTab('report_customer_statement');
   };
 
   const handleOpenSupplierStatement = () => {
-    setActiveTab('suppliers');
+    setActiveTab('report_supplier_statement');
   };
 
   const helpers: ShortcutHelpers = {
@@ -256,7 +256,7 @@ export const HomeScreenView: React.FC = () => {
         return hasPermission('view_print_orders');
       case 'customer_statement':
       case 'supplier_statement':
-        return hasPermission('view_accounting') || hasPermission('view_reports');
+        return hasPermission('view_reports');
       case 'purchases':
         return hasPermission('view_inventory');
       case 'receipt_voucher':
