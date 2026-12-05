@@ -35,6 +35,7 @@ import {validateNewFinancialTreasuries} from './treasury-routing-guard.mjs';
 import {postNewCustomerReceipt} from './atomic-receipt-posting.mjs';
 import {postNewSupplierPayment} from './atomic-supplier-payment.mjs';
 import {guardSupplierHierarchy} from './cash-supplier.mjs';
+import {guardCashCustomerCreation} from './permanent-cash-parties.mjs';
 import {synchronizeAtomicSaleAccountCards} from './atomic-pos-account-cache.mjs';
 import {settleAtomicPosPaymentTreasuries} from './atomic-pos-treasury-settlement.mjs';
 import {forbidRetiredLegacyPrintResurrection} from './retired-legacy-print-guard.mjs';
@@ -106,7 +107,7 @@ export class SyncService {
     return this.withTx(client=>this.pushInTx(workspace,command,actorId,client));
   }
   // Internal only: must be called inside an open PostgreSQL transaction.
-  async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null,trustedCashierRevision=null,trustedMiniSale=false) {
+  async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null,trustedCashierRevision=null,trustedMiniSale=false,trustedCashPartySeed=false) {
     validateCommand(command,workspace,trustedInvoiceDeletion);
     validateAtomicInvoicePosting(command);
     if(command.miniSaleSettlement===true&&trustedMiniSale!==true)throw new InputError('MINI_SALE_SETTLEMENT_REQUIRES_SERVER',403);
@@ -205,7 +206,8 @@ export class SyncService {
           throw new InputError('PURCHASE_INVENTORY_LEDGER_IMMUTABLE',409);
         if(change.entity==='purchases'&&!isTrustedDeletion(trustedInvoiceDeletion,change)&&old?.value?.invoiceNumber&&val?.invoiceNumber!==old.value.invoiceNumber)
           throw new InputError('OFFICIAL_PURCHASE_NUMBER_IMMUTABLE',409);
-        await guardSupplierHierarchy(client,workspace,change,old?.value,val,actorId);
+        await guardSupplierHierarchy(client,workspace,change,old?.value,val,actorId,trustedCashPartySeed);
+        guardCashCustomerCreation(change,old?.value,val,actorId,trustedCashPartySeed);
         if(expenseSerials.size&&val){
           if(change.entity==='vouchers'&&expenseSerials.has(change.id))val={...val,voucherNumber:expenseSerials.get(change.id)};
           if(change.entity==='expenses'&&Array.isArray(val.settlements)){const settlements=val.settlements.map(x=>expenseSerials.has(x.id)?{...x,voucherNumber:expenseSerials.get(x.id)}:x);const last=settlements.at(-1);val={...val,settlements,...(last&&expenseSerials.has(last.id)?{voucherNumber:last.voucherNumber}:{})};}

@@ -48,6 +48,7 @@ export interface AutocompleteComboboxProps {
   showCode?: boolean;
   autoFocus?: boolean;
   clearOnFocus?: boolean;
+  showAllOnOpen?: boolean;
   inputRef?: React.RefObject<HTMLInputElement | null>;
   id?: string;
 }
@@ -112,12 +113,14 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
   showCode = true,
   autoFocus = false,
   clearOnFocus = false,
+  showAllOnOpen = false,
   inputRef: externalInputRef,
   id
 }) => {
   const { addParty, addInventoryItem, employees, unifiedRepository, refreshEmployeeDirectory } = useAccounting();
 
   const [isOpen, setIsOpen] = useState(false);
+  const [showAllResults, setShowAllResults] = useState(false);
   const [inputText, setInputText] = useState(value || '');
   const [highlightedIndex, setHighlightedIndex] = useState<number>(-1);
   const [coords, setCoords] = useState<{ top: number; left: number; width: number; showAbove: boolean } | null>(null);
@@ -188,10 +191,13 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
 
   // Filter items matching typed characters
   const filteredItems = useMemo(() => {
-    const rawQuery = inputText.trim();
+    const rawQuery = showAllResults ? '' : inputText.trim();
     if (!rawQuery) {
-      return (entityType === 'customer' || entityType === 'supplier' || entityType === 'party'
-        ? sortPartiesByCode(items) : items).slice(0, 40);
+      const options=entityType === 'customer' || entityType === 'supplier' || entityType === 'party'
+        ? sortPartiesByCode(items) : items;
+      // Showing a selected supplier must not silently hide everyone else.
+      // Search remains available for very large directories.
+      return showAllOnOpen && showAllResults ? options : options.slice(0, 40);
     }
 
     const normQuery = normalizeText(rawQuery);
@@ -219,7 +225,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
       .filter((entry): entry is { item: ComboboxOption; score: number } => entry !== null)
       .sort((a, b) => b.score - a.score || ((entityType === 'customer' || entityType === 'supplier' || entityType === 'party') ? comparePartiesByCode(a.item, b.item) : 0))
       .map(entry => entry.item);
-  }, [items, inputText, entityType]);
+  }, [items, inputText, entityType, showAllResults, showAllOnOpen]);
 
   // Check if typed text already exists exactly
   const exactMatchExists = useMemo(() => {
@@ -279,6 +285,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
 
   const handleSelect = (item: ComboboxOption) => {
     setInputText(item.name);
+    setShowAllResults(false);
     if (onChangeText) onChangeText(item.name);
     onSelect(item);
     setIsOpen(false);
@@ -391,6 +398,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
     if (!isOpen) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter') {
         setIsOpen(true);
+        if (showAllOnOpen) setShowAllResults(true);
         updatePosition();
         return;
       }
@@ -431,6 +439,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
   const handleClear = (e: React.MouseEvent) => {
     e.stopPropagation();
     setInputText('');
+    setShowAllResults(true);
     if (onChangeText) onChangeText('');
     onSelect({ id: '', name: '' });
     setIsOpen(true);
@@ -459,12 +468,14 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
           onChange={e => {
             const val = e.target.value;
             setInputText(val);
+            setShowAllResults(false);
             if (onChangeText) onChangeText(val);
             setIsOpen(true);
             setHighlightedIndex(-1);
             updatePosition();
           }}
           onFocus={(e) => {
+            if (showAllOnOpen) setShowAllResults(true);
             if (clearOnFocus) {
               setInputText('');
               if (onChangeText) onChangeText('');
@@ -501,6 +512,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
             onClick={() => {
               if (!disabled) {
                 setIsOpen(prev => !prev);
+                if (showAllOnOpen) setShowAllResults(true);
                 if (activeInputRef.current) activeInputRef.current.focus();
               }
             }}

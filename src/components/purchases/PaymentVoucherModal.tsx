@@ -192,7 +192,7 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
    {!voucherToEdit&&<Q wide label="نوع المستفيد">{targetPicker}</Q>}
    <Q label="التاريخ"><DateInput aria-label="تاريخ السند" value={voucherDate} onChange={e=>setVoucherDate(e.target.value)}/></Q>
    <Q label="العملة"><select aria-label="العملة" value={currencyCode} disabled={!!linkedPurchase} onChange={e=>{handleCurrencyChange(e.target.value);if(paymentMethod!=='cash')setTreasuryCode('')}}>{currencies.map(c=><option key={c.code} value={c.code}>{c.code}</option>)}</select></Q>
-   <Q wide label="المورد"><AutocompleteCombobox items={suppliers.map(s=>({id:s.id,name:s.name,code:s.code}))} value={selectedSupplier?.name||''} selectedId={supplierId} onSelect={s=>handleSupplierChange(s.id)} entityType="supplier" placeholder="اسم المورد أو الكود"/></Q>
+   <Q wide label="المورد"><AutocompleteCombobox items={suppliers.map(s=>({id:s.id,name:s.name,code:s.code}))} value={selectedSupplier?.name||''} selectedId={supplierId} onSelect={s=>handleSupplierChange(s.id)} entityType="supplier" showAllOnOpen placeholder="اسم المورد أو الكود"/></Q>
    {!!linkedOptions.length&&<Q wide label="فاتورة الشراء">{purchasePicker}</Q>}
    <Q label="المبلغ"><input aria-label="المبلغ" type="number" inputMode="decimal" min=".01" step=".01" value={amount||''} placeholder="0.00" onChange={e=>setAmount(Number(e.target.value)||0)}/></Q>
    <Q label="خصم التسوية"><input aria-label="خصم التسوية" type="number" min="0" step=".01" value={discount} disabled={!!linkedPurchase} onChange={e=>setDiscount(Number(e.target.value))}/></Q>
@@ -266,6 +266,7 @@ export const PaymentVoucherModal: React.FC<PaymentVoucherModalProps> = ({
                 selectedId={supplierId}
                 value={selectedSupplier?.name || ''}
                 entityType="supplier"
+                showAllOnOpen
                 placeholder="ابحث عن المورد..."
                 onSelect={(opt) => handleSupplierChange(opt.id)}
                 disabled={Boolean(voucherToEdit)}

@@ -133,3 +133,14 @@ test('CUST-0001 is reserved for the cash customer even without cached customer r
   /CASH_CUSTOMER_CODE_RESERVED/
  );
 });
+
+test('SUPP-0001 is permanently reserved for cash supplier before bootstrap',async()=>{
+ const db={query:async()=>({rows:[]})};
+ const created=await allocateAutomaticEntityCode(db,'new-workspace','parties','vendor',null,
+  {id:'vendor',code:'SUPP-0001',type:'supplier',_serverAutoCode:true});
+ assert.equal(created.code,'SUPP-0002');
+ await assert.rejects(assertStableEntitySerial(db,'new-workspace','parties','vendor',null,
+  {id:'vendor',code:'SUPP-0001',type:'supplier'}),/CASH_SUPPLIER_CODE_RESERVED/);
+ await assertStableEntitySerial(db,'new-workspace','parties','pt-cash-supplier',null,
+  {id:'pt-cash-supplier',code:'SUPP-0001',name:'مورد نقدي',type:'supplier'});
+});

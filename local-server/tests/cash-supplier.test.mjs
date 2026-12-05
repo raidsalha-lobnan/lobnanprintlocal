@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {guardSupplierHierarchy,CASH_SUPPLIER_ID,CASH_SUPPLIER_NAME} from '../cash-supplier.mjs';
-const general={id:CASH_SUPPLIER_ID,name:CASH_SUPPLIER_NAME,type:'supplier',code:'SUPP-0002',balance:0,openingBalance:0};
+const general={id:CASH_SUPPLIER_ID,name:CASH_SUPPLIER_NAME,type:'supplier',code:'SUPP-0001',balance:0,openingBalance:0};
 const child={id:'s1',name:'Vendor',type:'supplier',isSubCustomer:true,parentPartyId:CASH_SUPPLIER_ID,balance:0};
 const db={query:async(sql,args)=>({rows:sql.startsWith('SELECT value FROM')?(args[1]===CASH_SUPPLIER_ID?[{value:general}]:[]):[]})};
-const check=(entity,id,old,val,actor='admin')=>guardSupplierHierarchy(db,'w',{entity,id},old,val,actor);
+const check=(entity,id,old,val,actor='admin',trusted=false)=>guardSupplierHierarchy(db,'w',{entity,id},old,val,actor,trusted);
 test('general supplier is seeded only by server and cannot be edited/deleted or duplicated',async()=>{
- await check('parties',general.id,null,general,null);
+ await check('parties',general.id,null,general,null,true);
+ await assert.rejects(check('parties',general.id,null,general,null),/CASH_SUPPLIER_SERVER_ONLY/);
  await assert.rejects(check('parties',general.id,null,general),/CASH_SUPPLIER_SERVER_ONLY/);
  await assert.rejects(check('parties',general.id,general,{...general,balance:-10}),/CASH_SUPPLIER_IMMUTABLE/);
  await assert.rejects(check('parties',general.id,general,null),/CASH_SUPPLIER_IMMUTABLE/);

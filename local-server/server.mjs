@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import pg from 'pg';
 import {SyncService} from './sync-service.mjs';
+import {ensurePermanentCashParties} from './permanent-cash-parties.mjs';
 import {revisePostedInvoice} from './invoice-revision-service.mjs';
 import {deletePostedPurchase} from './purchase-deletion-service.mjs';
 import {generateOfficialReportPdf,generateOfficialDocumentPdf} from './official-report-renderer.mjs';
@@ -76,6 +77,8 @@ const catalogGuard=(await pool.query("SELECT CASE WHEN to_regprocedure('sync_cat
 if(catalogGuard)await pool.query(fs.readFileSync(path.join(dir,'catalog-registry-v2.sql'),'utf8'));
 await ensureTelegramReportSchema(pool);
 const service=new SyncService(pool);
+const cashDefaults=await ensurePermanentCashParties(service,WORKSPACE);
+if(cashDefaults.migrationRequired)console.warn('CASH_SUPPLIER_CODE_MIGRATION_REQUIRED');
 await prepareAttachmentTable(pool);
 const driveAccounts=new DriveAccountRegistry({pool,workspace:WORKSPACE});
 await driveAccounts.prepare();

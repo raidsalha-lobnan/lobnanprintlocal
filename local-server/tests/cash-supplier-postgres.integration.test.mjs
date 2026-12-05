@@ -1,23 +1,44 @@
-import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs/promises';import crypto from 'node:crypto';import pg from 'pg';
-import {SyncService} from '../sync-service.mjs';import {ensureCashSupplier} from '../ensure-cash-supplier.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import crypto from 'node:crypto';
+import pg from 'pg';
+import {SyncService} from '../sync-service.mjs';
+import {ensureCashSupplier} from '../ensure-cash-supplier.mjs';
 const url=process.env.TEST_DATABASE_URL;
-test('real PostgreSQL: seed is idempotent, preserves original supplier, separate child and general guard',{skip:!url},async()=>{
+test('real PostgreSQL: cash defaults are first, idempotent and do not alter vendor balances',
+ {skip:!url},async()=>{
  const pool=new pg.Pool({connectionString:url});
  try{
- await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
- const service=new SyncService(pool),w='supplier-test-'+crypto.randomUUID();
- const push=(id,changes,actor=null)=>service.push(w,{id,workspaceId:w,changes},actor);
- const original={id:'existing',code:'SUPP-0001',name:'Existing vendor',type:'supplier',balance:-90};
- await push('seed-existing',[{entity:'parties',id:'existing',expectedVersion:0,value:original}]);
- const g=await ensureCashSupplier(service,w);
- assert.equal(g.created,true);assert.equal(g.code,'SUPP-0002');
- assert.equal((await ensureCashSupplier(service,w)).created,false);
- const child={id:'s1',code:'SUB-0001',type:'supplier',name:'Vendor A',isSubCustomer:true,parentPartyId:g.id,balance:0};
- await push('add-child',[{entity:'parties',id:child.id,expectedVersion:0,value:child}],'admin');
- await assert.rejects(push('duplicate-child',[{entity:'parties',id:'s2',expectedVersion:0,value:{...child,id:'s2',code:'SUB-0002'}}],'admin'),/SUB_SUPPLIER_ALREADY_EXISTS/);
- const rows=(await service.bootstrap(w)).records;
- assert.deepEqual(rows.find(r=>r.id==='existing').value,original);
- assert.equal(rows.find(r=>r.id===g.id).value.balance,0);
- assert.deepEqual(rows.find(r=>r.id===child.id).value,child);
+  await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+  const service=new SyncService(pool),w='cash-party-defaults-'+crypto.randomUUID();
+  const push=(id,changes,actor=null)=>service.push(w,{id,workspaceId:w,changes},actor);
+  const unseeded='cash-unseeded-'+crypto.randomUUID();
+  const fake=(id,value)=>service.push(unseeded,{id,workspaceId:unseeded,changes:[
+    {entity:'parties',id:value.id,expectedVersion:0,value}]},null);
+  await assert.rejects(fake('fake-customer',{id:'pt-cust-1',code:'CUST-0001',
+    name:'زبون نقدي',type:'customer',balance:0,openingBalance:0}),/CASH_CUSTOMER_SERVER_ONLY/);
+  await assert.rejects(fake('fake-supplier',{id:'pt-cash-supplier',code:'SUPP-0001',
+    name:'مورد نقدي',type:'supplier',balance:0,openingBalance:0}),/CASH_SUPPLIER_SERVER_ONLY/);
+  const fresh=await ensureCashSupplier(service,w);
+  assert.equal(fresh.created,true);
+  assert.equal(fresh.code,'SUPP-0001');
+  assert.equal(fresh.customerId,'pt-cust-1');
+  assert.equal((await ensureCashSupplier(service,w)).created,false);
+  const original={id:'vendor',code:'SUPP-0002',name:'Existing vendor',type:'supplier',balance:-90};
+  await push('seed-existing',[{entity:'parties',id:'vendor',expectedVersion:0,value:original}]);
+  const child={id:'s1',code:'SUB-0001',type:'supplier',name:'Vendor A',
+   isSubCustomer:true,parentPartyId:fresh.id,balance:0};
+  await push('add-child',[{entity:'parties',id:child.id,expectedVersion:0,value:child}],'admin');
+  await assert.rejects(push('duplicate-child',[{entity:'parties',id:'s2',expectedVersion:0,
+   value:{...child,id:'s2',code:'SUB-0002'}}],'admin'),/SUB_SUPPLIER_ALREADY_EXISTS/);
+  await assert.rejects(push('reserved-code',[{entity:'parties',id:'vendor-2',expectedVersion:0,
+   value:{id:'vendor-2',code:'SUPP-0001',type:'supplier',name:'Other vendor',balance:0}}],'admin'),
+   /CASH_SUPPLIER_CODE_RESERVED/);
+  const rows=(await service.bootstrap(w)).records;
+  assert.deepEqual(rows.find(r=>r.id==='vendor').value,original);
+  assert.deepEqual(rows.find(r=>r.id===child.id).value,child);
+  assert.equal(rows.find(r=>r.id===fresh.id).value.balance,0);
+  assert.equal(rows.find(r=>r.id===fresh.customerId).value.code,'CUST-0001');
  }finally{await pool.end();}
 });

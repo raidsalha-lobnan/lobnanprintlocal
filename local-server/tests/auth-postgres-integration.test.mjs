@@ -128,8 +128,15 @@ test('isolated PostgreSQL server enforces login, branch ACL, no secret leakage, 
   assert.deepEqual([...official].sort(),['INV-00000004','INV-00000005']);
   const synced=await api('/api/v1/events?after=0',{token:worker.data.token});
   assert.equal(synced.status,200);
-  assert.equal(synced.data.events.length,3);
-  assert.ok(synced.data.events.every(e=>e.changes.every(c=>c.value?.branchId==='b1')));
+  // The commercial workspace provisions permanent cash parties before login.
+  // Those global party events are visible to cashiers as well as authorized
+  // branch invoices, and are not an extra sale/receipt posting.
+  const invoiceChanges=synced.data.events.flatMap(e=>e.changes.filter(c=>c.entity==='invoices'));
+  assert.equal(invoiceChanges.length,3);
+  assert.ok(invoiceChanges.every(c=>c.value?.branchId==='b1'));
+  const defaults=synced.data.events.flatMap(e=>e.changes.filter(c=>c.entity==='parties'));
+  assert.ok(defaults.some(c=>c.value?.code==='CUST-0001'));
+  assert.ok(defaults.some(c=>c.value?.code==='SUPP-0001'));
 
   // Server-side admin directory must reject cashiers and issue revocable accounts.
   const extraProfile={username:'integration-new-user',fullName:'Integration User',

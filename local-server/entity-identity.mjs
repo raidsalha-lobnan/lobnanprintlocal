@@ -25,6 +25,10 @@ export async function assertStableEntitySerial(client,workspace,entity,recordId,
     !['pt-cust-1','cust-0001','c-0001','1'].includes(String(recordId).toLowerCase())){
   throw new InputError('CASH_CUSTOMER_CODE_RESERVED',409,{entity,id:recordId,field:'code'});
  }
+ // Reserve the universal cash-supplier code even when the workspace is empty.
+ if(entity==='parties'&&!oldValue&&normalized(newValue.code)==='supp-0001'&&
+    recordId!=='pt-cash-supplier')
+  throw new InputError('CASH_SUPPLIER_CODE_RESERVED',409,{entity,id:recordId,field:'code'});
  const fields=uniqueSerials[entity]||[];
  for(const field of immutableOnly[entity]||[]){
   if(oldValue && String(oldValue[field]??'')!==String(newValue[field]??''))
@@ -71,6 +75,10 @@ export async function allocateAutomaticEntityCode(client,workspace,entity,record
  if(entity==='parties'&&prefix==='CUST'){
   // The cash-customer permanent display number is never auto-allocated.
   existingCodes.push('CUST-0001');
+ }
+ if(entity==='parties'&&prefix==='SUPP'){
+  // Do not auto-allocate the permanent supplier's first code to a vendor.
+  existingCodes.push('SUPP-0001');
  }
  const used=new Set(existingCodes.map(x=>normalized(x)));
  let code=requested;

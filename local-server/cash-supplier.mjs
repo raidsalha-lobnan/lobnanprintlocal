@@ -3,11 +3,11 @@ export const CASH_SUPPLIER_ID='pt-cash-supplier';
 export const CASH_SUPPLIER_NAME='مورد نقدي';
 const fail=code=>{throw new InputError(code,409);};
 const norm=v=>String(v||'').normalize('NFKC').replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/\s+/g,' ').trim();
-export async function guardSupplierHierarchy(client,workspace,change,old,next,actorId){
+export async function guardSupplierHierarchy(client,workspace,change,old,next,actorId,trustedSeed=false){
  if(change.entity==='parties'){
   if(change.id===CASH_SUPPLIER_ID){
    if(old)fail('CASH_SUPPLIER_IMMUTABLE');
-   if(actorId!==null||!next||next.id!==CASH_SUPPLIER_ID||next.name!==CASH_SUPPLIER_NAME||next.type!=='supplier'||next.isSubCustomer||next.parentPartyId||Number(next.balance)!==0||Number(next.openingBalance||0)!==0)fail('CASH_SUPPLIER_SERVER_ONLY');
+   if(!trustedSeed||actorId!==null||!next||next.id!==CASH_SUPPLIER_ID||next.name!==CASH_SUPPLIER_NAME||next.type!=='supplier'||next.code!=='SUPP-0001'||next.isSubCustomer||next.parentPartyId||Number(next.balance)!==0||Number(next.openingBalance||0)!==0)fail('CASH_SUPPLIER_SERVER_ONLY');
   }else if(next?.type==='supplier'&&norm(next.name)===norm(CASH_SUPPLIER_NAME)&&!next.isSubCustomer)fail('CASH_SUPPLIER_NAME_RESERVED');
   if(old?.type==='supplier'&&old.isSubCustomer&&(next?.type!=='supplier'||next?.isSubCustomer!==true||next?.parentPartyId!==old.parentPartyId)&&!next?._deleted)fail('SUPPLIER_PARENT_IMMUTABLE');
   if(old&&['supplier','both'].includes(old.type)&&!old.isSubCustomer&&next&&(!['supplier','both'].includes(next.type)||next.isSubCustomer)){

@@ -70,7 +70,10 @@ export function generateSequentialPartyCode(
   });
 
   // البدء من الرقم التالي (أو 1)
-  let nextNumber = Math.max(1, maxNumber + 1);
+  // Serial 0001 belongs to the permanent cash customer / cash supplier.
+  // Reserve it even before the first server synchronization on a new device.
+  const firstAllowed = isSubCustomer ? 1 : 2;
+  let nextNumber = Math.max(firstAllowed, maxNumber + 1);
   let candidate = `${prefix}-${String(nextNumber).padStart(4, '0')}`;
 
   // حلقة فحص صارمة لضمان عدم التكرار نهائياً
