@@ -202,12 +202,12 @@ export async function prepareAttachmentTable(pool){
 }
 export async function recordUploadedAttachment(pool,workspace,upload,owner){
   await pool.query(
-    'INSERT INTO sync_drive_attachments(workspace,file_id,original_name,mime_type,file_size,uploaded_by) VALUES ($1,$2,$3,$4,$5,$6)',
-    [workspace,upload.id,upload.name,upload.mime,upload.size,String(owner||'')]
+    'INSERT INTO sync_drive_attachments(workspace,file_id,original_name,mime_type,file_size,uploaded_by,drive_account_email) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+    [workspace,upload.id,upload.name,upload.mime,upload.size,String(owner||''),upload.driveAccountEmail||null]
   );
 }
 export async function findUploadedAttachment(pool,workspace,fileId){
-  const r=await pool.query('SELECT file_id,original_name,mime_type,file_size FROM sync_drive_attachments WHERE workspace=$1 AND file_id=$2 LIMIT 1',[workspace,fileId]);
+  const r=await pool.query('SELECT file_id,original_name,mime_type,file_size,drive_account_email FROM sync_drive_attachments WHERE workspace=$1 AND file_id=$2 LIMIT 1',[workspace,fileId]);
   return r.rows[0]||null;
 }
 export async function runPgDump({env=process.env,now=()=>new Date(),spawnProcess=spawn}={}){

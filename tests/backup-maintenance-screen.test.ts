@@ -56,7 +56,8 @@ test('one account form uses authenticated Google OAuth; obsolete send-email flow
     /\/api\/v1\/drive\/oauth\/|إرسال رابط الموافقة|إعداد ربط Google Drive/);
   assert.match(component,/type="email"/);
   assert.match(component,/ربط الحساب والتحقق الفعلي/);
-  assert.match(component,/body:JSON\.stringify\(\{email:ownerEmail\.trim\(\)\.toLowerCase\(\)\}\)/);
+  assert.match(component,/body:JSON\.stringify\(\{email:ownerEmail\.trim\(\)\.toLowerCase\(\),/);
+  assert.match(component,/confirmNewStorage:changingDriveAccount&&confirmNewStorage/);
   assert.match(component,/activeAccountEmail/);
   assert.equal(existsSync(new URL('../src/utils/driveConsentVisibility.ts', import.meta.url)), false);
 });

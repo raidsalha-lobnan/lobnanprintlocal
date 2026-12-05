@@ -33,5 +33,6 @@ test('only server desktop shows reconnect UI',()=>{
  assert.match(s,/حساب Google Drive للمرفقات والنسخ الاحتياطية/);
  assert.match(s,/type="email"/);
  assert.match(s,/ربط الحساب والتحقق الفعلي/);
- assert.match(s,/body:JSON\.stringify\(\{email:ownerEmail\.trim\(\)\.toLowerCase\(\)\}\)/);
+ assert.match(s,/body:JSON\.stringify\(\{email:ownerEmail\.trim\(\)\.toLowerCase\(\),/);
+ assert.match(s,/confirmNewStorage:changingDriveAccount&&confirmNewStorage/);
 });
