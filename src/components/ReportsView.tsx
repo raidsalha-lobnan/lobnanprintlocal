@@ -1386,7 +1386,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
               partyStatement={customerStatementData.statement}
               isCustomer={true}
               settings={settings}
-              clientDisplayName={customerStatementData.party?.name === 'زبون نقدي' && selectedSubCustObj ? selectedSubCustObj.name : (customerStatementData.party?.name || 'غير محدد')}
+              clientDisplayName={selectedSubCustObj
+                 ? `${customerStatementData.party?.name || 'غير محدد'} / ${selectedSubCustObj.name}`
+                 : (customerStatementData.party?.name || 'غير محدد')}
               fromDate={fromDate}
               toDate={toDate}
               showItemDetails={showStatementItemDetails}
@@ -1503,7 +1505,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
               partyStatement={supplierStatementData.statement}
               isCustomer={false}
               settings={settings}
-              clientDisplayName={selectedSubSuppObj ? selectedSubSuppObj.name : (supplierStatementData.party?.name || 'غير محدد')}
+              clientDisplayName={selectedSubSuppObj
+                 ? `${supplierStatementData.party?.name || 'غير محدد'} / ${selectedSubSuppObj.name}`
+                 : (supplierStatementData.party?.name || 'غير محدد')}
               fromDate={fromDate}
               toDate={toDate}
               showItemDetails={showStatementItemDetails}
