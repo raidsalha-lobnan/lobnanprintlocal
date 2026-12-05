@@ -40,6 +40,8 @@ import {
   UserPlus,
   Compass,
   FileSpreadsheet,
+  CalendarCheck,
+  Send,
   Coins
 } from 'lucide-react';
 
@@ -162,6 +164,27 @@ export const MobileNavigationModal: React.FC<MobileNavigationModalProps> = ({
           perm: 'view_invoices'
         },
         {
+          id: 'quotations',
+          label: 'عروض الأسعار',
+          sublabel: 'سجل عروض الأسعار غير المرحّلة محاسبياً',
+          icon: FileText,
+          perm: 'view_invoices'
+        },
+        {
+          id: 'excel_drafts',
+          label: 'مسودات فواتير Excel و OneDrive',
+          sublabel: 'مسودات الاستيراد والتحرير قبل اعتماد الفواتير',
+          icon: FileSpreadsheet,
+          perm: 'view_invoices'
+        },
+        {
+          id: 'daily_entry_sheet',
+          label: 'كشف الإدخال اليومي',
+          sublabel: 'إدخال حركة اليوم قبل ترحيلها لمسودات الفواتير',
+          icon: CalendarCheck,
+          perm: 'view_invoices'
+        },
+        {
           id: 'sales_returns',
           label: '5. مردودات وإرجاعات المبيعات',
           sublabel: 'إرجاع بضاعة من فواتير مبيعات سابقة وتسوية حساب العميل',
@@ -169,12 +192,19 @@ export const MobileNavigationModal: React.FC<MobileNavigationModalProps> = ({
           perm: 'view_invoices'
         },
         {
-          id: 'receipt_vouchers',
-          label: '6. سندات القبض والتحصيل المالي',
-          sublabel: 'قبض مبالغ نقدية أو بنكية من العملاء وإيداعها بالصندوق',
-          icon: Receipt,
-          perm: 'view_accounting'
-        }
+          id: 'special_invoice',
+          label: 'فاتورة مبيعات خاصة',
+          sublabel: 'فاتورة بتصميم مخصص مع مسارها المعتمد',
+          icon: FileText,
+          perm: 'view_invoices'
+        },
+        {
+          id: 'tax_invoice_print',
+          label: 'الفاتورة الضريبية للطباعة',
+          sublabel: 'طباعة نسخة من فاتورة مسجلة دون قيد إضافي',
+          icon: FileText,
+          perm: 'view_invoices'
+        },
       ]
     },
     {
@@ -186,7 +216,7 @@ export const MobileNavigationModal: React.FC<MobileNavigationModalProps> = ({
       bgClass: 'bg-amber-500/10 border-amber-500/30 text-amber-300',
       items: [
         {
-          id: 'purchases',
+          id: 'purchases_suppliers',
           label: '1. الموردون وإدارة الدائنين',
           sublabel: 'دليل الموردين، بيانات التواصل، والأرصدة المستحقة',
           icon: Users,
@@ -206,20 +236,6 @@ export const MobileNavigationModal: React.FC<MobileNavigationModalProps> = ({
           icon: RotateCcw,
           perm: 'view_inventory'
         },
-        {
-          id: 'payment_vouchers',
-          label: '4. سندات الصرف وسداد الموردين',
-          sublabel: 'صرف مبالغ نقدية أو شيكات للموردين أو سداد التزامات مالية',
-          icon: Wallet,
-          perm: 'view_accounting'
-        },
-        {
-          id: 'expenses',
-          label: '5. المصروفات التشغيلية والنثرية',
-          sublabel: 'إيجارات، كهرباء، صيانة، بوفيه، ونثريات المصنع والمنشأة',
-          icon: Coins,
-          perm: 'view_accounting'
-        }
       ]
     },
     {
@@ -294,28 +310,49 @@ export const MobileNavigationModal: React.FC<MobileNavigationModalProps> = ({
       items: [
         {
           id: 'treasuries',
-          label: '1. الصناديق النقدية والحسابات البنكية',
+          label: '1. الصناديق والبنوك والعملات',
           sublabel: 'متابعة السيولة النقدية، أرصدة البنوك، والتحويل بين الخزائن',
           icon: Wallet,
           perm: 'view_accounting'
         },
         {
+          id: 'receipt_vouchers',
+          label: '2. سندات القبض',
+          sublabel: 'قبض مبالغ نقدية أو بنكية من العملاء وإيداعها بالصندوق',
+          icon: Receipt,
+          perm: 'view_accounting'
+        },
+        {
+          id: 'payment_vouchers',
+          label: '3. سندات الصرف',
+          sublabel: 'صرف مبالغ نقدية أو شيكات للموردين أو سداد التزامات مالية',
+          icon: Wallet,
+          perm: 'view_accounting'
+        },
+        {
+          id: 'expenses',
+          label: '4. المصروفات',
+          sublabel: 'إيجارات، كهرباء، صيانة، بوفيه، ونثريات المصنع والمنشأة',
+          icon: Coins,
+          perm: 'view_accounting'
+        },
+        {
           id: 'cheques',
-          label: '2. دفتر الشيكات والمقاصة البنكية',
+          label: '5. دفتر الشيكات والتظهير والمقاصة البنكية',
           sublabel: 'شيكات بالخزنة ومودعة ومظهرة وصادرة ومستحقة',
           icon: BookOpenCheck,
           perm: 'view_accounting'
         },
         {
           id: 'debt_clearing',
-          label: '3. المقاصة والتحويل بين الحسابات',
+          label: '6. المقاصة وتسوية الذمم',
           sublabel: 'تحويل الأرصدة بين العملاء والموردين والموظفين',
           icon: ArrowRightLeft,
           perm: 'view_accounting'
         },
         {
           id: 'accounting',
-          label: '4. القيود المحاسبية ودليل الحسابات',
+          label: '7. دليل الحسابات والقيود ودفتر الأستاذ',
           sublabel: 'شجرة الحسابات المالية، قيود اليومية اليدوية، وميزان المراجعة',
           icon: BookOpenCheck,
           perm: 'view_accounting'
@@ -373,6 +410,13 @@ export const MobileNavigationModal: React.FC<MobileNavigationModalProps> = ({
           perm: 'view_reports'
         },
         {
+          id: 'report_payroll_sheets',
+          label: 'كشف مسيرات رواتب الموظفين',
+          sublabel: 'تقرير الرواتب الشهرية المعتمدة',
+          icon: FileText,
+          perm: 'view_reports'
+        },
+        {
           id: 'report_treasuries_movement',
           label: '7. كشف تفصيلي لحركة الصناديق',
           sublabel: 'حركة الصناديق والتدفقات النقدية والبنكية الداخلة والخارجة',
@@ -422,6 +466,20 @@ export const MobileNavigationModal: React.FC<MobileNavigationModalProps> = ({
           perm: 'view_settings'
         },
         {
+          id: 'settings_currency',
+          label: 'العملات وأسعار الصرف',
+          sublabel: 'إدارة العملات وأسعار الصرف المعتمدة',
+          icon: Coins,
+          perm: 'view_settings'
+        },
+        {
+          id: 'settings_telegram',
+          label: 'تكامل Telegram',
+          sublabel: 'إعدادات رسائل البوت والتقارير',
+          icon: Send,
+          perm: 'view_settings'
+        },
+        {
           id: 'settings_sql',
           label: 'الاتصال والمزامنة',
           sublabel: 'حالة الخادم والعمليات المعلقة والتعارضات',
@@ -455,7 +513,7 @@ export const MobileNavigationModal: React.FC<MobileNavigationModalProps> = ({
       ...section,
       items: (section.id === 'hr_menu'
         ? section.items.filter(item => item.id !== 'report_employee_statement')
-        : section.id === 'reports_menu' && staffReport ? [...section.items, staffReport] : section.items)
+        : section.id === 'reports_menu' && staffReport ? [...section.items.slice(0,6), staffReport, ...section.items.slice(6)] : section.items)
         .filter(item => (!item.adminOnly || currentUser?.roleId === 'role-admin' || currentUser?.id === 'usr-1' || currentUser?.roleName === 'مدير النظام') && (!item.perm || hasPermission(item.perm as any))),
     }))
     .filter(section => section.items.length > 0)

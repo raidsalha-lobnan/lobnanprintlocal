@@ -296,6 +296,8 @@ const MainLayout: React.FC = () => {
           return hasPermission('view_reports');
         case 'settings':
         case 'settings_general':
+        case 'settings_currency':
+        case 'settings_telegram':
         case 'settings_sql':
         case 'settings_backup':
         case 'employees':
@@ -636,6 +638,10 @@ const MainLayout: React.FC = () => {
       case 'settings':
       case 'settings_general':
         return <SettingsView initialTab="general" />;
+      case 'settings_currency':
+        return <SettingsView initialTab="currency" />;
+      case 'settings_telegram':
+        return <SettingsView initialTab="telegram" />;
       case 'settings_sql':
         return <SettingsView initialTab="sql" />;
       case 'settings_backup':
