@@ -41,3 +41,31 @@ test('return restores customer receivable, and settled cheque cannot show bank s
  assert.equal(result.totalCredit,100);
  assert.equal(result.rows.filter(r=>r.referenceNumber.includes('CHQ-IN')).length,2);
 });
+
+test('foreign cheque appears as receipt in customer ILS statement with preserved original USD and exchange rate',()=>{
+ const journal={...entry('je-usd-receive','استلام شيك دولاري','1201',0,360,'cust-a'),
+  currency:'USD',amount:100,exchangeRate:3.6,baseAmount:360,chequeNumber:'FOREIGN-2026-123'};
+ const result=generateAccountStatement({party:customer,invoices:[],purchases:[],vouchers:[],
+  journalEntries:[journal]});
+ const matching=result.rows.filter(r=>r.referenceNumber.includes('CHQ-IN'));
+ assert.equal(matching.length,1,'one cheque row, without duplicate bank suspense');
+ assert.equal(matching[0].credit,360);
+ assert.equal(matching[0].debit,0);
+ assert.match(matching[0].description,/100 USD/);
+ assert.match(matching[0].description,/3\.6/);
+ assert.match(matching[0].voucherNotes||'',/360 ₪/);
+ assert.equal(matching[0].chequeNumber,'FOREIGN-2026-123');
+});
+
+test('endorsed foreign cheque uses supplier endorsement rate, not original customer receipt rate',()=>{
+ const journal={...entry('je-endorse-usd','تظهير شيك','2101',370,0,'supp-a'),
+  currency:'USD',amount:100,exchangeRate:3.6,baseAmount:360,endorsementExchangeRate:3.7,
+  chequeNumber:'FX-END-003'};
+ const result=generateAccountStatement({party:supplier,invoices:[],purchases:[],vouchers:[],
+  journalEntries:[journal]});
+ const lines=result.rows.filter(r=>r.referenceNumber.includes('CHQ-IN'));
+ assert.equal(lines.length,1);
+ assert.equal(lines[0].debit,370);
+ assert.match(lines[0].description,/3\.7/);
+ assert.match(lines[0].voucherNotes||'',/370 ₪/);
+});

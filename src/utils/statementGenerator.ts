@@ -607,15 +607,26 @@ export function generateAccountStatement(params: {
         subCustomerId&&subCustomerId!=='all'?who===subCustomerId:
         who===party.id||(subCustomerId==='all'&&subCustomers.some(p=>p.id===who&&subCustomerParentId(p)===party.id));
       if(!who||!inScope)return;
-      const raw=(entry as JournalEntry & {chequeNumber?:string;chequeActionId?:string});
+      const raw=(entry as JournalEntry & {
+        chequeNumber?:string;chequeActionId?:string;currency?:string;amount?:number;
+        exchangeRate?:number;endorsementExchangeRate?:number;baseAmount?:number
+      });
+      const partyRate=supplierMode&&raw.endorsementExchangeRate?
+        raw.endorsementExchangeRate:(raw.exchangeRate??1);
+      const movementBase=Number(line.debit||0)+Number(line.credit||0);
       const ref=entry.entryNumber.replace(/^JE-/,'').replace(/-\d{2}$/,'');
       allTx.push({
         id:entry.id+'-'+who+'-'+lIdx,date:entry.date,
         refNum:ref,createdAt:entry.createdAt,
         type:'journal',category:line.debit>0?(supplierMode?'disbursement':'withdrawal'):'receipt',
         typeLabel:line.debit>0?'تسوية شيك / إعادة ذمة':'استلام أو رجوع شيك',
-        description:entry.description,
-        voucherNotes:'حركة شيك موثقة: '+entry.entryNumber,
+        description:entry.description+(raw.currency&&Number.isFinite(raw.amount)?
+          ' — مبلغ الشيك الأصلي: '+raw.amount+' '+raw.currency+
+          '، سعر حركة الطرف: '+partyRate+' شيكل لكل وحدة':''),
+        voucherNotes:'حركة شيك موثقة: '+entry.entryNumber+
+          (raw.currency&&Number.isFinite(raw.amount)?
+           ' | مبلغ حركة هذا الطرف: '+movementBase+' ₪':''),
+
         paymentMethod:'cheque',
         paymentMethodLabel:'شيك — دفتر الشيكات',
         chequeNumber:raw.chequeNumber,

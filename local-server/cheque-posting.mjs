@@ -1,5 +1,7 @@
 import {InputError,validateJournal} from './sync-domain.mjs';
 import {CHEQUE_ACCOUNTS,planChequeTransition} from './cheque-domain.mjs';
+import {nativeBalances,verifiedCurrencyIssueMinor} from './treasury-currency-book.compiled.mjs';
+import {FX_GAIN_CODE,FX_LOSS_CODE,FX_GAIN_NAME,FX_LOSS_NAME} from './linked-receipt-fx.mjs';
 
 const fail=(code)=>{throw new InputError(code,409);};
 const cents=n=>{
@@ -10,6 +12,10 @@ const cents=n=>{
 const cash=n=>Math.round(n)/100;
 const ID=/^[a-zA-Z0-9_-]{1,180}$/;
 const suspense=new Map(Object.values(CHEQUE_ACCOUNTS).map(v=>[v.code,v]));
+const fxAccounts=new Map([
+ [FX_GAIN_CODE,{code:FX_GAIN_CODE,name:FX_GAIN_NAME,type:'revenue'}],
+ [FX_LOSS_CODE,{code:FX_LOSS_CODE,name:FX_LOSS_NAME,type:'expense'}]
+]);
 
 async function getRow(client,workspace,entity,id){
  const rows=(await client.query(
@@ -73,8 +79,19 @@ export async function postChequeAction(client,workspace,action,actorId,applied){
       :r.value.direction==='incoming'&&canonical(r.value.drawerName)===canonical(action.drawerName))))
       fail('CHEQUE_DUPLICATE_BANK_DRAWER_NUMBER');
  }
- const plan=planChequeTransition(old,action,{serial,actorId,now:new Date().toISOString()});
- const next=plan.next,amount=next.amount;
+ // For foreign outgoing cheques the bank must be debited at its proven
+ // historical currency carrying amount, NOT the current market spot rate.
+ // Validate native holdings and complete audit trail before any write.
+ let bankBookAmount;
+ if(old&&action.kind==='clear_outgoing'&&old.currency!=='ILS'){
+  const bank=await getBank(client,workspace,old.bankTreasuryCode,old.currency);
+  try{bankBookAmount=verifiedCurrencyIssueMinor(bank.value,old.currency,old.amount)/100}
+  catch{fail('CHEQUE_FOREIGN_BANK_BOOK_BASELINE_REVIEW_REQUIRED')}
+ }
+ const plan=planChequeTransition(old,action,{
+  serial,actorId,now:new Date().toISOString(),bankBookAmount
+ });
+ const next=plan.next;
  // Capture verifiable party identity from PostgreSQL, not user-supplied names.
  const patches=new Map();
  for(const change of plan.partyDeltas){
@@ -112,30 +129,37 @@ export async function postChequeAction(client,workspace,action,actorId,applied){
  }
  let treasury;
  if(created&&action.kind==='issue'){
-  treasury=await getBank(client,workspace,next.bankTreasuryCode);
+  treasury=await getBank(client,workspace,next.bankTreasuryCode,next.currency);
  }else if(action.kind==='deposit'){
-  treasury=await getBank(client,workspace,action.bankTreasuryCode);
+  treasury=await getBank(client,workspace,action.bankTreasuryCode,next.currency);
  }
- if(plan.bankDelta!==0){
-  treasury=await getBank(client,workspace,plan.bankTreasuryCode);
+ if(plan.bankUnitsDelta!==0){
+  treasury=await getBank(client,workspace,plan.bankTreasuryCode,next.currency);
   const t=treasury.value,oldBalance=cents(t.balance);
-  const held=t.currencyBalances;
-  const native=held&&typeof held==='object'&&
-    Number.isFinite(held.ILS)?held.ILS:
-    (t.currency==='ILS'||!t.currency&&(!held||Object.keys(held).length===0)?t.balance:NaN);
-  if(!Number.isFinite(native))fail('CHEQUE_BANK_NATIVE_ILS_BASELINE_REQUIRED');
-  const newNative=cash(cents(native)+cents(plan.bankDelta));
+  let held;
+  try{held=nativeBalances(t)}
+  catch{fail('CHEQUE_BANK_NATIVE_BALANCE_REVIEW_REQUIRED')}
+  const before=cents(held[next.currency]??0);
+  const nativeChange=cents(plan.bankUnitsDelta);
+  if(nativeChange<0&&before< -nativeChange)
+   fail('CHEQUE_BANK_NATIVE_BALANCE_INSUFFICIENT');
+  const newNative=cash(before+nativeChange);
   const newBalance=cash(oldBalance+cents(plan.bankDelta));
   const tx={id:'tx-cheque-'+action.id,referenceType:'cheque',
     referenceId:next.id,chequeSerial:next.serial,chequeNumber:next.chequeNumber,
     treasuryId:treasury.record_id,treasuryName:t.name,treasuryAccountCode:t.accountCode,
-    date:action.date,type:plan.bankDelta>0?'deposit':'withdrawal',
-    currency:'ILS',currencySymbol:'₪',amount:Math.abs(plan.bankDelta),
-    baseCurrency:'ILS',exchangeRate:1,baseAmount:plan.bankDelta,
+    date:action.date,type:plan.bankUnitsDelta>0?'deposit':'withdrawal',
+    currency:next.currency,currencySymbol:next.currency==='ILS'?'₪':next.currency,
+    amount:Math.abs(plan.bankUnitsDelta),
+    baseCurrency:'ILS',exchangeRate:next.clearingExchangeRate??next.exchangeRate,
+    baseAmount:plan.bankDelta,
+    ...(next.currency!=='ILS'?{
+      actualBaseAmount:Math.sign(plan.bankUnitsDelta)*next.clearingBaseAmount
+    }:{}),
     balanceAfter:newBalance,balanceAfterCurrency:newNative,
     description:'تسوية شيك '+next.serial+' — '+action.kind};
   patches.set('treasuries:'+treasury.record_id,{row:treasury,value:{
-    ...t,balance:newBalance,currencyBalances:{...(held||{}),ILS:newNative},
+    ...t,balance:newBalance,currencyBalances:{...held,[next.currency]:newNative},
     transactions:[tx,...(Array.isArray(t.transactions)?t.transactions:[])]
   }});
  }
@@ -146,17 +170,17 @@ export async function postChequeAction(client,workspace,action,actorId,applied){
    [workspace,code])).rows;
   if(found.length>1)fail('CHEQUE_DUPLICATE_GL_ACCOUNT');
   const row=found[0];
-  const spec=suspense.get(code);
+  const spec=suspense.get(code)||fxAccounts.get(code);
   if(!row&&!spec)fail('CHEQUE_REQUIRED_GL_ACCOUNT_MISSING');
   const oldAccount=row?.value,account=oldAccount||{code,name:spec.name,type:spec.type,isSystem:true,balance:0};
-  if(!account||account._deleted||!['asset','liability'].includes(account.type)||
+  if(!account||account._deleted||!['asset','liability','revenue','expense'].includes(account.type)||
      (spec&&(account.type!==spec.type||account.name!==spec.name)))
     fail('CHEQUE_SUSPENSE_ACCOUNT_CONFLICT');
   const delta=plan.lines.filter(l=>l.accountCode===code)
-    .reduce((n,l)=>n+cents(account.type==='asset'?l.debit-l.credit:l.credit-l.debit),0);
+    .reduce((n,l)=>n+cents(['asset','expense'].includes(account.type)?l.debit-l.credit:l.credit-l.debit),0);
   const newBalance=cents(account.balance)+delta;
-  if(spec&&newBalance<0)fail('CHEQUE_NEGATIVE_SUSPENSE_BALANCE');
-  const id=row?.record_id||'system-cheque-account-'+code;
+  if(suspense.has(code)&&newBalance<0)fail('CHEQUE_NEGATIVE_SUSPENSE_BALANCE');
+  const id=row?.record_id||(fxAccounts.has(code)?'account-fx-'+code:'system-cheque-account-'+code);
   patches.set('accounts:'+id,{row:{entity:'accounts',record_id:id,version:Number(row?.version||0)},
     value:{...account,balance:cash(newBalance)}});
  }
@@ -166,9 +190,14 @@ export async function postChequeAction(client,workspace,action,actorId,applied){
     String(next.history.length).padStart(2,'0'),date:action.date,
     createdAt:new Date().toISOString(),referenceType:'cheque',referenceId:next.id,
     chequeActionId:action.id,chequeNumber:next.chequeNumber,
+    currency:next.currency,amount:next.amount,exchangeRate:next.exchangeRate,
+    baseAmount:next.baseAmount,
+    ...(next.endorsementExchangeRate?{endorsementExchangeRate:next.endorsementExchangeRate}:{}),
+    ...(plan.fxGain?{fxRealizedAmount:plan.fxGain}:{}),
+    ...(next.clearingExchangeRate?{clearingExchangeRate:next.clearingExchangeRate}:{}),
     description:action.kind+' — '+next.serial+' — '+next.drawerName,
     lines:plan.lines.map(l=>({
-      ...l,accountName:suspense.get(l.accountCode)?.name||
+      ...l,accountName:suspense.get(l.accountCode)?.name||fxAccounts.get(l.accountCode)?.name||
          (l.accountCode==='1201'?'ذمم العملاء':l.accountCode==='2101'?'ذمم الموردين':'البنك')
     }))};
   validateJournal(entry);
@@ -182,7 +211,7 @@ export async function postChequeAction(client,workspace,action,actorId,applied){
  }
  await upsertDerived(client,workspace,'cheques',next.id,next,applied);
 }
-async function getBank(client,workspace,code){
+async function getBank(client,workspace,code,currency='ILS'){
  if(typeof code!=='string'||!/^CASH-\d{4,}$/.test(code)||code==='CASH-1101')
    fail('CHEQUE_BANK_TREASURY_REQUIRED');
  const rows=(await client.query(
@@ -191,6 +220,6 @@ async function getBank(client,workspace,code){
  if(rows.length!==1)fail('CHEQUE_BANK_NOT_UNIQUE');
  const row=rows[0],t=row.value;
  if(!t||t.status!=='active'||!['bank_account','bank_app'].includes(t.type)||
-   t.currency&&t.currency!=='ILS')fail('CHEQUE_ONLY_ACTIVE_ILS_BANK_SUPPORTED');
+   t.currency&&t.currency!==currency)fail('CHEQUE_ONLY_ACTIVE_MATCHING_BANK_SUPPORTED');
  return row;
 }

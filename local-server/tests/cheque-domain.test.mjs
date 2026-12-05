@@ -138,7 +138,7 @@ test('outgoing returned opens supplier payable without bank movement; draft canc
 test('wrong amounts, dates, currency, revision, or optimistic versions never post',()=>{
  for(const amount of [0,-1,Infinity,1.001])assert.throws(()=>plan(null,{...receive(),amount}),/CHEQUE_AMOUNT_INVALID/);
  for(const date of ['2027-02-30','5/12/2026','wrong'])assert.throws(()=>plan(null,{...receive(),date}),/CHEQUE_ACTION_INVALID/);
- assert.throws(()=>plan(null,{...receive(),currency:'USD'}),/CHEQUE_DOCUMENT_INVALID/);
+ assert.throws(()=>plan(null,{...receive(),currency:'USD'}),/CHEQUE_EXCHANGE_RATE_INVALID/);
  assert.throws(()=>plan(null,{...receive(),expectedChequeVersion:1}),/CHEQUE_DOCUMENT_INVALID/);
  const rec=plan(null,receive());
  assert.throws(()=>plan(rec.next,{...next(rec.next,'deposit','2026-12-08',{bankTreasuryCode:'CASH-1102'}),expectedChequeVersion:0}),

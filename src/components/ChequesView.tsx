@@ -3,6 +3,7 @@ import {BookOpenCheck,CheckCircle2,Clock3,FileWarning,Landmark,Plus,Search,Arrow
 import {useAccounting} from '../context/AccountingContext';
 import type {ChequeRecord,ChequeStatus,Party} from '../types';
 import {eligibleChequeBanks} from '../utils/chequeBankEligibility';
+import {defaultCurrencies} from '../utils/currencies';
 import type {JsonObject,LocalView} from '../sync-next/types';
 
 type Mode='receive'|'issue';
@@ -46,11 +47,11 @@ const id=()=>crypto.randomUUID();
 type Row=LocalView&{value:ChequeRecord|null};
 type Draft={
  mode:Mode;date:string;dueDate:string;chequeNumber:string;bankName:string;drawerName:string;
- partyId:string;bankTreasuryCode:string;amount:string;nonTransferable:boolean;notes:string;
+ partyId:string;bankTreasuryCode:string;amount:string;currency:string;exchangeRate:string;nonTransferable:boolean;notes:string;
 };
 const blank=(mode:Mode='receive',drawer=''):Draft=>({
  mode,date:today(),dueDate:today(),chequeNumber:'',bankName:'',drawerName:drawer,
- partyId:'',bankTreasuryCode:'',amount:'',nonTransferable:false,notes:''
+ partyId:'',bankTreasuryCode:'',amount:'',currency:'ILS',exchangeRate:'1',nonTransferable:false,notes:''
 });
 const partiesFor=(parties:Party[],kind:'supplier'|'customer')=>parties
  .filter(p=>['both',kind].includes(p.type)&&!(p as Party&{_deleted?:boolean})._deleted&&
@@ -58,7 +59,7 @@ const partiesFor=(parties:Party[],kind:'supplier'|'customer')=>parties
  .sort((a,b)=>(a.code||'').localeCompare(b.code||'','en',{numeric:true}));
 
 export const ChequesView:React.FC=()=>{
- const {unifiedRepository,parties,treasuries,vouchers,activeBranchId,settings,forceSyncNow}=useAccounting();
+ const {unifiedRepository,parties,treasuries,vouchers,currencies,activeBranchId,settings,forceSyncNow}=useAccounting();
  const [records,setRecords]=useState<Row[]>([]);
  const [loading,setLoading]=useState(true);
  const [error,setError]=useState('');
@@ -76,6 +77,7 @@ export const ChequesView:React.FC=()=>{
  const [supplierId,setSupplierId]=useState('');
  const [bankReference,setBankReference]=useState('');
  const [actionNotes,setActionNotes]=useState('');
+ const [actionRate,setActionRate]=useState('1');
  const reload=useCallback(async()=>{
   if(!unifiedRepository){setRecords([]);setLoading(false);return;}
   const all=(await unifiedRepository.all('cheques')) as Row[];
@@ -92,7 +94,14 @@ export const ChequesView:React.FC=()=>{
   });
   return()=>{active=false;dispose();};
  },[unifiedRepository,reload]);
- const banks=useMemo(()=>eligibleChequeBanks(treasuries),[treasuries]);
+ const currencyList=useMemo(()=>(
+   (currencies?.length?currencies:defaultCurrencies).filter(c=>(c.code==='ILS'||c.isActive!==false)&&
+      /^[A-Z]{3}$/.test(c.code))
+ ),[currencies]);
+ const availableBanks=(currency:string)=>eligibleChequeBanks(treasuries,currency);
+ const basePreview=(amount:number,rate:number)=>
+   Number.isFinite(amount)&&Number.isFinite(rate)&&amount>0&&rate>0?
+   Math.round(Math.round(amount*100)*rate)/100:0;
  const customers=useMemo(()=>partiesFor(parties,'customer'),[parties]);
  const suppliers=useMemo(()=>partiesFor(parties,'supplier'),[parties]);
  const selected=records.find(r=>r.id===selectedId);
@@ -115,15 +124,18 @@ export const ChequesView:React.FC=()=>{
     r.value.dueDate>=nowDay&&r.value.dueDate<=weekDate).length
  };
  const sums=useMemo(()=>({
-  held:records.filter(r=>r.value?.status==='held').reduce((s,r)=>s+r.value!.amount,0),
-  deposited:records.filter(r=>r.value?.status==='deposited').reduce((s,r)=>s+r.value!.amount,0),
-  endorsed:records.filter(r=>r.value?.status==='endorsed').reduce((s,r)=>s+r.value!.amount,0),
-  outgoing:records.filter(r=>r.value?.status==='delivered').reduce((s,r)=>s+r.value!.amount,0)
+  held:records.filter(r=>r.value?.status==='held').reduce((s,r)=>s+Number(r.value!.baseAmount??r.value!.amount),0),
+  deposited:records.filter(r=>r.value?.status==='deposited').reduce((s,r)=>s+Number(r.value!.baseAmount??r.value!.amount),0),
+  endorsed:records.filter(r=>r.value?.status==='endorsed').reduce((s,r)=>s+Number(r.value!.baseAmount??r.value!.amount),0),
+  outgoing:records.filter(r=>r.value?.status==='delivered').reduce((s,r)=>s+Number(r.value!.baseAmount??r.value!.amount),0)
  }),[records]);
  const update=(k:keyof Draft,v:string|boolean)=>setDraft(prev=>({...prev,[k]:v}));
  const resetAction=(kind:ActionKind|null)=>{
   setSelectedAction(kind);setActionDate(today());setSupplierId('');setBankCode('');
   setBankReference('');setActionNotes('');setError('');setNotice('');
+  const currency=cheque?.currency||'ILS';
+  setActionRate(String(currency==='ILS'?1:(
+    currencyList.find(c=>c.code===currency)?.rateAgainstBase||cheque?.exchangeRate||1)));
  };
  const send=async(kind:string,chequeId:string,expectedChequeVersion:number,extra:Record<string,unknown>)=>{
   if(busyRef.current)return;
@@ -156,15 +168,21 @@ export const ChequesView:React.FC=()=>{
  };
  const submitNew=()=>{
   const amt=Number(draft.amount);
+  const rate=Number(draft.exchangeRate);
   if(!draft.partyId||!draft.chequeNumber.trim()||!draft.bankName.trim()||
      !draft.drawerName.trim()||!draft.date||!draft.dueDate||
+     !currencyList.some(c=>c.code===draft.currency)||
      !Number.isFinite(amt)||amt<=0||Math.round(amt*100)/100!==amt||
-     (draft.mode==='issue'&&!draft.bankTreasuryCode)){
-   setError('أكمل رقم الشيك والبنك والساحب والطرف والمبلغ والتاريخ وحساب البنك للشيك الصادر.');return;
+     !Number.isFinite(rate)||rate<=0||rate>100000||
+     (draft.currency==='ILS'&&rate!==1)||
+     basePreview(amt,rate)<=0||
+     (draft.mode==='issue'&&(!draft.bankTreasuryCode||
+       !availableBanks(draft.currency).some(b=>b.accountCode===draft.bankTreasuryCode)))){
+   setError('تحقق من الطرف والبنك والعملة وسعر الصرف والمبلغ والتواريخ؛ سعر صرف الشيكل دائمًا 1.');return;
   }
   const chequeId='chq-'+id();
   void send(draft.mode,chequeId,0,{
-   amount:amt,currency:'ILS',chequeNumber:draft.chequeNumber.trim(),
+   amount:amt,currency:draft.currency,exchangeRate:rate,chequeNumber:draft.chequeNumber.trim(),
    bankName:draft.bankName.trim(),drawerName:draft.drawerName.trim(),
    dueDate:draft.dueDate,
    ...(draft.mode==='receive'?{customerId:draft.partyId,nonTransferable:draft.nonTransferable}:
@@ -178,13 +196,20 @@ export const ChequesView:React.FC=()=>{
   const requiresSupplier=selectedAction==='endorse';
   const proof=['clear_incoming','clear_outgoing','clear_endorsed','return_incoming','return_outgoing'].includes(selectedAction);
   const custodyProof=['endorse','deliver','reaccept'].includes(selectedAction);
-  if(requiresBank&&!bankCode||requiresSupplier&&!supplierId||proof&&!bankReference.trim()||custodyProof&&!actionNotes.trim()){
+  const settlementRateRequired=['endorse','clear_incoming','clear_outgoing'].includes(selectedAction);
+  const rate=Number(actionRate);
+  if(requiresBank&&(!bankCode||!availableBanks(cheque.currency).some(b=>b.accountCode===bankCode))||
+     requiresSupplier&&!supplierId||proof&&!bankReference.trim()||
+     custodyProof&&!actionNotes.trim()||
+     settlementRateRequired&&(!Number.isFinite(rate)||rate<=0||rate>100000||
+      cheque.currency==='ILS'&&rate!==1)){
    setError('أكمل البنك أو المورد المستلم أو مرجع البنك أو إثبات التسليم/الاستلام المطلوب لهذه الحالة.');return;
   }
   void send(selectedAction,cheque.id,selected.version,{
    ...(requiresBank?{bankTreasuryCode:bankCode}:{}),
    ...(requiresSupplier?{supplierId}:{}),
    ...(proof?{bankReference:bankReference.trim()}:{}),
+   ...(settlementRateRequired?{exchangeRate:rate}:{}),
    notes:actionNotes
   });
  };
@@ -208,7 +233,7 @@ export const ChequesView:React.FC=()=>{
      <p className="mt-1 font-bold text-lg text-blue-900 tabular-nums">{fmt(total)} ₪</p>
     </div>)}
   </div>
-  <p className="text-[11px] text-slate-500">المبالغ أعلاه تصنيفات متبادلة الاستبعاد، ولا تُضاف إلى رصيد البنك الفعلي. العملة المتاحة للتسجيل المحاسبي في هذه المرحلة: الشيكل (ILS).</p>
+  <p className="text-[11px] text-slate-500">الملخص بالشيكل وفق القيمة الدفترية التاريخية لكل شيك، أما رقم الشيك الأصلي فبعملته. لا تُضاف الشيكات غير المحصّلة إلى الرصيد البنكي.</p>
   <div className="flex flex-wrap gap-2 text-xs">
    <span className="rounded-lg border border-amber-300 bg-amber-50 text-amber-900 px-3 py-2 font-semibold">يستحق خلال 7 أيام: {dueAlerts.nextSeven}</span>
    <span className="rounded-lg border border-rose-300 bg-rose-50 text-rose-900 px-3 py-2 font-semibold">متأخر عن الاستحقاق: {dueAlerts.overdue}</span>
@@ -225,7 +250,22 @@ export const ChequesView:React.FC=()=>{
     <div><label className={label}>تاريخ التسجيل</label><input className={style} type="date" value={draft.date} onChange={e=>update('date',e.target.value)}/></div>
     <div><label className={label}>تاريخ الاستحقاق</label><input className={style} type="date" value={draft.dueDate} onChange={e=>update('dueDate',e.target.value)}/></div>
     <div><label className={label}>رقم الشيك على الورقة *</label><input className={style} value={draft.chequeNumber} onChange={e=>update('chequeNumber',e.target.value)}/></div>
-    <div><label className={label}>المبلغ — شيكل *</label><input className={style} type="number" min=".01" step=".01" value={draft.amount} onChange={e=>update('amount',e.target.value)}/></div>
+    <div><label className={label}>قيمة الشيك بعملته الأصلية *</label>
+     <input className={style} type="number" min=".01" step=".01" value={draft.amount} onChange={e=>update('amount',e.target.value)}/></div>
+    <div><label className={label}>عملة الشيك *</label>
+     <select className={style} value={draft.currency} onChange={e=>{
+       const code=e.target.value;const curr=currencyList.find(c=>c.code===code);
+       setDraft(p=>({...p,currency:code,exchangeRate:code==='ILS'?'1':String(curr?.rateAgainstBase||''),
+        bankTreasuryCode:''}));
+     }}>{currencyList.map(c=><option key={c.code} value={c.code}>{c.code} — {c.name}</option>)}</select></div>
+    <div><label className={label}>سعر الصرف (شيكل لكل 1 {draft.currency}) *</label>
+     <input className={style} type="number" min=".000001" max="100000" step="any"
+      disabled={draft.currency==='ILS'} value={draft.exchangeRate}
+      onChange={e=>update('exchangeRate',e.target.value)}/></div>
+    <div className="rounded border border-blue-200 bg-blue-50 p-2">
+     <label className={label}>قيمة الشيك المقابلة بالشيكل</label>
+     <p className="font-black text-blue-950 tabular-nums">{fmt(basePreview(Number(draft.amount),Number(draft.exchangeRate)))} ₪</p>
+    </div>
     <div><label className={label}>البنك المسحوب عليه *</label><input className={style} value={draft.bankName} onChange={e=>update('bankName',e.target.value)}/></div>
     <div><label className={label}>اسم الساحب الأصلي *</label><input className={style} value={draft.drawerName} onChange={e=>update('drawerName',e.target.value)}/></div>
     <div><label className={label}>{draft.mode==='receive'?'استلمناه من العميل *':'الشيك للمورد *'}</label>
@@ -236,7 +276,7 @@ export const ChequesView:React.FC=()=>{
     </div>
     {draft.mode==='issue'&&<div><label className={label}>الحساب البنكي الذي سيسحب منه *</label>
      <select className={style} value={draft.bankTreasuryCode} onChange={e=>update('bankTreasuryCode',e.target.value)}>
-      <option value="">اختر بنكًا</option>{banks.map(t=><option key={t.id} value={t.accountCode}>{t.name} ({t.accountCode})</option>)}
+      <option value="">اختر بنكًا</option>{availableBanks(draft.currency).map(t=><option key={t.id} value={t.accountCode}>{t.name} ({t.accountCode})</option>)}
      </select>
     </div>}
     {draft.mode==='receive'&&<label className="flex items-center gap-2 text-xs text-slate-700">
@@ -250,7 +290,7 @@ export const ChequesView:React.FC=()=>{
     <button type="button" onClick={submitNew} disabled={submitting}
      className="rounded bg-emerald-700 text-white font-bold px-5 py-2 disabled:opacity-60">{submitting?'جارٍ الحفظ…':'حفظ في دفتر الشيكات'}</button>
    </div>
-   <p className="text-[11px] text-slate-500">استلام الشيك يرحّل إلى حساب شيكات بالخزنة وذمة العميل، لا إلى النقد أو البنك. مسودة الشيك الصادر لا تنشئ قيدًا حتى تسليمها.</p>
+   <p className="text-[11px] text-slate-500">سعر الصرف يُحفظ تاريخيًا ولا يتغير بتحديث أسعار العملات لاحقًا. استلام الشيك يخفض ذمة العميل بقيمته المقابلة بالشيكل ولا يُضيف شيئًا للبنك؛ مسودة الصادر لا تنشئ قيدًا حتى تسليمها.</p>
   </section>}
   <section className="bg-white border border-slate-200 rounded-lg p-3 space-y-3">
    <div className="flex flex-wrap items-center justify-between gap-2">
@@ -282,7 +322,9 @@ export const ChequesView:React.FC=()=>{
         {r.value!.holderId&&<div className="text-blue-600">حائز الشيك: {short(r.value!.holderName)}</div>}
        </td>
        <td className="p-2 font-mono">{r.value!.dueDate}</td>
-       <td className="p-2 font-bold tabular-nums">{fmt(r.value!.amount)} ₪</td>
+       <td className="p-2 font-bold tabular-nums">{fmt(r.value!.amount)} {r.value!.currency}
+        <div className="text-slate-500 font-normal">دفترًا: {fmt(r.value!.baseAmount??r.value!.amount)} ₪</div>
+       </td>
        <td className="p-2">{r.pending?'قيد المزامنة':statusText[r.value!.status]}</td>
        <td className="p-2"><button className="text-blue-700 font-bold underline" type="button"
         onClick={()=>{setSelectedId(r.id);resetAction(null);}}>تفاصيل وحركات الشيك</button></td>
@@ -293,7 +335,12 @@ export const ChequesView:React.FC=()=>{
   {cheque&&selected&&<section className="rounded-xl bg-white border border-blue-300 p-4 space-y-3" data-testid="cheque-detail">
    <div className="flex justify-between gap-2">
     <div><h2 className="font-black text-blue-950">{cheque.serial} — شيك {cheque.direction==='incoming'?'وارد':'صادر'}</h2>
-     <p className="text-slate-500 text-xs">حالة: {statusText[cheque.status]} — رقم الورقة: {cheque.chequeNumber} — {cheque.bankName}</p></div>
+     <p className="text-slate-500 text-xs">حالة: {statusText[cheque.status]} — رقم الورقة: {cheque.chequeNumber} — {cheque.bankName}</p>
+     <p className="font-bold text-xs mt-1">المبلغ الأصلي: {fmt(cheque.amount)} {cheque.currency} | سعر الصرف المحفوظ: {cheque.exchangeRate??1} | القيمة الدفترية: {fmt(cheque.baseAmount??cheque.amount)} ₪</p>
+     {cheque.clearingExchangeRate&&<p className="text-xs text-emerald-800">
+      سعر الصرف عند التحصيل: {cheque.clearingExchangeRate} — المعادل: {fmt(cheque.clearingBaseAmount||0)} ₪
+      {cheque.bankBookAmount!==undefined?' — القيمة الدفترية المخصومة من البنك: '+fmt(cheque.bankBookAmount)+' ₪':''}
+     </p>}</div>
     <button type="button" onClick={()=>{setSelectedId('');resetAction(null);}} className="border rounded px-3 py-1 text-xs">إغلاق التفاصيل</button>
    </div>
    <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs bg-slate-50 border rounded p-3">
@@ -309,6 +356,12 @@ export const ChequesView:React.FC=()=>{
      <p className="text-slate-500">{h.date}</p>
      {h.toSupplierId&&<p>إلى: {short(cheque.holderName)}</p>}
      {h.bankReference&&<p>مرجع: {h.bankReference}</p>}
+     {h.exchangeRate!==undefined&&<p>سعر الصرف: {h.exchangeRate}</p>}
+     {h.baseAmount!==undefined&&<p>المعادل: {fmt(h.baseAmount)} ₪</p>}
+     {h.fxRealizedAmount!==undefined&&h.fxRealizedAmount!==0&&<p className="font-bold">فرق الصرف: {fmt(h.fxRealizedAmount)} ₪</p>}
+     {h.exchangeRate!==undefined&&<p>سعر الصرف: {h.exchangeRate}</p>}
+     {h.baseAmount!==undefined&&<p>المعادل: {fmt(h.baseAmount)} ₪</p>}
+     {h.fxRealizedAmount!==undefined&&h.fxRealizedAmount!==0&&<p className="font-bold">فرق الصرف: {fmt(h.fxRealizedAmount)} ₪</p>}
     </div>)}
    </div>
    {(cheque.direction==='outgoing'&&cheque.status==='returned'?[]:actionByState[cheque.status]).length>0&&<div className="border-t pt-3">
@@ -325,7 +378,7 @@ export const ChequesView:React.FC=()=>{
       <div><label className={label}>تاريخ الحركة</label><input className={style} type="date" value={actionDate} onChange={e=>setActionDate(e.target.value)}/></div>
       {selectedAction==='deposit'&&<div><label className={label}>البنك الذي يستلم الشيك للتحصيل</label>
        <select className={style} value={bankCode} onChange={e=>setBankCode(e.target.value)}>
-        <option value="">اختر البنك</option>{banks.map(t=><option key={t.id} value={t.accountCode}>{t.name} — {t.accountCode}</option>)}
+        <option value="">اختر البنك</option>{availableBanks(cheque.currency).map(t=><option key={t.id} value={t.accountCode}>{t.name} — {t.accountCode}</option>)}
        </select></div>}
       {selectedAction==='endorse'&&<div><label className={label}>المورد الذي سيستلم الشيك</label>
        <select className={style} value={supplierId} onChange={e=>setSupplierId(e.target.value)}>
@@ -335,10 +388,16 @@ export const ChequesView:React.FC=()=>{
        <div><label className={label}>رقم إشعار البنك / إثبات المرتجع *</label>
         <input className={style} value={bankReference} onChange={e=>setBankReference(e.target.value)}
          placeholder="مرجع بنكي/مستند رسمي"/></div>}
+      {['endorse','clear_incoming','clear_outgoing'].includes(selectedAction)&&
+       <div><label className={label}>سعر الصرف عند هذه الحركة (₪ لكل {cheque.currency}) *</label>
+        <input type="number" className={style} min=".000001" max="100000" step="any"
+         disabled={cheque.currency==='ILS'} value={actionRate} onChange={e=>setActionRate(e.target.value)}/>
+        <p className="text-[11px] text-blue-900 mt-1">المعادل بسعر الحركة: {fmt(basePreview(cheque.amount,Number(actionRate)))} ₪</p>
+       </div>}
       <div><label className={label}>{['endorse','deliver','reaccept'].includes(selectedAction)?'مرجع تسليم/استلام أصل الشيك *':'ملاحظات الحركة'}</label>
        <input className={style} value={actionNotes} onChange={e=>setActionNotes(e.target.value)}/></div>
      </div>
-     <p className="text-[11px] text-slate-500">لا يُضاف المبلغ للبنك أو يُخصم منه إلا عند إثبات التحصيل أو الخصم بعد الاستحقاق. التظهير يربط العميل الأصلي بالمورد دون حركة بنك لنا.</p>
+     <p className="text-[11px] text-slate-500">لا يُضاف المبلغ للبنك أو يُخصم منه إلا عند إثبات التحصيل أو الخصم. تسجل العملات الأجنبية بوحداتها الأصلية، والقيود بالشيكل، وتُحسب فروق الصرف دون تغيير السعر التاريخي. خصم الشيك الصادر من حساب عملة أجنبية يتطلب إثبات قيمة البنك الدفترية.</p>
      <button type="button" disabled={submitting||selected.pending}
       onClick={submitAction} className="bg-emerald-700 text-white font-bold rounded px-5 py-2.5 text-xs disabled:opacity-60">
       {submitting?'جارٍ المزامنة…':'اعتماد الحركة وتوثيق قيدها'}</button>

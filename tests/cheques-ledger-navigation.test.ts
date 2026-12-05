@@ -51,7 +51,7 @@ test('actual React cheque screen renders without adding financial movement on mo
  assert.match(html,/مودعة غير محصّلة/);
  assert.match(html,/مظهّرة للموردين/);
  assert.match(html,/صادرة غير مصروفة/);
- assert.match(html,/لا تُضاف إلى رصيد البنك الفعلي/);
+ assert.match(html,/لا تُضاف الشيكات غير المحصّلة إلى الرصيد البنكي/);
 });
 test('cheque frontend uses durable outbox with single identified operation and no direct balance mutation',()=>{
  const view=read('../src/components/ChequesView.tsx');
@@ -64,4 +64,9 @@ test('cheque frontend uses durable outbox with single identified operation and n
  assert.match(server,/postChequeAction\(client,workspace,action,actorId,applied\)/);
  assert.match(policy,/CHEQUE_OTHER_BRANCH_ACCESS_DENIED/);
  assert.match(policy,/CHEQUE_BRANCH_SCOPE_DENIED/);
+ assert.match(view,/عملة الشيك/);
+ assert.match(view,/سعر الصرف/);
+ assert.match(view,/قيمة الشيك المقابلة بالشيكل/);
+ assert.match(view,/currency:draft.currency,exchangeRate:rate/);
+ assert.match(view,/clearingExchangeRate/);
 });

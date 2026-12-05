@@ -15,4 +15,7 @@ test('existing Islamic bank app and regular bank accounts both support cheque cl
  ];
  assert.deepEqual(new Set(eligibleChequeBanks(banks).map(a=>a.accountCode)),
   new Set(['CASH-1102','CASH-1104']));
+ assert.deepEqual(new Set(eligibleChequeBanks(banks,'USD').map(a=>a.accountCode)),
+  new Set(['CASH-1102','CASH-1104','CASH-1107']),
+  'an existing USD-denominated account must be eligible for a USD cheque');
 });

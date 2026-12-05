@@ -12,6 +12,10 @@ export interface ChequeLifecycleEvent {
   at:string;
   notes?:string;
   bankReference?:string;
+  exchangeRate?:number;
+  baseAmount?:number;
+  bankBookAmount?:number;
+  fxRealizedAmount?:number;
   toSupplierId?:string;
 }
 export interface ChequeRecord {
@@ -23,8 +27,20 @@ export interface ChequeRecord {
   chequeNumber:string;
   drawerName:string;
   bankName:string;
-  currency:'ILS';
+  /** Original physical cheque face value, NEVER converted or edited in place. */
+  currency:string;
   amount:number;
+  /** Immutable historic receipt/issue rate: ILS per one native currency unit. */
+  exchangeRate:number;
+  /** Immutable ILS carrying amount at entry. */
+  baseAmount:number;
+  /** Current supplier endorsement commitment in ILS; separate from original cost. */
+  endorsementExchangeRate?:number|null;
+  endorsementBaseAmount?:number|null;
+  /** Verified bank settlement rate and equivalent base; not bank book cost. */
+  clearingExchangeRate?:number;
+  clearingBaseAmount?:number;
+  bankBookAmount?:number;
   dueDate:string;
   date:string;
   branchId?:string|null;
@@ -784,7 +800,7 @@ export interface TreasuryTransaction {
   voucherNumber?: string; // رقم السند مثل RC-1 أو PV-1 أو INV-...
   partyName?: string; // اسم العميل أو المورد أو المستفيد
   description: string;
-  referenceType?: 'pos_sale' | 'invoice' | 'print_order' | 'advance' | 'payroll' | 'expense' | 'purchase' | 'purchase_return' | 'sales_return' | 'transfer' | 'manual' | 'opening' | 'receipt' | 'payment';
+  referenceType?: 'pos_sale' | 'invoice' | 'print_order' | 'advance' | 'payroll' | 'expense' | 'purchase' | 'purchase_return' | 'sales_return' | 'transfer' | 'manual' | 'opening' | 'receipt' | 'payment' | 'cheque';
   referenceId?: string;
   targetTreasuryId?: string;
   targetTreasuryName?: string;
