@@ -1,5 +1,6 @@
 import {InputError,validateJournal} from './sync-domain.mjs';
 import {asMinor,moneyFromMinor,chequeRate,chequeBaseMinor,chequeFxLine} from './cheque-fx.mjs';
+import {planChequeDirectTransfer,CHEQUE_SETTLEMENT_ACCOUNT} from './cheque-direct-transfer.mjs';
 
 export const CHEQUE_ACCOUNTS=Object.freeze({
  inHand:{code:'1135',name:'شيكات واردة في الخزنة',type:'asset'},
@@ -24,13 +25,17 @@ const ln=(code,cents,side,partyType,partyId)=>({
  ...(partyType?{counterpartyType:partyType,counterpartyId:partyId}:{})
 });
 export const CHEQUE_ACTIONS=new Set([
- 'receive','issue','deposit','endorse','clear_incoming','clear_endorsed','return_incoming','reaccept',
+ 'receive','receive_transfer','issue','deposit','endorse','clear_incoming','clear_endorsed','return_incoming','reaccept',
  'deliver','clear_outgoing','return_outgoing','cancel_draft'
 ]);
 /** Base ILS is the GL valuation currency. Foreign cheque face units never
  * enter the ILS general ledger or customer/supplier base balances directly.
  * Bank native units are booked only on evidenced clearance. */
-export function planChequeTransition(previous,action,{serial,actorId,now,bankBookAmount}={}){
+export function planChequeTransition(previous,action,{serial,actorId,now,bankBookAmount,targetExpenseBaseAmount,targetExpenseRate}={}){
+ if(action?.kind==='receive_transfer'){
+  if(previous)failure('CHEQUE_STATE_CONFLICT');
+  return planChequeDirectTransfer(action,{serial,actorId,now,targetExpenseBaseAmount,targetExpenseRate});
+ }
  if(!action||typeof action!=='object'||!CHEQUE_ACTIONS.has(action.kind)||
    !validId(action.id)||!validId(action.chequeId)||!isoDate(action.date))
    failure('CHEQUE_ACTION_INVALID');
@@ -53,9 +58,9 @@ export function planChequeTransition(previous,action,{serial,actorId,now,bankBoo
  const amt=moneyFromMinor(units),lines=[],partyDeltas=[];
  let bankDeltaMinor=0,bankUnitsDeltaMinor=0,bankTreasuryCode='',fxGainMinor=0;
  const add=(code,side,cents,partyType,partyId)=>lines.push(ln(code,cents,side,partyType,partyId));
- const party=(id,deltaMinor,type)=>{
+ const party=(id,deltaMinor,type,role)=> {
   if(!validId(id))failure('CHEQUE_PARTY_REQUIRED');
-  partyDeltas.push({id,delta:moneyFromMinor(deltaMinor),type});
+  partyDeltas.push({id,delta:moneyFromMinor(deltaMinor),type,...(role?{role}:{})});
  };
  const bank=(code,baseMinor,unitsMinor)=>{
   if(typeof code!=='string'||!/^CASH-\d{4,}$/.test(code)||code==='CASH-1101')
@@ -112,11 +117,14 @@ export function planChequeTransition(previous,action,{serial,actorId,now,bankBoo
    if(next.direction!=='incoming'||next.status!=='returned')
     failure('CHEQUE_REACCEPT_INVALID_STATE');
    if(!text(action.notes,200))failure('CHEQUE_REACCEPT_PHYSICAL_RECEIPT_REQUIRED');
+   const originType=next.sourceType||'customer';
+   const originId=next.sourceId||next.sourceCustomerId;
    next={...next,status:'held',location:'vault',holderId:null,holderName:null,
+    holderType:null,targetType:null,targetId:null,targetExpenseId:null,
     bankTreasuryCode:null,endorsementBaseAmount:null,endorsementExchangeRate:null};
-   party(next.sourceCustomerId,-originalBase,'customer');
+   party(originId,-originalBase,originType,next.sourceType?'source':undefined);
    add(CHEQUE_ACCOUNTS.inHand.code,'debit',originalBase);
-   add('1201','credit',originalBase,'customer',next.sourceCustomerId);
+   add(CHEQUE_SETTLEMENT_ACCOUNT[originType]||'1201','credit',originalBase,originType,originId);
   }else if(kind==='deposit'){
    if(next.direction!=='incoming'||next.status!=='held')failure('CHEQUE_DEPOSIT_INVALID_STATE');
    bank(action.bankTreasuryCode,0,0);
@@ -171,19 +179,24 @@ export function planChequeTransition(previous,action,{serial,actorId,now,bankBoo
     failure('CHEQUE_RETURN_INVALID_STATE');
    bankProof();
    const former=next.status;
+   const originType=next.sourceType||'customer';
+   const originId=next.sourceId||next.sourceCustomerId;
    if(former==='endorsed'){
     const settled=amtMinor(next.endorsementBaseAmount??next.baseAmount);
-    add('1201','debit',originalBase,'customer',next.sourceCustomerId);
+    const holderType=next.holderType||'supplier';
+    add(CHEQUE_SETTLEMENT_ACCOUNT[originType]||'1201','debit',originalBase,originType,originId);
     add(CHEQUE_ACCOUNTS.endorsedAsset.code,'credit',originalBase);
     add(CHEQUE_ACCOUNTS.endorsedLiability.code,'debit',settled);
-    add('2101','credit',settled,'supplier',next.holderId);
-    party(next.holderId,-settled,'supplier');
+    add(CHEQUE_SETTLEMENT_ACCOUNT[holderType]||'2101','credit',settled,
+     holderType==='expense'?null:holderType,next.holderId);
+    if(['customer','supplier'].includes(holderType))
+      party(next.holderId,-settled,holderType,next.sourceType?'target_reverse':undefined);
    }else{
-    add('1201','debit',originalBase,'customer',next.sourceCustomerId);
+    add(CHEQUE_SETTLEMENT_ACCOUNT[originType]||'1201','debit',originalBase,originType,originId);
     add(former==='deposited'?CHEQUE_ACCOUNTS.collection.code:CHEQUE_ACCOUNTS.inHand.code,
      'credit',originalBase);
    }
-   party(next.sourceCustomerId,originalBase,'customer');
+   party(originId,originalBase,originType,next.sourceType?'source_reverse':undefined);
    next={...next,status:'returned',location:'returned',
     returnReference:text(action.bankReference,160)};
   }else if(kind==='deliver'){

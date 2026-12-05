@@ -39,6 +39,9 @@ const statusText:Record<ChequeStatus,string>={
  paid:'مصروف من البنك',returned:'شيك مرتجع',cancelled:'مسودة ملغاة'
 };
 const terminal=new Set<ChequeStatus>(['collected','endorsed_collected','paid','returned','cancelled']);
+const holderLabel=(type?:string|null)=>type==='customer'?'عميل':type==='employee'?'موظف':type==='expense'?'مصروف مستحق':'مورد';
+const statusLabel=(v:ChequeRecord)=>v.status==='endorsed'&&v.holderType&&v.holderType!=='supplier'?
+  'مظهّر إلى '+holderLabel(v.holderType):statusText[v.status];
 const fmt=(n:number)=>n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const short=(s?:string|null)=>s||'—';
 const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
@@ -60,7 +63,7 @@ const partiesFor=(parties:Party[],kind:'supplier'|'customer')=>parties
  .sort((a,b)=>(a.code||'').localeCompare(b.code||'','en',{numeric:true}));
 
 export const ChequesView:React.FC=()=>{
- const {unifiedRepository,parties,treasuries,vouchers,currencies,activeBranchId,settings,forceSyncNow}=useAccounting();
+ const {unifiedRepository,parties,treasuries,vouchers,currencies,employees,expenses,activeBranchId,settings,forceSyncNow}=useAccounting();
  const [records,setRecords]=useState<Row[]>([]);
  const [loading,setLoading]=useState(true);
  const [error,setError]=useState('');
@@ -79,6 +82,14 @@ export const ChequesView:React.FC=()=>{
  const [bankReference,setBankReference]=useState('');
  const [actionNotes,setActionNotes]=useState('');
  const [actionRate,setActionRate]=useState('1');
+ const [directMode,setDirectMode]=useState(false);
+ const [directSourceType,setDirectSourceType]=useState<'customer'|'supplier'>('customer');
+ const [directSourceId,setDirectSourceId]=useState('');
+ const [directTargetType,setDirectTargetType]=useState<'customer'|'supplier'|'employee'|'expense'>('supplier');
+ const [directTargetId,setDirectTargetId]=useState('');
+ const [directExpenseId,setDirectExpenseId]=useState('');
+ const [directEndorseRate,setDirectEndorseRate]=useState('1');
+ const [directHandOverProof,setDirectHandOverProof]=useState('');
  const reload=useCallback(async()=>{
   if(!unifiedRepository){setRecords([]);setLoading(false);return;}
   const all=(await unifiedRepository.all('cheques')) as Row[];
@@ -105,6 +116,15 @@ export const ChequesView:React.FC=()=>{
    Math.round(Math.round(amount*100)*rate)/100:0;
  const customers=useMemo(()=>partiesFor(parties,'customer'),[parties]);
  const suppliers=useMemo(()=>partiesFor(parties,'supplier'),[parties]);
+ const receivableOptions=(kind:'customer'|'supplier')=>(kind==='customer'?customers:suppliers)
+  .filter(p=>p.balance>0.009&&!['CUST-0001','SUPP-0001'].includes(String(p.code).toUpperCase()));
+ const payableOptions=(kind:'customer'|'supplier')=>(kind==='customer'?customers:suppliers)
+  .filter(p=>p.balance< -0.009&&!['CUST-0001','SUPP-0001'].includes(String(p.code).toUpperCase()));
+ const dueExpenses=expenses.filter(e=>e.expensePostingVersion===1&&
+  e.status!=='reversed'&&e.currency===draft.currency&&
+  Number(e.remainingAmount||0)>0&&Array.isArray(e.settlements));
+ const employeePayables=employees.filter(e=>e.status==='active'&&
+  dueExpenses.some(ex=>ex.employeeId===e.id));
  const selected=records.find(r=>r.id===selectedId);
  const cheque=selected?.value;
  const visible=records.filter(row=>{
@@ -144,7 +164,7 @@ export const ChequesView:React.FC=()=>{
   if(!activeBranchId){setError('اختر فرعًا معتمدًا قبل إجراء حركة الشيك.');return;}
   busyRef.current=true;setSubmitting(true);setError('');setNotice('');
   const actionId='cact-'+id();
-  const payload={id:actionId,chequeId,kind,date:kind==='receive'||kind==='issue'?draft.date:actionDate,
+  const payload={id:actionId,chequeId,kind,date:['receive','issue','receive_transfer'].includes(kind)?draft.date:actionDate,
    expectedChequeVersion,branchId:activeBranchId,...extra};
   try{
    // Persist to the durable offline outbox before network access. A queue is
@@ -158,7 +178,7 @@ export const ChequesView:React.FC=()=>{
    const hasAction=confirmed.some(r=>r.id===chequeId&&
      (r.value as unknown as ChequeRecord)?.history?.some(h=>h.id===actionId)&&!r.pending);
    if(hasAction){
-    setSelectedId(chequeId);setCreating(false);resetAction(null);
+    setSelectedId(chequeId);setCreating(false);setDirectMode(false);resetAction(null);
     setNotice('تم اعتماد حركة الشيك محاسبيًا على الخادم وتحديث دفتر الشيكات.');
    }else{
     setNotice('حُفظ طلب العملية في قائمة المزامنة المحلية، لكنه لم يُعتمد بعد على الخادم. لا تُكرر العملية قبل مراجعة قائمة العمليات المعلقة. '+(status.message||''));
@@ -191,6 +211,40 @@ export const ChequesView:React.FC=()=>{
    notes:draft.notes
   });
  };
+ const submitDirect=()=>{
+  if(busyRef.current)return;
+  const amount=Number(draft.amount),receiptRate=Number(draft.exchangeRate);
+  const transferRate=Number(directEndorseRate);
+  const selectedExpense=dueExpenses.find(e=>e.id===directExpenseId);
+  const isExpense=['expense','employee'].includes(directTargetType);
+  if(!directSourceId||!directTargetId||!directHandOverProof.trim()||
+     !draft.chequeNumber.trim()||!draft.bankName.trim()||!draft.drawerName.trim()||
+     !draft.date||!draft.dueDate||!currencyList.some(c=>c.code===draft.currency)||
+     !Number.isFinite(amount)||amount<=0||Math.round(amount*100)/100!==amount||
+     !Number.isFinite(receiptRate)||receiptRate<=0||receiptRate>100000||
+     draft.currency==='ILS'&&receiptRate!==1||
+     !isExpense&&(!Number.isFinite(transferRate)||transferRate<=0||transferRate>100000||
+      draft.currency==='ILS'&&transferRate!==1)||
+     isExpense&&(!selectedExpense||Number(selectedExpense.remainingAmount)<amount||
+      directTargetType==='employee'&&selectedExpense.employeeId!==directTargetId)||
+     !isExpense&&directSourceId===directTargetId){
+    setError('تأكد من طرف مدين وطرف مستحق صحيحين، ووجود مصروف معتمد عند اختيار موظف أو مصروف، ورقم الشيك والبنك والتواريخ وأسعار الصرف وإثبات التسليم.');
+    return;
+  }
+  // ONE immutable command in the durable outbox. The server posts both
+  // journal stages atomically, or posts neither. No customer/supplier
+  // voucher is issued separately.
+  void send('receive_transfer','chq-'+id(),0,{
+   amount,currency:draft.currency,exchangeRate:receiptRate,
+   ...(isExpense?{expenseId:directExpenseId}:
+     {endorsementExchangeRate:transferRate}),
+   chequeNumber:draft.chequeNumber.trim(),bankName:draft.bankName.trim(),
+   drawerName:draft.drawerName.trim(),dueDate:draft.dueDate,
+   sourceType:directSourceType,sourceId:directSourceId,
+   targetType:directTargetType,targetId:directTargetId,
+   handOverProof:directHandOverProof.trim(),notes:draft.notes
+  });
+ };
  const submitAction=()=>{
   if(!cheque||!selectedAction||!selected||selected.pending)return;
   const requiresBank=selectedAction==='deposit';
@@ -218,15 +272,19 @@ export const ChequesView:React.FC=()=>{
   <div className="flex flex-wrap gap-3 items-center justify-between bg-[#173e67] text-white rounded-lg px-4 py-3">
    <div><h1 className="text-lg font-black flex gap-2 items-center"><BookOpenCheck size={21}/>دفتر الشيكات والمقاصة</h1>
     <p className="text-xs text-blue-100 mt-1">استلام وإيداع وتظهير وتحويل وارتجاع الشيكات دون خلط الرصيد البنكي بالمعلق</p></div>
-   <button type="button" onClick={()=>{setCreating(v=>!v);setError('');setNotice('');setDraft(blank('receive',settings.businessName||''));}}
+   <div className="flex flex-wrap gap-2">
+   <button type="button" onClick={()=>{setCreating(false);setDirectMode(v=>!v);setError('');setNotice('');setDraft(blank());setDirectSourceId('');setDirectTargetId('');setDirectExpenseId('');setDirectHandOverProof('');setDirectEndorseRate('1');}}
+    className="rounded bg-emerald-600 px-4 py-2 text-sm font-bold hover:bg-emerald-500 flex gap-2 items-center"><ArrowLeftRight size={16}/>استلام وتحويل شيك مباشرة</button>
+   <button type="button" onClick={()=>{setDirectMode(false);setCreating(v=>!v);setError('');setNotice('');setDraft(blank('receive',settings.businessName||''));}}
     className="rounded bg-blue-600 px-4 py-2 text-sm font-bold hover:bg-blue-500 flex gap-2 items-center">
     <Plus size={16}/>تسجيل شيك جديد</button>
+   </div>
   </div>
   <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
    {([
     ['بالخزنة',sums.held,<BookOpenCheck size={15}/>],
     ['مودعة غير محصّلة',sums.deposited,<Landmark size={15}/>],
-    ['مظهّرة للموردين',sums.endorsed,<ArrowLeftRight size={15}/>],
+    ['مظهّرة للأطراف',sums.endorsed,<ArrowLeftRight size={15}/>],
     ['صادرة غير مصروفة',sums.outgoing,<Clock3 size={15}/>]
    ] as const).map(([title,total,ic])=>
     <div key={title} className="p-3 border border-slate-200 bg-white rounded-lg">
@@ -240,6 +298,134 @@ export const ChequesView:React.FC=()=>{
    <span className="rounded-lg border border-rose-300 bg-rose-50 text-rose-900 px-3 py-2 font-semibold">متأخر عن الاستحقاق: {dueAlerts.overdue}</span>
    <span className="rounded-lg border border-blue-200 bg-blue-50 text-blue-900 px-3 py-2">بلوغ الاستحقاق لا يرحّل شيكًا للبنك آليًا.</span>
   </div>
+  {directMode&&<section className="rounded-xl border border-emerald-300 bg-white p-4 space-y-3" data-testid="cheque-direct-transfer">
+   <div className="flex flex-wrap items-center justify-between gap-2">
+    <div><h2 className="font-black text-lg text-emerald-900">استلام شيك وتظهيره مباشرة — تسوية وحيازة في اعتماد واحد</h2>
+     <p className="text-xs text-slate-600">خطوة واحدة للمستخدم، وسجل استلام وتسليم مستقلان محاسبيًا. لا حركة بنك أو صندوق عند التظهير.</p></div>
+    <button type="button" className="rounded border px-3 py-2 text-xs" disabled={submitting} onClick={()=>setDirectMode(false)}>إلغاء دون حفظ</button>
+   </div>
+   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+    <div><label className={label}>من الطرف (ذمة مدينة لنا) *</label>
+     <select className={style} value={directSourceType} onChange={e=>{
+      setDirectSourceType(e.target.value as 'customer'|'supplier');setDirectSourceId('');}}>
+      <option value="customer">عميل</option><option value="supplier">مورد له رصيد مدين</option>
+     </select></div>
+    <div><label className={label}>الطرف الذي سلمنا الشيك *</label>
+     <select className={style} value={directSourceId} onChange={e=>setDirectSourceId(e.target.value)}>
+      <option value="">اختر صاحب ذمة مدينة مثبتة</option>
+      {receivableOptions(directSourceType).map(p=><option key={p.id} value={p.id}>{p.code} — {p.name} (علـيه {fmt(p.balance)} ₪)</option>)}
+     </select></div>
+    <div><label className={label}>إلى الطرف الذي سيتسلم الشيك *</label>
+     <select className={style} value={directTargetType} onChange={e=>{
+       setDirectTargetType(e.target.value as typeof directTargetType);setDirectTargetId('');setDirectExpenseId('');
+      }}>
+      <option value="supplier">مورد — له مستحقات علينا</option>
+      <option value="customer">عميل — له رصيد دائن لدينا</option>
+      <option value="employee">موظف — مستحق مصروف معتمد له</option>
+      <option value="expense">مصروف آجل معتمد — غير مدفوع</option>
+     </select></div>
+    <div><label className={label}>المستفيد / الطرف الذي يأخذ أصل الشيك *</label>
+     <select className={style} value={directTargetId} onChange={e=>{
+      const val=e.target.value;setDirectTargetId(val);setDirectExpenseId(directTargetType==='expense'?val:'');
+     }}>
+      <option value="">اختر مستفيدًا عليه التزام موثق</option>
+      {(['customer','supplier'] as string[]).includes(directTargetType)?
+       payableOptions(directTargetType as 'customer'|'supplier').map(p=>
+        <option key={p.id} value={p.id}>{p.code} — {p.name} (مستحق له {fmt(-p.balance)} ₪)</option>):
+       directTargetType==='employee'?
+        employeePayables.map(e=><option key={e.id} value={e.id}>{e.code} — {e.name}</option>):
+        dueExpenses.map(e=><option key={e.id} value={e.id}>
+         {e.invoiceNumber||e.id} — {e.beneficiary} (متبقي {fmt(Number(e.remainingAmount))} {e.currency})
+        </option>)
+      }
+     </select></div>
+    {directTargetType==='employee'&&<div className="md:col-span-2">
+     <label className={label}>مستند المصروف المستحق لهذا الموظف *</label>
+     <select className={style} value={directExpenseId} onChange={e=>setDirectExpenseId(e.target.value)}>
+      <option value="">اختر مصروفًا معتمدًا غير مدفوع للموظف</option>
+      {dueExpenses.filter(e=>e.employeeId===directTargetId).map(e=>
+       <option key={e.id} value={e.id}>{e.invoiceNumber||e.id} — {e.categoryName} — {fmt(Number(e.remainingAmount))} {e.currency}</option>)}
+     </select>
+     <p className="text-[11px] text-amber-800 mt-1">لا تُسجَّل الرواتب أو السلف هنا دون مستند استحقاق مستقل؛ هذا المسار لسداد مصروف موظف معتمد.</p>
+    </div>}
+    <div className="md:col-span-2 flex items-end">
+     <button type="button" disabled={submitting||!['customer','supplier'].includes(directTargetType)}
+      onClick={()=>{
+       if(!['customer','supplier'].includes(directTargetType))return;
+       const oldSourceType=directSourceType;
+       setDirectSourceType(directTargetType as 'customer'|'supplier');
+       setDirectSourceId('');
+       setDirectTargetType(oldSourceType);
+       setDirectTargetId('');setDirectExpenseId('');
+       setError('اختر الطرف المدين ثم الطرف الدائن في الاتجاه الجديد؛ لا يجوز اعتبار المديونية السابقة معكوسة تلقائيًا.');
+      }} className="rounded border border-emerald-500 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900">
+      تبديل الطرفين قبل الاعتماد ⇄
+     </button>
+    </div>
+    <div><label className={label}>تاريخ استلام وتسليم الشيك *</label>
+     <input className={style} type="date" value={draft.date} onChange={e=>update('date',e.target.value)}/></div>
+    <div><label className={label}>تاريخ استحقاق الشيك *</label>
+     <input className={style} type="date" value={draft.dueDate} onChange={e=>update('dueDate',e.target.value)}/></div>
+    <div><label className={label}>رقم الشيك على الورقة *</label>
+     <input className={style} value={draft.chequeNumber} onChange={e=>update('chequeNumber',e.target.value)}/></div>
+    <div><label className={label}>البنك المسحوب عليه *</label>
+     <input className={style} value={draft.bankName} onChange={e=>update('bankName',e.target.value)}/></div>
+    <div><label className={label}>اسم ساحب الشيك الأصلي *</label>
+     <input className={style} value={draft.drawerName} onChange={e=>update('drawerName',e.target.value)}/></div>
+    <div><label className={label}>عملة الشيك *</label>
+     <select className={style} value={draft.currency} onChange={e=>{
+      const code=e.target.value,curr=currencyList.find(c=>c.code===code);
+      const rate=code==='ILS'?1:curr?.rateAgainstBase||0;
+      setDraft(v=>({...v,currency:code,exchangeRate:rate?String(rate):''}));
+      setDirectEndorseRate(rate?String(rate):'');setDirectTargetId('');setDirectExpenseId('');
+     }}>
+      {currencyList.map(c=><option key={c.code} value={c.code}>{c.code} — {c.name}</option>)}
+     </select></div>
+    <div><label className={label}>المبلغ الأصلي ({draft.currency}) *</label>
+     <input className={style} type="number" min=".01" step=".01" value={draft.amount}
+      onChange={e=>update('amount',e.target.value)}/></div>
+    <div><label className={label}>سعر الصرف عند استلام الشيك *</label>
+     <input className={style} type="number" step="any" min=".000001"
+      disabled={draft.currency==='ILS'} value={draft.exchangeRate} onChange={e=>update('exchangeRate',e.target.value)}/></div>
+    {(['customer','supplier'] as string[]).includes(directTargetType)&&
+     <div><label className={label}>سعر الصرف عند تظهير الشيك *</label>
+      <input className={style} type="number" step="any" min=".000001"
+       disabled={draft.currency==='ILS'} value={directEndorseRate}
+       onChange={e=>setDirectEndorseRate(e.target.value)}/></div>}
+    <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2">
+     <label className={label}>المعادل الدفتري للاستلام</label>
+     <p className="font-bold tabular-nums text-emerald-900">{fmt(basePreview(Number(draft.amount),Number(draft.exchangeRate)))} ₪</p>
+    </div>
+    {(['customer','supplier'] as string[]).includes(directTargetType)&&
+     <div className="rounded-lg border border-blue-200 bg-blue-50 p-2">
+      <label className={label}>المعادل الدفتري للتظهير</label>
+      <p className="font-bold tabular-nums text-blue-900">{fmt(basePreview(Number(draft.amount),Number(directEndorseRate)))} ₪</p>
+     </div>}
+    {(['employee','expense'] as string[]).includes(directTargetType)&&directExpenseId&&
+     <div className="rounded border border-amber-200 bg-amber-50 p-2">
+      <label className={label}>متبقي المصروف بالعملة الأصلية</label>
+      <p className="font-bold">{fmt(Number(dueExpenses.find(e=>e.id===directExpenseId)?.remainingAmount||0))} {draft.currency}</p>
+      <p className="text-[11px] text-amber-900">التسوية بسعر الإثبات التاريخي للمصروف، وليس سعر السوق الجديد.</p>
+     </div>}
+    <div className="md:col-span-2 lg:col-span-4"><label className={label}>مرجع استلام المورد/العميل/الموظف لأصل الشيك — إثبات تسليم إلزامي *</label>
+     <input className={style} value={directHandOverProof} onChange={e=>setDirectHandOverProof(e.target.value)}
+      placeholder="رقم وصل موقع، محضر تسليم، أو دليل استلام أصل الشيك"/>
+    </div>
+    <div className="md:col-span-2 lg:col-span-4"><label className={label}>ملاحظات</label>
+     <input className={style} value={draft.notes} onChange={e=>update('notes',e.target.value)}/></div>
+   </div>
+   <div className="flex flex-wrap gap-2 items-center justify-between border-t border-slate-100 pt-3">
+    <p className="text-xs text-slate-600">الحفظ يراجع رصيد المصدر والمستفيد ومستند الاستحقاق على الخادم ويُعتمد بالكامل أو لا يُعتمد. لا ينشئ سند قبض وصرف إضافيين.</p>
+    <div className="flex gap-2">
+     <button type="button" disabled={submitting} onClick={()=>setDirectMode(false)}
+      className="rounded border px-4 py-2 text-xs">إلغاء</button>
+     <button type="button" disabled={submitting} onClick={submitDirect}
+      className="rounded bg-emerald-700 px-5 py-2 font-bold text-white text-xs disabled:opacity-60">
+      {submitting?'جارٍ إرسال الطلب…':'اعتماد الاستلام والتظهير معًا'}
+     </button>
+    </div>
+   </div>
+  </section>}
   {creating&&<section className="bg-white border border-blue-300 rounded-xl p-4 space-y-3">
    <h2 className="font-black text-blue-900">تسجيل أصل الشيك — رقم CHQ يصدر من الخادم بعد الاعتماد</h2>
    <div className="flex gap-2">
@@ -319,14 +505,14 @@ export const ChequesView:React.FC=()=>{
        <td className="p-2 font-mono"><div className="font-semibold">{r.value!.serial}</div><div className="text-slate-500">{r.value!.chequeNumber}</div></td>
        <td className="p-2">
         <div>{r.value!.direction==='incoming'?'من: ':'إلى: '}
-         {r.value!.direction==='incoming'?short(r.value!.sourceCustomerName):short(r.value!.supplierName)}</div>
+         {r.value!.direction==='incoming'?short(r.value!.sourceName||r.value!.sourceCustomerName):short(r.value!.supplierName)}</div>
         {r.value!.holderId&&<div className="text-blue-600">حائز الشيك: {short(r.value!.holderName)}</div>}
        </td>
        <td className="p-2 font-mono">{r.value!.dueDate}</td>
        <td className="p-2 font-bold tabular-nums">{fmt(r.value!.amount)} {r.value!.currency}
         <div className="text-slate-500 font-normal">دفترًا: {fmt(r.value!.baseAmount??r.value!.amount)} ₪</div>
        </td>
-       <td className="p-2">{r.pending?'قيد المزامنة':statusText[r.value!.status]}</td>
+       <td className="p-2">{r.pending?'قيد المزامنة':statusLabel(r.value!)}</td>
        <td className="p-2"><button className="text-blue-700 font-bold underline" type="button"
         onClick={()=>{setSelectedId(r.id);resetAction(null);}}>تفاصيل وحركات الشيك</button></td>
       </tr>)}</tbody>
@@ -336,7 +522,8 @@ export const ChequesView:React.FC=()=>{
   {cheque&&selected&&<section className="rounded-xl bg-white border border-blue-300 p-4 space-y-3" data-testid="cheque-detail">
    <div className="flex justify-between gap-2">
     <div><h2 className="font-black text-blue-950">{cheque.serial} — شيك {cheque.direction==='incoming'?'وارد':'صادر'}</h2>
-     <p className="text-slate-500 text-xs">حالة: {statusText[cheque.status]} — رقم الورقة: {cheque.chequeNumber} — {cheque.bankName}</p>
+     <p className="text-slate-500 text-xs">حالة: {statusLabel(cheque)} — رقم الورقة: {cheque.chequeNumber} — {cheque.bankName}</p>
+     {cheque.sourceType&&<p className="text-xs mt-1">المصدر: {cheque.sourceType==='supplier'?'مورد':'عميل'} — {short(cheque.sourceName)} | المستفيد: {cheque.holderType==='expense'?'مصروف':cheque.holderType==='employee'?'موظف':cheque.holderType==='customer'?'عميل':'مورد'} — {short(cheque.holderName)}</p>}
      <p className="font-bold text-xs mt-1">المبلغ الأصلي: {fmt(cheque.amount)} {cheque.currency} | سعر الصرف المحفوظ: {cheque.exchangeRate??1} | القيمة الدفترية: {fmt(cheque.baseAmount??cheque.amount)} ₪</p>
      {cheque.clearingExchangeRate&&<p className="text-xs text-emerald-800">
       سعر الصرف عند التحصيل: {cheque.clearingExchangeRate} — المعادل: {fmt(cheque.clearingBaseAmount||0)} ₪
@@ -346,20 +533,20 @@ export const ChequesView:React.FC=()=>{
    </div>
    <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs bg-slate-50 border rounded p-3">
     <div><span className="text-slate-500">الساحب</span><p className="font-bold">{cheque.drawerName}</p></div>
-    <div><span className="text-slate-500">استُلم من</span><p className="font-bold">{short(cheque.sourceCustomerName)}</p></div>
-    <div><span className="text-slate-500">سُلّم للمورد / الحائز</span><p className="font-bold">{short(cheque.holderName||cheque.supplierName)}</p></div>
+    <div><span className="text-slate-500">استُلم من</span><p className="font-bold">{short(cheque.sourceName||cheque.sourceCustomerName)}</p></div>
+    <div><span className="text-slate-500">سُلّم للمستفيد / الحائز</span><p className="font-bold">{short(cheque.holderName||cheque.supplierName)}</p></div>
     <div><span className="text-slate-500">البنك المستهدف</span><p className="font-bold">{short(cheque.bankTreasuryCode)}</p></div>
    </div>
    <p className="font-semibold text-slate-900 text-xs">سجل انتقال الشيك (لا يُحذف)</p>
    <div className="flex flex-wrap gap-1">
     {cheque.history.map((h,k)=><div key={h.id} className="border rounded bg-slate-50 p-2 text-xs min-w-[130px]">
-     <p className="font-semibold">{k+1}. {actionTitle[h.kind as ActionKind]||({'receive':'استلام من العميل','issue':'تحرير مسودة'} as Record<string,string>)[h.kind]||h.kind}</p>
+     <p className="font-semibold">{k+1}. {h.kind==='receive'?
+      'استلام الشيك من '+(cheque.sourceType==='supplier'?'مورد':'عميل'):
+      h.kind==='endorse'?'تظهير وتسليم الشيك إلى '+holderLabel(cheque.holderType):
+      actionTitle[h.kind as ActionKind]||({'issue':'تحرير مسودة'} as Record<string,string>)[h.kind]||h.kind}</p>
      <p className="text-slate-500">{h.date}</p>
      {h.toSupplierId&&<p>إلى: {short(cheque.holderName)}</p>}
      {h.bankReference&&<p>مرجع: {h.bankReference}</p>}
-     {h.exchangeRate!==undefined&&<p>سعر الصرف: {h.exchangeRate}</p>}
-     {h.baseAmount!==undefined&&<p>المعادل: {fmt(h.baseAmount)} ₪</p>}
-     {h.fxRealizedAmount!==undefined&&h.fxRealizedAmount!==0&&<p className="font-bold">فرق الصرف: {fmt(h.fxRealizedAmount)} ₪</p>}
      {h.exchangeRate!==undefined&&<p>سعر الصرف: {h.exchangeRate}</p>}
      {h.baseAmount!==undefined&&<p>المعادل: {fmt(h.baseAmount)} ₪</p>}
      {h.fxRealizedAmount!==undefined&&h.fxRealizedAmount!==0&&<p className="font-bold">فرق الصرف: {fmt(h.fxRealizedAmount)} ₪</p>}

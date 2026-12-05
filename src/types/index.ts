@@ -17,6 +17,12 @@ export interface ChequeLifecycleEvent {
   bankBookAmount?:number;
   fxRealizedAmount?:number;
   toSupplierId?:string;
+  directTransferId?:string;
+  sourceType?:'customer'|'supplier';
+  sourceId?:string;
+  holderType?:'customer'|'supplier'|'employee'|'expense';
+  toPartyId?:string;
+  expenseId?:string;
 }
 export interface ChequeRecord {
   id:string;
@@ -46,9 +52,19 @@ export interface ChequeRecord {
   branchId?:string|null;
   sourceCustomerId?:string;
   sourceCustomerName?:string;
+  sourceSupplierId?:string;
+  sourceSupplierName?:string;
+  sourceType?:'customer'|'supplier';
+  sourceId?:string;
+  sourceName?:string;
+  targetType?:'customer'|'supplier'|'employee'|'expense'|null;
+  targetId?:string|null;
+  targetExpenseId?:string|null;
+  lastDirectTransferId?:string;
   supplierId?:string;
   supplierName?:string;
   holderId?:string|null;
+  holderType?:'customer'|'supplier'|'employee'|'expense'|null;
   holderName?:string;
   bankTreasuryCode?:string;
   bankReference?:string;

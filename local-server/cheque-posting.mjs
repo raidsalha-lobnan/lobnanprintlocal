@@ -1,5 +1,6 @@
 import {InputError,validateJournal} from './sync-domain.mjs';
 import {CHEQUE_ACCOUNTS,planChequeTransition} from './cheque-domain.mjs';
+import {applyExpenseClearing} from './expense-clearing.mjs';
 import {nativeBalances,verifiedCurrencyIssueMinor} from './treasury-currency-book.compiled.mjs';
 import {FX_GAIN_CODE,FX_LOSS_CODE,FX_GAIN_NAME,FX_LOSS_NAME} from './linked-receipt-fx.mjs';
 
@@ -50,7 +51,7 @@ export async function postChequeAction(client,workspace,action,actorId,applied){
  if(!action||!ID.test(String(action.id||''))||!ID.test(String(action.chequeId||''))||
     !action.kind||!Number.isSafeInteger(action.expectedChequeVersion))
    fail('CHEQUE_ACTION_FORMAT_INVALID');
- const created=action.kind==='receive'||action.kind==='issue';
+ const created=['receive','issue','receive_transfer'].includes(action.kind);
  const query=await client.query(
   'SELECT version,value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3 FOR UPDATE',
   [workspace,'cheques',action.chequeId]);
@@ -62,7 +63,7 @@ export async function postChequeAction(client,workspace,action,actorId,applied){
  // Serial numbers never reuse old (including cancelled/returned) identities.
  let serial;
  if(created){
-  const direction=action.kind==='receive'?'IN':'OUT';
+  const direction=action.kind==='issue'?'OUT':'IN';
   const max=(await client.query(
     "SELECT COALESCE(MAX(CAST(substring(value->>'serial' FROM $2) AS bigint)),0) AS n FROM sync_records WHERE workspace=$1 AND entity='cheques'",
     [workspace,'^CHQ-'+direction+'-([0-9]{1,8})$'])).rows[0]?.n||0;
@@ -88,34 +89,84 @@ export async function postChequeAction(client,workspace,action,actorId,applied){
   try{bankBookAmount=verifiedCurrencyIssueMinor(bank.value,old.currency,old.amount)/100}
   catch{fail('CHEQUE_FOREIGN_BANK_BOOK_BASELINE_REVIEW_REQUIRED')}
  }
+ let expenseEffect,expenseRow;
+ const directExpense=action.kind==='receive_transfer'&&
+  ['expense','employee'].includes(action.targetType);
+ if(directExpense){
+  expenseRow=await getRow(client,workspace,'expenses',action.expenseId);
+  if(expenseRow.value._deleted||expenseRow.value.status==='reversed'||
+     (expenseRow.value.currency||'ILS')!==action.currency)
+   fail('CHEQUE_PAYABLE_EXPENSE_CURRENCY_OR_STATUS_INVALID');
+  if(action.targetType==='employee'&&
+     (!ID.test(String(action.targetId||''))||
+      expenseRow.value.employeeId!==action.targetId))
+   fail('CHEQUE_EMPLOYEE_REQUIRES_OWN_POSTED_EXPENSE');
+  if(action.targetType==='expense'&&action.targetId!==action.expenseId)
+   fail('CHEQUE_EXPENSE_REFERENCE_MISMATCH');
+  expenseEffect=applyExpenseClearing(expenseRow.value,{
+   id:action.id,date:action.date,nativeAmount:action.amount
+  });
+ }
+ if(action.kind==='return_incoming'&&old?.targetExpenseId&&old.status==='endorsed'){
+  expenseRow=await getRow(client,workspace,'expenses',old.targetExpenseId);
+  expenseEffect=applyExpenseClearing(expenseRow.value,{
+   id:action.id,date:action.date,nativeAmount:old.amount,
+   reverseOf:old.lastDirectTransferId,originalBaseAmount:old.endorsementBaseAmount
+  });
+ }
  const plan=planChequeTransition(old,action,{
-  serial,actorId,now:new Date().toISOString(),bankBookAmount
+  serial,actorId,now:new Date().toISOString(),bankBookAmount,
+  targetExpenseBaseAmount:expenseEffect?.baseAmount,
+  targetExpenseRate:expenseRow?.value?.exchangeRate||(expenseRow?.value?.currency==='ILS'?1:undefined)
  });
  const next=plan.next;
  // Capture verifiable party identity from PostgreSQL, not user-supplied names.
  const patches=new Map();
+ if(expenseEffect&&expenseRow){
+  patches.set('expenses:'+expenseRow.record_id,{row:expenseRow,value:expenseEffect.value});
+  plan.next.targetExpenseId=expenseRow.record_id;
+ }
  for(const change of plan.partyDeltas){
   const key='parties:'+change.id;
   const row=patches.get(key)?.row||await getRow(client,workspace,'parties',change.id);
   const party=patches.get(key)?.value||row.value;
+  if(action.kind==='receive_transfer'&&
+     ['CUST-0001','SUPP-0001'].includes(String(party.code||'').toUpperCase()))
+    fail('CHEQUE_DIRECT_CASH_PARTY_NOT_A_RECEIVABLE_OR_PAYABLE');
   if(party._deleted||party.deletedAt||party.status==='inactive'||
     !(change.type==='supplier'?['supplier','both']:['customer','both']).includes(party.type))
     fail('CHEQUE_PARTY_TYPE_OR_STATUS_INVALID');
   const before=cents(party.balance),changeMinor=cents(change.delta);
   // Advance receipts/payments have distinct financial treatment and cannot
   // be disguised as payment of an existing AR/AP debt.
-  if(change.type==='customer'&&changeMinor<0&&before< -changeMinor)
+  if(change.role==='source'&&before< -changeMinor)
+    fail('CHEQUE_SOURCE_RECEIVABLE_INSUFFICIENT');
+  if(change.role==='target'&&before> -changeMinor)
+    fail('CHEQUE_TARGET_PAYABLE_INSUFFICIENT');
+  if(!change.role&&change.type==='customer'&&changeMinor<0&&before< -changeMinor)
     fail('CHEQUE_CUSTOMER_RECEIVABLE_INSUFFICIENT');
-  if(change.type==='supplier'&&changeMinor>0&&before> -changeMinor)
+  if(!change.role&&change.type==='supplier'&&changeMinor>0&&before> -changeMinor)
     fail('CHEQUE_SUPPLIER_PAYABLE_INSUFFICIENT');
   patches.set(key,{row,value:{...party,balance:cash(before+changeMinor)}});
  }
  // For future disclosures the cheque retains both the original and the
  // current holder, whether it is deposited, endorsed or bank-cleared.
+ if(next.sourceType){
+  const source=await getRow(client,workspace,'parties',next.sourceId);
+  if(source.value._deleted||source.value.deletedAt||
+     !['both',next.sourceType].includes(source.value.type))
+    fail('CHEQUE_DIRECT_SOURCE_INVALID');
+  next.sourceName=source.value.name;
+ }
  const firstCustomer=next.sourceCustomerId&&await getRow(client,workspace,'parties',next.sourceCustomerId);
  if(firstCustomer){
   if(!['customer','both'].includes(firstCustomer.value.type))fail('CHEQUE_SOURCE_NOT_CUSTOMER');
   next.sourceCustomerName=firstCustomer.value.name;
+ }
+ if(next.sourceSupplierId){
+  const source=await getRow(client,workspace,'parties',next.sourceSupplierId);
+  if(!['supplier','both'].includes(source.value.type))fail('CHEQUE_SOURCE_NOT_SUPPLIER');
+  next.sourceSupplierName=source.value.name;
  }
  const firstSupplier=next.supplierId&&await getRow(client,workspace,'parties',next.supplierId);
  if(firstSupplier){
@@ -123,9 +174,20 @@ export async function postChequeAction(client,workspace,action,actorId,applied){
   next.supplierName=firstSupplier.value.name;
  }
  if(next.holderId){
-  const holder=await getRow(client,workspace,'parties',next.holderId);
-  if(!['supplier','both'].includes(holder.value.type))fail('CHEQUE_HOLDER_NOT_SUPPLIER');
-  next.holderName=holder.value.name;
+  const type=next.holderType||'supplier';
+  if(type==='customer'||type==='supplier'){
+   const holder=await getRow(client,workspace,'parties',next.holderId);
+   if(holder.value._deleted||holder.value.deletedAt||
+      ![type,'both'].includes(holder.value.type))fail('CHEQUE_HOLDER_PARTY_INVALID');
+   next.holderName=holder.value.name;
+  }else if(type==='employee'){
+   const employee=await getRow(client,workspace,'employees',next.holderId);
+   if(employee.value.status!=='active')fail('CHEQUE_EMPLOYEE_INACTIVE');
+   next.holderName=employee.value.name;
+  }else if(type==='expense'){
+   const expense=expenseRow?.value|| (await getRow(client,workspace,'expenses',next.holderId)).value;
+   next.holderName=String(expense.invoiceNumber||expense.id)+' — '+String(expense.beneficiary||'مصروف');
+  }else fail('CHEQUE_HOLDER_TYPE_INVALID');
  }
  let treasury;
  if(created&&action.kind==='issue'){
@@ -180,6 +242,7 @@ export async function postChequeAction(client,workspace,action,actorId,applied){
     .reduce((n,l)=>n+cents(['asset','expense'].includes(account.type)?l.debit-l.credit:l.credit-l.debit),0);
   const newBalance=cents(account.balance)+delta;
   if(suspense.has(code)&&newBalance<0)fail('CHEQUE_NEGATIVE_SUSPENSE_BALANCE');
+  if(code==='2190'&&newBalance<0)fail('CHEQUE_EXPENSE_LEDGER_PAYABLE_INSUFFICIENT');
   const id=row?.record_id||(fxAccounts.has(code)?'account-fx-'+code:'system-cheque-account-'+code);
   patches.set('accounts:'+id,{row:{entity:'accounts',record_id:id,version:Number(row?.version||0)},
     value:{...account,balance:cash(newBalance)}});
@@ -198,7 +261,7 @@ export async function postChequeAction(client,workspace,action,actorId,applied){
     description:action.kind+' — '+next.serial+' — '+next.drawerName,
     lines:plan.lines.map(l=>({
       ...l,accountName:suspense.get(l.accountCode)?.name||fxAccounts.get(l.accountCode)?.name||
-         (l.accountCode==='1201'?'ذمم العملاء':l.accountCode==='2101'?'ذمم الموردين':'البنك')
+         (l.accountCode==='1201'?'ذمم العملاء':l.accountCode==='2101'?'ذمم الموردين':l.accountCode==='2190'?'مصروفات مستحقة':'البنك')
     }))};
   validateJournal(entry);
   await upsertDerived(client,workspace,'journalEntries',entry.id,entry,applied);

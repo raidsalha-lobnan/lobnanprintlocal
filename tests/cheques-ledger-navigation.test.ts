@@ -26,7 +26,7 @@ test('new cheque screen lives in finance nav, mobile nav and app route',()=>{
 test('actual React cheque screen renders without adding financial movement on mount',async()=>{
  const filename=fileURLToPath(new URL('../src/components/ChequesView.tsx',import.meta.url));
  const fixture={
-  unifiedRepository:null,parties:[],treasuries:[],vouchers:[],activeBranchId:'br-1',
+  unifiedRepository:null,parties:[],treasuries:[],vouchers:[],employees:[],expenses:[],activeBranchId:'br-1',
   settings:{businessName:'مطبعة لبنان'}
  };
  const bundled=await build({
@@ -69,4 +69,11 @@ test('cheque frontend uses durable outbox with single identified operation and n
  assert.match(view,/قيمة الشيك المقابلة بالشيكل/);
  assert.match(view,/currency:draft.currency,exchangeRate:rate/);
  assert.match(view,/clearingExchangeRate/);
+ assert.match(view,/data-testid="cheque-direct-transfer"/);
+ assert.match(view,/استلام شيك وتظهيره مباشرة/);
+ assert.match(view,/تبديل الطرفين قبل الاعتماد/);
+ assert.match(view,/submitDirect/);
+ assert.match(view,/entity:'chequeActions'/);
+ assert.match(view,/send\('receive_transfer'/);
+ assert.match(view,/مصروفًا معتمدًا/);
 });

@@ -104,7 +104,9 @@ export async function resolveAccess(pool,workspace,profile,initialAdminId=''){
     if(entity==='users'||entity==='roles'||entity==='cheques')return false;
     if(entity==='chequeActions'&&(
       previous!==null||!value||!can('view_accounting')||!can('add')||
-      !(['receive'].includes(value.kind)
+      !(['receive_transfer'].includes(value.kind)
+        ?can('create_receipt')&&can('create_payment')
+        :['receive'].includes(value.kind)
         ?can('create_receipt')
         :['issue','deliver','endorse'].includes(value.kind)
         ?can('create_payment')
@@ -261,13 +263,52 @@ export async function authorizeCommand(pool,workspace,access,command,options={})
         throw denied('CHEQUE_OTHER_BRANCH_ACCESS_DENIED');
       if(cheque&&action.branchId!==cheque.branchId)
         throw denied('CHEQUE_BRANCH_MISMATCH');
+      if(action.kind==='receive_transfer'){
+        if(!access.can('create_receipt')||!access.can('create_payment'))
+          throw denied('CHEQUE_TRANSFER_BOTH_PERMISSIONS_REQUIRED');
+        const ids=[
+          {entity:'parties',id:action.sourceId},
+          {entity:action.targetType==='employee'?'employees':
+            action.targetType==='expense'?'expenses':'parties',id:action.targetId},
+          ...(['employee','expense'].includes(action.targetType)?
+             [{entity:'expenses',id:action.expenseId}]:[])
+        ];
+        for(const reference of ids){
+          if(typeof reference.id!=='string'||!reference.id)
+            throw denied('CHEQUE_TRANSFER_REFERENCE_REQUIRED');
+          const item=await pool.query(
+            'SELECT value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',
+            [workspace,reference.entity,reference.id]);
+          if(!item.rows[0]?.value||!access.canRead(reference.entity,item.rows[0].value,reference.id))
+            throw denied('CHEQUE_TRANSFER_PARTY_NOT_VISIBLE');
+        }
+      }
+      const existingHolderIsParty=cheque?.holderId&&
+        ['supplier','customer'].includes(cheque.holderType||'supplier');
       for(const id of [action.customerId,action.supplierId,
-        cheque?.sourceCustomerId,cheque?.supplierId,cheque?.holderId].filter(Boolean)){
+        cheque?.sourceCustomerId,cheque?.sourceSupplierId,cheque?.supplierId,
+        existingHolderIsParty?cheque.holderId:null].filter(Boolean)){
         const source=await pool.query(
           "SELECT value FROM sync_records WHERE workspace=$1 AND entity='parties' AND record_id=$2",
           [workspace,id]);
         if(!source.rows[0]?.value||!access.canRead('parties',source.rows[0].value,id))
           throw denied('CHEQUE_PARTY_NOT_VISIBLE');
+      }
+      if(cheque?.targetExpenseId){
+        const linked=await pool.query(
+          "SELECT value FROM sync_records WHERE workspace=$1 AND entity='expenses' AND record_id=$2",
+          [workspace,cheque.targetExpenseId]);
+        if(!linked.rows[0]?.value||
+          !access.canRead('expenses',linked.rows[0].value,cheque.targetExpenseId))
+          throw denied('CHEQUE_LINKED_EXPENSE_NOT_VISIBLE');
+      }
+      if(cheque?.holderType==='employee'&&cheque.holderId){
+        const linked=await pool.query(
+          "SELECT value FROM sync_records WHERE workspace=$1 AND entity='employees' AND record_id=$2",
+          [workspace,cheque.holderId]);
+        if(!linked.rows[0]?.value||
+          !access.canRead('employees',linked.rows[0].value,cheque.holderId))
+          throw denied('CHEQUE_LINKED_EMPLOYEE_NOT_VISIBLE');
       }
       const code=action.bankTreasuryCode||cheque?.bankTreasuryCode;
       if(code){
