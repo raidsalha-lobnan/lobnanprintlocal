@@ -70,7 +70,7 @@ test('sales A4 and A5 and purchase invoice copies anchor signatures to the last 
   assert.match(signatures,/data-report-signatures/);
 });
 
-test('official seal overlays the printed stamp word while leaving part of it visible below the ink',()=>{
+test('official ink seal is centered on the printed stamp word in invoice and purchase copies',()=>{
  const css=src('src/index.css');
  const shared=src('src/components/common/ReportSignatures.tsx');
  const sales=src('src/components/SalesInvoicePrintPage.tsx');
@@ -79,10 +79,10 @@ test('official seal overlays the printed stamp word while leaving part of it vis
  assert.match(shared,/report-stamp-column/);
  assert.match(shared,/report-stamp-label/);
  assert.match(shared,/report-stamp-art/);
- assert.match(css,/\.report-stamp-column > \.report-stamp-label \{[\s\S]*?position: absolute;[\s\S]*?bottom: \.22cm;[\s\S]*?z-index: 0/);
+ assert.match(css,/\.report-stamp-column > \.report-stamp-label \{[\s\S]*?top: 50%;[\s\S]*?z-index: 0/);
  assert.match(css,/\.report-stamp-column > \.report-stamp-art \{[\s\S]*?z-index: 1/);
  assert.match(sales,/sales-invoice-stamp-image/);
- assert.match(css,/\.sales-invoice-page \.sales-invoice-stamp > span \{[\s\S]*?bottom: \.12cm;[\s\S]*?z-index: 0/);
+ assert.match(css,/\.sales-invoice-page \.sales-invoice-stamp > span \{[\s\S]*?top: 50%;[\s\S]*?z-index: 0/);
  assert.match(css,/\.sales-invoice-page \.sales-invoice-stamp-image \{[\s\S]*?z-index: 1/);
  assert.match(purchase,/report-stamp-column/);
 });

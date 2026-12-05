@@ -3444,10 +3444,13 @@ div.a4-notes-box {
 .sales-invoice-page .sales-invoice-signature ~ .sales-invoice-page-number {
   margin-top: 0;
 }
-/* Invoice seal text is centered directly at the bottom of the seal:
-   the ink crosses ONLY the upper edge of the word while the rest remains
-   readable below. Never place the label at the center of the stamp. */
+/* The uploaded stamp image overlays the EXACT center of the printed
+   stamp word: both have the same horizontal and vertical center, on
+   invoices A4/A5 and purchase copies. QR and receiver stay untouched. */
 .report-stamp-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   position: relative;
   min-height: 4cm;
   justify-content: center;
@@ -3456,7 +3459,8 @@ div.a4-notes-box {
 .report-stamp-column > .report-stamp-label {
   position: absolute;
   inset-inline: 0;
-  bottom: .22cm;
+  top: 50%;
+  transform: translateY(-50%);
   z-index: 0;
   margin: 0 !important;
   text-align: center;
@@ -3465,30 +3469,32 @@ div.a4-notes-box {
 .report-stamp-column > .report-stamp-art {
   position: relative;
   z-index: 1;
-  transform: translateY(-.02cm);
+  margin: 0 !important; /* cancel Tailwind space-y offset before centering */
+  transform: none;
   pointer-events: none;
-}
-/* A5 scales the signature footer down; keep the word exposed on its smaller paper. */
-.invoice-a5-template .report-stamp-column > .report-stamp-art {
-  transform: translateY(-.12cm);
 }
 .sales-invoice-page .sales-invoice-stamp {
   position: relative;
   min-height: 3.9cm;
-  justify-content: flex-end;
+  justify-content: center;
   gap: 0;
 }
 .sales-invoice-page .sales-invoice-stamp > span {
   position: absolute;
   inset-inline: 0;
-  bottom: .12cm;
+  top: 50%;
+  transform: translateY(-50%);
   font-size: 14px;
   line-height: 1.1;
   z-index: 0;
   text-align: center;
 }
 .sales-invoice-page .sales-invoice-stamp-image {
-  position: relative;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   z-index: 1;
 }
 @media print {
@@ -3502,7 +3508,3 @@ div.a4-notes-box {
     page-break-inside: avoid;
   }
 }
-
-/* Anchor the ink image above the centered word: the lower stamp rim
-   touches its top, but most of the letters stay visible below the seal. */
-.sales-invoice-page .sales-invoice-stamp { justify-content: flex-start; }
