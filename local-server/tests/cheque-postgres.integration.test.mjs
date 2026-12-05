@@ -23,7 +23,7 @@ test('REAL isolated PostgreSQL cheque lifecycle, cross-device version guards, no
   for(const [code,balance,type] of [['1201',8000,'asset'],['2101',7000,'liability'],['1102',5000,'asset']])
    await seed('accounts',{id:'account-'+code,code,name:'موجود',type,balance});
   await seed('treasuries',{id:'bank-one',accountCode:'CASH-1102',name:'البنك الإسلامي التجريبي',
-   type:'bank_account',status:'active',balance:5000,currency:'ILS',currencyBalances:{ILS:5000},transactions:[]});
+   type:'bank_app',status:'active',balance:5000,currency:'ILS',currencyBalances:{ILS:5000},transactions:[]});
   const record=async(entity,key)=>(
    await pool.query('SELECT version,value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',
     [workspace,entity,key])).rows[0]||null;

@@ -1,7 +1,8 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {BookOpenCheck,CheckCircle2,Clock3,FileWarning,Landmark,Plus,Search,ArrowLeftRight} from 'lucide-react';
 import {useAccounting} from '../context/AccountingContext';
-import type {ChequeRecord,ChequeStatus,Party,Treasury} from '../types';
+import type {ChequeRecord,ChequeStatus,Party} from '../types';
+import {eligibleChequeBanks} from '../utils/chequeBankEligibility';
 import type {JsonObject,LocalView} from '../sync-next/types';
 
 type Mode='receive'|'issue';
@@ -55,9 +56,6 @@ const partiesFor=(parties:Party[],kind:'supplier'|'customer')=>parties
  .filter(p=>['both',kind].includes(p.type)&&!(p as Party&{_deleted?:boolean})._deleted&&
   !(p as Party&{deletedAt?:string}).deletedAt&&(p as Party&{status?:string}).status!=='inactive')
  .sort((a,b)=>(a.code||'').localeCompare(b.code||'','en',{numeric:true}));
-const treasuryFor=(treasuries:Treasury[])=>treasuries
- .filter(t=>t.status==='active'&&t.type==='bank_account'&&(!t.currency||t.currency==='ILS')&&t.accountCode)
- .sort((a,b)=>a.name.localeCompare(b.name,'ar'));
 
 export const ChequesView:React.FC=()=>{
  const {unifiedRepository,parties,treasuries,vouchers,activeBranchId,settings,forceSyncNow}=useAccounting();
@@ -94,7 +92,7 @@ export const ChequesView:React.FC=()=>{
   });
   return()=>{active=false;dispose();};
  },[unifiedRepository,reload]);
- const banks=useMemo(()=>treasuryFor(treasuries),[treasuries]);
+ const banks=useMemo(()=>eligibleChequeBanks(treasuries),[treasuries]);
  const customers=useMemo(()=>partiesFor(parties,'customer'),[parties]);
  const suppliers=useMemo(()=>partiesFor(parties,'supplier'),[parties]);
  const selected=records.find(r=>r.id===selectedId);

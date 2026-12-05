@@ -190,7 +190,7 @@ async function getBank(client,workspace,code){
   [workspace,code])).rows;
  if(rows.length!==1)fail('CHEQUE_BANK_NOT_UNIQUE');
  const row=rows[0],t=row.value;
- if(!t||t.status!=='active'||t.type!=='bank_account'||
+ if(!t||t.status!=='active'||!['bank_account','bank_app'].includes(t.type)||
    t.currency&&t.currency!=='ILS')fail('CHEQUE_ONLY_ACTIVE_ILS_BANK_SUPPORTED');
  return row;
 }
