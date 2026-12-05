@@ -5,6 +5,7 @@ import { formatNumber } from '../utils/numberFormat';
 import { hasVisibleInvoiceDimensions, displayDimension } from '../utils/invoiceDimensions';
 import { formatDateDisplay } from '../utils/dateUtils';
 import { tafqeet } from '../utils/tafqeet';
+import { StatementClosingTotalLine } from './common/StatementClosingTotalLine';
 import { PrintHeader } from './common/PrintHeader';
 import { OfficialStamp } from './common/OfficialStamp';
 import { Image as ImageIcon, Eye } from 'lucide-react';
@@ -37,15 +38,16 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
   );
   return (
     <>
-      <PrintHeader />
-      <div className="border-b-2 border-slate-900 pb-2">
-        <div className="statement-document-heading text-center font-bold text-base mb-1.5 mt-2 text-slate-900 leading-relaxed">
-          {isCustomer ? 'كشف حساب عميل تفصيلي:' : 'كشف حساب مورد تفصيلي:'}{' '}
-          <span className={isCustomer ? 'text-blue-900' : 'text-rose-900'}><bdi dir="auto">{clientDisplayName}</bdi></span>
-          <div className="text-xs text-slate-600 mt-0.5 font-semibold">
-            <span className="text-[9px] text-slate-500 block">الكشف بحسب آخر نسخة معتمدة للمستندات</span>
-            من تاريخ: <span className="font-mono">{fromDate || 'بداية التعامل'}</span>{' '}
-            إلى تاريخ: <span className="font-mono">{toDate || 'تاريخ اليوم'}</span>
+      <PrintHeader className="!mb-0 print:!mb-0" />
+      <div className="border-b border-slate-900 pb-0.5">
+        <div dir="rtl" className="statement-document-heading flex w-full items-center justify-between gap-2 py-1 text-slate-900 leading-tight print:py-0.5">
+          <div className="min-w-0 whitespace-nowrap text-right text-[13px] font-bold print:text-[11px]">
+            {isCustomer ? 'كشف حساب عميل تفصيلي:' : 'كشف حساب مورد تفصيلي:'}{' '}
+            <span className={isCustomer ? 'text-blue-900' : 'text-rose-900'}><bdi dir="auto">{clientDisplayName}</bdi></span>
+          </div>
+          <div className="shrink-0 whitespace-nowrap text-left text-[11px] font-semibold text-slate-700 print:text-[10px]">
+            الفترة من <bdi dir="ltr" className="font-mono">{fromDate || 'بداية التعامل'}</bdi>{' '}
+            إلى <bdi dir="ltr" className="font-mono">{toDate || 'تاريخ اليوم'}</bdi>
           </div>
         </div>
       </div>
@@ -449,18 +451,12 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                   </div>
                 </div>
 
-                {/* Tafqeet & Closing Balance */}
-                <div className="bg-white p-1.5 rounded border border-slate-200">
-                  <div className="flex items-center justify-between text-[10.5px] mb-0.5">
-                    <span className="font-bold text-slate-700">المبلغ كتابة وتفقيطاً:</span>
-                    <span className="font-bold text-slate-900 font-mono text-[11px]">
-                      الرصيد الإجمالي ({partyStatement.closingBalance > 0 ? 'مدين' : partyStatement.closingBalance < 0 ? 'دائن' : 'متزن'}): {Math.abs(partyStatement.closingBalance).toFixed(2)} {settings.currency}
-                    </span>
-                  </div>
-                  <div className="text-[10.5px] font-semibold text-slate-800 bg-slate-50 p-1 rounded border border-slate-200 font-arabic">
-                    {partyTafqeet}
-                  </div>
-                </div>
+                {/* Single-line amount in words on the right, numbers at the far left. */}
+                <StatementClosingTotalLine
+                  words={partyTafqeet}
+                  amount={partyStatement.closingBalance.toFixed(2)}
+                  currency={settings.currency}
+                />
               </div>
 
               {/* Customer financial statement: only the stamp and signature */}

@@ -6,6 +6,7 @@ import { OfficialStamp } from './common/OfficialStamp';
 import { formatDateDisplay } from '../utils/dateUtils';
 import { displayDimension, hasVisibleInvoiceDimensions } from '../utils/invoiceDimensions';
 import { tafqeet } from '../utils/tafqeet';
+import { StatementClosingTotalLine } from './common/StatementClosingTotalLine';
 import type { EmployeeStatementResult } from '../utils/statementGenerator';
 import type { BusinessSettings } from '../types';
 
@@ -34,9 +35,6 @@ export const UnifiedEmployeeStatementDocument: React.FC<Props> = ({
     return true;
   });
   const number = (n: number) => Number(n || 0).toFixed(2);
-  const balanceMeaning = statement.closingBalance > 0
-    ? 'مستحق للموظف'
-    : statement.closingBalance < 0 ? 'مستحق على الموظف' : 'خالص';
   const summary = [
     ['رصيد سابق', statement.openingBalance],
     ['استحقاقات', statement.totalEntitlements],
@@ -46,14 +44,15 @@ export const UnifiedEmployeeStatementDocument: React.FC<Props> = ({
   return (
     <>
 
-      <PrintHeader />
-      <div className="border-b-2 border-slate-900 pb-2">
-        <div className="statement-document-heading text-center font-bold text-base mb-1.5 mt-2 text-slate-900 leading-relaxed">
-          كشف حساب موظف تفصيلي: <span className="text-purple-900">{statement.employee.name}</span>
-          <div className="text-xs text-slate-600 mt-0.5 font-semibold">
-            <span className="text-[9px] text-slate-500 block">الكشف بحسب آخر نسخة معتمدة للمستندات</span>
-            من تاريخ: <span className="font-mono">{fromDate || 'بداية العمل'}</span>{' '}
-            إلى تاريخ: <span className="font-mono">{toDate || 'تاريخ اليوم'}</span>
+      <PrintHeader className="!mb-0 print:!mb-0" />
+      <div className="border-b border-slate-900 pb-0.5">
+        <div dir="rtl" className="statement-document-heading flex w-full items-center justify-between gap-2 py-1 text-slate-900 leading-tight print:py-0.5">
+          <div className="min-w-0 whitespace-nowrap text-right text-[13px] font-bold print:text-[11px]">
+            كشف حساب موظف تفصيلي: <span className="text-purple-900">{statement.employee.name}</span>
+          </div>
+          <div className="shrink-0 whitespace-nowrap text-left text-[11px] font-semibold text-slate-700 print:text-[10px]">
+            الفترة من <bdi dir="ltr" className="font-mono">{fromDate || 'بداية العمل'}</bdi>{' '}
+            إلى <bdi dir="ltr" className="font-mono">{toDate || 'تاريخ اليوم'}</bdi>
           </div>
         </div>
       </div>
@@ -251,15 +250,11 @@ export const UnifiedEmployeeStatementDocument: React.FC<Props> = ({
               </div>
             ))}
           </div>
-          <div className="bg-white p-1.5 rounded border border-slate-200">
-            <div className="flex items-center justify-between text-[10.5px] mb-1">
-              <span className="font-bold text-slate-700">الرصيد الختامي — {balanceMeaning}:</span>
-              <strong className="font-mono">{number(Math.abs(statement.closingBalance))} {settings.currency}</strong>
-            </div>
-            <div className="bg-slate-50 border border-slate-200 rounded p-1 text-[10.5px] font-semibold">
-              {tafqeet(Math.abs(statement.closingBalance),'شيكل','أغورة')}
-            </div>
-          </div>
+          <StatementClosingTotalLine
+            words={tafqeet(Math.abs(statement.closingBalance),'شيكل','أغورة')}
+            amount={number(statement.closingBalance)}
+            currency={settings.currency}
+          />
         </div>
         <div className="pt-4 border-t border-slate-300 grid grid-cols-3 gap-4 text-center text-[10px] mt-4">
           <div className="flex flex-col items-center gap-3">
