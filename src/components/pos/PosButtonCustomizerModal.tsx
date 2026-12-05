@@ -1,3 +1,4 @@
+import {EntitySelect} from '../common/EntitySelect';
 import React, { useState } from 'react';
 import {
   X,
@@ -483,7 +484,7 @@ export const PosButtonCustomizerModal: React.FC<PosButtonCustomizerModalProps> =
                 {formAction === 'insert_item' && (
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">اختر الصنف المراد إدراجه فوراً:</label>
-                    <select
+                    <EntitySelect entityType="item"
                       value={formPayload || ''}
                       onChange={e => {
                         setFormPayload(e.target.value);
@@ -499,7 +500,7 @@ export const PosButtonCustomizerModal: React.FC<PosButtonCustomizerModalProps> =
                           {it.name} ({it.sellingPrice} {it.unit || 'قطعة'})
                         </option>
                       ))}
-                    </select>
+                    </EntitySelect>
                   </div>
                 )}
 

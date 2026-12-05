@@ -1,3 +1,4 @@
+import {EntitySelect} from './common/EntitySelect';
 import {customerSpecialPriceMap} from '../utils/customerItemPricing';
 import React, { useMemo, useState, useEffect } from 'react';
 import { claimMasterForm, finishMasterForm } from '../utils/masterFormNavigation';
@@ -772,14 +773,14 @@ export const PartiesView: React.FC = () => {
               {addingSubCustomer && (
                 <label className="flex flex-wrap items-center gap-2 bg-violet-50 border border-violet-200 rounded-lg p-2 text-xs font-bold text-violet-900">
                   تابع للعميل الرئيسي
-                  <select required disabled={!!editingPartyId} value={parentPartyId}
+                  <EntitySelect entityType="customer" required disabled={!!editingPartyId} value={parentPartyId}
                     onChange={e=>setParentPartyId(e.target.value)}
                     className="h-9 min-w-[210px] flex-1 border border-violet-200 rounded-md bg-white px-2 text-slate-900 disabled:opacity-60">
                     <option value="">اختر العميل الرئيسي</option>
                     {parties.filter(p=>!p.isSubCustomer&&(p.type==='customer'||p.type==='both'))
                       .sort((a,b)=>Number((a.code||'').match(/\\d+$/)?.[0]||0)-Number((b.code||'').match(/\\d+$/)?.[0]||0))
                       .map(p=><option key={p.id} value={p.id}>{p.code} — {p.name}</option>)}
-                  </select>
+                  </EntitySelect>
                 </label>
               )}
 
@@ -1037,7 +1038,7 @@ export const PartiesView: React.FC = () => {
                     <label className="text-slate-700 font-bold text-xs whitespace-nowrap">
                       اختر الصنف:
                     </label>
-                    <select
+                    <EntitySelect entityType="item"
                       value={selectedSpecialItemId}
                       onChange={e => {
                         const id = e.target.value;
@@ -1062,7 +1063,7 @@ export const PartiesView: React.FC = () => {
                           </option>
                         );
                       })}
-                    </select>
+                    </EntitySelect>
                   </div>
 
                   {/* السعر القياسي والسعر الخاص */}

@@ -1,3 +1,4 @@
+import {EntitySelect} from '../common/EntitySelect';
 import React, { useState, useEffect } from 'react';
 import { DateInput } from '../../components/common/DateInput';
 import { useAccounting } from '../../context/AccountingContext';
@@ -154,13 +155,13 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <label className="block text-xs font-bold">مورد رئيسي أو مورد فرعي
-           <select aria-label="الحساب الرئيسي للمورد الفرعي" value={parentId}
+           <EntitySelect entityType="supplier" aria-label="الحساب الرئيسي للمورد الفرعي" value={parentId}
              disabled={!!supplierToEdit||saving} onChange={e=>setParentId(e.target.value)}
              className="mt-1 w-full rounded border p-2">
              <option value="">مورد رئيسي مستقل</option>
              {parties.filter(p=>isSupplier(p)&&!p.isSubCustomer&&!p._deleted)
                .map(p=><option key={p.id} value={p.id}>مورد فرعي تابع لـ {p.code} — {p.name}</option>)}
-           </select>
+           </EntitySelect>
            {parentId&&<span className="block mt-1 text-[11px] text-indigo-700">
              سيحصل المورد الفرعي على رقم مستقل، وتبقى فواتيره ومدفوعاته وأرصدته مرتبطة بمعرّفه تحت الحساب الرئيسي.
            </span>}

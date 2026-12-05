@@ -1,3 +1,4 @@
+import {EntitySelect} from './common/EntitySelect';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   X,
@@ -273,7 +274,7 @@ export const BarcodeBankModal: React.FC<BarcodeBankModalProps> = ({
                 <Tag className="w-4 h-4 text-blue-600" />
                 اختر الصنف المراد توليد أو طباعة باركود له:
               </label>
-              <select
+              <EntitySelect entityType="item"
                 value={selectedItemId}
                 onChange={e => setSelectedItemId(e.target.value)}
                 className="w-full px-3.5 py-2.5 text-sm font-semibold rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
@@ -283,7 +284,7 @@ export const BarcodeBankModal: React.FC<BarcodeBankModalProps> = ({
                     [{item.code}] - {item.name} ({item.sellingPrice} {currencySymbol})
                   </option>
                 ))}
-              </select>
+              </EntitySelect>
             </div>
 
             {/* Category badge */}

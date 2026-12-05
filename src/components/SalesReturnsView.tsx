@@ -1,3 +1,4 @@
+import {EntitySelect} from './common/EntitySelect';
 import {requestCashier} from '../utils/cashierNavigation';
 import {documentPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import {invoicePdfFilename} from '../utils/reportPdfEngine';
@@ -612,7 +613,7 @@ export const SalesReturnsView: React.FC = () => {
                 <div className="bg-white p-3 rounded-lg border border-slate-200 flex flex-wrap items-end gap-2 text-xs">
                   <div className="flex-1 min-w-[180px]">
                     <label className="block text-slate-600 mb-1 text-[11px]">إضافة صنف من المخزن مباشرة:</label>
-                    <select
+                    <EntitySelect entityType="item"
                       value={manualItemId}
                       onChange={e => {
                         setManualItemId(e.target.value);
@@ -627,7 +628,7 @@ export const SalesReturnsView: React.FC = () => {
                           {item.name} ({item.stockQuantity} بالمخزن) - سعر: {item.price} {settings.currency}
                         </option>
                       ))}
-                    </select>
+                    </EntitySelect>
                   </div>
 
                   <div className="w-20">

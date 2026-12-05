@@ -1,3 +1,4 @@
+import {EntitySelect} from './common/EntitySelect';
 import {AdvanceRecoveryFields} from './AdvanceRecoveryFields';
 import {flexibleRecovery,validateRecoveryPlan} from '../utils/employeeAdvanceRecovery';
 import type {AdvanceRecoveryPlan} from '../types';
@@ -208,7 +209,7 @@ export const EmployeeAdjustmentsModal: React.FC<EmployeeAdjustmentsModalProps> =
             <label className="block text-xs font-bold text-slate-700 mb-1">
               الموظف المستفيد <span className="text-rose-500">*</span>
             </label>
-            <select
+            <EntitySelect entityType="employee"
               value={selectedEmployeeId}
               onChange={e => setSelectedEmployeeId(e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 font-medium"
@@ -220,7 +221,7 @@ export const EmployeeAdjustmentsModal: React.FC<EmployeeAdjustmentsModalProps> =
                   {emp.name} ({emp.jobTitle}) - راتب: {emp.salaryAmount.toLocaleString()} ر.س ({emp.salaryType === 'monthly' ? 'شهري' : emp.salaryType === 'weekly' ? 'أسبوعي' : 'يومي'})
                 </option>
               ))}
-            </select>
+            </EntitySelect>
 
             {currentEmployee && (
               <div className="mt-1.5 px-3 py-1.5 bg-blue-50/70 rounded-lg border border-blue-100 flex items-center justify-between text-[11px] text-blue-800">

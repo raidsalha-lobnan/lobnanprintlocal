@@ -53,6 +53,7 @@ export interface AutocompleteComboboxProps {
   showAllOnOpen?: boolean;
   inputRef?: React.RefObject<HTMLInputElement | null>;
   id?: string;
+  ariaLabel?: string;
 }
 
 // Arabic & English text normalization helper
@@ -117,7 +118,8 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
   clearOnFocus = false,
   showAllOnOpen = false,
   inputRef: externalInputRef,
-  id
+  id,
+  ariaLabel
 }) => {
   const { addParty, addInventoryItem, employees, unifiedRepository, refreshEmployeeDirectory } = useAccounting();
 
@@ -462,6 +464,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
         <input
           ref={activeInputRef}
           id={id}
+          aria-label={ariaLabel}
           type="text"
           data-entity-search="true"
           value={inputText}
