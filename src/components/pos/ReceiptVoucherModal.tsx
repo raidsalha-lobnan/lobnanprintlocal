@@ -1,4 +1,5 @@
 import {displayVoucherNumber} from '../../utils/voucherNumbering';
+import {queuePostedVoucherOutput} from '../../utils/voucherOutputAfterSave';
 import {normalizeSubCustomerName,subCustomerParentId} from '../../utils/subCustomerIdentity';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {QuickVoucherField as Q,QuickVoucherFrame} from '../TelegramVoucherFields';
@@ -44,7 +45,11 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
  const [currency,setCurrency]=useState(settings.baseCurrencyCode||'ILS');
  const [rate,setRate]=useState('1');
  const [discount,setDiscount]=useState('0');
- const [paymentRoute,setPaymentRoute]=useState<'cash'|'bank'>('cash');
+ const [paymentRoute,setPaymentRoute]=useState<'cash'|'bank'|'cheque'>('cash');
+ const [chequeNumber,setChequeNumber]=useState('');
+ const [chequeBank,setChequeBank]=useState('');
+ const [chequeDueDate,setChequeDueDate]=useState(today());
+ const [chequeClearedConfirmed,setChequeClearedConfirmed]=useState(false);
  const [bankCode,setBankCode]=useState('');
  const [paymentNote,setPaymentNote]=useState('');
  const [saving,setSaving]=useState(false);
@@ -133,7 +138,11 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
   const value=existing?.amount??(blank?0:defaultAmount);
   setAmount(value>0?String(value):'');
   const wasCash=existing?(existing.treasuryAccountCode||existing.accountCode)===MAIN_CASH_TREASURY_CODE:true;
-  setPaymentRoute(wasCash?'cash':'bank');
+  setPaymentRoute(wasCash?'cash':existing?.paymentMethod==='cheque'?'cheque':'bank');
+  setChequeNumber(existing?.chequeNumber||'');
+  setChequeBank(existing?.chequeBank||'');
+  setChequeDueDate(existing?.chequeDueDate||today());
+  setChequeClearedConfirmed(false);
   setCurrency(existing?.currency||settings.baseCurrencyCode||'ILS');
   setRate(String(existing?.exchangeRate||1));
   setDiscount(String(existing?.discountAmount??0));
@@ -183,16 +192,21 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
   setTargetType(type);setPartyId('');setSubName('');setError('');
  };
 
- const submit=async(print=false)=>{
+ const submit=async(action:'save'|'print'|'pdf'='save')=>{
   if(saving||quickInFlight.current)return;
   setError('');
   // Printing an existing receipt is a READ-ONLY action. Re-running the
   // amendment transaction just to test the print layout can alter ledgers
   // and previously never opened the preview (confirmed stayed null).
-  if(print && currentVoucher){
-   const authoritativeReceipt=vouchers.find(v=>v.id===currentVoucher.id) || currentVoucher;
-   setSelectedVoucherForPrint(authoritativeReceipt);
-   onClose();
+  if(action!=='save'&&currentVoucher){
+   const authoritativeReceipt=vouchers.find(v=>v.id===currentVoucher.id)||currentVoucher;
+   try{
+    queuePostedVoucherOutput(authoritativeReceipt.id,action==='print'?'print':'pdf');
+    setSelectedVoucherForPrint(authoritativeReceipt);
+    onClose();
+   }catch(error){
+    setError(error instanceof Error?error.message:'تعذّرت معاينة المستند المعتمد.');
+   }
    return;
   }
   if(!selected){setError('اختر الجهة واسم صاحب السند من السجلات المعتمدة.');return;}
@@ -213,15 +227,25 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
     'اختيار الموظف جاهز؛ يلزم حساب ذمم أو سلف الموظفين المعتمد قبل ترحيل قبض الموظف.':
     'اختيار المورد جاهز؛ يلزم مسار تسوية ذمم الموردين المعتمد قبل إثبات قبض من مورد، لتجنب عكس أرصدة الموردين خطأً.');return;
   }
-  if(paymentRoute==='bank'&&!selectedBank){
+  // Current atomic receipt posts directly to the bank account.  Until a
+  // separate cheques-in-collection register exists, post only a cheque that
+  // has ALREADY cleared and is visible on the bank statement.
+  if(paymentRoute==='cheque'&&(!chequeNumber.trim()||!chequeBank.trim()||
+    !chequeDueDate||!paymentNote.trim()||chequeDueDate>date||!chequeClearedConfirmed)){
+   setError('لا يُرحّل الشيك قبل التحصيل الفعلي. أدخل رقم الشيك والبنك والاستحقاق ومرجع تحصيل البنك، ثم أكّد ظهور المبلغ بكشف البنك. الشيكات المؤجلة في دفتر الشيكات برسم التحصيل.');return;
+  }
+  if(paymentRoute!=='cash'&&!selectedBank){
    setError('اختر صندوقًا بنكيًا أو محفظة للجزء غير النقدي.');return;
   }
   const typeCode=paymentRoute==='cash'?MAIN_CASH_TREASURY_CODE:bankCode;
   const treasury=treasuries.find(t=>t.accountCode===typeCode);
   if(!treasury){setError('الصندوق غير معرّف أو غير متاح.');return;}
-  const method:PaymentVoucher['paymentMethod']=typeCode===MAIN_CASH_TREASURY_CODE?
-   'cash':treasury.type==='digital_wallet'?'e_wallet':'bank_transfer';
+  const method:PaymentVoucher['paymentMethod']=paymentRoute==='cheque'?'cheque':
+   typeCode===MAIN_CASH_TREASURY_CODE?'cash':treasury.type==='digital_wallet'?'e_wallet':'bank_transfer';
   const current=currentVoucher;
+  if(current&&paymentRoute==='cheque'){
+   setError('تعديل شيك محصّل يتطلب تسوية موثقة في سجل الشيكات ولا يمكن تعديل القيود من هذا النموذج.');return;
+  }
   if(current&&targetType!==(
    current.partyType||(
     parties.find(p=>p.id===current.partyId)?.type==='supplier'?'supplier':'customer'
@@ -243,7 +267,10 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
    subCustomerId:selectedSub?.id,
    subCustomerName:selectedSub?.name||subName||undefined,
    paymentNotes:paymentNote.trim()||undefined,
-   transferReference:paymentRoute==='bank'?paymentNote.trim()||undefined:undefined
+   transferReference:paymentRoute==='bank'?paymentNote.trim()||undefined:undefined,
+   chequeNumber:paymentRoute==='cheque'?chequeNumber.trim():undefined,
+   chequeBank:paymentRoute==='cheque'?chequeBank.trim():undefined,
+   chequeDueDate:paymentRoute==='cheque'?chequeDueDate:undefined
   };
   quickInFlight.current=true;
   setSaving(true);
@@ -274,7 +301,10 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
   try{
    if(confirmed){
     setSavedVoucher(confirmed);
-    if(print)setSelectedVoucherForPrint(confirmed);
+    if(action!=='save'){
+     queuePostedVoucherOutput(confirmed.id,action==='print'?'print':'pdf');
+     setSelectedVoucherForPrint(confirmed);
+    }
    }
    posSound.playSuccessBeep();
    onClose();
@@ -284,10 +314,11 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
   }
  };
  newShortcutRef.current=openFreshVoucher;
- saveShortcutRef.current=()=>{void submit(false);};
+ saveShortcutRef.current=()=>{void submit('save');};
  if(quickTelegram)return <QuickVoucherFrame kind="receipt" onClose={saving?()=>{}:onClose} onSwitch={saving?undefined:onSwitchVoucherType} footer={<>
-  <button type="button" disabled={saving} onClick={()=>void submit(false)} className="qv-save">{saving?'جارٍ الحفظ…':'حفظ'}</button>
-  <button type="button" disabled={saving} onClick={()=>void submit(true)} className="qv-pdf">حفظ ومعاينة PDF</button>
+  <button type="button" disabled={saving} onClick={onClose}>إلغاء</button>
+  <button type="button" disabled={saving} onClick={()=>void submit('save')} className="qv-save">{saving?'جارٍ الحفظ…':'حفظ'}</button>
+  <button type="button" disabled={saving} onClick={()=>void submit('print')} className="qv-save">حفظ وطباعة</button><button type="button" disabled={saving} onClick={()=>void submit('pdf')} className="qv-pdf">حفظ PDF</button>
  </>}>
   <Q label="التاريخ"><DateInput aria-label="تاريخ السند" value={date} onChange={e=>setDate(e.target.value)}/></Q>
   <Q label="العملة"><select aria-label="العملة" value={currency} onChange={e=>{setCurrency(e.target.value);setRate(String(currencies.find(c=>c.code===e.target.value)?.rateAgainstBase||1));setBankCode('')}}>{currencies.map(c=><option key={c.code} value={c.code}>{c.code}</option>)}</select></Q>
@@ -296,8 +327,9 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
   <Q label="المبلغ"><input aria-label="المبلغ" type="number" inputMode="decimal" min="0" step=".01" placeholder="0.00" value={amount} onChange={e=>setAmount(e.target.value)}/></Q>
   <Q label="الخصم"><input aria-label="الخصم" type="number" inputMode="decimal" min="0" step=".01" value={discount} onChange={e=>setDiscount(e.target.value)}/></Q>
   {currency!==(settings.baseCurrencyCode||'ILS')&&<Q wide label="الصرف"><input aria-label="سعر الصرف" type="number" inputMode="decimal" min=".0001" step="any" value={rate} onChange={e=>setRate(e.target.value)}/></Q>}
-  <Q wide label="الدفع"><div className="qv-choice"><button type="button" aria-pressed={paymentRoute==='cash'} onClick={()=>setPaymentRoute('cash')}>نقدي</button><button type="button" aria-pressed={paymentRoute==='bank'} onClick={()=>{setPaymentRoute('bank');setBankCode('')}}>بنكي / محفظة</button></div></Q>
-  {paymentRoute==='bank'&&<><Q wide label="الصندوق"><select aria-label="الصندوق" value={bankCode} onChange={e=>setBankCode(e.target.value)}><option value="">اختر الصندوق</option>{noncash.map(t=><option key={t.id} value={t.accountCode}>{t.name}</option>)}</select></Q><Q wide label="المرجع"><input aria-label="مرجع الدفع" value={paymentNote} onChange={e=>setPaymentNote(e.target.value)} placeholder="اختياري"/></Q></>}
+<Q wide label="الدفع"><div className="qv-choice"><button type="button" aria-pressed={paymentRoute==='cash'} onClick={()=>setPaymentRoute('cash')}>نقدي</button><button type="button" aria-pressed={paymentRoute==='bank'} onClick={()=>{setPaymentRoute('bank');setBankCode('')}}>بنكي / محفظة</button><button type="button" aria-pressed={paymentRoute==='cheque'} onClick={()=>{setPaymentRoute('cheque');setBankCode('');setChequeClearedConfirmed(false);}}>شيك محصّل</button></div></Q>
+  {paymentRoute!=='cash'&&<><Q wide label="الصندوق"><select aria-label="الصندوق" value={bankCode} onChange={e=>setBankCode(e.target.value)}><option value="">اختر الصندوق</option>{noncash.map(t=><option key={t.id} value={t.accountCode}>{t.name}</option>)}</select></Q><Q wide label={paymentRoute==='cheque'?'مرجع التحصيل البنكي *':'المرجع'}><input aria-label="مرجع الدفع" value={paymentNote} onChange={e=>setPaymentNote(e.target.value)} placeholder="اختياري"/></Q></>}
+  {paymentRoute==='cheque'&&<><Q label="رقم الشيك"><input value={chequeNumber} onChange={e=>setChequeNumber(e.target.value)} placeholder="رقم الشيك المحصّل"/></Q><Q label="البنك"><input value={chequeBank} onChange={e=>setChequeBank(e.target.value)} placeholder="بنك الساحب"/></Q><Q label="الاستحقاق"><DateInput value={chequeDueDate} onChange={e=>setChequeDueDate(e.target.value)}/></Q><Q wide label="تأكيد التحصيل"><label className="flex gap-2 items-center"><input type="checkbox" checked={chequeClearedConfirmed} onChange={e=>setChequeClearedConfirmed(e.target.checked)}/>أؤكد وصول قيمة الشيك إلى الحساب البنكي فعليًا</label></Q></>}
   <Q wide label="البيان"><input aria-label="البيان" value={note} onChange={e=>setNote(e.target.value)} placeholder="دفعة على الحساب"/></Q>
   <div className="qv-summary qv-wide">قبل: <b>{settlement?.before.toFixed(2)??'—'} ₪</b>　بعد: <b>{remaining?.toFixed(2)??'—'} ₪</b><br/>تسوية: <b>{(Number.isFinite(entered+rebate)?entered+rebate:0).toFixed(2)} {symbol}</b>{paymentRoute==='cash'&&' · الصندوق النقدي الرئيسي'}</div>
   {hasCachedBalanceMismatch&&<div role="status" className="qv-wide qv-warning">اختلاف الرصيد المسجل؛ المعتمد هو الرصيد المثبت.</div>}
@@ -332,7 +364,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
      </span>
     </div>
     {onSwitchVoucherType&&<button type="button" disabled={saving} onClick={onSwitchVoucherType} className="rounded bg-rose-700 px-2 py-2 font-bold text-white shrink-0">سند صرف</button>}
-    <button onClick={onClose} type="button" aria-label="إغلاق" className="p-1.5 rounded-lg hover:bg-blue-900/40"><X size={20}/></button>
+    <button onClick={onClose} disabled={saving} type="button" aria-label="إغلاق" className="p-1.5 rounded-lg hover:bg-blue-900/40 disabled:opacity-50"><X size={20}/></button>
    </header>
    <div className="p-4 space-y-3 bg-slate-50/70">
     <div className="grid grid-cols-1 md:grid-cols-[230px_120px_minmax(210px,1fr)_175px_145px] items-end gap-2">
@@ -409,38 +441,52 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
 
     <div className="bg-white border border-slate-200 rounded-lg p-3">
      <div className="grid grid-cols-1 md:grid-cols-[minmax(220px,.85fr)_minmax(200px,1.2fr)_minmax(200px,1fr)] gap-3 items-end">
-      <fieldset className="flex items-center gap-4 min-h-[38px]" aria-label="طريقة القبض">
+      <fieldset className="flex flex-wrap items-center gap-3 min-h-[38px]" aria-label="طريقة القبض">
        <legend className={field}>طريقة القبض</legend>
        <label className="flex items-center gap-2 cursor-pointer font-bold text-emerald-800">
-        <input type="checkbox" checked={paymentRoute==='cash'}
+        <input type="radio" name="receipt-payment-route" checked={paymentRoute==='cash'}
          onChange={()=>setPaymentRoute('cash')} className="w-4 h-4 accent-emerald-700"/>
         نقدًا
        </label>
        <label className="flex items-center gap-2 cursor-pointer font-bold text-blue-800">
-        <input type="checkbox" checked={paymentRoute==='bank'}
+        <input type="radio" name="receipt-payment-route" checked={paymentRoute==='bank'}
          onChange={()=>setPaymentRoute('bank')} className="w-4 h-4 accent-blue-700"/>
         بنكي
        </label>
+       <label className="flex items-center gap-2 cursor-pointer font-bold text-amber-800">
+        <input type="radio" name="receipt-payment-route" checked={paymentRoute==='cheque'}
+         onChange={()=>{setPaymentRoute('cheque');setChequeClearedConfirmed(false);}}
+         className="w-4 h-4 accent-amber-700"/>شيك محصّل
+       </label>
       </fieldset>
       <div><label className={field}>الصندوق / المحفظة</label>
-       <select value={paymentRoute==='bank'?bankCode:''}
-        onChange={e=>setBankCode(e.target.value)} disabled={paymentRoute!=='bank'}
+       <select value={paymentRoute!=='cash'?bankCode:''}
+        onChange={e=>setBankCode(e.target.value)} disabled={paymentRoute==='cash'}
         className={box+' disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed'}>
-        <option value="">{paymentRoute==='bank'?'اختر الصندوق':'غير مطلوب للنقدي'}</option>
+        <option value="">{paymentRoute!=='cash'?'اختر الصندوق':'غير مطلوب للنقدي'}</option>
         {noncash.map(t=><option key={t.id} value={t.accountCode}>{t.accountCode} — {t.name}</option>)}
        </select>
       </div>
-      <div><label className={field}>إيصال / ملاحظة الدفع</label>
+      <div><label className={field}>{paymentRoute==='cheque'?'مرجع التحصيل البنكي *':'إيصال / ملاحظة الدفع'}</label>
        <input className={box+' disabled:bg-slate-100 disabled:text-slate-400'}
-        value={paymentRoute==='bank'?paymentNote:''} disabled={paymentRoute!=='bank'}
+        value={paymentRoute!=='cash'?paymentNote:''} disabled={paymentRoute==='cash'}
         onChange={e=>setPaymentNote(e.target.value)} placeholder="رقم الإيصال أو تفاصيل التحويل"/>
       </div>
      </div>
     </div>
 
+    {paymentRoute==='cheque'&&<div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3">
+     <div><label className={field}>رقم الشيك</label><input className={box} value={chequeNumber} onChange={e=>setChequeNumber(e.target.value)} placeholder="الرقم"/></div>
+     <div><label className={field}>البنك الساحب</label><input className={box} value={chequeBank} onChange={e=>setChequeBank(e.target.value)} placeholder="البنك"/></div>
+     <div><label className={field}>تاريخ الاستحقاق</label><DateInput className={box} value={chequeDueDate} onChange={e=>setChequeDueDate(e.target.value)}/></div>
+     <label className="md:col-span-3 flex items-center gap-2 text-xs font-semibold text-amber-900">
+      <input type="checkbox" checked={chequeClearedConfirmed} onChange={e=>setChequeClearedConfirmed(e.target.checked)}/>
+      تأكيد أن قيمة الشيك أُودعت وحُصّلت بالفعل في الحساب البنكي (لا تستخدم للشيكات تحت التحصيل)
+     </label>
+    </div>}
     <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-100 border border-slate-200 p-2.5 rounded-md">
      <span className="font-semibold text-slate-600">طريقة القبض:
-      <strong className="text-blue-800 mr-1">{paymentRoute==='cash'?'نقدًا':'بنكي'}</strong>
+      <strong className="text-blue-800 mr-1">{paymentRoute==='cash'?'نقدًا':paymentRoute==='cheque'?'شيك محصّل':'بنكي'}</strong>
      </span>
      <span className="font-semibold text-slate-600">المبلغ المطلوب:
       <strong className="text-slate-900 mr-1">{Number.isFinite(entered)?entered.toFixed(2):'—'} {symbol}</strong>
@@ -463,18 +509,23 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
     </div>
    </div>
    <footer className="px-4 py-3 flex items-center justify-between bg-white border-t border-slate-200 gap-3">
-    <button type="button" onClick={onClose} className="rounded-md border border-slate-300 bg-white px-5 py-2.5 text-slate-700 font-bold">إلغاء</button>
+    <button type="button" onClick={onClose} disabled={saving} className="rounded-md border border-slate-300 bg-white px-5 py-2.5 text-slate-700 font-bold disabled:opacity-50">إلغاء</button>
     <div className="flex items-center gap-2">
-     <button disabled={saving} onClick={()=>void submit(true)} type="button"
+     <button disabled={saving} onClick={()=>void submit('print')} type="button"
       title={currentVoucher?'طباعة السند المحفوظ دون إعادة تسجيل أو حفظ أي تعديل غير معتمد':'اعتماد السند الجديد ثم فتح معاينة الطباعة'}
       className="flex items-center gap-2 bg-blue-100 text-blue-800 font-bold rounded-md px-5 py-2.5 disabled:opacity-50">
       <Printer size={16}/>{currentVoucher?'طباعة السند':'حفظ وطباعة'}
      </button>
-     <button disabled={saving} onClick={()=>void submit(false)} type="button"
+     <button disabled={saving} onClick={()=>void submit('save')} type="button"
       aria-keyshortcuts="Control+S" title="حفظ السند (Ctrl+S)"
       className="flex items-center gap-2 bg-emerald-600 text-white font-bold rounded-md px-6 py-2.5 disabled:opacity-50">
       <Check size={16}/>{saving?'جارٍ الحفظ...':currentVoucher?'حفظ التعديل':'اعتماد سند القبض'}
       <kbd dir="ltr" className="text-[10px] font-normal opacity-90">Ctrl+S</kbd>
+     </button>
+     <button disabled={saving} onClick={()=>void submit('pdf')} type="button"
+      title="حفظ السند رسميًا ثم تنزيل PDF مطابق للطباعة دون حفظ عملية ثانية"
+      className="flex items-center gap-2 bg-slate-900 text-white font-bold rounded-md px-5 py-2.5 disabled:opacity-50">
+      حفظ PDF
      </button>
     </div>
    </footer>

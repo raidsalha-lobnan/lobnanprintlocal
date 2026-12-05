@@ -10,16 +10,15 @@ import {renderToStaticMarkup} from 'react-dom/server';
 const filename=fileURLToPath(new URL('../src/components/purchases/PaymentVoucherModal.tsx',import.meta.url));
 const fixture={
  parties:[
- {id:'pt-cash-supplier',code:'SUPP-0001',name:'مورد نقدي',type:'supplier',balance:0,phone:''},
- {id:'vendor2',code:'SUPP-0002',name:'مورد حقيقي',type:'supplier',balance:-150,phone:''},
- {id:'client2',code:'CUST-0002',name:'عميل مسجل',type:'customer',balance:60,phone:''}
+  {id:'pt-cash-supplier',code:'SUPP-0001',name:'مورد نقدي',type:'supplier',balance:0,phone:''},
+  {id:'vendor2',code:'SUPP-0002',name:'مورد حقيقي',type:'supplier',balance:-150,phone:''},
+  {id:'client2',code:'CUST-0002',name:'عميل مسجل',type:'customer',balance:60,phone:''}
  ],
- purchases:[], employees:[{id:'emp2',code:'EMP-002',name:'موظف نشط',jobTitle:'مشرف',status:'active'}],
+ purchases:[],employees:[{id:'emp2',code:'EMP-002',name:'موظف نشط',jobTitle:'مشرف',status:'active'}],
  expenses:[],treasuries:[{id:'cash',accountCode:'CASH-1101',type:'cash_box',status:'active',name:'الصندوق الرئيسي',balance:5000}],
  currencies:[{code:'ILS',name:'شيكل',symbol:'₪',rateAgainstBase:1,isBase:true}],
  settings:{baseCurrencyCode:'ILS',currency:'₪'},vouchers:[]
 };
-
 const output=await build({
  entryPoints:[filename],bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external',
  plugins:[{name:'mock-accounting-data',setup(b){
@@ -35,20 +34,30 @@ compiled.paths=Module._nodeModulePaths(path.dirname(filename));
 compiled._compile(output.outputFiles[0].text,filename);
 const Modal=compiled.exports.PaymentVoucherModal as React.FC<{isOpen:boolean;onClose:()=>void;quickTelegram?:boolean}>;
 
-test('actual React render returns NO blocking overlay when closed, for both layouts',()=>{
+test('closed voucher renders no overlay in regular and Telegram modes',()=>{
  for(const quickTelegram of [false,true]){
-  const html=renderToStaticMarkup(React.createElement(Modal,{isOpen:false,onClose:()=>{},quickTelegram}));
-  assert.equal(html,'',quickTelegram?'Telegram closed modal must render empty':'Main closed modal must render empty');
+  assert.equal(renderToStaticMarkup(React.createElement(Modal,{isOpen:false,onClose:()=>{},quickTelegram})),'');
  }
 });
-
-test('actual React render opens the payment screen with enabled recipient and visible close controls',()=>{
+test('open payment modal renders the requested matching receipt layout with selectable supplier',()=>{
  const html=renderToStaticMarkup(React.createElement(Modal,{isOpen:true,onClose:()=>{}}));
- assert.match(html,/تحرير سند صرف جديد للمورد/);
- assert.match(html,/نوع المستفيد/);
- assert.match(html,/مورد حقيقي|المورد المستلم/);
+ assert.match(html,/إضافة سند صرف جديد/);
+ assert.match(html,/ترقيم السند/);
+ assert.match(html,/البحث والمطابقة للاسم/);
  assert.match(html,/ابحث عن المورد المستلم/);
- assert.match(html,/إلغاء/);
  assert.match(html,/title="عرض قائمة الموردين"/);
- assert.doesNotMatch(html,/disabled=""[^>]*placeholder="ابحث عن المورد/);
+ assert.match(html,/الاسم الفرعي إن وجد/);
+ assert.match(html,/ملاحظة سند الصرف/);
+ assert.match(html,/سعر الصرف/);
+ assert.match(html,/مبلغ الصرف/);
+ assert.match(html,/باقي الرصيد المتوقع/);
+ assert.match(html,/نقدًا/);
+ assert.match(html,/بنكي/);
+ assert.match(html,/شيك/);
+ assert.match(html,/رقم الإيصال/);
+ assert.match(html,/إلغاء/);
+ assert.match(html,/حفظ وطباعة/);
+ assert.match(html,/حفظ PDF/);
+ assert.match(html,/aria-label="إغلاق"/);
+ assert.doesNotMatch(html,/<input[^>]*disabled=""[^>]*placeholder="ابحث عن المورد المستلم/);
 });

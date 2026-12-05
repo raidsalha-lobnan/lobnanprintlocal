@@ -616,6 +616,8 @@ export interface PaymentVoucher {
   partyName: string;
   partyType?: 'customer' | 'supplier' | 'employee';
   paymentNotes?: string;
+  /** External receipt/reference number, never the official PAY serial. */
+  receiptNumber?: string;
   amount: number;
   paymentMethod: 'cash' | 'bank_transfer' | 'cheque' | 'card' | 'electronic' | 'e_wallet' | 'pos';
   accountCode: string; // الحساب المقابل (الصندوق / البنك)

@@ -11,7 +11,7 @@ import {readFileSync} from 'node:fs';
  */
 const modal=readFileSync(new URL('../src/components/purchases/PaymentVoucherModal.tsx',import.meta.url),'utf8').replace(/\r\n/g,'\n');
 test('closed payment vouchers never render a full-screen overlay in normal or Telegram layouts',()=>{
- const normal=modal.indexOf('return (\n    <div className="fixed inset-0 z-[100]');
+ const normal=modal.indexOf('return (\n  <div data-payment-voucher-modal="true"');
  const compact=modal.indexOf('if(quickTelegram)return <QuickVoucherFrame');
  const guard=modal.indexOf('if(!isOpen)return null;');
  assert.ok(guard>0,'A closed modal must short-circuit to null');

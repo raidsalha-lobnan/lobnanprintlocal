@@ -56,11 +56,11 @@ test('voucher uses one same modal for supplier, client, staff advance and expens
  assert.match(src,/allowQuickAdd=\{false\} showAllOnOpen/);
  assert.match(src,/setPaymentTarget\(next\);\s*setRecipientId\(''\)/);
  assert.match(src,/onChangeText=\{text=>\{/);
- assert.match(src,/if\(paymentTarget==='supplier'&&selectedSupplier\)/);
+ assert.match(src,/if\(paymentTarget==='supplier'&&effectiveSupplier\)/);
  assert.match(src,/createCounterpartyPaymentAtomic\(\{/);
  assert.match(src,/addEmployeeAdvance\(selectedEmployee.id/);
  assert.match(src,/settleExpense\(selectedExpense.id/);
- assert.match(src,/hasOfficialPaymentVoucher&&<button/);
+ assert.match(src,/if\(postedVoucher&&action!=='save'\)/);
  assert.match(combobox,/if\(item.disabled\)return/);
  assert.match(combobox,/aria-disabled=\{item.disabled/);
 });

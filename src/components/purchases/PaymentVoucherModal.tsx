@@ -1,6 +1,8 @@
 import {displayVoucherNumber} from '../../utils/voucherNumbering';
 import {isCashSupplier} from '../../utils/cashSupplier';
 import {isCashCustomerParty} from '../../utils/partyUtils';
+import {subCustomerParentId} from '../../utils/subCustomerIdentity';
+import {queuePostedVoucherOutput,type VoucherOutputAction} from '../../utils/voucherOutputAfterSave';
 import {paymentVoucherRecipientOptions,recipientTargetTitle,type PaymentTarget} from '../../utils/paymentVoucherRecipients';
 import {flexibleRecovery} from '../../utils/employeeAdvanceRecovery';
 import {QuickVoucherField as Q,QuickVoucherFrame} from '../TelegramVoucherFields';
@@ -10,7 +12,9 @@ import {DateInput} from '../../components/common/DateInput';
 import {useAccounting} from '../../context/AccountingContext';
 import type {Party,PaymentVoucher} from '../../types';
 import {AutocompleteCombobox} from '../common/AutocompleteCombobox';
-import {Receipt,X,Lock,DollarSign,Building2,CreditCard,Landmark,Check,Printer} from 'lucide-react';
+import {Receipt,X} from 'lucide-react';
+const field='block text-[11px] text-slate-600 font-semibold mb-1';
+const box='bg-white border border-slate-300 rounded-md px-2.5 py-2 w-full text-xs text-slate-900 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-200';
 
 interface PaymentVoucherModalProps {
   isOpen: boolean;
@@ -35,6 +39,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
   // or accidentally carries a stale supplier/customer/employee identifier.
   const [paymentTarget,setPaymentTarget]=useState<PaymentTarget>('supplier');
   const [recipientId,setRecipientId]=useState('');
+  const [subPartyId,setSubPartyId]=useState('');
   const [purchaseId,setPurchaseId]=useState('');
   const [voucherDate,setVoucherDate]=useState(new Date().toISOString().slice(0,10));
   const [amount,setAmount]=useState(0);
@@ -45,11 +50,13 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
   const [paymentMethod,setPaymentMethod]=useState<'cash'|'bank_transfer'|'cheque'>('bank_transfer');
   const [treasuryCode,setTreasuryCode]=useState('');
   const [description,setDescription]=useState('');
+  const [paymentNote,setPaymentNote]=useState('');
+  const [receiptNumber,setReceiptNumber]=useState('');
   const [chequeNumber,setChequeNumber]=useState('');
   const [chequeBank,setChequeBank]=useState('بنك فلسطين');
   const [chequeDueDate,setChequeDueDate]=useState(new Date().toISOString().slice(0,10));
+  const [chequeClearedConfirmed,setChequeClearedConfirmed]=useState(false);
   const [transferReference,setTransferReference]=useState('');
-  const [autoPrint,setAutoPrint]=useState(true);
   const [quickError,setQuickError]=useState('');
   const [previewVoucherNumber,setPreviewVoucherNumber]=useState('تلقائي عند الحفظ');
   const quickBusy=useRef(false);
@@ -58,6 +65,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     if(!isOpen)return;
     setQuickError('');
     setPurchaseId('');
+    setSubPartyId('');
     if(voucherToEdit){
       setPaymentTarget(voucherToEdit.partyType==='customer'?'customer':'supplier');
       setRecipientId(voucherToEdit.partyId);
@@ -71,9 +79,12 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
       setTreasuryCode(voucherToEdit.treasuryAccountCode||
         (voucherToEdit.paymentMethod==='cash'?MAIN_CASH_TREASURY_CODE:''));
       setDescription(voucherToEdit.description||'');
+      setPaymentNote(voucherToEdit.paymentNotes||'');
+      setReceiptNumber(voucherToEdit.receiptNumber||voucherToEdit.transferReference||'');
       setChequeNumber(voucherToEdit.chequeNumber||'');
       setChequeBank(voucherToEdit.chequeBank||'بنك فلسطين');
       setChequeDueDate(voucherToEdit.chequeDueDate||new Date().toISOString().slice(0,10));
+      setChequeClearedConfirmed(false);
       setTransferReference(voucherToEdit.transferReference||'');
       setPreviewVoucherNumber(displayVoucherNumber(voucherToEdit,vouchers));
     }else{
@@ -90,9 +101,12 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
       setPaymentMethod(quickTelegram?'cash':'bank_transfer');
       setTreasuryCode(quickTelegram?MAIN_CASH_TREASURY_CODE:'');
       setDescription(initial?'سداد دفعة للمورد '+initial.name:'');
+      setPaymentNote('');
+      setReceiptNumber('');
       setChequeNumber('');
       setChequeBank('بنك فلسطين');
       setChequeDueDate(new Date().toISOString().slice(0,10));
+      setChequeClearedConfirmed(false);
       setTransferReference('');
       setPreviewVoucherNumber('تلقائي عند الحفظ');
     }
@@ -110,10 +124,40 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
   const selectedExpense=paymentTarget==='expense'
     ?expenses.find(e=>e.id===recipientId&&e.expensePostingVersion===1&&e.status!=='reversed'&&Number(e.remainingAmount)>0):undefined;
   const selectedParty=selectedSupplier||selectedCustomer;
+  const subPartyOptions=(selectedParty?parties:[]).filter(p=>p.isSubCustomer&&
+    subCustomerParentId(p)===selectedParty?.id&&!p.id.startsWith('invoice-sub:')&&
+    !((p as Party&{_deleted?:boolean;deletedAt?:string})._deleted||
+      (p as Party&{_deleted?:boolean;deletedAt?:string}).deletedAt))
+    .map(p=>({id:p.id,code:p.code,name:p.name}));
+  const selectedSubParty=parties.find(p=>subPartyId&&p.id===subPartyId&&
+    subCustomerParentId(p)===selectedParty?.id&&p.isSubCustomer);
+  // Supplier subsidiaries already have their own payable ledger and immutable
+  // party IDs. The customer disbursement service does not yet accept a subparty.
+  const effectiveParty=paymentTarget==='supplier'&&selectedSubParty?
+    selectedSubParty:selectedParty;
+  const effectiveSupplier=paymentTarget==='supplier'&&effectiveParty?effectiveParty:undefined;
+  const selectSubParty=(id:string)=>{
+    if(saving||voucherToEdit)return;
+    setSubPartyId(id);
+    setPurchaseId('');
+    setQuickError('');
+    if(paymentTarget==='supplier'){
+      const sub=parties.find(p=>p.id===id);
+      setAmount(sub&&sub.balance<0?Math.abs(sub.balance):0);
+      setDiscount(0);
+    }
+  };
   const linkedOptions=paymentTarget==='supplier' ? purchases.filter(p=>
-    (p.counterpartyType||'supplier')==='supplier'&&(p.counterpartyId||p.supplierId)===recipientId&&
+    (p.counterpartyType||'supplier')==='supplier'&&(p.counterpartyId||p.supplierId)===(effectiveSupplier?.id||recipientId)&&
     p.currency&&p.currency!=='ILS'&&p.totalAmount-p.paidAmount>.005) : [];
   const linkedPurchase=linkedOptions.find(p=>p.id===purchaseId);
+  const balanceAfter=paymentTarget==='expense'&&selectedExpense?
+    Math.max(0,Number(selectedExpense.remainingAmount)-amount):
+    paymentTarget==='supplier'&&effectiveSupplier&&!linkedPurchase&&
+    Number.isFinite(effectiveSupplier.balance)?
+      Math.round((effectiveSupplier.balance+(amount+discount)*exchangeRate)*100)/100:
+    paymentTarget==='customer'&&selectedCustomer&&!subPartyId&&Number.isFinite(selectedCustomer.balance)?
+      Math.round((selectedCustomer.balance+amount)*100)/100:null;
   const recipientLabel=recipientTargetTitle(paymentTarget);
   const recipientEntityType=paymentTarget==='expense'?'party':paymentTarget;
   const hasOfficialPaymentVoucher=paymentTarget==='supplier'||paymentTarget==='customer';
@@ -127,6 +171,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     if(saving||voucherToEdit)return;
     setPaymentTarget(next);
     setRecipientId('');
+    setSubPartyId('');
     setPurchaseId('');
     setAmount(0);
     setDiscount(0);
@@ -135,7 +180,10 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     setPaymentMethod(next==='supplier'&&!quickTelegram?'bank_transfer':'cash');
     setTreasuryCode(next==='supplier'&&!quickTelegram?'':MAIN_CASH_TREASURY_CODE);
     setDescription('');
+    setPaymentNote('');
+    setReceiptNumber('');
     setChequeNumber('');
+    setChequeClearedConfirmed(false);
     setTransferReference('');
     setQuickError('');
   };
@@ -143,6 +191,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     const option=options.find(o=>o.id===id);
     if(option?.disabled){setQuickError(option.subText||'الحساب محمي؛ لا يمكن صرف سند عليه.');return;}
     setRecipientId(id);
+    setSubPartyId('');
     setPurchaseId('');
     setAmount(0);
     setDiscount(0);
@@ -201,24 +250,45 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
   const changeMethod=(method:'cash'|'bank_transfer'|'cheque')=>{
     if(method==='cheque'&&!supportsCheque)return;
     setPaymentMethod(method);
+    setChequeClearedConfirmed(false);
     setTreasuryCode(method==='cash'?MAIN_CASH_TREASURY_CODE:'');
   };
 
-  const quickSubmit=async(print:boolean)=>{
+  const quickSubmit=async(action:'save'|'print'|'pdf')=>{
     if(quickBusy.current)return;
     setQuickError('');
-    if(voucherToEdit){setQuickError('تعديل سند الصرف المعتمد يتطلب تسوية محاسبية موثقة.');return;}
+    // Existing official vouchers can be printed/exported without a new posting.
+    if(voucherToEdit){
+      if(action==='save'){
+        setQuickError('تعديل سند صرف معتمد يتطلب تسوية محاسبية موثقة.');return;
+      }
+      try{
+        queuePostedVoucherOutput(voucherToEdit.id,action==='print'?'print':'pdf');
+        setSelectedVoucherForPrint(voucherToEdit);
+        onClose();
+      }catch(error){
+        setQuickError(error instanceof Error?error.message:'تعذّرت فتح معاينة المستند المعتمد.');
+      }
+      return;
+    }
+    if(action!=='save'&&!hasOfficialPaymentVoucher){
+      setQuickError('هذا المسار يحفظ سلفة الموظف أو تسوية المصروف، وليس سند PAY رسميًا؛ لم يُعتمد له ملف صرف PDF مطابق بعد.');return;
+    }
     if(!recipientId||!selectedOption||selectedOption.disabled||
        !voucherDate||!Number.isFinite(amount)||amount<=0||
        !Number.isFinite(exchangeRate)||exchangeRate<=0){
       setQuickError('اختر مستفيدًا مسجلاً وأدخل التاريخ والمبلغ وسعر الصرف الصحيح.');return;
     }
-    if(paymentTarget==='supplier'&&(!selectedSupplier||isCashSupplier(selectedSupplier)||
+    if(paymentTarget==='supplier'&&(!effectiveSupplier||isCashSupplier(effectiveSupplier)||
+       !['supplier','both'].includes(effectiveSupplier.type)||
        !Number.isFinite(discount)||discount<0)){
-      setQuickError('المورد النقدي مخصص للشراء النقدي. اختر موردًا مسجلاً أو فرعيًا لسداد الذمة.');return;
+      setQuickError('المورد النقدي محمي. اختر موردًا معتمدًا أو موردًا فرعيًا مسجلاً لتسوية الذمة.');return;
     }
     if(paymentTarget==='customer'&&(!selectedCustomer||isCashCustomerParty(selectedCustomer))){
       setQuickError('اختر عميلًا مسجلاً غير الزبون النقدي.');return;
+    }
+    if(paymentTarget==='customer'&&subPartyId){
+      setQuickError('صرف العميل الفرعي غير معتمد في مسار الخادم الحالي، ولا يجوز ترحيله باسم الحساب الرئيسي.');return;
     }
     if(paymentTarget==='employee'&&(!selectedEmployee||selectedEmployee.status==='terminated')){
       setQuickError('اختر موظفًا قائمًا لصرف السلفة.');return;
@@ -227,8 +297,9 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
       setQuickError('اختر مصروفًا مستحقًا ولا تتجاوز المبلغ المتبقي.');return;
     }
     if(paymentMethod==='cheque'&&
-      (!supportsCheque||!chequeNumber.trim()||!chequeDueDate||!chequeBank.trim())){
-      setQuickError('أكمل بيانات الشيك.');return;
+      (!supportsCheque||!chequeNumber.trim()||!chequeDueDate||!chequeBank.trim()||
+       !receiptNumber.trim()||chequeDueDate>voucherDate||!chequeClearedConfirmed)){
+      setQuickError('لا يُحمّل البنك بقيمة شيك مستقبلي أو غير مصروف. أدخل بيانات الشيك وأكّد الخصم الفعلي من الحساب البنكي. الشيكات المؤجلة تتطلب دفتر شيكات برسم الدفع.');return;
     }
     if(paymentTarget==='supplier'&&purchaseId&&
       (!linkedPurchase||currencyCode!==linkedPurchase.currency||
@@ -243,38 +314,38 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     const treasury=eligibleTreasuries.find(t=>t.accountCode===code);
     if(!treasury){setQuickError('اختر صندوقًا صالحًا ومطابقًا للعملة وطريقة الدفع.');return;}
     quickBusy.current=true;setSaving(true);
+    let postedVoucher:PaymentVoucher|null=null;
+    // Confirmation from PostgreSQL is the accounting boundary. All output
+    // actions below happen AFTER it, and must never lead to reposting.
     try{
-      if(paymentTarget==='supplier'&&selectedSupplier){
-        const voucher=await createSupplierPaymentAtomic({
+      if(paymentTarget==='supplier'&&effectiveSupplier){
+        postedVoucher=await createSupplierPaymentAtomic({
           date:voucherDate,type:'payment',partyType:'supplier',
-          partyId:selectedSupplier.id,partyName:selectedSupplier.name,
+          partyId:effectiveSupplier.id,partyName:effectiveSupplier.name,
           ...(linkedPurchase?{relatedDocId:linkedPurchase.id,relatedDocType:'purchase_settlement'}:{}),
           fxLinkedPaymentVersion:1,
           amount,baseAmount:Number((amount*exchangeRate).toFixed(2)),
           discountAmount:discount,baseDiscountAmount:Number((discount*exchangeRate).toFixed(2)),
           currency:currencyCode,currencySymbol:currencies.find(c=>c.code===currencyCode)?.symbol||settings.currency,
           exchangeRate,paymentMethod,treasuryAccountCode:code,accountCode:'2101',
-          description:description.trim()||'سداد دفعة للمورد '+selectedSupplier.name,
+          description:description.trim()||'سداد دفعة للمورد '+effectiveSupplier.name,
+          paymentNotes:paymentNote.trim()||undefined,receiptNumber:receiptNumber.trim()||undefined,
           chequeNumber:paymentMethod==='cheque'?chequeNumber:undefined,
           chequeBank:paymentMethod==='cheque'?chequeBank:undefined,
           chequeDueDate:paymentMethod==='cheque'?chequeDueDate:undefined,
-          transferReference:paymentMethod==='bank_transfer'?transferReference:undefined
+          transferReference:paymentMethod==='bank_transfer'?(receiptNumber.trim()||transferReference||undefined):undefined
         });
-        if(print)setSelectedVoucherForPrint(voucher);
       }else if(paymentTarget==='customer'&&selectedCustomer){
-        const voucher=await createCounterpartyPaymentAtomic({
+        postedVoucher=await createCounterpartyPaymentAtomic({
           date:voucherDate,type:'payment',partyType:'customer',
           partyId:selectedCustomer.id,partyName:selectedCustomer.name,
           amount,baseAmount:amount,discountAmount:0,baseDiscountAmount:0,
           currency:'ILS',currencySymbol:settings.currency,exchangeRate:1,
           paymentMethod,treasuryAccountCode:code,accountCode:'1201',
           description:description.trim()||'صرف للعميل '+selectedCustomer.name,
-          chequeNumber:paymentMethod==='cheque'?chequeNumber:undefined,
-          chequeBank:paymentMethod==='cheque'?chequeBank:undefined,
-          chequeDueDate:paymentMethod==='cheque'?chequeDueDate:undefined,
-          transferReference:paymentMethod==='bank_transfer'?transferReference:undefined
+          paymentNotes:paymentNote.trim()||undefined,receiptNumber:receiptNumber.trim()||undefined,
+          transferReference:paymentMethod==='bank_transfer'?(receiptNumber.trim()||transferReference||undefined):undefined
         });
-        if(print)setSelectedVoucherForPrint(voucher);
       }else if(paymentTarget==='employee'&&selectedEmployee){
         await addEmployeeAdvance(selectedEmployee.id,amount,voucherDate,code,
           description.trim()||'سلفة موظف',true,flexibleRecovery(voucherDate));
@@ -284,10 +355,24 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
           treasuryCode:code,actualRate:exchangeRate,notes:description.trim()
         },voucherDate);
       }else throw Error('الطرف المختار غير متاح للحفظ.');
+    }catch(error){
+      setQuickError(error instanceof Error?error.message:
+        'تعذّر تأكيد تسجيل السند؛ راجع المزامنة قبل إعادة المحاولة.');
+      return;
+    }finally{
+      quickBusy.current=false;
+      setSaving(false);
+    }
+    try{
+      if(postedVoucher&&action!=='save'){
+        queuePostedVoucherOutput(postedVoucher.id,action==='print'?'print':'pdf');
+        setSelectedVoucherForPrint(postedVoucher);
+      }
       onClose();
     }catch(error){
-      setQuickError(error instanceof Error?error.message:'تعذر تسجيل السند؛ تحقق من سجل المزامنة قبل إعادة المحاولة.');
-    }finally{quickBusy.current=false;setSaving(false);}
+      console.error('Payment already posted; secondary UI output failed',error);
+      setQuickError('تم اعتماد الصرف محاسبيًا، لكن فتح الطباعة أو PDF لم يكتمل. لا تُعد الحفظ؛ افتح السند من السجل للطباعة.');
+    }
   };
   const targetPicker=<select aria-label="نوع المستفيد" value={paymentTarget}
     disabled={saving||!!voucherToEdit}
@@ -314,12 +399,17 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     className="flex-1" inputClassName="p-2 font-bold" />;
   const handleSubmit=(e:React.FormEvent)=>{
     e.preventDefault();
-    void quickSubmit(hasOfficialPaymentVoucher&&autoPrint);
+    void quickSubmit('save');
   };
   // The parent may keep this component mounted even when the voucher is closed.
   // Without this guard its full-screen backdrop blocks every other control.
   if(!isOpen)return null;
-  if(quickTelegram)return <QuickVoucherFrame kind="payment" onClose={onClose} onSwitch={onSwitchVoucherType} footer={<><button type="button" className="qv-save" disabled={saving} onClick={()=>quickSubmit(false)}>حفظ</button>{hasOfficialPaymentVoucher&&<button type="button" className="qv-pdf" disabled={saving} onClick={()=>quickSubmit(true)}>حفظ ومعاينة PDF</button>}</>}>
+  if(quickTelegram)return <QuickVoucherFrame kind="payment" onClose={onClose} onSwitch={onSwitchVoucherType} footer={<>
+   <button type="button" disabled={saving} onClick={onClose}>إلغاء</button>
+   <button type="button" className="qv-save" disabled={saving} onClick={()=>void quickSubmit('save')}>حفظ</button>
+   {hasOfficialPaymentVoucher&&<button type="button" className="qv-save" disabled={saving} onClick={()=>void quickSubmit('print')}>حفظ وطباعة</button>}
+   {hasOfficialPaymentVoucher&&<button type="button" className="qv-pdf" disabled={saving} onClick={()=>void quickSubmit('pdf')}>حفظ PDF</button>}
+  </>}>
    {!voucherToEdit&&<Q wide label="نوع المستفيد">{targetPicker}</Q>}
    <Q label="التاريخ"><DateInput aria-label="تاريخ السند" value={voucherDate} onChange={e=>setVoucherDate(e.target.value)}/></Q>
    <Q label="العملة"><select aria-label="العملة" value={currencyCode} disabled={paymentTarget!=='supplier'||!!linkedPurchase} onChange={e=>handleCurrencyChange(e.target.value)}>{currencies.map(c=><option key={c.code} value={c.code}>{c.code}</option>)}</select></Q>
@@ -331,344 +421,189 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
    <Q wide label="طريقة الصرف"><div className="qv-choice">{(supportsCheque?(['cash','bank_transfer','cheque'] as const):(['cash','bank_transfer'] as const)).map((v,i)=><button key={v} type="button" aria-pressed={paymentMethod===v} onClick={()=>changeMethod(v)}>{['نقدي','بنكي','شيك'][i]}</button>)}</div></Q>
    {paymentMethod!=='cash'&&<Q wide label="الصندوق"><select aria-label="الصندوق" value={treasuryCode} onChange={e=>setTreasuryCode(e.target.value)}><option value="">اختر الصندوق</option>{eligibleTreasuries.map(t=><option key={t.id} value={t.accountCode}>{t.name}</option>)}</select></Q>}
    {paymentMethod==='bank_transfer'&&<Q wide label="المرجع"><input aria-label="رقم الحوالة" value={transferReference} onChange={e=>setTransferReference(e.target.value)} placeholder="اختياري"/></Q>}
-   {supportsCheque&&paymentMethod==='cheque'&&<><Q label="الشيك"><input aria-label="رقم الشيك" value={chequeNumber} onChange={e=>setChequeNumber(e.target.value)}/></Q><Q label="استحقاق"><DateInput aria-label="تاريخ الاستحقاق" value={chequeDueDate} onChange={e=>setChequeDueDate(e.target.value)}/></Q><Q wide label="البنك"><input aria-label="البنك" value={chequeBank} onChange={e=>setChequeBank(e.target.value)}/></Q></>}
+   {supportsCheque&&paymentMethod==='cheque'&&<>
+    <Q label="الشيك"><input aria-label="رقم الشيك" value={chequeNumber} onChange={e=>setChequeNumber(e.target.value)}/></Q>
+    <Q label="استحقاق"><DateInput aria-label="تاريخ الاستحقاق" value={chequeDueDate} onChange={e=>setChequeDueDate(e.target.value)}/></Q>
+    <Q wide label="البنك"><input aria-label="البنك" value={chequeBank} onChange={e=>setChequeBank(e.target.value)}/></Q>
+    <Q wide label="إشعار خصم البنك"><input value={receiptNumber} onChange={e=>setReceiptNumber(e.target.value)} placeholder="رقم مرجع الخصم المؤكد"/></Q>
+    <Q wide label="تأكيد الخصم"><label className="flex items-center gap-2">
+      <input type="checkbox" checked={chequeClearedConfirmed} onChange={e=>setChequeClearedConfirmed(e.target.checked)}/>
+      تم خصم الشيك من كشف البنك بالفعل
+    </label></Q>
+   </>}
    <Q wide label="البيان"><input aria-label="البيان" value={description} onChange={e=>setDescription(e.target.value)} placeholder={paymentTarget==='supplier'?'سداد دفعة للمورد':paymentTarget==='customer'?'صرف للعميل':paymentTarget==='employee'?'بيان السلفة':'سداد المصروف'}/></Q>
    <div className="qv-wide qv-summary">المستفيد: <b>{selectedOption?.name||'لم يتم الاختيار'}</b> · المبلغ: <b>{amount.toFixed(2)} {currencyCode}</b>{paymentTarget==='supplier'&&<> · خصم: <b>{discount.toFixed(2)}</b> · تسوية: <b>{(amount+discount).toFixed(2)}</b></>}{selectedParty&&<> · رصيد الطرف: <b>{selectedParty.balance.toFixed(2)} ₪</b></>}{paymentMethod==='cash'&&' · الصندوق الرئيسي'}</div>
    {quickError&&<div role="alert" className="qv-wide qv-error">{quickError}</div>}
   </QuickVoucherFrame>;
   return (
-    <div className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 overflow-y-auto">
-      <div className="bg-white rounded-xl max-w-2xl w-full p-5 shadow-2xl border border-slate-200 max-h-[92vh] overflow-y-auto my-auto text-right font-sans">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-slate-200 mb-4">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center">
-              <Receipt className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="font-bold text-sm text-slate-900">
-                {voucherToEdit ? 'عرض سند الصرف المعتمد' : paymentTarget==='supplier'?'تحرير سند صرف جديد للمورد':paymentTarget==='customer'?'تحرير سند صرف جديد للعميل':paymentTarget==='employee'?'صرف سلفة موظف':'سداد مصروف مستحق'}
-              </h3>
-              <p className="text-[10px] text-slate-400 font-light">
-                {hasOfficialPaymentVoucher?'سند صرف رسمي برقم PAY مع خيارات الصندوق والطباعة':'نفس الشاشة، مع الترحيل المحاسبي من مسار السلف أو المصروفات المعتمد'}
-              </p>
-            </div>
-          </div>
-
-          {onSwitchVoucherType&&<button type="button" onClick={onSwitchVoucherType} className="rounded bg-emerald-700 px-3 py-2 text-xs font-bold text-white shrink-0">سند قبض</button>}
-          <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-100 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {!voucherToEdit&&<label className="flex items-center gap-2 text-xs font-bold">نوع المستفيد {targetPicker}</label>}
-          {/* Voucher Sequential Serial Box */}
-          <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Lock className="w-4 h-4 text-slate-400" />
-              <div>
-                <span className="text-xs font-bold text-slate-800 block">{hasOfficialPaymentVoucher?'رقم سند الصرف التسلسلي (غير قابل للتكرار):':'المرجع المحاسبي الآلي:'}</span>
-                <span className="text-[9px] text-slate-400 font-light">{hasOfficialPaymentVoucher?'ترميز PAY يصدر بعد تأكيد الحفظ على الخادم':'حفظ المسار المعتمد دون اختلاق سند PAY أو قيد مكرر'}</span>
-              </div>
-            </div>
-
-            <div className="font-mono text-sm font-black bg-white border border-rose-200 text-rose-800 px-3 py-1 rounded-md shadow-2xs">
-              {hasOfficialPaymentVoucher?previewVoucherNumber:paymentTarget==='employee'?'سلفة موظف':'سداد مستحق'}
-            </div>
-          </div>
-
-          {/* Supplier Selection & Balance Indicator */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <div className="flex flex-col">
-              <label className="block text-slate-700 font-bold mb-1">
-                {recipientLabel} <span className="text-rose-500">*</span>
-              </label>
-              {recipientOptions}
-              <span className="text-[10px] text-slate-500 mt-1">
-                {paymentTarget==='supplier'
-                  ? 'الموردون المسجلون: '+options.length+' (المورد النقدي ظاهر للاطلاع فقط؛ لا سند ذمة عليه)'
-                  : paymentTarget==='customer'
-                  ? 'العملاء المسجلون: '+options.length
-                  : paymentTarget==='employee'
-                  ? 'الموظفون المسجلون: '+options.length
-                  : 'المصروفات المستحقة: '+options.length}
-              </span>
-            </div>
-
-            <div>
-              <label className="block text-slate-700 font-medium mb-1">تاريخ الصرف:</label>
-              <div className="relative">
-                <DateInput required value={voucherDate} onChange={e => setVoucherDate(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-mono focus:bg-white focus:ring-2 focus:ring-rose-500"
-                />
-              </div>
-            </div>
-          </div>
-
-          {!!linkedOptions.length&&<label className="block text-xs font-bold">ربط السداد بفاتورة شراء أجنبية{purchasePicker}</label>}
-          {/* Live Balance Notice for Selected Supplier */}
-          {selectedParty && (
-            <div className={`p-2.5 rounded-lg border text-xs flex items-center justify-between ${
-              selectedParty.balance < 0
-                ? 'bg-amber-50 border-amber-200 text-amber-900'
-                : selectedParty.balance > 0
-                ? 'bg-blue-50 border-blue-200 text-blue-900'
-                : 'bg-emerald-50 border-emerald-200 text-emerald-900'
-            }`}>
-              <div className="flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-slate-600" />
-                <span>
-                  كود الطرف: <strong className="font-mono">{selectedParty.code}</strong> | هاتف: <span className="font-mono">{selectedParty.phone || '-'}</span>
-                </span>
-              </div>
-
-              <div className="font-bold">
-                {selectedParty.balance < 0 ? (
-                  <span>مستحق للطرف حالياً: <span className="font-mono text-sm text-rose-700">{Math.abs(selectedParty.balance).toLocaleString('ar-SA', { minimumFractionDigits: 2 })} {settings.currency}</span></span>
-                ) : selectedParty.balance > 0 ? (
-                  <span>رصيد دائن لنا: <span className="font-mono text-sm text-blue-700">{selectedParty.balance.toLocaleString('ar-SA', { minimumFractionDigits: 2 })} {settings.currency}</span></span>
-                ) : (
-                  <span className="text-emerald-700">الحساب متسوي خالص (0.00 {settings.currency})</span>
-                )}
-              </div>
-            </div>
-          )}
-
-          {paymentTarget==='employee'&&<div className="rounded border border-blue-200 bg-blue-50 p-2 text-xs text-blue-900">هذا الصرف سلفة موظف قابلة للاسترداد، وليس راتبًا. الرواتب تُصرف من كشوف الرواتب المعتمدة.</div>}
-          {paymentTarget==='expense'&&selectedExpense&&<div className="rounded border border-blue-200 bg-blue-50 p-2 text-xs text-blue-900">المتبقي من المصروف: {Number(selectedExpense.remainingAmount||0).toFixed(2)} {selectedExpense.currency||'ILS'} — سعر الترحيل التاريخي: {selectedExpense.exchangeRate||1}</div>}
-          {/* Amount & Multi-Currency */}
-          <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2.5 text-xs">
-            <div className="flex items-center gap-1.5 text-slate-900 font-bold">
-              <DollarSign className="w-4 h-4 text-rose-600" />
-              <span>{hasOfficialPaymentVoucher?'مبلغ سند الصرف والعملة:':'مبلغ الصرف والعملة:'}</span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <div>
-                <label className="block text-slate-700 font-semibold mb-1 text-[11px]">
-                  المبلغ المنصرف <span className="text-rose-500">*</span>:
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    required
-                    min="0.01"
-                    step="0.01"
-                    value={amount || ''}
-                    onChange={e => setAmount(parseFloat(e.target.value) || 0)}
-                    placeholder="0.00"
-                    className="w-full bg-white border border-slate-300 rounded-md p-2 text-sm font-mono font-black focus:ring-2 focus:ring-rose-500 pr-2 pl-8"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-slate-700 font-semibold mb-1 text-[11px]">العملة:</label>
-                <select
-                  value={currencyCode}
-                  disabled={paymentTarget!=='supplier'||!!linkedPurchase}
-                  onChange={e => handleCurrencyChange(e.target.value)}
-                  className="w-full bg-white border border-slate-300 rounded-md p-2 text-xs font-bold focus:ring-2 focus:ring-rose-500"
-                >
-                  {currencies.map(c => (
-                    <option key={c.code} value={c.code}>
-                      {c.name} ({c.symbol})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-slate-700 font-semibold mb-1 text-[11px]">سعر الصرف مقابل الشيكل:</label>
-                <input
-                  type="number"
-                  step="0.0001"
-                  min="0.0001"
-                  value={exchangeRate}
-                  disabled={paymentTarget==='customer'||paymentTarget==='employee'}
-                  onChange={e => setExchangeRate(parseFloat(e.target.value) || 1.0)}
-                  className="w-full bg-white border border-slate-300 rounded-md p-2 text-xs font-mono font-bold focus:ring-2 focus:ring-rose-500"
-                />
-              </div>
-            </div>
-
-            {currencyCode !== (settings.baseCurrencyCode || 'ILS') && (
-              <div className="text-[11px] text-blue-700 bg-blue-50/70 p-1.5 rounded border border-blue-100 font-medium">
-                المبلغ المعادل بالشيكل الأساسي: <strong className="font-mono">{(amount * exchangeRate).toFixed(2)} {settings.currency}</strong>
-              </div>
-            )}
-          </div>
-
-{paymentTarget==='supplier'&&<div className="grid grid-cols-2 gap-2 text-xs"><label>خصم تسوية المورد (غير مرتبط بصنف)<input type="number" min="0" step=".01" value={discount} disabled={!!linkedPurchase} onChange={e=>setDiscount(Number(e.target.value))} className="w-full rounded border p-2"/></label><div>إجمالي تخفيض الذمة: <b>{(linkedPurchase?amount*(linkedPurchase.exchangeRate||1):(amount+discount)*exchangeRate).toFixed(2)} ₪</b></div></div>}
-          {quickError&&<div role="alert" className="text-red-700 text-xs">{quickError}</div>}
-          {/* Payment Method Selection */}
-          <div className="space-y-2 text-xs">
-            <label className="block text-slate-700 font-bold mb-1">طريقة صرف المبلغ:</label>
-            <div className={supportsCheque?'grid grid-cols-3 gap-2':'grid grid-cols-2 gap-2'}>
-              <button
-                type="button"
-                onClick={() => changeMethod('cash')}
-                className={`p-2.5 rounded-lg border text-center font-bold flex flex-col items-center gap-1 cursor-pointer transition-all ${
-                  paymentMethod === 'cash'
-                    ? 'border-emerald-600 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-500/20'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <DollarSign className="w-4 h-4 text-emerald-600" />
-                <span>نقداً من الصندوق</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => changeMethod('bank_transfer')}
-                className={`p-2.5 rounded-lg border text-center font-bold flex flex-col items-center gap-1 cursor-pointer transition-all ${
-                  paymentMethod === 'bank_transfer'
-                    ? 'border-blue-600 bg-blue-50 text-blue-900 ring-2 ring-blue-500/20'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <Landmark className="w-4 h-4 text-blue-600" />
-                <span>تحويل بنكي / إيداع</span>
-              </button>
-
-              {supportsCheque&&<button
-                type="button"
-                onClick={() => changeMethod('cheque')}
-                className={`p-2.5 rounded-lg border text-center font-bold flex flex-col items-center gap-1 cursor-pointer transition-all ${
-                  paymentMethod === 'cheque'
-                    ? 'border-amber-600 bg-amber-50 text-amber-900 ring-2 ring-amber-500/20'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <CreditCard className="w-4 h-4 text-amber-600" />
-                <span>شيك بنكي مؤجل/حالي</span>
-              </button>}
-            </div>
-          </div>
-
-          {/* Treasury Account Selection */}
-          <div className="text-xs">
-            <label className="block text-slate-700 font-medium mb-1">الخزينة أو الحساب البنكي المسحوب منه:</label>
-            <select
-              value={paymentMethod==='cash'?MAIN_CASH_TREASURY_CODE:treasuryCode}
-              disabled={paymentMethod==='cash'||saving}
-              onChange={e => setTreasuryCode(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-semibold focus:bg-white focus:ring-2 focus:ring-rose-500"
-            >
-              {paymentMethod!=='cash'&&<option value="">اختر الحساب البنكي أو المحفظة</option>}
-              {eligibleTreasuries.map(t => (
-                <option key={t.id} value={t.accountCode}>
-                  {t.name} ({t.type === 'cash' || t.type === 'cash_box' ? 'صندوق نقدي' : 'حساب بنكي / تطبيق'}) - رصيد: {t.balance.toLocaleString('ar-SA', { minimumFractionDigits: 2 })} {settings.currency}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Specific Cheque Fields */}
-          {paymentMethod === 'cheque' && (
-            <div className="bg-amber-50/80 border border-amber-200 rounded-lg p-3 text-xs space-y-2.5">
-              <span className="font-bold text-amber-900 block">بيانات الشيك الصادر:</span>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1 text-[11px]">رقم الشيك:</label>
-                  <input
-                    type="text"
-                    required
-                    value={chequeNumber}
-                    onChange={e => setChequeNumber(e.target.value)}
-                    placeholder="مثال: 001248"
-                    className="w-full bg-white border border-slate-300 rounded-md p-1.5 text-xs font-mono font-bold"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1 text-[11px]">البنك المسحوب عليه:</label>
-                  <input
-                    type="text"
-                    value={chequeBank}
-                    onChange={e => setChequeBank(e.target.value)}
-                    placeholder="بنك فلسطين / البنك العربي"
-                    className="w-full bg-white border border-slate-300 rounded-md p-1.5 text-xs"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1 text-[11px]">تاريخ استحقاق الشيك:</label>
-                  <DateInput required value={chequeDueDate} onChange={e => setChequeDueDate(e.target.value)}
-                    className="w-full bg-white border border-slate-300 rounded-md p-1.5 text-xs font-mono"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Specific Bank Transfer Field */}
-          {paymentMethod === 'bank_transfer' && (
-            <div className="text-xs">
-              <label className="block text-slate-700 font-medium mb-1">رقم الحوالة / المرجع البنكي (اختياري للتوثيق):</label>
-              <input
-                type="text"
-                value={transferReference}
-                onChange={e => setTransferReference(e.target.value)}
-                placeholder="رقم العملية البنكية أو رقم التحويل"
-                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-mono"
-              />
-            </div>
-          )}
-
-          {/* Description / Notes */}
-          <div className="text-xs">
-            <label className="block text-slate-700 font-medium mb-1">البيان والشرح المحاسبي:</label>
-            <textarea
-              rows={2}
-              required={hasOfficialPaymentVoucher}
-              value={description}
-              onChange={e => setDescription(e.target.value)}
-              placeholder={paymentTarget==='employee'?'بيان السلفة':paymentTarget==='expense'?'ملاحظات سداد المصروف':'سبب صرف المبلغ أو سداد الحساب...'}
-              className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs focus:bg-white focus:ring-2 focus:ring-rose-500"
-            />
-          </div>
-
-          {/* Auto-print option */}
-          {!voucherToEdit&&hasOfficialPaymentVoucher && (
-            <div className="flex items-center gap-2 pt-1 text-xs">
-              <input
-                type="checkbox"
-                id="autoPrint"
-                checked={autoPrint}
-                onChange={e => setAutoPrint(e.target.checked)}
-                className="w-4 h-4 text-rose-600 rounded border-slate-300 focus:ring-rose-500 cursor-pointer"
-              />
-              <label htmlFor="autoPrint" className="text-slate-700 font-medium cursor-pointer flex items-center gap-1.5">
-                <Printer className="w-3.5 h-3.5 text-slate-500" />
-                <span>فتح شاشة المعاينة والطباعة مباشرة بمجرد حفظ السند</span>
-              </label>
-            </div>
-          )}
-
-          {/* Footer Actions */}
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-            >
-              إلغاء
-            </button>
-            <button
-              type="submit" disabled={saving}
-              className="px-5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Check className="w-4 h-4" />
-              <span>{voucherToEdit?'التعديل يتطلب تسوية موثقة':paymentTarget==='employee'?'حفظ وصرف السلفة':paymentTarget==='expense'?'سداد المصروف':'حفظ وإصدار سند الصرف'}</span>
-            </button>
-          </div>
-        </form>
+  <div data-payment-voucher-modal="true" className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/55 p-3 text-xs text-slate-800" dir="rtl"
+    onKeyDownCapture={e=>{if(e.key==='Escape'&&!saving){e.stopPropagation();onClose();}}}>
+   <section className="w-full max-w-6xl max-h-[94dvh] overflow-y-auto bg-white border border-slate-300 rounded-2xl shadow-2xl">
+    <header className="flex items-center justify-between gap-3 px-5 py-3 bg-[#163e6a] text-white">
+     <div className="flex items-center gap-2"><Receipt size={20}/>
+      <div><h2 className="font-bold text-base">{voucherToEdit?'عرض سند الصرف المعتمد':'إضافة سند صرف جديد'}</h2>
+       <p className="text-[11px] text-blue-100">المستفيد والمبلغ والحساب البنكي ضمن سند صرف واحد</p></div>
+     </div>
+     <div className="flex items-center gap-2 mr-auto flex-wrap">
+      <span className="rounded bg-blue-950/35 px-3 py-1.5 font-mono text-xs" dir="ltr">{previewVoucherNumber}</span>
+      {onSwitchVoucherType&&<button type="button" disabled={saving} onClick={onSwitchVoucherType}
+        className="rounded bg-emerald-700 px-3 py-2 font-bold text-white">سند قبض</button>}
+      <button type="button" onClick={onClose} aria-label="إغلاق" disabled={saving}
+       className="p-1.5 rounded-lg hover:bg-blue-900/40 disabled:opacity-50"><X size={20}/></button>
+     </div>
+    </header>
+    <div className="p-4 space-y-3 bg-slate-50/70">
+     <div className="grid grid-cols-1 md:grid-cols-[120px_152px_220px_minmax(230px,1fr)_185px] gap-2 items-end">
+      <div><label className={field}>ترقيم السند</label>
+       <input aria-label="ترقيم السند" className={box+' bg-slate-100 font-mono'} dir="ltr" readOnly
+        value={previewVoucherNumber} title="الرقم الرسمي يصدر من الخادم عند الاعتماد"/></div>
+      <div><label className={field}>التاريخ</label>
+       <DateInput required value={voucherDate} onChange={e=>setVoucherDate(e.target.value)}
+        className={box+' font-mono'}/></div>
+      <div><label className={field}>اختيار الجهة</label>
+       <div className="flex bg-white border border-slate-300 rounded-md p-0.5 gap-0.5">
+        {([['customer','عميل'],['employee','موظف'],['supplier','مورد']] as const).map(([target,label])=>
+         <button key={target} type="button" disabled={!!voucherToEdit||saving}
+          onClick={()=>changePaymentTarget(target)}
+          aria-pressed={paymentTarget===target}
+          className={'flex-1 px-2 py-2 rounded text-xs font-bold disabled:opacity-60 '+(paymentTarget===target?'bg-blue-700 text-white':'text-slate-500 hover:bg-slate-100')}>{label}</button>)}
+       </div>
       </div>
+      <div><label className={field}>البحث والمطابقة للاسم</label>{recipientOptions}</div>
+      <div><label className={field}>الاسم الفرعي إن وجد</label>
+       <AutocompleteCombobox
+        key={paymentTarget+'-sub'}
+        items={subPartyOptions} selectedId={subPartyId}
+        value={subPartyOptions.find(i=>i.id===subPartyId)?.name||''}
+        onSelect={item=>selectSubParty(item.id)}
+        entityType="general" showAllOnOpen allowQuickAdd={false}
+        disabled={!subPartyOptions.length||!!voucherToEdit||saving}
+        placeholder={subPartyOptions.length?'اختر الحساب الفرعي':'لا يوجد فرعي'}
+        className="w-full" inputClassName="py-2"/>
+      </div>
+     </div>
+     {paymentTarget==='supplier'&&
+      <div className="text-[11px] text-slate-500">الموردون المسجلون: {options.length}. المورد النقدي الأساسي ظاهر للاطلاع فقط؛ الصرف المباشر يكون للمورد المستحق.</div>}
+     {subPartyId&&paymentTarget==='customer'&&
+      <div role="status" className="text-amber-800 border border-amber-200 rounded bg-amber-50 p-2">العميل الفرعي ظاهر للمراجعة، لكن سند صرف العميل الفرعي غير معتمد في مسار الترحيل الحالي؛ لن تُنقل ذمته إلى الأصل دون تسوية موثقة.</div>}
+     {paymentTarget==='employee'&&
+      <div className="text-[11px] text-blue-700">صرف الموظف من هذه الشاشة سلفة قابلة للاسترداد. صرف الراتب يكون من مسير الرواتب المعتمد.</div>}
+     <div><label className={field}>ملاحظة سند الصرف</label>
+      <input className={box} value={description} onChange={e=>setDescription(e.target.value)}
+       placeholder="سبب الصرف أو تسوية الحساب..."/></div>
+     {!!linkedOptions.length&&paymentTarget==='supplier'&&
+      <div><label className={field}>ربط السداد بفاتورة شراء أجنبية</label>{purchasePicker}</div>}
+     <div className="grid grid-cols-2 md:grid-cols-[1fr_1fr_1fr_1fr_1.4fr] gap-2 items-end">
+      <div><label className={field}>العملة</label>
+       <select className={box} value={currencyCode}
+        disabled={paymentTarget!=='supplier'||!!linkedPurchase||saving}
+        onChange={e=>handleCurrencyChange(e.target.value)}>
+        {currencies.map(c=><option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}
+       </select></div>
+      <div><label className={field}>سعر الصرف</label>
+       <input className={box+' font-mono'} type="number" min="0.0001" step="any"
+        disabled={paymentTarget!=='supplier'||!!linkedPurchase||saving} value={exchangeRate}
+        onChange={e=>setExchangeRate(Number(e.target.value)||1)}/></div>
+      <div><label className={field}>المبلغ</label>
+       <input aria-label="مبلغ الصرف" className={box+' font-mono text-blue-800 font-bold text-base'}
+        type="number" min="0.01" step="0.01" inputMode="decimal" disabled={!!voucherToEdit||saving}
+        value={amount||''} placeholder="0.00" onChange={e=>setAmount(Number(e.target.value)||0)}/></div>
+      <div><label className={field}>خصم</label>
+       <input aria-label="خصم تسوية" className={box+' font-mono'}
+        type="number" min="0" step="0.01"
+        disabled={paymentTarget!=='supplier'||!!linkedPurchase||saving||!!voucherToEdit}
+        value={paymentTarget==='supplier'?discount:0} onChange={e=>setDiscount(Number(e.target.value)||0)}/></div>
+      <div className="rounded-md bg-blue-50 border border-blue-200 px-3 py-2">
+       <span className="block text-[11px] text-blue-800 font-semibold">باقي الرصيد المتوقع بعد الصرف</span>
+       <span data-testid="payment-balance-after" className="font-bold text-sm tabular-nums text-blue-950">
+        {balanceAfter===null?'—':balanceAfter.toFixed(2)+' '+(paymentTarget==='expense'?currencyCode:'₪')}
+       </span>
+      </div>
+     </div>
+     <div className="border border-slate-200 bg-white rounded-lg p-3">
+      <div className="grid grid-cols-1 md:grid-cols-[minmax(200px,1fr)_minmax(210px,1.2fr)_minmax(210px,1fr)_minmax(160px,.9fr)] gap-3 items-end">
+       <fieldset className="flex gap-4 items-center min-h-[38px]" aria-label="طريقة الصرف">
+        <legend className={field}>طريقة الصرف</legend>
+        <label className="flex items-center gap-2 font-bold text-emerald-800 cursor-pointer">
+         <input type="radio" name="voucher-disbursement-route" checked={paymentMethod==='cash'}
+          disabled={saving||!!voucherToEdit} onChange={()=>changeMethod('cash')}/>نقدًا
+        </label>
+        <label className="flex items-center gap-2 font-bold text-blue-800 cursor-pointer">
+         <input type="radio" name="voucher-disbursement-route" checked={paymentMethod==='bank_transfer'}
+          disabled={saving||!!voucherToEdit} onChange={()=>changeMethod('bank_transfer')}/>بنكي
+        </label>
+        {supportsCheque&&<label className="flex items-center gap-2 font-bold text-amber-800 cursor-pointer">
+         <input type="radio" name="voucher-disbursement-route" checked={paymentMethod==='cheque'}
+          disabled={saving||!!voucherToEdit} onChange={()=>changeMethod('cheque')}/>شيك
+        </label>}
+       </fieldset>
+       <div><label className={field}>تحديد الصندوق / الحساب البنكي</label>
+        <select aria-label="تحديد الصندوق" value={paymentMethod==='cash'?MAIN_CASH_TREASURY_CODE:treasuryCode}
+         disabled={paymentMethod==='cash'||saving||!!voucherToEdit}
+         onChange={e=>setTreasuryCode(e.target.value)} className={box+' disabled:bg-slate-100'}>
+         {paymentMethod!=='cash'&&<option value="">اختر الحساب البنكي</option>}
+         {eligibleTreasuries.map(t=><option key={t.id} value={t.accountCode}>
+          {t.accountCode} — {t.name}
+         </option>)}
+        </select>
+       </div>
+       <div><label className={field}>ملاحظة الصرف</label>
+        <input className={box} value={paymentNote} disabled={saving||!!voucherToEdit}
+         onChange={e=>setPaymentNote(e.target.value)}
+         placeholder="تفاصيل الدفع أو بيانات المستلم"/></div>
+       <div><label className={field}>{paymentMethod==='cheque'?'مرجع خصم البنك *':'رقم الإيصال'}</label>
+        <input aria-label="رقم الإيصال" className={box+' font-mono'} value={receiptNumber}
+         disabled={saving||!!voucherToEdit}
+         onChange={e=>setReceiptNumber(e.target.value)}
+         placeholder={paymentMethod==='cheque'?'مرجع كشف البنك بعد خصم الشيك':'المرجع الخارجي (اختياري)'}/></div>
+      </div>
+      {supportsCheque&&paymentMethod==='cheque'&&
+       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3 rounded-md border border-amber-200 bg-amber-50 p-3">
+        <div><label className={field}>رقم الشيك *</label>
+         <input className={box} value={chequeNumber} required
+          onChange={e=>setChequeNumber(e.target.value)} placeholder="رقم الشيك الصادر"/></div>
+        <div><label className={field}>البنك المسحوب عليه *</label>
+         <input className={box} value={chequeBank} required
+          onChange={e=>setChequeBank(e.target.value)}/></div>
+        <div><label className={field}>تاريخ الاستحقاق *</label>
+         <DateInput className={box} value={chequeDueDate} required onChange={e=>setChequeDueDate(e.target.value)}/></div>
+        <label className="md:col-span-3 flex gap-2 items-center text-[11px] text-amber-900 font-semibold">
+         <input type="checkbox" checked={chequeClearedConfirmed} onChange={e=>setChequeClearedConfirmed(e.target.checked)}/>
+         أؤكد أن البنك خصم قيمة الشيك فعلًا، وليس شيكًا صادرًا مؤجلًا
+        </label>
+        <p className="md:col-span-3 text-[11px] text-amber-900">الشيكات المؤجلة تحتاج دورة إصدار واستحقاق وصرف مستقلة. لا يُخصم البنك بمجرد تحرير الشيك.</p>
+       </div>}
+     </div>
+     <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-100 border border-slate-200 p-2.5 rounded-md text-xs">
+      <span>المستفيد: <b>{effectiveParty?.name||selectedEmployee?.name||selectedExpense?.beneficiary||'لم يتم الاختيار'}</b></span>
+      <span>المبلغ المنصرف: <b>{Number(amount||0).toFixed(2)} {currencyCode}</b></span>
+      <span>الخصم: <b>{paymentTarget==='supplier'?discount.toFixed(2):'0.00'} {currencyCode}</b></span>
+      <span>المتبقي: <b>{balanceAfter===null?'—':balanceAfter.toFixed(2)}</b></span>
+     </div>
+     {quickError&&<div role="alert" className="bg-rose-50 border border-rose-200 text-rose-700 rounded p-2.5 font-semibold">{quickError}</div>}
+     <div className="text-[11px] text-slate-500">رقم PAY يُخصّص عند الحفظ المعتمد فقط. الطباعة وPDF لا يعيدان تسجيل الصرف. الحساب النقدي المحمي لا تُسدد عليه ذمم.</div>
     </div>
+    <footer className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-white border-t border-slate-200">
+     <button type="button" onClick={onClose} disabled={saving}
+      className="px-5 py-2.5 rounded-md border border-slate-300 font-bold bg-white hover:bg-slate-100 disabled:opacity-50">إلغاء</button>
+     <div className="flex flex-wrap items-center gap-2">
+      <button type="button" disabled={saving||!!voucherToEdit}
+       onClick={()=>void quickSubmit('save')}
+       className="px-5 py-2.5 rounded-md bg-emerald-700 text-white font-bold disabled:opacity-50">
+       {saving?'جارٍ الحفظ…':'حفظ'}</button>
+      <button type="button" disabled={saving||(!hasOfficialPaymentVoucher&&!voucherToEdit)}
+       title={!hasOfficialPaymentVoucher?'يُتاح للسند الرسمي PAY بعد الترحيل؛ الموظف يُسجل سلفة دون رقم PAY':''}
+       onClick={()=>void quickSubmit('print')}
+       className="px-5 py-2.5 rounded-md bg-blue-100 text-blue-800 font-bold disabled:opacity-50">
+       حفظ وطباعة</button>
+      <button type="button" disabled={saving||(!hasOfficialPaymentVoucher&&!voucherToEdit)}
+       title={!hasOfficialPaymentVoucher?'حفظ PDF الرسمي غير متاح لمسار السلفة أو المصروفات':''}
+       onClick={()=>void quickSubmit('pdf')}
+       className="px-5 py-2.5 rounded-md bg-slate-900 text-white font-bold disabled:opacity-50">
+       حفظ PDF</button>
+     </div>
+    </footer>
+   </section>
+  </div>
   );
 };
