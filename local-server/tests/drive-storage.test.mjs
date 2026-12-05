@@ -58,7 +58,12 @@ test('attachment registration contains metadata, not binary; private download ch
   }};
   await recordUploadedAttachment(pool,'lobnan_main',
     {id:'known_file_123',name:'sample.pdf',mime:'application/pdf',size:4},'user-1');
-  assert.deepEqual(inserted,['lobnan_main','known_file_123','sample.pdf','application/pdf',4,'user-1']);
+  assert.deepEqual(inserted,['lobnan_main','known_file_123','sample.pdf','application/pdf',4,'user-1',null]);
+  await recordUploadedAttachment(pool,'lobnan_main',
+    {id:'new_file_123',name:'design.psd',mime:'application/octet-stream',size:7,
+      driveAccountEmail:'new-owner@gmail.com'},'user-2');
+  assert.deepEqual(inserted,['lobnan_main','new_file_123','design.psd',
+    'application/octet-stream',7,'user-2','new-owner@gmail.com']);
   assert.equal((await findUploadedAttachment(pool,'lobnan_main','known_file_123')).file_id,'known_file_123');
   assert.equal(await findUploadedAttachment(pool,'lobnan_main','unknown_file'),null);
 });
