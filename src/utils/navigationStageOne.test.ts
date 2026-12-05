@@ -45,6 +45,7 @@ test('eight desktop sections and mobile sections contain every original option i
   assert.deepEqual(Object.keys(a),sections);
   assert.deepEqual(new Set(Object.keys(b)),new Set(sections));
   assert.match(mobile,/const order = \['control_panel_menu', 'sales_menu', 'purchases_expenses_menu', 'items_menu', 'finance_accounting_menu', 'hr_menu', 'reports_menu', 'settings_menu'\]/);
+  assert.match(mobile,/\.\.\.section\.items\.slice\(0,6\), staffReport, \.\.\.section\.items\.slice\(6\)/);
   for(const section of sections){
     assert.deepEqual(a[section],expected[section],'Desktop section: '+section);
     assert.deepEqual(b[section],expected[section],'Mobile section: '+section);

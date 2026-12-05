@@ -513,7 +513,7 @@ export const MobileNavigationModal: React.FC<MobileNavigationModalProps> = ({
       ...section,
       items: (section.id === 'hr_menu'
         ? section.items.filter(item => item.id !== 'report_employee_statement')
-        : section.id === 'reports_menu' && staffReport ? [...section.items, staffReport] : section.items)
+        : section.id === 'reports_menu' && staffReport ? [...section.items.slice(0,6), staffReport, ...section.items.slice(6)] : section.items)
         .filter(item => (!item.adminOnly || currentUser?.roleId === 'role-admin' || currentUser?.id === 'usr-1' || currentUser?.roleName === 'مدير النظام') && (!item.perm || hasPermission(item.perm as any))),
     }))
     .filter(section => section.items.length > 0)
