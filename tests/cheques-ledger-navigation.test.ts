@@ -49,7 +49,7 @@ test('actual React cheque screen renders without adding financial movement on mo
  assert.match(html,/تسجيل شيك جديد/);
  assert.match(html,/شيكات بالخزنة|بالخزنة/);
  assert.match(html,/مودعة غير محصّلة/);
- assert.match(html,/مظهّرة للموردين/);
+ assert.match(html,/مظهّرة للأطراف/);
  assert.match(html,/صادرة غير مصروفة/);
  assert.match(html,/لا تُضاف الشيكات غير المحصّلة إلى الرصيد البنكي/);
 });
