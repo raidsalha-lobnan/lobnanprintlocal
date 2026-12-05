@@ -32,23 +32,33 @@ try{
     '.invoice-a4-sheet,.purchase-invoice-paper{width:190mm;margin:0 auto}',
     '#footer{background:rgba(0,0,0,.015)}</style></head><body>',
     fixture.html,
-    '<script>window.addEventListener("load",()=>{const get=(sel)=>document.querySelector(sel)?.getBoundingClientRect();',
+    '<script>window.addEventListener("load",()=>{try{const get=(sel)=>document.querySelector(sel)?.getBoundingClientRect();',
     'const p=get("#paper"),f=get("#footer"),s=get("#stamp .official-stamp")||get(".report-stamp-column .official-stamp"),t=get("#stampword")||get(".report-stamp-column .report-stamp-label");',
+    'const stampLabel=document.querySelector("#stampword")||document.querySelector(".report-stamp-column .report-stamp-label");',
+    'const stampLayer=document.querySelector("#stamp")||document.querySelector(".report-stamp-art");',
     'const x={paperHeight:p.height,paperBottom:p.bottom,footerBottom:f.bottom,',
     'footerGap:p.bottom-f.bottom,stampOverlap:s&&t?Math.min(s.bottom,t.bottom)-Math.max(s.top,t.top):null,',
     'labelHeight:t?.height||0,stampHeight:s?.height||0,',
     'centerErrorX:s&&t?Math.abs((s.left+s.width/2)-(t.left+t.width/2)):null,',
-    'centerErrorY:s&&t?Math.abs((s.top+s.height/2)-(t.top+t.height/2)):null};',
-    'let out=document.createElement("pre");out.id="check";out.textContent=JSON.stringify(x);document.body.append(out);});</script>',
+    'centerErrorY:s&&t?Math.abs((s.top+s.height/2)-(t.top+t.height/2)):null,',
+    'labelZ:stampLabel?Number(getComputedStyle(stampLabel).zIndex):null,',
+    'imageZ:stampLayer?Number(getComputedStyle(stampLayer).zIndex):null};',
+    'let out=document.createElement("pre");out.id="check";out.textContent=JSON.stringify(x);document.body.append(out);}catch(e){const err=document.createElement("pre");err.id="check";err.textContent=JSON.stringify({inlineError:String(e),stack:String(e?.stack)});document.body.append(err);}});</script>',
     '</body></html>'].join('');
   fs.writeFileSync(file,html,'utf8');
+  const inlineScript=html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+  if(!inlineScript)throw new Error(fixture.name+' INLINE_SCRIPT_MISSING');
+  const inlineFile=path.join(temp,fixture.name+'-inline.mjs');
+  fs.writeFileSync(inlineFile,inlineScript,'utf8');
+  const syntax=spawnSync(process.execPath,['--check',inlineFile],{encoding:'utf8'});
+  if(syntax.status!==0)throw new Error(fixture.name+' INLINE_SCRIPT_SYNTAX: '+syntax.stderr);
   const run=spawnSync(chrome,['--headless=new','--no-first-run','--disable-extensions',
     '--disable-gpu','--no-sandbox','--virtual-time-budget=1500','--dump-dom',
     '--user-data-dir='+path.join(temp,'profile-'+fixture.name),pathToFileURL(file).href],
     {encoding:'utf8',maxBuffer:10*1024*1024,timeout:25000});
   if(run.error)throw run.error;
   const result=run.stdout.match(/<pre id="check">([^<]+)<\/pre>/);
-  if(!result)throw new Error(fixture.name+' CHROME_DID_NOT_RENDER: '+run.stderr.slice(0,300));
+  if(!result)throw new Error(fixture.name+' CHROME_DID_NOT_RENDER: status='+run.status+' stderr='+run.stderr.slice(0,300)+' dom_tail='+run.stdout.slice(-1300));
   const measurements=JSON.parse(result[1].replaceAll('&quot;','"'));
   console.log('INVOICE_BOTTOM_CHROME '+fixture.name+' '+JSON.stringify(measurements));
   if(measurements.footerGap<0||measurements.footerGap>140)
@@ -59,6 +69,12 @@ try{
        measurements.stampOverlap>=measurements.labelHeight*.90 &&
        measurements.centerErrorX<1 && measurements.centerErrorY<1))
    throw new Error(fixture.name+' STAMP_NOT_CENTERED_ON_WORD: '+
+     JSON.stringify(measurements));
+  // The word must be VISIBLE above the stamp image, not hidden behind
+  // its white background or displayed as a caption under the circle.
+  if(!(Number.isFinite(measurements.labelZ) &&
+       measurements.labelZ>measurements.imageZ))
+   throw new Error(fixture.name+' STAMP_WORD_HIDDEN_BEHIND_IMAGE: '+
      JSON.stringify(measurements));
  }
 }finally{fs.rmSync(temp,{recursive:true,force:true,maxRetries:2,retryDelay:100});}
