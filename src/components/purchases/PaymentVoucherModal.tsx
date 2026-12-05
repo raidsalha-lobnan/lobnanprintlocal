@@ -316,6 +316,9 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     e.preventDefault();
     void quickSubmit(hasOfficialPaymentVoucher&&autoPrint);
   };
+  // The parent may keep this component mounted even when the voucher is closed.
+  // Without this guard its full-screen backdrop blocks every other control.
+  if(!isOpen)return null;
   if(quickTelegram)return <QuickVoucherFrame kind="payment" onClose={onClose} onSwitch={onSwitchVoucherType} footer={<><button type="button" className="qv-save" disabled={saving} onClick={()=>quickSubmit(false)}>حفظ</button>{hasOfficialPaymentVoucher&&<button type="button" className="qv-pdf" disabled={saving} onClick={()=>quickSubmit(true)}>حفظ ومعاينة PDF</button>}</>}>
    {!voucherToEdit&&<Q wide label="نوع المستفيد">{targetPicker}</Q>}
    <Q label="التاريخ"><DateInput aria-label="تاريخ السند" value={voucherDate} onChange={e=>setVoucherDate(e.target.value)}/></Q>
