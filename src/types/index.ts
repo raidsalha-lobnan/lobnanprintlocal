@@ -1,5 +1,51 @@
 export type AccountType = 'asset' | 'liability' | 'equity' | 'revenue' | 'expense';
 
+/** Server-owned cheque identity: one instrument, full immutable event history. */
+export type ChequeStatus =
+  | 'held' | 'deposited' | 'endorsed' | 'collected' | 'endorsed_collected'
+  | 'draft' | 'delivered' | 'paid' | 'returned' | 'cancelled';
+export interface ChequeLifecycleEvent {
+  id:string;
+  kind:string;
+  date:string;
+  actorId:string;
+  at:string;
+  notes?:string;
+  bankReference?:string;
+  toSupplierId?:string;
+}
+export interface ChequeRecord {
+  id:string;
+  serial:string;
+  direction:'incoming'|'outgoing';
+  status:ChequeStatus;
+  location:string;
+  chequeNumber:string;
+  drawerName:string;
+  bankName:string;
+  currency:'ILS';
+  amount:number;
+  dueDate:string;
+  date:string;
+  branchId?:string|null;
+  sourceCustomerId?:string;
+  sourceCustomerName?:string;
+  supplierId?:string;
+  supplierName?:string;
+  holderId?:string|null;
+  holderName?:string;
+  bankTreasuryCode?:string;
+  bankReference?:string;
+  nonTransferable?:boolean;
+  sourceDocumentId?:string|null;
+  clearedAt?:string;
+  returnReference?:string;
+  lastActionId:string;
+  lastUpdatedAt:string;
+  history:ChequeLifecycleEvent[];
+}
+
+
 export interface Account {
   code: string;
   name: string;
@@ -24,7 +70,7 @@ export interface JournalEntry {
   entryNumber: string;
   date: string;
   description: string;
-  referenceType: 'pos_invoice' | 'print_order' | 'purchase' | 'purchase_return' | 'sales_return' | 'manual' | 'expense' | 'receipt' | 'payment' | 'transfer' | 'cogs' | 'clearance';
+  referenceType: 'pos_invoice' | 'print_order' | 'purchase' | 'purchase_return' | 'sales_return' | 'manual' | 'expense' | 'receipt' | 'payment' | 'transfer' | 'cogs' | 'clearance' | 'cheque';
   referenceId?: string;
   lines: JournalEntryLine[];
   createdAt: string;

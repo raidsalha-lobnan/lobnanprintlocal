@@ -592,6 +592,39 @@ export function generateAccountStatement(params: {
     }
   });
 
+  // 6.5 Cheque movement in party statements. A CHQ event is an immutable
+  // standalone settlement, not a duplicate receipt/payment voucher. Only
+  // its 1201/2101 line changes the party; bank and suspense legs are hidden.
+  // Follow the same identity as the central journal, never infer by name.
+  journalEntries.filter(e=>e.referenceType==='cheque').forEach(entry=>{
+    const customerChequeLine=entry.lines.filter(l=>l.accountCode==='1201');
+    const supplierChequeLine=entry.lines.filter(l=>l.accountCode==='2101');
+    const relevant=supplierMode?supplierChequeLine:customerChequeLine;
+    relevant.forEach((line,lIdx)=>{
+      const entityLine=line as typeof line & {counterpartyId?:string;counterpartyType?:string};
+      const who=entityLine.counterpartyId;
+      const inScope=supplierMode?directParty(who):party.isSubCustomer?who===party.id:
+        subCustomerId&&subCustomerId!=='all'?who===subCustomerId:
+        who===party.id||(subCustomerId==='all'&&subCustomers.some(p=>p.id===who&&subCustomerParentId(p)===party.id));
+      if(!who||!inScope)return;
+      const raw=(entry as JournalEntry & {chequeNumber?:string;chequeActionId?:string});
+      const ref=entry.entryNumber.replace(/^JE-/,'').replace(/-\d{2}$/,'');
+      allTx.push({
+        id:entry.id+'-'+who+'-'+lIdx,date:entry.date,
+        refNum:ref,createdAt:entry.createdAt,
+        type:'journal',category:line.debit>0?(supplierMode?'disbursement':'withdrawal'):'receipt',
+        typeLabel:line.debit>0?'تسوية شيك / إعادة ذمة':'استلام أو رجوع شيك',
+        description:entry.description,
+        voucherNotes:'حركة شيك موثقة: '+entry.entryNumber,
+        paymentMethod:'cheque',
+        paymentMethodLabel:'شيك — دفتر الشيكات',
+        chequeNumber:raw.chequeNumber,
+        accountCode:line.accountCode,
+        debit:Number(line.debit||0),credit:Number(line.credit||0)
+      });
+    });
+  });
+
   // 7. Journal Entries (قيد اليومية العامة)
   // Only include manual journal entries to prevent duplicating automatic system entries
   journalEntries.filter(e => !e.referenceType || e.referenceType === 'manual').forEach(entry => {

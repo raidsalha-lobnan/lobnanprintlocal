@@ -11,8 +11,8 @@ const read=(file:string)=>readFileSync(new URL('../'+file,import.meta.url),'utf8
 const matchNames=(part:string)=>[...part.matchAll(/'([A-Za-z]+)'/g)].map(m=>m[1]).sort();
 const expected=Object.keys(SYNC_ENTITY_LABELS).sort();
 
-test('every one of the 28 business entity types has a synchronized local, server and UI route',()=>{
-  assert.equal(expected.length,28);
+test('every one of the 30 business entity types has a synchronized local, server and UI route',()=>{
+  assert.equal(expected.length,30);
   const typeSource=read('src/sync-next/types.ts')
     .split('export type EntityName =')[1].split('export type JsonValue')[0];
   const serverSource=read('local-server/sync-domain.mjs')
@@ -36,7 +36,7 @@ test('every one of the 28 business entity types has a synchronized local, server
   assert.ok(expected.includes('dailyEntrySheets'));
 });
 
-test('all 28 entity changes survive closing/reopening the local database until the server ACK',async()=>{
+test('all 30 entity changes survive closing/reopening the local database until the server ACK',async()=>{
   const workspace='all-entities-'+crypto.randomUUID();
   const namespace='all-entities-durable-'+crypto.randomUUID();
   const first=new LocalSyncDb(workspace,namespace);
@@ -46,7 +46,7 @@ test('all 28 entity changes survive closing/reopening the local database until t
     value:{id:'local-'+e+'-'+i,label:'persisted-'+e}
   }));
   const command=await first.enqueue(changes);
-  assert.equal(command.changes.length,28);
+  assert.equal(command.changes.length,30);
   await first.close();
 
   const second=new LocalSyncDb(workspace,namespace);

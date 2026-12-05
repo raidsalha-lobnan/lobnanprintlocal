@@ -6,6 +6,8 @@ export const SYNC_ENTITY_LABELS:Record<EntityName,string>={
   parties:'العملاء والموردون والجهات',
   inventory:'الأصناف والمخزون',
   vouchers:'سندات القبض والصرف',
+  cheques:'دفتر الشيكات الواردة والصادرة',
+  chequeActions:'أحداث وحالات الشيكات المعتمدة',
   purchases:'فواتير المشتريات',
   purchaseReturns:'مردودات المشتريات',
   salesReturns:'مردودات المبيعات',

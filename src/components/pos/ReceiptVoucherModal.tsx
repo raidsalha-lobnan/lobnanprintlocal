@@ -35,7 +35,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
  const {parties,employees,treasuries,currencies,settings,createReceiptVoucherAtomic,
   amendReceiptVoucher,setSelectedVoucherForPrint,
   invoices,vouchers,journalEntries,purchases,purchaseReturns,salesReturns,
-  printOrders,debtClearings}=useAccounting();
+  printOrders,debtClearings,setActiveTab}=useAccounting();
  const [targetType,setTargetType]=useState<TargetType>('customer');
  const [partyId,setPartyId]=useState('');
  const [subName,setSubName]=useState('');
@@ -483,6 +483,15 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
       <input type="checkbox" checked={chequeClearedConfirmed} onChange={e=>setChequeClearedConfirmed(e.target.checked)}/>
       تأكيد أن قيمة الشيك أُودعت وحُصّلت بالفعل في الحساب البنكي (لا تستخدم للشيكات تحت التحصيل)
      </label>
+    </div>}
+    {paymentRoute==='cheque'&&<div role="note" className="flex flex-wrap gap-2 items-center justify-between rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900">
+     <span>هذا النموذج للشيك <b>المحصّل فعلًا</b> فقط. الشيك الوارد والمؤجل يسجل في دفتر الشيكات دون زيادة البنك.</span>
+     <button type="button" disabled={saving} className="rounded bg-blue-700 px-3 py-2 font-bold text-white"
+      onClick={()=>{
+       if(window.confirm('الانتقال إلى دفتر الشيكات سيغلق سند القبض الحالي دون حفظ بياناته. هل تريد المتابعة؟')){
+        onClose();setActiveTab('cheques');
+       }
+      }}>تسجيل شيك وارد/مؤجل في الدفتر</button>
     </div>}
     <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-100 border border-slate-200 p-2.5 rounded-md">
      <span className="font-semibold text-slate-600">طريقة القبض:

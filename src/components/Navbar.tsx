@@ -390,8 +390,14 @@ export const Navbar: React.FC = () => {
           badgeColor: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
         },
         {
+          id: 'cheques',
+          label: '4. دفتر الشيكات والمقاصة البنكية',
+          sublabel: 'شيكات واردة وصادرة ومظهرة واستحقاقات ومقاصة وتحويلات',
+          icon: BookOpenCheck
+        },
+        {
           id: 'debt_clearing',
-          label: '4. المقاصة والتحويل بين الحسابات',
+          label: '5. المقاصة والتحويل بين الحسابات',
           sublabel: 'تحويل الأرصدة بين العملاء والموردين والموظفين بقيد آلي',
           icon: ArrowRightLeft
         },
@@ -625,6 +631,7 @@ export const Navbar: React.FC = () => {
           case 'payment_vouchers':
           case 'expenses':
           case 'debt_clearing':
+          case 'cheques':
           case 'treasuries':
             reqPerm = 'view_accounting';
             break;
@@ -672,7 +679,7 @@ export const Navbar: React.FC = () => {
     if (section.id === 'purchases_expenses_menu' && ['purchases', 'purchases_suppliers', 'purchases_invoices', 'purchases_returns', 'payment_vouchers', 'expenses'].includes(activeTab)) return true;
     if (section.id === 'items_menu' && ['inventory', 'warehouses'].includes(activeTab)) return true;
     if (section.id === 'hr_menu' && ['employees', 'employees_adjustments', 'employees_payroll'].includes(activeTab)) return true;
-    if (section.id === 'finance_accounting_menu' && ['warehouses', 'treasuries', 'debt_clearing', 'accounting'].includes(activeTab)) return true;
+    if (section.id === 'finance_accounting_menu' && ['warehouses', 'treasuries', 'cheques', 'debt_clearing', 'accounting'].includes(activeTab)) return true;
     if (section.id === 'reports_menu' && (activeTab === 'reports' || activeTab.startsWith('report_'))) return true;
     if (section.id === 'settings_menu' && (activeTab === 'settings' || activeTab.startsWith('settings_') || activeTab === 'users_permissions' || activeTab === 'branches' || activeTab === 'audit_log' || activeTab === 'sync_statement' || activeTab === 'sync_audit')) return true;
     return section.items.some(item => item.id === activeTab);

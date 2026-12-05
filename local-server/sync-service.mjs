@@ -34,6 +34,7 @@ import {assertTreasuryCodeIdentity,assertUniqueTreasuryCode} from './treasury-co
 import {validateNewFinancialTreasuries} from './treasury-routing-guard.mjs';
 import {postNewCustomerReceipt} from './atomic-receipt-posting.mjs';
 import {postNewSupplierPayment} from './atomic-supplier-payment.mjs';
+import {postChequeAction} from './cheque-posting.mjs';
 import {guardSupplierHierarchy} from './cash-supplier.mjs';
 import {guardCashCustomerCreation} from './permanent-cash-parties.mjs';
 import {synchronizeAtomicSaleAccountCards} from './atomic-pos-account-cache.mjs';
@@ -112,6 +113,9 @@ export class SyncService {
     validateAtomicInvoicePosting(command);
     if(command.miniSaleSettlement===true&&trustedMiniSale!==true)throw new InputError('MINI_SALE_SETTLEMENT_REQUIRES_SERVER',403);
     const internalReceipt=c=>c?.entity==='vouchers'&&((trustedMiniSale===true&&command.miniSaleSettlement===true&&invoiceVoucherOrigin(c.value)==='sale'&&c.value.relatedDocId===command.atomicInvoiceId)||(authorizedRevisionInvoiceId&&invoiceVoucherOrigin(c.value)==='revision'&&c.value.relatedDocId===authorizedRevisionInvoiceId));
+    if(command.changes.some(c=>c.entity==='chequeActions')&&
+      (command.changes.length!==1||command.changes[0].entity!=='chequeActions'))
+      throw new InputError('CHEQUE_SINGLE_ACTION_REQUIRED',422);
     const hash=fingerprint(command);
     // Only the internal, already-authorized Telegram purchase worker may
     // reconcile legacy warehouse presentation maps after a true stock receipt.
@@ -162,6 +166,10 @@ export class SyncService {
       for(const change of command.changes) {
         const previous=await client.query('SELECT version,value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',[workspace,change.entity,change.id]);
         const old=previous.rows[0]; const actual=old?Number(old.version):0;
+        if(change.entity==='journalEntries'&&old?.value?.referenceType==='cheque')
+          throw new InputError('CHEQUE_JOURNAL_SERVER_ONLY',403);
+        if(change.entity==='accounts'&&['1135','1136','1137','2185','2186'].includes(old?.value?.code))
+          throw new InputError('CHEQUE_SUSPENSE_ACCOUNT_SERVER_ONLY',403);
         if(change.entity==='vouchers'){
           if(actual>0&&isInvoicePaymentEvidence(old?.value)&&!isDeepStrictEqual(old.value,change.value)&&!isTrustedDeletion(trustedInvoiceDeletion,change))throw new InputError('INVOICE_PAYMENT_EVIDENCE_REQUIRES_SOURCE_DOCUMENT',409);
           const origin=invoiceVoucherOrigin(change.value);
@@ -220,6 +228,14 @@ export class SyncService {
         val=applyReturnClaim(change,val,returnClaim);
         if(['salesReturns','purchaseReturns'].includes(change.entity)&&old?.value?.postingVersion===2&&!cashierRevisionDoc&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_RETURN_IMMUTABLE',409);
         if(change.entity==='treasuries'){
+          // The source of truth for cleared cheque treasury movements is the
+          // server-side lifecycle adapter. Do not let ordinary treasury-sync
+          // updates remove/alter these or forge a fresh cheque bank credit.
+          const priorChequeTransactions=(old?.value?.transactions||[]).filter(t=>t.referenceType==='cheque');
+          const proposedChequeTransactions=(val?.transactions||[]).filter(t=>t.referenceType==='cheque');
+          if(priorChequeTransactions.some(t=>!proposedChequeTransactions.some(x=>x.id===t.id&&isDeepStrictEqual(x,t)))||
+             proposedChequeTransactions.some(t=>!priorChequeTransactions.some(x=>x.id===t.id&&isDeepStrictEqual(x,t))))
+            throw new InputError('CHEQUE_BANK_EVIDENCE_SERVER_ONLY',403);
           val=preserveConfirmedPurchaseTransactionNumbers(old?.value,val);
           const revisionBefore=(old?.value?.transactions||[]).filter(t=>t.cashierRevisionId);
           const revisionAfter=(val?.transactions||[]).filter(t=>t.cashierRevisionId);
@@ -465,6 +481,9 @@ export class SyncService {
         }
         if(change.entity==='vouchers'&&actual===0&&val?.type==='payment'&&val.voucherNumber==='AUTO-PAYMENT'){
           if(val.partyType==='customer')await postNewCustomerPayment(client,workspace,val,applied);else await postNewSupplierPayment(client,workspace,val,applied);
+        }
+        if(change.entity==='chequeActions'&&actual===0){
+          await postChequeAction(client,workspace,val,actorId,applied);
         }
       }
       // Project the four (or more) GL account cards from authoritative posted

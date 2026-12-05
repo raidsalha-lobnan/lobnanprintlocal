@@ -26,13 +26,14 @@ export async function createUnifiedDataLayer(workspaceId:string){
     'invoices','parties','inventory','vouchers','purchases','purchaseReturns','salesReturns',
     'accounts','treasuries','treasuryTransactions','employees','employeeAdvances',
     'employeeDeductions','employeeIncentives','payrollSheets','journalEntries','expenses',
-    'stockMovements','printOrders','debtClearings','companies','branches','warehouses',
+    'stockMovements','printOrders','debtClearings','cheques','chequeActions','companies','branches','warehouses',
     'warehouseOperations','roles','users','dailyEntrySheets','settings']);
   const unregister=registerLocalRepositoryWriter(async(operation,ref,payload,options)=>{
     const segments=String(ref?.path||'').split('/');
     if(segments.length!==2)return false;
     const entity=segments[0]==='journals'?'journalEntries':segments[0];
     if(!supported.has(entity))return false;
+    if(entity==='cheques')throw new Error('CHEQUE_SNAPSHOTS_ARE_SERVER_OWNED');
     if(secureLoginEnabled() && (entity==='users'||entity==='roles'))
       throw new Error('USER_AND_ROLE_MANAGEMENT_REQUIRES_SERVER_ADMIN_API');
     const id=segments[1];

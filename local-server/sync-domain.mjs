@@ -3,7 +3,7 @@ export const ENTITIES = new Set([
 'invoices','parties','inventory','vouchers','purchases','purchaseReturns','salesReturns',
 'accounts','treasuries','treasuryTransactions','employees','employeeAdvances',
 'employeeDeductions','employeeIncentives','payrollSheets','journalEntries','expenses',
-'stockMovements','printOrders','debtClearings','companies','branches','warehouses',
+'stockMovements','printOrders','debtClearings','cheques','chequeActions','companies','branches','warehouses',
 'warehouseOperations','roles','users','dailyEntrySheets','settings']);
 export class InputError extends Error { constructor(message, status=422, detail=null) { super(message);this.status=status;this.detail=detail; } }
 export const validId = v => typeof v==='string' && v.length>0 && v.length<=180 && !/[\/\u001f]/.test(v);
@@ -20,6 +20,19 @@ export function validateCommand(cmd, workspace, trustedInvoiceDeletion=null) {
     if (c.value !== null && (typeof c.value!=='object' || Array.isArray(c.value) || !c.value))
       throw new InputError('INVALID_RECORD');
     if (c.value && c.value.id!=null && c.value.id!==c.id) throw new InputError('RECORD_ID_MISMATCH');
+    // Cheques are exclusively derived by the domain server. Clients submit
+    // immutable action commands, never cheque balances or snapshots.
+    if(c.entity==='cheques')throw new InputError('CHEQUE_SNAPSHOT_SERVER_ONLY',403);
+    if(c.entity==='chequeActions'&&
+       (c.expectedVersion!==0||c.value===null||c.value.id!==c.id||
+        !/^[a-zA-Z0-9_-]{1,180}$/.test(c.value.chequeId||'')))
+      throw new InputError('CHEQUE_ACTION_CREATE_ONLY',403);
+    if(c.entity==='journalEntries'&&c.value?.referenceType==='cheque')
+      throw new InputError('CHEQUE_JOURNAL_SERVER_ONLY',403);
+    if(c.entity==='treasuryTransactions'&&c.value?.referenceType==='cheque')
+      throw new InputError('CHEQUE_TREASURY_TRANSACTION_SERVER_ONLY',403);
+    if(c.entity==='accounts'&&['1135','1136','1137','2185','2186'].includes(c.value?.code))
+      throw new InputError('CHEQUE_SUSPENSE_ACCOUNT_SERVER_ONLY',403);
     const key=c.entity+'\u001f'+c.id;
     if (seen.has(key)) throw new InputError('DUPLICATE_RECORD_IN_COMMAND');
     seen.add(key);

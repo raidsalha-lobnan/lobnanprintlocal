@@ -23,6 +23,8 @@ const PERMISSIONS={
   accounts:['view_accounting'],
   journalEntries:['view_accounting'],
   vouchers:['view_accounting'],
+  cheques:['view_accounting'],
+  chequeActions:['view_accounting'],
   treasuries:['view_accounting'],
   treasuryTransactions:['view_accounting'],
   expenses:['view_accounting'],
@@ -41,7 +43,7 @@ const PERMISSIONS={
 };
 const FINANCIAL_ENTITIES=new Set([
   'invoices','vouchers','journalEntries','purchases','purchaseReturns',
-  'salesReturns','expenses','stockMovements','treasuryTransactions','debtClearings'
+  'salesReturns','expenses','stockMovements','treasuryTransactions','debtClearings','cheques','chequeActions'
 ]);
 const GLOBAL_ENTITIES=new Set(['settings','users','roles','companies','branches','accounts','parties','inventory','warehouses']);
 
@@ -99,7 +101,15 @@ export async function resolveAccess(pool,workspace,profile,initialAdminId=''){
 
   function canChange(entity,value,previous){
     if(!Object.prototype.hasOwnProperty.call(PERMISSIONS,entity))return false;
-    if(entity==='users'||entity==='roles')return false;
+    if(entity==='users'||entity==='roles'||entity==='cheques')return false;
+    if(entity==='chequeActions'&&(
+      previous!==null||!value||!can('view_accounting')||!can('add')||
+      !(['receive'].includes(value.kind)
+        ?can('create_receipt')
+        :['issue','deliver','endorse'].includes(value.kind)
+        ?can('create_payment')
+        :can('transfer_funds'))
+    ))return false;
     if(value===null && FINANCIAL_ENTITIES.has(entity))return false;
     // Official invoices allow descriptive amendments only; money and posted
     // financial dimensions remain protected by the domain service.
@@ -233,6 +243,40 @@ export async function authorizeCommand(pool,workspace,access,command,options={})
         throw denied('MINI_SALE_RECEIPT_ALREADY_EXISTS');
       // The operator may commit only derived evidence that the trusted
       // accounting service constructed for this exact signed session.
+    }
+    if(change.entity==='chequeActions'){
+      const action=change.value||{};
+      if(!access.admin&&(!action.branchId||
+         !Array.isArray(access.profile.allowedBranchIds)||
+         !(access.profile.allowedBranchIds.includes('*')||
+           access.profile.allowedBranchIds.includes(action.branchId))))
+        throw denied('CHEQUE_BRANCH_SCOPE_DENIED');
+      // Authorize the actual cheque and parties, not just the user-supplied
+      // branch marker on an action. Never move another branch's cheque.
+      const existing=await pool.query(
+        "SELECT value FROM sync_records WHERE workspace=$1 AND entity='cheques' AND record_id=$2",
+        [workspace,action.chequeId]);
+      const cheque=existing.rows[0]?.value;
+      if(cheque&&!access.canRead('cheques',cheque,action.chequeId))
+        throw denied('CHEQUE_OTHER_BRANCH_ACCESS_DENIED');
+      if(cheque&&action.branchId!==cheque.branchId)
+        throw denied('CHEQUE_BRANCH_MISMATCH');
+      for(const id of [action.customerId,action.supplierId,
+        cheque?.sourceCustomerId,cheque?.supplierId,cheque?.holderId].filter(Boolean)){
+        const source=await pool.query(
+          "SELECT value FROM sync_records WHERE workspace=$1 AND entity='parties' AND record_id=$2",
+          [workspace,id]);
+        if(!source.rows[0]?.value||!access.canRead('parties',source.rows[0].value,id))
+          throw denied('CHEQUE_PARTY_NOT_VISIBLE');
+      }
+      const code=action.bankTreasuryCode||cheque?.bankTreasuryCode;
+      if(code){
+        const bank=await pool.query(
+          "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='treasuries' AND value->>'accountCode'=$2",
+          [workspace,code]);
+        if(bank.rows.length!==1||!access.canRead('treasuries',bank.rows[0].value,bank.rows[0].record_id))
+          throw denied('CHEQUE_BANK_NOT_VISIBLE');
+      }
     }
     if(change.entity==='inventory'&&!atomicSale&&change.value?.productionCostVersions!==undefined&&!access.admin&&!sameProductionEvidence(change.value.productionCostVersions,previous?.productionCostVersions||[]))throw denied('PRODUCTION_CATALOG_ADMIN_REQUIRED');
     if(command.id?.startsWith('financial-opening-')&&!access.admin)throw denied('FINANCIAL_OPENING_ADMIN_REQUIRED');

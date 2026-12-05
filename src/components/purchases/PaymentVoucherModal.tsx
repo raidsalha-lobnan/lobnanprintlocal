@@ -32,7 +32,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
   const {
     parties,purchases,employees,expenses,treasuries,currencies,settings,vouchers,
     createSupplierPaymentAtomic,createCounterpartyPaymentAtomic,
-    settleExpense,addEmployeeAdvance,setSelectedVoucherForPrint
+    settleExpense,addEmployeeAdvance,setSelectedVoucherForPrint,setActiveTab
   }=useAccounting();
 
   // A single recipient-aware form: switching type never switches to another modal
@@ -610,6 +610,12 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
          أؤكد أن البنك خصم قيمة الشيك فعلًا، وليس شيكًا صادرًا مؤجلًا
         </label>
         <p className="md:col-span-3 text-[11px] text-amber-900">الشيكات المؤجلة تحتاج دورة إصدار واستحقاق وصرف مستقلة. لا يُخصم البنك بمجرد تحرير الشيك.</p>
+        <button type="button" disabled={saving} className="md:col-span-3 w-fit rounded bg-amber-700 text-white px-4 py-2 text-xs font-bold"
+         onClick={()=>{
+           if(window.confirm('الانتقال إلى دفتر الشيكات سيغلق سند الصرف الحالي دون حفظ بياناته. هل تريد المتابعة؟')){
+             onClose();setActiveTab('cheques');
+           }
+         }}>تسجيل شيك صادر / مؤجل في دفتر الشيكات</button>
        </div>}
      </div>
      <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-100 border border-slate-200 p-2.5 rounded-md text-xs">

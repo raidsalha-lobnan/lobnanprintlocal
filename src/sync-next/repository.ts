@@ -46,6 +46,8 @@ export class UnifiedRepository {
       'invoices',
       'purchases',
       'vouchers',
+      'cheques',
+      'chequeActions',
       'journalEntries',
       'stockMovements',
       'salesReturns',
@@ -311,7 +313,7 @@ export class UnifiedRepository {
       'purchases', 'purchaseReturns', 'salesReturns', 'accounts',
       'treasuries', 'treasuryTransactions', 'employees',
       'employeeAdvances', 'employeeDeductions', 'employeeIncentives',
-      'payrollSheets', 'debtClearings', 'journalEntries', 'expenses',
+      'payrollSheets', 'debtClearings', 'cheques', 'chequeActions', 'journalEntries', 'expenses',
       'stockMovements', 'warehouseOperations', 'dailyEntrySheets',
       'companies', 'branches', 'warehouses', 'roles', 'users', 'settings'
     ];

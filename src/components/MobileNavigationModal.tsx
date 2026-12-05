@@ -300,8 +300,15 @@ export const MobileNavigationModal: React.FC<MobileNavigationModalProps> = ({
           perm: 'view_accounting'
         },
         {
+          id: 'cheques',
+          label: '2. دفتر الشيكات والمقاصة البنكية',
+          sublabel: 'شيكات بالخزنة ومودعة ومظهرة وصادرة ومستحقة',
+          icon: BookOpenCheck,
+          perm: 'view_accounting'
+        },
+        {
           id: 'debt_clearing',
-          label: '2. المقاصة والتحويل بين الحسابات',
+          label: '3. المقاصة والتحويل بين الحسابات',
           sublabel: 'تحويل الأرصدة بين العملاء والموردين والموظفين',
           icon: ArrowRightLeft,
           perm: 'view_accounting'

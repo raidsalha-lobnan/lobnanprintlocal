@@ -1689,6 +1689,7 @@ export class LocalSyncDb {
 
     const protectedEntities = new Set<EntityName>([
       'invoices', 'vouchers', 'purchases', 'journalEntries', 'expenses',
+      'cheques', 'chequeActions',
       'treasuries', 'treasuryTransactions', 'stockMovements', 'inventory',
       'accounts', 'purchaseReturns', 'salesReturns'
     ]);

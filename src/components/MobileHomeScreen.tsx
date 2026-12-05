@@ -39,6 +39,7 @@ const ALL_MOBILE_MENUS: MenuItem[] = [
   { id: 'treasuries', label: 'الصناديق والعملات', sublabel: 'رصيد الخزينة، البنوك وأسعار الصرف', category: 'finance', icon: Wallet, color: 'bg-emerald-600', keywords: 'صندوق خزينة كاش شيكل دولار بنك فيزا' },
   { id: 'receipt_vouchers', label: 'سندات القبض', sublabel: 'تسجيل المقبوضات والتحصيلات النقدية والبنكية', category: 'finance', icon: ArrowUpRight, color: 'bg-emerald-600', keywords: 'قبض استلام دفعة تحصيل نقد' },
   { id: 'payment_vouchers', label: 'سندات الصرف', sublabel: 'تسجيل المصروفات والمدفوعات', category: 'finance', icon: ArrowDownLeft, color: 'bg-rose-600', keywords: 'صرف دفع مصاريف إيجار فواتير' },
+  { id: 'cheques', label: 'دفتر الشيكات', sublabel: 'شيكات واردة وصادرة ومظهرة وتحصيل البنك', category: 'finance', icon: BookOpenCheck, color: 'bg-indigo-600', keywords: 'شيك شيكات تظهير مقاصة بنك استحقاق مرتجع' },
   { id: 'debt_clearing', label: 'مقاصة عميل ومورد', sublabel: 'تسوية المديونيات المتبادلة آلياً', category: 'finance', icon: ArrowLeftRight, color: 'bg-violet-600', keywords: 'مقاصة تسوية دين تبادل عميل مورد' },
   { id: 'accounting', label: 'القيود المحاسبية', sublabel: 'شجرة الحسابات ودفتر الأستاذ العام', category: 'finance', icon: BookOpenCheck, color: 'bg-slate-700', keywords: 'قيد محاسبة أستاذ ميزان شجرة حساب' },
 

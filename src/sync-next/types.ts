@@ -4,7 +4,7 @@ export type EntityName =
   | 'purchaseReturns' | 'salesReturns' | 'accounts' | 'treasuries'
   | 'treasuryTransactions' | 'employees' | 'employeeAdvances' | 'employeeDeductions'
   | 'employeeIncentives' | 'payrollSheets' | 'journalEntries'
-  | 'expenses' | 'stockMovements' | 'printOrders' | 'debtClearings'
+  | 'expenses' | 'stockMovements' | 'printOrders' | 'debtClearings' | 'cheques' | 'chequeActions'
   | 'companies' | 'branches' | 'warehouses' | 'warehouseOperations'
   | 'roles' | 'users' | 'dailyEntrySheets' | 'settings';
 

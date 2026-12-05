@@ -36,6 +36,7 @@ import { WarehouseOperationsView } from './components/WarehouseOperationsView';
 import { SalesReturnsView,SalesReturnPrintModal } from './components/SalesReturnsView';
 import { ReceiptVouchersView } from './components/ReceiptVouchersView';
 import { PaymentVouchersView } from './components/PaymentVouchersView';
+import { ChequesView } from './components/ChequesView';
 import { ExpensesView } from './components/ExpensesView';
 import { DebtClearingView } from './components/DebtClearingView';
 import { AuditLogView } from './components/AuditLogView';
@@ -566,6 +567,8 @@ const MainLayout: React.FC = () => {
         return <PurchasesView initialTab="returns" />;
       case 'payment_vouchers':
         return <PaymentVouchersView />;
+      case 'cheques':
+        return <ChequesView />;
       case 'expenses':
         return <ExpensesView />;
       case 'debt_clearing':
