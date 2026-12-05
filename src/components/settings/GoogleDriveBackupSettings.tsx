@@ -21,6 +21,8 @@ interface WebDriveOwnerStatus {
   ownerOAuthReady: boolean;
   remoteAccessible: boolean;
   activeAccountEmail: string | null;
+  savedAccountEmail?: string | null;
+  previousAccountEmails?: string[];
   originalAttachmentVerifiedAt: number | null;
   backupRemoteVerified: boolean;
 }
@@ -54,9 +56,9 @@ export const GoogleDriveBackupSettings: React.FC = () => {
     const url=new URL(window.location.href);
     const result=url.searchParams.get('driveConsent');
     if(result==='ok')setNotice({type:'info',
-      text:'اكتمل تفويض Google بعد التحقق من الحساب والمرفق التجريبي. في أول ربط أُنشئت مجلدات Drive المشفّرة تلقائياً. تحقّق من الرفع الدوري للنسخ الاحتياطية بصورة مستقلة.'});
+      text:'اكتمل تفويض Google بعد التحقق من الحساب والمرفق التجريبي. عند اختيار حساب جديد أُنشئت مساحة مشفّرة مستقلة؛ لا تصبح المرفقات والنسخ القديمة متاحة من الحساب الجديد. تحقّق من الرفع الدوري للنسخ الاحتياطية بصورة مستقلة.'});
     else if(result==='failed')setNotice({type:'error',
-      text:'لم يكتمل التفويض أو فشل التحقق من المساحة القديمة. لم تُستبدل إعدادات التخزين الحالية.'});
+      text:'لم يكتمل تفويض Google أو فشل التحقق من الحساب والمرفق الأصلي. لم تُستبدل إعدادات التخزين الحالية.'});
     if(result==='ok'||result==='failed'){
       url.searchParams.delete('driveConsent');
       window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);
@@ -65,6 +67,10 @@ export const GoogleDriveBackupSettings: React.FC = () => {
   const [webOwner, setWebOwner] = useState<WebDriveOwnerStatus | null>(null);
   const [ownerEmail,setOwnerEmail]=useState('');
   const [startingWebOwner, setStartingWebOwner] = useState(false);
+  const [confirmNewStorage, setConfirmNewStorage] = useState(false);
+  const linkedEmail=(webOwner?.savedAccountEmail||webOwner?.activeAccountEmail||'').trim().toLowerCase();
+  const changingDriveAccount=!!linkedEmail&&!!ownerEmail.trim()&&
+    ownerEmail.trim().toLowerCase()!==linkedEmail;
   const refreshWebOwner = useCallback(async () => {
     if (!secureLoginEnabled()) return;
     try {
@@ -91,13 +97,18 @@ export const GoogleDriveBackupSettings: React.FC = () => {
       setNotice({type:'error',text:'أدخل بريد Google صحيحاً قبل بدء التفويض.'});
       return;
     }
+    if(changingDriveAccount&&!confirmNewStorage){
+      setNotice({type:'error',text:'أكد أنك تفهم أن الحساب الجديد لن يعرض مرفقات الحساب السابق أو نسخه الاحتياطية.'});
+      return;
+    }
     setStartingWebOwner(true);
     setNotice(null);
     try{
       const base=publicSyncApiUrl();
       const response=await fetch(base+'/api/v1/drive/owner/start',{
         method:'POST',headers:{...authHeaders(base),'Content-Type':'application/json'},
-        body:JSON.stringify({email:ownerEmail.trim().toLowerCase()}),cache:'no-store'
+        body:JSON.stringify({email:ownerEmail.trim().toLowerCase(),
+          confirmNewStorage:changingDriveAccount&&confirmNewStorage}),cache:'no-store'
       });
       const data=await response.json();
       if(!response.ok||typeof data.authorizationUrl!=='string')
@@ -273,14 +284,14 @@ export const GoogleDriveBackupSettings: React.FC = () => {
         </h3>
         <p className="mb-2 text-xs text-slate-600">
           أدخل أي بريد لحساب Google تريد اعتماده، ثم وافق عبر صفحة Google الرسمية.
-          في أول ربط تُنشأ مساحة التخزين المشفّرة ومجلدات المرفقات والنسخ تلقائياً بعد موافقة Google. عند إعادة الربط تُحمى النسخ القديمة ويُختبر رفع مرفق أصلي واسترجاعه.
+          في أول ربط أو عند تغيير البريد تُنشأ مساحة مشفّرة جديدة ومجلدات المرفقات والنسخ بعد موافقة Google. أما إعادة تفويض البريد نفسه فتحافظ على التشفير السابق وتختبر رفع مرفق أصلي واسترجاعه.
         </p>
         <label htmlFor="lobnan-drive-owner-email" className="mb-1 block font-semibold text-slate-800">
           البريد الإلكتروني لحساب التخزين
         </label>
         <div className="flex flex-wrap items-center gap-2">
           <input id="lobnan-drive-owner-email" type="email" dir="ltr" autoComplete="email"
-            value={ownerEmail} onChange={event=>setOwnerEmail(event.target.value)}
+            value={ownerEmail} onChange={event=>{setOwnerEmail(event.target.value);setConfirmNewStorage(false);}}
             placeholder="name@gmail.com" maxLength={254}
             className="min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm"
           />
@@ -289,6 +300,7 @@ export const GoogleDriveBackupSettings: React.FC = () => {
               ?startWebOwnerConsent():startOwnerConsent()
           )}
             disabled={startingWebOwner||launchingOwner||
+              (changingDriveAccount&&(!webOwner?.ownerOAuthReady||!confirmNewStorage))||
               (!(webOwner?.ownerOAuthReady&&webOwner.backend==='encrypted-rclone')&&
                 (ownerDrive?.running||!ownerDrive?.available))}
             className="rounded-md bg-indigo-700 px-3 py-2 font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
@@ -313,9 +325,24 @@ export const GoogleDriveBackupSettings: React.FC = () => {
               ربط Google Drive من أي جهاز غير متاح حالياً حتى يُكمل ناشر البرنامج إعداد تفويض Google المركزي.
               لا يحتاج مدير النظام إلى إنشاء تطبيق Google Cloud أو استخدام جهاز خادم محدد.
             </p>}
-          <p className="text-amber-800">
-            عند اختيار حساب مختلف، لن يُستبدل حساب النسخ القديم إذا لم يكن قادراً على قراءة ملفاته السابقة.
-          </p>
+          {changingDriveAccount&&(
+            <div role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-2 text-amber-950">
+              <strong>تنبيه: تغيير حساب Google Drive</strong>
+              <p>الحساب المعتمد سابقاً: <span dir="ltr">{linkedEmail}</span></p>
+              <p>عند الموافقة سيُنشئ البرنامج مساحة مشفّرة جديدة للحساب المحدد دون نقل الملفات.
+                ستبقى المرفقات والنسخ الاحتياطية القديمة في حسابها السابق، ولن تتمكن من فتحها من الاتصال الجديد.</p>
+              <label className="flex items-start gap-2 font-semibold">
+                <input type="checkbox" checked={confirmNewStorage}
+                  onChange={e=>setConfirmNewStorage(e.target.checked)} />
+                أفهم أنني أبدأ مساحة Google Drive جديدة، وأن الملفات والنسخ القديمة لن تنتقل إليها.
+              </label>
+            </div>
+          )}
+          {!!webOwner?.previousAccountEmails?.length&&(
+            <p>الحسابات السابقة المحفوظة في سجل الارتباط:
+              <strong className="mx-1" dir="ltr">{webOwner.previousAccountEmails.join('، ')}</strong>
+            </p>
+          )}
         </div>
       </section>
 

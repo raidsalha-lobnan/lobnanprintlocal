@@ -38,6 +38,7 @@ import {runWorkspaceReadOnlyAudit} from './operational-health-audit.mjs';
 import {DriveStorage,readAttachmentBody,prepareAttachmentTable,recordUploadedAttachment,findUploadedAttachment,startBackupScheduler,safeName,safeMime} from './drive-storage.mjs';
 import {RcloneDriveStorage,useRcloneDrive} from './rclone-drive-storage.mjs';
 import {RcloneOwnerWebOAuth} from './rclone-owner-web-oauth.mjs';
+import {DriveAccountRegistry} from './drive-account-registry.mjs';
 import {driveConsentReturnUrl} from './drive-owner-return-url.mjs';
 import {readHourlyDriveBackupStatus} from './hourly-drive-backup-status.mjs';
 import {windowsHourlyBackupDispatcher} from './windows-hourly-backup.mjs';
@@ -76,13 +77,15 @@ if(catalogGuard)await pool.query(fs.readFileSync(path.join(dir,'catalog-registry
 await ensureTelegramReportSchema(pool);
 const service=new SyncService(pool);
 await prepareAttachmentTable(pool);
+const driveAccounts=new DriveAccountRegistry({pool,workspace:WORKSPACE});
+await driveAccounts.prepare();
 const driveAuthorization=new GoogleDriveAuthorization({pool,workspace:WORKSPACE});
 await driveAuthorization.prepare();
 // Keep the existing encrypted original-file storage and hourly backups.
 // Configuring a separate Google OAuth web client must NOT switch storage.
 const driveStorage=useRcloneDrive()?new RcloneDriveStorage():
   driveAuthorization.ready()?new DriveStorage({refreshTokenProvider:()=>driveAuthorization.refreshToken()}):new DriveStorage();
-const driveOwnerWeb=new RcloneOwnerWebOAuth();
+const driveOwnerWeb=new RcloneOwnerWebOAuth({registry:driveAccounts});
 const windowsBackup=windowsHourlyBackupDispatcher();
 let lastBackupResult={ok:false,remoteVerified:false,error:'NOT_YET_RUN'};
 let backupScheduler=null;
@@ -332,16 +335,24 @@ const srv=http.createServer(async(req,res)=>{
       if(!STRICT_AUTH)throw new InputError('SECURE_LOGIN_REQUIRED',403);
       const hourly=driveStorage instanceof RcloneDriveStorage
         ?await readHourlyDriveBackupStatus():null;
+      const linked=driveStorage instanceof RcloneDriveStorage?
+        await driveAccounts.current():null;
+      const verifiedForThisAccount=!linked ||
+        Number(hourly?.lastVerifiedAt||0)>=new Date(linked.connectedAt).getTime();
       return json(res,200,{
         configured:driveStorage instanceof RcloneDriveStorage
           ?driveStorage.configured() && await driveStorage.ready()
           :driveAuthorization.ready()?(await driveAuthorization.status()).connected:false,
         backend:driveStorage instanceof RcloneDriveStorage?'encrypted-rclone':'google-oauth',
-        backup:{ok:hourly?hourly.remoteVerified:lastBackupResult.ok,
-          remoteVerified:hourly?hourly.remoteVerified:lastBackupResult.remoteVerified,
-          lastCompletedAt:hourly?hourly.lastAttemptAt:currentBackupScheduler().getStatus().lastCompletedAt,
-          lastVerifiedAt:hourly?.lastVerifiedAt||null,
-          error:hourly?hourly.error:lastBackupResult.error||null}
+        backup:{ok:hourly?hourly.remoteVerified&&verifiedForThisAccount:lastBackupResult.ok,
+          remoteVerified:hourly?hourly.remoteVerified&&verifiedForThisAccount:lastBackupResult.remoteVerified,
+          lastCompletedAt:hourly?(linked&&Number(hourly.lastAttemptAt||0)<
+            new Date(linked.connectedAt).getTime()?null:hourly.lastAttemptAt):
+            currentBackupScheduler().getStatus().lastCompletedAt,
+          lastVerifiedAt:hourly&&verifiedForThisAccount?hourly.lastVerifiedAt:null,
+          error:hourly?(!verifiedForThisAccount&&
+            Number(hourly.lastAttemptAt||0)<new Date(linked.connectedAt).getTime()
+              ?'BACKUP_NOT_VERIFIED_FOR_CURRENT_ACCOUNT':hourly.error):lastBackupResult.error||null}
       },cors);
     }
     // Owner-managed web consent never returns Google OAuth tokens to clients.
@@ -349,14 +360,21 @@ const srv=http.createServer(async(req,res)=>{
       if(!STRICT_AUTH||!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
       const encrypted=driveStorage instanceof RcloneDriveStorage;
       const hourly=encrypted?await readHourlyDriveBackupStatus():null;
+      const saved=await driveAccounts.current();
+      const history=await driveAccounts.history();
+      const linkedEmail=encrypted?(saved?.email||await driveOwnerWeb.activeAccountEmail()):null;
+      const verifiedForThisAccount=!saved||
+        Number(hourly?.lastVerifiedAt||0)>=new Date(saved.connectedAt).getTime();
       return json(res,200,{
         backend:encrypted?'encrypted-rclone':'google-oauth',
         ownerOAuthReady:encrypted&&await driveOwnerWeb.ready(),
         remoteAccessible:encrypted?await driveStorage.ready():false,
-        activeAccountEmail:encrypted?await driveOwnerWeb.activeAccountEmail():null,
+        activeAccountEmail:linkedEmail,
+        savedAccountEmail:saved?.email||null,
+        previousAccountEmails:history.filter(x=>x.switchedAt).map(x=>x.email),
         originalAttachmentVerifiedAt:driveOwnerWeb.lastVerifiedAt||null,
-        backupRemoteVerified:hourly?hourly.remoteVerified:lastBackupResult.remoteVerified===true,
-        lastBackupUploadAt:hourly?.lastVerifiedAt||null
+        backupRemoteVerified:hourly?hourly.remoteVerified&&verifiedForThisAccount:lastBackupResult.remoteVerified===true,
+        lastBackupUploadAt:hourly&&verifiedForThisAccount?hourly.lastVerifiedAt:null
       },cors);
     }
     if(url.pathname==='/api/v1/drive/owner/start'&&req.method==='POST'){
@@ -364,7 +382,7 @@ const srv=http.createServer(async(req,res)=>{
       if(!(driveStorage instanceof RcloneDriveStorage))throw new InputError('ENCRYPTED_RCLONE_REQUIRED',503);
       const payload=await parseBody(req,1024);
       const consent=await driveOwnerWeb.begin({actorId:user.id,email:payload?.email,
-        returnOrigin:cors||null});
+        confirmNewStorage:payload?.confirmNewStorage===true,returnOrigin:cors||null});
       return json(res,200,consent,cors);
     }
     if(url.pathname==='/api/v1/drive/oauth/status'&&req.method==='GET'){
@@ -399,9 +417,15 @@ const srv=http.createServer(async(req,res)=>{
       const filename=safeName(url.searchParams.get('name'));
       const mime=safeMime(url.searchParams.get('mime'));
       const content=await readAttachmentBody(req);
+      const encrypted=driveStorage instanceof RcloneDriveStorage;
+      const before=encrypted?await driveAccounts.current():null;
       const receipt=await driveStorage.uploadBuffer(content,filename,mime,'attachments');
+      const after=encrypted?await driveAccounts.current():null;
+      if(before?.email!==after?.email)
+        throw new InputError('DRIVE_ACCOUNT_CHANGED_DURING_UPLOAD',409);
       await recordUploadedAttachment(pool,workspace,{
-        id:receipt.id,name:filename,mime,size:content.length
+        id:receipt.id,name:filename,mime,size:content.length,
+        driveAccountEmail:before?.email||null
       },user.id);
       return json(res,201,{fileId:receipt.id,name:filename,size:content.length,
         mimeType:mime,storageType:'drive'},cors);
@@ -415,6 +439,9 @@ const srv=http.createServer(async(req,res)=>{
       if(!/^[a-zA-Z0-9_-]{8,200}$/.test(id))throw new InputError('INVALID_ATTACHMENT_ID',400);
       const row=await findUploadedAttachment(pool,workspace,id);
       if(!row)throw new InputError('ATTACHMENT_NOT_FOUND',404);
+      if(driveStorage instanceof RcloneDriveStorage&&row.drive_account_email&&
+        row.drive_account_email!==(await driveAccounts.current())?.email)
+        throw new InputError('ATTACHMENT_PREVIOUS_GOOGLE_ACCOUNT',409);
       const bytes=await driveStorage.download(id);
       res.writeHead(200,{
         'content-type':safeMime(row.mime_type),

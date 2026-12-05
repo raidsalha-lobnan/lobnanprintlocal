@@ -298,3 +298,85 @@ test('first-install consent cannot overwrite a legacy config installed while Goo
     assert.equal(await fs.readFile(f.configPath,'utf8'),baseConfig);
   }finally{await f.cleanup();}
 });
+
+test('changing to a different Google account requires explicit new-vault confirmation',async()=>{
+  const f=await fixture({existing:false,email:'new-owner@gmail.com'});
+  let current={email:'old-owner@gmail.com',connectedAt:new Date()};
+  const activations=[];
+  f.oauth.registry={
+    current:async()=>current,
+    activate:async(input)=>{activations.push(input);current={email:input.email,connectedAt:new Date()};}
+  };
+  try{
+    await assert.rejects(
+      f.oauth.begin({actorId:'admin-switch',email:'new-owner@gmail.com'}),
+      /GOOGLE_DRIVE_ACCOUNT_SWITCH_CONFIRMATION_REQUIRED/
+    );
+    assert.equal(f.oauth.pending.size,0);
+    const before=await fs.readFile(f.configPath,'utf8');
+    const request=await f.oauth.begin({actorId:'admin-switch',email:'new-owner@gmail.com',
+      confirmNewStorage:true});
+    const scopes=new URL(request.authorizationUrl).searchParams.get('scope').split(' ');
+    assert.ok(scopes.includes('https://www.googleapis.com/auth/drive.file'));
+    assert.ok(!scopes.includes('https://www.googleapis.com/auth/drive'));
+    const result=await f.oauth.callback({
+      state:new URL(request.authorizationUrl).searchParams.get('state'),code:'new-owner-code'
+    });
+    assert.equal(result.accountSwitched,true);
+    assert.equal(result.existingBackupsFound,false);
+    assert.equal(current.email,'new-owner@gmail.com');
+    const config=await fs.readFile(f.configPath,'utf8');
+    assert.match(config,/remote = lobnan-gdrive:lobnan-accounting-[0-9a-f]{32}\/encrypted/);
+    assert.match(config,/scope = drive\.file/);
+    assert.ok(!config.includes('PRESERVE_EXISTING_CRYPT_PASSWORD'));
+    const archives=(await fs.readdir(f.dir)).filter(x=>x.includes('before-drive-account-switch'));
+    assert.equal(archives.length,1);
+    assert.equal(await fs.readFile(path.join(f.dir,archives[0]),'utf8'),before);
+    assert.deepEqual(activations.map(x=>[x.email,x.expectedPreviousEmail]),
+      [['new-owner@gmail.com','old-owner@gmail.com']]);
+    assert.deepEqual(f.commands.filter(c=>c[0]==='mkdir').map(c=>c[1]),[
+      'lobnan-encrypted:','lobnan-encrypted:attachments','lobnan-encrypted:backups'
+    ]);
+  }finally{await f.cleanup();}
+});
+
+test('failed registry persistence rolls back to original crypt config',async()=>{
+  const f=await fixture({existing:false,email:'new-owner@gmail.com'});
+  f.oauth.registry={
+    current:async()=>({email:'old-owner@gmail.com'}),
+    activate:async()=>{throw Error('ISOLATED_POSTGRES_FAILURE');}
+  };
+  try{
+    const original=await fs.readFile(f.configPath,'utf8');
+    const request=await f.oauth.begin({actorId:'admin-db-error',
+      email:'new-owner@gmail.com',confirmNewStorage:true});
+    await assert.rejects(f.oauth.callback({
+      state:new URL(request.authorizationUrl).searchParams.get('state'),code:'valid-code'
+    }),/ISOLATED_POSTGRES_FAILURE/);
+    assert.equal(await fs.readFile(f.configPath,'utf8'),original);
+    const saved=(await fs.readdir(f.dir)).filter(x=>x.includes('before-drive-account-switch'));
+    assert.equal(saved.length,1);
+  }finally{await f.cleanup();}
+});
+
+test('registered Google account without its old crypt configuration cannot silently create a new vault',async()=>{
+  const f=await fixture({fresh:true,email:'first-owner@gmail.com'});
+  f.oauth.registry={current:async()=>({email:'old-owner@gmail.com'})};
+  try{
+    await assert.rejects(f.oauth.begin({actorId:'admin-missing-config',
+      email:'different@gmail.com',confirmNewStorage:true}),
+      /GOOGLE_DRIVE_PREVIOUS_VAULT_CONFIG_MISSING/);
+  }finally{await f.cleanup();}
+});
+
+test('cannot replace unidentified existing Google vault when old token cannot verify owner',async()=>{
+  const f=await fixture({existing:true,email:'other@gmail.com'});
+  f.oauth.registry={current:async()=>null};
+  try{
+    await assert.rejects(f.oauth.begin({actorId:'admin-unverified',
+      email:'other@gmail.com',confirmNewStorage:true}),
+      /GOOGLE_DRIVE_PREVIOUS_ACCOUNT_UNVERIFIED/);
+    assert.equal(await fs.readFile(f.configPath,'utf8'),baseConfig);
+    assert.equal(f.commands.length,0);
+  }finally{await f.cleanup();}
+});

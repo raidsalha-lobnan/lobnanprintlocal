@@ -79,8 +79,9 @@ export function updateRcloneDriveConfig(input,clientId,clientSecret,token,{scope
 
 export class RcloneOwnerWebOAuth {
   constructor({env=process.env,fetcher=fetch,runner=null,now=()=>Date.now(),
-    configPath=null,store=fs,exe=null}={}){
+    configPath=null,store=fs,exe=null,registry=null}={}){
     this.env=env;this.fetcher=fetcher;this.now=now;this.store=store;
+    this.registry=registry;
     this.configPath=configPath||env.RCLONE_CONFIG||
       path.join(env.APPDATA||path.join(os.homedir(),'.config'),'rclone','rclone.conf');
     this.executable=exe||env.LOBNAN_RCLONE_PATH||
@@ -153,7 +154,7 @@ export class RcloneOwnerWebOAuth {
     const entry=this.pending.get(sha(state));
     return entry&&entry.expires>this.now()?entry.returnOrigin||null:null;
   }
-  async begin({actorId,email,returnOrigin=null}){
+  async begin({actorId,email,returnOrigin=null,confirmNewStorage=false}){
     if(!(await this.ready()))throw safeError('DRIVE_WEB_RECONNECT_NOT_CONFIGURED',503);
     if(!actorId||String(actorId).length>180)
       throw safeError('DRIVE_OWNER_ACTOR_INVALID',422);
@@ -166,9 +167,28 @@ export class RcloneOwnerWebOAuth {
       if(error?.code==='ENOENT')return null;
       throw error;
     });
-    // New and previously file-scoped installations need access only to files
-    // created by this publisher's OAuth client.
-    const scopeMode=driveScopeForConfig(configAtStart);
+    const saved=await this.registry?.current();
+    if(configAtStart===null&&saved)
+      throw safeError('GOOGLE_DRIVE_PREVIOUS_VAULT_CONFIG_MISSING',409);
+    // First link on an older installation: discover the previous account when
+    // possible. Without a verified old email, retain legacy backup checks.
+    const previousEmail=configAtStart===null?null:
+      (saved?.email||(this.registry?await this.activeAccountEmail():null));
+    if(this.registry&&configAtStart!==null&&!previousEmail)
+      throw safeError('GOOGLE_DRIVE_PREVIOUS_ACCOUNT_UNVERIFIED',409);
+    if(this.registry&&!saved&&configAtStart!==null&&previousEmail){
+      // One-time registration of a verified legacy owner in PostgreSQL.
+      // No Google tokens or crypt keys enter the database.
+      await this.registry.activate({email:previousEmail,actorId});
+    }
+    const switching=!!(configAtStart!==null&&previousEmail&&previousEmail!==requestedEmail);
+    if(switching&&confirmNewStorage!==true)
+      throw safeError('GOOGLE_DRIVE_ACCOUNT_SWITCH_CONFIRMATION_REQUIRED',409);
+    if(!switching&&confirmNewStorage===true)
+      throw safeError('GOOGLE_DRIVE_ACCOUNT_SWITCH_NOT_APPLICABLE',409);
+    // A different account starts a new crypt remote; reconnecting the same
+    // account continues to use its original encrypted location and keys.
+    const scopeMode=switching?'drive.file':driveScopeForConfig(configAtStart);
     this.cleanPending();
     const previous=this.lastStarted.get(actorId)||0;
     if(this.lastStarted.has(actorId)&&this.now()-previous<45_000)
@@ -183,7 +203,7 @@ export class RcloneOwnerWebOAuth {
     const verifier=crypto.randomBytes(48).toString('base64url');
     const challenge=crypto.createHash('sha256').update(verifier).digest('base64url');
     this.pending.set(sha(state),{email:normalized,actorId,verifier,
-      scopeMode,initial:configAtStart===null,
+      scopeMode,initial:configAtStart===null,switching,previousEmail,
       returnOrigin:approvedReturnOrigin,expires:this.now()+TTL});
     this.lastStarted.set(actorId,this.now());
     const query=new URLSearchParams({
@@ -295,9 +315,15 @@ export class RcloneOwnerWebOAuth {
       throw error;
     });
     const initial=original===null;
-    if(initial!==entry.initial||driveScopeForConfig(original)!==entry.scopeMode)
+    if(initial!==entry.initial||
+      (!entry.switching&&driveScopeForConfig(original)!==entry.scopeMode))
       throw safeError('RCLONE_CONFIG_CHANGED_RETRY',409);
-    const updated=initial
+    const stored=await this.registry?.current();
+    if(stored?.email&&stored.email!==entry.previousEmail)
+      throw safeError('DRIVE_ACCOUNT_CHANGED_RETRY',409);
+    const newVault=initial||entry.switching;
+    // Switching accounts must never reuse old crypt passwords or paths.
+    const updated=newVault
       ?await createInitialRcloneConfig({
         clientId:this.env.GOOGLE_OAUTH_CLIENT_ID,
         clientSecret:this.env.GOOGLE_OAUTH_CLIENT_SECRET,token,runner:this.runner
@@ -306,18 +332,18 @@ export class RcloneOwnerWebOAuth {
         this.env.GOOGLE_OAUTH_CLIENT_ID,this.env.GOOGLE_OAUTH_CLIENT_SECRET,token,
         {scope:entry.scopeMode});
     const temp=this.configPath+'.pending-'+crypto.randomUUID();
-    const backup=this.configPath+'.before-web-consent-'+new Date(this.now()).toISOString()
-      .replace(/[^0-9]/g,'').slice(0,14)+'.bak';
+    const stamp=new Date(this.now()).toISOString().replace(/[^0-9]/g,'').slice(0,14);
+    const backup=this.configPath+(entry.switching?'.before-drive-account-switch-':
+      '.before-web-consent-')+stamp+'-'+crypto.randomUUID()+'.bak';
     if(initial)await this.store.mkdir(path.dirname(this.configPath),
       {recursive:true,mode:0o700});
     await this.store.writeFile(temp,updated,{encoding:'utf8',mode:0o600,flag:'wx'});
-    let applied=false;
+    let applied=false,oldSaved=false;
     try{
       const verified=await this.verifyCandidate(temp,
-        {initial,fileScoped:entry.scopeMode==='drive.file'});
+        {initial:newVault,fileScoped:entry.scopeMode==='drive.file'});
       if(initial){
-        // Atomic create-only: never overwrite an installation that another
-        // consent operation initialized while the Google popup was open.
+        // Atomic create-only; never overwrite a concurrently initialized vault.
         try{await this.store.link(temp,this.configPath);}
         catch(error){
           if(error?.code==='EEXIST')throw safeError('RCLONE_CONFIG_CHANGED_RETRY',409);
@@ -326,19 +352,38 @@ export class RcloneOwnerWebOAuth {
         applied=true;
         await this.store.unlink(temp);
       }else{
-        // Historical account changes still require access to old encrypted
-        // backups, and preserve the original crypt keys and remote location.
         if(sha(await this.store.readFile(this.configPath,'utf8'))!==sha(original))
           throw safeError('RCLONE_CONFIG_CHANGED_RETRY',409);
+        // The old credentials and crypt keys are kept in a private archive.
+        // No old Google files or PostgreSQL attachment records are deleted.
         await this.store.copyFile(this.configPath,backup);
+        oldSaved=true;
         await this.store.chmod(backup,0o600).catch(()=>{});
         await this.store.rename(temp,this.configPath);
         applied=true;
       }
+      try{
+        await this.registry?.activate({
+          email:canonicalEmail(identity.email),
+          expectedPreviousEmail:entry.previousEmail,actorId:entry.actorId
+        });
+      }catch(error){
+        // A failed database record may not leave a successfully switched vault.
+        if(sha(await this.store.readFile(this.configPath,'utf8'))===sha(updated)){
+          if(initial)await this.store.unlink(this.configPath);
+          else if(oldSaved){
+            const rollback=this.configPath+'.rollback-'+crypto.randomUUID();
+            await this.store.copyFile(backup,rollback);
+            await this.store.rename(rollback,this.configPath);
+          }
+        }
+        throw error;
+      }
       this.lastVerifiedAt=this.now();
       this.lastLinkedEmail=canonicalEmail(identity.email);
       return {ok:true,verifiedOriginalBytes:true,
-        existingBackupsFound:verified.existingBackupsFound,newInstallation:initial};
+        existingBackupsFound:verified.existingBackupsFound,
+        newInstallation:initial,accountSwitched:entry.switching};
     }finally{
       if(!applied)await this.store.unlink(temp).catch(()=>{});
     }
