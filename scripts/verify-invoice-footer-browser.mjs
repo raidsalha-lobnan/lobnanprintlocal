@@ -33,13 +33,12 @@ try{
     '#footer{background:rgba(0,0,0,.015)}</style></head><body>',
     fixture.html,
     '<script>window.addEventListener("load",()=>{const get=(sel)=>document.querySelector(sel)?.getBoundingClientRect();',
-    'const p=get("#paper"),f=get("#footer"),s=get("#stamp")||get(".report-stamp-column .official-stamp"),t=get("#stampword")||get(".report-stamp-column .report-stamp-label");',
+    'const p=get("#paper"),f=get("#footer"),s=get("#stamp .official-stamp")||get(".report-stamp-column .official-stamp"),t=get("#stampword")||get(".report-stamp-column .report-stamp-label");',
     'const x={paperHeight:p.height,paperBottom:p.bottom,footerBottom:f.bottom,',
     'footerGap:p.bottom-f.bottom,stampOverlap:s&&t?Math.min(s.bottom,t.bottom)-Math.max(s.top,t.top):null,',
-    'labelHeight:t?.height||0,stampBottom:s?.bottom||0,labelBottom:t?.bottom||0,',
-    'labelVisibleUnderStamp:s&&t?t.bottom-s.bottom:null,',
-    'centerError:s&&t?Math.abs((s.left+s.width/2)-(t.left+t.width/2)):null,',
-    'labelPeeks:s&&t?t.bottom>s.bottom:false};',
+    'labelHeight:t?.height||0,stampHeight:s?.height||0,',
+    'centerErrorX:s&&t?Math.abs((s.left+s.width/2)-(t.left+t.width/2)):null,',
+    'centerErrorY:s&&t?Math.abs((s.top+s.height/2)-(t.top+t.height/2)):null};',
     'let out=document.createElement("pre");out.id="check";out.textContent=JSON.stringify(x);document.body.append(out);});</script>',
     '</body></html>'].join('');
   fs.writeFileSync(file,html,'utf8');
@@ -54,14 +53,12 @@ try{
   console.log('INVOICE_BOTTOM_CHROME '+fixture.name+' '+JSON.stringify(measurements));
   if(measurements.footerGap<0||measurements.footerGap>140)
    throw new Error(fixture.name+' FOOTER_NOT_AT_BOTTOM');
-  if(!(measurements.stampOverlap>=measurements.labelHeight*.15&&measurements.labelPeeks))
-   throw new Error(fixture.name+' INK_STAMP_WORD_NOT_PARTIALLY_VISIBLE');
-  // The ink must overlap the *top* of the word, not hide it in the
-  // middle of the circular stamp: over half of the word must remain visible.
-  if(!(measurements.labelHeight>0 &&
-       measurements.labelVisibleUnderStamp>=measurements.labelHeight*.50 &&
-       measurements.centerError<6))
-   throw new Error(fixture.name+' STAMP_LABEL_NOT_CENTERED_AND_READABLE: '+
+  // The seal must cover the CENTER of the word, not only touch its top
+  // or sit above a separate caption. Check both axes on the actual circle.
+  if(!(measurements.labelHeight>0 && measurements.stampHeight>0 &&
+       measurements.stampOverlap>=measurements.labelHeight*.90 &&
+       measurements.centerErrorX<1 && measurements.centerErrorY<1))
+   throw new Error(fixture.name+' STAMP_NOT_CENTERED_ON_WORD: '+
      JSON.stringify(measurements));
  }
 }finally{fs.rmSync(temp,{recursive:true,force:true,maxRetries:2,retryDelay:100});}

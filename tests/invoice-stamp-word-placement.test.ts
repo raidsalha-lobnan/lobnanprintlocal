@@ -10,15 +10,16 @@ const purchases=src('src/components/PurchasePrintModal.tsx');
 const invoice=src('src/components/InvoicePrintModal.tsx');
 const smoke=src('scripts/verify-invoice-footer-browser.mjs');
 
-test('stamp label stays centered below the ink while the bottom rim overlaps its upper edge',()=>{
+test('stamp image and label share the same horizontal and vertical center',()=>{
   assert.match(shared,/report-stamp-column/);
   assert.match(shared,/report-stamp-label/);
   assert.match(shared,/report-stamp-art/);
-  assert.match(css,/\.report-stamp-column > \.report-stamp-label \{[\s\S]*?position: absolute;[\s\S]*?bottom: \.22cm;[\s\S]*?z-index: 0/);
-  assert.match(css,/\.report-stamp-column > \.report-stamp-art \{[\s\S]*?z-index: 1;[\s\S]*?transform: translateY\(-\.02cm\)/);
-  assert.match(css,/\.invoice-a5-template \.report-stamp-column > \.report-stamp-art \{[\s\S]*?transform: translateY\(-\.12cm\)/);
-  assert.match(css,/\.sales-invoice-page \.sales-invoice-stamp > span \{[\s\S]*?bottom: \.12cm;[\s\S]*?font-size: 14px;[\s\S]*?line-height: 1\.1;[\s\S]*?z-index: 0;[\s\S]*?text-align: center/);
-  assert.match(css,/\.sales-invoice-page \.sales-invoice-stamp \{ justify-content: flex-start; \}/);
+  assert.match(css,/\.report-stamp-column \{\s*display: flex;\s*flex-direction: column;\s*align-items: center/);
+  assert.match(css,/\.report-stamp-column > \.report-stamp-label \{[\s\S]*?top: 50%;[\s\S]*?transform: translateY\(-50%\)/);
+  assert.match(css,/\.report-stamp-column > \.report-stamp-art \{[\s\S]*?transform: none/);
+  assert.match(css,/\.sales-invoice-page \.sales-invoice-stamp > span \{[\s\S]*?top: 50%;[\s\S]*?transform: translateY\(-50%\)/);
+  assert.match(css,/\.sales-invoice-page \.sales-invoice-stamp-image \{[\s\S]*?position: absolute;[\s\S]*?inset: 0;[\s\S]*?align-items: center;[\s\S]*?justify-content: center/);
+  assert.doesNotMatch(css,/\.invoice-a5-template \.report-stamp-column > \.report-stamp-art/);
 });
 
 test('invoice QR, customer signature, existing captions and the uploaded seal stay intact',()=>{
@@ -32,13 +33,13 @@ test('invoice QR, customer signature, existing captions and the uploaded seal st
   assert.match(shared,/settings\.signatureUrl/);
 });
 
-test('real Chromium invoice geometry enforces readable, centered seal word instead of 1px peeking',()=>{
-  assert.match(smoke,/const salesStamp=stamp\.replaceAll\('3\.2cm','3\.5cm'\)/);
-  assert.match(smoke,/labelVisibleUnderStamp/);
-  assert.match(smoke,/centerError/);
-  assert.match(smoke,/labelVisibleUnderStamp>=measurements\.labelHeight\*\.50/);
-  assert.match(smoke,/measurements\.centerError<6/);
+test('Chrome checks seal circle centered on the printed word in both axes',()=>{
+  assert.match(smoke,/get\("#stamp \.official-stamp"\)/);
+  assert.match(smoke,/centerErrorX/);
+  assert.match(smoke,/centerErrorY/);
+  assert.match(smoke,/measurements\.stampOverlap>=measurements\.labelHeight\*\.90/);
+  assert.match(smoke,/measurements\.centerErrorX<1 && measurements\.centerErrorY<1/);
   for(const form of ['sales-A4','invoice-A4','purchase-A4','invoice-A5']){
-    assert.ok(smoke.includes("name:'"+form+"'"),'smoke must render '+form);
+    assert.ok(smoke.includes("name:'"+form+"'"),'Chrome must render '+form);
   }
 });
