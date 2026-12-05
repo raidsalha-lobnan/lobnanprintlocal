@@ -45,6 +45,7 @@ import { ReportsLivePreview } from './ReportsLivePreview';
 import { UnifiedEmployeeStatementDocument } from './UnifiedEmployeeStatementDocument';
 import { formatDateDisplay } from '../utils/dateUtils';
 import { AutocompleteCombobox, ComboboxOption } from './common/AutocompleteCombobox';
+import {initialStatementPartyKind, matchesStatementPartyKind, type StatementPartyKind} from '../utils/statementPartySelection';
 import { Search } from 'lucide-react';
 
 const parseThumbnails = (val?: string): string[] => {
@@ -85,6 +86,7 @@ export const AccountStatementModal: React.FC = () => {
 
   // Mode: 'party' or 'employee'
   const [statementMode, setStatementMode] = useState<'party' | 'employee'>('party');
+  const [partyKind, setPartyKind] = useState<StatementPartyKind>(() => initialStatementPartyKind(selectedPartyForStatement));
   const [selectedPartyId, setSelectedPartyId] = useState<string>('');
   const [selectedEmpId, setSelectedEmpId] = useState<string>('');
 
@@ -96,6 +98,10 @@ export const AccountStatementModal: React.FC = () => {
     } else if (selectedPartyForStatement) {
       setStatementMode('party');
       setSelectedPartyId(selectedPartyForStatement.id);
+      // Dual-role accounts retain the explicitly selected customer/supplier tab.
+      if (selectedPartyForStatement.type !== 'both') {
+        setPartyKind(initialStatementPartyKind(selectedPartyForStatement));
+      }
     }
   }, [selectedPartyForStatement, selectedEmployeeForStatement]);
 
@@ -110,11 +116,13 @@ export const AccountStatementModal: React.FC = () => {
 
   // Active party or employee
   const currentParty = useMemo(() => {
-    if (selectedPartyId) {
-      return parties.find(p => p.id === selectedPartyId) || null;
-    }
-    return selectedPartyForStatement;
-  }, [selectedPartyId, selectedPartyForStatement, parties]);
+    // Never reuse the previous tab's entity as a statement subject.
+    const selected = selectedPartyId
+      ? (parties.find(p => p.id === selectedPartyId) ||
+        (selectedPartyForStatement?.id === selectedPartyId ? selectedPartyForStatement : null))
+      : null;
+    return selected && matchesStatementPartyKind(selected, partyKind) ? selected : null;
+  }, [selectedPartyId, selectedPartyForStatement, parties, partyKind]);
 
   const parentParty = useMemo(() => {
     if (currentParty && currentParty.parentCustomerId) {
@@ -141,13 +149,12 @@ export const AccountStatementModal: React.FC = () => {
     return selectedEmployeeForStatement;
   }, [selectedEmpId, selectedEmployeeForStatement, employees]);
 
-  // خيارات القائمة المنسدلة للبحث والمطابقة للعملاء والموردين
+  // Each statement tab receives only the parties eligible for its financial role.
   const partyOptions: ComboboxOption[] = useMemo(() => {
-    return parties.map(p => {
-      const isCust = p.type === 'customer' || p.type === 'both';
-      const isSupp = p.type === 'supplier';
-      let badge = isCust ? 'عميل' : isSupp ? 'مورد' : 'طرف';
-      if (p.isSubCustomer) badge = 'زبون فرعي';
+    return parties.filter(p => matchesStatementPartyKind(p, partyKind)).map(p => {
+      const badge = p.isSubCustomer
+        ? (partyKind === 'customer' ? 'زبون فرعي' : 'مورد فرعي')
+        : (partyKind === 'customer' ? 'عميل' : 'مورد');
 
       let subText = p.phone || '';
       if (p.parentCustomerName) {
@@ -166,7 +173,7 @@ export const AccountStatementModal: React.FC = () => {
         raw: p
       };
     });
-  }, [parties, settings.currency]);
+  }, [parties, partyKind, settings.currency]);
 
   // خيارات القائمة المنسدلة للبحث والمطابقة للموظفين
   const employeeOptions: ComboboxOption[] = useMemo(() => {
@@ -325,8 +332,15 @@ export const AccountStatementModal: React.FC = () => {
     return true;
   }) : [];
 
-  const isCustomer = currentParty ? (currentParty.type === 'customer' || currentParty.type === 'both') : false;
-  const isSupplier = currentParty ? (currentParty.type === 'supplier' || currentParty.type === 'both') : false;
+  // A dual-role party follows the selected tab, not a fixed customer priority.
+  const isCustomer = Boolean(currentParty) && partyKind === 'customer';
+  const isSupplier = Boolean(currentParty) && partyKind === 'supplier';
+  const selectPartyKind = (kind: StatementPartyKind) => {
+    if (statementMode === 'party' && partyKind === kind) return;
+    setStatementMode('party');
+    setPartyKind(kind);
+    setSelectedPartyId(''); // Require an explicit entity in the newly chosen list.
+  };
 
   const empTafqeet = employeeStatement ? tafqeet(employeeStatement.closingBalance, 'شيكل', 'أغورة') : '';
 
@@ -400,25 +414,36 @@ export const AccountStatementModal: React.FC = () => {
         {/* Entity Switcher & Date Filters (Hidden in Print) */}
         <div className="statement-fit-filters bg-slate-50 border-b border-slate-200 text-xs print:hidden">
           
-          {/* Switcher Bar between Customer/Supplier and Employee */}
+          {/* Separate customer, supplier, and employee directories. */}
           <div className="statement-filter-row flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-2">
               <span className="font-bold text-slate-700">نوع الكشف:</span>
               <div className="flex rounded-lg bg-slate-200/80 p-0.5 border border-slate-300">
                 <button
                   type="button"
-                  onClick={() => {
-                    setStatementMode('party');
-                    if (!selectedPartyId && parties.length > 0) setSelectedPartyId(parties[0].id);
-                  }}
+                  onClick={() => selectPartyKind('customer')}
+                  aria-pressed={statementMode === 'party' && partyKind === 'customer'}
                   className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${
-                    statementMode === 'party'
+                    statementMode === 'party' && partyKind === 'customer'
                       ? 'bg-white text-blue-700 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>عميل</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectPartyKind('supplier')}
+                  aria-pressed={statementMode === 'party' && partyKind === 'supplier'}
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                    statementMode === 'party' && partyKind === 'supplier'
+                      ? 'bg-white text-purple-700 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
                   <Building className="w-3.5 h-3.5" />
-                  <span>عميل / مورد</span>
+                  <span>مورد</span>
                 </button>
                 <button
                   type="button"
@@ -444,22 +469,27 @@ export const AccountStatementModal: React.FC = () => {
                 <div className={`p-1.5 rounded-lg ${statementMode === 'party' ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'}`}>
                   {statementMode === 'party' ? <Users className="w-3.5 h-3.5" /> : <UserCheck className="w-3.5 h-3.5" />}
                 </div>
-                <span>{statementMode === 'party' ? 'العميل:' : 'الموظف:'}</span>
+                <span>{statementMode === 'party' ? (partyKind === 'customer' ? 'العميل:' : 'المورد:') : 'الموظف:'}</span>
               </div>
               <div className="statement-entity-picker">
                 {statementMode === 'party' ? (
                   <AutocompleteCombobox
+                    key={partyKind}
                     items={partyOptions}
                     selectedId={currentParty?.id || ''}
                     value={currentParty?.name || ''}
                     onSelect={(opt) => {
-                      if (opt.raw) {
+                      if (opt.raw && matchesStatementPartyKind(opt.raw, partyKind)) {
                         setSelectedPartyId(opt.raw.id);
+                        setSelectedEmployeeForStatement(null);
                         setSelectedPartyForStatement(opt.raw);
+                      } else if (!opt.id) {
+                        setSelectedPartyId('');
                       }
                     }}
-                    entityType="customer"
-                    placeholder="ابحث واكتب اسم الزبون..."
+                    allowQuickAdd={false}
+                    entityType={partyKind}
+                    placeholder={partyKind === 'customer' ? 'ابحث عن عميل بالاسم أو الكود...' : 'ابحث عن مورد بالاسم أو الكود...'}
                     className="w-full text-xs"
                     inputClassName="py-1 px-2.5 text-xs font-bold bg-white"
                   />
@@ -471,6 +501,7 @@ export const AccountStatementModal: React.FC = () => {
                     onSelect={(opt) => {
                       if (opt.raw) {
                         setSelectedEmpId(opt.raw.id);
+                        setSelectedPartyForStatement(null);
                         setSelectedEmployeeForStatement(opt.raw);
                       }
                     }}
@@ -619,12 +650,17 @@ export const AccountStatementModal: React.FC = () => {
         </aside>
         {/* Keep one live report tree for preview, PDF and printing. */}
         <div className="statement-preview-viewport">
-          <ReportsLivePreview toolbarId="statement-pager-toolbar" reportKey={JSON.stringify([statementMode,currentParty?.id,currentEmployee?.id,fromDate,toDate,filterType,showItemDetails,showImageThumbnailsInStatement])}>
+          <ReportsLivePreview toolbarId="statement-pager-toolbar" reportKey={JSON.stringify([statementMode,partyKind,currentParty?.id,currentEmployee?.id,fromDate,toDate,filterType,showItemDetails,showImageThumbnailsInStatement])}>
           <div className="space-y-4 print:p-0 print:overflow-visible report-a4-container">
           
           {/* ========================================================= */}
           {/* SECTION 1: PARTY FINANCIAL STATEMENT (CUSTOMER / SUPPLIER)*/}
           {/* ========================================================= */}
+          {statementMode === 'party' && !partyStatement && (
+            <div className="p-8 text-center text-slate-600 font-semibold">
+              {partyKind === 'customer' ? 'اختر عميلاً من قائمة العملاء لعرض كشفه.' : 'اختر مورداً من قائمة الموردين لعرض كشفه.'}
+            </div>
+          )}
           {statementMode === 'party' && partyStatement && (
             <UnifiedPartyStatementDocument
               partyStatement={partyStatement}
