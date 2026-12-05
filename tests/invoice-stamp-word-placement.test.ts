@@ -16,8 +16,12 @@ test('stamp image and label share the same horizontal and vertical center',()=>{
   assert.match(shared,/report-stamp-art/);
   assert.match(css,/\.report-stamp-column \{\s*display: flex;\s*flex-direction: column;\s*align-items: center/);
   assert.match(css,/\.report-stamp-column > \.report-stamp-label \{[\s\S]*?top: 50%;[\s\S]*?transform: translateY\(-50%\)/);
+  assert.match(css,/\.report-stamp-column > \.report-stamp-label \{[\s\S]*?z-index: 2/);
+  assert.match(css,/\.report-stamp-column > \.report-stamp-art \{[\s\S]*?z-index: 1/);
   assert.match(css,/\.report-stamp-column > \.report-stamp-art \{[\s\S]*?transform: none/);
   assert.match(css,/\.sales-invoice-page \.sales-invoice-stamp > span \{[\s\S]*?top: 50%;[\s\S]*?transform: translateY\(-50%\)/);
+  assert.match(css,/\.sales-invoice-page \.sales-invoice-stamp > span \{[\s\S]*?z-index: 2/);
+  assert.match(css,/\.sales-invoice-page \.sales-invoice-stamp-image \{[\s\S]*?z-index: 1/);
   assert.match(css,/\.sales-invoice-page \.sales-invoice-stamp-image \{[\s\S]*?position: absolute;[\s\S]*?inset: 0;[\s\S]*?align-items: center;[\s\S]*?justify-content: center/);
   assert.doesNotMatch(css,/\.invoice-a5-template \.report-stamp-column > \.report-stamp-art/);
 });
@@ -37,6 +41,7 @@ test('Chrome checks seal circle centered on the printed word in both axes',()=>{
   assert.match(smoke,/get\("#stamp \.official-stamp"\)/);
   assert.match(smoke,/centerErrorX/);
   assert.match(smoke,/centerErrorY/);
+  assert.match(smoke,/measurements\.labelZ>measurements\.imageZ/);
   assert.match(smoke,/measurements\.stampOverlap>=measurements\.labelHeight\*\.90/);
   assert.match(smoke,/measurements\.centerErrorX<1 && measurements\.centerErrorY<1/);
   for(const form of ['sales-A4','invoice-A4','purchase-A4','invoice-A5']){

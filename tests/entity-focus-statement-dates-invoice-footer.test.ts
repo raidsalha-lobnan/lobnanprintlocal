@@ -79,10 +79,10 @@ test('official ink seal is centered on the printed stamp word in invoice and pur
  assert.match(shared,/report-stamp-column/);
  assert.match(shared,/report-stamp-label/);
  assert.match(shared,/report-stamp-art/);
- assert.match(css,/\.report-stamp-column > \.report-stamp-label \{[\s\S]*?top: 50%;[\s\S]*?z-index: 0/);
+ assert.match(css,/\.report-stamp-column > \.report-stamp-label \{[\s\S]*?top: 50%;[\s\S]*?z-index: 2/);
  assert.match(css,/\.report-stamp-column > \.report-stamp-art \{[\s\S]*?z-index: 1/);
  assert.match(sales,/sales-invoice-stamp-image/);
- assert.match(css,/\.sales-invoice-page \.sales-invoice-stamp > span \{[\s\S]*?top: 50%;[\s\S]*?z-index: 0/);
+ assert.match(css,/\.sales-invoice-page \.sales-invoice-stamp > span \{[\s\S]*?top: 50%;[\s\S]*?z-index: 2/);
  assert.match(css,/\.sales-invoice-page \.sales-invoice-stamp-image \{[\s\S]*?z-index: 1/);
  assert.match(purchase,/report-stamp-column/);
 });

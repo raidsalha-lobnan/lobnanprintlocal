@@ -3455,16 +3455,18 @@ div.a4-notes-box {
   min-height: 4cm;
   justify-content: center;
   gap: 0 !important;
+  isolation: isolate;
 }
 .report-stamp-column > .report-stamp-label {
   position: absolute;
   inset-inline: 0;
   top: 50%;
   transform: translateY(-50%);
-  z-index: 0;
+  z-index: 2; /* print the word ON TOP of the circular ink stamp */
   margin: 0 !important;
   text-align: center;
   line-height: 1.1;
+  pointer-events: none;
 }
 .report-stamp-column > .report-stamp-art {
   position: relative;
@@ -3478,6 +3480,7 @@ div.a4-notes-box {
   min-height: 3.9cm;
   justify-content: center;
   gap: 0;
+  isolation: isolate;
 }
 .sales-invoice-page .sales-invoice-stamp > span {
   position: absolute;
@@ -3486,8 +3489,9 @@ div.a4-notes-box {
   transform: translateY(-50%);
   font-size: 14px;
   line-height: 1.1;
-  z-index: 0;
+  z-index: 2; /* keep الختم والتوقيع visible at the image's exact center */
   text-align: center;
+  pointer-events: none;
 }
 .sales-invoice-page .sales-invoice-stamp-image {
   position: absolute;
