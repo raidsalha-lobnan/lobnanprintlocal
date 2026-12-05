@@ -8344,7 +8344,11 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       ?MAIN_CASH_TREASURY_CODE:canonicalTreasuryCode(draft.treasuryAccountCode);
     const target=treasuries.find(t=>t.accountCode===treasuryCode);
     const party=parties.find(p=>p.id===draft.partyId);
-    if(kind==='payment'&&isCashSupplier(party))throw Error('اختر موردًا فرعيًا أو موردًا مسجلًا لسند الصرف.');
+    if(kind==='payment'&&isCashSupplier(party)&&draft.paymentPurpose!=='settle_existing_payable')
+      throw Error('المورد النقدي العام يحتاج رصيدًا مستحقًا قائمًا وسبب صرف معتمدًا.');
+    if(kind==='payment'&&draft.partyType==='customer'&&isCashCustomerParty(party)&&
+       draft.paymentPurpose!=='refund_existing_credit')
+      throw Error('العميل النقدي العام يُصرف له رد رصيد دائن مثبت فقط.');
     if(!target||!party)throw Error('العميل أو الصندوق غير موجود في السجلات المحملة. حدّث البيانات قبل الحفظ.');
     if(target.status!=='active')throw Error('الصندوق غير فعال.');
     if(draft.paymentMethod==='cash'&&target.type!=='cash_box')

@@ -3,7 +3,7 @@ import {isCashSupplier} from '../../utils/cashSupplier';
 import {isCashCustomerParty} from '../../utils/partyUtils';
 import {subCustomerParentId} from '../../utils/subCustomerIdentity';
 import {queuePostedVoucherOutput,type VoucherOutputAction} from '../../utils/voucherOutputAfterSave';
-import {paymentVoucherRecipientOptions,recipientTargetTitle,type PaymentTarget} from '../../utils/paymentVoucherRecipients';
+import {paymentVoucherRecipientOptions,paymentVoucherSubPartyOptions,recipientTargetTitle,type PaymentTarget} from '../../utils/paymentVoucherRecipients';
 import {flexibleRecovery} from '../../utils/employeeAdvanceRecovery';
 import {QuickVoucherField as Q,QuickVoucherFrame} from '../TelegramVoucherFields';
 import {MAIN_CASH_TREASURY_CODE} from '../../utils/treasuryCodes';
@@ -68,7 +68,10 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     setSubPartyId('');
     if(voucherToEdit){
       setPaymentTarget(voucherToEdit.partyType==='customer'?'customer':'supplier');
-      setRecipientId(voucherToEdit.partyId);
+      const current=parties.find(p=>p.id===voucherToEdit.partyId);
+      const parent=current?.isSubCustomer?parties.find(p=>p.id===subCustomerParentId(current)):undefined;
+      setRecipientId(parent?.id||voucherToEdit.partyId);
+      setSubPartyId(parent?.id?current?.id||'':'');
       setVoucherDate(voucherToEdit.date);
       setAmount(voucherToEdit.amount);
       setDiscount(voucherToEdit.discountAmount||0);
@@ -90,8 +93,10 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     }else{
       setPaymentTarget('supplier');
       // Do not silently select the first vendor in the user's directory.
-      const initial=defaultSupplier&&!isCashSupplier(defaultSupplier)?defaultSupplier:null;
-      setRecipientId(initial?.id||'');
+      const initial=defaultSupplier&&['supplier','both'].includes(defaultSupplier.type)?defaultSupplier:null;
+      const initialParent=initial?.isSubCustomer?parties.find(p=>p.id===subCustomerParentId(initial)):undefined;
+      setRecipientId(initialParent?.id||initial?.id||'');
+      setSubPartyId(initialParent?.id?initial?.id||'':'');
       setVoucherDate(new Date().toISOString().slice(0,10));
       setAmount(defaultAmount!==undefined?defaultAmount:
         initial&&initial.balance<0?Math.abs(initial.balance):0);
@@ -124,13 +129,9 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
   const selectedExpense=paymentTarget==='expense'
     ?expenses.find(e=>e.id===recipientId&&e.expensePostingVersion===1&&e.status!=='reversed'&&Number(e.remainingAmount)>0):undefined;
   const selectedParty=selectedSupplier||selectedCustomer;
-  const subPartyOptions=(selectedParty?parties:[]).filter(p=>p.isSubCustomer&&
-    subCustomerParentId(p)===selectedParty?.id&&!p.id.startsWith('invoice-sub:')&&
-    !((p as Party&{_deleted?:boolean;deletedAt?:string})._deleted||
-      (p as Party&{_deleted?:boolean;deletedAt?:string}).deletedAt))
-    .map(p=>({id:p.id,code:p.code,name:p.name}));
-  const selectedSubParty=parties.find(p=>subPartyId&&p.id===subPartyId&&
-    subCustomerParentId(p)===selectedParty?.id&&p.isSubCustomer);
+  const subPartyOptions=paymentVoucherSubPartyOptions(paymentTarget,selectedParty,parties);
+  const selectedSubParty=parties.find(p=>p.id===subPartyId&&
+    subPartyOptions.some(o=>o.id===p.id&&!o.disabled));
   // Supplier subsidiaries already have their own payable ledger and immutable
   // party IDs. The customer disbursement service does not yet accept a subparty.
   const effectiveParty=paymentTarget==='supplier'&&selectedSubParty?
@@ -279,13 +280,23 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
        !Number.isFinite(exchangeRate)||exchangeRate<=0){
       setQuickError('اختر مستفيدًا مسجلاً وأدخل التاريخ والمبلغ وسعر الصرف الصحيح.');return;
     }
-    if(paymentTarget==='supplier'&&(!effectiveSupplier||isCashSupplier(effectiveSupplier)||
+    if(paymentTarget==='supplier'&&(!effectiveSupplier||
        !['supplier','both'].includes(effectiveSupplier.type)||
        !Number.isFinite(discount)||discount<0)){
-      setQuickError('المورد النقدي محمي. اختر موردًا معتمدًا أو موردًا فرعيًا مسجلاً لتسوية الذمة.');return;
+      setQuickError('اختر موردًا مسجلاً أو فرعًا تابعًا له، وأدخل خصمًا صحيحًا.');return;
     }
-    if(paymentTarget==='customer'&&(!selectedCustomer||isCashCustomerParty(selectedCustomer))){
-      setQuickError('اختر عميلًا مسجلاً غير الزبون النقدي.');return;
+    if(paymentTarget==='supplier'&&isCashSupplier(effectiveSupplier)&&
+       (!Number.isFinite(effectiveSupplier.balance)||effectiveSupplier.balance>=-0.005||
+        discount!==0||Math.round(amount*exchangeRate*100)>Math.round(-effectiveSupplier.balance*100))){
+      setQuickError('المورد النقدي متاح للاختيار، لكن سداد ذمته لا يتم إلا لرصيد مستحق قائم وبمبلغ لا يتجاوزه. للمشتريات النقدية استخدم فاتورة مشتريات مدفوعة، أو اختر المورد الفرعي.');return;
+    }
+    if(paymentTarget==='customer'&&!selectedCustomer){
+      setQuickError('اختر عميلًا مسجلاً.');return;
+    }
+    if(paymentTarget==='customer'&&isCashCustomerParty(selectedCustomer)&&
+       (!Number.isFinite(selectedCustomer.balance)||selectedCustomer.balance>=-0.005||
+        amount> -selectedCustomer.balance+0.005)){
+      setQuickError('العميل النقدي متاح للاختيار، لكن رد المبلغ يتطلب رصيدًا دائنًا له فعلًا. لرد مبلغ فاتورة نقدية استخدم مسار مرتجع البيع، أو اختر عميلًا فرعيًا له ذمة.');return;
     }
     if(paymentTarget==='customer'&&subPartyId){
       setQuickError('صرف العميل الفرعي غير معتمد في مسار الخادم الحالي، ولا يجوز ترحيله باسم الحساب الرئيسي.');return;
@@ -329,6 +340,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
       if(paymentTarget==='supplier'&&effectiveSupplier){
         postedVoucher=await createSupplierPaymentAtomic({
           date:voucherDate,type:'payment',partyType:'supplier',
+          ...(isCashSupplier(effectiveSupplier)?{paymentPurpose:'settle_existing_payable' as const}:{}),
           partyId:effectiveSupplier.id,partyName:effectiveSupplier.name,
           ...(linkedPurchase?{relatedDocId:linkedPurchase.id,relatedDocType:'purchase_settlement'}:{}),
           fxLinkedPaymentVersion:1,
@@ -346,6 +358,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
       }else if(paymentTarget==='customer'&&selectedCustomer){
         postedVoucher=await createCounterpartyPaymentAtomic({
           date:voucherDate,type:'payment',partyType:'customer',
+          ...(isCashCustomerParty(selectedCustomer)?{paymentPurpose:'refund_existing_credit' as const}:{}),
           partyId:selectedCustomer.id,partyName:selectedCustomer.name,
           amount,baseAmount:amount,discountAmount:0,baseDiscountAmount:0,
           currency:'ILS',currencySymbol:settings.currency,exchangeRate:1,
@@ -397,7 +410,10 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     onChangeText={text=>{
       if(recipientId&&text.trim()!==selectedOption?.name){
         setRecipientId('');
+        setSubPartyId('');
         setPurchaseId('');
+        setAmount(0);
+        setDiscount(0);
       }
     }}
     onSelect={item=>handleRecipientChange(item.id)}
@@ -422,6 +438,16 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
    <Q label="التاريخ"><DateInput aria-label="تاريخ السند" value={voucherDate} onChange={e=>setVoucherDate(e.target.value)}/></Q>
    <Q label="العملة"><select aria-label="العملة" value={currencyCode} disabled={paymentTarget!=='supplier'||!!linkedPurchase} onChange={e=>handleCurrencyChange(e.target.value)}>{currencies.map(c=><option key={c.code} value={c.code}>{c.code}</option>)}</select></Q>
    <Q wide label={recipientLabel}>{recipientOptions}</Q>
+   {subPartyOptions.length>0&&
+     <Q wide label="الحساب الفرعي">
+       <AutocompleteCombobox
+         key={paymentTarget+'-quick-child'} items={subPartyOptions}
+         selectedId={subPartyId} value={selectedSubParty?.name||''}
+         onSelect={item=>selectSubParty(item.id)} entityType="general"
+         showAllOnOpen allowQuickAdd={false}
+         placeholder="اختر الحساب الفرعي إن وجد"
+       />
+     </Q>}
    {!!linkedOptions.length&&<Q wide label="فاتورة الشراء">{purchasePicker}</Q>}
    <Q label="المبلغ"><input aria-label="المبلغ" type="number" inputMode="decimal" min=".01" step=".01" value={amount||''} placeholder="0.00" onChange={e=>setAmount(Number(e.target.value)||0)}/></Q>
    {paymentTarget==='supplier'&&<Q label="خصم التسوية"><input aria-label="خصم التسوية" type="number" min="0" step=".01" value={discount} disabled={!!linkedPurchase} onChange={e=>setDiscount(Number(e.target.value))}/></Q>}
@@ -440,7 +466,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     </label></Q>
    </>}
    <Q wide label="البيان"><input aria-label="البيان" value={description} onChange={e=>setDescription(e.target.value)} placeholder={paymentTarget==='supplier'?'سداد دفعة للمورد':paymentTarget==='customer'?'صرف للعميل':paymentTarget==='employee'?'بيان السلفة':'سداد المصروف'}/></Q>
-   <div className="qv-wide qv-summary">المستفيد: <b>{selectedOption?.name||'لم يتم الاختيار'}</b> · المبلغ: <b>{amount.toFixed(2)} {currencyCode}</b>{paymentTarget==='supplier'&&<> · خصم: <b>{discount.toFixed(2)}</b> · تسوية: <b>{(amount+discount).toFixed(2)}</b></>}{selectedParty&&<> · رصيد الطرف: <b>{selectedParty.balance.toFixed(2)} ₪</b></>}{paymentMethod==='cash'&&' · الصندوق الرئيسي'}</div>
+   <div className="qv-wide qv-summary">المستفيد: <b>{effectiveParty?.name||selectedOption?.name||'لم يتم الاختيار'}</b> · المبلغ: <b>{amount.toFixed(2)} {currencyCode}</b>{paymentTarget==='supplier'&&<> · خصم: <b>{discount.toFixed(2)}</b> · تسوية: <b>{(amount+discount).toFixed(2)}</b></>}{selectedParty&&<> · رصيد الطرف: <b>{selectedParty.balance.toFixed(2)} ₪</b></>}{paymentMethod==='cash'&&' · الصندوق الرئيسي'}</div>
    {quickError&&<div role="alert" className="qv-wide qv-error">{quickError}</div>}
   </QuickVoucherFrame>;
   return (
@@ -491,7 +517,11 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
       </div>
      </div>
      {paymentTarget==='supplier'&&
-      <div className="text-[11px] text-slate-500">الموردون المسجلون: {options.length}. المورد النقدي الأساسي ظاهر للاطلاع فقط؛ الصرف المباشر يكون للمورد المستحق.</div>}
+      <div className="text-[11px] text-slate-500">الموردون الرئيسيون: {options.length}. اختر المورد الرئيسي ثم فرعه، بما في ذلك فروع المورد النقدي العام. سداد الحساب العام يتطلب رصيدًا مستحقًا مؤكدًا.</div>}
+     {paymentTarget==='customer'&&selectedCustomer&&isCashCustomerParty(selectedCustomer)&&
+      <div className="text-[11px] text-amber-800 border border-amber-200 rounded bg-amber-50 p-2">العميل النقدي العام متاح للاختيار. لا يُصدر عليه رد مبلغ دون رصيد دائن مثبت، ولا يُنشأ عليه دين جديد بسبب سند صرف.</div>}
+     {paymentTarget==='supplier'&&effectiveSupplier&&isCashSupplier(effectiveSupplier)&&
+      <div className="text-[11px] text-amber-800 border border-amber-200 rounded bg-amber-50 p-2">المورد النقدي العام متاح للاختيار وفروعه مستقلة. إن لم يوجد رصيد مستحق عليه، فالصرف المباشر يُسجّل من فاتورة شراء نقدية أو مصروف، وليس سداد ذمة وهمية.</div>}
      {subPartyId&&paymentTarget==='customer'&&
       <div role="status" className="text-amber-800 border border-amber-200 rounded bg-amber-50 p-2">العميل الفرعي ظاهر للمراجعة، لكن سند صرف العميل الفرعي غير معتمد في مسار الترحيل الحالي؛ لن تُنقل ذمته إلى الأصل دون تسوية موثقة.</div>}
      {paymentTarget==='employee'&&

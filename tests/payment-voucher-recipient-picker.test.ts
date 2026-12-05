@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import type {Party,Employee,ExpenseItem} from '../src/types';
-import {paymentVoucherRecipientOptions,recipientTargetTitle} from '../src/utils/paymentVoucherRecipients';
+import {paymentVoucherRecipientOptions,paymentVoucherSubPartyOptions,recipientTargetTitle} from '../src/utils/paymentVoucherRecipients';
 
 const party=(id:string,code:string,name:string,type:Party['type'],extra:Partial<Party>={}):Party=>
  ({id,code,name,type,balance:0,phone:'',...extra});
@@ -23,22 +23,37 @@ const expenses=[
  {id:'exp-2',beneficiary:'مصروف مسدد',expensePostingVersion:1,remainingAmount:0},
  {id:'exp-3',beneficiary:'مصروف معكوس',expensePostingVersion:1,remainingAmount:12,status:'reversed'}
 ] as unknown as ExpenseItem[];
-const people=[supplier,cashCustomer,customer,cashSupplier,both,child,deleted];
+const cashSupplierChild=party('cash-child','SUB-0011','مورد نقدي فرعي','supplier',
+ {isSubCustomer:true,parentPartyId:cashSupplier.id,balance:-65});
+const cashCustomerChild=party('cash-client-child','SUB-0012','عميل نقدي فرعي','customer',
+ {isSubCustomer:true,parentPartyId:cashCustomer.id,balance:-15});
+const people=[supplier,cashCustomer,customer,cashSupplier,both,child,cashSupplierChild,cashCustomerChild,deleted];
 
 test('supplier picker displays every stored eligible supplier including protected cash supplier',()=>{
  const options=paymentVoucherRecipientOptions('supplier',people,employees,expenses);
- assert.deepEqual(options.map(o=>o.id),['pt-cash-supplier','vendor-2','vendor-child','both']);
- assert.deepEqual(options.map(o=>o.code),['SUPP-0001','SUPP-0002','SUPP-0003','SUPP-0004']);
- assert.equal(options[0].disabled,true);
- assert.match(options[0].subText||'',/لا يُصدر/);
+ assert.deepEqual(options.map(o=>o.id),['pt-cash-supplier','vendor-2','both']);
+ assert.deepEqual(options.map(o=>o.code),['SUPP-0001','SUPP-0002','SUPP-0004']);
+ assert.equal(options[0].disabled,false);
+ assert.match(options[0].subText||'',/الحساب العام/);
  assert.equal(options[1].disabled,false);
- assert.equal(options[2].disabled,false);
+ assert.ok(!options.some(o=>o.id==='vendor-child'),'Supplier subsidiary belongs in the second, parent-scoped picker');
  assert.equal(options[1].badge,'رصيد: 8010.00');
+});
+test('supplier and customer cash parents offer only registered, parent-scoped matching subsidiaries',()=>{
+ const supplierSub=paymentVoucherSubPartyOptions('supplier',cashSupplier,people);
+ assert.deepEqual(supplierSub.map(x=>x.id),['cash-child']);
+ assert.equal(supplierSub[0].disabled,false);
+ assert.deepEqual(paymentVoucherSubPartyOptions('supplier',supplier,people).map(x=>x.id),['vendor-child']);
+ assert.deepEqual(paymentVoucherSubPartyOptions('customer',cashCustomer,people).map(x=>x.id),['cash-client-child']);
+ assert.deepEqual(paymentVoucherSubPartyOptions('customer',supplier,people).map(x=>x.id),[]);
+ assert.deepEqual(paymentVoucherSubPartyOptions('employee',cashSupplier,people),[]);
+ assert.deepEqual(paymentVoucherSubPartyOptions('supplier',cashSupplierChild,people),[]);
 });
 test('changing beneficiary type offers matching real directory only',()=>{
  const client=paymentVoucherRecipientOptions('customer',people,employees,expenses);
  assert.deepEqual(client.map(o=>o.id),['pt-old-cash','customer-2','both']);
- assert.equal(client[0].disabled,true);
+ assert.equal(client[0].disabled,false);
+ assert.match(client[0].subText||'',/رد رصيد دائن/);
  const staff=paymentVoucherRecipientOptions('employee',people,employees,expenses);
  assert.deepEqual(staff.map(o=>o.id),['emp-1','emp-2']);
  assert.equal(staff[0].disabled,false);

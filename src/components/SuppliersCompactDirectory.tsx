@@ -143,7 +143,7 @@ export const SuppliersCompactDirectory:React.FC<Props>=({
        <td className="px-1 py-2 text-center">
         <div className="flex justify-center gap-1">
          <button onClick={()=>setSelectedPartyForStatement(r.entity)} title="كشف حساب المورد" className="rounded bg-blue-50 p-1 text-blue-800"><FileText className="h-3.5 w-3.5"/></button>
-         <button disabled={isCashSupplier(r.entity)} onClick={()=>onPay(r.entity)} title="سند صرف" className="rounded bg-rose-50 p-1 text-rose-800"><Receipt className="h-3.5 w-3.5"/></button>
+         <button onClick={()=>onPay(r.entity)} title="فتح سند صرف (للمورد النقدي العام: تسوية رصيد مستحق أو اختر الفرعي)" className="rounded bg-rose-50 p-1 text-rose-800"><Receipt className="h-3.5 w-3.5"/></button>
          <button disabled={isCashSupplier(r.entity)} onClick={()=>onEdit(r.entity)} title="تعديل المورد" className="rounded bg-amber-50 p-1 text-amber-800"><Edit2 className="h-3.5 w-3.5"/></button>
          <button disabled={isCashSupplier(r.entity)} onClick={()=>onDelete(r.entity)} title="حذف مورد بلا مراجع مالية" className="rounded bg-rose-50 p-1 text-rose-700"><Trash2 className="h-3.5 w-3.5"/></button>
         </div>

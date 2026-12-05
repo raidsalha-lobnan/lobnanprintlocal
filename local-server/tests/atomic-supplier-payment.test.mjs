@@ -23,6 +23,33 @@ test('rejects exceeding liability, inconsistent rate, conflicting chart account,
   const a=fixture();modify(a);assert.throws(()=>buildSupplierPaymentEffects(a));
  }
 });
+test('permanent cash supplier may pay a PROVEN pre-existing liability only; ordinary child retains own ID',()=>{
+ const due=fixture();
+ Object.assign(due.party,{record_id:'pt-cash-supplier',value:{id:'pt-cash-supplier',type:'supplier',name:'مورد نقدي',balance:-1000}});
+ Object.assign(due.voucher,{partyId:'pt-cash-supplier',partyName:'مورد نقدي',paymentPurpose:'settle_existing_payable',
+  amount:200,baseAmount:200,discountAmount:0,baseDiscountAmount:0});
+ const changes=buildSupplierPaymentEffects(due);
+ assert.equal(changes.find(x=>x.id==='pt-cash-supplier').value.balance,-800);
+ assert.equal(changes.find(x=>x.entity==='journalEntries').value.lines[0].counterpartyId,'pt-cash-supplier');
+ for(const mutation of [
+   x=>delete x.voucher.paymentPurpose,
+   x=>x.voucher.paymentPurpose='ordinary_payment',
+   x=>x.voucher.amount=x.voucher.baseAmount=1001,
+   x=>x.party.value.balance=0,
+   x=>x.voucher.discountAmount=x.voucher.baseDiscountAmount=1
+ ]){
+  const x=fixture();
+  Object.assign(x.party,{record_id:'pt-cash-supplier',value:{id:'pt-cash-supplier',type:'supplier',name:'مورد نقدي',balance:-1000}});
+  Object.assign(x.voucher,{partyId:'pt-cash-supplier',partyName:'مورد نقدي',paymentPurpose:'settle_existing_payable',
+   amount:200,baseAmount:200,discountAmount:0,baseDiscountAmount:0});
+  mutation(x);
+  assert.throws(()=>buildSupplierPaymentEffects(x),/CASH_SUPPLIER_PAYABLE_NOT_PROVEN/);
+ }
+ const child=fixture();
+ Object.assign(child.party,{record_id:'sub-supplier',value:{id:'sub-supplier',type:'supplier',name:'فرع المورد النقدي',isSubCustomer:true,parentPartyId:'pt-cash-supplier',balance:-1000}});
+ Object.assign(child.voucher,{partyId:'sub-supplier',partyName:'فرع المورد النقدي',discountAmount:0,baseDiscountAmount:0});
+ assert.equal(buildSupplierPaymentEffects(child).find(x=>x.entity==='journalEntries').value.lines[0].counterpartyId,'sub-supplier');
+});
 test('foreign currency base amounts and actual treasury balance stay separate',()=>{
  const a=fixture();Object.assign(a.voucher,{currency:'USD',exchangeRate:3.5,amount:270,baseAmount:945,discountAmount:10,baseDiscountAmount:35});a.treasury.value.currencyBalances={USD:500};
  const c=buildSupplierPaymentEffects(a),t=c.find(x=>x.id==='bank').value;

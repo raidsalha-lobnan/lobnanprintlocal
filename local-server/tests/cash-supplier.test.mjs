@@ -20,11 +20,13 @@ test('child identity is scoped to a valid main supplier, never reassigned or dup
  await assert.rejects(check('parties',child.id,child,{...child,parentPartyId:'missing'}),/SUPPLIER_PARENT_IMMUTABLE/);
  await assert.rejects(guardSupplierHierarchy({query:async(sql)=>({rows:sql.startsWith('SELECT value FROM')?[{value:general}]:[{record_id:'other',name:'Vendor'}]})},'w',{entity:'parties',id:child.id},null,child,'admin'),/SUB_SUPPLIER_ALREADY_EXISTS/);
 });
-test('cash supplier accepts fully settled purchases and rejects credit, standalone payments and credit returns',async()=>{
+test('cash supplier purchase remains fully paid; a separate PAY needs explicit proven payable',async()=>{
  const pur={supplierId:general.id,counterpartyId:general.id,totalAmount:100,paidAmount:100,paymentMethod:'cash'};
  await check('purchases','p',null,pur);
  await assert.rejects(check('purchases','p',null,{...pur,paidAmount:90}),/FULL_PAYMENT/);
  await check('purchases','p',null,{...pur,supplierId:child.id,counterpartyId:child.id,paidAmount:0,paymentMethod:'credit'});
- await assert.rejects(check('vouchers','v',null,{partyId:general.id,voucherNumber:'AUTO-PAYMENT'}),/NAMED_SUPPLIER/);
+ await assert.rejects(check('vouchers','v',null,{partyId:general.id,voucherNumber:'AUTO-PAYMENT'}),/ONLY_EXISTING_PAYABLE/);
+ await check('vouchers','v',null,{partyId:general.id,voucherNumber:'AUTO-PAYMENT',
+   partyType:'supplier',accountCode:'2101',paymentPurpose:'settle_existing_payable'});
  await assert.rejects(check('purchaseReturns','r',null,{supplierId:general.id,settlementType:'credit_balance'}),/CASH_REFUND/);
 });

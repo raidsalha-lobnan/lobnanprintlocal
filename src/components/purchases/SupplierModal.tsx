@@ -153,7 +153,18 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <label className="block text-xs font-bold">نوع المورد / الحساب الرئيسي<select value={parentId} disabled={!!supplierToEdit||saving} onChange={e=>setParentId(e.target.value)} className="mt-1 w-full rounded border p-2"><option value="">مورد رئيسي مستقل</option>{parties.filter(p=>isSupplier(p)&&!p.isSubCustomer).map(p=><option key={p.id} value={p.id}>مورد فرعي تابع لـ {p.name}</option>)}</select></label>
+          <label className="block text-xs font-bold">مورد رئيسي أو مورد فرعي
+           <select aria-label="الحساب الرئيسي للمورد الفرعي" value={parentId}
+             disabled={!!supplierToEdit||saving} onChange={e=>setParentId(e.target.value)}
+             className="mt-1 w-full rounded border p-2">
+             <option value="">مورد رئيسي مستقل</option>
+             {parties.filter(p=>isSupplier(p)&&!p.isSubCustomer&&!p._deleted)
+               .map(p=><option key={p.id} value={p.id}>مورد فرعي تابع لـ {p.code} — {p.name}</option>)}
+           </select>
+           {parentId&&<span className="block mt-1 text-[11px] text-indigo-700">
+             سيحصل المورد الفرعي على رقم مستقل، وتبقى فواتيره ومدفوعاته وأرصدته مرتبطة بمعرّفه تحت الحساب الرئيسي.
+           </span>}
+         </label>
           {/* Sequential Supplier Code Box */}
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 flex items-center justify-between">
             <div className="flex items-center gap-2">

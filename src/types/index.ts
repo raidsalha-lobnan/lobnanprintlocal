@@ -616,6 +616,8 @@ export interface PaymentVoucher {
   partyName: string;
   partyType?: 'customer' | 'supplier' | 'employee';
   paymentNotes?: string;
+  /** Explicitly authorized settlement of an existing payable/credit on the permanent cash party. */
+  paymentPurpose?: 'settle_existing_payable' | 'refund_existing_credit';
   /** External receipt/reference number, never the official PAY serial. */
   receiptNumber?: string;
   amount: number;

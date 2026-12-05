@@ -18,7 +18,14 @@ export async function postNewCustomerPayment(client,workspace,voucher,applied){
  const rows=(await client.query("SELECT entity,record_id,version,value FROM sync_records WHERE workspace=$1 AND ((entity='parties' AND record_id=$2) OR (entity='treasuries' AND value->>'accountCode'=$3) OR (entity='accounts' AND value->>'code'=ANY($4::text[]))) FOR UPDATE",[workspace,v.partyId,v.treasuryAccountCode,[cash?'1101':'1102','1201']])).rows;
  const one=(e,code)=>{const found=rows.filter(r=>r.entity===e&&r.value&&(!code||r.value.code===code));if(found.length!==1)fail('CUSTOMER_PAYMENT_RECORD_NOT_UNIQUE');return found[0]};
  const party=one('parties'),treasury=one('treasuries');
- if(!['customer','both'].includes(party.value.type)||party.value.isSubCustomer||party.value.code==='CUST-0001'||party.value._deleted||party.value.deletedAt||party.value.status==='inactive'||party.value.name!==v.partyName)fail('CUSTOMER_PAYMENT_PARTY_INVALID');
+ if(!['customer','both'].includes(party.value.type)||party.value.isSubCustomer||party.value._deleted||party.value.deletedAt||party.value.status==='inactive'||party.value.name!==v.partyName)fail('CUSTOMER_PAYMENT_PARTY_INVALID');
+ // Refund the permanent cash customer's EXISTING credit only. Never invent a
+ // new account receivable or turn a POS cash refund into an extra PAY.
+ if(party.value.code==='CUST-0001'&&(
+    v.paymentPurpose!=='refund_existing_credit'||
+    !Number.isFinite(party.value.balance)||party.value.balance>=0||
+    Math.round(v.amount*100)>Math.round(-party.value.balance*100)
+ ))fail('CASH_CUSTOMER_CREDIT_NOT_PROVEN');
  if(treasury.value.status!=='active'||cash!==(treasury.value.type==='cash_box'))fail('CUSTOMER_PAYMENT_TREASURY_INVALID');
  const numbered={...v,voucherNumber:await allocateVoucherNumber(client,workspace,'PAY'),postingVersion:2};
  const effects=miniPaymentChanges({voucher:numbered,party,treasury,liquid:one('accounts',cash?'1101':'1102'),payable:one('accounts','1201'),now:new Date().toISOString()}).filter(c=>c.entity!=='vouchers');

@@ -32,5 +32,7 @@ export async function guardSupplierHierarchy(client,workspace,change,old,next,ac
   if(!Number.isFinite(total)||!Number.isFinite(paid)||Math.round(total*100)!==Math.round(paid*100)||next.paymentMethod==='credit')fail('CASH_SUPPLIER_REQUIRES_FULL_PAYMENT');
  }
  if(['purchaseReturns','salesReturns'].includes(change.entity)&&next.settlementType==='credit_balance')fail('CASH_SUPPLIER_REQUIRES_CASH_REFUND');
- if(change.entity==='vouchers'&&next.voucherNumber==='AUTO-PAYMENT')fail('CASH_SUPPLIER_REQUIRES_NAMED_SUPPLIER');
+ if(change.entity==='vouchers'&&next.voucherNumber==='AUTO-PAYMENT'&&
+    (next.paymentPurpose!=='settle_existing_payable'||next.partyType!=='supplier'||
+     next.accountCode!=='2101'))fail('CASH_SUPPLIER_ONLY_EXISTING_PAYABLE');
 }

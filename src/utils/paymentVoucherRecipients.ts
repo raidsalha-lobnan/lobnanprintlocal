@@ -2,6 +2,7 @@ import type {Party,Employee,ExpenseItem} from '../types';
 import type {ComboboxOption} from '../components/common/AutocompleteCombobox';
 import {isCashSupplier} from './cashSupplier';
 import {isCashCustomerParty,sortPartiesByCode} from './partyUtils';
+import {subCustomerParentId} from './subCustomerIdentity';
 
 export type PaymentTarget = 'supplier'|'customer'|'employee'|'expense';
 
@@ -22,18 +23,20 @@ export function paymentVoucherRecipientOptions(
   const visible=(p:Party)=>!(p as Party&{_deleted?:boolean;deletedAt?:string})._deleted&&
     !(p as Party&{_deleted?:boolean;deletedAt?:string}).deletedAt;
   if(target==='supplier'){
-    return sortPartiesByCode(parties.filter(p=>visible(p)&&(p.type==='supplier'||p.type==='both')))
+    // Main suppliers belong in the first selector; registered supplier branches
+    // are chosen in the second selector, never mixed into the parent directory.
+    return sortPartiesByCode(parties.filter(p=>visible(p)&&!p.isSubCustomer&&(p.type==='supplier'||p.type==='both')))
       .map(p=>({id:p.id,name:p.name,code:p.code,
-        badge:isCashSupplier(p)?'مورد نقدي':(Number.isFinite(p.balance)&&p.balance!==0?'رصيد: '+Math.abs(p.balance).toFixed(2):undefined),
-        disabled:isCashSupplier(p),
-        subText:isCashSupplier(p)?'للشراء النقدي فقط؛ لا يُصدر عليه سند سداد ذمة مستقل':undefined
+        badge:isCashSupplier(p)?'مورد نقدي عام':(Number.isFinite(p.balance)&&p.balance!==0?'رصيد: '+Math.abs(p.balance).toFixed(2):undefined),
+        disabled:(p as Party&{status?:string}).status==='inactive',
+        subText:isCashSupplier(p)?'حساب أساسي: اختر المورد الفرعي، أو سداد ذمة مستحقة فعلًا على الحساب العام':undefined
       }));
   }
   if(target==='customer'){
     return sortPartiesByCode(parties.filter(p=>visible(p)&&(p.type==='customer'||p.type==='both')&&!p.isSubCustomer))
       .map(p=>({id:p.id,name:p.name,code:p.code,
-        disabled:isCashCustomerParty(p),
-        subText:isCashCustomerParty(p)?'الزبون النقدي العام غير مخصص لسند صرف مستقل':undefined
+        disabled:(p as Party&{status?:string}).status==='inactive',
+        subText:isCashCustomerParty(p)?'حساب نقدي أساسي: يمكن تحديده لرد رصيد دائن قائم فقط، أو اختيار عميل فرعي':undefined
       }));
   }
   if(target==='employee'){
@@ -51,6 +54,26 @@ export function paymentVoucherRecipientOptions(
       badge:'متبقٍ: '+Number(e.remainingAmount).toFixed(2)+' '+(e.currency||'ILS'),
       subText:e.categoryName
     }));
+}
+
+/** A supplier can have branches, including under the permanent cash supplier.
+ * Only real registered parties of the matching type and parent can be paid.
+ */
+export function paymentVoucherSubPartyOptions(
+ target:PaymentTarget,parent:Party|undefined,parties:readonly Party[]
+):ComboboxOption[]{
+ if(!parent||!['supplier','customer'].includes(target)||parent.isSubCustomer)return [];
+ return sortPartiesByCode(parties.filter(p=>
+   p.isSubCustomer===true&&subCustomerParentId(p)===parent.id&&
+   !p.id.startsWith('invoice-sub:')&&
+   !(p as Party&{_deleted?:boolean;deletedAt?:string})._deleted&&
+   !(p as Party&{_deleted?:boolean;deletedAt?:string}).deletedAt&&
+   (target==='supplier'?['supplier','both'].includes(p.type):['customer','both'].includes(p.type))
+ )).map(p=>({
+   id:p.id,name:p.name,code:p.code,
+   disabled:(p as Party&{status?:string}).status==='inactive',
+   subText:'فرعي تابع لـ '+parent.name
+ }));
 }
 
 export function recipientTargetTitle(target:PaymentTarget):string {
