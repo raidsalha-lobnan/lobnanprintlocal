@@ -3444,8 +3444,9 @@ div.a4-notes-box {
 .sales-invoice-page .sales-invoice-signature ~ .sales-invoice-page-number {
   margin-top: 0;
 }
-/* The actual ink seal partially overlaps the word, rather than sitting
-   above a separate caption. Leave the lower strokes of "الختم" legible. */
+/* Invoice seal text is centered directly at the bottom of the seal:
+   the ink crosses ONLY the upper edge of the word while the rest remains
+   readable below. Never place the label at the center of the stamp. */
 .report-stamp-column {
   position: relative;
   min-height: 4cm;
@@ -3464,7 +3465,12 @@ div.a4-notes-box {
 .report-stamp-column > .report-stamp-art {
   position: relative;
   z-index: 1;
+  transform: translateY(-.02cm);
   pointer-events: none;
+}
+/* A5 scales the signature footer down; keep the word exposed on its smaller paper. */
+.invoice-a5-template .report-stamp-column > .report-stamp-art {
+  transform: translateY(-.12cm);
 }
 .sales-invoice-page .sales-invoice-stamp {
   position: relative;
@@ -3476,6 +3482,8 @@ div.a4-notes-box {
   position: absolute;
   inset-inline: 0;
   bottom: .12cm;
+  font-size: 14px;
+  line-height: 1.1;
   z-index: 0;
   text-align: center;
 }
@@ -3495,5 +3503,6 @@ div.a4-notes-box {
   }
 }
 
-/* Center the real seal so the final strokes of the underlying word peek below it. */
-.sales-invoice-page .sales-invoice-stamp { justify-content: center; }
+/* Anchor the ink image above the centered word: the lower stamp rim
+   touches its top, but most of the letters stay visible below the seal. */
+.sales-invoice-page .sales-invoice-stamp { justify-content: flex-start; }
