@@ -84,6 +84,8 @@ test('after-save print/pdf requests are one-shot and cannot accidentally repost'
  assert.match(payment,/if\(postedVoucher&&action!=='save'\)/);
  assert.match(payment,/queuePostedVoucherOutput\(postedVoucher.id/);
  assert.match(payment,/chequeDueDate>voucherDate\|\|!chequeClearedConfirmed/);
+ assert.match(payment,/extraNote\|\|'سلفة موظف'/);
+ assert.match(payment,/actualRate:exchangeRate,notes:extraNote/);
  const receipt=readFileSync(new URL('../src/components/pos/ReceiptVoucherModal.tsx',import.meta.url),'utf8');
  assert.match(receipt,/if\(confirmed\)/);
  assert.match(receipt,/queuePostedVoucherOutput\(confirmed.id/);

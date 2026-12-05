@@ -313,6 +313,14 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     const code=paymentMethod==='cash'?MAIN_CASH_TREASURY_CODE:treasuryCode;
     const treasury=eligibleTreasuries.find(t=>t.accountCode===code);
     if(!treasury){setQuickError('اختر صندوقًا صالحًا ومطابقًا للعملة وطريقة الدفع.');return;}
+    // Existing employee-advance/expense posting APIs expose one accounting
+    // reason field, not the standalone payment-voucher metadata columns.
+    // Preserve each entered value explicitly in that authenticated record.
+    const extraNote=[
+      description.trim(),
+      paymentNote.trim()?('ملاحظة الصرف: '+paymentNote.trim()):'',
+      receiptNumber.trim()?('رقم الإيصال الخارجي: '+receiptNumber.trim()):''
+    ].filter(Boolean).join(' | ');
     quickBusy.current=true;setSaving(true);
     let postedVoucher:PaymentVoucher|null=null;
     // Confirmation from PostgreSQL is the accounting boundary. All output
@@ -348,11 +356,11 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
         });
       }else if(paymentTarget==='employee'&&selectedEmployee){
         await addEmployeeAdvance(selectedEmployee.id,amount,voucherDate,code,
-          description.trim()||'سلفة موظف',true,flexibleRecovery(voucherDate));
+          extraNote||'سلفة موظف',true,flexibleRecovery(voucherDate));
       }else if(paymentTarget==='expense'&&selectedExpense){
         await settleExpense(selectedExpense.id,{
           amount,method:paymentMethod==='cash'?'cash':'bank_transfer',
-          treasuryCode:code,actualRate:exchangeRate,notes:description.trim()
+          treasuryCode:code,actualRate:exchangeRate,notes:extraNote
         },voucherDate);
       }else throw Error('الطرف المختار غير متاح للحفظ.');
     }catch(error){
@@ -581,7 +589,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
       <span>المتبقي: <b>{balanceAfter===null?'—':balanceAfter.toFixed(2)}</b></span>
      </div>
      {quickError&&<div role="alert" className="bg-rose-50 border border-rose-200 text-rose-700 rounded p-2.5 font-semibold">{quickError}</div>}
-     <div className="text-[11px] text-slate-500">رقم PAY يُخصّص عند الحفظ المعتمد فقط. الطباعة وPDF لا يعيدان تسجيل الصرف. الحساب النقدي المحمي لا تُسدد عليه ذمم.</div>
+     <div className="text-[11px] text-slate-500">{hasOfficialPaymentVoucher?'رقم PAY يُخصّص عند الاعتماد؛ الطباعة وPDF لا ينشئان قيدًا ثانيًا.':'الموظف يُصرف كسلفة، ولا يصدر سند PAY مستقل. بيانات الإيصال وملاحظة الصرف تُحفظ ضمن بيان السلفة.'}</div>
     </div>
     <footer className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-white border-t border-slate-200">
      <button type="button" onClick={onClose} disabled={saving}
