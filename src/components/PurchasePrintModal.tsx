@@ -77,7 +77,7 @@ export const PurchasePrintModal: React.FC = () => {
 
         {pendingPurchase&&<div role="status" className="p-3 font-bold bg-amber-50 text-amber-800 print:hidden">محفوظة محليًا؛ ينتظر اعتماد الرقم الرسمي قبل الطباعة.</div>}
         {/* Printable Document Area */}
-        <div className="p-6 sm:p-8 space-y-5 text-slate-800 text-xs print:p-4 print:space-y-4 font-sans" dir="rtl">
+        <div className="purchase-invoice-paper p-6 sm:p-8 space-y-5 text-slate-800 text-xs print:p-4 print:space-y-4 font-sans" dir="rtl">
           
           {/* Header - يعتمد الهيدر الكامل أو الترويسة القياسية */}
           <PrintHeader
@@ -206,7 +206,7 @@ export const PurchasePrintModal: React.FC = () => {
           </div>
 
           {/* Signatures */}
-          <div className="mt-8 pt-6 border-t border-slate-300 grid grid-cols-4 gap-4 text-center text-xs">
+          <div data-invoice-footer className="purchase-invoice-signatures mt-8 pt-6 border-t border-slate-300 grid grid-cols-4 gap-4 text-center text-xs">
             <div className="space-y-2">
               <span className="font-bold text-slate-700 block">أمين المستودع</span>
               <div className="h-16 flex items-end justify-center">
@@ -214,10 +214,10 @@ export const PurchasePrintModal: React.FC = () => {
               </div>
             </div>
             
-            <div className="space-y-2">
-              <span className="font-bold text-slate-700 block">الختم الرسمي</span>
+            <div className="report-stamp-column space-y-2">
+              <span className="report-stamp-label font-bold text-slate-700 block">الختم الرسمي</span>
               {settings.stampUrl ? (
-                <div className="min-h-[4.2cm] flex items-center justify-center">
+                <div className="report-stamp-art min-h-[4.2cm] flex items-center justify-center">
                   <OfficialStamp />
                 </div>
               ) : (

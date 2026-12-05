@@ -384,7 +384,7 @@ export const InvoicePrintModal: React.FC = () => {
               return (
                 <div
                   key={chunkIdx}
-                  className={`space-y-6 ${chunkIdx!==currentSalesPage?'invoice-preview-page-hidden':''} ${chunkIdx < totalPages - 1 ? 'break-after-page print:break-after-page pb-8 border-b border-slate-200 print:border-none' : ''}`}
+                  className={`invoice-a4-sheet space-y-6 ${chunkIdx!==currentSalesPage?'invoice-preview-page-hidden':''} ${chunkIdx < totalPages - 1 ? 'break-after-page print:break-after-page pb-8 border-b border-slate-200 print:border-none' : ''}`}
                 >
                   {/* Standard or Full Header Banner with Page Specific Invoice Number */}
                   <PrintHeader
@@ -504,7 +504,7 @@ export const InvoicePrintModal: React.FC = () => {
 
                   {/* Totals & Signatures (Shown on Last Page or Summary) */}
                   {isLastPage ? (
-                    <div className="space-y-6">
+                    <div className="invoice-a4-end space-y-6">
                       <div className="flex justify-end">
                         <div className="w-72 space-y-2 bg-slate-50 p-4 rounded-xl border border-slate-200">
                           <div className="flex justify-between text-slate-600">
@@ -677,7 +677,7 @@ export const InvoicePrintModal: React.FC = () => {
                         </div>
 
                         {/* SIGNATURES FOOTER (توقيع وختم المستلم -- الختم) */}
-                        <div className="invoice-a5-signatures"><ReportSignatures centerContent={<InvoiceQrPaperCenter parts={qrParts} scale={.7}/>} columns={2} rightLabel="توقيع وختم المستلم" leftLabel="الختم" /></div>
+                        <div className="invoice-a5-signatures" data-invoice-footer><ReportSignatures centerContent={<InvoiceQrPaperCenter parts={qrParts} scale={.7}/>} columns={2} rightLabel="توقيع وختم المستلم" leftLabel="الختم" /></div>
                       </div>
                     ) : (
                       <div className="text-center py-1.5 text-[#2b3a67] font-bold text-xs border border-[#2b3a67] bg-white rounded-md">

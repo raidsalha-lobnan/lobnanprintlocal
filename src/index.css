@@ -3403,3 +3403,97 @@ div.a4-notes-box {
 .accounting-compact-main :is([role="region"], .overflow-x-auto, .overflow-auto) {
   scrollbar-width: thin;
 }
+
+
+/* Invoice copy sign-off: keep signatures/seal at the bottom of the LAST
+   paper sheet, without absolute positioning that could obscure totals. */
+.invoice-a4-sheet {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-height: 270mm;
+}
+.invoice-a4-sheet > .invoice-a4-end {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+.invoice-a4-end > [data-report-signatures] {
+  margin-top: auto !important;
+  break-inside: avoid;
+}
+.invoice-a5-signatures {
+  margin-top: auto !important;
+  break-inside: avoid;
+}
+.purchase-invoice-paper {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-height: 270mm;
+}
+.purchase-invoice-paper > .purchase-invoice-signatures {
+  margin-top: auto !important;
+  break-inside: avoid;
+}
+.sales-invoice-page .sales-invoice-signature {
+  margin-top: auto;
+  padding-top: 5mm;
+  break-inside: avoid;
+}
+.sales-invoice-page .sales-invoice-signature ~ .sales-invoice-page-number {
+  margin-top: 0;
+}
+/* The actual ink seal partially overlaps the word, rather than sitting
+   above a separate caption. Leave the lower strokes of "الختم" legible. */
+.report-stamp-column {
+  position: relative;
+  min-height: 4cm;
+  justify-content: center;
+  gap: 0 !important;
+}
+.report-stamp-column > .report-stamp-label {
+  position: absolute;
+  inset-inline: 0;
+  bottom: .22cm;
+  z-index: 0;
+  margin: 0 !important;
+  text-align: center;
+  line-height: 1.1;
+}
+.report-stamp-column > .report-stamp-art {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+.sales-invoice-page .sales-invoice-stamp {
+  position: relative;
+  min-height: 3.9cm;
+  justify-content: flex-end;
+  gap: 0;
+}
+.sales-invoice-page .sales-invoice-stamp > span {
+  position: absolute;
+  inset-inline: 0;
+  bottom: .12cm;
+  z-index: 0;
+  text-align: center;
+}
+.sales-invoice-page .sales-invoice-stamp-image {
+  position: relative;
+  z-index: 1;
+}
+@media print {
+  .invoice-a4-sheet, .purchase-invoice-paper {
+    break-inside: avoid;
+  }
+  .invoice-a4-end > [data-report-signatures],
+  .invoice-a5-signatures,
+  .purchase-invoice-signatures,
+  .sales-invoice-signature {
+    page-break-inside: avoid;
+  }
+}
+
+/* Center the real seal so the final strokes of the underlying word peek below it. */
+.sales-invoice-page .sales-invoice-stamp { justify-content: center; }

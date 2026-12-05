@@ -264,6 +264,7 @@ export const ItemAutocompleteInput: React.FC<ItemAutocompleteInputProps> = ({
           id={`item-input-${lineId}`}
           ref={inputRef}
           type="text"
+          data-entity-search="true"
           value={value}
           onChange={e => {
             onChangeText(e.target.value);

@@ -105,9 +105,14 @@ export const AccountStatementModal: React.FC = () => {
     }
   }, [selectedPartyForStatement, selectedEmployeeForStatement]);
 
-  // Date filters
-  const [fromDate, setFromDate] = useState<string>('');
-  const [toDate, setToDate] = useState<string>('');
+  // Each new statement opens with today's date in both editable numeric date fields.
+  const todayForStatement = () => {
+    const now = new Date();
+    return [now.getFullYear(), String(now.getMonth()+1).padStart(2,'0'),
+      String(now.getDate()).padStart(2,'0')].join('-');
+  };
+  const [fromDate, setFromDate] = useState<string>(todayForStatement);
+  const [toDate, setToDate] = useState<string>(todayForStatement);
   const [filterType, setFilterType] = useState<'all' | 'debit' | 'credit'>('all');
   const [showItemDetails, setShowItemDetails] = useState<boolean>(true);
   const [showImageThumbnailsInStatement, setShowImageThumbnailsInStatement] = useState<boolean>(false);
@@ -232,6 +237,13 @@ export const AccountStatementModal: React.FC = () => {
   const [serverPdfDownloading,setServerPdfDownloading]=useState(false);
   const pdfInFlight=useRef(false);
   const isOpen = Boolean(selectedPartyForStatement || selectedEmployeeForStatement);
+  // Reset the default period on each fresh opening, not while the user edits it.
+  useEffect(() => {
+    if (!isOpen) return;
+    const today = todayForStatement();
+    setFromDate(today);
+    setToDate(today);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

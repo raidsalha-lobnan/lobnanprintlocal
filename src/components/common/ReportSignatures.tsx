@@ -20,9 +20,10 @@ export const ReportSignatures: React.FC<ReportSignaturesProps> = ({
   leftLabel = 'الختم',
 }) => {
   const { settings } = useAccounting();
+  const overlapsStampWord = leftLabel.includes('الختم');
 
   return (
-    <div className={`pt-6 border-t border-slate-300 grid gap-6 text-center text-xs mt-6 ${centerContent ? 'invoice-signatures-with-center' : columns === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+    <div data-report-signatures className={`pt-6 border-t border-slate-300 grid gap-6 text-center text-xs mt-6 ${centerContent ? 'invoice-signatures-with-center' : columns === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
       {/* Right Column: توقيع وختم المستلم */}
       <div className="space-y-4 flex flex-col items-center justify-end min-h-[80px]">
         <span className="font-bold text-slate-800 text-sm block mb-auto">{rightLabel}</span>
@@ -37,10 +38,9 @@ export const ReportSignatures: React.FC<ReportSignaturesProps> = ({
       ))}
 
       {/* Left Column: الختم */}
-      <div className="space-y-2 flex flex-col items-center justify-end min-h-[80px]">
-        <span className="font-bold text-slate-800 text-sm block mb-auto">{leftLabel}</span>
-        
-        <div className="min-h-[3.8cm] flex items-center justify-center relative">
+      <div className={`space-y-2 flex flex-col items-center justify-end min-h-[80px] ${overlapsStampWord ? "report-stamp-column" : ""}`}>
+        <span className={`font-bold text-slate-800 text-sm block ${overlapsStampWord ? "report-stamp-label" : "mb-auto"}`}>{leftLabel}</span>
+        <div className={`min-h-[3.8cm] flex items-center justify-center relative ${overlapsStampWord ? "report-stamp-art" : ""}`}>
           {settings.stampUrl ? (
             <div className="relative flex items-center justify-center">
               <OfficialStamp size="3.2cm" />

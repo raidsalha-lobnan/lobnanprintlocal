@@ -53,8 +53,7 @@ export const PosCustomerSearchInput: React.FC<PosCustomerSearchInputProps> = ({
   onChangeCustomerName,
   onQuickAddCustomer,
   placeholder = 'ابحث باسم العميل، رقمه، هاتفه، أو مدينته...',
-  className = '',
-  clearOnFocus = true
+  className = ''
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [inputText, setInputText] = useState(customerName || '');
@@ -257,6 +256,7 @@ export const PosCustomerSearchInput: React.FC<PosCustomerSearchInputProps> = ({
         <input
           ref={inputRef}
           type="text"
+          data-entity-search="true"
           value={inputText}
           onChange={e => {
             const val = e.target.value;
@@ -267,21 +267,9 @@ export const PosCustomerSearchInput: React.FC<PosCustomerSearchInputProps> = ({
             updatePosition();
           }}
           onFocus={(e) => {
-            if (clearOnFocus) {
-              setInputText('');
-              onChangeCustomerName('');
-              try {
-                e.currentTarget.value = '';
-              } catch {}
-            }
+            e.currentTarget.select();
             setIsOpen(true);
             updatePosition();
-          }}
-          onMouseDown={() => {
-            if (clearOnFocus && inputRef.current && document.activeElement !== inputRef.current) {
-              setInputText('');
-              onChangeCustomerName('');
-            }
           }}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
