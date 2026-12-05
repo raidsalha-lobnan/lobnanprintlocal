@@ -12,7 +12,7 @@ interface MenuItem {
   id: string;
   label: string;
   sublabel?: string;
-  category: 'main' | 'reports' | 'finance' | 'settings' | 'sales';
+  category: 'sales' | 'purchases' | 'inventory' | 'finance' | 'hr' | 'reports' | 'settings';
   icon: any;
   color: string;
   keywords?: string;
@@ -27,20 +27,20 @@ const ALL_MOBILE_MENUS: MenuItem[] = [
   { id: 'print_orders', label: 'أوامر الطباعة والورشة', sublabel: 'متابعة أوامر الشغل والمطبعة', category: 'sales', icon: Printer, color: 'bg-purple-600', keywords: 'طباعة مطبعة كرت بنر بروشور أمر شغل' },
   
   // Parties & Customers
-  { id: 'parties', label: 'العملاء والمديونيات', sublabel: 'دليل العملاء وأرصدة الذمم', category: 'main', icon: Users, color: 'bg-indigo-600', keywords: 'عميل زبون هاتف ذمة دين كشف' },
-  { id: 'purchases_suppliers', label: 'الموردين والشركات', sublabel: 'دليل الموردين وأرصدة المشتريات', category: 'main', icon: Truck, color: 'bg-amber-600', keywords: 'مورد موردين شركة شراء خامات' },
+  { id: 'parties', label: 'العملاء والمديونيات', sublabel: 'دليل العملاء وأرصدة الذمم', category: 'sales', icon: Users, color: 'bg-indigo-600', keywords: 'عميل زبون هاتف ذمة دين كشف' },
+  { id: 'purchases_suppliers', label: 'الموردين والشركات', sublabel: 'دليل الموردين وأرصدة المشتريات', category: 'purchases', icon: Truck, color: 'bg-amber-600', keywords: 'مورد موردين شركة شراء خامات' },
 
   // Inventory & Purchases
-  { id: 'inventory', label: 'المخزون والأصناف', sublabel: 'قائمة الأصناف والكميات والأسعار', category: 'main', icon: Layers, color: 'bg-cyan-600', keywords: 'مخزون صنف بضاعة كمية كرتون باركود' },
-  { id: 'purchases_invoices', label: 'فواتير المشتريات', sublabel: 'سجل فواتير الشراء وتوريد الأصناف', category: 'main', icon: Boxes, color: 'bg-amber-500', keywords: 'شراء مشتريات توريد فواتير' },
-  { id: 'warehouses', label: 'المخازن والمستودعات', sublabel: 'التحويلات المخزنية وأذون الصرف', category: 'main', icon: Boxes, color: 'bg-teal-600', keywords: 'مخزن مستودع تحويل بضاعة جرد' },
+  { id: 'inventory', label: 'المخزون والأصناف', sublabel: 'قائمة الأصناف والكميات والأسعار', category: 'inventory', icon: Layers, color: 'bg-cyan-600', keywords: 'مخزون صنف بضاعة كمية كرتون باركود' },
+  { id: 'purchases_invoices', label: 'فواتير المشتريات', sublabel: 'سجل فواتير الشراء وتوريد الأصناف', category: 'purchases', icon: Boxes, color: 'bg-amber-500', keywords: 'شراء مشتريات توريد فواتير' },
+  { id: 'warehouses', label: 'المخازن والمستودعات', sublabel: 'التحويلات المخزنية وأذون الصرف', category: 'inventory', icon: Boxes, color: 'bg-teal-600', keywords: 'مخزن مستودع تحويل بضاعة جرد' },
 
   // Finance & Treasury
   { id: 'treasuries', label: 'الصناديق والعملات', sublabel: 'رصيد الخزينة، البنوك وأسعار الصرف', category: 'finance', icon: Wallet, color: 'bg-emerald-600', keywords: 'صندوق خزينة كاش شيكل دولار بنك فيزا' },
   { id: 'receipt_vouchers', label: 'سندات القبض', sublabel: 'تسجيل المقبوضات والتحصيلات النقدية والبنكية', category: 'finance', icon: ArrowUpRight, color: 'bg-emerald-600', keywords: 'قبض استلام دفعة تحصيل نقد' },
   { id: 'payment_vouchers', label: 'سندات الصرف', sublabel: 'تسجيل المصروفات والمدفوعات', category: 'finance', icon: ArrowDownLeft, color: 'bg-rose-600', keywords: 'صرف دفع مصاريف إيجار فواتير' },
   { id: 'cheques', label: 'دفتر الشيكات', sublabel: 'شيكات واردة وصادرة ومظهرة وتحصيل البنك', category: 'finance', icon: BookOpenCheck, color: 'bg-indigo-600', keywords: 'شيك شيكات تظهير مقاصة بنك استحقاق مرتجع' },
-  { id: 'debt_clearing', label: 'مقاصة عميل ومورد', sublabel: 'تسوية المديونيات المتبادلة آلياً', category: 'finance', icon: ArrowLeftRight, color: 'bg-violet-600', keywords: 'مقاصة تسوية دين تبادل عميل مورد' },
+  { id: 'debt_clearing', label: 'المقاصة وتسوية الذمم', sublabel: 'تسوية المديونيات المتبادلة آلياً', category: 'finance', icon: ArrowLeftRight, color: 'bg-violet-600', keywords: 'مقاصة تسوية دين تبادل عميل مورد' },
   { id: 'accounting', label: 'القيود المحاسبية', sublabel: 'شجرة الحسابات ودفتر الأستاذ العام', category: 'finance', icon: BookOpenCheck, color: 'bg-slate-700', keywords: 'قيد محاسبة أستاذ ميزان شجرة حساب' },
 
   // Reports
@@ -50,11 +50,20 @@ const ALL_MOBILE_MENUS: MenuItem[] = [
   { id: 'reports', label: 'مركز التقارير الشامل', sublabel: 'تقارير المبيعات والمشتريات والأرباح والضرائب', category: 'reports', icon: BarChart3, color: 'bg-indigo-500', keywords: 'تقرير أرباح ضريبة مبيعات شامل' },
 
   // HR & Settings
-  { id: 'employees', label: 'شؤون الموظفين والرواتب', sublabel: 'سجل الموظفين والمسيرات والسلف', category: 'main', icon: UserCheck, color: 'bg-teal-500', keywords: 'موظف رواتب سلف خصم مسير' },
+  { id: 'employees', label: 'شؤون الموظفين والرواتب', sublabel: 'سجل الموظفين والمسيرات والسلف', category: 'hr', icon: UserCheck, color: 'bg-teal-500', keywords: 'موظف رواتب سلف خصم مسير' },
   { id: 'branches', label: 'الفروع والشركات', sublabel: 'إدارة الفروع وصلاحياتها', category: 'settings', icon: Building2, color: 'bg-slate-600', keywords: 'فرع شركة مركز' },
   { id: 'users_permissions', label: 'المستخدمون والصلاحيات', sublabel: 'إدارة المستخدمين وكلمات المرور', category: 'settings', icon: ShieldCheck, color: 'bg-slate-700', keywords: 'مستخدم صلاحية كلمة مرور أدمن' },
   { id: 'settings_general', label: 'إعدادات المنشأة والضريبة', sublabel: 'البيانات الرسمية والعملة والترويسة', category: 'settings', icon: Settings, color: 'bg-slate-800', keywords: 'إعدادات اسم المنشأة ضريبة شيكل' }
 ];
+
+const MOBILE_MENU_ORDER: MenuItem['category'][] = [
+  'sales', 'purchases', 'inventory', 'finance', 'hr', 'reports', 'settings'
+];
+const MOBILE_MENU_TITLES: Record<MenuItem['category'], string> = {
+  sales:'المبيعات', purchases:'المشتريات', inventory:'الأصناف والمخازن',
+  finance:'المالية والمحاسبة', hr:'الموظفون', reports:'التقارير',
+  settings:'الإعدادات والإدارة'
+};
 
 export const MobileHomeScreen: React.FC = () => {
   const { setActiveTab, currentUser, settings, stats, treasuries, invoices } = useAccounting();
@@ -100,6 +109,9 @@ export const MobileHomeScreen: React.FC = () => {
       (m.keywords && m.keywords.toLowerCase().includes(q))
     );
   }, [searchQuery]);
+
+  const orderedMenus = useMemo(() => [...filteredMenus].sort((a,b) =>
+    MOBILE_MENU_ORDER.indexOf(a.category)-MOBILE_MENU_ORDER.indexOf(b.category)), [filteredMenus]);
 
   // Main cash treasury balance
   const mainTreasury = treasuries.find(t => t.id === 'treasury-cash-main' || t.name.includes('النقدي') || t.name.includes('كاشير')) || treasuries[0];
@@ -261,11 +273,14 @@ export const MobileHomeScreen: React.FC = () => {
           {searchQuery ? `نتائج البحث عن (${searchQuery})` : 'كافة القوائم والشاشات'}
         </h2>
         <div className="space-y-1.5">
-          {filteredMenus.map(menu => {
+          {orderedMenus.map((menu, index) => {
             const Icon = menu.icon;
             return (
+              <React.Fragment key={menu.id}>
+                {!searchQuery.trim() && (index === 0 || orderedMenus[index - 1].category !== menu.category) && (
+                  <h3 className="pt-3 pb-1 text-xs font-bold text-slate-600">{MOBILE_MENU_TITLES[menu.category]}</h3>
+                )}
               <button
-                key={menu.id}
                 onClick={() => setActiveTab(menu.id)}
                 className="w-full bg-white p-2.5 rounded-2xl shadow-xs border border-slate-200/90 flex items-center justify-between active:scale-98 transition-all hover:border-blue-400"
               >
@@ -286,6 +301,7 @@ export const MobileHomeScreen: React.FC = () => {
                 </div>
                 <ChevronLeft className="w-4 h-4 text-slate-300 shrink-0 mr-1" />
               </button>
+              </React.Fragment>
             );
           })}
 

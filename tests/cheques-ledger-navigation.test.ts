@@ -16,7 +16,7 @@ test('new cheque screen lives in finance nav, mobile nav and app route',()=>{
  const entities=read('../src/sync-next/types.ts');
  const coverage=read('../src/sync-next/entityCoverage.ts');
  assert.match(app,/case 'cheques':\s*return <ChequesView/);
- assert.match(nav,/id: 'cheques'[\s\S]*?label: '4\. دفتر الشيكات/);
+ assert.match(nav,/id: 'cheques'[\s\S]*?label: '\d+\. دفتر الشيكات/);
  assert.match(nav,/case 'cheques':/);
  assert.match(mobile,/id: 'cheques'[\s\S]*?perm: 'view_accounting'/);
  assert.match(home,/id: 'cheques'/);

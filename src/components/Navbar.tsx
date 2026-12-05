@@ -54,6 +54,8 @@ import {
   Minus,
   Square,
   Calculator,
+  Coins,
+  Send,
   HelpCircle,
   Info
 } from 'lucide-react';
@@ -296,12 +298,6 @@ export const Navbar: React.FC = () => {
           badgeColor: 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
         },
         {
-          id: 'receipt_vouchers',
-          label: '6. سند قبض',
-          sublabel: 'تحرير وطباعة سندات القبض وتحصيل الدفعات المالية',
-          icon: Receipt
-        },
-        {
           id: 'special_invoice',
           label: '7. فاتورة مبيعات خاصة',
           sublabel: 'إنشاء وطباعة فاتورة مبيعات خاصة بتصميم مخصص',
@@ -339,18 +335,6 @@ export const Navbar: React.FC = () => {
           sublabel: 'مردودات المشتريات وإصدار إشعارات مدينة وتخفيض مديونية المورد',
           icon: RotateCcw
         },
-        {
-          id: 'payment_vouchers',
-          label: '4. سند صرف',
-          sublabel: 'صرف مستحقات الموردين والعهد وتسديد الدفعات المالية',
-          icon: Wallet
-        },
-        {
-          id: 'expenses',
-          label: '5. المصروفات',
-          sublabel: 'تسجيل مصروفات الإيجار والكهرباء والرواتب والتشغيل اليومي',
-          icon: ArrowRightLeft
-        }
       ]
     },
     // 3. الأصناف : قائمة منسدلة
@@ -383,27 +367,45 @@ export const Navbar: React.FC = () => {
       items: [
         {
           id: 'treasuries',
-          label: '3. الصناديق والعملات',
+          label: '1. الصناديق والبنوك والعملات',
           sublabel: 'حركة الخزينة النقدية والحسابات البنكية وأسعار العملات',
           icon: Wallet,
           badge: stats.treasuriesCount > 0 ? `${stats.treasuriesCount}` : null,
           badgeColor: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
         },
         {
+          id: 'receipt_vouchers',
+          label: '2. سندات القبض',
+          sublabel: 'تحرير وطباعة سندات القبض وتحصيل الدفعات المالية',
+          icon: Receipt
+        },
+        {
+          id: 'payment_vouchers',
+          label: '3. سندات الصرف',
+          sublabel: 'صرف مستحقات الموردين والعهد وتسديد الدفعات المالية',
+          icon: Wallet
+        },
+        {
+          id: 'expenses',
+          label: '4. المصروفات',
+          sublabel: 'تسجيل مصروفات الإيجار والكهرباء والرواتب والتشغيل اليومي',
+          icon: ArrowRightLeft
+        },
+        {
           id: 'cheques',
-          label: '4. دفتر الشيكات والمقاصة البنكية',
+          label: '5. دفتر الشيكات والتظهير والمقاصة البنكية',
           sublabel: 'شيكات واردة وصادرة ومظهرة واستحقاقات ومقاصة وتحويلات',
           icon: BookOpenCheck
         },
         {
           id: 'debt_clearing',
-          label: '5. المقاصة والتحويل بين الحسابات',
+          label: '6. المقاصة وتسوية الذمم',
           sublabel: 'تحويل الأرصدة بين العملاء والموردين والموظفين بقيد آلي',
           icon: ArrowRightLeft
         },
         {
           id: 'accounting',
-          label: '5. القيود ودفتر الأستاذ',
+          label: '7. دليل الحسابات والقيود ودفتر الأستاذ',
           sublabel: 'القيود المحاسبية المزدوجة ودليل الحسابات وميزان المراجعة',
           icon: BookOpenCheck,
           badge: 'مزدوج',
@@ -534,6 +536,18 @@ export const Navbar: React.FC = () => {
           icon: Settings
         },
         {
+          id: 'settings_currency',
+          label: 'العملات وأسعار الصرف',
+          sublabel: 'العملات المعتمدة وإعداد أسعار الصرف دون تعديل القيود التاريخية',
+          icon: Coins
+        },
+        {
+          id: 'settings_telegram',
+          label: 'تكامل Telegram',
+          sublabel: 'إعدادات تقارير ورسائل Telegram',
+          icon: Send
+        },
+        {
           id: 'settings_sql',
           label: 'الاتصال والمزامنة',
           sublabel: 'فحص الخادم المعتمد والعمليات المعلقة والتعارضات',
@@ -649,6 +663,8 @@ export const Navbar: React.FC = () => {
             break;
           case 'settings':
           case 'settings_general':
+          case 'settings_currency':
+          case 'settings_telegram':
           case 'settings_sql':
           case 'settings_backup':
           case 'audit_log':
@@ -675,11 +691,11 @@ export const Navbar: React.FC = () => {
 
   const isSectionActive = (section: TopMenuSection) => {
     if (section.id === 'control_panel_menu' && ['home', 'dashboard'].includes(activeTab)) return true;
-    if (section.id === 'sales_menu' && ['pos', 'print_orders', 'parties', 'invoices', 'quotations', 'sales_returns', 'receipt_vouchers', 'tax_invoice_print'].includes(activeTab)) return true;
-    if (section.id === 'purchases_expenses_menu' && ['purchases', 'purchases_suppliers', 'purchases_invoices', 'purchases_returns', 'payment_vouchers', 'expenses'].includes(activeTab)) return true;
+    if (section.id === 'sales_menu' && ['pos', 'print_orders', 'parties', 'invoices', 'quotations', 'sales_returns', 'tax_invoice_print'].includes(activeTab)) return true;
+    if (section.id === 'purchases_expenses_menu' && ['purchases', 'purchases_suppliers', 'purchases_invoices', 'purchases_returns'].includes(activeTab)) return true;
     if (section.id === 'items_menu' && ['inventory', 'warehouses'].includes(activeTab)) return true;
     if (section.id === 'hr_menu' && ['employees', 'employees_adjustments', 'employees_payroll'].includes(activeTab)) return true;
-    if (section.id === 'finance_accounting_menu' && ['warehouses', 'treasuries', 'cheques', 'debt_clearing', 'accounting'].includes(activeTab)) return true;
+    if (section.id === 'finance_accounting_menu' && ['treasuries', 'receipt_vouchers', 'payment_vouchers', 'expenses', 'cheques', 'debt_clearing', 'accounting'].includes(activeTab)) return true;
     if (section.id === 'reports_menu' && (activeTab === 'reports' || activeTab.startsWith('report_'))) return true;
     if (section.id === 'settings_menu' && (activeTab === 'settings' || activeTab.startsWith('settings_') || activeTab === 'users_permissions' || activeTab === 'branches' || activeTab === 'audit_log' || activeTab === 'sync_statement' || activeTab === 'sync_audit')) return true;
     return section.items.some(item => item.id === activeTab);
