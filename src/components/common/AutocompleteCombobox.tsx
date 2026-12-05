@@ -24,6 +24,8 @@ export interface ComboboxOption {
   code?: string;
   subText?: string;
   badge?: string;
+  /** Visible but deliberately not selectable (e.g. protected cash party). */
+  disabled?: boolean;
   extraSearchCorpus?: string;
   raw?: any;
 }
@@ -284,6 +286,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
   }, [isOpen]);
 
   const handleSelect = (item: ComboboxOption) => {
+    if(item.disabled)return;
     setInputText(item.name);
     setShowAllResults(false);
     if (onChangeText) onChangeText(item.name);
@@ -571,9 +574,11 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
                 return (
                   <div
                     key={`ac-${item.id || idx}-${idx}`}
-                    onClick={() => handleSelect(item)}
-                    onMouseEnter={() => setHighlightedIndex(idx)}
-                    className={`p-2 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                    onClick={() => {if(!item.disabled)handleSelect(item);}}
+                    onMouseEnter={() => {if(!item.disabled)setHighlightedIndex(idx);}}
+                    aria-disabled={item.disabled || undefined}
+                    title={item.disabled ? (item.subText||'هذا الحساب محمي') : undefined}
+                    className={`p-2 flex items-center justify-between gap-2 transition-colors ${item.disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'} ${
                       isHighlighted
                         ? 'bg-blue-50'
                         : isSelected

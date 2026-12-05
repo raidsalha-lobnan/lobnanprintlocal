@@ -16,6 +16,8 @@ test('commercial cash customer and supplier are always the reserved first serial
 test('voucher supplier combobox shows the complete directory when opened',()=>{
  const source=fs.readFileSync(new URL('../src/components/purchases/PaymentVoucherModal.tsx',import.meta.url),'utf8');
  const combo=fs.readFileSync(new URL('../src/components/common/AutocompleteCombobox.tsx',import.meta.url),'utf8');
- assert.match(source,/entityType="supplier"\s+showAllOnOpen/);
+ assert.match(source,/paymentVoucherRecipientOptions\(paymentTarget,parties,employees,expenses\)/);
+ assert.match(source,/const recipientOptions=<AutocompleteCombobox/);
+ assert.match(source,/allowQuickAdd=\{false\} showAllOnOpen/);
  assert.match(combo,/const rawQuery = showAllResults \? '' : inputText\.trim\(\)/);
 });
