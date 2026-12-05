@@ -368,3 +368,15 @@ test('registered Google account without its old crypt configuration cannot silen
       /GOOGLE_DRIVE_PREVIOUS_VAULT_CONFIG_MISSING/);
   }finally{await f.cleanup();}
 });
+
+test('cannot replace unidentified existing Google vault when old token cannot verify owner',async()=>{
+  const f=await fixture({existing:true,email:'other@gmail.com'});
+  f.oauth.registry={current:async()=>null};
+  try{
+    await assert.rejects(f.oauth.begin({actorId:'admin-unverified',
+      email:'other@gmail.com',confirmNewStorage:true}),
+      /GOOGLE_DRIVE_PREVIOUS_ACCOUNT_UNVERIFIED/);
+    assert.equal(await fs.readFile(f.configPath,'utf8'),baseConfig);
+    assert.equal(f.commands.length,0);
+  }finally{await f.cleanup();}
+});

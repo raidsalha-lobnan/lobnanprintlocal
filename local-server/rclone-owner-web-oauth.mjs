@@ -174,6 +174,8 @@ export class RcloneOwnerWebOAuth {
     // possible. Without a verified old email, retain legacy backup checks.
     const previousEmail=configAtStart===null?null:
       (saved?.email||(this.registry?await this.activeAccountEmail():null));
+    if(this.registry&&configAtStart!==null&&!previousEmail)
+      throw safeError('GOOGLE_DRIVE_PREVIOUS_ACCOUNT_UNVERIFIED',409);
     if(this.registry&&!saved&&configAtStart!==null&&previousEmail){
       // One-time registration of a verified legacy owner in PostgreSQL.
       // No Google tokens or crypt keys enter the database.
