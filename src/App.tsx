@@ -8,6 +8,7 @@ import { AccountingProvider, useAccounting } from './context/AccountingContext';
 import { Navbar } from './components/Navbar';
 import {explainSyncFailure} from './sync-next/syncFailureGuide';
 import {shouldUpgradeClientBuild} from './utils/buildUpgrade';
+import {isEntityPickerTextInput} from './utils/entityPickerFocus';
 import {repositoryStartupNeedsManualAction} from './sync-next/repositoryStartupRetry';
 import { DesktopStatusBar } from './components/DesktopStatusBar';
 import { HomeScreenView } from './components/HomeScreenView';
@@ -392,6 +393,14 @@ const MainLayout: React.FC = () => {
     const handleFocusIn = (e: FocusEvent) => {
       const target = e.target as HTMLElement;
       saveActiveField(target);
+      // Entity search pickers must select existing names even inside native-editing
+      // dialogs; a typed name replaces the selected text on the first keystroke.
+      if (target instanceof HTMLInputElement && isEntityPickerTextInput(target)) {
+        setTimeout(() => {
+          if (target.isConnected && document.activeElement === target) target.select();
+        }, 15);
+        return;
+      }
       // Search/date filters retain their native caret and selection.
       if(target.closest('[data-pos-daily-invoices]'))return;
       if(target.closest('[data-native-field-editing]')||target instanceof HTMLInputElement&&['date','time','datetime-local','month','week'].includes(target.type))return;
@@ -412,6 +421,16 @@ const MainLayout: React.FC = () => {
     };
 
     const handleMouseUp = (e: MouseEvent) => {
+      // A click on an already focused entity picker should also select the
+      // current name, including inside print dialogs with native editing.
+      const target = e.target;
+      if (target instanceof HTMLInputElement && isEntityPickerTextInput(target)) {
+        setTimeout(() => {
+          if (target.isConnected && document.activeElement === target) target.select();
+        }, 0);
+        activeMouseDownTarget = null;
+        return;
+      }
       if (activeMouseDownTarget && e.target === activeMouseDownTarget) {
         const input = activeMouseDownTarget as HTMLInputElement | HTMLTextAreaElement;
         setTimeout(() => {

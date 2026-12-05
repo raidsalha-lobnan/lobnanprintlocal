@@ -1,3 +1,4 @@
+import {EntitySelect} from './common/EntitySelect';
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {BookOpenCheck,CheckCircle2,Clock3,FileWarning,Landmark,Plus,Search,ArrowLeftRight} from 'lucide-react';
 import {useAccounting} from '../context/AccountingContext';
@@ -269,10 +270,10 @@ export const ChequesView:React.FC=()=>{
     <div><label className={label}>البنك المسحوب عليه *</label><input className={style} value={draft.bankName} onChange={e=>update('bankName',e.target.value)}/></div>
     <div><label className={label}>اسم الساحب الأصلي *</label><input className={style} value={draft.drawerName} onChange={e=>update('drawerName',e.target.value)}/></div>
     <div><label className={label}>{draft.mode==='receive'?'استلمناه من العميل *':'الشيك للمورد *'}</label>
-     <select className={style} value={draft.partyId} onChange={e=>update('partyId',e.target.value)}>
+     <EntitySelect entityType="party" className={style} value={draft.partyId} onChange={e=>update('partyId',e.target.value)}>
       <option value="">اختر الطرف المسجل</option>
       {(draft.mode==='receive'?customers:suppliers).map(p=><option key={p.id} value={p.id}>{p.code} — {p.name}</option>)}
-     </select>
+     </EntitySelect>
     </div>
     {draft.mode==='issue'&&<div><label className={label}>الحساب البنكي الذي سيسحب منه *</label>
      <select className={style} value={draft.bankTreasuryCode} onChange={e=>update('bankTreasuryCode',e.target.value)}>
@@ -381,9 +382,9 @@ export const ChequesView:React.FC=()=>{
         <option value="">اختر البنك</option>{availableBanks(cheque.currency).map(t=><option key={t.id} value={t.accountCode}>{t.name} — {t.accountCode}</option>)}
        </select></div>}
       {selectedAction==='endorse'&&<div><label className={label}>المورد الذي سيستلم الشيك</label>
-       <select className={style} value={supplierId} onChange={e=>setSupplierId(e.target.value)}>
+       <EntitySelect entityType="supplier" className={style} value={supplierId} onChange={e=>setSupplierId(e.target.value)}>
         <option value="">اختر المورد</option>{suppliers.map(p=><option key={p.id} value={p.id}>{p.code} — {p.name}</option>)}
-       </select></div>}
+       </EntitySelect></div>}
       {['clear_incoming','clear_outgoing','clear_endorsed','return_incoming','return_outgoing'].includes(selectedAction)&&
        <div><label className={label}>رقم إشعار البنك / إثبات المرتجع *</label>
         <input className={style} value={bankReference} onChange={e=>setBankReference(e.target.value)}

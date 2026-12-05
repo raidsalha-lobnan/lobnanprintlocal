@@ -53,6 +53,7 @@ export interface AutocompleteComboboxProps {
   showAllOnOpen?: boolean;
   inputRef?: React.RefObject<HTMLInputElement | null>;
   id?: string;
+  ariaLabel?: string;
 }
 
 // Arabic & English text normalization helper
@@ -117,7 +118,8 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
   clearOnFocus = false,
   showAllOnOpen = false,
   inputRef: externalInputRef,
-  id
+  id,
+  ariaLabel
 }) => {
   const { addParty, addInventoryItem, employees, unifiedRepository, refreshEmployeeDirectory } = useAccounting();
 
@@ -462,7 +464,9 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
         <input
           ref={activeInputRef}
           id={id}
+          aria-label={ariaLabel}
           type="text"
+          data-entity-search="true"
           value={inputText}
           disabled={disabled}
           required={required}
@@ -479,17 +483,11 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
           }}
           onFocus={(e) => {
             if (showAllOnOpen) setShowAllResults(true);
-            if (clearOnFocus) {
-              setInputText('');
-              if (onChangeText) onChangeText('');
-              onSelect({ id: '', name: '' });
-              try {
-                e.currentTarget.value = '';
-              } catch {}
-              setIsOpen(true);
-            } else if (!inputText) {
-              setIsOpen(true);
-            }
+            // The old clear-on-focus behavior discarded the selected entity.
+            // Select its visible text instead: typing replaces it without mutation
+            // until the user explicitly selects a matching directory record.
+            e.currentTarget.select();
+            if (clearOnFocus || !inputText) setIsOpen(true);
             updatePosition();
           }}
           onKeyDown={handleKeyDown}

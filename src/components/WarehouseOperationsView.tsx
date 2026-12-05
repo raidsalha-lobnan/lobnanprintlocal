@@ -1,3 +1,4 @@
+import {EntitySelect} from './common/EntitySelect';
 import {ReportPdfButton} from './common/ReportPdfButton';
 import React, { useState, useMemo } from 'react';
 import { DateInput } from '../components/common/DateInput';
@@ -1478,7 +1479,7 @@ export const WarehouseOperationsView: React.FC = () => {
                         {/* Item Picker */}
                         <div className="col-span-12 sm:col-span-5">
                           <label className="block text-[9px] text-slate-400 font-light mb-0.5">الصنف</label>
-                          <select
+                          <EntitySelect entityType="item"
                             value={line.itemId}
                             onChange={(e) => handleUpdateItemRow(idx, 'itemId', e.target.value)}
                             className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg font-bold text-slate-800"
@@ -1488,7 +1489,7 @@ export const WarehouseOperationsView: React.FC = () => {
                                 {inv.code} - {inv.name}
                               </option>
                             ))}
-                          </select>
+                          </EntitySelect>
                           <span className="text-[10px] text-slate-400 mt-0.5 block">
                             الرصيد الحالي بالمستودع: <strong className="text-indigo-700 font-mono">{currentWhStock}</strong> {selectedItem?.unit || 'حبة'}
                           </span>

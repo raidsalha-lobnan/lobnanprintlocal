@@ -1,3 +1,4 @@
+import {EntitySelect} from './common/EntitySelect';
 import React from 'react';
 import type {InventoryItem} from '../types';
 import type {ProductionComponentInput,ProductionCostVersion} from '../sync-next/productionStandardCost';
@@ -17,14 +18,14 @@ export function ProductionRecipeDraftEditor({itemId,inventory,value,onChange,sel
     <p className="mt-1 text-slate-600">اكتب التكلفة التقديرية للوحدة يدويًا، أو اتركها فارغة لاحتسابها من كمية الاستهلاك وتكلفة الخام.</p>
     {value.map((c,i)=><div key={i} className="mt-2 border rounded bg-white p-2 space-y-2">
       <div className="flex gap-2">
-        <select aria-label="الخامة" className={field} value={c.itemId} onChange={e=>{
+        <EntitySelect entityType="item" aria-label="الخامة" className={field} value={c.itemId} onChange={e=>{
           const raw=available.find(it=>it.id===e.target.value);
           update(i,{itemId:e.target.value,standardUnitCost:raw?.purchasePrice??0});
         }}>
           <option value="">اختر الخامة</option>
           {c.itemId&&!available.some(it=>it.id===c.itemId)&&<option value={c.itemId}>خامة غير متاحة</option>}
           {available.filter(it=>it.id===c.itemId||!value.some(v=>v.itemId===it.id)).map(it=><option key={it.id} value={it.id}>{it.name} — {it.unit}</option>)}
-        </select>
+        </EntitySelect>
         <button type="button" className="text-red-700 shrink-0" onClick={()=>onChange(value.filter((_,j)=>i!==j))}>حذف</button>
       </div>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">

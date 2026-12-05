@@ -1,3 +1,4 @@
+import {EntitySelect} from './common/EntitySelect';
 import {ProductionRecipeDraftEditor} from './ProductionRecipeDraftEditor';
 import {appendProductionVersion,validateProductionVersion,type ProductionComponentInput} from '../sync-next/productionStandardCost';
 import {UnitsOfMeasureSettings} from './settings/UnitsOfMeasureSettings';
@@ -1689,7 +1690,7 @@ export const InventoryView: React.FC = () => {
                     <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
                       العميل:
                     </label>
-                    <select
+                    <EntitySelect entityType="customer"
                       value={newSpecialCustomerId}
                       onChange={e => setNewSpecialCustomerId(e.target.value)}
                       className="w-full bg-slate-50 border border-slate-300 rounded-md p-1.5 text-xs text-slate-800 font-medium focus:bg-white focus:ring-1 focus:ring-amber-500"
@@ -1703,7 +1704,7 @@ export const InventoryView: React.FC = () => {
                           </option>
                         );
                       })}
-                    </select>
+                    </EntitySelect>
                   </div>
 
                   <div className="sm:col-span-3">

@@ -1,3 +1,4 @@
+import {EntitySelect} from '../common/EntitySelect';
 import {isCashSupplier} from '../../utils/cashSupplier';
 import React, { useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
@@ -101,7 +102,7 @@ export const RequisitionModal: React.FC<RequisitionModalProps> = ({
 
           <div>
             <label className="block font-bold text-slate-700 mb-1">اختر الصنف المطلوب *</label>
-            <select
+            <EntitySelect entityType="item"
               value={selectedItemId}
               onChange={e => setSelectedItemId(e.target.value)}
               className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-slate-50"
@@ -111,12 +112,12 @@ export const RequisitionModal: React.FC<RequisitionModalProps> = ({
                   {item.name} (المتوفر حالياً: {item.stockQuantity})
                 </option>
               ))}
-            </select>
+            </EntitySelect>
           </div>
 
           <div>
             <label className="block font-bold text-slate-700 mb-1">المورد *</label>
-            <select
+            <EntitySelect entityType="supplier"
               value={selectedSupplierId}
               onChange={e => setSelectedSupplierId(e.target.value)}
               className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-slate-50"
@@ -127,7 +128,7 @@ export const RequisitionModal: React.FC<RequisitionModalProps> = ({
                   {sup.name}
                 </option>
               ))}
-            </select>
+            </EntitySelect>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
