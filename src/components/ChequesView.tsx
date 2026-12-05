@@ -270,8 +270,8 @@ export const ChequesView:React.FC=()=>{
  };
  return <div className="space-y-3" dir="rtl" data-testid="cheques-ledger">
   <div className="flex flex-wrap gap-3 items-center justify-between bg-[#173e67] text-white rounded-lg px-4 py-3">
-   <div><h1 className="text-lg font-black flex gap-2 items-center"><BookOpenCheck size={21}/>دفتر الشيكات والمقاصة</h1>
-    <p className="text-xs text-blue-100 mt-1">استلام وإيداع وتظهير وتحويل وارتجاع الشيكات دون خلط الرصيد البنكي بالمعلق</p></div>
+   <div><h1 className="text-lg font-black flex gap-2 items-center"><BookOpenCheck size={21}/>دفتر الشيكات والتظهير</h1>
+    <p className="text-xs text-blue-100 mt-1">تتبع ورقة الشيك وحيازتها وتظهيرها وإيداعها وتحصيلها أو ارتجاعها. المقاصة البنكية هنا تخص الشيك فقط، وليست مقاصة الذمم.</p></div>
    <div className="flex flex-wrap gap-2">
    <button type="button" onClick={()=>{setCreating(false);setDirectMode(v=>!v);setError('');setNotice('');setDraft(blank());setDirectSourceId('');setDirectTargetId('');setDirectExpenseId('');setDirectHandOverProof('');setDirectEndorseRate('1');}}
     className="rounded bg-emerald-600 px-4 py-2 text-sm font-bold hover:bg-emerald-500 flex gap-2 items-center"><ArrowLeftRight size={16}/>استلام وتحويل شيك مباشرة</button>

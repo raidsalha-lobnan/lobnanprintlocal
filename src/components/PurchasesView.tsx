@@ -912,7 +912,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
             }`}
           >
             <Receipt className="w-3.5 h-3.5" />
-            <span>سندات صرف ({supplierVouchers.length})</span>
+            <span>سندات الموردين ({supplierVouchers.length})</span>
           </button>
         </div>
 
@@ -1124,7 +1124,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
                               <button
                                 onClick={() => handleOpenVoucherModal(supp, remaining)}
                                 className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
-                                title="صرف دفعة وسداد للمتبقي"
+                                title="صرف دفعة للمورد المحدد في سجل سندات الصرف المعتمد"
                               >
                                 <Receipt className="w-3.5 h-3.5" />
                               </button>
@@ -1271,6 +1271,18 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
       {/* ========================================================= */}
       {activeTab === 'vouchers' && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="p-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50">
+            <div>
+              <h3 className="font-bold text-xs text-slate-900">سندات صرف الموردين المرتبطة</h3>
+              <p className="text-[11px] text-slate-600 mt-1">هذه قائمة سياقية لسندات الموردين من السجل المالي نفسه، وليست دفتر صرف آخر.</p>
+            </div>
+            {hasPermission('view_accounting') && (
+              <button type="button" onClick={() => navigateTab('payment_vouchers')}
+                className="text-xs font-bold text-blue-800 border border-blue-200 bg-white hover:bg-blue-50 px-3 py-1.5 rounded-lg">
+                فتح سجل سندات الصرف الرئيسي
+              </button>
+            )}
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
               <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 text-[11px]">

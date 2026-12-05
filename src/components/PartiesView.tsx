@@ -713,7 +713,7 @@ export const PartiesView: React.FC = () => {
                             title="تسجيل الزبون الفرعي في دليل العملاء والحصول على الرقم الحقيقي">تسجيل وترقيم</button>
                         )}
                         <button type="button" disabled={isInvoiceOnlySubCustomer(party)} onClick={()=>{setVoucherModalParty({...party,balance:currentBalance});setVoucherType('receipt');setVoucherAmount(Math.abs(currentBalance));}}
-                          className="p-1.5 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-30 disabled:cursor-not-allowed rounded-md" title="سند قبض">
+                          className="p-1.5 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-30 disabled:cursor-not-allowed rounded-md" title="سند قبض لهذا العميل في السجل المالي الرئيسي">
                           <Receipt className="w-3.5 h-3.5" /></button>
                         {!cash&&!isInvoiceOnlySubCustomer(party)&&<button type="button" onClick={()=>handleOpenEditModal(party)}
                           className="p-1.5 text-blue-700 hover:bg-blue-50 rounded-md" title="تعديل بيانات العميل">
@@ -1234,7 +1234,7 @@ export const PartiesView: React.FC = () => {
               <Receipt className="w-4 h-4 text-blue-600" />
               <span>{voucherType === 'receipt' ? 'تحرير سند قبض مالي (استلام)' : 'تحرير سند صرف مالي (دفع)'}</span>
             </h3>
-            <p className="text-[10px] text-slate-400 font-light mb-3">
+            <p className="text-[10px] text-slate-500 font-light mb-3">
               الطرف: <strong className="text-slate-900">{voucherModalParty.name}</strong> • الرصيد الحالي: {Math.abs(voucherModalParty.balance).toLocaleString('ar-SA')} {settings.currency}
             </p>
 

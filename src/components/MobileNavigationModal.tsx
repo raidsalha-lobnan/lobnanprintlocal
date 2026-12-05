@@ -338,7 +338,7 @@ export const MobileNavigationModal: React.FC<MobileNavigationModalProps> = ({
         },
         {
           id: 'cheques',
-          label: '5. دفتر الشيكات والتظهير والمقاصة البنكية',
+          label: '5. دفتر الشيكات والتظهير',
           sublabel: 'شيكات بالخزنة ومودعة ومظهرة وصادرة ومستحقة',
           icon: BookOpenCheck,
           perm: 'view_accounting'

@@ -1086,29 +1086,37 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
           </button>
           </div>
 
-          {/* اختيار التقرير في قائمة طولية */}
-          <section className="reports-selector border-t border-slate-200 pt-2 space-y-1">
-        <div className="reports-report-selector-list flex flex-col gap-0.5">
-          {[...reportsCategories.slice(1, 5).flatMap(cat => cat.items), ...reportsCategories[0].items, ...reportsCategories.slice(5).flatMap(cat => cat.items)].map(item => {
-            const Icon = item.icon;
-            const isSelected = activeReport === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => setActiveReport(item.id)}
-                aria-pressed={isSelected}
-                className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-right font-semibold transition-all cursor-pointer ${
-                  isSelected
-                    ? 'bg-blue-600 text-white shadow-xs font-bold'
-                    : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="min-w-0">{item.name}</span>
-              </button>
-            );
-          })}
-        </div>
+          {/* Reports stay available, grouped by their existing accounting purpose.
+              Nothing is collapsed/hidden by default; selection and filters stay intact. */}
+          <section className="reports-selector border-t border-slate-200 pt-2 space-y-1" aria-label="اختيار التقرير">
+            <div className="reports-report-selector-list flex flex-col gap-2" aria-label="مجموعات التقارير">
+              {[...reportsCategories.slice(1, 5), reportsCategories[0], ...reportsCategories.slice(5)].map(category => (
+                <section key={category.group}
+                  className="reports-report-group rounded-lg border border-slate-200 bg-slate-50/60 p-1.5"
+                  aria-label={category.group}>
+                  <h2 className="px-2 py-1 text-[11px] font-black text-slate-700">{category.group}</h2>
+                  <div className="flex flex-col gap-0.5">
+                    {category.items.map(item => {
+                      const Icon = item.icon;
+                      const isSelected = activeReport === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setActiveReport(item.id)}
+                          aria-pressed={isSelected}
+                          className={['w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-right font-semibold transition-all cursor-pointer',
+                            isSelected ? 'bg-blue-600 text-white shadow-xs font-bold' : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'].join(' ')}
+                        >
+                          <Icon className="w-4 h-4 shrink-0" />
+                          <span className="min-w-0">{item.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
+            </div>
           </section>
 
           {/* فلاتر مشتركة ضمن نفس العمود */}
