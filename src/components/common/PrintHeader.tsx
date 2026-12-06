@@ -3,6 +3,38 @@ import { useAccounting } from '../../context/AccountingContext';
 import { Building2, MapPin, Hash } from 'lucide-react';
 import { BusinessSettings } from '../../types';
 
+/** Trim only near-white pixels above the first substantial letterhead artwork.
+ * Preserve the stored image and use a width-relative margin so PDF and preview agree. */
+function trimLetterheadTop(event: React.SyntheticEvent<HTMLImageElement>) {
+  const image = event.currentTarget;
+  try {
+    const width = Math.min(640, image.naturalWidth);
+    if (!width || !image.naturalHeight) return;
+    const height = Math.max(1, Math.round(image.naturalHeight * width / image.naturalWidth));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    ctx.drawImage(image, 0, 0, width, height);
+    const pixels = ctx.getImageData(0, 0, width, height).data;
+    const threshold = Math.max(5, Math.floor(width * 0.012));
+    let firstArtwork = 0;
+    for (let y = 0; y < Math.floor(height * 0.38); y++) {
+      let dark = 0;
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        if (pixels[i + 3] > 150 && Math.min(pixels[i], pixels[i + 1], pixels[i + 2]) < 215) dark++;
+      }
+      if (dark >= threshold) { firstArtwork = y; break; }
+    }
+    // Retain two pixels of white as a safety buffer for decorative strokes.
+    const top = Math.max(0, firstArtwork - 2);
+    if (top > 3) image.style.marginTop = '-' + (top / width * 100).toFixed(3) + '%';
+  } catch {
+    // External images may be canvas-tainted; keep the original unmodified.
+  }
+}
 interface PrintHeaderProps {
   title?: string;
   subtitle?: string;
@@ -92,6 +124,7 @@ export const PrintHeader: React.FC<PrintHeaderProps> = ({
         <div className="w-full overflow-hidden rounded-lg border border-slate-200/60 print:border-none print:rounded-none bg-white">
           <img
             src={headerImageUrl}
+            onLoad={trimLetterheadTop}
             alt={businessName || 'ترويسة رسمية'}
             className="w-full max-h-40 sm:max-h-48 md:max-h-56 object-contain object-center print:max-h-44 mx-auto block"
           />
