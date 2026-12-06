@@ -1,6 +1,6 @@
 # Starts only the PRIVATE Node API. Never exposes PostgreSQL to the network.
 # Usage: powershell -ExecutionPolicy Bypass -File .\scripts\start-secure-sync.ps1 -FrontendOrigin "https://YOUR-APP.vercel.app"
-param([Parameter(Mandatory=$true)][string]$FrontendOrigin)
+param([Parameter(Mandatory=$true)][string]$FrontendOrigin,[ValidateSet('none','audit','apply')][string]$ClearingNumberReconcile='none')
 $ErrorActionPreference='Stop'
 $allowedOrigins=@($FrontendOrigin -split ',' | ForEach-Object {$_.Trim()})
 if(!$allowedOrigins.Count -or @($allowedOrigins | Where-Object {$_ -notmatch '^https://[a-zA-Z0-9.-]+$'}).Count) {
@@ -51,6 +51,30 @@ try{
   $env:SYNC_PORT='4577'
   $env:SYNC_ALLOWED_ORIGINS=($allowedOrigins -join ',')
   $env:CF_ACCESS_REQUIRED='0'
+  # Explicit maintenance only. Never triggered by a normal startup or health query.
+  if($ClearingNumberReconcile -ne 'none'){
+    $cli=Join-Path $root 'local-server\clearing-number-reconcile-cli.mjs'
+    if(!(Test-Path -LiteralPath $cli)){throw 'CLEARING_RECONCILE_CLI_NOT_FOUND'}
+    if($ClearingNumberReconcile -eq 'apply'){
+      $dir=Join-Path $pgRoot 'backups\clearing-number-reconcile'
+      New-Item -ItemType Directory -Path $dir -Force | Out-Null
+      $backup=Join-Path $dir ('before-clearing-renumber-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'.dump')
+      $dump=Join-Path $pgRoot 'pgsql-17\pgsql\bin\pg_dump.exe'
+      $restore=Join-Path $pgRoot 'pgsql-17\pgsql\bin\pg_restore.exe'
+      if(!(Test-Path $dump) -or !(Test-Path $restore)){throw 'POSTGRES_BACKUP_BINARIES_MISSING'}
+      & $dump -X -w -Fc -h 127.0.0.1 -U lobnan_pg_admin -d lobnan_main -f $backup
+      if($LASTEXITCODE -ne 0 -or !(Test-Path $backup) -or (Get-Item $backup).Length -lt 1024){
+        throw 'CLEARING_RECONCILE_BACKUP_FAILED'
+      }
+      & $restore -l $backup | Out-Null
+      if($LASTEXITCODE -ne 0){throw 'CLEARING_RECONCILE_BACKUP_NOT_READABLE'}
+      Write-Host 'CLEARING_RECONCILE_BACKUP_VERIFIED'
+    }
+    & node.exe $cli ('--'+$ClearingNumberReconcile)
+    if($LASTEXITCODE -ne 0){throw 'CLEARING_RECONCILE_ABORTED_NO_PARTIAL_COMMIT'}
+    Write-Host ('CLEARING_RECONCILE_'+$ClearingNumberReconcile.ToUpperInvariant()+'_DONE')
+    return
+  }
   if(Get-NetTCPConnection -State Listen -LocalPort 4577 -ErrorAction SilentlyContinue){
     # Safe for Windows Startup: do not replace an existing listener, and only
     # succeed when the local service identifies itself as the user-auth API.
