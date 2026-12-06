@@ -120,7 +120,40 @@ export async function generateOfficialReportPdf({pool,workspace,access,driveStor
  const css=runtime.css;
  const csp='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; connect-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\'">';
  const document=type==='sales_report'?result.html.replace('<head>','<head>'+csp):`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"/>${csp}<style>${css}</style></head><body><main id="reportRoot">${result.html}</main>
- <script>const report=document.querySelector('.report-a4-container');if(report){const shell=document.createElement('div');shell.className='reports-dashboard';shell.append(report);document.body.replaceChildren(shell);document.documentElement.dataset.printReady='true';}</script></body></html>`;
+ <script>(async()=>{
+ try {
+  const report=document.querySelector('.report-a4-container');
+  if(!report)return;
+  const shell=document.createElement('div');shell.className='reports-dashboard';
+  shell.append(report);document.body.replaceChildren(shell);
+  const imgs=[...report.querySelectorAll('.print-header img')];
+  await Promise.all(imgs.map(img=>img.decode().catch(()=>{})));
+  for(const img of imgs){
+   if(!img.naturalWidth||!img.naturalHeight)continue;
+   const width=Math.min(640,img.naturalWidth);
+   const height=Math.round(img.naturalHeight*width/img.naturalWidth);
+   const canvas=document.createElement('canvas');
+   canvas.width=width;canvas.height=height;
+   const ctx=canvas.getContext('2d',{willReadFrequently:true});
+   if(!ctx)continue;
+   try {
+    ctx.drawImage(img,0,0,width,height);
+    const data=ctx.getImageData(0,0,width,height).data;
+    const minInk=Math.max(5,Math.floor(width*.012));
+    let top=0;
+    for(let y=0;y<Math.floor(height*.38);y++){
+     let ink=0;
+     for(let x=0;x<width;x++){
+      const i=(y*width+x)*4;
+      if(data[i+3]>150&&Math.min(data[i],data[i+1],data[i+2])<215)ink++;
+     }
+     if(ink>=minInk){top=Math.max(0,y-2);break;}
+    }
+    if(top>3)img.style.marginTop='-'+(top/width*img.getBoundingClientRect().width)+'px';
+   }catch{}
+  }
+ }finally{document.documentElement.dataset.printReady='true';}
+})();</script></body></html>`;
  const pdf=await renderTrustedPrintHtml(document,{trustedScripts:true,waitForReady:true});
   if(pdf.length<500||pdf.length>60_000_000||pdf.toString('ascii',0,5)!=='%PDF-')
     throw new Error('OFFICIAL_REPORT_PDF_INVALID');

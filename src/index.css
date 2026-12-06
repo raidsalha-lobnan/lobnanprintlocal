@@ -3533,3 +3533,16 @@ div.a4-notes-box {
     page-break-before: avoid !important;
   }
 }
+
+/* Transaction-level pagination in the actual server PDF and browser print.
+   Small invoices remain intact; oversized invoices may continue on next sheet. */
+@media print {
+ .report-table > tbody.statement-transaction-group {
+   break-inside: avoid-page !important;
+   page-break-inside: avoid !important;
+ }
+ .report-table > tbody.statement-transaction-group > tr:first-child {
+   break-after: avoid-page !important;
+   page-break-after: avoid !important;
+ }
+}

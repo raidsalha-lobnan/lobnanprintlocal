@@ -99,12 +99,15 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                       </td>
                     </tr>
 
-                    {displayedPartyRows.length === 0 ? (
+                  </tbody>
+                  {displayedPartyRows.length === 0 ? (
+                    <tbody>
                       <tr>
                         <td colSpan={6} className="py-8 text-center text-slate-400 font-sans font-bold">
                           لا توجد حركات مالية مسجلة خلال هذه الفترة المحددة.
                         </td>
                       </tr>
+                    </tbody>
                     ) : (
                       displayedPartyRows.map((row, idx) => {
                         const typeLabel = row.typeLabel || (
@@ -165,7 +168,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                         );
 
                         return (
-                        <React.Fragment key={`${row.id || 'party-row'}-${idx}`}>
+                        <tbody className="statement-transaction-group" key={`${row.id || 'party-row'}-${idx}`}>
                           <tr
                             className={['invoice', 'receipt', 'purchase', 'payment', 'sales_return', 'purchase_return'].includes(row.type)
                               ? 'statement-invoice-title font-bold'
@@ -391,11 +394,10 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                                </td>
                              </tr>
                            )}
-                         </React.Fragment>
+                         </tbody>
                        );
                       })
                     )}
-                  </tbody>
                   <tfoot>
                     <tr className="bg-slate-100 font-bold border-t border-slate-300 text-slate-900">
                       <td colSpan={3} className="text-left font-sans">الإجمالي العام للحركات بالفترة:</td>
