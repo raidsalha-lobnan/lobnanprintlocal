@@ -11,6 +11,7 @@ import {ReportPdfButton} from './common/ReportPdfButton';
 ﻿import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { fitInvoicePreview } from '../utils/fitInvoicePreview';
 import { paginateSalesInvoice } from '../utils/paginateSalesInvoice';
+import {calculateInvoicePrintPageAmounts,printedInvoicePartNumber,printedInvoicePageLabel} from '../utils/invoicePrintParts';
 import { useAccounting } from '../context/AccountingContext';
 import { Printer, X, FileText, Download, FileDown, Settings2, ZoomIn, ZoomOut, Maximize2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { SalesInvoicePrintPage } from './SalesInvoicePrintPage';
@@ -95,12 +96,17 @@ export const InvoicePrintModal: React.FC = () => {
       if(rows.length!==(selectedInvoiceForPrint.items||[]).length) return;
       const payment=page.querySelector<HTMLElement>('.sales-invoice-payment-area');
       const footerHeight=payment ? Math.max(0,payment.getBoundingClientRect().bottom-table.getBoundingClientRect().bottom) : 0;
+      const signature=page.querySelector<HTMLElement>('.sales-invoice-signature');
+      const signatureMin=signature?Number.parseFloat(getComputedStyle(signature).minHeight)||130:130;
       const pageNumber=page.querySelector<HTMLElement>('.sales-invoice-page-number');
       const numberHeight=pageNumber?.getBoundingClientRect().height||0;
-      // The existing print stylesheet hides the signature footer; the probe
-      // mirrors that print rule and excludes the page-number auto margin.
+      // Every part repeats the full totals, QR and stamp. Reserve this footer
+      // on EVERY sheet (not just the last) and cap at 15 numbered items.
       const capacity=height-paddingBottom-bodyTop-numberHeight-16*scale;
-      const counts=paginateSalesInvoice(rows,capacity,capacity-footerHeight);
+      const bodyCapacity=Math.max(1,capacity-footerHeight-(signatureMin+45)*scale);
+      const fittedCounts=paginateSalesInvoice(rows,bodyCapacity,bodyCapacity);
+      const counts=fittedCounts.flatMap(n=>n<=15?[n]:
+        Array.from({length:Math.ceil(n/15)},(_,i)=>Math.min(15,n-i*15)));
       setSalesPagination(old=>old?.invoice===selectedInvoiceForPrint &&
         old.orientation===salesOrientation && old.margins===salesMargins &&
         old.counts.join(',')===counts.join(',') ? old :
@@ -396,6 +402,8 @@ export const InvoicePrintModal: React.FC = () => {
   const totalPages = itemChunks.length;
   const currentSalesPage = Math.min(salesPageIndex,totalPages-1);
   const isMultiPage = totalPages > 1;
+  const printPageAmounts=calculateInvoicePrintPageAmounts(inv,itemChunks);
+  const printedPartNumber=(index:number)=>printedInvoicePartNumber(visibleInvoiceNumber,index,totalPages);
 
   const exportSalesCsv = () => {
     // Keep the exact order of saved cashier invoice rows.
@@ -645,7 +653,8 @@ export const InvoicePrintModal: React.FC = () => {
             className={'sales-pagination-probe print:hidden sales-invoice-'+salesOrientation}>
             <SalesInvoicePrintPage invoice={inv} items={rawItems} startIndex={0}
               pageIndex={1} pageCount={2} currency={inv.currencySymbol || settings.currency}
-              treasuries={treasuries} compact={salesMargins==='compact'} isDraft={isDraftPreview}/>
+              treasuries={treasuries} compact={salesMargins==='compact'} isDraft={isDraftPreview}
+              pageAmounts={calculateInvoicePrintPageAmounts(inv,[rawItems])[0]}/>
           </div>
         )}
         {/* Fit the current complete page, never scroll the print preview. */}
@@ -658,21 +667,20 @@ export const InvoicePrintModal: React.FC = () => {
                 className={'sales-invoice-print-wrap' + (index !== currentSalesPage ? ' sales-preview-page-hidden' : '')}>
                 <SalesInvoicePrintPage invoice={inv} items={chunk} startIndex={pageStarts[index]}
                   pageIndex={index} pageCount={totalPages} currency={inv.currencySymbol || settings.currency}
-                  treasuries={treasuries} compact={salesMargins === 'compact'} isDraft={isDraftPreview} qrParts={qrParts} customerDisplayName={formattedCustomerDisplayName} />
+                  treasuries={treasuries} compact={salesMargins === 'compact'} isDraft={isDraftPreview} qrParts={qrParts} customerDisplayName={formattedCustomerDisplayName} pageAmounts={printPageAmounts[index]} />
               </div>
             ))}
           </div>
         ) : printFormat === 'a4' ? (
           <div className="invoice-preview-fit-page invoice-preview-a4 p-8 space-y-8 text-slate-800 text-xs font-sans print:p-0" style={{zoom:fittedZoom/100}}>
             {itemChunks.map((chunk, chunkIdx) => {
-              const pageNumber = chunkIdx + 1;
-              const printInvoiceNumber = isMultiPage ? `${visibleInvoiceNumber}-${pageNumber}` : visibleInvoiceNumber;
+              const printInvoiceNumber = printedPartNumber(chunkIdx);
               const isLastPage = chunkIdx === totalPages - 1;
 
               return (
                 <div
                   key={chunkIdx}
-                  className={`invoice-a4-sheet space-y-6 ${chunkIdx!==currentSalesPage?'invoice-preview-page-hidden':''} ${chunkIdx < totalPages - 1 ? 'break-after-page print:break-after-page pb-8 border-b border-slate-200 print:border-none' : ''}`}
+                  className={`invoice-a4-sheet space-y-6 ${isMultiPage?'invoice-a4-part':''} ${chunkIdx!==currentSalesPage?'invoice-preview-page-hidden':''} ${chunkIdx < totalPages - 1 ? 'break-after-page print:break-after-page pb-8 border-b border-slate-200 print:border-none' : ''}`}
                 >
                   {/* Standard or Full Header Banner with Page Specific Invoice Number */}
                   <PrintHeader
@@ -680,13 +688,13 @@ export const InvoicePrintModal: React.FC = () => {
                     subtitle={hasWorkflowTitle ? undefined : isDraftPreview ? "معاينة الفاتورة ومراجعة البنود قبل السداد والاعتماد" : "Simplified Tax Invoice"}
                     docNumber={printInvoiceNumber}
                     docDate={inv.date}
-                    badge={isDraftPreview ? "مسودة مراجعة للعميل" : isMultiPage ? `صفحة ${pageNumber} من ${totalPages}` : hasWorkflowTitle ? undefined : "فاتورة مبيعات معتمدة"}
+                    badge={isDraftPreview ? "مسودة مراجعة للعميل" : hasWorkflowTitle ? undefined : "فاتورة مبيعات معتمدة"}
                   />
 
                   {/* Customer Meta Row */}
                   <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 grid grid-cols-2 gap-4 text-xs">
                     <div className="space-y-1">
-                      <div><span className="text-slate-500">رقم الفاتورة:</span> <strong className="font-mono text-slate-900">{printInvoiceNumber}</strong>{originalNumberNote&&<span className="block text-[9px]">الرقم الرسمي السابق: {originalNumberNote}</span>} {isMultiPage && <span className="text-[10px] text-indigo-600 font-semibold">(صفحة {pageNumber} من {totalPages})</span>}</div>
+                      <div><span className="text-slate-500">رقم الفاتورة:</span> <strong className="font-mono text-slate-900">{printInvoiceNumber}</strong>{originalNumberNote&&<span className="block text-[9px]">الرقم الرسمي السابق: {originalNumberNote}</span>}</div>
                       <div><span className="text-slate-500">تاريخ الإصدار:</span> <span className="font-mono">{formatDateDisplay(inv.date)}</span></div>
                       <div><span className="text-slate-500">طريقة السداد:</span> <strong>{inv.paymentMethod === 'cash' ? 'نقدي' : (inv.paymentMethod === 'card' || inv.paymentMethod === 'bank_transfer') ? (inv.paymentMethod === 'bank_transfer' ? 'تحويل بنكي' : 'بطاقة بنكية / مدى') : 'آجل على الحساب'}</strong></div>
                     </div>
@@ -702,7 +710,7 @@ export const InvoicePrintModal: React.FC = () => {
                   </div>
 
                   {/* Invoice Notes */}
-                  {inv.notes && chunkIdx === 0 && (
+                  {inv.notes && (
                     <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 text-xs flex items-start gap-2 shadow-2xs">
                       <FileText className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                       <div className="flex-1">
@@ -790,56 +798,58 @@ export const InvoicePrintModal: React.FC = () => {
                     </tbody>
                   </table>
 
-                  {/* Totals & Signatures (Shown on Last Page or Summary) */}
-                  {isLastPage ? (
+                  {/* Each printed part has a full financial footer and stamp. */}
+                  {(
                     <div className="invoice-a4-end space-y-6">
                       <div className="flex justify-end">
                         <div className="w-72 space-y-2 bg-slate-50 p-4 rounded-xl border border-slate-200">
                           <div className="flex justify-between text-slate-600">
                             <span>المجموع الفرعي:</span>
-                            <span className="font-mono font-bold">{inv.subtotal.toFixed(2)} {inv.currencySymbol || settings.currency}</span>
+                            <span className="font-mono font-bold">{printPageAmounts[chunkIdx].subtotal.toFixed(2)} {inv.currencySymbol || settings.currency}</span>
                           </div>
-                          {inv.discountTotal > 0 && (
+                          {printPageAmounts[chunkIdx].discount > 0 && (
                             <div className="flex justify-between text-rose-600">
                               <span>الخصم:</span>
-                              <span className="font-mono font-bold">-{inv.discountTotal.toFixed(2)} {inv.currencySymbol || settings.currency}</span>
+                              <span className="font-mono font-bold">-{printPageAmounts[chunkIdx].discount.toFixed(2)} {inv.currencySymbol || settings.currency}</span>
                             </div>
                           )}
                           <div className="flex justify-between text-slate-600">
                             <span>ضريبة القيمة المضافة ({inv.taxRate}%):</span>
-                            <span className="font-mono font-bold text-indigo-700">{inv.taxAmount.toFixed(2)} {inv.currencySymbol || settings.currency}</span>
+                            <span className="font-mono font-bold text-indigo-700">{printPageAmounts[chunkIdx].tax.toFixed(2)} {inv.currencySymbol || settings.currency}</span>
                           </div>
                           <div className="flex justify-between text-sm font-black text-slate-900 pt-2 border-t border-slate-300">
-                            <span>الإجمالي المستحق:</span>
-                            <span className="font-mono text-indigo-700">{inv.totalAmount.toFixed(2)} {inv.currencySymbol || settings.currency}</span>
+                            <span>{isMultiPage?'إجمالي هذا الجزء':'الإجمالي المستحق'}:</span>
+                            <span className="font-mono text-indigo-700">{printPageAmounts[chunkIdx].total.toFixed(2)} {inv.currencySymbol || settings.currency}</span>
                           </div>
                         </div>
                       </div>
 
-                      {/* SIGNATURES FOOTER (توقيع وختم المستلم -- الختم) */}
+                      {isMultiPage && <div className="invoice-part-total-line">
+                        <strong>إجمالي فاتورة <bdi dir="ltr">{printInvoiceNumber}</bdi></strong>
+                        <bdi dir="ltr">{printPageAmounts[chunkIdx].total.toFixed(2)} {inv.currencySymbol || settings.currency}</bdi>
+                      </div>}
+                      {isMultiPage && isLastPage && <div className="invoice-whole-total-line">
+                        <strong>إجمالي الفاتورة الكلي</strong>
+                        <bdi dir="ltr">{inv.totalAmount.toFixed(2)} {inv.currencySymbol || settings.currency}</bdi>
+                      </div>}
+                      {/* Full signature, stamp and the SAME invoice PDF QR on each printed part. */}
                       <ReportSignatures centerContent={<InvoiceQrPaperCenter parts={qrParts}/>} columns={2} rightLabel="توقيع وختم المستلم" leftLabel="الختم" />
                     </div>
-                  ) : (
-                    <div className="text-center py-2 text-slate-500 font-medium text-xs border-t border-dashed border-slate-300">
-                      يتبع باقي البنود في الصفحة التالية... (صفحة {pageNumber} من {totalPages})
-                    </div>
                   )}
+                  <div className="invoice-a4-print-footer">
+                    <span>{settings.invoiceFooter}</span>
+                    <span>شكراً لتعاملكم مع {settings.businessName}</span>
+                    {isMultiPage && <strong className="invoice-print-page-sequence">{printedInvoicePageLabel(chunkIdx,totalPages)}</strong>}
+                  </div>
                 </div>
               );
             })}
-
-            {/* Footer Notice */}
-            <div className={`text-center pt-4 border-t border-slate-200 text-[10px] text-slate-400 font-light ${currentSalesPage!==totalPages-1?'invoice-preview-page-hidden':''}`}>
-              <p>{settings.invoiceFooter}</p>
-              <p className="mt-1 font-mono text-[10px] text-slate-400">شكراً لتعاملكم مع {settings.businessName}</p>
-            </div>
           </div>
         ) : printFormat === 'a4-custom' ? (
           /* A5 portrait: the same physical sheet and template in screen, print and PDF. */
           <div className="invoice-preview-fit-page invoice-a5-document text-slate-800 text-sm font-sans bg-white" style={{zoom:fittedZoom/100}} dir="rtl" data-invoice-paper="a5">
             {itemChunks.map((chunk, chunkIdx) => {
-              const pageNumber = chunkIdx + 1;
-              const printInvoiceNumber = isMultiPage ? `${visibleInvoiceNumber}-${pageNumber}` : visibleInvoiceNumber;
+              const printInvoiceNumber = printedPartNumber(chunkIdx);
               const isLastPage = chunkIdx === totalPages - 1;
 
               return (
@@ -852,7 +862,6 @@ export const InvoicePrintModal: React.FC = () => {
                       title={documentTitle}
                       docNumber={printInvoiceNumber}
                       docDate={inv.date}
-                      badge={isMultiPage ? `صفحة ${pageNumber} من ${totalPages}` : undefined}
                       showBorder={true}
                     />
 
@@ -923,8 +932,8 @@ export const InvoicePrintModal: React.FC = () => {
                       </table>
                     </div>
 
-                    {/* Footer and Totals (Stays on same page) */}
-                    {isLastPage ? (
+                    {/* Each printed part has its own totals, stamp and QR. */}
+                    {(
                       <div className="invoice-a5-summary space-y-3 shrink-0 bg-white">
                         <div className="grid grid-cols-2 gap-4 items-start mt-1 bg-white">
                           {/* Totals Box with Complete Dark Blue Outer Border & Outline */}
@@ -934,19 +943,19 @@ export const InvoicePrintModal: React.FC = () => {
                           >
                             <div className="flex border-b-[2px] border-[#2b3a67]">
                               <div className="w-1/2 p-1 font-bold text-center border-l-[2px] border-[#2b3a67] bg-white text-[#2b3a67]">إجمالي المبلغ</div>
-                              <div className="w-1/2 p-1 font-mono text-center font-bold text-[#2b3a67] bg-white">{inv.subtotal.toFixed(2)}</div>
+                              <div className="w-1/2 p-1 font-mono text-center font-bold text-[#2b3a67] bg-white">{printPageAmounts[chunkIdx].subtotal.toFixed(2)}</div>
                             </div>
                             <div className="flex border-b-[2px] border-[#2b3a67]">
                               <div className="w-1/2 p-1 font-bold text-center border-l-[2px] border-[#2b3a67] bg-white text-[#2b3a67]">الخصم</div>
-                              <div className="w-1/2 p-1 font-mono text-center font-bold text-[#2b3a67] bg-white">{inv.discountTotal > 0 ? inv.discountTotal.toFixed(2) : '0.00'}</div>
+                              <div className="w-1/2 p-1 font-mono text-center font-bold text-[#2b3a67] bg-white">{printPageAmounts[chunkIdx].discount.toFixed(2)}</div>
                             </div>
                             <div className="flex border-b-[2px] border-[#2b3a67]">
                               <div className="w-1/2 p-1 font-bold text-center border-l-[2px] border-[#2b3a67] bg-white text-[#2b3a67]">قيمة الضريبة</div>
-                              <div className="w-1/2 p-1 font-mono text-center font-bold text-[#2b3a67] bg-white">{inv.taxAmount > 0 ? inv.taxAmount.toFixed(2) : '0.00'}</div>
+                              <div className="w-1/2 p-1 font-mono text-center font-bold text-[#2b3a67] bg-white">{printPageAmounts[chunkIdx].tax.toFixed(2)}</div>
                             </div>
                             <div className="flex bg-[#2b3a67] text-white font-black">
-                              <div className="w-1/2 p-1 font-bold text-center border-l-[2px] border-[#2b3a67] bg-[#2b3a67] text-white">المبلغ الإجمالي</div>
-                              <div className="w-1/2 p-1 font-mono text-center bg-[#2b3a67] text-white font-black">{inv.totalAmount.toFixed(2)} {inv.currencySymbol || settings.currency}</div>
+                              <div className="w-1/2 p-1 font-bold text-center border-l-[2px] border-[#2b3a67] bg-[#2b3a67] text-white">{isMultiPage?'إجمالي هذا الجزء':'المبلغ الإجمالي'}</div>
+                              <div className="w-1/2 p-1 font-mono text-center bg-[#2b3a67] text-white font-black">{printPageAmounts[chunkIdx].total.toFixed(2)} {inv.currencySymbol || settings.currency}</div>
                             </div>
                           </div>
 
@@ -964,18 +973,23 @@ export const InvoicePrintModal: React.FC = () => {
                           </div>
                         </div>
 
-                        {/* SIGNATURES FOOTER (توقيع وختم المستلم -- الختم) */}
+                        {isMultiPage && <div className="invoice-part-total-line" dir="rtl">
+                          <strong>إجمالي فاتورة <bdi dir="ltr">{printInvoiceNumber}</bdi></strong>
+                          <bdi dir="ltr">{printPageAmounts[chunkIdx].total.toFixed(2)} {inv.currencySymbol || settings.currency}</bdi>
+                        </div>}
+                        {isMultiPage && isLastPage && <div className="invoice-whole-total-line" dir="rtl">
+                          <strong>إجمالي الفاتورة الكلي</strong>
+                          <bdi dir="ltr">{inv.totalAmount.toFixed(2)} {inv.currencySymbol || settings.currency}</bdi>
+                        </div>}
+                        {/* The original unused-row Z and all original row markup above remain unchanged. */}
                         <div className="invoice-a5-signatures" data-invoice-footer><ReportSignatures centerContent={<InvoiceQrPaperCenter parts={qrParts} scale={.7}/>} columns={2} rightLabel="توقيع وختم المستلم" leftLabel="الختم" /></div>
-                      </div>
-                    ) : (
-                      <div className="text-center py-1.5 text-[#2b3a67] font-bold text-xs border border-[#2b3a67] bg-white rounded-md">
-                        يتبع باقي البنود في الصفحة التالية... (صفحة {pageNumber} من {totalPages})
                       </div>
                     )}
 
                     <div className="text-center font-bold text-[#2b3a67] pt-1 text-sm">
                       مع خالص الشكر والتقدير
                     </div>
+                    {isMultiPage && <div className="invoice-print-page-sequence">{printedInvoicePageLabel(chunkIdx,totalPages)}</div>}
                     </div>
                   </div>
                 </div>

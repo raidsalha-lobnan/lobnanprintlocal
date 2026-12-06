@@ -8,6 +8,7 @@ import {getInvoicePrintTitle} from '../utils/invoiceStatusUtils';
 import { OfficialStamp } from './common/OfficialStamp';
 import { formatDateDisplay } from '../utils/dateUtils';
 import { displayDimension, hasVisibleInvoiceDimensions } from '../utils/invoiceDimensions';
+import {printedInvoicePartNumber,printedInvoicePageLabel,type InvoicePrintPageAmount} from '../utils/invoicePrintParts';
 
 /** Display only: source is the cashier's invoice item array, in its saved order. */
 interface SalesInvoicePrintPageProps {
@@ -22,12 +23,13 @@ interface SalesInvoicePrintPageProps {
   compact: boolean;
   qrParts?: InvoiceQrPart[];
   customerDisplayName?: string;
+  pageAmounts?: InvoicePrintPageAmount;
 }
 
 const amount = (value: unknown) => (Number(value) || 0).toFixed(2);
 
 export const SalesInvoicePrintPage: React.FC<SalesInvoicePrintPageProps> = ({
-  invoice, items, pageIndex, pageCount, currency, treasuries, isDraft, compact, startIndex=pageIndex*15, qrParts=[], customerDisplayName,
+  invoice, items, pageIndex, pageCount, currency, treasuries, isDraft, compact, startIndex=pageIndex*15, qrParts=[], customerDisplayName, pageAmounts,
 }) => {
   const symbol = invoice.currencySymbol || currency;
   const customerName = customerDisplayName || (invoice.subCustomerName || invoice.customerName || '').trim();
@@ -51,13 +53,13 @@ export const SalesInvoicePrintPage: React.FC<SalesInvoicePrintPageProps> = ({
       paymentChannels.push(`${invoice.paymentMethod === 'cheque' ? 'شيك' : 'حوالة على'} (${treasuryName || 'الصندوق المحدد'})`);
     } else paymentChannels.push('على الحساب');
   }
-  const showFooter = pageIndex === pageCount - 1;
+  const isLastPage = pageIndex === pageCount - 1;
 
   return (
     <div className={`sales-invoice-page ${compact ? 'sales-invoice-compact' : ''}`} dir="rtl" data-sales-page={pageIndex + 1}>
       <PrintHeader showBorder={false} />
       <div className="sales-invoice-title">
-        <span className="sales-invoice-number" dir="ltr">{invoice.invoiceNumber}{pageCount > 1 ? `-${pageIndex + 1}` : ''}</span>
+        <span className="sales-invoice-number" dir="ltr">{printedInvoicePartNumber(invoice.invoiceNumber,pageIndex,pageCount)}</span>
         <span className="sales-invoice-title-text">{getInvoicePrintTitle(invoice.workflowStatus,isDraft)}</span>
         <span className="sales-invoice-date" dir="ltr">{formatDateDisplay(invoice.date)}</span>
       </div>
@@ -105,7 +107,7 @@ export const SalesInvoicePrintPage: React.FC<SalesInvoicePrintPageProps> = ({
         </tbody>
       </table>
 
-      {showFooter && (
+      {(
         <>
           <div className="sales-invoice-payment-area">
             <section className="sales-invoice-payment-info">
@@ -114,10 +116,22 @@ export const SalesInvoicePrintPage: React.FC<SalesInvoicePrintPageProps> = ({
               </div>
             </section>
             <section className="sales-invoice-totals">
-              <div><strong>الإجمالي</strong><bdi dir="ltr">{amount(invoice.subtotal)} {symbol}</bdi></div>
-              <div><strong>خصم</strong><bdi dir="ltr">{amount(invoice.discountTotal)} {symbol}</bdi></div>
-              <div><strong>مدفوع</strong><bdi dir="ltr">{amount(paid)} {symbol}</bdi></div>
-              <div><strong>متبقي</strong><bdi dir="ltr">{amount(remaining)} {symbol}</bdi></div>
+              {pageCount>1 ? (
+                <>
+                  <div><strong>إجمالي البنود</strong><bdi dir="ltr">{amount(pageAmounts?.subtotal)} {symbol}</bdi></div>
+                  <div><strong>الخصم</strong><bdi dir="ltr">{amount(pageAmounts?.discount)} {symbol}</bdi></div>
+                  <div><strong>الضريبة</strong><bdi dir="ltr">{amount(pageAmounts?.tax)} {symbol}</bdi></div>
+                  <div className="sales-invoice-part-total"><strong>إجمالي فاتورة {printedInvoicePartNumber(invoice.invoiceNumber,pageIndex,pageCount)}</strong><bdi dir="ltr">{amount(pageAmounts?.total)} {symbol}</bdi></div>
+                  {isLastPage&&<div className="sales-invoice-whole-total"><strong>إجمالي الفاتورة الكلي</strong><bdi dir="ltr">{amount(invoice.totalAmount)} {symbol}</bdi></div>}
+                </>
+              ) : (
+                <>
+                  <div><strong>الإجمالي</strong><bdi dir="ltr">{amount(invoice.subtotal)} {symbol}</bdi></div>
+                  <div><strong>خصم</strong><bdi dir="ltr">{amount(invoice.discountTotal)} {symbol}</bdi></div>
+                  <div><strong>مدفوع</strong><bdi dir="ltr">{amount(paid)} {symbol}</bdi></div>
+                  <div><strong>متبقي</strong><bdi dir="ltr">{amount(remaining)} {symbol}</bdi></div>
+                </>
+              )}
             </section>
           </div>
           <div className="sales-invoice-signature sales-signatures-with-center">
@@ -132,7 +146,7 @@ export const SalesInvoicePrintPage: React.FC<SalesInvoicePrintPageProps> = ({
           </div>
         </>
       )}
-      {pageCount > 1 && <div className="sales-invoice-page-number">صفحة {pageIndex + 1} من {pageCount}</div>}
+      {pageCount > 1 && <div className="sales-invoice-page-number">{printedInvoicePageLabel(pageIndex,pageCount)}</div>}
     </div>
   );
 };

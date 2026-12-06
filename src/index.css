@@ -4089,3 +4089,169 @@ div.a4-notes-box {
     font-size: 13px;
   }
 }
+
+/* Complete printed invoice parts: every A5 paper has its own summary,
+   signature, QR, and footer; the original unused-rows Z logic is untouched. */
+.invoice-a5-template .invoice-a5-inner-frame {
+  justify-content: flex-start;
+  gap: 3px;
+}
+.invoice-a5-template .invoice-a5-items {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.invoice-a5-template .invoice-a5-items > .invoice-print-table {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  table-layout: fixed;
+}
+.invoice-a5-template .invoice-a5-summary {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+.invoice-a5-template .invoice-a5-summary > * + * {
+  margin-top: 0 !important;
+}
+.invoice-a5-template .invoice-a5-signatures {
+  margin-top: 0 !important;
+}
+.invoice-part-total-line,.invoice-whole-total-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  border: 1px solid #8da3c6;
+  border-radius: 5px;
+  background: #ecf3ff;
+  color: #203c69;
+  font-size: 12px;
+  font-weight: 750;
+  min-height: 24px;
+  break-inside: avoid;
+}
+.invoice-whole-total-line {
+  background: #203d79;
+  border-color: #203d79;
+  color: white;
+  font-size: 14px;
+  font-weight: 850;
+}
+.invoice-part-total-line bdi,.invoice-whole-total-line bdi {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.invoice-print-page-sequence {
+  flex: none;
+  display: block;
+  margin-top: auto;
+  text-align: center;
+  padding-top: 5px;
+  color: #203d79;
+  font-weight: 800;
+  font-size: 13px;
+  line-height: 1.1;
+  direction: rtl;
+  break-inside: avoid;
+}
+@media print {
+  .invoice-print-page-sequence,.invoice-part-total-line,.invoice-whole-total-line {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
+
+/* Full printed parts for regular A4 and sales A4. The cashier's saved
+   invoice identity and all accounting values remain unchanged. */
+.invoice-a4-print-footer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin-top: auto;
+  padding: 4px 0 2px;
+  text-align: center;
+  font-size: 10px;
+  color: #64748b;
+  break-inside: avoid;
+}
+.invoice-a4-print-footer .invoice-print-page-sequence {
+  margin-top: 3px;
+  font-size: 12px;
+}
+.invoice-preview-a4 .invoice-a4-sheet.invoice-a4-part {
+  gap: 7px;
+}
+.invoice-preview-a4 .invoice-a4-sheet.invoice-a4-part > * + * {
+  margin-top: 0 !important;
+}
+.invoice-preview-a4 .invoice-a4-sheet.invoice-a4-part > table {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
+.invoice-preview-a4 .invoice-a4-sheet.invoice-a4-part > table th,
+.invoice-preview-a4 .invoice-a4-sheet.invoice-a4-part > table td {
+  padding-block: 5px;
+}
+.invoice-preview-a4 .invoice-a4-sheet.invoice-a4-part > .invoice-a4-end {
+  flex: none;
+  gap: 8px;
+}
+.invoice-preview-a4 .invoice-a4-sheet.invoice-a4-part > .invoice-a4-end > * + * {
+  margin-top: 0 !important;
+}
+.sales-invoice-page .sales-invoice-items {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.sales-invoice-page .sales-invoice-payment-area {
+  flex: none;
+  margin-top: 8px;
+}
+.sales-invoice-page .sales-invoice-signature {
+  flex: none;
+  margin-top: 8px;
+  padding-top: 6px;
+}
+.sales-invoice-page .sales-invoice-page-number {
+  flex: none;
+  margin-top: 1px;
+  padding-top: 2px;
+  color: #203d79;
+  font-size: 12px;
+  font-weight: 800;
+}
+.sales-invoice-part-total {
+  background: #eaf2ff;
+  font-weight: 800;
+}
+.sales-invoice-whole-total {
+  color: white;
+  background: #203d79;
+  margin: 0 -12px -9px;
+  padding: 8px 12px !important;
+  border-radius: 0 0 5px 5px;
+}
+.sales-invoice-whole-total strong,
+.sales-invoice-whole-total bdi {
+  color: white !important;
+}
+@media print {
+  .invoice-a4-print-footer,
+  .sales-invoice-page .sales-invoice-page-number {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
