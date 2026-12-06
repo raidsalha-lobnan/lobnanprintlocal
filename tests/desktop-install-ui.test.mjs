@@ -132,7 +132,9 @@ test('report viewing is live A4 pagination without PDF generation',()=>{
  assert.doesNotMatch(preview,/printToPDF|fetch\(|pdfjs|canvas/);
  assert.match(css,/column-width:198mm; column-count:1; column-gap:12mm/);
  assert.match(css,/column-fill:auto/);
- assert.match(css,/padding:8mm 6mm !important/);
+ assert.match(css,/padding:0 6mm 8mm !important/);
+ assert.match(css,/@page lobnanReportA4 \{ size: A4 portrait; margin: 0 6mm 8mm; \}/);
+ assert.match(css,/\.report-a4-container \[data-component="print-header"\] > div:first-child > img \{/);
  assert.match(css,/tr\.print-allow-break/);
  assert.match(view,/<ReportsLivePreview reportKey=\{JSON\.stringify/);
  assert.doesNotMatch(view,/<ReportA4PreviewButton /);
