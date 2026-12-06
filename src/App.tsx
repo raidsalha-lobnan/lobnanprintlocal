@@ -23,6 +23,7 @@ import { DailyEntrySheetView } from './components/DailyEntrySheetView';
 import { SpecialInvoiceView } from './components/SpecialInvoiceView';
 import { TaxInvoicePrintView } from './components/TaxInvoicePrintView';
 import {flushTaxPending} from './services/sharedTaxArchive';
+import {flushInvoiceQrPending} from './services/invoiceQrPdfOutbox';
 import { InventoryView } from './components/InventoryView';
 import { PurchasesView } from './components/PurchasesView';
 import { AccountingView } from './components/AccountingView';
@@ -88,6 +89,17 @@ const MainLayout: React.FC = () => {
       currentUser.roleName==='مدير النظام';
     if (isAdmin && hasPermission('view_settings')) setActiveTab('settings_backup');
   },[currentUser?.id,currentUser?.roleId,currentUser?.roleName,hasPermission,setActiveTab]);
+
+  // Invoice PDFs are queued independently of cashier saving and resume on
+  // reconnection / next login, including after the invoice preview closes.
+  React.useEffect(()=>{
+    if(!currentUser?.id)return;
+    const retry=()=>void flushInvoiceQrPending().catch(()=>{});
+    retry();
+    const timer=window.setInterval(retry,20000);
+    window.addEventListener('online',retry);
+    return()=>{window.clearInterval(timer);window.removeEventListener('online',retry)};
+  },[currentUser?.id]);
 
   // Independent tax-print outbox: retry after reconnection, even outside its screen.
   React.useEffect(()=>{

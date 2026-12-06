@@ -76,7 +76,8 @@ test('print preview uses direct Drive PDF QR while Telegram retains the legacy i
  const ssr=readFileSync(new URL('../local-server/report-ssr-entry.tsx',import.meta.url),'utf8');
  assert.doesNotMatch(modal,/<QrCode|ZATCA QR|Official Tax Compliant/);
  assert.match(modal,/buildInvoiceQrDownloadParts\(qrPublication.url\)/);
- assert.match(modal,/publishInvoiceQrPdf\(qrPublication.publicationId/);
+ assert.match(modal,/enqueueInvoiceQrPdf\(publicationId,pdf\)/);
+ assert.match(modal,/\['publishing','queued','ready'\]\.includes\(qrPublication.status\)/);
  assert.match(ssr,/buildInvoiceQrParts\(record,snapshot.settings/);
  assert.match(ssr,/qrParts=\{qrParts\}/);
  assert.match(plain(invoiceQrText({...fixture,workflowStatus:'quotation'},settings,'عميل')),/^عرض سعر /m);

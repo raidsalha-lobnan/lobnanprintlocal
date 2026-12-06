@@ -362,7 +362,7 @@ const srv=http.createServer(async(req,res)=>{
     if(STRICT_AUTH && req.method==='POST' && url.pathname==='/api/v1/invoices/qr-publish'){
       if(req.headers['content-type']!=='application/pdf')
         throw new InputError('INVOICE_QR_PDF_CONTENT_TYPE',415);
-      const max=24*1024*1024;
+      const max=49*1024*1024;
       if(Number(req.headers['content-length']||0)>max)
         throw new InputError('INVOICE_QR_PDF_TOO_LARGE',413);
       const chunks=[];let size=0;

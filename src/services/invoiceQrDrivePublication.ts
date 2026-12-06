@@ -44,7 +44,7 @@ export async function reserveInvoiceQrPdf(settings:InvoiceQrPageSettings,signal?
 }
 export async function publishInvoiceQrPdf(publicationId:string,pdf:Blob,signal?:AbortSignal):Promise<void>{
  if(!/^[0-9a-f-]{36}$/.test(publicationId))throw Error('INVOICE_QR_INVALID_PUBLICATION_ID');
- if(!(pdf instanceof Blob)||pdf.size<100||pdf.size>24*1024*1024)
+ if(!(pdf instanceof Blob)||pdf.size<100||pdf.size>49*1024*1024)
   throw Error('INVOICE_QR_PDF_INVALID_SIZE');
  const {base,headers}=connection();
  const response=await fetch(base+'/api/v1/invoices/qr-publish?id='+encodeURIComponent(publicationId),{
