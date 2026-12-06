@@ -27,6 +27,14 @@ test('expense clearing settles original currency and AR, with no treasury moveme
   await post({kind:'create',id:'expense-a',data:{date,amount:100,currency:'USD',exchangeRate:3.5,expenseAccountCode:'5202',category:'rent',categoryName:'Rent',beneficiary:'Landlord',notes:'',paymentMethod:'credit'}});
   const cash=await get('treasuries','cash'),original=await get('journalEntries','je-expense-a');
   const r={requestId:crypto.randomUUID(),date,source:{type:'customer',id:'customer-x'},target:{type:'expense',id:'expense-a'},amount:40,balanceSide:'debit',reason:'direct rent payment',notes:''};
+  // A stale browser must not inject a new yearly-numbered clearing directly.
+  // Its pending command is rejected atomically, without creating any record.
+  await assert.rejects(()=>svc.push(w,{
+   id:'legacy-clearing-'+crypto.randomUUID(),workspaceId:w,
+   changes:[{entity:'debtClearings',id:'legacy-clr',expectedVersion:0,
+    value:{id:'legacy-clr',clearingNumber:'CLR-2026-999',amount:1}}]
+  }),/CLEARING_CREATION_REQUIRES_ATOMIC_ENDPOINT/);
+  assert.equal(await get('debtClearings','legacy-clr'),undefined);
   const first=await transfer(r);assert.deepEqual(await transfer(r),first);
   assert.equal(first.record.amount,140);assert.equal(first.record.expenseNativeAmount,40);
   let e=await get('expenses','expense-a');assert.equal(e.paidAmount,40);assert.equal(e.remainingAmount,60);assert.equal(e.baseRemainingAmount,210);
