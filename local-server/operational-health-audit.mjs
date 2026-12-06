@@ -11,7 +11,8 @@ const code=s=>String(s??'').trim().toUpperCase();
 const record=r=>r?.value??r??{};
 const id=r=>r?.record_id??r?.id??record(r).id;
 export function assessWorkspaceRecords(entities){
-  const get=name=>entities[name]||[];
+  const isLive=r=>r!=null&&r.value!==null&&r.value?._deleted!==true&&r._deleted!==true;
+  const get=name=>(entities[name]||[]).filter(isLive);
   const issues=[];
   const add=(severity,type,entity,recordId,info={})=>
     issues.push({severity,type,entity,id:String(recordId||''),...info});
