@@ -4403,96 +4403,14 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   // DEBT CLEARING OPERATIONS (المقاصة بين عميل ومورد)
   // لا تدخل ضمن الصناديق والخزن المالية وتؤثر حصراً على ذمم العميل والمورد
   // ==========================================
+  // The old browser-only clearing flow cannot safely reserve a unique public serial.
+  // All new clearings must use the locked central /account-transfers endpoint.
   const addDebtClearing = (
-    clearingData: Omit<DebtClearingRecord, 'id' | 'createdAt' | 'clearingNumber'>
-  ): { success: boolean; message?: string; record?: DebtClearingRecord } => {
-    const customer = parties.find(p => p.id === clearingData.customerId);
-    const supplier = parties.find(p => p.id === clearingData.supplierId);
-
-    if (!customer || !supplier) {
-      return { success: false, message: 'العميل أو المورد غير موجود بالنظام' };
-    }
-    if (clearingData.amount <= 0) {
-      return { success: false, message: 'مبلغ المقاصة يجب أن يكون أكبر من الصفر' };
-    }
-
-    const currentYear = new Date().getFullYear();
-    // Legacy local creation must never claim 2026-001. Only the locked central transfer endpoint may reclaim it.
-    const lastClearingSequence = debtClearings.reduce((max, row) => {
-      const match = /^CLR-(\d{4})-(\d+)$/.exec(row.clearingNumber || '');
-      return match && Number(match[1]) === currentYear
-        ? Math.max(max, Number(match[2])) : max;
-    }, currentYear === 2026 ? 1 : 0);
-    const clrNum = `CLR-${currentYear}-${(lastClearingSequence + 1).toString().padStart(3, '0')}`;
-    const jId = `entry-clr-${Date.now()}`;
-    const custOld = customer.balance;
-    const custNew = Number((custOld - clearingData.amount).toFixed(2));
-    const suppOld = supplier.balance;
-    const suppNew = Number((suppOld + clearingData.amount).toFixed(2));
-
-    // 1. Post double-entry journal (Debit Supplier Payables 2101, Credit Customer Receivables 1201)
-    // CRITICAL: Does NOT affect cash boxes or treasuries!
-    const jEntry: JournalEntry = {
-      id: jId,
-      entryNumber: `JV-${clrNum}`,
-      date: clearingData.date,
-      description: `مقاصة وتسوية ذمم بين العميل (${customer.name}) والمورد (${supplier.name}) - ${clearingData.reason || 'تسوية حسابات متبادلة'}`,
-      referenceType: 'clearance',
-      referenceId: clrNum,
-      lines: [
-        {
-          accountCode: '2101',
-          accountName: 'الموردون والذمم الدائنة',
-          debit: clearingData.amount,
-          credit: 0,
-          description: `تسوية مقاصة لحساب المورد: ${supplier.name} بموجب سند ${clrNum}`
-        },
-        {
-          accountCode: '1201',
-          accountName: 'العملاء والذمم المدينة',
-          debit: 0,
-          credit: clearingData.amount,
-          description: `تسوية مقاصة لحساب العميل: ${customer.name} بموجب سند ${clrNum}`
-        }
-      ],
-      createdAt: new Date().toISOString()
-    };
-    setJournalEntries(prev => [jEntry, ...prev]);
-    persistLocalRecord(localRecordRef( 'journals', jEntry.id), sanitizeLocalAccountingRecord(jEntry)).catch(() => {});
-
-    // 2. Update accounts in chart of accounts (Payables and Receivables only, NOT Cash/Bank)
-    setAccounts(prev =>
-      prev.map(acc => {
-        if (acc.code === '2101') {
-          return { ...acc, balance: Number((acc.balance + clearingData.amount).toFixed(2)) };
-        }
-        if (acc.code === '1201') {
-          return { ...acc, balance: Number((acc.balance - clearingData.amount).toFixed(2)) };
-        }
-        return acc;
-      })
-    );
-
-    // 3. Update Party Balances
-    updateParty(customer.id, { balance: custNew });
-    updateParty(supplier.id, { balance: suppNew });
-
-    const record: DebtClearingRecord = {
-      ...clearingData,
-      id: `clr-${Date.now()}`,
-      clearingNumber: clrNum,
-      createdAt: new Date().toISOString(),
-      customerOldBalance: custOld,
-      customerNewBalance: custNew,
-      supplierOldBalance: suppOld,
-      supplierNewBalance: suppNew,
-      journalEntryId: jId
-    };
-
-    setDebtClearings(prev => [record, ...prev]);
-    persistLocalRecord(localRecordRef( 'debtClearings', record.id), sanitizeLocalAccountingRecord(record)).catch(() => {});
-    return { success: true, message: `تم قيد سند المقاصة بنجاح برقم ${clrNum}`, record };
-  };
+    _clearingData: Omit<DebtClearingRecord, 'id' | 'createdAt' | 'clearingNumber'>
+  ): { success: boolean; message?: string; record?: DebtClearingRecord } => ({
+    success: false,
+    message: 'يجب اعتماد المقاصة من شاشة المقاصة المتصلة بالخادم لضمان تسلسل CLR-00000001 دون تكرار.'
+  });
 
   const updateDebtClearing = (
     id: string,
