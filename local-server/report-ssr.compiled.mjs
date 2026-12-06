@@ -33,6 +33,7 @@ async function paginatePartyStatementPrint(root) {
     ...rootChildren.slice(idx + 1)
   ].map((e) => e.cloneNode(true));
   const titleRowSelector = "tr[data-statement-transaction]";
+  const itemRowSelector = "table[data-statement-item-subtable] > tbody > tr[data-statement-item]";
   const normalBody = Array.from(table.tBodies).find((t) => !t.classList.contains("statement-final-summary"));
   const summaryBody = Array.from(table.tBodies).find((t) => t.classList.contains("statement-final-summary"));
   if (!normalBody || !table.tHead) throw Error("STATEMENT_PRINT_TABLE_INVALID");
@@ -49,13 +50,31 @@ async function paginatePartyStatementPrint(root) {
       const credit = Number(tr.dataset.statementCredit);
       const balance = Number(tr.dataset.statementBalance);
       if (![debit, credit, balance].every(Number.isFinite)) throw Error("STATEMENT_PRINT_AMOUNTS_INVALID");
-      current = { rows: [tr], debit, credit, balance };
+      current = { rows: [tr], debit, credit, balance, itemCount: 0, detailRowIndex: -1 };
       groups.push(current);
     } else if (current) {
       current.rows.push(tr);
     } else {
-      current = { rows: [tr], debit: 0, credit: 0, balance: openingBalance };
+      current = {
+        rows: [tr],
+        debit: 0,
+        credit: 0,
+        balance: openingBalance,
+        itemCount: 0,
+        detailRowIndex: -1
+      };
       groups.push(current);
+    }
+  }
+  for (const g of groups) {
+    const type = g.rows[0]?.dataset.statementDocumentType;
+    if (type !== "invoice" && type !== "purchase") continue;
+    const index = g.rows.findIndex((row) => row.hasAttribute("data-statement-items-detail-row"));
+    if (index < 0) continue;
+    const n = g.rows[index].querySelectorAll(itemRowSelector).length;
+    if (n > 0) {
+      g.detailRowIndex = index;
+      g.itemCount = n;
     }
   }
   const sourceClass = originalParent.className;
@@ -88,32 +107,137 @@ async function paginatePartyStatementPrint(root) {
     copy.appendChild(doc.createElement("tbody"));
     wrap.appendChild(copy);
     body.appendChild(wrap);
-    const p2 = { page, body, table: copy, debit: 0, credit: 0, balance: pages.length === 0 ? openingBalance : pages.at(-1).balance, hasTransaction: false };
+    const p2 = {
+      page,
+      body,
+      table: copy,
+      debit: 0,
+      credit: 0,
+      balance: pages.length === 0 ? openingBalance : pages.at(-1).balance,
+      hasTransaction: false
+    };
     pages.push(p2);
     return p2;
+  };
+  const plainBody = (group) => {
+    const body = doc.createElement("tbody");
+    body.className = "statement-page-transaction";
+    for (const tr of group.rows) body.appendChild(tr.cloneNode(true));
+    return body;
+  };
+  const invoicePart = (group, start, end) => {
+    if (!(group.itemCount > 0 && start >= 0 && end > start && end <= group.itemCount))
+      throw Error("STATEMENT_PRINT_INVALID_ITEM_SPAN");
+    const body = doc.createElement("tbody");
+    body.className = "statement-page-transaction statement-page-invoice-part";
+    body.dataset.statementInvoicePart = start === 0 ? "first" : "continued";
+    for (const [rowIndex, original] of group.rows.entries()) {
+      if (start > 0 && rowIndex !== 0 && rowIndex !== group.detailRowIndex) continue;
+      const row = original.cloneNode(true);
+      if (start > 0 && rowIndex === 0) {
+        row.removeAttribute("data-statement-transaction");
+        row.removeAttribute("data-statement-debit");
+        row.removeAttribute("data-statement-credit");
+        row.removeAttribute("data-statement-balance");
+        row.setAttribute("data-statement-continuation", "true");
+        if (row.cells[0]) row.cells[0].textContent = "-";
+        for (let k = 3; k <= 5; k++) if (row.cells[k]) row.cells[k].textContent = "-";
+        const name = row.querySelector("[data-statement-main-title]");
+        if (name && !name.textContent?.startsWith("\u062A\u0627\u0628\u0639 ")) name.textContent = "\u062A\u0627\u0628\u0639 " + (name.textContent || "\u0641\u0627\u062A\u0648\u0631\u0629");
+      }
+      if (rowIndex === group.detailRowIndex) {
+        const inner = row.querySelector("table[data-statement-item-subtable]");
+        if (!inner) throw Error("STATEMENT_PRINT_INVOICE_TABLE_MISSING");
+        const items = Array.from(inner.querySelectorAll("tbody > tr[data-statement-item]"));
+        if (items.length !== group.itemCount) throw Error("STATEMENT_PRINT_INVOICE_ITEMS_MISMATCH");
+        for (let i = 0; i < items.length; i++) if (i < start || i >= end) items[i].remove();
+        if (end < group.itemCount) {
+          inner.querySelector("tfoot")?.remove();
+          row.querySelector("[data-statement-invoice-financial]")?.remove();
+          row.querySelector("[data-statement-invoice-photos]")?.remove();
+        }
+      }
+      body.appendChild(row);
+    }
+    return body;
+  };
+  const book = (p2, g, first) => {
+    p2.hasTransaction = true;
+    if (first) {
+      p2.debit += g.debit;
+      p2.credit += g.credit;
+      p2.balance = g.balance;
+    }
+  };
+  const appendMeasured = (p2, body) => {
+    p2.table.appendChild(body);
+    const fits2 = hasRoom(p2);
+    if (!fits2) body.remove();
+    return fits2;
   };
   let p = newPage();
   if (openingRow) p.table.tBodies[0].appendChild(openingRow.cloneNode(true));
   for (const group of groups) {
-    let transactionBody = doc.createElement("tbody");
-    transactionBody.className = "statement-page-transaction";
-    for (const tr of group.rows) transactionBody.appendChild(tr.cloneNode(true));
-    p.table.appendChild(transactionBody);
-    if (!hasRoom(p)) {
-      transactionBody.remove();
+    if (appendMeasured(p, plainBody(group))) {
+      book(p, group, true);
+      continue;
+    }
+    if (group.itemCount === 0) {
       if (!p.hasTransaction && pages.length === 1 && openingRow)
         throw Error("STATEMENT_PRINT_FIRST_TRANSACTION_TOO_TALL");
+      if (!p.hasTransaction) throw Error("STATEMENT_PRINT_TRANSACTION_TOO_TALL");
       p = newPage();
-      transactionBody = doc.createElement("tbody");
-      transactionBody.className = "statement-page-transaction";
-      for (const tr of group.rows) transactionBody.appendChild(tr.cloneNode(true));
-      p.table.appendChild(transactionBody);
-      if (!hasRoom(p)) throw Error("STATEMENT_PRINT_TRANSACTION_TOO_TALL");
+      if (!appendMeasured(p, plainBody(group)))
+        throw Error("STATEMENT_PRINT_TRANSACTION_TOO_TALL");
+      book(p, group, true);
+      continue;
     }
-    p.hasTransaction = true;
-    p.debit += group.debit;
-    p.credit += group.credit;
-    p.balance = group.balance;
+    let start = 0;
+    let booked = false;
+    while (start < group.itemCount) {
+      if (start > 0) {
+        const fullRemainder = invoicePart(group, start, group.itemCount);
+        if (appendMeasured(p, fullRemainder)) {
+          book(p, group, false);
+          start = group.itemCount;
+          break;
+        }
+      }
+      let largest = 0;
+      let low = start + 1;
+      let high = group.itemCount - 1;
+      while (low <= high) {
+        const end = Math.floor((low + high) / 2);
+        const candidate = invoicePart(group, start, end);
+        if (appendMeasured(p, candidate)) {
+          largest = end;
+          candidate.remove();
+          low = end + 1;
+        } else {
+          high = end - 1;
+        }
+      }
+      if (largest > start) {
+        const partial = invoicePart(group, start, largest);
+        if (!appendMeasured(p, partial)) throw Error("STATEMENT_PRINT_FRAGMENT_UNSTABLE");
+        book(p, group, !booked);
+        booked = true;
+        start = largest;
+        p = newPage();
+        continue;
+      }
+      if (p.hasTransaction || pages.length === 1) {
+        p = newPage();
+        if (start === 0 && appendMeasured(p, plainBody(group))) {
+          book(p, group, true);
+          start = group.itemCount;
+          break;
+        }
+        if (start > 0) continue;
+        continue;
+      }
+      throw Error("STATEMENT_PRINT_ONE_ITEM_TOO_TALL");
+    }
   }
   const finalBlocks = [];
   if (summaryBody) {
@@ -151,8 +275,14 @@ async function paginatePartyStatementPrint(root) {
       footer.appendChild(span);
     }
   }
-  if (groups.reduce((a, x) => a + x.rows.length, 0) !== root.querySelectorAll(".statement-page-transaction > tr").length)
-    throw Error("STATEMENT_PRINT_MISSING_ROW");
+  const expectedTransactions = groups.filter((g) => g.rows[0].hasAttribute("data-statement-transaction")).length;
+  if (root.querySelectorAll("tr[data-statement-transaction]").length !== expectedTransactions)
+    throw Error("STATEMENT_PRINT_DUPLICATE_TRANSACTION");
+  const expectedItems = groups.reduce((n, g) => n + g.itemCount, 0);
+  if (root.querySelectorAll(itemRowSelector).length !== expectedItems)
+    throw Error("STATEMENT_PRINT_MISSING_INVOICE_ITEM");
+  if (groups.reduce((n, g) => n + Math.round(g.debit * 100), 0) !== pages.reduce((n, x) => n + Math.round(x.debit * 100), 0) || groups.reduce((n, g) => n + Math.round(g.credit * 100), 0) !== pages.reduce((n, x) => n + Math.round(x.credit * 100), 0))
+    throw Error("STATEMENT_PRINT_DUPLICATE_LEDGER_AMOUNT");
   root.dataset.statementPaginated = "true";
   return pages.length;
 }
@@ -3966,6 +4096,7 @@ var UnifiedPartyStatementDocument = ({
                 "tr",
                 {
                   "data-statement-transaction": idx + 1,
+                  "data-statement-document-type": row.type,
                   "data-statement-debit": row.debit,
                   "data-statement-credit": row.credit,
                   "data-statement-balance": row.runningBalance,
@@ -3975,7 +4106,7 @@ var UnifiedPartyStatementDocument = ({
                     /* @__PURE__ */ jsx11("td", { className: "text-slate-700 whitespace-nowrap text-center align-middle font-mono border-l border-slate-300", dir: "ltr", children: formatDateDisplay(row.date) }),
                     /* @__PURE__ */ jsxs8("td", { className: "font-sans text-slate-800 align-middle space-y-1 border-l border-slate-300", children: [
                       /* @__PURE__ */ jsxs8("div", { className: "font-bold text-slate-900 leading-tight flex flex-wrap items-center gap-1", children: [
-                        /* @__PURE__ */ jsx11("span", { className: "text-slate-900 font-bold", children: typeLabel }),
+                        /* @__PURE__ */ jsx11("span", { "data-statement-main-title": true, className: "text-slate-900 font-bold", children: typeLabel }),
                         row.referenceNumber && row.referenceNumber !== "OPENING" && /* @__PURE__ */ jsxs8(Fragment, { children: [
                           /* @__PURE__ */ jsx11("span", { className: "text-slate-400 font-normal", children: "-" }),
                           /* @__PURE__ */ jsx11("bdi", { dir: "ltr", className: "inline-block font-mono font-bold text-slate-800", children: displayDocumentReference(row.referenceNumber) })
@@ -4046,8 +4177,8 @@ var UnifiedPartyStatementDocument = ({
                 }
               ),
               clearanceDetailText && /* @__PURE__ */ jsx11("tr", { className: "statement-detail-line statement-clearance-note-row", "data-statement-clearance-note": true, children: /* @__PURE__ */ jsx11("td", { colSpan: 6, className: "p-0 bg-white", children: /* @__PURE__ */ jsx11(StatementSingleLineDetails, { text: clearanceDetailText }) }) }),
-              row.items && row.items.length > 0 && (showItemDetails || showImageThumbnailsInStatement && statementPhotoSources(row.items).length > 0) && /* @__PURE__ */ jsx11("tr", { className: "bg-white print:bg-white print-allow-break", children: /* @__PURE__ */ jsx11("td", { colSpan: 6, className: "p-0 border-b border-slate-300 print-allow-break report-subtable-cell", children: /* @__PURE__ */ jsxs8("div", { className: "w-full bg-white print:border-none print:rounded-none print:overflow-visible print:shadow-none print:block", children: [
-                showItemDetails && /* @__PURE__ */ jsxs8("table", { className: "w-full text-right report-sub-table border-collapse", children: [
+              row.items && row.items.length > 0 && (showItemDetails || showImageThumbnailsInStatement && statementPhotoSources(row.items).length > 0) && /* @__PURE__ */ jsx11("tr", { "data-statement-items-detail-row": true, className: "bg-white print:bg-white print-allow-break", children: /* @__PURE__ */ jsx11("td", { colSpan: 6, className: "p-0 border-b border-slate-300 print-allow-break report-subtable-cell", children: /* @__PURE__ */ jsxs8("div", { className: "w-full bg-white print:border-none print:rounded-none print:overflow-visible print:shadow-none print:block", children: [
+                showItemDetails && /* @__PURE__ */ jsxs8("table", { "data-statement-item-subtable": true, className: "w-full text-right report-sub-table border-collapse", children: [
                   /* @__PURE__ */ jsx11("thead", { children: /* @__PURE__ */ jsxs8("tr", { className: "bg-slate-100 text-slate-800 font-bold border-b border-slate-300", children: [
                     /* @__PURE__ */ jsx11("th", { className: "text-center w-8 min-w-8 border-l border-slate-200", children: "\u0645" }),
                     /* @__PURE__ */ jsx11("th", { className: "border-l border-slate-200", children: "\u0627\u0644\u0635\u0646\u0641 \u0648\u0627\u0644\u0628\u064A\u0627\u0646" }),
@@ -4058,7 +4189,7 @@ var UnifiedPartyStatementDocument = ({
                     /* @__PURE__ */ jsx11("th", { className: "text-left w-16 min-w-16 border-l border-slate-200", children: "\u0627\u0644\u0633\u0639\u0631" }),
                     /* @__PURE__ */ jsx11("th", { className: "text-left w-18 min-w-18", children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A" })
                   ] }) }),
-                  /* @__PURE__ */ jsx11("tbody", { className: "divide-y divide-slate-200", children: row.items.map((it, iIdx) => /* @__PURE__ */ jsxs8("tr", { className: "hover:bg-slate-50", children: [
+                  /* @__PURE__ */ jsx11("tbody", { className: "divide-y divide-slate-200", children: row.items.map((it, iIdx) => /* @__PURE__ */ jsxs8("tr", { "data-statement-item": true, className: "hover:bg-slate-50", children: [
                     /* @__PURE__ */ jsx11("td", { className: "text-center font-mono font-bold text-slate-700 border-l border-slate-200 py-1", children: iIdx + 1 }),
                     /* @__PURE__ */ jsx11("td", { className: "font-bold text-slate-900 border-l border-slate-200", children: /* @__PURE__ */ jsx11("div", { children: /* @__PURE__ */ jsx11(ItemNameWithNote, { name: it.itemName, notes: it.notes, description: it.description, noteClassName: "text-slate-600 font-medium" }) }) }),
                     /* @__PURE__ */ jsx11("td", { className: "text-center font-mono text-slate-800 border-l border-slate-200", children: displayDimension(it.length, hasVisibleInvoiceDimensions(it)) }),
@@ -4079,7 +4210,7 @@ var UnifiedPartyStatementDocument = ({
                     ] })
                   ] }) }) }) })
                 ] }),
-                showItemDetails && row.type === "invoice" && /* @__PURE__ */ jsx11("div", { className: "invoice-financial-strip grid grid-cols-6 items-center gap-x-1 border-t border-slate-300 bg-white px-1 py-1 font-bold text-slate-900", dir: "rtl", children: [
+                showItemDetails && row.type === "invoice" && /* @__PURE__ */ jsx11("div", { "data-statement-invoice-financial": true, className: "invoice-financial-strip grid grid-cols-6 items-center gap-x-1 border-t border-slate-300 bg-white px-1 py-1 font-bold text-slate-900", dir: "rtl", children: [
                   ["\u0642\u0628\u0644 \u0627\u0644\u062E\u0635\u0645", row.subtotal ?? row.items.reduce((total, item) => total + item.total, 0)],
                   ["\u0627\u0644\u062E\u0635\u0645", row.discountTotal ?? 0],
                   ["\u0627\u0644\u0636\u0631\u064A\u0628\u0629", row.taxAmount ?? 0],
@@ -4097,7 +4228,7 @@ var UnifiedPartyStatementDocument = ({
                     row.currencySymbol || settings.currency
                   ] })
                 ] }, label2)) }),
-                showImageThumbnailsInStatement && row.items && statementPhotoSources(row.items).length > 0 && /* @__PURE__ */ jsx11("div", { className: "bg-white p-2 border-t border-slate-200", children: /* @__PURE__ */ jsx11("div", { className: "grid grid-cols-7 gap-2.5 w-full print:grid-cols-7", children: statementPhotoSources(row.items).map((photo, idx2) => /* @__PURE__ */ jsx11(
+                showImageThumbnailsInStatement && row.items && statementPhotoSources(row.items).length > 0 && /* @__PURE__ */ jsx11("div", { "data-statement-invoice-photos": true, className: "bg-white p-2 border-t border-slate-200", children: /* @__PURE__ */ jsx11("div", { className: "grid grid-cols-7 gap-2.5 w-full print:grid-cols-7", children: statementPhotoSources(row.items).map((photo, idx2) => /* @__PURE__ */ jsx11(
                   "div",
                   {
                     className: "flex flex-col items-center bg-white border border-slate-200 hover:border-purple-500 hover:shadow-md rounded-lg p-1.5 shadow-2xs w-full cursor-pointer transition-all group",

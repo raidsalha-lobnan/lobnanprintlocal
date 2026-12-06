@@ -8,7 +8,7 @@ const source = readFileSync(
 );
 
 test('customer statement invoice item table has no image column or inline thumbnail', () => {
-  const tableStart = source.indexOf('<table className="w-full text-right report-sub-table border-collapse">');
+  const tableStart = source.indexOf('<table data-statement-item-subtable className="w-full text-right report-sub-table border-collapse">');
   assert.ok(tableStart > 0, 'shared invoice item table missing');
   const tableEnd = source.indexOf('</table>', tableStart);
   assert.ok(tableEnd > tableStart, 'invoice item table closing tag missing');

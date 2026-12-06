@@ -191,6 +191,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                         <React.Fragment key={`${row.id || 'party-row'}-${idx}`}>
                           <tr
                             data-statement-transaction={idx+1}
+                            data-statement-document-type={row.type}
                             data-statement-debit={row.debit}
                             data-statement-credit={row.credit}
                             data-statement-balance={row.runningBalance}
@@ -203,7 +204,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                             <td className="font-sans text-slate-800 align-middle space-y-1 border-l border-slate-300">
                               {/* سطر مدمج وموحد: نوع العملية - رقم الحركة - الملاحظات */}
                               <div className="font-bold text-slate-900 leading-tight flex flex-wrap items-center gap-1">
-                                <span className="text-slate-900 font-bold">{typeLabel}</span>
+                                <span data-statement-main-title className="text-slate-900 font-bold">{typeLabel}</span>
                                 {row.referenceNumber && row.referenceNumber !== 'OPENING' && (
                                   <>
                                     <span className="text-slate-400 font-normal">-</span>
@@ -321,11 +322,11 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
 
                           {/* تفاصيل الفاتورة: جدول الأصناف ممتد بالكامل تحت أعمدة مدين ودائن ورصيد */}
                           {row.items && row.items.length > 0 && (showItemDetails || (showImageThumbnailsInStatement && statementPhotoSources(row.items).length > 0)) && (
-                            <tr className="bg-white print:bg-white print-allow-break">
+                            <tr data-statement-items-detail-row className="bg-white print:bg-white print-allow-break">
                               <td colSpan={6} className="p-0 border-b border-slate-300 print-allow-break report-subtable-cell">
                                 <div className="w-full bg-white print:border-none print:rounded-none print:overflow-visible print:shadow-none print:block">
                                   {showItemDetails && (
-                                  <table className="w-full text-right report-sub-table border-collapse">
+                                  <table data-statement-item-subtable className="w-full text-right report-sub-table border-collapse">
                                     <thead>
                                       <tr className="bg-slate-100 text-slate-800 font-bold border-b border-slate-300">
                                         <th className="text-center w-8 min-w-8 border-l border-slate-200">م</th>
@@ -340,7 +341,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                                     </thead>
                                     <tbody className="divide-y divide-slate-200">
                                       {row.items.map((it, iIdx) => (
-                                        <tr key={iIdx} className="hover:bg-slate-50">
+                                        <tr key={iIdx} data-statement-item className="hover:bg-slate-50">
                                           <td className="text-center font-mono font-bold text-slate-700 border-l border-slate-200 py-1">{iIdx + 1}</td>
                                           <td className="font-bold text-slate-900 border-l border-slate-200">
                                             <div>
@@ -379,7 +380,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                                   )}
 
                                   {showItemDetails && row.type === 'invoice' && (
-                                    <div className="invoice-financial-strip grid grid-cols-6 items-center gap-x-1 border-t border-slate-300 bg-white px-1 py-1 font-bold text-slate-900" dir="rtl">
+                                    <div data-statement-invoice-financial className="invoice-financial-strip grid grid-cols-6 items-center gap-x-1 border-t border-slate-300 bg-white px-1 py-1 font-bold text-slate-900" dir="rtl">
                                       {([
                                         ['قبل الخصم', row.subtotal ?? row.items.reduce((total, item) => total + item.total, 0)],
                                         ['الخصم', row.discountTotal ?? 0],
@@ -400,7 +401,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
 
                                   {/* تحميل الأصل عالي الدقة للطباعة، مع إبقاء 120px للمعاينة السريعة فقط */}
                                   {showImageThumbnailsInStatement && row.items && statementPhotoSources(row.items).length > 0 && (
-                                    <div className="bg-white p-2 border-t border-slate-200">
+                                    <div data-statement-invoice-photos className="bg-white p-2 border-t border-slate-200">
                                       <div className="grid grid-cols-7 gap-2.5 w-full print:grid-cols-7">
                                         {statementPhotoSources(row.items).map((photo, idx) => (
                                           <div
