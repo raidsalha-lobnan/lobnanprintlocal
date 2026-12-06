@@ -180,6 +180,12 @@ export class SyncService {
           }
         }
         if(['invoices','purchases','vouchers'].includes(change.entity) && old && old.value===null && change.value!==null)throw new InputError('DELETED_INVOICE_CANNOT_BE_RESURRECTED',409);
+        // Outdated/offline browsers may still propose a year-prefixed legacy
+        // clearing without transferVersion. Never allow them to bypass the
+        // central workspace-locked official eight-digit serial allocator.
+        // The originating device retains its pending command for recovery.
+        if(change.entity==='debtClearings'&&actual===0&&authorizedAccountTransferId!==change.id)
+          throw new InputError('CLEARING_CREATION_REQUIRES_ATOMIC_ENDPOINT',403);
         if(change.entity==='debtClearings'&&(old?.value?.transferVersion===2||change.value?.transferVersion===2)&&
           (authorizedAccountTransferId!==change.id||actual!==0))
           throw new InputError('ACCOUNT_TRANSFER_REQUIRES_ATOMIC_ENDPOINT',403);
