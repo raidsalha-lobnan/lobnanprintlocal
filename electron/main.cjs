@@ -4,6 +4,7 @@ const fs=require('node:fs');
 const {nativePdfOptions,assertPdf}=require('../local-server/pdf-render-policy.cjs');
 const path=require('node:path');
 const os=require('node:os');
+const {randomUUID}=require('node:crypto');
 const {spawn}=require('node:child_process');
 const {selectPinnedStorage,openPinnedSQLite}=require('./storage.cjs');
 const {createDesktopUpdateService}=require('./update-manager.cjs');
@@ -119,6 +120,23 @@ function registerIpc(){
   trusted(event);
   if(typeof request?.filename!=='string'||!(request.bytes instanceof Uint8Array))throw Error('INVALID_PDF_SAVE_REQUEST');
   return savePdfToDownloads(app.getPath('downloads'),request.filename,Buffer.from(request.bytes));
+ });
+ // Open the *same PDF bytes* shown in report preview in the system PDF viewer.
+ // Printing the original PDF avoids a second, divergent HTML pagination pass.
+ ipcMain.handle('lobnan:open-pdf-for-print',async(event,request)=>{
+  trusted(event);
+  if(!(request?.bytes instanceof Uint8Array))throw Error('INVALID_PDF_PRINT_REQUEST');
+  const pdf=Buffer.from(request.bytes);
+  assertPdf(pdf,60_000_000);
+  const dir=path.join(app.getPath('temp'),'lobnan-report-print');
+  fs.mkdirSync(dir,{recursive:true,mode:0o700});
+  const filename=path.join(dir,'report-'+randomUUID()+'.pdf');
+  fs.writeFileSync(filename,pdf,{flag:'wx',mode:0o600});
+  const message=await shell.openPath(filename);
+  if(message){fs.rmSync(filename,{force:true});throw Error('PDF_PRINT_VIEWER_UNAVAILABLE: '+message);}
+  const cleanup=setTimeout(()=>fs.rm(filename,{force:true},()=>{}),60*60*1000);
+  cleanup.unref();
+  return true;
  });
  // Restore Chromium keyboard ownership only for the already active main window.
  // Never activate a background window or expose arbitrary window control.

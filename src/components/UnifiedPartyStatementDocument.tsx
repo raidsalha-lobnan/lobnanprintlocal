@@ -398,7 +398,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                        );
                       })
                     )}
-                  <tfoot>
+                  <tbody className="statement-final-summary">
                     <tr className="bg-slate-100 font-bold border-t border-slate-300 text-slate-900">
                       <td colSpan={3} className="text-left font-sans">الإجمالي العام للحركات بالفترة:</td>
                       <td className="text-left font-mono text-rose-800 font-black whitespace-nowrap">
@@ -411,7 +411,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                         {partyStatement.closingBalance.toFixed(2)} {settings.currency}
                       </td>
                     </tr>
-                  </tfoot>
+                  </tbody>
                 </table>
               </div>
 
