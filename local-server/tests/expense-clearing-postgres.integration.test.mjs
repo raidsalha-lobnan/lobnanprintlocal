@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
 import {SyncService} from '../sync-service.mjs';
 import {postAccountTransfer} from '../account-transfer-posting.mjs';
-import {migrateEightDigitClearingNumbers} from '../clearing-eight-digit-migration.mjs';
+import {migrateEightDigitClearingNumbers,verifyEightDigitClearingNumbers} from '../clearing-eight-digit-migration.mjs';
 import {buildExpensePosting,expenseCommandId} from '../expense-posting-builder.compiled.mjs';
 import {assessFinancialChains} from '../financial-chain-audit.mjs';
 const url=process.env.TEST_DATABASE_URL;
@@ -176,5 +176,11 @@ test('isolated PostgreSQL: historical CLR years become exactly eight digits with
    [workspace])).rows;
   assert.deepEqual(events.map(x=>x.command_id),['prior-command','clearing-eight-digit-format-20261206-v1']);
   assert.equal((await migrateEightDigitClearingNumbers(pool,workspace,{apply:true})).alreadyApplied,true);
+  const proof=await verifyEightDigitClearingNumbers(pool,workspace);
+  assert.equal(proof.verified,true);
+  assert.equal(proof.documents,3);
+  assert.equal(proof.recordCount,5);
+  assert.equal(proof.linkedJournalCount,5);
+  assert.equal(proof.nextNumber,'CLR-00000004');
  }finally{await pool.end();}
 });
