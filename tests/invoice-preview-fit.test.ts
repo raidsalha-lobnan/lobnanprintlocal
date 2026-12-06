@@ -50,7 +50,8 @@ test('design 2 uses one A5 portrait geometry for preview and print/PDF',()=>{
  assert.match(custom,/invoice-a5-paper/);
  assert.doesNotMatch(custom,/270mm|275mm|invoice-preview-a4|print:h-/);
  assert.match(css,/@page invoiceCustomA5 \{size:148mm 210mm;margin:0;\}/);
- assert.match(css,/width:148mm;height:210mm;margin:0;padding:4mm/);
+ assert.match(css,/width:148mm;height:210mm;margin:0;padding:0 4mm 8mm/);
+ assert.match(css,/\.invoice-a5-paper:not\(:first-child\) \{padding:8mm 4mm 0;\}/);
  assert.match(css,/width:200mm;height:288mm;zoom:\.7/);
  assert.match(css,/\.invoice-a5-paper:not\(:last-child\)\{break-after:page/);
 });

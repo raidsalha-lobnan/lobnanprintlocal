@@ -840,7 +840,7 @@ export const SalesReturnPrintModal:React.FC=()=>{
             </div>
 
             {/* Printable Document Sheet */}
-            <div className="p-8 space-y-6 text-slate-800 print:p-6 overflow-y-auto font-sans" dir="rtl">
+            <div className="sales-return-print-paper p-8 space-y-6 text-slate-800 print:p-6 overflow-y-auto font-sans" dir="rtl">
               {/* Header - يعتمد الهيدر الكامل المرفوع أو الترويسة القياسية */}
               <PrintHeader
                 title="إشعار دائن ضريبي / مردودات مبيعات"

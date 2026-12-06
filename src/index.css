@@ -2783,8 +2783,8 @@ div.a4-notes-box {
   display: flex;
   flex-direction: column;
   width: 210mm;
-  min-height: 297mm;
-  padding: 10mm 12mm;
+  min-height: 296.6mm;
+  padding: 0 6mm 10mm;
   margin: 0 auto;
   background: #fff;
   box-shadow: 0 2px 15px #0f172a20;
@@ -2792,14 +2792,17 @@ div.a4-notes-box {
   line-height: 1.55;
   break-inside: avoid;
 }
-.sales-invoice-landscape .sales-invoice-page { width: 297mm; min-height: 210mm; }
+.sales-invoice-landscape .sales-invoice-page { width: 297mm; min-height: 209.6mm; }
+/* First sheet is flush at the top; subsequent sheets retain a safe top inset. */
+.sales-invoice-page:not([data-sales-page="1"]) { padding-top:8mm; }
 .sales-invoice-compact .sales-invoice-page,
-.sales-invoice-page.sales-invoice-compact { padding: 6mm 8mm; }
+.sales-invoice-page.sales-invoice-compact { padding-inline:5mm; padding-bottom:6mm; }
 .sales-invoice-page [data-component="print-header"] {
   margin-bottom: 7px !important; padding: 0 !important;
 }
-.sales-invoice-page [data-component="print-header"] img {
-  display:block; width:100%; max-height:40mm !important; object-fit:contain;
+.sales-invoice-page [data-component="print-header"] > div:first-child > img {
+  display:block; width:100% !important; max-width:100% !important;
+  height:auto !important; max-height:none !important; object-fit:contain !important;
 }
 .sales-invoice-title {
   display:grid;
@@ -2903,16 +2906,18 @@ div.a4-notes-box {
     break-after:page !important; page-break-after:always !important;
   }
   .sales-invoice-page {
-    width:210mm !important; height:297mm !important; min-height:297mm !important;
-    margin:0 !important; padding:10mm 12mm !important;
+    width:210mm !important; height:296.6mm !important; min-height:296.6mm !important;
+    margin:0 !important; padding:0 6mm 10mm !important;
     box-shadow:none !important; border:0 !important; overflow:visible !important;
     print-color-adjust:exact !important; -webkit-print-color-adjust:exact !important;
   }
   .sales-invoice-landscape .sales-invoice-page {
-    width:297mm !important; height:210mm !important; min-height:210mm !important;
+    width:297mm !important; height:209.6mm !important; min-height:209.6mm !important;
   }
-  .sales-invoice-page.sales-invoice-compact { padding:6mm 8mm !important; }
+  .sales-invoice-page:not([data-sales-page="1"]) { padding-top:8mm !important; }
+  .sales-invoice-page.sales-invoice-compact { padding-inline:5mm !important; padding-bottom:6mm !important; }
 }
+
 
 /* User-selected web UI scale; never affects print/PDF or Electron's native zoom. */
 @media screen {
@@ -3164,9 +3169,11 @@ div.a4-notes-box {
 @page invoiceCustomA5 {size:148mm 210mm;margin:0;}
 .invoice-a5-document {width:148mm;box-sizing:border-box;margin:0;background:#fff;}
 .invoice-a5-paper {
-  box-sizing:border-box;width:148mm;height:210mm;margin:0;padding:4mm;
+  box-sizing:border-box;width:148mm;height:210mm;margin:0;padding:0 4mm 8mm;
   display:flex;align-items:center;justify-content:center;background:#fff;
 }
+/* The framed A5 template keeps its own internal spacing. */
+.invoice-a5-paper:not(:first-child) {padding:8mm 4mm 0;}
 .invoice-a5-template {
   box-sizing:border-box;flex:none;width:200mm;height:288mm;zoom:.7;
   border:3px solid #2b3a67;outline:2px solid #2b3a67;padding:6px;
@@ -3183,7 +3190,7 @@ div.a4-notes-box {
   margin-bottom:8px!important;padding:0!important;display:block!important;width:100%!important;
 }
 .invoice-a5-template .print-header > div:first-child > img {
-  display:block!important;width:100%!important;height:auto!important;max-height:40mm!important;object-fit:contain!important;
+  display:block!important;width:100%!important;height:auto!important;max-height:none!important;object-fit:contain!important;
 }
 .invoice-a5-template .print-header > div:first-child {border-color:transparent!important;border-radius:0!important;}
 .invoice-a5-template .print-header .tracking-wide {font-size:12px!important;line-height:1.2!important;}
@@ -3415,11 +3422,22 @@ div.a4-notes-box {
 
 /* Invoice copy sign-off: keep signatures/seal at the bottom of the LAST
    paper sheet, without absolute positioning that could obscure totals. */
+/* Standard A4 invoice uses the same physical letterhead geometry in preview,
+   native print and PDF; no report-only footer or page-number block is added. */
+.invoice-preview-a4 {padding:0 !important;}
+.invoice-preview-a4 > .invoice-a4-sheet {margin:0 !important;}
 .invoice-a4-sheet {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  min-height: 270mm;
+  box-sizing:border-box;
+  display:flex;
+  flex-direction:column;
+  width:210mm;
+  min-height:296.6mm;
+  padding:0 6mm 8mm;
+}
+.invoice-a4-sheet:not(:first-child) {padding-top:8mm;}
+.invoice-a4-sheet [data-component="print-header"] > div:first-child > img {
+  display:block; width:100% !important; max-width:100% !important;
+  height:auto !important; max-height:none !important; object-fit:contain !important;
 }
 .invoice-a4-sheet > .invoice-a4-end {
   flex: 1 0 auto;
@@ -3434,12 +3452,21 @@ div.a4-notes-box {
   margin-top: auto !important;
   break-inside: avoid;
 }
+/* Purchase invoice/returns use the uploaded original banner at paper width. */
 .purchase-invoice-paper {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  min-height: 270mm;
+  box-sizing:border-box;
+  display:flex;
+  flex-direction:column;
+  min-height:270mm;
+  padding:0 6mm 8mm !important;
 }
+.purchase-invoice-paper [data-component="print-header"] > div:first-child > img,
+.sales-return-print-paper [data-component="print-header"] > div:first-child > img {
+  display:block;width:100% !important;max-width:100% !important;
+  height:auto !important;max-height:none !important;object-fit:contain !important;
+}
+.sales-return-print-paper {padding:0 6mm 8mm !important;}
+@media print {.sales-return-print-paper {overflow:visible !important;}}
 .purchase-invoice-paper > .purchase-invoice-signatures {
   margin-top: auto !important;
   break-inside: avoid;
