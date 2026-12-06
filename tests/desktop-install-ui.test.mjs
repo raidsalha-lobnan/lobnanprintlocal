@@ -98,7 +98,8 @@ test('only explicitly marked local print windows are allowed and report preview 
  for(const file of ['customerPeriodReport','otherPartyPeriodReports','printReceiptRegister','printDetailedSalesInvoiceRegister']){
   assert.match(read('src/utils/'+file+'.ts'),/openReportPrintWindow\(\)/);
  }
- assert.match(read('src/components/ReportsView.tsx'),/<ReportsExactPdfPreview /);
+ assert.match(read('src/components/ReportsView.tsx'),/ReportsExactPdfPreview/);
+ assert.match(read('src/components/ReportsView.tsx'),/ReportsPreviewFirstStatement/);
  assert.doesNotMatch(read('src/components/ReportsView.tsx'),/<ReportA4PreviewButton /);
  assert.match(read('src/index.css'),/@page lobnanReportA4 \{ size: A4 portrait;/);
 });
@@ -130,9 +131,9 @@ test('report preview, download and physical print share one PDF revision',()=>{
  assert.match(preview,/const bytes=new Uint8Array\(await blob\.arrayBuffer\(\)\)/);
  assert.match(preview,/getDocument\(\{data:bytes\.slice\(\),useSystemFonts:true\}\)/);
  assert.match(preview,/callbacksRef\.current\.onReady\(reportKey,bytes\)/);
- assert.match(view,/<ReportsExactPdfPreview reportKey=\{reportPreviewKey\}/);
- assert.match(view,/await downloadOriginalPdf\(requireExactPdf\(\),filename\)/);
- assert.match(view,/openReportPdfForPrint\(requireExactPdf\(\)\)/);
+ assert.match(view,/<PreviewRenderer reportKey=\{reportPreviewKey\}/);
+ assert.match(view,/await downloadOriginalPdf\(await requestPdfFromCurrentPreview\(\),filename\)/);
+ assert.match(view,/requestPdfFromCurrentPreview\(\)\.then\(openReportPdfForPrint\)/);
  assert.doesNotMatch(view,/<ReportsLivePreview /);
  assert.match(engine,/openPdfForPrint\(\{bytes:bytes\.slice\(\)\}\)/);
  assert.match(main,/lobnan:open-pdf-for-print/);

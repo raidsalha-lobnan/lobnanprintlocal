@@ -16,18 +16,22 @@ test('Reports Center itself has a visible PDF button next to the report print bu
   assert.ok(reports.includes("activeReport==='employee_statement'"));
 });
 
-test('Reports Center Save PDF and printing use the same exact previewed PDF bytes',()=>{
-  assert.ok(reports.includes('await downloadOriginalPdf(requireExactPdf(),filename);'));
-  assert.ok(reports.includes('openReportPdfForPrint(requireExactPdf())'));
-  assert.ok(reports.includes('<ReportsExactPdfPreview reportKey={reportPreviewKey}'));
-  assert.ok(reports.includes('const snapshot=exactPdfRef.current;'));
+test('customer and supplier statements preview live HTML before any PDF is generated',()=>{
+  const preview=readFileSync(new URL('../src/components/ReportsPreviewFirstStatement.tsx',import.meta.url),'utf8');
+  assert.ok(reports.includes("activeReport==='customer_statement'||activeReport==='supplier_statement'"));
+  assert.ok(reports.includes('<PreviewRenderer reportKey={reportPreviewKey}'));
+  assert.ok(reports.includes('await downloadOriginalPdf(await requestPdfFromCurrentPreview(),filename);'));
+  assert.ok(reports.includes('requestPdfFromCurrentPreview().then(openReportPdfForPrint)'));
+  assert.ok(reports.includes('await renderReportSurfacePdf(snapshot.source)'));
+  assert.ok(reports.includes('if(snapshot.source instanceof Uint8Array)return snapshot.source'));
+  assert.ok(preview.includes('await paginatePartyStatementPrint(clone)'));
+  assert.ok(preview.includes('callbacksRef.current.onReady(reportKey,clone)'));
+  assert.ok(preview.includes('data-preview-kind="html-a4"'));
+  assert.ok(!preview.includes('renderReportSurfacePdf('),'opening preview must not generate PDF');
+  assert.ok(!preview.includes('pdfjs-dist'),'HTML preview never imports PDF.js');
+  assert.ok(!preview.includes('<canvas'),'preview uses actual HTML pages');
   assert.ok(!reports.includes('downloadServerOfficialStatementPdf('));
-  assert.ok(!reports.includes('directPdfOptionsReady'));
-  assert.ok(!reports.includes('supportsDetailedStatementPdf'));
-  assert.ok(!reports.includes('downloadAccountStatementPdf('),
-    'Canvas snapshots cause Arabic corruption and missing images in long reports');
-  assert.ok(reports.includes('const handlePrint = () => {'));
-  assert.ok(!reports.includes('await printReportSurface('),'Reports Center must not trigger divergent HTML printing');
+  assert.ok(!reports.includes('downloadAccountStatementPdf('));
 });
 
 test('Customer PDF includes main then selected child customer name without adding فرعي',()=>{

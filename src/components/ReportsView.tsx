@@ -6,10 +6,11 @@ import {businessVouchers,independentVouchers,businessPayrolls,projectBusinessTre
 import {financialStatementTotals} from '../utils/financialStatementTotals';
 import {isCashSupplier} from '../utils/cashSupplier';
 import {periodReportPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
-import {downloadOriginalPdf,openReportPdfForPrint} from '../utils/reportPdfEngine';
+import {downloadOriginalPdf,openReportPdfForPrint,renderReportSurfacePdf} from '../utils/reportPdfEngine';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {accountStatementPdfFilename} from '../utils/accountStatementPdf';
 import {ReportsExactPdfPreview} from './ReportsExactPdfPreview';
+import {ReportsPreviewFirstStatement} from './ReportsPreviewFirstStatement';
 
 
 import {publicSyncApiUrl} from '../services/secureAuth';
@@ -335,8 +336,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     parties,inventory,employees,payrollSheets,treasuries,accounts,journalEntries,
     currencies,employeeAdvances,employeeDeductions,employeeIncentives,debtClearings]);
 
-  // The PDF document is generated once and shared by all three actions:
-  // preview, download, and printing. Stale snapshots cannot be used.
+  // A direct HTML document is the preview source for customer/supplier statements.
+  // Other report families retain their verified PDF preview until their own
+  // page-box migration passes layout and accounting regression tests.
   const reportPreviewKey = JSON.stringify([
     activeReport,fromDate,toDate,searchQuery,expenseCategory,expenseQuery,
     selectedCustomerId,selectedSubCustomerId,selectedSupplierId,selectedSubSupplierId,
@@ -346,30 +348,45 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     settings.businessName,settings.currency,settings.headerImageUrl,
     settings.logoUrl,settings.stampUrl,settings.signatureUrl
   ]);
-  const exactPdfRef = useRef<{key:string;bytes:Uint8Array}|null>(null);
+  const exactPdfRef = useRef<{key:string;source:Uint8Array|HTMLElement}|null>(null);
   const [exactPdfReadyKey,setExactPdfReadyKey] = useState('');
+  const [fallbackPdfPreviewKey,setFallbackPdfPreviewKey] = useState('');
   const exactPdfReady = exactPdfReadyKey===reportPreviewKey &&
     exactPdfRef.current?.key===reportPreviewKey;
-  const onExactPdfReady = React.useCallback((key:string,bytes:Uint8Array)=>{
-    exactPdfRef.current={key,bytes};
+  const onExactPdfReady = React.useCallback((key:string,source:Uint8Array|HTMLElement)=>{
+    exactPdfRef.current={key,source};
     setExactPdfReadyKey(key);
   },[]);
-  const onExactPdfFailure = React.useCallback((key:string,_message:string)=>{
+  const onExactPdfFailure = React.useCallback((key:string,message:string)=>{
     if(exactPdfRef.current?.key===key)exactPdfRef.current=null;
     setExactPdfReadyKey('');
+    // A transaction taller than the physical sheet needs the established
+    // continuous-flow fallback, not a cropped or unusable blank HTML preview.
+    if(/^STATEMENT_PRINT_(?:FIRST_TRANSACTION_TOO_TALL|TRANSACTION_TOO_TALL|FINAL_BLOCK_TOO_TALL)$/.test(message))
+      setFallbackPdfPreviewKey(key);
   },[]);
-  const requireExactPdf = () => {
+  const requestPdfFromCurrentPreview = async ():Promise<Uint8Array> => {
     const snapshot=exactPdfRef.current;
-    if(!snapshot||snapshot.key!==reportPreviewKey)throw Error('REPORT_PDF_PREVIEW_NOT_READY');
-    return snapshot.bytes;
+    if(!snapshot||snapshot.key!==reportPreviewKey)throw Error('REPORT_PREVIEW_NOT_READY');
+    // No PDF exists until Save or Print is actually clicked. Both outputs use
+    // this identical, already-visible physical-page HTML revision.
+    if(snapshot.source instanceof Uint8Array)return snapshot.source;
+    if(!snapshot.source.isConnected)throw Error('REPORT_PREVIEW_NOT_MOUNTED');
+    const bytes=new Uint8Array(await (await renderReportSurfacePdf(snapshot.source)).arrayBuffer());
+    if(exactPdfRef.current!==snapshot)throw Error('REPORT_PREVIEW_CHANGED_DURING_EXPORT');
+    return bytes;
   };
   const handlePrint = () => {
+    if(serverPdfInFlight.current)return;
+    serverPdfInFlight.current=true;
+    setServerPdfDownloading(true);
     try {
-      // Opens the original PDF in the system viewer for vector-quality printing.
-      void openReportPdfForPrint(requireExactPdf()).catch(error=>{
+      // On-demand conversion uses the exact page-box HTML already shown.
+      void requestPdfFromCurrentPreview().then(openReportPdfForPrint).catch(error=>{
         window.alert('تعذر فتح ملف PDF للطباعة: '+(error instanceof Error?error.message:String(error)));
-      });
+      }).finally(()=>{serverPdfInFlight.current=false;setServerPdfDownloading(false);});
     } catch(error) {
+      serverPdfInFlight.current=false;setServerPdfDownloading(false);
       window.alert('معاينة PDF لم تجهز بعد. '+(error instanceof Error?error.message:String(error)));
     }
   };
@@ -389,7 +406,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     serverPdfInFlight.current=true;
     setServerPdfDownloading(true);
     try{
-      await downloadOriginalPdf(requireExactPdf(),filename);
+      await downloadOriginalPdf(await requestPdfFromCurrentPreview(),filename);
     }catch(error){
       console.error('Original print PDF failed',error);
       alert('تعذّر إنشاء ملف PDF. لم تتغير البيانات المحاسبية. '+(error instanceof Error?error.message:''));
@@ -1109,6 +1126,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     }
   ];
 
+  const useHtmlPagePreview=(activeReport==='customer_statement'||activeReport==='supplier_statement')
+    && fallbackPdfPreviewKey!==reportPreviewKey;
+  const PreviewRenderer = useHtmlPagePreview ? ReportsPreviewFirstStatement : ReportsExactPdfPreview;
+
   return (
     <div ref={reportsConsoleRef} className="reports-dashboard flex flex-col gap-0 min-h-0 print:block" dir="rtl">
       {/* أدوات التقارير مرتبة طولياً بجوار المعاينة */}
@@ -1136,7 +1157,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
             </button>
           <button
             onClick={handlePrint}
-            disabled={!exactPdfReady}
+            disabled={!exactPdfReady || serverPdfDownloading}
             title="فتح ملف PDF المطابق للمعاينة للطباعة"
             className="w-full flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-3.5 py-2.5 rounded-lg shadow-xs transition-colors cursor-pointer"
           >
@@ -1144,6 +1165,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
             <span>طباعة التقرير</span>
           </button>
           </div>
+          {fallbackPdfPreviewKey===reportPreviewKey && (
+            <p role="status" className="text-[10px] text-amber-800 bg-amber-50 px-2 py-1 rounded">
+              هذا الكشف يحتوي على تفاصيل طويلة؛ استُخدمت المعاينة الاحتياطية حتى لا تُقص البنود عند الطباعة.
+            </p>
+          )}
 
           {/* Reports stay available, grouped by their existing accounting purpose.
               Nothing is collapsed/hidden by default; selection and filters stay intact. */}
@@ -1442,7 +1468,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
 
         {/* معاينة المستند مع الاحتفاظ بمحتوى وطباعة التقرير */}
         <div className="reports-preview-area min-w-0 h-full min-h-0 overflow-hidden print:block">
-          <ReportsExactPdfPreview reportKey={reportPreviewKey} onReady={onExactPdfReady} onFailure={onExactPdfFailure}>
+          <PreviewRenderer reportKey={reportPreviewKey} onReady={onExactPdfReady} onFailure={onExactPdfFailure}>
       {/* ========================================================================= */}
       {/* 1. كشف حساب تفصيلي عميل */}
       {/* ========================================================================= */}
@@ -2230,7 +2256,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
         </div>
       )}
 
-          </ReportsExactPdfPreview>
+          </PreviewRenderer>
         </div>
       </div>
 

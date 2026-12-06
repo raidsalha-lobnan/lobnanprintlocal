@@ -40,5 +40,5 @@ test('statements put all controls in a right-hand sidebar and reuse report page 
  assert.match(viewer,/type="range" min=\{1\} max=\{count\}/);
  assert.match(viewer,/onChange=\{e=>goTo\(Number\(e\.target\.value\)\)\}/);
  assert.match(viewer,/setWidthMode\(true\)/);
- assert.match(read('src/components/ReportsView.tsx'),/<ReportsExactPdfPreview /);
+ assert.match(read('src/components/ReportsView.tsx'),/<PreviewRenderer reportKey=/);
 });
