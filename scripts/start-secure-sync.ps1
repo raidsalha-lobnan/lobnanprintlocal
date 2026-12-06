@@ -62,8 +62,17 @@ try{
       $dump=Join-Path $pgRoot 'pgsql-17\pgsql\bin\pg_dump.exe'
       $restore=Join-Path $pgRoot 'pgsql-17\pgsql\bin\pg_restore.exe'
       if(!(Test-Path $dump) -or !(Test-Path $restore)){throw 'POSTGRES_BACKUP_BINARIES_MISSING'}
-      & $dump -w -Fc -h 127.0.0.1 -U lobnan_pg_admin -d lobnan_main -f $backup
-      if($LASTEXITCODE -ne 0 -or !(Test-Path $backup) -or (Get-Item $backup).Length -lt 1024){
+      # Use the already-unlocked in-process credential for this single backup.
+      # Never print or persist it; do not pass it to the Node runtime.
+      $dumpExit=-1
+      try {
+        $env:PGPASSWORD=$pwd
+        & $dump -w -Fc -h 127.0.0.1 -U lobnan_pg_admin -d lobnan_main -f $backup
+        $dumpExit=$LASTEXITCODE
+      } finally {
+        Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+      }
+      if($dumpExit -ne 0 -or !(Test-Path $backup) -or (Get-Item $backup).Length -lt 1024){
         throw 'CLEARING_RECONCILE_BACKUP_FAILED'
       }
       & $restore -l $backup | Out-Null

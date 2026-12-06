@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {planClearingNumberReconciliation} from '../clearing-number-reconcile.mjs';
 
 const date='2026-12-06T10:00:00.000Z';
@@ -49,4 +50,15 @@ test('two documents share one new number only within same amendment family',()=>
  const rows=[row('a','CLR-2026-001'),row('b','CLR-2026-003'),row('c','CLR-2027-001')];
  const plan=planClearingNumberReconciliation(rows,rows.map(journal),date);
  assert.deepEqual(plan.documents.map(x=>x.newNumber),['CLR-2026-001','CLR-2026-002','CLR-2027-001']);
+});
+
+test('backup authorization is scoped to the pg_dump process and erased before Node starts',()=>{
+ const script=readFileSync(new URL('../../scripts/start-secure-sync.ps1',import.meta.url),'utf8');
+ assert.match(script,/\$env:PGPASSWORD=\$pwd/);
+ assert.match(script,/\& \$dump -w -Fc/);
+ const dumpPos=script.indexOf('& $dump -w -Fc');
+ const clearPos=script.indexOf('Remove-Item Env:PGPASSWORD',dumpPos);
+ const nodePos=script.indexOf('& node.exe $cli',dumpPos);
+ assert.ok(dumpPos>0&&clearPos>dumpPos&&nodePos>clearPos);
+ assert.match(script,/CLEARING_RECONCILE_BACKUP_NOT_READABLE/);
 });
