@@ -1,6 +1,6 @@
 # Starts only the PRIVATE Node API. Never exposes PostgreSQL to the network.
 # Usage: powershell -ExecutionPolicy Bypass -File .\scripts\start-secure-sync.ps1 -FrontendOrigin "https://YOUR-APP.vercel.app"
-param([Parameter(Mandatory=$true)][string]$FrontendOrigin,[ValidateSet('none','audit','apply')][string]$ClearingNumberReconcile='none',[ValidateSet('none','audit','apply')][string]$ClearingNumberFormat='none')
+param([Parameter(Mandatory=$true)][string]$FrontendOrigin,[ValidateSet('none','audit','apply')][string]$ClearingNumberReconcile='none',[ValidateSet('none','audit','apply','verify')][string]$ClearingNumberFormat='none')
 $ErrorActionPreference='Stop'
 $allowedOrigins=@($FrontendOrigin -split ',' | ForEach-Object {$_.Trim()})
 if(!$allowedOrigins.Count -or @($allowedOrigins | Where-Object {$_ -notmatch '^https://[a-zA-Z0-9.-]+$'}).Count) {
