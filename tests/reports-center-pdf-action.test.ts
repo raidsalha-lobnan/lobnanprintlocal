@@ -16,17 +16,18 @@ test('Reports Center itself has a visible PDF button next to the report print bu
   assert.ok(reports.includes("activeReport==='employee_statement'"));
 });
 
-test('Reports Center Save PDF uses original print PDF and active live filtered report',()=>{
-  assert.ok(reports.includes('await saveReportPdf(root,{filename,paper:'));
-  assert.ok(reports.includes("requirePdfRoot('.report-a4-container',reportsConsoleRef.current||document)"));
-  assert.ok(reports.includes('await waitForStatementPrintPhotos()'));
+test('Reports Center Save PDF and printing use the same exact previewed PDF bytes',()=>{
+  assert.ok(reports.includes('await downloadOriginalPdf(requireExactPdf(),filename);'));
+  assert.ok(reports.includes('openReportPdfForPrint(requireExactPdf())'));
+  assert.ok(reports.includes('<ReportsExactPdfPreview reportKey={reportPreviewKey}'));
+  assert.ok(reports.includes('const snapshot=exactPdfRef.current;'));
   assert.ok(!reports.includes('downloadServerOfficialStatementPdf('));
   assert.ok(!reports.includes('directPdfOptionsReady'));
   assert.ok(!reports.includes('supportsDetailedStatementPdf'));
   assert.ok(!reports.includes('downloadAccountStatementPdf('),
     'Canvas snapshots cause Arabic corruption and missing images in long reports');
   assert.ok(reports.includes('const handlePrint = () => {'));
-  assert.ok(reports.includes('await printReportSurface('),'Original Print remains an independent fallback');
+  assert.ok(!reports.includes('await printReportSurface('),'Reports Center must not trigger divergent HTML printing');
 });
 
 test('Customer PDF includes main then selected child customer name without adding فرعي',()=>{
