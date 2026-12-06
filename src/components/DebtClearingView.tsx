@@ -1,5 +1,6 @@
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {clearingPdfFilename,type ClearingSaveAction} from '../utils/clearingActions';
+import {compareClearingNumbersDescending} from '../utils/clearingNumberOrder';
 import {useAccounting} from '../context/AccountingContext';
 import type {DebtClearingRecord} from '../types';
 import {AccountTransferModal,transferTypeLabel} from './AccountTransferModal';
@@ -66,7 +67,7 @@ export const DebtClearingView:React.FC=()=>{
  const reversed=useMemo(()=>new Set(debtClearings.filter(r=>r.reversesId).map(r=>r.reversesId)),[debtClearings]);
  const status=(r:DebtClearingRecord)=>r.reversesId?'قيد عكسي':reversed.has(r.id)?(debtClearings.some(c=>c.replacesId===r.id)?'معدّل':'ملغى'):'معتمد';
  const active=debtClearings.filter(r=>!r.reversesId&&!reversed.has(r.id));
- const rows=(showHistory?debtClearings:active).filter(r=>[r.clearingNumber,r.date,r.customerName,r.supplierName,r.creditSubCustomerName,r.debitSubCustomerName,r.reason,r.notes].join(' ').toLowerCase().includes(query.trim().toLowerCase())).slice().sort((a,b)=>b.date.localeCompare(a.date)||String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
+ const rows=(showHistory?debtClearings:active).filter(r=>[r.clearingNumber,r.date,r.customerName,r.supplierName,r.creditSubCustomerName,r.debitSubCustomerName,r.reason,r.notes].join(' ').toLowerCase().includes(query.trim().toLowerCase())).slice().sort(compareClearingNumbersDescending);
  const count=Math.max(1,Math.ceil(rows.length/18)),current=Math.min(page,count),visible=rows.slice((current-1)*18,current*18);
  const totals=Object.entries(active.reduce((m,r)=>{const c=r.currency||settings.currency;m[c]=(m[c]||0)+r.amount;return m;},{} as Record<string,number>));
  const open=(m:'new'|'edit'|'delete',r?:DebtClearingRecord)=>{
