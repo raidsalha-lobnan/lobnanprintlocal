@@ -418,7 +418,7 @@ textarea::selection {
 @media print {
   @page {
     size: A4 portrait;
-    margin: 0 4mm 3mm;
+    margin: 8mm 6mm;
   }
 
   /* 1. Global Reset for Clean Document Printing */
@@ -2924,7 +2924,7 @@ div.a4-notes-box {
 
 /* Reports only: the real print engine determines physical A4 page breaks.
    Named pages avoid changing the separate invoice and thermal print formats. */
-@page lobnanReportA4 { size: A4 portrait; margin: 0 4mm 3mm; }
+@page lobnanReportA4 { size: A4 portrait; margin: 8mm 6mm; }
 @media print {
   .reports-dashboard { page: lobnanReportA4; }
   .reports-dashboard, .reports-dashboard-grid, .reports-preview-area,
@@ -3511,38 +3511,4 @@ div.a4-notes-box {
   .sales-invoice-signature {
     page-break-inside: avoid;
   }
-}
-
-/* Keep letterhead flush to the printable report area, and avoid orphan invoice headings. */
-@media print {
-  .reports-dashboard .report-a4-container,
-  .statement-fit-overlay .report-a4-container {
-    padding-top: 0 !important;
-    margin-top: 0 !important;
-  }
-  .report-table tbody > tr.statement-invoice-title,
-  .report-table tbody > tr.employee-sales-invoice-heading {
-    break-after: avoid-page !important;
-    page-break-after: avoid !important;
-    break-inside: avoid !important;
-    page-break-inside: avoid !important;
-  }
-  .report-table tbody > tr.statement-invoice-title + tr,
-  .report-table tbody > tr.employee-sales-invoice-heading + tr {
-    break-before: avoid-page !important;
-    page-break-before: avoid !important;
-  }
-}
-
-/* Transaction-level pagination in the actual server PDF and browser print.
-   Small invoices remain intact; oversized invoices may continue on next sheet. */
-@media print {
- .report-table > tbody.statement-transaction-group {
-   break-inside: avoid-page !important;
-   page-break-inside: avoid !important;
- }
- .report-table > tbody.statement-transaction-group > tr:first-child {
-   break-after: avoid-page !important;
-   page-break-after: avoid !important;
- }
 }

@@ -99,15 +99,12 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                       </td>
                     </tr>
 
-                  </tbody>
-                  {displayedPartyRows.length === 0 ? (
-                    <tbody>
+                    {displayedPartyRows.length === 0 ? (
                       <tr>
                         <td colSpan={6} className="py-8 text-center text-slate-400 font-sans font-bold">
                           لا توجد حركات مالية مسجلة خلال هذه الفترة المحددة.
                         </td>
                       </tr>
-                    </tbody>
                     ) : (
                       displayedPartyRows.map((row, idx) => {
                         const typeLabel = row.typeLabel || (
@@ -168,7 +165,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                         );
 
                         return (
-                        <tbody className="statement-transaction-group" key={`${row.id || 'party-row'}-${idx}`}>
+                        <React.Fragment key={`${row.id || 'party-row'}-${idx}`}>
                           <tr
                             className={['invoice', 'receipt', 'purchase', 'payment', 'sales_return', 'purchase_return'].includes(row.type)
                               ? 'statement-invoice-title font-bold'
@@ -394,11 +391,12 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                                </td>
                              </tr>
                            )}
-                         </tbody>
+                         </React.Fragment>
                        );
                       })
                     )}
-                  <tbody className="statement-final-summary">
+                  </tbody>
+                  <tfoot>
                     <tr className="bg-slate-100 font-bold border-t border-slate-300 text-slate-900">
                       <td colSpan={3} className="text-left font-sans">الإجمالي العام للحركات بالفترة:</td>
                       <td className="text-left font-mono text-rose-800 font-black whitespace-nowrap">
@@ -411,7 +409,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                         {partyStatement.closingBalance.toFixed(2)} {settings.currency}
                       </td>
                     </tr>
-                  </tbody>
+                  </tfoot>
                 </table>
               </div>
 

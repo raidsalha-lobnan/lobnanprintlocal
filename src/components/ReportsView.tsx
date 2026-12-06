@@ -6,14 +6,15 @@ import {businessVouchers,independentVouchers,businessPayrolls,projectBusinessTre
 import {financialStatementTotals} from '../utils/financialStatementTotals';
 import {isCashSupplier} from '../utils/cashSupplier';
 import {periodReportPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
-import {downloadOriginalPdf,openReportPdfForPrint} from '../utils/reportPdfEngine';
+import {saveReportPdf,requirePdfRoot,printReportSurface} from '../utils/reportPdfEngine';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {accountStatementPdfFilename} from '../utils/accountStatementPdf';
-import {ReportsExactPdfPreview} from './ReportsExactPdfPreview';
+import {waitForStatementPrintPhotos} from '../utils/statementPrintReadiness';
 
 
 import {publicSyncApiUrl} from '../services/secureAuth';
 import { DateInput } from '../components/common/DateInput';
+import { ReportsLivePreview } from './ReportsLivePreview';
 import { useReportsSidebarFit } from './useReportsSidebarFit';
 import { useAccounting } from '../context/AccountingContext';
 import {
@@ -302,77 +303,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
   // 9: Treasuries selection
   const [selectedTreasuryCode, setSelectedTreasuryCode] = useState<string>('all');
 
-  const [showStatementItemDetails, setShowStatementItemDetails] = useState<boolean>(exportSelection?.showItemDetails ?? true);
-  const [showStatementImageThumbnails, setShowStatementImageThumbnails] = useState<boolean>(exportSelection?.showImages ?? false);
-
-  // Invalidate the exact PDF whenever persisted accounting content changes,
-  // even if the report type, filter and number of records stay unchanged.
-  const reportDataSignature = useMemo(()=>{
-    let hash=2166136261;
-    const feed=(value:unknown)=>{
-      const s=String(value??'');
-      for(let i=0;i<s.length;i++)hash=Math.imul(hash^s.charCodeAt(i),16777619);
-    };
-    const sources:ReadonlyArray<readonly unknown[]>=[
-      allInvoices,rawVouchers,purchases,purchaseReturns,salesReturns,expenses,
-      printOrders,parties,inventory,employees,payrollSheets,treasuries,
-      accounts,journalEntries,currencies,employeeAdvances,employeeDeductions,
-      employeeIncentives,debtClearings
-    ];
-    for(const rows of sources){
-      feed(rows.length);
-      for(const value of rows){
-        const row=value as Record<string,unknown>;
-        for(const field of ['id','updatedAt','date','workflowStatus','status','totalAmount','amount','paidAmount','remainingAmount','balance','notes','name','itemName'])feed(row[field]);
-        if(Array.isArray(row.items))for(const item of row.items){
-          const line=item as Record<string,unknown>;
-          for(const field of ['itemId','itemName','description','quantity','unitPrice','total','notes'])feed(line[field]);
-        }
-      }
-    }
-    return (hash>>>0).toString(36);
-  },[allInvoices,rawVouchers,purchases,purchaseReturns,salesReturns,expenses,printOrders,
-    parties,inventory,employees,payrollSheets,treasuries,accounts,journalEntries,
-    currencies,employeeAdvances,employeeDeductions,employeeIncentives,debtClearings]);
-
-  // The PDF document is generated once and shared by all three actions:
-  // preview, download, and printing. Stale snapshots cannot be used.
-  const reportPreviewKey = JSON.stringify([
-    activeReport,fromDate,toDate,searchQuery,expenseCategory,expenseQuery,
-    selectedCustomerId,selectedSubCustomerId,selectedSupplierId,selectedSubSupplierId,
-    selectedEmpId,receiptTreasuryFilter,paymentTreasuryFilter,selectedTreasuryCode,
-    showStatementItemDetails,showStatementImageThumbnails,
-    reportDataSignature,
-    settings.businessName,settings.currency,settings.headerImageUrl,
-    settings.logoUrl,settings.stampUrl,settings.signatureUrl
-  ]);
-  const exactPdfRef = useRef<{key:string;bytes:Uint8Array}|null>(null);
-  const [exactPdfReadyKey,setExactPdfReadyKey] = useState('');
-  const exactPdfReady = exactPdfReadyKey===reportPreviewKey &&
-    exactPdfRef.current?.key===reportPreviewKey;
-  const onExactPdfReady = React.useCallback((key:string,bytes:Uint8Array)=>{
-    exactPdfRef.current={key,bytes};
-    setExactPdfReadyKey(key);
-  },[]);
-  const onExactPdfFailure = React.useCallback((key:string,_message:string)=>{
-    if(exactPdfRef.current?.key===key)exactPdfRef.current=null;
-    setExactPdfReadyKey('');
-  },[]);
-  const requireExactPdf = () => {
-    const snapshot=exactPdfRef.current;
-    if(!snapshot||snapshot.key!==reportPreviewKey)throw Error('REPORT_PDF_PREVIEW_NOT_READY');
-    return snapshot.bytes;
-  };
   const handlePrint = () => {
-    try {
-      // Opens the original PDF in the system viewer for vector-quality printing.
-      void openReportPdfForPrint(requireExactPdf()).catch(error=>{
-        window.alert('تعذر فتح ملف PDF للطباعة: '+(error instanceof Error?error.message:String(error)));
-      });
-    } catch(error) {
-      window.alert('معاينة PDF لم تجهز بعد. '+(error instanceof Error?error.message:String(error)));
-    }
+    void (async()=>{
+      const ready=await waitForStatementPrintPhotos();
+      if(!ready&&!window.confirm('لم تكتمل بعض الصور الأصلية. هل تريد الطباعة بالصور المتاحة؟'))return;
+      await printReportSurface(requirePdfRoot('.report-a4-container',reportsConsoleRef.current||document));
+    })().catch(error=>alert('تعذّرت الطباعة: '+(error instanceof Error?error.message:String(error))));
   };
+
   const [serverPdfDownloading,setServerPdfDownloading]=useState(false);
   const serverPdfInFlight=useRef(false);
   const handleDownloadDetailedStatementPdf = async () => {
@@ -389,7 +327,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     serverPdfInFlight.current=true;
     setServerPdfDownloading(true);
     try{
-      await downloadOriginalPdf(requireExactPdf(),filename);
+      const ready=await waitForStatementPrintPhotos();
+      if(!ready&&!window.confirm('لم تكتمل بعض الصور الأصلية. هل تريد الحفظ بالصور المتاحة؟'))return;
+      const root=requirePdfRoot('.report-a4-container',reportsConsoleRef.current||document);
+      await saveReportPdf(root,{filename,paper:'a4',numberPages:true});
     }catch(error){
       console.error('Original print PDF failed',error);
       alert('تعذّر إنشاء ملف PDF. لم تتغير البيانات المحاسبية. '+(error instanceof Error?error.message:''));
@@ -410,6 +351,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
   // -------------------------------------------------------------
   // REPORT 1: Detailed Customer Statement (كشف حساب تفصيلي عميل)
   // -------------------------------------------------------------
+  const [showStatementItemDetails, setShowStatementItemDetails] = useState<boolean>(exportSelection?.showItemDetails ?? true);
+  const [showStatementImageThumbnails, setShowStatementImageThumbnails] = useState<boolean>(exportSelection?.showImages ?? false);
   const [previewModalImage, setPreviewModalImage] = useState<{ url: string; name: string } | null>(null);
 
   const selectedSubCustObj = useMemo(() => {
@@ -1127,7 +1070,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
             <button
               type="button"
               onClick={() => {void handleDownloadDetailedStatementPdf();}}
-              disabled={serverPdfDownloading || !exactPdfReady}
+              disabled={serverPdfDownloading}
               className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-wait text-white text-xs font-bold px-3.5 py-2.5 rounded-lg shadow-xs transition-colors cursor-pointer"
               title="حفظ PDF بنفس تنسيق الطباعة والصور والتفاصيل"
             >
@@ -1136,8 +1079,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
             </button>
           <button
             onClick={handlePrint}
-            disabled={!exactPdfReady}
-            title="فتح ملف PDF المطابق للمعاينة للطباعة"
             className="w-full flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-3.5 py-2.5 rounded-lg shadow-xs transition-colors cursor-pointer"
           >
             <Printer className="w-4 h-4" />
@@ -1442,7 +1383,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
 
         {/* معاينة المستند مع الاحتفاظ بمحتوى وطباعة التقرير */}
         <div className="reports-preview-area min-w-0 h-full min-h-0 overflow-hidden print:block">
-          <ReportsExactPdfPreview reportKey={reportPreviewKey} onReady={onExactPdfReady} onFailure={onExactPdfFailure}>
+          <ReportsLivePreview reportKey={JSON.stringify([activeReport,fromDate,toDate,searchQuery,expenseCategory,expenseQuery,selectedCustomerId,selectedSubCustomerId,selectedSupplierId,selectedSubSupplierId,selectedEmpId,receiptTreasuryFilter,paymentTreasuryFilter,selectedTreasuryCode,showStatementItemDetails,showStatementImageThumbnails])}>
       {/* ========================================================================= */}
       {/* 1. كشف حساب تفصيلي عميل */}
       {/* ========================================================================= */}
@@ -2230,7 +2171,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
         </div>
       )}
 
-          </ReportsExactPdfPreview>
+          </ReportsLivePreview>
         </div>
       </div>
 
