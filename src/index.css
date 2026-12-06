@@ -537,12 +537,12 @@ textarea::selection {
   .official-stamp,
   .stamp-cm,
   [data-stamp-cm="true"] {
-    width: 3.5cm !important;
-    height: 3.5cm !important;
-    min-width: 3.5cm !important;
-    min-height: 3.5cm !important;
-    max-width: 3.5cm !important;
-    max-height: 3.5cm !important;
+    width: 4cm !important;
+    height: 4cm !important;
+    min-width: 4cm !important;
+    min-height: 4cm !important;
+    max-width: 4cm !important;
+    max-height: 4cm !important;
     border-radius: 50% !important;
     mix-blend-mode: normal !important;
     filter: none !important;
@@ -558,10 +558,10 @@ textarea::selection {
   .official-stamp img,
   .stamp-cm img,
   [data-stamp-cm="true"] img {
-    width: 3.5cm !important;
-    height: 3.5cm !important;
-    max-width: 3.5cm !important;
-    max-height: 3.5cm !important;
+    width: 4cm !important;
+    height: 4cm !important;
+    max-width: 4cm !important;
+    max-height: 4cm !important;
     object-fit: contain !important;
     border-radius: 50% !important;
     mix-blend-mode: normal !important;
@@ -2662,8 +2662,8 @@ div.a4-notes-box {
     border: 0 !important;
   }
   .receipt-a5-copy .receipt-a5-signature-grid {
-    min-height: 34mm !important;
-    height: 34mm !important;
+    min-height: 42mm !important;
+    height: 42mm !important;
     font-size: 13px !important;
   }
   .receipt-a5-copy .receipt-a5-signature-label {
@@ -2671,7 +2671,7 @@ div.a4-notes-box {
     font-size: 13px !important;
   }
   .receipt-a5-copy .receipt-a5-hand-stamp {
-    height: 34mm !important;
+    height: 42mm !important;
   }
   .receipt-a5-copy .receipt-a5-hand-stamp-label {
     top: 10mm !important;
@@ -3205,10 +3205,14 @@ div.a4-notes-box {
 .invoice-a5-template .invoice-print-table td{overflow-wrap:anywhere;}
 .invoice-a5-template .invoice-empty-z {right:6%;width:94%;}
 .invoice-a5-template .invoice-a5-signatures > div {margin-top:12px!important;padding-top:12px!important;}
+/* A5 custom template is zoomed to 70%. Compensate so the actual printed
+   stamp remains exactly 40 mm in both the preview and the printed PDF. */
 .invoice-a5-template .official-stamp,
 .invoice-a5-template .official-stamp img {
-  width:3.5cm!important;height:3.5cm!important;min-width:3.5cm!important;min-height:3.5cm!important;
-  max-width:3.5cm!important;max-height:3.5cm!important;filter:none!important;
+  width:5.7142857cm!important;height:5.7142857cm!important;
+  min-width:5.7142857cm!important;min-height:5.7142857cm!important;
+  max-width:5.7142857cm!important;max-height:5.7142857cm!important;
+  filter:none!important;
   mix-blend-mode:normal!important;opacity:1!important;
 }
 @media print {
@@ -3512,7 +3516,7 @@ div.a4-notes-box {
 }
 .sales-invoice-page .sales-invoice-stamp {
   position: relative;
-  min-height: 3.9cm;
+  min-height: 4cm;
   justify-content: center;
   gap: 0;
   isolation: isolate;

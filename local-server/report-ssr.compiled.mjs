@@ -1,80 +1,200 @@
-// local-server/report-ssr-entry.tsx
-import React8 from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-
-// src/components/ReportsView.tsx
-import React7, { useState as useState4, useMemo as useMemo2, useEffect as useEffect4, useRef as useRef4 } from "react";
-
-// src/utils/accountStatementPdf.ts
-var cleanFilePart = (value) => String(value || "").replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().replace(/[. ]+$/, "");
-var pdfStatementDate = (value) => {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  return match ? `${match[3]}-${match[2]}-${match[1]}` : value;
+var __defProp = Object.defineProperty;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __esm = (fn, res) => function __init() {
+  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
 };
-function accountStatementPdfFilename(input) {
-  const name = cleanFilePart(input.primaryName) || "\u0628\u062F\u0648\u0646 \u0627\u0633\u0645";
-  const secondary = cleanFilePart(input.secondaryName || "");
-  const localToday = input.today || [
-    (/* @__PURE__ */ new Date()).getFullYear(),
-    String((/* @__PURE__ */ new Date()).getMonth() + 1).padStart(2, "0"),
-    String((/* @__PURE__ */ new Date()).getDate()).padStart(2, "0")
-  ].join("-");
-  const from = input.fromDate ? pdfStatementDate(input.fromDate) : "\u0628\u062F\u0627\u064A\u0629 \u0627\u0644\u062A\u0639\u0627\u0645\u0644";
-  const to = pdfStatementDate(input.toDate || localToday);
-  const label = input.kind === "employee" ? "\u0643\u0634\u0641 \u0645\u0627\u0644\u064A \u062A\u0641\u0635\u064A\u0644\u064A" : "\u0643\u0634\u0641 \u062D\u0633\u0627\u0628 \u062A\u0641\u0635\u064A\u0644\u064A";
-  const segments = [label, name];
-  if (secondary && secondary !== name) segments.push(secondary);
-  segments.push(`\u0645\u0646 ${from} \u0625\u0644\u0649 ${to}`);
-  const clean2 = segments.map(cleanFilePart).filter(Boolean).join(" - ").slice(0, 190).trim();
-  return `${clean2}.pdf`;
-}
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
 
-// src/utils/statementPrintReadiness.ts
-async function waitForStatementPrintPhotos(timeoutMs = 18e3) {
-  const started = Date.now();
-  while (document.querySelector('[data-statement-photo-status="loading"]')) {
-    if (Date.now() - started > timeoutMs) return false;
-    await new Promise((resolve) => setTimeout(resolve, 120));
+// src/utils/paginatePartyStatementPrint.ts
+async function paginatePartyStatementPrint(root) {
+  const doc = root.ownerDocument;
+  const table = root.querySelector("table.report-table[data-statement-opening-balance]");
+  if (!table) return 0;
+  if (root.dataset.statementPaginated === "true")
+    return root.querySelectorAll(".statement-printed-page").length;
+  await Promise.race([doc.fonts.ready, new Promise((resolve) => setTimeout(resolve, 1e4))]);
+  await Promise.all(Array.from(root.querySelectorAll("img")).map(async (img) => {
+    if (!img.complete || !img.naturalWidth)
+      await Promise.race([img.decode().catch(() => {
+      }), new Promise((resolve) => setTimeout(resolve, 9e3))]);
+  }));
+  const originalParent = table.parentElement;
+  const section = originalParent?.parentElement;
+  if (!originalParent || !section) throw Error("STATEMENT_PRINT_STRUCTURE_INVALID");
+  const rootChildren = Array.from(root.children);
+  const idx = rootChildren.indexOf(section);
+  if (idx < 0) throw Error("STATEMENT_PRINT_BODY_NOT_FOUND");
+  const before = rootChildren.slice(0, idx).map((e) => e.cloneNode(true));
+  const after = [
+    ...Array.from(section.children).filter((e) => e !== originalParent),
+    ...rootChildren.slice(idx + 1)
+  ].map((e) => e.cloneNode(true));
+  const titleRowSelector = "tr[data-statement-transaction]";
+  const normalBody = Array.from(table.tBodies).find((t) => !t.classList.contains("statement-final-summary"));
+  const summaryBody = Array.from(table.tBodies).find((t) => t.classList.contains("statement-final-summary"));
+  if (!normalBody || !table.tHead) throw Error("STATEMENT_PRINT_TABLE_INVALID");
+  const openingRow = normalBody.querySelector("tr[data-statement-opening-row]");
+  const transactionRows = Array.from(normalBody.children).filter((x) => x.tagName === "TR");
+  const openingBalance = Number(table.dataset.statementOpeningBalance);
+  if (!Number.isFinite(openingBalance)) throw Error("STATEMENT_PRINT_OPENING_INVALID");
+  const groups = [];
+  let current;
+  for (const tr of transactionRows) {
+    if (tr === openingRow) continue;
+    if (tr.matches(titleRowSelector)) {
+      const debit = Number(tr.dataset.statementDebit);
+      const credit = Number(tr.dataset.statementCredit);
+      const balance = Number(tr.dataset.statementBalance);
+      if (![debit, credit, balance].every(Number.isFinite)) throw Error("STATEMENT_PRINT_AMOUNTS_INVALID");
+      current = { rows: [tr], debit, credit, balance };
+      groups.push(current);
+    } else if (current) {
+      current.rows.push(tr);
+    } else {
+      current = { rows: [tr], debit: 0, credit: 0, balance: openingBalance };
+      groups.push(current);
+    }
   }
-  const incomplete = document.querySelector(
-    'img[data-statement-original-expected="true"]:not([data-statement-photo-status="original"])'
-  );
-  if (incomplete) return false;
-  const photos = Array.from(document.querySelectorAll(
-    'img[data-statement-photo-status="original"]'
-  ));
-  await Promise.all(photos.map((img) => img.decode().catch(() => {
-  })));
-  return photos.every((img) => img.complete && img.naturalWidth > 0);
-}
-
-// src/utils/nativeStatementPrint.ts
-function printStatementWithNativeBrowser(filename, printAction = () => window.print()) {
-  const originalTitle = document.title;
-  const proposedTitle = filename.replace(/\.pdf$/i, "").trim();
-  if (!proposedTitle) throw new Error("STATEMENT_PDF_FILENAME_REQUIRED");
-  let restored = false;
-  const restoreTitle = () => {
-    if (restored) return;
-    restored = true;
-    window.removeEventListener("afterprint", restoreTitle);
-    if (document.title === proposedTitle) document.title = originalTitle;
+  const sourceClass = originalParent.className;
+  root.replaceChildren();
+  root.classList.add("statement-paged-print");
+  const pages = [];
+  const mm = 96 / 25.4;
+  const hasRoom = (p2) => {
+    const maxHeight = (297 - (pages.indexOf(p2) === 0 ? 0 : 8) - 16) * mm;
+    return p2.body.getBoundingClientRect().height <= maxHeight + 0.5;
   };
-  window.addEventListener("afterprint", restoreTitle, { once: true });
-  document.title = proposedTitle;
-  try {
-    printAction();
-  } catch (error) {
-    restoreTitle();
-    throw error;
+  const newPage = () => {
+    const page = doc.createElement("section");
+    page.className = "statement-printed-page" + (pages.length === 0 ? " statement-first-page" : " statement-follow-page");
+    page.setAttribute("dir", "rtl");
+    const body = doc.createElement("div");
+    body.className = "statement-printed-content";
+    page.appendChild(body);
+    const footer = doc.createElement("div");
+    footer.className = "statement-page-footer";
+    footer.setAttribute("dir", "rtl");
+    page.appendChild(footer);
+    root.appendChild(page);
+    if (pages.length === 0) for (const e of before) body.appendChild(e.cloneNode(true));
+    const wrap = doc.createElement("div");
+    wrap.className = sourceClass;
+    wrap.classList.add("statement-page-table-wrap");
+    const copy = table.cloneNode(false);
+    copy.appendChild(table.tHead.cloneNode(true));
+    copy.appendChild(doc.createElement("tbody"));
+    wrap.appendChild(copy);
+    body.appendChild(wrap);
+    const p2 = { page, body, table: copy, debit: 0, credit: 0, balance: pages.length === 0 ? openingBalance : pages.at(-1).balance, hasTransaction: false };
+    pages.push(p2);
+    return p2;
+  };
+  let p = newPage();
+  if (openingRow) p.table.tBodies[0].appendChild(openingRow.cloneNode(true));
+  for (const group of groups) {
+    let transactionBody = doc.createElement("tbody");
+    transactionBody.className = "statement-page-transaction";
+    for (const tr of group.rows) transactionBody.appendChild(tr.cloneNode(true));
+    p.table.appendChild(transactionBody);
+    if (!hasRoom(p)) {
+      transactionBody.remove();
+      if (!p.hasTransaction && pages.length === 1 && openingRow)
+        throw Error("STATEMENT_PRINT_FIRST_TRANSACTION_TOO_TALL");
+      p = newPage();
+      transactionBody = doc.createElement("tbody");
+      transactionBody.className = "statement-page-transaction";
+      for (const tr of group.rows) transactionBody.appendChild(tr.cloneNode(true));
+      p.table.appendChild(transactionBody);
+      if (!hasRoom(p)) throw Error("STATEMENT_PRINT_TRANSACTION_TOO_TALL");
+    }
+    p.hasTransaction = true;
+    p.debit += group.debit;
+    p.credit += group.credit;
+    p.balance = group.balance;
   }
+  const finalBlocks = [];
+  if (summaryBody) {
+    const last = doc.createElement("div");
+    last.className = "statement-final-summary-wrap";
+    const totalTable = table.cloneNode(false);
+    totalTable.appendChild(summaryBody.cloneNode(true));
+    last.appendChild(totalTable);
+    finalBlocks.push(last);
+  }
+  finalBlocks.push(...after);
+  for (const block of finalBlocks) {
+    p.body.appendChild(block);
+    if (!hasRoom(p)) {
+      block.remove();
+      p = newPage();
+      p.body.appendChild(block);
+      if (!hasRoom(p)) throw Error("STATEMENT_PRINT_FINAL_BLOCK_TOO_TALL");
+    }
+  }
+  const fixed = (n) => Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  for (let i = 0; i < pages.length; i++) {
+    const page = pages[i];
+    if (!page.hasTransaction && i > 0) page.balance = pages[i - 1].balance;
+    const footer = page.page.querySelector(".statement-page-footer");
+    const fields = [
+      "\u0627\u0644\u0635\u0641\u062D\u0629 \u0631\u0642\u0645 " + (i + 1) + " \u0645\u0646 " + pages.length,
+      "\u0625\u062C\u0645\u0627\u0644\u064A \u062F\u0627\u0626\u0646 \u0627\u0644\u0635\u0641\u062D\u0629: " + fixed(page.credit),
+      "\u0625\u062C\u0645\u0627\u0644\u064A \u0645\u062F\u064A\u0646 \u0627\u0644\u0635\u0641\u062D\u0629: " + fixed(page.debit),
+      "\u0631\u0635\u064A\u062F \u0627\u0644\u0635\u0641\u062D\u0629: " + fixed(page.balance)
+    ];
+    for (const field of fields) {
+      const span = doc.createElement("span");
+      span.textContent = field;
+      footer.appendChild(span);
+    }
+  }
+  if (groups.reduce((a, x) => a + x.rows.length, 0) !== root.querySelectorAll(".statement-page-transaction > tr").length)
+    throw Error("STATEMENT_PRINT_MISSING_ROW");
+  root.dataset.statementPaginated = "true";
+  return pages.length;
 }
+var init_paginatePartyStatementPrint = __esm({
+  "src/utils/paginatePartyStatementPrint.ts"() {
+  }
+});
+
+// local-server/pdf-snapshot-dictionary.mjs
+function packPdfSnapshot(snapshot) {
+  const assets = [], indices = /* @__PURE__ */ new Map();
+  function visit(n) {
+    if (typeof n === "string") return n;
+    const attrs = { ...n.attrs };
+    if (n.tag === "img" && typeof attrs.src === "string" && IMAGE.test(attrs.src)) {
+      let i = indices.get(attrs.src);
+      if (i === void 0) {
+        i = assets.length;
+        indices.set(attrs.src, i);
+        assets.push(attrs.src);
+      }
+      attrs.src = "";
+      return { tag: n.tag, attrs, asset: i, children: n.children.map(visit) };
+    }
+    return { tag: n.tag, attrs, children: n.children.map(visit) };
+  }
+  return { encoding: "image-dictionary-v1", snapshot: { ...snapshot, tree: visit(snapshot.tree) }, assets };
+}
+var IMAGE;
+var init_pdf_snapshot_dictionary = __esm({
+  "local-server/pdf-snapshot-dictionary.mjs"() {
+    IMAGE = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=\r\n]+$/i;
+  }
+});
+
+// src/sync-next/requestDeadline.ts
+var init_requestDeadline = __esm({
+  "src/sync-next/requestDeadline.ts"() {
+  }
+});
 
 // src/services/secureAuth.ts
-var AUTH_TOKEN_KEY = "lobnan_postgres_user_session";
-var TOKEN_EXPIRY_KEY = "lobnan_postgres_user_session_expires";
-var FALLBACK_API = "https://lobnan-api.shares.zrok.io";
-var LOCAL_CREDENTIAL_MAX_AGE = 7 * 24 * 60 * 60 * 1e3;
 function secureLoginEnabled() {
   return import.meta.env?.VITE_SYNC_LOGIN_MODE === "users";
 }
@@ -109,78 +229,1653 @@ function authHeaders(url, token = getCurrentSessionToken()) {
     ...isZrokApi(url) ? { "skip_zrok_interstitial": "1" } : {}
   };
 }
+var AUTH_TOKEN_KEY, TOKEN_EXPIRY_KEY, FALLBACK_API, LOCAL_CREDENTIAL_MAX_AGE;
+var init_secureAuth = __esm({
+  "src/services/secureAuth.ts"() {
+    init_requestDeadline();
+    AUTH_TOKEN_KEY = "lobnan_postgres_user_session";
+    TOKEN_EXPIRY_KEY = "lobnan_postgres_user_session_expires";
+    FALLBACK_API = "https://lobnan-api.shares.zrok.io";
+    LOCAL_CREDENTIAL_MAX_AGE = 30 * 24 * 60 * 60 * 1e3;
+  }
+});
 
-// src/utils/serverOfficialStatementPdf.ts
-async function downloadServerOfficialStatementPdf(request, filename) {
-  const api = publicSyncApiUrl().replace(/\/+$/, "");
+// src/utils/browserPrintSurfacePdf.ts
+var browserPrintSurfacePdf_exports = {};
+__export(browserPrintSurfacePdf_exports, {
+  buildBrowserPrintSnapshot: () => buildBrowserPrintSnapshot,
+  encodePdfSnapshotTransport: () => encodePdfSnapshotTransport,
+  renderBrowserPrintPdf: () => renderBrowserPrintPdf
+});
+function asData(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(Error("PRINT_IMAGE_READ_FAILED"));
+    r.readAsDataURL(blob);
+  });
+}
+async function inlineImage(img) {
+  const url = img.currentSrc || img.src;
+  if (imgData.test(url)) return url;
+  if (!img.naturalWidth || !img.naturalHeight) throw Error("\u0644\u0645 \u062A\u0643\u062A\u0645\u0644 \u0625\u062D\u062F\u0649 \u0635\u0648\u0631 \u0627\u0644\u0645\u0633\u062A\u0646\u062F.");
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(15e3) });
+    if (res.ok) {
+      const blob = await res.blob();
+      if (/^image\/(png|jpeg|gif|webp)$/i.test(blob.type) && blob.size <= 24e6) return await asData(blob);
+    }
+  } catch {
+  }
+  if (img.naturalWidth * img.naturalHeight > 4e7) throw Error("PRINT_IMAGE_TOO_LARGE");
+  const canvas = img.ownerDocument.createElement("canvas");
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  try {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw Error("PRINT_IMAGE_CONTEXT");
+    ctx.drawImage(img, 0, 0);
+    return canvas.toDataURL("image/png");
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+async function buildBrowserPrintSnapshot(doc) {
+  const css2 = [];
+  for (const sheet of Array.from(doc.styleSheets)) {
+    if (sheet.disabled) continue;
+    try {
+      const rules = Array.from(sheet.cssRules).map((rule) => rule.cssText).join("\n");
+      const media = sheet.media.mediaText;
+      css2.push(media && media !== "all" ? "@media " + media + " {\n" + rules + "\n}" : rules);
+    } catch {
+      if (sheet.href && /^(chrome-extension|moz-extension|safari-web-extension):/i.test(sheet.href)) continue;
+      throw Error("\u062A\u0639\u0630\u0651\u0631 \u0642\u0631\u0627\u0621\u0629 \u062A\u0646\u0633\u064A\u0642 \u0627\u0644\u0637\u0628\u0627\u0639\u0629 \u0627\u0644\u0623\u0635\u0644\u064A. \u062D\u062F\u0651\u062B \u0627\u0644\u0635\u0641\u062D\u0629 \u062B\u0645 \u0623\u0639\u062F \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629\u060C \u0623\u0648 \u0627\u0633\u062A\u062E\u062F\u0645 \u0637\u0628\u0627\u0639\u0629 \u0627\u0644\u062A\u0642\u0631\u064A\u0631.");
+    }
+  }
+  for (const sheet of doc.adoptedStyleSheets || []) css2.push(Array.from(sheet.cssRules).map((rule) => rule.cssText).join("\n"));
+  const imageCache = /* @__PURE__ */ new Map();
+  let nodes = 0;
+  const visit = async (node) => {
+    if (++nodes > 15e4) throw Error("PRINT_TREE_LIMIT");
+    if (node.nodeType === 3) return node.nodeValue || "";
+    if (node.nodeType !== 1) return null;
+    const el = node;
+    if (el.matches(omit)) return null;
+    const raw = el.localName.toLowerCase();
+    if (raw === "input" && ["password", "file", "hidden"].includes(el.type)) return null;
+    const tag = raw === "canvas" ? "img" : safeTags.has(raw) ? raw : "span";
+    const attrs = {};
+    for (const attr of Array.from(el.attributes)) {
+      if (/^on/i.test(attr.name) || /^(src|srcset|action|formaction|target|ping|integrity|nonce)$/i.test(attr.name)) continue;
+      if (/^(href|xlink:href)$/i.test(attr.name) && !(raw === "use" && attr.value.startsWith("#"))) continue;
+      attrs[attr.name] = attr.value;
+    }
+    if (raw === "img") {
+      const img = el, key = img.currentSrc || img.src;
+      if (!imageCache.has(key)) imageCache.set(key, inlineImage(img));
+      attrs.src = await imageCache.get(key);
+    } else if (raw === "canvas") {
+      const canvas = el;
+      attrs.src = canvas.toDataURL("image/png");
+      attrs.width = String(canvas.width);
+      attrs.height = String(canvas.height);
+    } else if (raw === "input") {
+      const input = el;
+      attrs.value = input.value;
+      if (input.checked) attrs.checked = "";
+      else delete attrs.checked;
+    } else if (raw === "option") {
+      if (el.selected) attrs.selected = "";
+      else delete attrs.selected;
+    }
+    const children = [];
+    if (raw === "textarea") children.push(el.value);
+    else for (const child of Array.from(el.childNodes)) {
+      const result = await visit(child);
+      if (result !== null) children.push(result);
+    }
+    return { tag, attrs, children };
+  };
+  const tree = await visit(doc.body);
+  if (!tree || typeof tree === "string") throw Error("PRINT_SURFACE_MISSING");
+  const htmlAttrs = { class: doc.documentElement.className, style: doc.documentElement.getAttribute("style") || "", dir: doc.documentElement.dir || "rtl", lang: doc.documentElement.lang || "ar" };
+  return { tree, css: css2.join("\n"), htmlAttrs };
+}
+async function encodePdfSnapshotTransport(body) {
+  if (typeof CompressionStream === "undefined") return body;
+  try {
+    const zipped = await new Response(new Blob([body]).stream().pipeThrough(new CompressionStream("gzip"))).blob();
+    if (zipped.size * 1.34 + 100 >= new Blob([body]).size * 0.95) return body;
+    const dataUrl = await asData(zipped);
+    return JSON.stringify({ encoding: "gzip-base64-v1", data: dataUrl.slice(dataUrl.indexOf(",") + 1) });
+  } catch {
+    return body;
+  }
+}
+async function renderBrowserPrintPdf(doc) {
   const token = getCurrentSessionToken();
-  if (!token) throw new Error("\u064A\u0631\u062C\u0649 \u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u062F\u062E\u0648\u0644 \u0645\u062C\u062F\u062F\u0627\u064B \u0642\u0628\u0644 \u062D\u0641\u0638 PDF.");
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 9e4);
+  if (!token) throw Error("\u064A\u0631\u062C\u0649 \u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u062F\u062E\u0648\u0644 \u0642\u0628\u0644 \u062D\u0641\u0638 PDF \u0645\u0646 \u0627\u0644\u0645\u062A\u0635\u0641\u062D.");
+  if (!navigator.onLine) throw Error("\u0627\u0644\u062D\u0641\u0638 \u0627\u0644\u0645\u0628\u0627\u0634\u0631 \u0645\u0646 \u0627\u0644\u0645\u062A\u0635\u0641\u062D \u064A\u062D\u062A\u0627\u062C \u0627\u062A\u0635\u0627\u0644\u064B\u0627 \u0628\u062E\u0627\u062F\u0645 \u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062C.");
+  const api = publicSyncApiUrl();
+  const start = performance.now();
+  const snapshot = await buildBrowserPrintSnapshot(doc);
+  const body = JSON.stringify(snapshot);
+  if (new Blob([body]).size > 64e6) throw Error("\u062D\u062C\u0645 \u0627\u0644\u0645\u0633\u062A\u0646\u062F \u064A\u062A\u062C\u0627\u0648\u0632 \u0627\u0644\u062D\u062F \u0627\u0644\u0645\u0633\u0645\u0648\u062D \u0644\u0644\u062D\u0641\u0638.");
+  const originalBytes = new Blob([body]).size;
+  const preparedAt = performance.now();
+  let compressed = false, dictionary = false;
+  try {
+    const health = await fetch(api + "/api/v1/health", { cache: "no-store", signal: AbortSignal.timeout(4e3), headers: authHeaders(api, "") });
+    if (health.ok) {
+      const features = (await health.json())?.features;
+      compressed = features?.pdfSnapshotGzipV1 === true;
+      dictionary = features?.pdfSnapshotImageDictionaryV1 === true;
+    }
+  } catch {
+  }
+  const compact = dictionary ? JSON.stringify(packPdfSnapshot(snapshot)) : body;
+  const representation = compact.length < body.length ? compact : body;
+  const wire = compressed ? await encodePdfSnapshotTransport(representation) : representation;
+  const sentAt = performance.now();
   let response;
   try {
-    response = await fetch(api + "/api/v1/reports/official-pdf", {
+    response = await fetch(api + "/api/v1/reports/print-surface-pdf", {
       method: "POST",
       cache: "no-store",
-      signal: controller.signal,
-      headers: {
-        ...authHeaders(api, token),
-        "Content-Type": "application/json",
-        "Accept": "application/pdf"
-      },
-      body: JSON.stringify(request)
+      signal: AbortSignal.timeout(12e4),
+      headers: { ...authHeaders(api, token), "Content-Type": "application/json", "Accept": "application/pdf" },
+      body: wire
     });
   } catch (error) {
-    if (controller.signal.aborted)
-      throw new Error("\u062A\u062C\u0627\u0648\u0632 \u0625\u0639\u062F\u0627\u062F PDF \u0627\u0644\u0645\u0647\u0644\u0629 \u0627\u0644\u0645\u0633\u0645\u0648\u062D\u0629. \u062C\u0631\u0651\u0628 \u0641\u062A\u0631\u0629 \u0623\u0642\u0635\u0631 \u0623\u0648 \u0627\u0633\u062A\u062E\u062F\u0645 \u0637\u0628\u0627\u0639\u0629 \u0627\u0644\u062A\u0642\u0631\u064A\u0631.");
-    throw new Error("\u062A\u0639\u0630\u0651\u0631 \u0627\u0644\u0627\u062A\u0635\u0627\u0644 \u0628\u0627\u0644\u062E\u0627\u062F\u0645 \u0627\u0644\u0645\u062E\u0635\u0635 \u0644\u0625\u0639\u062F\u0627\u062F PDF.");
-  } finally {
-    clearTimeout(timeout);
+    console.warn("PDF_EXPORT_NETWORK_FAILURE", { prepareMs: Math.round(preparedAt - start), wireBytes: new Blob([wire]).size, requestMs: Math.round(performance.now() - sentAt) });
+    if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) throw Error("\u0627\u0646\u062A\u0647\u062A \u0645\u0647\u0644\u0629 \u0627\u0644\u0627\u062A\u0635\u0627\u0644 \u0628\u062E\u0627\u062F\u0645 PDF. \u064A\u0631\u062C\u0649 \u0627\u0644\u062A\u062D\u0642\u0642 \u0645\u0646 \u0627\u0644\u0627\u062A\u0635\u0627\u0644 \u0623\u0648 \u0627\u0633\u062A\u062E\u062F\u0627\u0645 \u0646\u0633\u062E\u0629 Windows \u0644\u0644\u062D\u0641\u0638 \u0627\u0644\u0645\u062D\u0644\u064A.");
+    throw error;
   }
   if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    const reason = String(body?.code || "HTTP_" + response.status);
-    if (response.status === 401) throw new Error("\u0627\u0646\u062A\u0647\u062A \u062C\u0644\u0633\u0629 \u0627\u0644\u062F\u062E\u0648\u0644\u061B \u064A\u0631\u062C\u0649 \u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u062F\u062E\u0648\u0644 \u0645\u062C\u062F\u062F\u0627\u064B.");
-    if (response.status === 403) throw new Error("\u0644\u064A\u0633 \u0644\u062F\u064A\u0643 \u0635\u0644\u0627\u062D\u064A\u0629 \u062A\u0635\u062F\u064A\u0631 \u0647\u0630\u0627 \u0627\u0644\u0643\u0634\u0641 \u0627\u0644\u0645\u0627\u0644\u064A.");
-    if (response.status === 404) throw new Error("\u062E\u062F\u0645\u0629 PDF \u0627\u0644\u0645\u0628\u0627\u0634\u0631\u0629 \u063A\u064A\u0631 \u0645\u0641\u0639\u0651\u0644\u0629 \u0639\u0644\u0649 \u0627\u0644\u062E\u0627\u062F\u0645 \u0628\u0639\u062F.");
-    if (response.status === 429) throw new Error("\u0627\u0644\u062E\u0627\u062F\u0645 \u0645\u0646\u0634\u063A\u0644 \u0628\u0625\u0646\u0634\u0627\u0621 \u0643\u0634\u0641 \u0622\u062E\u0631. \u0623\u0639\u062F \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629.");
-    throw new Error("\u062A\u0639\u0630\u0651\u0631 \u0625\u0639\u062F\u0627\u062F PDF \u0639\u0644\u0649 \u0627\u0644\u062E\u0627\u062F\u0645 (" + reason + ").");
+    if (response.status === 404) throw Error("\u062E\u062F\u0645\u0629 \u0627\u0644\u062D\u0641\u0638 \u0627\u0644\u0645\u0628\u0627\u0634\u0631 \u062A\u062D\u062A\u0627\u062C \u062A\u062D\u062F\u064A\u062B \u0627\u0644\u062E\u0627\u062F\u0645 \u0627\u0644\u0645\u062D\u0644\u064A.");
+    if (response.status === 401 || response.status === 403) throw Error("\u062C\u0644\u0633\u0629 \u0627\u0644\u062F\u062E\u0648\u0644 \u0623\u0648 \u0635\u0644\u0627\u062D\u064A\u0629 \u0627\u0644\u062D\u0641\u0638 \u063A\u064A\u0631 \u0645\u062A\u0627\u062D\u0629.");
+    if (response.status === 429) throw Error("\u0627\u0644\u062E\u0627\u062F\u0645 \u0645\u0646\u0634\u063A\u0644 \u0628\u0625\u0646\u0634\u0627\u0621 PDF \u0622\u062E\u0631. \u0623\u0639\u062F \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629.");
+    throw Error("\u062A\u0639\u0630\u0651\u0631 \u0625\u0646\u0634\u0627\u0621 PDF \u0645\u0646 \u0642\u0627\u0644\u0628 \u0627\u0644\u0637\u0628\u0627\u0639\u0629 (" + response.status + ").");
   }
-  const expectedOptions = "details=" + (request.showItemDetails !== false ? "1" : "0") + ";images=" + (request.showImages !== false ? "1" : "0");
-  const confirmedOptions = response.headers.get("x-lobnan-pdf-options");
-  if (confirmedOptions !== expectedOptions)
-    throw new Error("PDF_DISPLAY_OPTIONS_NOT_CONFIRMED");
-  const blob = await response.blob();
-  if (blob.size < 500 || blob.size > 6e7 || await blob.slice(0, 5).text() !== "%PDF-")
-    throw new Error("\u0631\u062F \u0627\u0644\u062E\u0627\u062F\u0645 \u0644\u064A\u0633 \u0645\u0644\u0641 PDF \u0635\u0627\u0644\u062D\u0627\u064B.");
-  const url = URL.createObjectURL(blob);
+  let bytes;
   try {
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = filename.replace(/\.pdf$/i, "") + ".pdf";
-    anchor.style.display = "none";
-    document.body.appendChild(anchor);
-    try {
-      anchor.click();
-    } finally {
-      anchor.remove();
-    }
-  } finally {
-    setTimeout(() => URL.revokeObjectURL(url), 6e4);
+    bytes = new Uint8Array(await response.arrayBuffer());
+  } catch (error) {
+    console.warn("PDF_EXPORT_DOWNLOAD_FAILURE", { requestMs: Math.round(performance.now() - sentAt) });
+    if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) throw Error("\u0627\u0646\u062A\u0647\u062A \u0645\u0647\u0644\u0629 \u062A\u0646\u0632\u064A\u0644 \u0645\u0644\u0641 PDF \u0645\u0646 \u0627\u0644\u062E\u0627\u062F\u0645. \u064A\u0631\u062C\u0649 \u0625\u0639\u0627\u062F\u0629 \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629.");
+    throw error;
   }
+  if (bytes.length < 100 || bytes.length > 15e7 || new TextDecoder().decode(bytes.subarray(0, 5)) !== "%PDF-") throw Error("PRINT_PDF_INVALID");
+  console.info("PDF_EXPORT_TIMING", { prepareMs: Math.round(preparedAt - start), transportMs: Math.round(sentAt - preparedAt), requestMs: Math.round(performance.now() - sentAt), originalBytes, wireBytes: new Blob([wire]).size, pdfBytes: bytes.length });
+  return bytes;
+}
+var omit, safeTags, imgData;
+var init_browserPrintSurfacePdf = __esm({
+  "src/utils/browserPrintSurfacePdf.ts"() {
+    init_pdf_snapshot_dictionary();
+    init_secureAuth();
+    omit = '[data-lobnan-pdf-exclude],script,style,link,iframe,object,embed,meta,base,template,noscript,.print\\:hidden,.no-print,[data-no-print="true"],[data-pdf-action]';
+    safeTags = new Set("body main section article header footer aside div span p h1 h2 h3 h4 h5 h6 table thead tbody tfoot tr th td colgroup col br hr b bdi strong i em small label ul ol li dl dt dd figure figcaption address pre code sup sub input textarea select option img svg g path rect circle ellipse line polyline polygon text tspan defs clippath lineargradient radialgradient stop use symbol title desc a form button".split(" "));
+    imgData = /^data:image\/(?:png|jpeg|gif|webp);base64,/i;
+  }
+});
+
+// src/utils/reportPdfEngine.ts
+function scopeOriginalPrint(root) {
+  const doc = root.ownerDocument;
+  const surface = root.closest(".reports-dashboard,.print-area,.print-modal-container") || root;
+  const changes = [];
+  const mark = (el, name) => {
+    changes.push({ el, name, old: el.getAttribute(name) });
+    el.setAttribute(name, "true");
+  };
+  mark(surface, "data-lobnan-pdf-surface");
+  for (let el = surface; el && el !== doc.body; el = el.parentElement) {
+    const parent = el.parentElement;
+    if (!parent) break;
+    if (parent !== doc.body) mark(parent, "data-lobnan-pdf-ancestor");
+    for (const sibling of Array.from(parent.children)) {
+      if (sibling !== el && !sibling.matches("style,link,script")) mark(sibling, "data-lobnan-pdf-exclude");
+    }
+  }
+  mark(doc.body, "data-lobnan-pdf-active");
+  const style = doc.createElement("style");
+  style.textContent = "@media print {body[data-lobnan-pdf-active] [data-lobnan-pdf-exclude]{display:none!important;}body[data-lobnan-pdf-active] [data-lobnan-pdf-ancestor]{display:block!important;visibility:visible!important;height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;transform:none!important;}body[data-lobnan-pdf-active] [data-lobnan-pdf-surface]{visibility:visible!important;}body[data-lobnan-pdf-active] [data-pdf-action]{display:none!important;}}";
+  doc.head.appendChild(style);
+  const previousTitle = doc.title;
+  return { surface, doc, restore: () => {
+    style.remove();
+    doc.title = previousTitle;
+    for (const { el, name, old } of changes.reverse()) old === null ? el.removeAttribute(name) : el.setAttribute(name, old);
+  } };
+}
+async function waitOriginalPrintResources(surface) {
+  const doc = surface.ownerDocument;
+  const timeout = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  await Promise.race([doc.fonts?.ready || Promise.resolve(), timeout(1e4)]);
+  const images = Array.from(surface.querySelectorAll("img")).filter((img) => !img.closest('.print\\:hidden,.no-print,[data-no-print="true"]'));
+  await Promise.all(images.map(async (img) => {
+    if (!img.complete || !img.naturalWidth) await Promise.race([img.decode().catch(() => {
+    }), timeout(15e3)]);
+  }));
+  if (images.some((img) => !img.complete || !img.naturalWidth)) throw Error("\u0644\u0645 \u062A\u0643\u062A\u0645\u0644 \u0625\u062D\u062F\u0649 \u0635\u0648\u0631 \u0627\u0644\u0645\u0633\u062A\u0646\u062F. \u0623\u0639\u062F \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629 \u0628\u0639\u062F \u062A\u062D\u0645\u064A\u0644\u0647\u0627.");
+}
+async function downloadOriginalPdf(bytes, filename) {
+  if (bytes.length < 100 || new TextDecoder().decode(bytes.subarray(0, 5)) !== "%PDF-") throw Error("PRINT_PDF_INVALID");
+  const api = nativePrintApi();
+  if (api?.savePdfDownload) {
+    await api.savePdfDownload({ filename, bytes });
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "application/pdf" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 6e4);
+}
+async function openReportPdfForPrint(bytes) {
+  if (bytes.length < 100 || new TextDecoder().decode(bytes.subarray(0, 5)) !== "%PDF-") throw Error("PRINT_PDF_INVALID");
+  const native2 = nativePrintApi();
+  if (native2?.openPdfForPrint) {
+    await native2.openPdfForPrint({ bytes: bytes.slice() });
+    return;
+  }
+  if (native2?.isElectron) throw Error("PDF_PRINT_VIEWER_UNAVAILABLE");
+  const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "application/pdf" }));
+  const viewer = window.open(url, "_blank");
+  if (!viewer) {
+    URL.revokeObjectURL(url);
+    throw Error("PDF_PRINT_POPUP_BLOCKED");
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 15 * 60 * 1e3);
+}
+function openOriginalBrowserPrint(doc) {
+  const view = doc.defaultView;
+  if (!view) throw Error("PRINT_WINDOW_UNAVAILABLE");
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      view.removeEventListener("afterprint", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, 12e4);
+    view.addEventListener("afterprint", finish, { once: true });
+    try {
+      view.focus();
+      view.print();
+    } catch (error) {
+      clearTimeout(timer);
+      view.removeEventListener("afterprint", finish);
+      reject(error);
+    }
+  });
+}
+async function printReportSurface(root) {
+  if (savingPrintDocument) throw Error("\u0647\u0646\u0627\u0643 \u0645\u0633\u062A\u0646\u062F \u0642\u064A\u062F \u0627\u0644\u062D\u0641\u0638 \u0623\u0648 \u0627\u0644\u0637\u0628\u0627\u0639\u0629 \u062D\u0627\u0644\u064A\u064B\u0627.");
+  if (!root.isConnected) throw Error("\u0644\u0627 \u064A\u0648\u062C\u062F \u0645\u0633\u062A\u0646\u062F \u0645\u0641\u062A\u0648\u062D \u0644\u0644\u0637\u0628\u0627\u0639\u0629.");
+  savingPrintDocument = true;
+  let scoped;
+  try {
+    scoped = scopeOriginalPrint(root);
+    await waitOriginalPrintResources(scoped.surface);
+    await openOriginalBrowserPrint(scoped.doc);
+  } finally {
+    scoped?.restore();
+    savingPrintDocument = false;
+  }
+}
+async function renderScopedPdf(doc) {
+  const api = nativePrintApi();
+  if (api?.renderPrintPdf) {
+    const other = doc !== document;
+    const windowName = other ? doc.defaultView?.name : void 0;
+    if (other && !windowName) throw Error("PRINT_WINDOW_UNAVAILABLE");
+    return api.renderPrintPdf({ windowName });
+  }
+  if (api?.isElectron) throw Error("\u064A\u0631\u062C\u0649 \u062A\u062D\u062F\u064A\u062B \u0646\u0633\u062E\u0629 Windows \u0644\u062A\u0641\u0639\u064A\u0644 \u0627\u0644\u062D\u0641\u0638 \u0627\u0644\u0645\u0637\u0627\u0628\u0642 \u0644\u0644\u0637\u0628\u0627\u0639\u0629.");
+  const { renderBrowserPrintPdf: renderBrowserPrintPdf2 } = await Promise.resolve().then(() => (init_browserPrintSurfacePdf(), browserPrintSurfacePdf_exports));
+  return renderBrowserPrintPdf2(doc);
+}
+async function renderOriginalReportBytes(root, title) {
+  if (savingPrintDocument) throw Error("PRINT_DOCUMENT_BUSY");
+  if (!root.isConnected) throw Error("PRINT_DOCUMENT_NOT_MOUNTED");
+  savingPrintDocument = true;
+  let scoped;
+  let statementShell;
+  try {
+    let printable = root;
+    if (root.querySelector("table.report-table[data-statement-opening-balance]")) {
+      const doc = root.ownerDocument;
+      statementShell = doc.createElement("div");
+      statementShell.className = "reports-dashboard statement-clone-shell";
+      statementShell.style.cssText = "position:fixed;left:-10000px;top:0;visibility:hidden;width:210mm;pointer-events:none";
+      printable = root.cloneNode(true);
+      statementShell.appendChild(printable);
+      doc.body.appendChild(statementShell);
+      try {
+        await paginatePartyStatementPrint(printable);
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        if (!/^STATEMENT_PRINT_(?:FIRST_TRANSACTION_TOO_TALL|TRANSACTION_TOO_TALL|FINAL_BLOCK_TOO_TALL)$/.test(message)) throw cause;
+        console.warn("STATEMENT_PAGINATION_FALLBACK", message);
+        printable = root.cloneNode(true);
+        statementShell.replaceChildren(printable);
+      }
+    }
+    scoped = scopeOriginalPrint(printable);
+    await waitOriginalPrintResources(scoped.surface);
+    if (title) scoped.doc.title = title;
+    const bytes = await renderScopedPdf(scoped.doc);
+    if (bytes.length < 100 || new TextDecoder().decode(bytes.subarray(0, 5)) !== "%PDF-") throw Error("PRINT_PDF_INVALID");
+    return bytes;
+  } finally {
+    scoped?.restore();
+    statementShell?.remove();
+    savingPrintDocument = false;
+  }
+}
+async function renderReportSurfacePdf(root) {
+  const bytes = await renderOriginalReportBytes(root);
+  return new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
+}
+async function saveReportPdf(root, options) {
+  const name = (options.filename || "\u0645\u0633\u062A\u0646\u062F").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").replace(/\.pdf$/i, "") + ".pdf";
+  const bytes = await renderOriginalReportBytes(root, name.replace(/\.pdf$/i, ""));
+  await downloadOriginalPdf(bytes, name);
+}
+function requirePdfRoot(selector, scope = document) {
+  const roots = Array.from(scope.querySelectorAll(selector));
+  const root = roots.at(-1);
+  if (!root) throw Error("\u0644\u0627 \u064A\u0648\u062C\u062F \u062A\u0642\u0631\u064A\u0631 \u0623\u0648 \u0645\u0633\u062A\u0646\u062F \u0645\u0641\u062A\u0648\u062D \u0644\u0644\u062D\u0641\u0638.");
+  return root;
+}
+var nativePrintApi, savingPrintDocument;
+var init_reportPdfEngine = __esm({
+  "src/utils/reportPdfEngine.ts"() {
+    init_paginatePartyStatementPrint();
+    nativePrintApi = () => globalThis.electronAPI;
+    savingPrintDocument = false;
+  }
+});
+
+// src/utils/invoiceQr.ts
+import QRCode from "qrcode";
+
+// src/utils/unitsOfMeasure.ts
+function isSquareMeterUnit(unit, calculationType) {
+  if (calculationType === "area") return true;
+  if (!unit) return false;
+  const clean5 = unit.trim().toLowerCase();
+  return clean5 === "\u0645\xB2" || clean5 === "\u06452" || clean5 === "\u0645\u062A\u0631 \u0645\u0631\u0628\u0639" || clean5 === "\u0645\u062A\u0631 \u0645\u0631\u0628\u0639 (\u0645\xB2)" || clean5 === "\u0645\u062A\u0631\xB2" || clean5 === "\u0645\u062A\u06312" || clean5 === "\u0645.\u0645" || clean5 === "sqm" || clean5 === "m2" || clean5 === "square meter" || clean5.includes("\u0645\u062A\u0631 \u0645\u0631\u0628\u0639") || clean5.includes("\u0645\xB2");
+}
+
+// src/utils/invoiceDimensions.ts
+function isDimensionalInvoiceItem(item) {
+  if (item.hasDimensions === false) return false;
+  if (item.hasDimensions === true) return true;
+  return isSquareMeterUnit(item.unit, item.unitCalculationType);
+}
+function hasVisibleInvoiceDimensions(item) {
+  return isDimensionalInvoiceItem(item) && (Number(item.length || 0) > 0 || Number(item.width || 0) > 0);
+}
+function displayDimension(value, isDimensional) {
+  return isDimensional && value != null && Number(value) > 0 ? String(value) : "-";
+}
+
+// src/utils/thermalReceipt.ts
+function receiptPayment(invoice, treasuries = []) {
+  if (!(Number(invoice.paidAmount || 0) > 0)) return null;
+  const bank = Number(invoice.bankPaidAmount || 0) > 0, cash = Number(invoice.cashPaidAmount || 0) > 0;
+  const bankOnly = !cash && (bank || invoice.paymentMethod === "bank_transfer" || invoice.paymentMethod === "card");
+  const code = invoice.bankTreasuryCode || invoice.treasuryAccountCode;
+  return {
+    bankOnly,
+    method: bankOnly ? "\u0628\u0646\u0643\u064A" : bank && cash ? "\u0646\u0642\u062F\u064A \u0648\u0628\u0646\u0643\u064A" : invoice.paymentMethod === "cash" || cash ? "\u0646\u0642\u062F\u064B\u0627" : "",
+    treasury: bankOnly ? treasuries.find((t) => t.accountCode === code)?.name || code || "" : "",
+    note: bankOnly ? (invoice.paymentNotes || "").trim() : ""
+  };
+}
+
+// src/utils/documentNumberDisplay.ts
+function displayDocumentNumber(value) {
+  const s = String(value || "");
+  return s.replace(/^(INV|PUR)-([0-9]{1,8})$/, (_, prefix, serial) => prefix + "-" + serial.padStart(8, "0"));
+}
+function displayDocumentReference(value) {
+  return String(value || "").replace(/(^|[-\s])(INV|PUR)-([0-9]{1,8})(?![0-9]|-[0-9])/g, (_, lead, prefix, serial) => lead + prefix + "-" + serial.padStart(8, "0"));
+}
+
+// src/utils/dateUtils.ts
+var formatDateDisplay = (dateStr) => {
+  if (!dateStr) return "";
+  const cleanDate = dateStr.includes("T") ? dateStr.split("T")[0] : dateStr;
+  const normalized = cleanDate.replace(/[\/\.]/g, "-");
+  const parts = normalized.split("-");
+  if (parts.length === 3) {
+    let day = "";
+    let month = "";
+    let year = "";
+    if (parts[0].length === 4) {
+      year = parts[0];
+      month = parts[1];
+      day = parts[2];
+    } else if (parts[2].length === 4) {
+      day = parts[0];
+      month = parts[1];
+      year = parts[2];
+    } else {
+      return cleanDate;
+    }
+    const dStr = day.padStart(2, "0");
+    const mStr = month.padStart(2, "0");
+    return `${dStr}/${mStr}/${year}`;
+  }
+  return dateStr;
+};
+
+// src/utils/invoiceStatusUtils.ts
+function isInvoiceAccountingEligible(status) {
+  if (!status) return true;
+  return status === "new" || status === "ready" || status === "delivered";
+}
+function getInvoiceWorkflowStatusMeta(status) {
+  const getRaw = () => {
+    switch (status) {
+      case "draft":
+        return {
+          id: "draft",
+          label: "\u0645\u0633\u0648\u062F\u0629 \u0645\u062D\u0641\u0648\u0638\u0629 \u{1F4DD}",
+          badgeBg: "bg-amber-100",
+          badgeText: "text-amber-900",
+          badgeBorder: "border-amber-400",
+          isAccounting: false,
+          description: "\u0645\u0633\u0648\u062F\u0629 \u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u062D\u0641\u0648\u0638\u0629 \u0644\u0644\u0645\u0631\u0627\u062C\u0639\u0629 \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F"
+        };
+      case "new":
+        return {
+          id: "new",
+          label: "\u062C\u062F\u064A\u062F (\u0641\u0627\u062A\u0648\u0631\u0629 \u0628\u064A\u0639 \u0645\u0628\u0627\u0634\u0631\u0629)",
+          badgeBg: "bg-blue-100",
+          badgeText: "text-blue-900",
+          badgeBorder: "border-blue-300",
+          isAccounting: true,
+          description: "\u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0628\u0627\u0634\u0631\u0629 \u062A\u062F\u062E\u0644 \u0645\u0628\u0627\u0634\u0631\u0629 \u0636\u0645\u0646 \u0627\u0644\u0642\u064A\u0648\u062F \u0627\u0644\u0645\u062D\u0627\u0633\u0628\u064A\u0629"
+        };
+      case "quotation":
+        return {
+          id: "quotation",
+          label: "\u0639\u0631\u0636 \u0633\u0639\u0631",
+          badgeBg: "bg-teal-100",
+          badgeText: "text-teal-900",
+          badgeBorder: "border-teal-300",
+          isAccounting: false,
+          description: "\u0644\u0627 \u064A\u0638\u0647\u0631 \u0625\u0644\u0627 \u0628\u0627\u0644\u0643\u0627\u0634\u064A\u0631 \u0648\u0644\u0627 \u064A\u062A\u0645 \u0627\u0639\u062A\u0645\u0627\u062F\u0647 \u062F\u0627\u062E\u0644 \u0623\u064A \u062D\u0633\u0627\u0628\u0627\u062A \u0623\u0648 \u0635\u0631\u0641 \u0645\u062E\u0632\u0648\u0646"
+        };
+      case "design":
+      case "designing":
+        return {
+          id: "design",
+          label: "\u062A\u0635\u0645\u064A\u0645",
+          badgeBg: "bg-purple-100",
+          badgeText: "text-purple-900",
+          badgeBorder: "border-purple-300",
+          isAccounting: false,
+          description: "\u062A\u0630\u0647\u0628 \u0644\u0644\u0645\u0635\u0645\u0645 \u062F\u0648\u0646 \u0623\u0646 \u062A\u062F\u062E\u0644 \u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A \u062D\u062A\u0649 \u062A\u062D\u0648\u064A\u0644\u0647\u0627 \u0644\u062C\u0627\u0647\u0632\u0629 \u0644\u0644\u062A\u0633\u0644\u064A\u0645"
+        };
+      case "pending_approval":
+        return {
+          id: "pending_approval",
+          label: "\u0628\u0627\u0646\u062A\u0638\u0627\u0631 \u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F",
+          badgeBg: "bg-amber-100",
+          badgeText: "text-amber-900",
+          badgeBorder: "border-amber-300",
+          isAccounting: false,
+          description: "\u062A\u0646\u062A\u0638\u0631 \u0645\u0648\u0627\u0641\u0642\u0629 \u0627\u0644\u0632\u0628\u0648\u0646 \u062F\u0648\u0646 \u062F\u062E\u0648\u0644 \u0627\u0644\u0642\u064A\u0648\u062F \u0627\u0644\u0645\u062D\u0627\u0633\u0628\u064A\u0629"
+        };
+      case "print_external":
+      case "in_progress_external":
+        return {
+          id: "print_external",
+          label: "\u0637\u0628\u0627\u0639\u0629 \u062E\u0627\u0631\u062C\u064A",
+          badgeBg: "bg-sky-100",
+          badgeText: "text-sky-900",
+          badgeBorder: "border-sky-300",
+          isAccounting: false,
+          description: "\u0642\u064A\u062F \u0627\u0644\u062A\u0646\u0641\u064A\u0630 \u062E\u0627\u0631\u062C \u0627\u0644\u0645\u0637\u0628\u0639\u0629 (\u0623\u0645\u0631 \u062A\u0648\u0631\u064A\u062F \u062E\u0627\u0631\u062C\u064A)"
+        };
+      case "print_internal":
+      case "in_progress_internal":
+      case "in_progress":
+        return {
+          id: "print_internal",
+          label: "\u0637\u0628\u0627\u0639\u0629 \u062F\u0627\u062E\u0644\u064A",
+          badgeBg: "bg-indigo-100",
+          badgeText: "text-indigo-900",
+          badgeBorder: "border-indigo-300",
+          isAccounting: false,
+          description: "\u0642\u064A\u062F \u0627\u0644\u062A\u0646\u0641\u064A\u0630 \u062F\u0627\u062E\u0644 \u0648\u0631\u0634\u0629 \u0627\u0644\u0645\u0637\u0628\u0639\u0629 \u062F\u0648\u0646 \u062D\u0633\u0627\u0628\u0627\u062A \u062D\u062A\u0649 \u062A\u062C\u0647\u0632"
+        };
+      case "ready":
+        return {
+          id: "ready",
+          label: "\u062C\u0627\u0647\u0632 \u0644\u0644\u062A\u0633\u0644\u064A\u0645",
+          badgeBg: "bg-emerald-100",
+          badgeText: "text-emerald-900",
+          badgeBorder: "border-emerald-300",
+          isAccounting: true,
+          description: "\u062A\u062F\u062E\u0644 \u0627\u0644\u0642\u064A\u0648\u062F \u0627\u0644\u0645\u062D\u0627\u0633\u0628\u064A\u0629 \u062D\u062A\u0649 \u0644\u0648 \u0644\u0645 \u062A\u0643\u0646 \u0645\u062F\u0641\u0648\u0639\u0629 \u0648\u0636\u0645\u0646 \u0627\u0633\u0645 \u0627\u0644\u0632\u0628\u0648\u0646"
+        };
+      case "delivered":
+        return {
+          id: "delivered",
+          label: "\u062A\u0645 \u0627\u0644\u062A\u0633\u0644\u064A\u0645",
+          badgeBg: "bg-slate-200",
+          badgeText: "text-slate-900",
+          badgeBorder: "border-slate-400",
+          isAccounting: true,
+          description: "\u062A\u062E\u0631\u062C \u0645\u0646 \u0623\u0648\u0627\u0645\u0631 \u0627\u0644\u0637\u0628\u0627\u0639\u0629 \u0648\u062A\u062F\u062E\u0644 \u0627\u0644\u0642\u064A\u0648\u062F \u0627\u0644\u0645\u062D\u0627\u0633\u0628\u064A\u0629"
+        };
+      case "deferred":
+        return {
+          id: "deferred",
+          label: "\u0645\u0624\u062C\u0644",
+          badgeBg: "bg-orange-100",
+          badgeText: "text-orange-900",
+          badgeBorder: "border-orange-300",
+          isAccounting: false,
+          description: "\u0644\u0627 \u062A\u062F\u062E\u0644 \u0627\u0644\u0642\u064A\u0648\u062F \u0648\u062A\u0638\u0647\u0631 \u0641\u0642\u0637 \u0641\u064A \u0643\u0634\u0641 \u0627\u0644\u062D\u0627\u0644\u0627\u062A"
+        };
+      case "paused":
+        return {
+          id: "paused",
+          label: "\u0645\u062A\u0648\u0642\u0641",
+          badgeBg: "bg-rose-100",
+          badgeText: "text-rose-900",
+          badgeBorder: "border-rose-300",
+          isAccounting: false,
+          description: "\u062A\u0648\u0642\u0641 \u0627\u0644\u0639\u0645\u0644 \u0628\u0647\u0627"
+        };
+      case "editing":
+        return {
+          id: "editing",
+          label: "\u062A\u0639\u062F\u064A\u0644",
+          badgeBg: "bg-yellow-100",
+          badgeText: "text-yellow-900",
+          badgeBorder: "border-yellow-300",
+          isAccounting: false,
+          description: "\u0645\u062A\u0648\u0642\u0641\u0629 \u0644\u0644\u062A\u0639\u062F\u064A\u0644"
+        };
+      case "cancelled":
+        return {
+          id: "cancelled",
+          label: "\u0625\u0644\u063A\u0627\u0621",
+          badgeBg: "bg-gray-200",
+          badgeText: "text-gray-800",
+          badgeBorder: "border-gray-400",
+          isAccounting: false,
+          description: "\u0645\u0644\u063A\u0627\u0629"
+        };
+      default:
+        return {
+          id: "new",
+          label: "\u062C\u062F\u064A\u062F (\u0641\u0627\u062A\u0648\u0631\u0629 \u0628\u064A\u0639 \u0645\u0628\u0627\u0634\u0631\u0629)",
+          badgeBg: "bg-blue-100",
+          badgeText: "text-blue-900",
+          badgeBorder: "border-blue-300",
+          isAccounting: true,
+          description: "\u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0628\u0627\u0634\u0631\u0629 \u062A\u062F\u062E\u0644 \u0627\u0644\u0642\u064A\u0648\u062F \u0627\u0644\u0645\u062D\u0627\u0633\u0628\u064A\u0629"
+        };
+    }
+  };
+  const raw = getRaw();
+  return {
+    ...raw,
+    bgColor: raw.badgeBg,
+    color: raw.badgeText,
+    borderColor: raw.badgeBorder
+  };
+}
+function getInvoicePrintTitle(status, isDraft = false, saleTitle = "\u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0628\u064A\u0639\u0627\u062A") {
+  const meta = getInvoiceWorkflowStatusMeta(status);
+  const title = meta.id === "new" ? saleTitle : meta.id === "draft" ? "\u0645\u0633\u0648\u062F\u0629" : meta.label;
+  return isDraft && meta.id === "new" ? title + " (\u0645\u0633\u0648\u062F\u0629)" : title;
+}
+
+// src/utils/invoiceQr.ts
+var clean = (value) => String(value ?? "").replace(/[\r\n\t]+/g, " ").trim();
+var money = (value) => value != null && Number.isFinite(Number(value)) ? Number(value).toFixed(2) : "-";
+var isolate = (text) => "\u2066" + text + "\u2069";
+var auto = (text) => "\u2068" + text + "\u2069";
+var rtlFields = (fields) => "\u2067" + fields.map(isolate).join(" | ") + "\u2069";
+var INVOICE_QR_MAX_VERSION = 23;
+var CHUNK_BYTES = 500;
+var encoder = new TextEncoder();
+var INVOICE_QR_QUIET_ZONE = 4;
+function invoiceQrText(invoice, settings, customerName, isDraft = false, treasuries = []) {
+  const inv = invoice;
+  const currency = clean(inv.currencySymbol || inv.currency || settings.currency);
+  const total = money(inv.totalAmount), subtotal = money(inv.subtotal), discount = money(inv.discountTotal), paid = money(inv.paidAmount), remaining = money(inv.remainingAmount);
+  const line = (name, value) => clean(value) ? name + clean(value) : "";
+  const addresses = (settings.addresses?.length ? settings.addresses : [settings.address]).filter(Boolean).map(clean).join(" / ");
+  const phones = (settings.phones?.length ? settings.phones : [settings.phone]).filter(Boolean).map(clean).join(" / ");
+  const payment = receiptPayment(inv, treasuries);
+  const title = getInvoicePrintTitle(inv.workflowStatus, isDraft, "\u0641\u0627\u062A\u0648\u0631\u0629");
+  const items = (inv.items || []).flatMap((it, i) => {
+    const name = clean(it.itemName), note = clean(it.notes) || clean(it.description);
+    const dim = hasVisibleInvoiceDimensions(it);
+    return [
+      String(i + 1) + "- " + name + " / " + (note && note !== name ? auto(note) : "-"),
+      rtlFields([displayDimension(it.length, dim), displayDimension(it.width, dim), displayDimension(it.count, dim), clean(it.quantity), money(it.unitPrice), money(it.total)]),
+      ...Number(it.discount) || Number(it.tax) ? ["\u062E\u0635\u0645 \u0627\u0644\u0628\u0646\u062F: " + money(it.discount) + " | \u0636\u0631\u064A\u0628\u062A\u0647: " + money(it.tax)] : []
+    ];
+  });
+  return [
+    clean(settings.businessName || settings.name),
+    clean(settings.businessNameEn),
+    addresses,
+    phones,
+    settings.showTaxNumberInPrints && settings.taxNumber ? line("\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0636\u0631\u064A\u0628\u064A: ", settings.taxNumber) : "",
+    settings.showCrNumberInPrints && settings.crNumber ? line("\u0627\u0644\u0633\u062C\u0644: ", settings.crNumber) : "",
+    title + " " + displayDocumentNumber(inv.invoiceNumber),
+    "\u0627\u0644\u0627\u0633\u0645 / " + clean(customerName) + "    \u0627\u0644\u062A\u0627\u0631\u064A\u062E: " + formatDateDisplay(inv.date).replace(/\//g, "-"),
+    line("\u0645\u0644\u0627\u062D\u0638\u0627\u062A: ", inv.notes),
+    "----",
+    ...items,
+    "----",
+    "\u0639\u062F\u062F \u0627\u0644\u0628\u0646\u0648\u062F: " + (inv.items || []).length,
+    "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A: " + subtotal + " " + currency + " | \u0627\u0644\u062E\u0635\u0645: " + discount,
+    "\u0627\u0644\u0645\u062F\u0641\u0648\u0639: " + paid + " | \u0627\u0644\u0628\u0627\u0642\u064A: " + remaining,
+    ...Number(inv.taxAmount) || total !== subtotal ? ["\u0627\u0644\u0636\u0631\u064A\u0628\u0629: " + money(inv.taxAmount) + " | \u0627\u0644\u0635\u0627\u0641\u064A: " + total + " " + currency] : [],
+    payment?.method ? line("\u0627\u0644\u062F\u0641\u0639: ", payment.method) : "",
+    payment?.bankOnly ? line("\u0645\u0644\u0627\u062D\u0638\u0629 \u0627\u0644\u0625\u064A\u0635\u0627\u0644: ", payment.note) : "",
+    payment?.bankOnly ? line("\u0627\u0644\u0635\u0646\u062F\u0648\u0642: ", payment.treasury) : "",
+    ...inv.currency && inv.currency !== "ILS" && inv.baseTotalAmount != null ? ["\u0627\u0644\u0645\u0642\u0627\u0628\u0644 \u0628\u0627\u0644\u0634\u064A\u0643\u0644: " + money(inv.baseTotalAmount)] : []
+  ].filter(Boolean).join("\n");
+}
+function matrix(text) {
+  return QRCode.create(text, { errorCorrectionLevel: "M", version: void 0 });
+}
+function fits(text) {
+  try {
+    return matrix(text).version <= INVOICE_QR_MAX_VERSION;
+  } catch {
+    return false;
+  }
+}
+function makePart(text, index, count) {
+  const qr = matrix(text), m = qr.modules;
+  if (qr.version > INVOICE_QR_MAX_VERSION) throw Error("INVOICE_QR_CAPACITY");
+  let path = "";
+  for (let y = 0; y < m.size; y++) for (let x = 0; x < m.size; ) {
+    if (!m.get(y, x)) {
+      x++;
+      continue;
+    }
+    const start = x;
+    while (x < m.size && m.get(y, x)) x++;
+    const width = x - start;
+    path += "M" + (start + INVOICE_QR_QUIET_ZONE) + " " + (y + INVOICE_QR_QUIET_ZONE) + "h" + width + "v1h-" + width + "z";
+  }
+  return { text, path, modules: m.size, index, count };
+}
+function buildInvoiceQrParts(invoice, settings, customerName, isDraft = false, treasuries = []) {
+  const text = invoiceQrText(invoice, settings, customerName, isDraft, treasuries);
+  if (fits(text)) return [makePart(text, 1, 1)];
+  const prefix = (i, n) => "\u0641\u0627\u062A\u0648\u0631\u0629 " + displayDocumentNumber(invoice.invoiceNumber) + " | " + i + "/" + n + "\n";
+  const header = prefix(999999, 999999);
+  const units = Array.from(text), chunks = [];
+  const budget = CHUNK_BYTES - encoder.encode(header).length;
+  if (budget < 40) throw Error("INVOICE_QR_CAPACITY");
+  let offset = 0;
+  while (offset < units.length) {
+    let end = offset, bytes = 0, lastLine = -1;
+    while (end < units.length) {
+      const unit = units[end], n = encoder.encode(unit).length;
+      if (bytes + n > budget) break;
+      bytes += n;
+      end++;
+      if (unit === "\n" && bytes >= budget * 0.55) lastLine = end;
+    }
+    if (end === offset) throw Error("INVOICE_QR_CAPACITY");
+    if (end < units.length && lastLine > offset) end = lastLine;
+    chunks.push(units.slice(offset, end).join(""));
+    offset = end;
+  }
+  return chunks.map((chunk, i) => makePart(prefix(i + 1, chunks.length) + chunk, i + 1, chunks.length));
+}
+
+// src/components/common/InvoiceQrCode.tsx
+import { jsx, jsxs } from "react/jsx-runtime";
+function InvoiceQrCode({ part, size }) {
+  const n = part.modules + 8;
+  return /* @__PURE__ */ jsxs("div", { className: "invoice-data-qr", "data-invoice-qr-part": part.index, "data-invoice-qr-count": part.count, dir: "ltr", style: { width: size || Math.max(26, (part.modules + 8) * 0.36) + "mm", flexShrink: 0 }, children: [
+    /* @__PURE__ */ jsxs("svg", { role: "img", "aria-label": "QR " + part.index + "/" + part.count, viewBox: "0 0 " + n + " " + n, width: "100%", height: "100%", style: { display: "block", aspectRatio: "1 / 1", background: "#ffffff" }, xmlns: "http://www.w3.org/2000/svg", children: [
+      /* @__PURE__ */ jsx("rect", { x: "0", y: "0", width: n, height: n, fill: "#ffffff" }),
+      /* @__PURE__ */ jsx("path", { d: part.path, fill: "#000000" })
+    ] }),
+    part.count > 1 && /* @__PURE__ */ jsxs("div", { className: "invoice-data-qr-caption", dir: "rtl", children: [
+      "\u0627\u0644\u062C\u0632\u0621 ",
+      part.index,
+      " / ",
+      part.count
+    ] })
+  ] });
+}
+function InvoiceQrAppendix({ parts, number: number2, paper = "a4" }) {
+  if (parts.length <= 1) return null;
+  const perPage = paper === "a5" ? 6 : paper === "thermal" ? parts.length : 12;
+  const pages = Array.from({ length: Math.ceil(parts.length / perPage) }, (_, i) => parts.slice(i * perPage, (i + 1) * perPage));
+  return /* @__PURE__ */ jsx("div", { className: "invoice-qr-appendix invoice-qr-appendix-" + paper, "data-invoice-qr-appendix": "true", dir: "rtl", children: pages.map((page, i) => /* @__PURE__ */ jsxs("section", { className: "invoice-qr-sheet", children: [
+    /* @__PURE__ */ jsxs("div", { className: "invoice-qr-sheet-heading", children: [
+      /* @__PURE__ */ jsx("strong", { children: "\u0645\u0644\u062D\u0642 \u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629" }),
+      /* @__PURE__ */ jsx("bdi", { dir: "ltr", children: number2 }),
+      /* @__PURE__ */ jsxs("span", { children: [
+        "\u0627\u0645\u0633\u062D \u0627\u0644\u0631\u0645\u0648\u0632 \u0628\u0627\u0644\u062A\u0631\u062A\u064A\u0628 \u2014 ",
+        parts.length,
+        " \u062C\u0632\u0621"
+      ] })
+    ] }),
+    /* @__PURE__ */ jsx("div", { className: "invoice-qr-sheet-grid", children: page.map((part) => /* @__PURE__ */ jsx(InvoiceQrCode, { part, size: "38mm" }, part.index)) })
+  ] }, i)) });
+}
+function InvoiceQrPaperCenter({ parts, scale = 1 }) {
+  if (parts.length !== 1) return null;
+  const part = parts[0];
+  const mm = Math.max(24, (part.modules + 8) * 0.32) / scale;
+  return /* @__PURE__ */ jsx("div", { className: "invoice-paper-qr-center", children: /* @__PURE__ */ jsx(InvoiceQrCode, { part, size: mm.toFixed(2) + "mm" }) });
+}
+
+// local-server/pdf-filename-policy.mjs
+var cleanPdfPart = (value) => String(value ?? "").replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().replace(/[. ]+$/, "");
+var pdfDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value || "") ? value.split("-").reverse().join("-") : String(value || "");
+function reportPdfFilename({ label: label2, name, secondaryName, fromDate, toDate, today }) {
+  const now = /* @__PURE__ */ new Date();
+  const localToday = today || [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
+  const period = "\u0645\u0646 " + (pdfDate(fromDate) || "\u0628\u062F\u0627\u064A\u0629 \u0627\u0644\u062A\u0639\u0627\u0645\u0644") + " \u0625\u0644\u0649 " + pdfDate(toDate || localToday);
+  const title = cleanPdfPart(label2) || "\u062A\u0642\u0631\u064A\u0631";
+  const primary = cleanPdfPart(name), secondary = cleanPdfPart(secondaryName);
+  const prefix = [title, primary, secondary !== primary ? secondary : ""].filter(Boolean).join(" - ");
+  return prefix.slice(0, Math.max(1, 185 - period.length - 3)).trim() + " - " + period + ".pdf";
+}
+function statementPdfFilename(input) {
+  const label2 = input.kind === "employee" ? "\u0643\u0634\u0641 \u062D\u0633\u0627\u0628 \u0645\u0648\u0638\u0641" : "\u0643\u0634\u0641 \u062D\u0633\u0627\u0628";
+  const mode = input.showItemDetails === false ? "\u0625\u062C\u0645\u0627\u0644\u064A" : input.showImages === true ? "\u062A\u0641\u0635\u064A\u0644\u064A \u0645\u0635\u0648\u0631" : "\u062A\u0641\u0635\u064A\u0644\u064A";
+  return reportPdfFilename({ ...input, label: input.kind === "employee" && input.showItemDetails === void 0 ? "\u0643\u0634\u0641 \u0645\u0627\u0644\u064A \u062A\u0641\u0635\u064A\u0644\u064A" : label2 + " " + mode, name: input.primaryName || "\u0628\u062F\u0648\u0646 \u0627\u0633\u0645" });
+}
+var reportLabels = {
+  customer_items: "\u0643\u0634\u0641 \u0623\u0635\u0646\u0627\u0641 \u0639\u0645\u064A\u0644",
+  supplier_items: "\u0643\u0634\u0641 \u0623\u0635\u0646\u0627\u0641 \u0645\u0648\u0631\u062F",
+  receipt_vouchers: "\u0643\u0634\u0641 \u0633\u0646\u062F\u0627\u062A \u0642\u0628\u0636",
+  payment_vouchers: "\u0643\u0634\u0641 \u0633\u0646\u062F\u0627\u062A \u0635\u0631\u0641",
+  payroll_sheets: "\u0643\u0634\u0641 \u0627\u0644\u0631\u0648\u0627\u062A\u0628",
+  treasuries_movement: "\u0643\u0634\u0641 \u062D\u0631\u0643\u0629 \u0627\u0644\u062E\u0632\u0627\u0626\u0646",
+  income: "\u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062F\u062E\u0644",
+  balance_sheet: "\u0627\u0644\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0627\u0644\u0639\u0645\u0648\u0645\u064A\u0629",
+  vat: "\u062A\u0642\u0631\u064A\u0631 \u0627\u0644\u0636\u0631\u064A\u0628\u0629",
+  purchases_report: "\u062A\u0642\u0631\u064A\u0631 \u0627\u0644\u0645\u0634\u062A\u0631\u064A\u0627\u062A",
+  sales_report: "\u062A\u0642\u0631\u064A\u0631 \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A",
+  inventory_report: "\u062A\u0642\u0631\u064A\u0631 \u0627\u0644\u0645\u062E\u0632\u0648\u0646",
+  expenses_report: "\u062A\u0642\u0631\u064A\u0631 \u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062A"
+};
+function periodReportPdfFilename(type, input = {}) {
+  return reportPdfFilename({ ...input, label: reportLabels[type] || "\u062A\u0642\u0631\u064A\u0631 \u0645\u062D\u0627\u0633\u0628\u064A" });
+}
+function documentPdfFilename(label2, number2, name, date) {
+  const value = [label2, number2, name, pdfDate(date)].map(cleanPdfPart).filter(Boolean).join(" - ");
+  return (value || "\u0645\u0633\u062A\u0646\u062F").slice(0, 185).trim() + ".pdf";
+}
+
+// local-server/report-ssr-entry.tsx
+import React14 from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+// src/utils/expenseForm.ts
+var expenseCategories = {
+  maintenance: { label: "\u0635\u064A\u0627\u0646\u0629 \u0648\u0642\u0637\u0639 \u063A\u064A\u0627\u0631", code: "5203" },
+  rent: { label: "\u0625\u064A\u062C\u0627\u0631\u0627\u062A \u0648\u0645\u0642\u0631\u0627\u062A", code: "5202" },
+  utilities: { label: "\u0643\u0647\u0631\u0628\u0627\u0621 \u0648\u0645\u064A\u0627\u0647 \u0648\u0625\u0646\u062A\u0631\u0646\u062A \u0648\u0648\u0642\u0648\u062F", code: "5204" },
+  marketing: { label: "\u062A\u0633\u0648\u064A\u0642 \u0648\u062F\u0639\u0627\u064A\u0629", code: "5205" },
+  hospitality: { label: "\u0636\u064A\u0627\u0641\u0629 \u0648\u0628\u0648\u0641\u064A\u0647", code: "5205" },
+  supplies: { label: "\u0623\u062F\u0648\u0627\u062A \u0648\u0645\u0647\u0645\u0627\u062A \u0645\u0643\u062A\u0628\u064A\u0629", code: "5205" },
+  other: { label: "\u0645\u0635\u0631\u0648\u0641\u0627\u062A \u0645\u062A\u0646\u0648\u0639\u0629", code: "5205" }
+};
+
+// src/utils/invoicePaymentEvidence.ts
+function invoiceVoucherOrigin(v) {
+  if (!v) return void 0;
+  const relation = v.relatedDocType || "", id = v.id || "", number2 = v.voucherNumber || "";
+  if (relation === "purchase_settlement" || relation === "invoice_settlement" || relation === "sale_settlement") return void 0;
+  if (relation === "invoice_revision" && v.relatedDocId) return "revision";
+  if (v.type === "receipt") {
+    if (v.relatedDocId && ["sale", "pos_sale", "invoice"].includes(relation)) return "sale";
+    if (!relation && (id.startsWith("vch-inv-") || number2.startsWith("RCT-INV-"))) return "sale";
+  }
+  if (v.type === "payment") {
+    if (v.relatedDocId && relation === "purchase") return "purchase";
+    if (!relation && id.startsWith("vch-pur-") && number2.startsWith("PAY-PUR-")) return "purchase";
+  }
+  return void 0;
+}
+var isInvoicePaymentEvidence = (v) => invoiceVoucherOrigin(v) !== void 0;
+
+// src/utils/businessDocumentProjection.ts
+var cents = (v) => Math.round(v * 100);
+var sum = (a, b) => (cents(a) + cents(b)) / 100;
+var close = (a, b) => Number.isFinite(a) && Number.isFinite(b) && cents(a) === cents(b);
+function businessClearings(rows) {
+  const hidden = /* @__PURE__ */ new Set();
+  for (const r of rows) {
+    if (!r.reversesId || r.transferVersion !== 2) continue;
+    const o = rows.find((x) => x.id === r.reversesId && x.transferVersion === 2 && !x.reversesId);
+    if (o && rows.filter((x) => x.reversesId === o.id).length === 1 && close(r.amount, o.amount) && r.currency === o.currency && r.customerId === o.supplierId && r.supplierId === o.customerId && r.creditPartyType === o.debitPartyType && r.debitPartyType === o.creditPartyType && (r.creditSubCustomerId || "") === (o.debitSubCustomerId || "") && (r.debitSubCustomerId || "") === (o.creditSubCustomerId || "")) {
+      hidden.add(r.id);
+      hidden.add(o.id);
+    }
+  }
+  return rows.filter((r) => !hidden.has(r.id));
+}
+var businessExpenses = (rows) => rows.filter((e) => e.status !== "reversed");
+var businessPayrolls = (rows) => rows.filter((s) => s.status !== "reversed");
+function businessVouchers(rows, expenses = [], payrolls = []) {
+  const cancelledPayroll = new Set(payrolls.filter((s) => s.status === "reversed").map((s) => s.id));
+  const correctedExpense = new Set(expenses.filter((e) => e.status === "reversed" && e.reversalKind === "entry_error").map((e) => e.id));
+  return rows.filter((v) => v.relatedDocType !== "invoice_revision" && !(v.relatedDocType === "payroll_reversal" || v.relatedDocType === "payroll" && cancelledPayroll.has(v.relatedDocId || "")) && !(v.relatedDocType === "expense_error_reversal" || v.relatedDocType === "expense_settlement" && correctedExpense.has(v.relatedDocId || "")));
+}
+function independentVouchers(rows, expenses = [], payrolls = []) {
+  return businessVouchers(rows, expenses, payrolls).filter((v) => !isInvoicePaymentEvidence(v) && v.expensePaymentOrigin !== "initial");
+}
+var direction = (t) => t.type === "deposit" || t.type === "transfer_in" ? 1 : -1;
+var native = (t) => Math.abs(Number(t.actualAmount ?? t.amount));
+var curr = (t) => t.currency || t.actualCurrency || "ILS";
+var base = (t) => Math.abs(Number(t.baseAmount ?? native(t) * (t.exchangeRate || 1)));
+var sameEffect = (a, b) => a.treasuryId === b.treasuryId && curr(a) === curr(b) && direction(a) === -direction(b) && close(native(a), native(b)) && close(base(a), base(b));
+var correctionTypes = /* @__PURE__ */ new Set(["invoice_delete", "purchase_delete", "purchase_correction", "sales_return_correction", "purchase_return_correction"]);
+function projectBusinessTreasury(t, vouchers = [], expenses = [], payrolls = []) {
+  const raw = t.transactions || [], hidden = /* @__PURE__ */ new Set(), replaced = /* @__PURE__ */ new Map();
+  for (const r of raw) {
+    if (!r.originalTransactionId || !correctionTypes.has(String(r.referenceType))) continue;
+    const o = raw.find((x) => x.id === r.originalTransactionId);
+    if (o && !hidden.has(o.id) && !hidden.has(r.id) && r.referenceId === o.referenceId && sameEffect(o, r)) {
+      hidden.add(o.id);
+      hidden.add(r.id);
+    }
+  }
+  const visibleVoucherIds = new Set(businessVouchers(vouchers, expenses, payrolls).map((v) => v.id));
+  const excluded = new Set(vouchers.filter((v) => !visibleVoucherIds.has(v.id) && v.relatedDocType !== "invoice_revision").map((v) => v.id));
+  const groups = /* @__PURE__ */ new Map(), voucherById = new Map(vouchers.map((v) => [v.id, v]));
+  for (const x of raw) {
+    if (hidden.has(x.id)) continue;
+    const v = voucherById.get(x.referenceId || "");
+    if (!v || !excluded.has(v.id) || !v.relatedDocId) continue;
+    const key = v.relatedDocId + "|" + curr(x);
+    groups.set(key, [...groups.get(key) || [], x]);
+  }
+  for (const rows2 of groups.values()) {
+    if (rows2.length < 2) continue;
+    const n = rows2.reduce((s, x) => s + direction(x) * cents(native(x)), 0), b = rows2.reduce((s, x) => s + direction(x) * cents(base(x)), 0);
+    if (n === 0 && b === 0) for (const x of rows2) hidden.add(x.id);
+  }
+  const revisions = raw.filter((x) => !hidden.has(x.id) && x.referenceId && x.referenceType === "invoice" && String(x.notes || "").startsWith("revision-"));
+  const keys = new Set(revisions.map((x) => x.referenceId + "|" + curr(x)));
+  for (const key of keys) {
+    const group = raw.filter((x) => !hidden.has(x.id) && x.referenceId + "|" + curr(x) === key && (["pos_sale", "sale"].includes(String(x.referenceType)) || x.referenceType === "invoice"));
+    const originals = group.filter((x) => !revisions.includes(x));
+    if (originals.length > 1 || !group.length || group.some((x) => !Number.isFinite(native(x)) || !Number.isFinite(base(x)))) continue;
+    const n = group.reduce((s, x) => s + direction(x) * cents(native(x)), 0), b = group.reduce((s, x) => s + direction(x) * cents(base(x)), 0);
+    if (n < 0 || b < 0 || !n !== !b) continue;
+    const first = originals[0] || group[0];
+    group.forEach((x) => hidden.add(x.id));
+    if (n) {
+      hidden.delete(first.id);
+      replaced.set(first.id, { ...first, type: "deposit", amount: n / 100, actualAmount: n / 100, baseAmount: b / 100, exchangeRate: b / n, description: first.voucherNumber || first.referenceId || first.description });
+    }
+  }
+  const rows = raw.filter((x) => !hidden.has(x.id)).map((x) => replaced.get(x.id) || x);
+  const sorted = rows.map((x, i) => ({ x, i })).sort((a, b) => b.x.date.localeCompare(a.x.date) || a.i - b.i);
+  let balance = t.balance;
+  return sorted.map(({ x }) => {
+    const projected = { ...x, balanceAfter: balance };
+    balance = sum(balance, -direction(x) * base(x));
+    return projected;
+  });
+}
+
+// src/utils/operationalReportData.ts
+var inReportPeriod = (date, fromDate, toDate) => (!fromDate || date >= fromDate) && (!toDate || date <= toDate);
+function purchasesForReport(rows, fromDate, toDate) {
+  return rows.filter((r) => inReportPeriod(r.date, fromDate, toDate)).sort((a, b) => b.date.localeCompare(a.date) || b.invoiceNumber.localeCompare(a.invoiceNumber));
+}
+function inventoryShortagesForReport(rows) {
+  return rows.filter((r) => r.category !== "copy_scan" && r.category !== "services" && r.id !== "srv-delivery" && r.stockQuantity <= r.minAlertQuantity).sort((a, b) => a.code.localeCompare(b.code));
+}
+function expensesForReport(rows, fromDate, toDate, category = "all", query = "") {
+  const q = query.trim().toLowerCase();
+  return businessExpenses(rows).filter((r) => inReportPeriod(r.date, fromDate, toDate) && (category === "all" || r.category === category) && (!q || [r.invoiceNumber, r.taxInvoiceNumber, r.categoryName, r.expenseAccountName, r.beneficiary, r.notes, r.paymentReceiptNote, ...(r.expenseDetails || []).flatMap((l) => [l.description, l.notes]), ...(r.items || []).flatMap((l) => [l.itemName, l.notes])].join(" ").toLowerCase().includes(q))).sort((a, b) => b.date.localeCompare(a.date));
+}
+var sumReportAmounts = (rows, amount2) => rows.reduce((total, row) => total + (Number(amount2(row)) || 0), 0);
+
+// src/utils/voucherNumbering.ts
+function voucherSequence(number2, prefix) {
+  const m = /^(RCT|PAY)-(?:\d{4}-)?(\d{1,8})$/.exec(String(number2 || ""));
+  if (!m || prefix && m[1] !== prefix) return null;
+  const n = Number(m[2]);
+  return n > 0 && n <= 99999999 ? n : null;
+}
+function formatVoucherSequence(prefix, n) {
+  if (!Number.isSafeInteger(n) || n < 1 || n > 99999999) throw Error("VOUCHER_SERIAL_EXHAUSTED");
+  return prefix + "-" + String(n).padStart(8, "0");
+}
+function displayVoucherNumber(v, rows) {
+  const match = /^(RCT|PAY)-[0-9]{4}-[0-9]+$/.exec(v.voucherNumber);
+  if (!match) return v.voucherNumber;
+  const prefix = match[1], seq = voucherSequence(v.voucherNumber, prefix);
+  if (seq === null || rows.some((r) => r.id !== v.id && voucherSequence(r.voucherNumber, prefix) === seq)) return v.voucherNumber;
+  return formatVoucherSequence(prefix, seq);
+}
+
+// src/utils/financialStatementTotals.ts
+var sum2 = (rows) => rows.reduce((n, a) => {
+  if (!Number.isFinite(a.balance) || !Number.isSafeInteger(Math.round(a.balance * 100)) || Math.abs(a.balance * 100 - Math.round(a.balance * 100)) > 1e-5) throw Error("FINANCIAL_STATEMENT_INVALID_BALANCE:" + a.code);
+  return n + Math.round(a.balance * 100);
+}, 0) / 100;
+var money2 = (n) => Math.round(n * 100) / 100;
+function financialStatementTotals(accounts) {
+  const all = accounts.filter((a) => !a._deleted);
+  const of = (type) => all.filter((a) => a.type === type);
+  const revenue = of("revenue"), expenses = of("expense"), assets = of("asset"), liabilities = of("liability"), equity = of("equity");
+  const fxGains = revenue.filter((a) => a.code === "4198"), fxLosses = expenses.filter((a) => a.code === "5298");
+  const sales = revenue.filter((a) => ["4101", "4102", "4103"].includes(a.code));
+  const otherRevenue = revenue.filter((a) => !["4101", "4102", "4103", "4198"].includes(a.code));
+  const cogs = expenses.filter((a) => a.code.startsWith("51"));
+  const operating = expenses.filter((a) => !a.code.startsWith("51") && !["5298", "5299"].includes(a.code));
+  const settlementDiscounts = expenses.filter((a) => a.code === "5299");
+  const assetFixed = assets.filter((a) => a.code.startsWith("15"));
+  const assetCurrent = assets.filter((a) => ["1101", "1102", "1201", "1301", "1302"].includes(a.code) || /^1[1234]/.test(a.code));
+  const otherAssets = assets.filter((a) => !assetCurrent.includes(a) && !assetFixed.includes(a));
+  const totalRevenue = sum2(revenue), totalExpense = sum2(expenses), netProfit = money2(totalRevenue - totalExpense);
+  const grossProfit = money2(sum2(sales) - sum2(cogs));
+  const totalAssets = sum2(assets), totalLiabilities = sum2(liabilities), totalEquity = money2(sum2(equity) + netProfit);
+  return {
+    sales,
+    otherRevenue,
+    cogs,
+    operating,
+    settlementDiscounts,
+    fxGains,
+    fxLosses,
+    assetCurrent,
+    assetFixed,
+    otherAssets,
+    liabilities,
+    equity,
+    salesRevenue: sum2(sales),
+    otherRevenueTotal: sum2(otherRevenue),
+    cogsTotal: sum2(cogs),
+    operatingTotal: sum2(operating),
+    settlementDiscountTotal: sum2(settlementDiscounts),
+    fxGainTotal: sum2(fxGains),
+    fxLossTotal: sum2(fxLosses),
+    totalRevenue,
+    totalExpense,
+    grossProfit,
+    netProfit,
+    currentAssets: sum2(assetCurrent),
+    fixedAssets: sum2(assetFixed),
+    otherAssetTotal: sum2(otherAssets),
+    totalAssets,
+    totalLiabilities,
+    totalEquity,
+    balanceDifference: money2(totalAssets - totalLiabilities - totalEquity)
+  };
+}
+
+// src/utils/cashSupplier.ts
+var CASH_SUPPLIER_ID = "pt-cash-supplier";
+function isCashSupplier(p) {
+  return p?.id === CASH_SUPPLIER_ID;
+}
+
+// src/components/ReportsView.tsx
+init_reportPdfEngine();
+import React9, { useState as useState5, useMemo as useMemo2, useEffect as useEffect6, useRef as useRef7 } from "react";
+
+// src/utils/accountStatementPdf.ts
+function accountStatementPdfFilename(input) {
+  return statementPdfFilename(input);
+}
+
+// src/components/ReportsExactPdfPreview.tsx
+init_reportPdfEngine();
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ZoomIn, ZoomOut, LoaderCircle } from "lucide-react";
+
+// src/utils/statementPrintReadiness.ts
+var STATEMENT_PRINT_PREPARE_EVENT = "lobnan:prepare-statement-originals";
+async function waitForStatementPrintPhotos(timeoutMs = 18e3) {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(STATEMENT_PRINT_PREPARE_EVENT));
+  const started = Date.now();
+  while (document.querySelector('[data-statement-photo-status="loading"]')) {
+    if (Date.now() - started > timeoutMs) return false;
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  }
+  const incomplete = document.querySelector(
+    'img[data-statement-original-expected="true"]:not([data-statement-photo-status="original"])'
+  );
+  if (incomplete) return false;
+  const photos = Array.from(document.querySelectorAll(
+    'img[data-statement-photo-status="original"]'
+  ));
+  await Promise.all(photos.map((img) => img.decode().catch(() => {
+  })));
+  return photos.every((img) => img.complete && img.naturalWidth > 0);
+}
+
+// src/components/ReportsExactPdfPreview.tsx
+import { jsx as jsx2, jsxs as jsxs2 } from "react/jsx-runtime";
+var ReportsExactPdfPreview = ({ reportKey, children, onReady, onFailure }) => {
+  const sourceRef = useRef(null);
+  const stageRef = useRef(null);
+  const scrollRef = useRef(null);
+  const canvasRef = useRef(null);
+  const callbacksRef = useRef({ onReady, onFailure });
+  callbacksRef.current = { onReady, onFailure };
+  const workQueue = useRef(Promise.resolve());
+  const [pdf, setPdf] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(true);
+  const [page, setPage] = useState(1);
+  const [zoom, setZoom] = useState(1);
+  const [fitWidth, setFitWidth] = useState(false);
+  const [toolbar, setToolbar] = useState(null);
+  const [size, setSize] = useState({ width: 720, height: 800 });
+  const [pageCount, setPageCount] = useState(1);
+  const [renderedPage, setRenderedPage] = useState(0);
+  const pageRef = useRef(1), countRef = useRef(1), wheelRef = useRef(0);
+  const loadingRef = useRef(null);
+  const activeDocumentRef = useRef(null);
+  useLayoutEffect(() => {
+    setToolbar(document.getElementById("reports-pager-toolbar"));
+    const stage = stageRef.current;
+    if (!stage) return;
+    const resize = new ResizeObserver(() => setSize({ width: Math.max(100, stage.clientWidth), height: Math.max(100, stage.clientHeight) }));
+    resize.observe(stage);
+    return () => resize.disconnect();
+  }, []);
+  useEffect(() => {
+    let active = true;
+    setBusy(true);
+    setError("");
+    setPdf(null);
+    setRenderedPage(0);
+    setPage(1);
+    setZoom(1);
+    setPageCount(1);
+    pageRef.current = 1;
+    countRef.current = 1;
+    const timer = window.setTimeout(() => {
+      workQueue.current = workQueue.current.catch(() => void 0).then(async () => {
+        if (!active) return;
+        let loaded;
+        let task;
+        try {
+          const root = sourceRef.current?.querySelector(".report-a4-container");
+          if (!root || !root.isConnected) throw new Error("REPORT_SOURCE_NOT_MOUNTED");
+          const picturesReady = await waitForStatementPrintPhotos();
+          if (!picturesReady) throw new Error("REPORT_PHOTOS_NOT_READY");
+          if (!active) return;
+          const blob = await renderReportSurfacePdf(root);
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          if (!active) return;
+          const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+          pdfjs.GlobalWorkerOptions.workerSrc = new URL("../../node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.url).href;
+          task = pdfjs.getDocument({ data: bytes.slice(), useSystemFonts: true });
+          loaded = await task.promise;
+          if (!active) {
+            await task.destroy();
+            return;
+          }
+          loadingRef.current = task;
+          activeDocumentRef.current = loaded;
+          countRef.current = loaded.numPages;
+          setPageCount(loaded.numPages);
+          setPdf(loaded);
+          setBusy(false);
+          callbacksRef.current.onReady(reportKey, bytes);
+        } catch (cause) {
+          if (!active) return;
+          const message = cause instanceof Error ? cause.message : String(cause);
+          setError(message);
+          setBusy(false);
+          callbacksRef.current.onFailure(reportKey, message);
+          if (task) void task.destroy();
+        }
+      });
+    }, 400);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      if (loadingRef.current) {
+        void loadingRef.current.destroy();
+        loadingRef.current = null;
+      }
+      activeDocumentRef.current = null;
+    };
+  }, [reportKey]);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!pdf || !canvas) return;
+    setRenderedPage(0);
+    let closed = false;
+    let task;
+    void (async () => {
+      try {
+        const pdfPage = await pdf.getPage(page);
+        if (closed) return;
+        const natural = pdfPage.getViewport({ scale: 1 });
+        const fit = Math.min((size.width - 24) / natural.width, (size.height - 20) / natural.height);
+        const fitX = (size.width - 24) / natural.width;
+        const ratio = Math.min(2, window.devicePixelRatio || 1);
+        const viewport = pdfPage.getViewport({ scale: Math.max(0.15, (fitWidth ? fitX : fit) * zoom) * ratio });
+        const offscreen = document.createElement("canvas");
+        offscreen.width = Math.ceil(viewport.width);
+        offscreen.height = Math.ceil(viewport.height);
+        const offscreenCtx = offscreen.getContext("2d", { alpha: false });
+        if (!offscreenCtx) return;
+        task = pdfPage.render({ canvasContext: offscreenCtx, canvas: offscreen, viewport });
+        await task.promise;
+        if (closed) return;
+        const ctx = canvas.getContext("2d", { alpha: false });
+        if (!ctx) return;
+        canvas.width = offscreen.width;
+        canvas.height = offscreen.height;
+        canvas.style.width = Math.ceil(viewport.width / ratio) + "px";
+        canvas.style.height = Math.ceil(viewport.height / ratio) + "px";
+        ctx.drawImage(offscreen, 0, 0);
+        setRenderedPage(page);
+      } catch (cause) {
+        if (!closed && !(cause instanceof Error && cause.name === "RenderingCancelledException"))
+          setError(cause instanceof Error ? cause.message : "\u062A\u0639\u0630\u0631 \u0639\u0631\u0636 \u0635\u0641\u062D\u0629 PDF");
+      }
+    })();
+    return () => {
+      closed = true;
+      task?.cancel();
+    };
+  }, [pdf, page, size.width, size.height, zoom, fitWidth]);
+  const goTo = useCallback((requested) => {
+    const next = Math.max(1, Math.min(countRef.current, requested));
+    if (next !== pageRef.current) setRenderedPage(0);
+    pageRef.current = next;
+    setPage(next);
+    if (scrollRef.current) {
+      scrollRef.current.scrollLeft = 0;
+      scrollRef.current.scrollTop = 0;
+    }
+  }, []);
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const wheel = (event) => {
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      event.preventDefault();
+      if (Math.abs(event.deltaY) < 5) return;
+      const now = performance.now();
+      if (now - wheelRef.current < 180) return;
+      wheelRef.current = now;
+      goTo(pageRef.current + Math.sign(event.deltaY));
+    };
+    stage.addEventListener("wheel", wheel, { passive: false });
+    return () => stage.removeEventListener("wheel", wheel);
+  }, [goTo]);
+  return /* @__PURE__ */ jsxs2("div", { className: "reports-official-preview-stage", ref: stageRef, "data-pdf-preview-key": reportKey, children: [
+    toolbar && createPortal(/* @__PURE__ */ jsxs2("div", { className: "report-pager-controls print:hidden", dir: "rtl", "aria-live": "polite", children: [
+      /* @__PURE__ */ jsx2("button", { type: "button", disabled: !pdf || page <= 1, title: "\u0627\u0644\u0635\u0641\u062D\u0629 \u0627\u0644\u0623\u0648\u0644\u0649", onClick: () => goTo(1), children: /* @__PURE__ */ jsx2(ChevronsRight, { className: "h-4 w-4" }) }),
+      /* @__PURE__ */ jsx2("button", { type: "button", disabled: !pdf || page <= 1, title: "\u0627\u0644\u0635\u0641\u062D\u0629 \u0627\u0644\u0633\u0627\u0628\u0642\u0629", onClick: () => goTo(page - 1), children: /* @__PURE__ */ jsx2(ChevronRight, { className: "h-4 w-4" }) }),
+      /* @__PURE__ */ jsxs2("span", { className: "reports-page-label tabular-nums", children: [
+        "\u0635\u0641\u062D\u0629 ",
+        page,
+        " \u0645\u0646 ",
+        pageCount
+      ] }),
+      /* @__PURE__ */ jsx2("button", { type: "button", disabled: !pdf || page >= pageCount, title: "\u0627\u0644\u0635\u0641\u062D\u0629 \u0627\u0644\u062A\u0627\u0644\u064A\u0629", onClick: () => goTo(page + 1), children: /* @__PURE__ */ jsx2(ChevronLeft, { className: "h-4 w-4" }) }),
+      /* @__PURE__ */ jsx2("button", { type: "button", disabled: !pdf || page >= pageCount, title: "\u0627\u0644\u0635\u0641\u062D\u0629 \u0627\u0644\u0623\u062E\u064A\u0631\u0629", onClick: () => goTo(pageCount), children: /* @__PURE__ */ jsx2(ChevronsLeft, { className: "h-4 w-4" }) }),
+      /* @__PURE__ */ jsx2("button", { type: "button", title: "\u0627\u062D\u062A\u0648\u0627\u0621 \u0627\u0644\u0648\u0631\u0642\u0629", disabled: !pdf, onClick: () => {
+        setRenderedPage(0);
+        setZoom(1);
+        setFitWidth(false);
+      }, children: "\u0639\u0631\u0636" }),
+      /* @__PURE__ */ jsx2("button", { type: "button", title: "\u0627\u062D\u062A\u0648\u0627\u0621 \u0627\u0644\u0639\u0631\u0636", disabled: !pdf, onClick: () => {
+        setRenderedPage(0);
+        setZoom(1);
+        setFitWidth(true);
+      }, children: "\u0627\u0644\u0639\u0631\u0636" }),
+      /* @__PURE__ */ jsx2("button", { type: "button", title: "\u062A\u0643\u0628\u064A\u0631", disabled: !pdf || zoom >= 3, onClick: () => {
+        setRenderedPage(0);
+        setZoom((v) => Math.min(3, +(v + 0.25).toFixed(2)));
+      }, children: /* @__PURE__ */ jsx2(ZoomIn, { className: "h-4 w-4" }) }),
+      /* @__PURE__ */ jsx2("button", { type: "button", title: "\u062A\u0635\u063A\u064A\u0631", disabled: !pdf || zoom <= 0.5, onClick: () => {
+        setRenderedPage(0);
+        setZoom((v) => Math.max(0.5, +(v - 0.25).toFixed(2)));
+      }, children: /* @__PURE__ */ jsx2(ZoomOut, { className: "h-4 w-4" }) })
+    ] }), toolbar),
+    error ? /* @__PURE__ */ jsxs2("div", { className: "reports-preview-notice", role: "alert", children: [
+      "\u062A\u0639\u0630\u0631 \u0625\u0646\u0634\u0627\u0621 \u0645\u0639\u0627\u064A\u0646\u0629 PDF \u0627\u0644\u0645\u0637\u0627\u0628\u0642\u0629 \u0644\u0644\u0637\u0628\u0627\u0639\u0629: ",
+      error
+    ] }) : null,
+    /* @__PURE__ */ jsxs2("div", { ref: scrollRef, className: "reports-official-canvas", style: { position: "relative" }, tabIndex: 0, "aria-label": "\u0645\u0639\u0627\u064A\u0646\u0629 \u0635\u0641\u062D\u0627\u062A PDF \u0627\u0644\u0641\u0639\u0644\u064A\u0629", children: [
+      pdf ? /* @__PURE__ */ jsx2("canvas", { ref: canvasRef, "data-rendered-page": renderedPage, style: { visibility: renderedPage === page ? "visible" : "hidden" }, "aria-label": "\u0635\u0641\u062D\u0629 " + page + " \u0645\u0646 " + pageCount }) : /* @__PURE__ */ jsxs2("div", { className: "flex gap-2 items-center text-slate-600 text-sm", role: "status", children: [
+        busy ? /* @__PURE__ */ jsx2(LoaderCircle, { className: "h-4 w-4 animate-spin" }) : null,
+        busy ? "\u062A\u062C\u0647\u064A\u0632 \u0635\u0641\u062D\u0627\u062A PDF..." : "\u0644\u0627 \u062A\u062A\u0648\u0641\u0631 \u0645\u0639\u0627\u064A\u0646\u0629 \u0645\u0637\u0627\u0628\u0642\u0629 \u062D\u0627\u0644\u064A\u064B\u0627"
+      ] }),
+      pdf && renderedPage !== page && !error ? /* @__PURE__ */ jsx2("div", { style: { position: "absolute", left: "50%", top: "50%", transform: "translate(-50%,-50%)" }, role: "status", children: "\u062C\u0627\u0631\u064D \u0639\u0631\u0636 \u0627\u0644\u0635\u0641\u062D\u0629..." }) : null
+    ] }),
+    /* @__PURE__ */ jsx2("div", { ref: sourceRef, className: "reports-original-print-document", "aria-hidden": "true", children })
+  ] });
+};
+
+// src/components/ReportsPreviewFirstStatement.tsx
+init_paginatePartyStatementPrint();
+import { useCallback as useCallback2, useEffect as useEffect2, useLayoutEffect as useLayoutEffect2, useRef as useRef2, useState as useState2 } from "react";
+import { createPortal as createPortal2 } from "react-dom";
+import { ChevronLeft as ChevronLeft2, ChevronRight as ChevronRight2, ChevronsLeft as ChevronsLeft2, ChevronsRight as ChevronsRight2, ZoomIn as ZoomIn2, ZoomOut as ZoomOut2, LoaderCircle as LoaderCircle2 } from "lucide-react";
+
+// src/utils/paginateGenericA4Report.ts
+async function paginateGenericA4Report(root) {
+  const doc = root.ownerDocument;
+  if (root.dataset.genericPaginated === "true")
+    return root.querySelectorAll(".report-generic-page").length;
+  await Promise.race([doc.fonts.ready, new Promise((r) => setTimeout(r, 1e4))]);
+  await Promise.all(Array.from(root.querySelectorAll("img")).map((img) => img.decode().catch(() => void 0)));
+  const blocks = Array.from(root.children);
+  root.replaceChildren();
+  root.classList.add("report-generic-paged");
+  const mm = 96 / 25.4;
+  const pages = [];
+  const newPage = () => {
+    const page = doc.createElement("section");
+    page.className = "report-generic-page" + (pages.length ? " report-generic-follow" : " report-generic-first");
+    page.setAttribute("dir", "rtl");
+    const body = doc.createElement("div");
+    body.className = "report-generic-content";
+    page.appendChild(body);
+    const footer = doc.createElement("footer");
+    footer.className = "report-generic-footer";
+    page.appendChild(footer);
+    root.appendChild(page);
+    const info = { page, body };
+    pages.push(info);
+    return info;
+  };
+  let p = newPage();
+  const fits2 = () => {
+    const limit = (297 - (pages.length === 1 ? 0 : 8) - 16) * mm;
+    return p.body.getBoundingClientRect().height <= limit + 0.35;
+  };
+  const excluded = (el) => el.matches('.print\\:hidden,.no-print,[data-no-print="true"],[data-lobnan-pdf-exclude]');
+  const fail = (reason) => {
+    throw Error("REPORT_GENERIC_" + reason);
+  };
+  const appendWhole = (src) => {
+    const el = src.cloneNode(true);
+    p.body.appendChild(el);
+    if (fits2()) return true;
+    el.remove();
+    return false;
+  };
+  const makeTableFragment = (block, original) => {
+    let wrap = block === original ? doc.createElement("div") : block.cloneNode(false);
+    let cursor = wrap;
+    const chain = [];
+    for (let el = original.parentElement; el && el !== block; el = el.parentElement) chain.unshift(el);
+    for (const ancestor of chain) {
+      const cloned = ancestor.cloneNode(false);
+      cursor.appendChild(cloned);
+      cursor = cloned;
+    }
+    const table = original.cloneNode(false);
+    for (const child of Array.from(original.children)) {
+      if (child.tagName === "COLGROUP" || child.tagName === "THEAD") table.appendChild(child.cloneNode(true));
+    }
+    cursor.appendChild(table);
+    const section = doc.createElement("tbody");
+    section.className = "report-generic-rows";
+    table.appendChild(section);
+    return { wrap, table, section };
+  };
+  const appendTable = (block, sourceTable) => {
+    const fragments = Array.from(sourceTable.tBodies);
+    const rows = fragments.flatMap((tbody) => Array.from(tbody.rows));
+    const tail = sourceTable.tFoot;
+    let frag = makeTableFragment(block, sourceTable);
+    p.body.appendChild(frag.wrap);
+    let rowCount = 0;
+    const tryRow = (row) => {
+      const clone = row.cloneNode(true);
+      frag.section.appendChild(clone);
+      if (fits2()) {
+        rowCount++;
+        return true;
+      }
+      clone.remove();
+      return false;
+    };
+    for (const row of rows) {
+      if (tryRow(row)) continue;
+      const wasEmpty = rowCount === 0;
+      if (wasEmpty) {
+        frag.wrap.remove();
+        if (p.body.childElementCount === 0) fail("TABLE_ROW_TOO_TALL");
+      }
+      p = newPage();
+      frag = makeTableFragment(block, sourceTable);
+      p.body.appendChild(frag.wrap);
+      rowCount = 0;
+      if (!tryRow(row)) fail("TABLE_ROW_TOO_TALL");
+    }
+    if (rowCount === 0 && rows.length === 0 && tail) {
+      frag.table.appendChild(tail.cloneNode(true));
+      if (!fits2()) {
+        frag.wrap.remove();
+        p = newPage();
+        frag = makeTableFragment(block, sourceTable);
+        p.body.appendChild(frag.wrap);
+        frag.table.appendChild(tail.cloneNode(true));
+        if (!fits2()) fail("TABLE_FOOTER_TOO_TALL");
+      }
+    } else if (tail) {
+      frag.table.appendChild(tail.cloneNode(true));
+      if (!fits2()) {
+        frag.table.tFoot?.remove();
+        p = newPage();
+        frag = makeTableFragment(block, sourceTable);
+        p.body.appendChild(frag.wrap);
+        frag.table.appendChild(tail.cloneNode(true));
+        if (!fits2()) fail("TABLE_FOOTER_TOO_TALL");
+      }
+    }
+    if (rows.length === 0 && !tail) {
+      if (!fits2()) fail("TABLE_EMPTY_TOO_TALL");
+    }
+  };
+  const appendBlock = (src, depth = 0) => {
+    if (excluded(src)) return;
+    if (appendWhole(src)) return;
+    if (depth > 10) fail("BLOCK_TOO_DEEP");
+    const element = src;
+    const tables = element.matches("table") ? [element] : Array.from(element.querySelectorAll("table"));
+    if (tables.length === 1) {
+      const table = tables[0];
+      const outerText = (element.textContent || "").trim();
+      const tableText = (table.textContent || "").trim();
+      if (outerText === tableText) {
+        appendTable(element, table);
+        return;
+      }
+    }
+    if (p.body.childElementCount) {
+      p = newPage();
+      if (appendWhole(src)) return;
+    }
+    const parts = Array.from(src.children);
+    if (!parts.length) fail("UNSPLITTABLE_BLOCK");
+    let shell = src.cloneNode(false);
+    p.body.appendChild(shell);
+    for (const child of parts) {
+      if (excluded(child)) continue;
+      shell.appendChild(child.cloneNode(true));
+      if (fits2()) continue;
+      shell.lastElementChild?.remove();
+      if (shell.childElementCount === 0) shell.remove();
+      p = newPage();
+      shell = src.cloneNode(false);
+      p.body.appendChild(shell);
+      shell.appendChild(child.cloneNode(true));
+      if (fits2()) continue;
+      shell.lastElementChild?.remove();
+      if (shell.childElementCount === 0) shell.remove();
+      appendBlock(child, depth + 1);
+    }
+  };
+  for (const block of blocks) appendBlock(block);
+  while (pages.length > 1 && pages.at(-1).body.children.length === 0) {
+    pages.pop().page.remove();
+  }
+  const approvedFooterNote = root.dataset.reportFooterNote?.trim() || "";
+  for (let i = 0; i < pages.length; i++) {
+    const physical = pages[i];
+    const limit = (297 - (i === 0 ? 0 : 8) - 16) * mm;
+    if (physical.body.getBoundingClientRect().height > limit + 0.5) fail("PAGE_OVERFLOW");
+    const footer = physical.page.querySelector(".report-generic-footer");
+    const label2 = doc.createElement("span");
+    label2.textContent = "\u0635\u0641\u062D\u0629 " + (i + 1) + " \u0645\u0646 " + pages.length;
+    footer.appendChild(label2);
+    if (approvedFooterNote) {
+      const note = doc.createElement("span");
+      note.textContent = approvedFooterNote;
+      note.className = "report-generic-footer-note";
+      footer.appendChild(note);
+    }
+  }
+  const sourceText = blocks.map((e) => e.textContent || "").join(" ").replace(/\s+/g, " ");
+  const outputText = root.textContent || "";
+  if (sourceText.length > 20 && outputText.length < sourceText.length * 0.78)
+    fail("MISSING_DOCUMENT_CONTENT");
+  root.dataset.genericPaginated = "true";
+  return pages.length;
+}
+
+// src/components/ReportsPreviewFirstStatement.tsx
+import { jsx as jsx3, jsxs as jsxs3 } from "react/jsx-runtime";
+var A4_WIDTH = 210 * 96 / 25.4;
+var A4_HEIGHT = 296.6 * 96 / 25.4;
+var ReportsPreviewFirstStatement = ({ reportKey, children, onReady, onFailure, toolbarId = "reports-pager-toolbar" }) => {
+  const sourceRef = useRef2(null);
+  const hostRef = useRef2(null);
+  const stageRef = useRef2(null);
+  const scrollRef = useRef2(null);
+  const callbacksRef = useRef2({ onReady, onFailure });
+  callbacksRef.current = { onReady, onFailure };
+  const pageRef = useRef2(1);
+  const countRef = useRef2(1);
+  const wheelRef = useRef2(0);
+  const [ready, setReady] = useState2(false);
+  const [error, setError] = useState2("");
+  const [page, setPage] = useState2(1);
+  const [count, setCount] = useState2(1);
+  const [zoom, setZoom] = useState2(1);
+  const [fitWidth, setFitWidth] = useState2(false);
+  const [toolbar, setToolbar] = useState2(null);
+  const [stageSize, setStageSize] = useState2({ width: 720, height: 800 });
+  const fit = Math.min(1, (stageSize.width - 26) / A4_WIDTH, (stageSize.height - 26) / A4_HEIGHT);
+  const fitX = Math.min(1.8, (stageSize.width - 26) / A4_WIDTH);
+  const scale = Math.max(0.15, (fitWidth ? fitX : fit) * zoom);
+  const goTo = useCallback2((requested) => {
+    const next = Math.max(1, Math.min(countRef.current, requested));
+    const root = hostRef.current?.querySelector(".statement-paged-print,.report-generic-paged");
+    if (!root) return;
+    root.querySelectorAll(".statement-printed-page,.report-generic-page").forEach((item, i) => {
+      if (i === next - 1) item.dataset.currentPreviewPage = "true";
+      else delete item.dataset.currentPreviewPage;
+    });
+    pageRef.current = next;
+    setPage(next);
+    if (scrollRef.current) {
+      scrollRef.current.scrollLeft = 0;
+      scrollRef.current.scrollTop = 0;
+    }
+  }, []);
+  useLayoutEffect2(() => {
+    setToolbar(document.getElementById(toolbarId));
+    const stage = stageRef.current;
+    if (!stage) return;
+    const observer = new ResizeObserver(() => setStageSize({
+      width: Math.max(100, stage.clientWidth),
+      height: Math.max(100, stage.clientHeight)
+    }));
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [toolbarId]);
+  useEffect2(() => {
+    let alive = true;
+    let timer = 0;
+    setReady(false);
+    setError("");
+    pageRef.current = 1;
+    countRef.current = 1;
+    setPage(1);
+    setCount(1);
+    setZoom(1);
+    setFitWidth(false);
+    const work = document.createElement("div");
+    work.className = "reports-dashboard reports-preview-first-measure";
+    work.style.cssText = "position:fixed;left:-10000px;top:0;width:210mm;visibility:hidden;pointer-events:none;z-index:-1";
+    document.body.appendChild(work);
+    timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const source = sourceRef.current?.querySelector(".report-a4-container");
+          if (!source || !source.isConnected) throw Error("REPORT_SOURCE_NOT_MOUNTED");
+          const photosReady = await waitForStatementPrintPhotos();
+          if (!photosReady) throw Error("REPORT_PHOTOS_NOT_READY");
+          if (!alive) return;
+          const clone = source.cloneNode(true);
+          work.appendChild(clone);
+          let number2 = 1;
+          if (clone.querySelector("table.report-table[data-statement-opening-balance]")) {
+            number2 = await paginatePartyStatementPrint(clone);
+          } else {
+            number2 = await paginateGenericA4Report(clone);
+          }
+          if (!alive) return;
+          if (number2 < 1) throw Error("STATEMENT_PAGE_LAYOUT_EMPTY");
+          const host = hostRef.current;
+          if (!host) throw Error("REPORT_PREVIEW_UNMOUNTED");
+          host.replaceChildren(clone);
+          countRef.current = number2;
+          setCount(number2);
+          setReady(true);
+          rootPage(clone, 1);
+          callbacksRef.current.onReady(reportKey, clone);
+        } catch (cause) {
+          if (!alive) return;
+          const message = cause instanceof Error ? cause.message : String(cause);
+          setError(message);
+          setReady(false);
+          hostRef.current?.replaceChildren();
+          callbacksRef.current.onFailure(reportKey, message);
+        } finally {
+          work.remove();
+        }
+      })();
+    }, 50);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      work.remove();
+      hostRef.current?.replaceChildren();
+    };
+  }, [reportKey]);
+  const wheel = useCallback2((event) => {
+    if (event.ctrlKey || event.altKey || event.metaKey || !ready) return;
+    if (Math.abs(event.deltaY) < 8) return;
+    const now = performance.now();
+    if (now - wheelRef.current < 160) return;
+    wheelRef.current = now;
+    goTo(pageRef.current + Math.sign(event.deltaY));
+  }, [ready, goTo]);
+  return /* @__PURE__ */ jsxs3("div", { ref: stageRef, className: "reports-preview-first-stage", "data-preview-kind": "html-a4", "data-preview-key": reportKey, children: [
+    toolbar && createPortal2(/* @__PURE__ */ jsxs3("div", { className: "report-pager-controls print:hidden", dir: "rtl", "aria-live": "polite", children: [
+      /* @__PURE__ */ jsx3("button", { type: "button", disabled: !ready || page <= 1, title: "\u0627\u0644\u0635\u0641\u062D\u0629 \u0627\u0644\u0623\u0648\u0644\u0649", onClick: () => goTo(1), children: /* @__PURE__ */ jsx3(ChevronsRight2, { className: "h-4 w-4" }) }),
+      /* @__PURE__ */ jsx3("button", { type: "button", disabled: !ready || page <= 1, title: "\u0627\u0644\u0635\u0641\u062D\u0629 \u0627\u0644\u0633\u0627\u0628\u0642\u0629", onClick: () => goTo(page - 1), children: /* @__PURE__ */ jsx3(ChevronRight2, { className: "h-4 w-4" }) }),
+      /* @__PURE__ */ jsxs3("span", { className: "reports-page-label tabular-nums", children: [
+        "\u0635\u0641\u062D\u0629 ",
+        page,
+        " \u0645\u0646 ",
+        count
+      ] }),
+      /* @__PURE__ */ jsx3("button", { type: "button", disabled: !ready || page >= count, title: "\u0627\u0644\u0635\u0641\u062D\u0629 \u0627\u0644\u062A\u0627\u0644\u064A\u0629", onClick: () => goTo(page + 1), children: /* @__PURE__ */ jsx3(ChevronLeft2, { className: "h-4 w-4" }) }),
+      /* @__PURE__ */ jsx3("button", { type: "button", disabled: !ready || page >= count, title: "\u0627\u0644\u0635\u0641\u062D\u0629 \u0627\u0644\u0623\u062E\u064A\u0631\u0629", onClick: () => goTo(count), children: /* @__PURE__ */ jsx3(ChevronsLeft2, { className: "h-4 w-4" }) }),
+      /* @__PURE__ */ jsxs3("button", { type: "button", disabled: !ready, title: "\u0645\u0644\u0627\u0621\u0645\u0629 \u0627\u0644\u0635\u0641\u062D\u0629", onClick: () => {
+        setFitWidth(false);
+        setZoom(1);
+      }, children: [
+        Math.round(scale * 100),
+        "%"
+      ] }),
+      /* @__PURE__ */ jsx3("button", { type: "button", disabled: !ready, title: "\u0645\u0644\u0627\u0621\u0645\u0629 \u0627\u0644\u0639\u0631\u0636", onClick: () => {
+        setFitWidth(true);
+        setZoom(1);
+      }, children: "\u0639\u0631\u0636" }),
+      /* @__PURE__ */ jsx3("button", { type: "button", disabled: !ready || zoom >= 3, title: "\u062A\u0643\u0628\u064A\u0631", onClick: () => setZoom((v) => Math.min(3, +(v + 0.25).toFixed(2))), children: /* @__PURE__ */ jsx3(ZoomIn2, { className: "h-4 w-4" }) }),
+      /* @__PURE__ */ jsx3("button", { type: "button", disabled: !ready || zoom <= 0.5, title: "\u062A\u0635\u063A\u064A\u0631", onClick: () => setZoom((v) => Math.max(0.5, +(v - 0.25).toFixed(2))), children: /* @__PURE__ */ jsx3(ZoomOut2, { className: "h-4 w-4" }) })
+    ] }), toolbar),
+    error ? /* @__PURE__ */ jsxs3("div", { role: "alert", className: "reports-preview-notice", children: [
+      "\u062A\u0639\u0630\u0631\u062A \u0645\u0639\u0627\u064A\u0646\u0629 \u0627\u0644\u0643\u0634\u0641: ",
+      error
+    ] }) : null,
+    /* @__PURE__ */ jsxs3(
+      "div",
+      {
+        ref: scrollRef,
+        className: "reports-preview-first-scroll",
+        tabIndex: 0,
+        "aria-label": "\u0627\u0644\u0645\u0639\u0627\u064A\u0646\u0629 \u0627\u0644\u0645\u0628\u0627\u0634\u0631\u0629 \u0644\u0644\u0643\u0634\u0641",
+        onWheel: wheel,
+        onKeyDown: (e) => {
+          if (!ready) return;
+          if (e.key === "PageDown" || e.key === "ArrowLeft") {
+            e.preventDefault();
+            goTo(pageRef.current + 1);
+          } else if (e.key === "PageUp" || e.key === "ArrowRight") {
+            e.preventDefault();
+            goTo(pageRef.current - 1);
+          } else if (e.key === "Home") {
+            e.preventDefault();
+            goTo(1);
+          } else if (e.key === "End") {
+            e.preventDefault();
+            goTo(countRef.current);
+          }
+        },
+        children: [
+          /* @__PURE__ */ jsx3("div", { className: "reports-preview-first-paper", style: { width: A4_WIDTH * scale, height: A4_HEIGHT * scale }, children: /* @__PURE__ */ jsx3("div", { ref: hostRef, className: "reports-preview-first-physical", style: { transform: "scale(" + scale + ")" } }) }),
+          !ready && !error ? /* @__PURE__ */ jsxs3("div", { className: "reports-preview-first-wait", role: "status", children: [
+            /* @__PURE__ */ jsx3(LoaderCircle2, { className: "h-4 w-4 animate-spin" }),
+            "\u062A\u0647\u064A\u0626\u0629 \u0635\u0641\u062D\u0627\u062A \u0627\u0644\u0643\u0634\u0641 \u0627\u0644\u0645\u0628\u0627\u0634\u0631\u0629..."
+          ] }) : null
+        ]
+      }
+    ),
+    /* @__PURE__ */ jsx3("div", { ref: sourceRef, className: "reports-original-print-document reports-preview-first-source", "data-no-print": "true", "aria-hidden": "true", children })
+  ] });
+};
+function rootPage(root, current) {
+  root.querySelectorAll(".statement-printed-page,.report-generic-page").forEach((item, i) => {
+    if (i === current - 1) item.dataset.currentPreviewPage = "true";
+    else delete item.dataset.currentPreviewPage;
+  });
 }
 
 // src/components/common/DateInput.tsx
-import { useEffect } from "react";
-import { jsx } from "react/jsx-runtime";
-var DateInput = ({ value, onChange, className, ...rest }) => {
+import { useEffect as useEffect3 } from "react";
+import { jsx as jsx4 } from "react/jsx-runtime";
+var DateInput = ({ value, onChange, className, allowEmpty = false, ...rest }) => {
   const getTodayIso = () => (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
-  useEffect(() => {
-    if (!value) {
+  useEffect3(() => {
+    if (!value && !allowEmpty) {
       onChange({ target: { value: getTodayIso() } });
     }
   }, []);
-  return /* @__PURE__ */ jsx(
+  return /* @__PURE__ */ jsx4(
     "input",
     {
       type: "date",
@@ -196,161 +1891,19 @@ var DateInput = ({ value, onChange, className, ...rest }) => {
   );
 };
 
-// src/components/ReportsLivePreview.tsx
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ZoomIn, ZoomOut } from "lucide-react";
-import { jsx as jsx2, jsxs } from "react/jsx-runtime";
-var ReportsLivePreview = ({ reportKey, children }) => {
-  const stageRef = useRef(null);
-  const viewportRef = useRef(null);
-  const contentRef = useRef(null);
-  const latestRef = useRef({ page: 1, count: 1, step: 1 });
-  const lastWheelRef = useRef(0);
-  const [page, setPage] = useState(1);
-  const [count, setCount] = useState(1);
-  const [zoom, setZoom] = useState(1);
-  const [toolbar, setToolbar] = useState(null);
-  const setPageTo = useCallback((requested) => {
-    const viewport = viewportRef.current;
-    if (!viewport) return;
-    const next = Math.max(1, Math.min(latestRef.current.count, requested));
-    latestRef.current.page = next;
-    setPage(next);
-    const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
-    const top = Math.min(maxScroll, (next - 1) * latestRef.current.step);
-    viewport.scrollTop = top;
-  }, []);
-  useLayoutEffect(() => {
-    setToolbar(document.getElementById("reports-pager-toolbar"));
-  }, []);
-  useLayoutEffect(() => {
-    latestRef.current.page = 1;
-    lastWheelRef.current = 0;
-    setPage(1);
-    setCount(1);
-    const viewport = viewportRef.current;
-    if (viewport) viewport.scrollTop = 0;
-    const stage = stageRef.current;
-    const content = contentRef.current;
-    if (!stage || !viewport || !content) return;
-    let frame = 0;
-    const measure = () => {
-      frame = 0;
-      const step = Math.max(1, viewport.clientHeight - 14);
-      const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
-      const total = Math.max(1, Math.ceil(maxScroll / step) + 1);
-      latestRef.current.step = step;
-      latestRef.current.count = total;
-      setCount((previous) => previous === total ? previous : total);
-      const next = Math.min(latestRef.current.page, total);
-      latestRef.current.page = next;
-      setPage((previous) => previous === next ? previous : next);
-      viewport.scrollTop = Math.min(maxScroll, (next - 1) * step);
-    };
-    const requestMeasure = () => {
-      if (frame) cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(measure);
-    };
-    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(requestMeasure) : null;
-    resize?.observe(stage);
-    resize?.observe(content);
-    const mutation = typeof MutationObserver === "function" ? new MutationObserver(requestMeasure) : null;
-    mutation?.observe(content, { childList: true, subtree: true, characterData: true });
-    content.addEventListener("load", requestMeasure, true);
-    window.addEventListener("resize", requestMeasure);
-    document.fonts?.ready?.then(requestMeasure).catch(() => void 0);
-    const wheel = (event) => {
-      if (event.ctrlKey) return;
-      event.preventDefault();
-      const delta = Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
-      if (Math.abs(delta) < 6) return;
-      const now = performance.now();
-      if (now - lastWheelRef.current < 220) return;
-      lastWheelRef.current = now;
-      setPageTo(latestRef.current.page + Math.sign(delta));
-    };
-    viewport.addEventListener("wheel", wheel, { passive: false });
-    requestMeasure();
-    return () => {
-      if (frame) cancelAnimationFrame(frame);
-      resize?.disconnect();
-      mutation?.disconnect();
-      content.removeEventListener("load", requestMeasure, true);
-      viewport.removeEventListener("wheel", wheel);
-      window.removeEventListener("resize", requestMeasure);
-    };
-  }, [reportKey, zoom, setPageTo]);
-  return /* @__PURE__ */ jsxs("div", { className: "reports-live-stage print:block", ref: stageRef, "data-report-source": "live-react", children: [
-    toolbar && createPortal(
-      /* @__PURE__ */ jsxs("div", { className: "report-pager-controls print:hidden", dir: "rtl", "aria-label": "\u0627\u0644\u062A\u0646\u0642\u0644 \u0641\u064A \u0627\u0644\u0645\u0639\u0627\u064A\u0646\u0629", children: [
-        /* @__PURE__ */ jsx2("button", { type: "button", "aria-label": "\u0628\u062F\u0627\u064A\u0629 \u0627\u0644\u0643\u0634\u0641", title: "\u0628\u062F\u0627\u064A\u0629 \u0627\u0644\u0643\u0634\u0641", disabled: page <= 1, onClick: () => setPageTo(1), children: /* @__PURE__ */ jsx2(ChevronsRight, { className: "h-4 w-4" }) }),
-        /* @__PURE__ */ jsx2("button", { type: "button", "aria-label": "\u0627\u0644\u0645\u0642\u0637\u0639 \u0627\u0644\u0633\u0627\u0628\u0642", title: "\u0627\u0644\u0645\u0642\u0637\u0639 \u0627\u0644\u0633\u0627\u0628\u0642", disabled: page <= 1, onClick: () => setPageTo(page - 1), children: /* @__PURE__ */ jsx2(ChevronRight, { className: "h-4 w-4" }) }),
-        /* @__PURE__ */ jsxs("span", { className: "reports-page-label tabular-nums", title: "\u0645\u0642\u0627\u0637\u0639 \u0639\u0631\u0636 \u0645\u062A\u062A\u0627\u0628\u0639\u0629\u061B \u0642\u062F \u062A\u062E\u062A\u0644\u0641 \u0639\u0646 \u0635\u0641\u062D\u0627\u062A \u0627\u0644\u0637\u0628\u0627\u0639\u0629", children: [
-          "\u0639\u0631\u0636 ",
-          page,
-          " \u0645\u0646 ",
-          count
-        ] }),
-        /* @__PURE__ */ jsx2("button", { type: "button", "aria-label": "\u0627\u0644\u0645\u0642\u0637\u0639 \u0627\u0644\u062A\u0627\u0644\u064A", title: "\u0627\u0644\u0645\u0642\u0637\u0639 \u0627\u0644\u062A\u0627\u0644\u064A", disabled: page >= count, onClick: () => setPageTo(page + 1), children: /* @__PURE__ */ jsx2(ChevronLeft, { className: "h-4 w-4" }) }),
-        /* @__PURE__ */ jsx2("button", { type: "button", "aria-label": "\u0646\u0647\u0627\u064A\u0629 \u0627\u0644\u0643\u0634\u0641", title: "\u0646\u0647\u0627\u064A\u0629 \u0627\u0644\u0643\u0634\u0641", disabled: page >= count, onClick: () => setPageTo(count), children: /* @__PURE__ */ jsx2(ChevronsLeft, { className: "h-4 w-4" }) }),
-        /* @__PURE__ */ jsx2("button", { type: "button", "aria-label": "\u062A\u0643\u0628\u064A\u0631 \u0627\u0644\u0645\u0639\u0627\u064A\u0646\u0629", title: "\u062A\u0643\u0628\u064A\u0631 \u0627\u0644\u0645\u0639\u0627\u064A\u0646\u0629", disabled: zoom >= 1.6, onClick: () => setZoom((value) => Math.min(1.6, +(value + 0.1).toFixed(2))), children: /* @__PURE__ */ jsx2(ZoomIn, { className: "h-4 w-4" }) }),
-        /* @__PURE__ */ jsx2("button", { type: "button", "aria-label": "\u062A\u0635\u063A\u064A\u0631 \u0627\u0644\u0645\u0639\u0627\u064A\u0646\u0629", title: "\u062A\u0635\u063A\u064A\u0631 \u0627\u0644\u0645\u0639\u0627\u064A\u0646\u0629", disabled: zoom <= 0.8, onClick: () => setZoom((value) => Math.max(0.8, +(value - 0.1).toFixed(2))), children: /* @__PURE__ */ jsx2(ZoomOut, { className: "h-4 w-4" }) })
-      ] }),
-      toolbar
-    ),
-    /* @__PURE__ */ jsx2("div", { className: "reports-live-viewport", ref: viewportRef, children: /* @__PURE__ */ jsx2("div", { className: "reports-live-content", ref: contentRef, style: { zoom }, dir: "rtl", children }) })
-  ] });
-};
-
 // src/components/useReportsSidebarFit.ts
-import { useLayoutEffect as useLayoutEffect2, useRef as useRef2 } from "react";
+import { useLayoutEffect as useLayoutEffect3, useRef as useRef3 } from "react";
 function useReportsSidebarFit() {
-  const sidebarRef = useRef2(null);
-  const sidebarContentRef = useRef2(null);
-  useLayoutEffect2(() => {
+  const sidebarRef = useRef3(null);
+  const sidebarContentRef = useRef3(null);
+  useLayoutEffect3(() => {
     const sidebar = sidebarRef.current;
     const content = sidebarContentRef.current;
-    const grid = sidebar?.parentElement;
-    if (!sidebar || !content || !grid) return;
-    let frame = 0;
-    const measure = () => {
-      frame = 0;
-      const computed = getComputedStyle(sidebar);
-      const padding = parseFloat(computed.paddingTop || "0") + parseFloat(computed.paddingBottom || "0");
-      const headerHeight = sidebar.querySelector(".reports-dashboard-header")?.offsetHeight || 0;
-      const availableHeight = Math.max(160, grid.clientHeight - padding - headerHeight - 9);
-      sidebar.dataset.density = "compact";
-      content.style.zoom = "1";
-      content.style.width = "100%";
-      content.style.transform = "";
-      const unscaledHeight = Math.max(1, content.scrollHeight);
-      let ratio = Math.min(1, availableHeight / unscaledHeight);
-      content.style.zoom = String(ratio);
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const actualHeight = content.getBoundingClientRect().height;
-        if (actualHeight <= availableHeight + 1) break;
-        ratio *= availableHeight / actualHeight;
-        content.style.zoom = String(ratio);
-      }
-    };
-    const schedule = () => {
-      if (frame) cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(measure);
-    };
-    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
-    resize?.observe(grid);
-    const mutation = typeof MutationObserver === "function" ? new MutationObserver(schedule) : null;
-    mutation?.observe(content, { childList: true, characterData: true, subtree: true });
-    window.addEventListener("resize", schedule);
-    document.fonts?.ready?.then(schedule).catch(() => void 0);
-    schedule();
-    return () => {
-      if (frame) cancelAnimationFrame(frame);
-      resize?.disconnect();
-      mutation?.disconnect();
-      window.removeEventListener("resize", schedule);
-    };
+    if (!sidebar || !content) return;
+    sidebar.dataset.density = "readable";
+    content.style.zoom = "1";
+    content.style.width = "100%";
+    content.style.transform = "";
   }, []);
   return { sidebarRef, sidebarContentRef };
 }
@@ -376,12 +1929,6 @@ import {
   Image as ImageIcon,
   X as X2
 } from "lucide-react";
-
-// src/utils/invoiceStatusUtils.ts
-function isInvoiceAccountingEligible(status) {
-  if (!status) return true;
-  return status === "new" || status === "ready" || status === "delivered";
-}
 
 // src/utils/subCustomerIdentity.ts
 function normalizeSubCustomerName(input) {
@@ -467,6 +2014,11 @@ function generateAccountStatement(params) {
     debtClearings = []
   } = params;
   const allTx = [];
+  const supplierMode = party.type === "supplier" || params.supplierHierarchy === true;
+  const children = subCustomers.filter((p) => p.type === "supplier" && p.isSubCustomer && p.parentPartyId === party.id);
+  const supplierTargets = supplierMode ? subCustomerId === "all" ? [party, ...children] : subCustomerId ? children.filter((p) => p.id === subCustomerId) : [party] : [];
+  const supplierIds = new Set(supplierTargets.map((p) => p.id));
+  const directParty = (id) => supplierMode ? supplierIds.has(id || "") : id === party.id;
   const targetSubCustObj = subCustomerId && subCustomerId !== "all" ? subCustomers.find((s) => s.id === subCustomerId || s.code === subCustomerId) || (party.isSubCustomer ? party : null) : party.isSubCustomer ? party : null;
   const targetSubCustName = targetSubCustObj?.name?.trim().toLowerCase();
   const matchesSubCust = (invSubCustId, invSubCustName, customText) => {
@@ -483,6 +2035,7 @@ function generateAccountStatement(params) {
   if (initBalType === "credit") {
     initialBal = -Math.abs(initialBal);
   }
+  if (supplierMode) initialBal = supplierTargets.reduce((n, p) => n + (p.openingBalanceType === "credit" ? -Math.abs(Number(p.openingBalance || 0)) : Number(p.openingBalance || 0)), 0);
   invoices.forEach((inv) => {
     if (!isConfirmedSalesInvoice(inv)) return;
     if (!isInvoiceAccountingEligible(inv.workflowStatus)) {
@@ -492,7 +2045,7 @@ function generateAccountStatement(params) {
     const linkedParentId = subCustomerParentId(party);
     const belongsToParent = party.isSubCustomer && Boolean(linkedParentId) && invoiceParentCustomerId(inv) === linkedParentId;
     const sameWalkInName = belongsToParent && normalizeSubCustomerName(getInvoiceSubCustomerName(inv)) === normalizeSubCustomerName(party.name);
-    const isTarget = party.isSubCustomer ? belongsToParent && (inv.subCustomerId === party.id || sameWalkInName) : isMainCustMatch && matchesSubCust(inv.subCustomerId, inv.subCustomerName, inv.customCustomerText);
+    const isTarget = supplierMode ? (inv.counterpartyType === "supplier" || !inv.counterpartyType) && directParty(inv.counterpartyId || inv.customerId) : party.isSubCustomer ? belongsToParent && (inv.subCustomerId === party.id || sameWalkInName) : isMainCustMatch && matchesSubCust(inv.subCustomerId, inv.subCustomerName, inv.customCustomerText);
     if (isTarget) {
       const subCustNote = !party.isSubCustomer && (inv.subCustomerName || inv.customCustomerText) ? ` [\u0627\u0644\u0632\u0628\u0648\u0646 \u0627\u0644\u0641\u0631\u0639\u064A: ${inv.subCustomerName || inv.customCustomerText}]` : "";
       const itemsDetail = (inv.items || []).map((it) => {
@@ -506,7 +2059,7 @@ function generateAccountStatement(params) {
           total: it.total,
           length: it.length,
           width: it.width,
-          count: it.count || 1,
+          count: it.count,
           hasDimensions: itAny.hasDimensions,
           unitCalculationType: itAny.unitCalculationType,
           discount: it.discount || 0,
@@ -547,12 +2100,12 @@ function generateAccountStatement(params) {
         allTx.push({
           id: `${inv.id}-pmt`,
           date: inv.date,
-          refNum: `PAY-${inv.invoiceNumber}`,
+          refNum: inv.invoiceNumber,
           createdAt: inv.createdAt,
           sourceInvoiceId: inv.id,
           type: "receipt",
           category: "receipt",
-          typeLabel: "\u0633\u0646\u062F \u0642\u0628\u0636",
+          typeLabel: "\u062F\u0641\u0639\u0629 \u0636\u0645\u0646 \u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0628\u064A\u0639\u0627\u062A",
           description: `\u0633\u062F\u0627\u062F \u0642\u064A\u0645\u0629 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 (${pmtMethodLabel})`,
           paymentMethod: inv.paymentMethod,
           paymentMethodLabel: pmtMethodLabel,
@@ -565,7 +2118,7 @@ function generateAccountStatement(params) {
     }
   });
   printOrders.forEach((job) => {
-    if (job.customerId === party.id) {
+    if (directParty(job.customerId)) {
       if (job.status !== "delivered") {
         return;
       }
@@ -599,7 +2152,7 @@ function generateAccountStatement(params) {
       });
       if (job.depositPaid > 0) {
         const hasMatchingVoucher = vouchers.some(
-          (v) => v.partyId === party.id && (v.voucherNumber === `DEP-${job.orderNumber}` || v.description && v.description.includes(job.orderNumber))
+          (v) => directParty(v.partyId) && (v.voucherNumber === `DEP-${job.orderNumber}` || v.description && v.description.includes(job.orderNumber))
         );
         if (!hasMatchingVoucher) {
           allTx.push({
@@ -620,13 +2173,17 @@ function generateAccountStatement(params) {
     }
   });
   purchases.forEach((pur) => {
-    if (pur.supplierId === party.id) {
+    if (pur.counterpartyType !== "employee" && directParty(pur.counterpartyId || pur.supplierId)) {
       const purItems = (pur.items || []).map((it) => ({
         itemName: it.itemName,
         quantity: it.quantity,
         unitPrice: it.unitPrice,
         total: it.total,
-        count: 1,
+        length: it.length,
+        width: it.width,
+        count: it.count,
+        hasDimensions: it.hasDimensions,
+        unitCalculationType: it.unitCalculationType,
         discount: 0,
         notes: it.notes || it.description,
         unit: it.unit
@@ -648,20 +2205,20 @@ function generateAccountStatement(params) {
         totalAmount: pur.totalAmount,
         items: purItems,
         debit: 0,
-        credit: pur.baseTotalAmount || pur.totalAmount
+        credit: pur.baseTotalAmount ?? pur.totalAmount * (pur.exchangeRate || 1)
       });
-      const paidInPur = pur.basePaidAmount !== void 0 ? pur.basePaidAmount : pur.paidAmount || 0;
+      const paidInPur = Math.max(0, Number(((pur.basePaidAmount ?? (pur.paidAmount || 0) * (pur.exchangeRate || 1)) - Number(pur.paymentVoucherTotalBase || 0)).toFixed(2)));
       if (paidInPur > 0) {
         allTx.push({
           id: `${pur.id}-pmt`,
           date: pur.date,
-          refNum: `DISB-${pur.invoiceNumber}`,
+          refNum: pur.invoiceNumber,
           createdAt: pur.createdAt,
           sourceInvoiceId: pur.id,
           type: "payment",
           category: "disbursement",
-          typeLabel: "\u0633\u0646\u062F \u0635\u0631\u0641",
-          description: `\u0633\u062F\u0627\u062F \u0645\u0633\u062F\u062F \u0644\u0644\u0645\u0648\u0631\u062F (${pur.paymentMethod === "cash" ? "\u0646\u0642\u062F\u0627\u064B" : "\u062A\u062D\u0648\u064A\u0644 \u0628\u0646\u0643\u064A"})`,
+          typeLabel: "\u062F\u0641\u0639\u0629 \u0636\u0645\u0646 \u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0634\u062A\u0631\u064A\u0627\u062A",
+          description: `\u0633\u062F\u0627\u062F \u0642\u064A\u0645\u0629 \u0645\u0634\u062A\u0631\u064A\u0627\u062A \u0644\u0644\u0637\u0631\u0641 (${pur.paymentMethod === "cash" ? "\u0646\u0642\u062F\u0627\u064B" : "\u062A\u062D\u0648\u064A\u0644 \u0628\u0646\u0643\u064A"})`,
           paymentMethod: pur.paymentMethod,
           paymentMethodLabel: pur.paymentMethod === "cash" ? "\u0646\u0642\u062F\u0627\u064B (\u0627\u0644\u0635\u0646\u062F\u0648\u0642)" : "\u062A\u062D\u0648\u064A\u0644 \u0628\u0646\u0643\u064A",
           voucherNotes: pur.notes,
@@ -672,7 +2229,7 @@ function generateAccountStatement(params) {
     }
   });
   purchaseReturns.forEach((ret) => {
-    if (ret.supplierId === party.id) {
+    if (ret.counterpartyType !== "employee" && directParty(ret.counterpartyId || ret.supplierId)) {
       allTx.push({
         id: ret.id,
         date: ret.date,
@@ -681,17 +2238,17 @@ function generateAccountStatement(params) {
         type: "purchase_return",
         category: "receipt",
         typeLabel: "\u0645\u0631\u062F\u0648\u062F\u0627\u062A \u0645\u0634\u062A\u0631\u064A\u0627\u062A",
-        description: `\u0645\u0631\u062A\u062C\u0639 \u062E\u0627\u0645\u0627\u062A \u0644\u0644\u0645\u0648\u0631\u062F (${ret.items.map((i) => `${i.itemName} \xD7 ${i.quantity}`).join("\u060C ")})${ret.notes ? ` - ${ret.notes}` : ""}`,
+        description: `\u0645\u0631\u062A\u062C\u0639 \u062E\u0627\u0645\u0627\u062A \u0644\u0644\u0637\u0631\u0641 (${ret.items.map((i) => `${i.itemName} \xD7 ${i.quantity}`).join("\u060C ")})${ret.notes ? ` - ${ret.notes}` : ""}`,
         invoiceNotes: ret.notes,
         subtotal: ret.totalAmount,
         totalAmount: ret.totalAmount,
-        debit: ret.totalAmount,
-        credit: 0
+        debit: ret.baseTotalAmount ?? ret.totalAmount * (ret.exchangeRate || 1),
+        credit: ret.counterpartyType && ret.settlementType !== "credit_balance" ? ret.baseTotalAmount ?? ret.totalAmount * (ret.exchangeRate || 1) : 0
       });
     }
   });
   salesReturns.forEach((ret) => {
-    if (ret.customerId === party.id) {
+    if (directParty(ret.customerId)) {
       allTx.push({
         id: ret.id,
         date: ret.date,
@@ -714,17 +2271,16 @@ function generateAccountStatement(params) {
           total: it.total,
           notes: it.reason
         })),
-        debit: 0,
-        credit: ret.totalAmount
+        debit: ret.postingVersion === 2 && ret.settlementType !== "credit_balance" ? ret.baseTotalAmount ?? ret.totalAmount * (ret.exchangeRate || 1) : 0,
+        credit: ret.postingVersion === 2 ? ret.baseTotalAmount ?? ret.totalAmount * (ret.exchangeRate || 1) : ret.totalAmount
       });
     }
   });
-  vouchers.forEach((vch) => {
-    if (vch.id.startsWith("vch-inv-") || vch.id.startsWith("vch-pur-")) {
-      return;
-    }
-    const matchesVchSubCust = !subCustomerId || subCustomerId === "all" ? true : vch.partyId === subCustomerId || targetSubCustObj && vch.partyId === targetSubCustObj.id || targetSubCustName && vch.partyName && vch.partyName.trim().toLowerCase().includes(targetSubCustName) || targetSubCustName && vch.description && vch.description.trim().toLowerCase().includes(targetSubCustName) || targetSubCustName && vch.subCustomerName && vch.subCustomerName.trim().toLowerCase().includes(targetSubCustName);
-    const isTarget = party.isSubCustomer ? vch.partyId === party.id || vch.description && vch.description.includes(party.name) || vch.partyName && vch.partyName.includes(party.name) : vch.partyId === party.id && matchesVchSubCust;
+  independentVouchers(vouchers).forEach((vch) => {
+    const subTarget = party.isSubCustomer ? party : targetSubCustObj;
+    const parentId = party.isSubCustomer ? subCustomerParentId(party) : party.id;
+    const matchSub = !!subTarget && (vch.partyId === subTarget.id || vch.partyId === parentId && (vch.subCustomerId ? vch.subCustomerId === subTarget.id : !!vch.subCustomerName && normalizeSubCustomerName(vch.subCustomerName) === normalizeSubCustomerName(subTarget.name)));
+    const isTarget = supplierMode ? directParty(vch.partyId) : party.isSubCustomer ? matchSub : vch.partyId === party.id && (!subCustomerId || subCustomerId === "all" || matchSub);
     if (isTarget) {
       const vchNote = vch.notes || vch.description;
       const treasuryCode = vch.treasuryAccountCode || vch.accountCode;
@@ -736,17 +2292,18 @@ function generateAccountStatement(params) {
       if (vch.type === "receipt") {
         const cashBase = Number(vch.baseAmount ?? vch.amount);
         const rebateBase = Number(vch.baseDiscountAmount ?? Number(vch.discountAmount || 0) * Number(vch.exchangeRate || 1));
-        const receiptCredit = Number((cashBase + rebateBase).toFixed(2));
+        const receiptCredit = Number((Number(vch.receivableReliefBase ?? cashBase) + rebateBase).toFixed(2));
         allTx.push({
           id: vch.id,
           date: vch.date,
-          refNum: vch.voucherNumber,
+          refNum: displayVoucherNumber(vch, vouchers),
           createdAt: vch.createdAt,
           type: "receipt",
           category: "receipt",
           typeLabel: "\u0633\u0646\u062F \u0642\u0628\u0636",
           description: vch.description || "\u0633\u0646\u062F \u0642\u0628\u0636 \u0648\u062A\u062D\u0635\u064A\u0644 \u062F\u0641\u0639\u0629 \u0645\u0646 \u0627\u0644\u0639\u0645\u064A\u0644",
           voucherNotes: vchNote,
+          paymentNotes: vch.paymentNotes || vch.transferReference || "",
           paymentMethod: vch.paymentMethod,
           paymentMethodLabel,
           receiptAmount: cashBase,
@@ -766,7 +2323,7 @@ function generateAccountStatement(params) {
         allTx.push({
           id: vch.id,
           date: vch.date,
-          refNum: vch.voucherNumber,
+          refNum: displayVoucherNumber(vch, vouchers),
           createdAt: vch.createdAt,
           type: "payment",
           category: "disbursement",
@@ -781,15 +2338,49 @@ function generateAccountStatement(params) {
           transferReference: vch.transferReference,
           accountCode: vch.treasuryAccountCode || vch.accountCode,
           subCustomerName: vch.subCustomerName,
-          debit: vch.amount,
+          debit: Number(((vch.payableReliefBase ?? vch.baseAmount ?? vch.amount) + Number(vch.baseDiscountAmount ?? Number(vch.discountAmount || 0) * Number(vch.exchangeRate || 1))).toFixed(2)),
           credit: 0
         });
       }
     }
   });
+  journalEntries.filter((e) => e.referenceType === "cheque").forEach((entry) => {
+    const customerChequeLine = entry.lines.filter((l) => l.accountCode === "1201");
+    const supplierChequeLine = entry.lines.filter((l) => l.accountCode === "2101");
+    const relevant = supplierMode ? supplierChequeLine : customerChequeLine;
+    relevant.forEach((line, lIdx) => {
+      const entityLine = line;
+      const who = entityLine.counterpartyId;
+      const inScope = supplierMode ? directParty(who) : party.isSubCustomer ? who === party.id : subCustomerId && subCustomerId !== "all" ? who === subCustomerId : who === party.id || subCustomerId === "all" && subCustomers.some((p) => p.id === who && subCustomerParentId(p) === party.id);
+      if (!who || !inScope) return;
+      const raw = entry;
+      const partyRate = supplierMode && raw.endorsementExchangeRate ? raw.endorsementExchangeRate : raw.exchangeRate ?? 1;
+      const movementBase = Number(line.debit || 0) + Number(line.credit || 0);
+      const ref = entry.entryNumber.replace(/^JE-/, "").replace(/-\d{2}$/, "");
+      allTx.push({
+        id: entry.id + "-" + who + "-" + lIdx,
+        date: entry.date,
+        refNum: ref,
+        createdAt: entry.createdAt,
+        type: "journal",
+        category: line.debit > 0 ? supplierMode ? "disbursement" : "withdrawal" : "receipt",
+        typeLabel: line.debit > 0 ? "\u062A\u0633\u0648\u064A\u0629 \u0634\u064A\u0643 / \u0625\u0639\u0627\u062F\u0629 \u0630\u0645\u0629" : "\u0627\u0633\u062A\u0644\u0627\u0645 \u0623\u0648 \u0631\u062C\u0648\u0639 \u0634\u064A\u0643",
+        description: entry.description + (raw.currency && Number.isFinite(raw.amount) ? " \u2014 \u0645\u0628\u0644\u063A \u0627\u0644\u0634\u064A\u0643 \u0627\u0644\u0623\u0635\u0644\u064A: " + raw.amount + " " + raw.currency + "\u060C \u0633\u0639\u0631 \u062D\u0631\u0643\u0629 \u0627\u0644\u0637\u0631\u0641: " + partyRate + " \u0634\u064A\u0643\u0644 \u0644\u0643\u0644 \u0648\u062D\u062F\u0629" : ""),
+        voucherNotes: "\u062D\u0631\u0643\u0629 \u0634\u064A\u0643 \u0645\u0648\u062B\u0642\u0629: " + entry.entryNumber + (raw.currency && Number.isFinite(raw.amount) ? " | \u0645\u0628\u0644\u063A \u062D\u0631\u0643\u0629 \u0647\u0630\u0627 \u0627\u0644\u0637\u0631\u0641: " + movementBase + " \u20AA" : ""),
+        paymentMethod: "cheque",
+        paymentMethodLabel: "\u0634\u064A\u0643 \u2014 \u062F\u0641\u062A\u0631 \u0627\u0644\u0634\u064A\u0643\u0627\u062A",
+        chequeNumber: raw.chequeNumber,
+        accountCode: line.accountCode,
+        debit: Number(line.debit || 0),
+        credit: Number(line.credit || 0)
+      });
+    });
+  });
   journalEntries.filter((e) => !e.referenceType || e.referenceType === "manual").forEach((entry) => {
     entry.lines.forEach((line, lIdx) => {
-      const isMatch = line.description && line.description.includes(party.name) || entry.description && entry.description.includes(party.name) || line.accountName && line.accountName.includes(party.name);
+      const supplierCounterparty = line.counterpartyId;
+      const nameMatch = (name) => !!name && (line.description && line.description.includes(name) || entry.description && entry.description.includes(name) || line.accountName && line.accountName.includes(name));
+      const isMatch = supplierMode ? supplierCounterparty ? directParty(supplierCounterparty) : supplierTargets.some((p) => nameMatch(p.name)) : nameMatch(party.name);
       if (isMatch) {
         allTx.push({
           id: `${entry.id}-${lIdx}`,
@@ -808,8 +2399,14 @@ function generateAccountStatement(params) {
       }
     });
   });
-  debtClearings.forEach((clr) => {
-    if (clr.customerId === party.id) {
+  const clearingLegMatches = (parentId, subId) => {
+    if (supplierMode) return directParty(subId || parentId);
+    if (party.isSubCustomer) return subId ? subId === party.id && parentId === subCustomerParentId(party) : parentId === party.id;
+    if (parentId !== party.id) return false;
+    return !subCustomerId || subCustomerId === "all" || subId === (targetSubCustObj?.id || subCustomerId);
+  };
+  businessClearings(debtClearings).forEach((clr) => {
+    if (clearingLegMatches(clr.customerId, clr.creditSubCustomerId) && clr.creditPartyType !== "employee" && clr.creditPartyType !== "expense") {
       allTx.push({
         id: `${clr.id}-cust`,
         date: clr.date,
@@ -817,16 +2414,17 @@ function generateAccountStatement(params) {
         createdAt: clr.createdAt,
         type: "clearance",
         category: "receipt",
-        typeLabel: "\u0645\u0642\u0627\u0635\u0629 \u062D\u0633\u0627\u0628\u0627\u062A (\u0642\u0628\u0636 / \u062A\u0633\u0648\u064A\u0629 \u062F\u0627\u0626\u0646\u0629)",
-        description: `\u0645\u0642\u0627\u0635\u0629 \u062A\u0633\u0648\u064A\u0629 \u0645\u0639 \u0627\u0644\u0645\u0648\u0631\u062F: ${clr.supplierName} - ${clr.reason || "\u062A\u0633\u0648\u064A\u0629 \u0623\u0631\u0635\u062F\u0629 \u0645\u062A\u0628\u0627\u062F\u0644\u0629"}`,
+        typeLabel: "\u0645\u0642\u0627\u0635\u0629",
+        description: `\u0645\u0642\u0627\u0635\u0629 \u062A\u0633\u0648\u064A\u0629 \u0645\u0639 ${clr.supplierName} - ${clr.reason || "\u062A\u0633\u0648\u064A\u0629 \u0623\u0631\u0635\u062F\u0629 \u0645\u062A\u0628\u0627\u062F\u0644\u0629"}`,
         voucherNotes: clr.notes,
-        counterPartyName: clr.supplierName,
+        counterPartyName: clr.supplierName + (clr.debitSubCustomerName ? " / " + clr.debitSubCustomerName : ""),
+        subCustomerName: clr.creditSubCustomerName,
         reason: clr.reason,
         debit: 0,
         credit: clr.amount
       });
     }
-    if (clr.supplierId === party.id) {
+    if (clearingLegMatches(clr.supplierId, clr.debitSubCustomerId) && clr.debitPartyType !== "employee" && clr.debitPartyType !== "expense") {
       allTx.push({
         id: `${clr.id}-supp`,
         date: clr.date,
@@ -834,10 +2432,11 @@ function generateAccountStatement(params) {
         createdAt: clr.createdAt,
         type: "clearance",
         category: "disbursement",
-        typeLabel: "\u0645\u0642\u0627\u0635\u0629 \u062D\u0633\u0627\u0628\u0627\u062A (\u0635\u0631\u0641 / \u062A\u0633\u0648\u064A\u0629 \u0645\u062F\u064A\u0646\u0629)",
-        description: `\u0645\u0642\u0627\u0635\u0629 \u062A\u0633\u0648\u064A\u0629 \u0645\u0639 \u0627\u0644\u0639\u0645\u064A\u0644: ${clr.customerName} - ${clr.reason || "\u062A\u0633\u0648\u064A\u0629 \u0623\u0631\u0635\u062F\u0629 \u0645\u062A\u0628\u0627\u062F\u0644\u0629"}`,
+        typeLabel: "\u0645\u0642\u0627\u0635\u0629",
+        description: `\u0645\u0642\u0627\u0635\u0629 \u062A\u0633\u0648\u064A\u0629 \u0645\u0639 ${clr.customerName} - ${clr.reason || "\u062A\u0633\u0648\u064A\u0629 \u0623\u0631\u0635\u062F\u0629 \u0645\u062A\u0628\u0627\u062F\u0644\u0629"}`,
         voucherNotes: clr.notes,
-        counterPartyName: clr.customerName,
+        counterPartyName: clr.customerName + (clr.creditSubCustomerName ? " / " + clr.creditSubCustomerName : ""),
+        subCustomerName: clr.debitSubCustomerName,
         reason: clr.reason,
         debit: clr.amount,
         credit: 0
@@ -882,6 +2481,7 @@ function generateAccountStatement(params) {
       description: tx.description,
       invoiceNotes: tx.invoiceNotes,
       voucherNotes: tx.voucherNotes,
+      paymentNotes: tx.paymentNotes,
       subtotal: tx.subtotal,
       discountTotal: tx.discountTotal,
       discountAmount: tx.discountTotal,
@@ -950,7 +2550,7 @@ function generateEmployeeStatement(params) {
     debtClearings = []
   } = params;
   const allTx = [];
-  const approvedPayrolls = payrollSheets.filter((sheet) => sheet.status === "approved");
+  const approvedPayrolls = payrollSheets.filter((sheet) => sheet.status === "approved" || sheet.status === "reversed");
   const approvedPayrollIds = new Set(approvedPayrolls.map((sheet) => sheet.id));
   const approvedPayrollVoucherNumbers = new Set(
     approvedPayrolls.map((sheet) => sheet.voucherNumber).filter(Boolean)
@@ -1029,7 +2629,7 @@ function generateEmployeeStatement(params) {
     if (adv.status !== "cancelled" && adv.disbursedImmediately) {
       const matches = isMatched(adv.employeeId, adv.employeeName, adv.reason) || adv.employeeId === empId;
       if (matches) {
-        const exists = allTx.some((t) => t.id === adv.id || t.date === adv.date && t.advance === adv.amount);
+        const exists = allTx.some((t) => t.id === adv.id || (adv.voucherNumber ? t.refNum === adv.voucherNumber : adv.employeePostingVersion !== 3 && t.date === adv.date && t.advance === adv.amount));
         if (!exists) {
           allTx.push({
             id: adv.id,
@@ -1087,8 +2687,9 @@ function generateEmployeeStatement(params) {
       });
     }
   });
-  vouchers.forEach((vch) => {
-    const matches = isMatched(vch.partyId, vch.partyName, vch.description, vch.employeeId);
+  independentVouchers(vouchers).forEach((vch) => {
+    if (vch.relatedDocType === "payroll" || vch.relatedDocType === "payroll_reversal") return;
+    const matches = vch.partyType ? vch.partyType === "employee" && (vch.employeeId || vch.partyId) === empId : isMatched(vch.partyId, vch.partyName, vch.description, vch.employeeId);
     if (!matches) return;
     const alreadyLogged = allTx.some((t) => t.id === vch.id || t.refNum && t.refNum === vch.voucherNumber);
     if (alreadyLogged) return;
@@ -1098,7 +2699,7 @@ function generateEmployeeStatement(params) {
         allTx.push({
           id: vch.id,
           date: vch.date,
-          refNum: vch.voucherNumber,
+          refNum: displayVoucherNumber(vch, vouchers),
           type: "advance",
           typeLabel: "\u0633\u0644\u0641\u0629 \u0646\u0642\u062F\u064A\u0629 (\u0633\u0646\u062F \u0635\u0631\u0641)",
           description: vch.description || `\u0633\u0646\u062F \u0635\u0631\u0641 \u0633\u0644\u0641\u0629 \u0644\u0644\u0645\u0648\u0638\u0641 ${empName}`,
@@ -1111,7 +2712,7 @@ function generateEmployeeStatement(params) {
         allTx.push({
           id: vch.id,
           date: vch.date,
-          refNum: vch.voucherNumber,
+          refNum: displayVoucherNumber(vch, vouchers),
           type: "payment_disbursement",
           typeLabel: "\u0633\u0646\u062F \u0635\u0631\u0641",
           description: vch.description || `\u0633\u0646\u062F \u0635\u0631\u0641 \u0644\u0644\u0645\u0648\u0638\u0641 ${empName}`,
@@ -1125,7 +2726,7 @@ function generateEmployeeStatement(params) {
       allTx.push({
         id: vch.id,
         date: vch.date,
-        refNum: vch.voucherNumber,
+        refNum: displayVoucherNumber(vch, vouchers),
         type: "receipt",
         typeLabel: "\u0633\u0646\u062F \u0642\u0628\u0636 (\u062A\u0633\u062F\u064A\u062F/\u0625\u064A\u062F\u0627\u0639)",
         description: vch.description || `\u0633\u0646\u062F \u0642\u0628\u0636 \u0627\u0633\u062A\u0644\u0627\u0645 \u0645\u0627\u0644\u064A \u0645\u0646 \u0627\u0644\u0645\u0648\u0638\u0641 ${empName}`,
@@ -1153,6 +2754,8 @@ function generateEmployeeStatement(params) {
         length: it.length,
         width: it.width,
         count: it.count,
+        hasDimensions: it.hasDimensions,
+        unitCalculationType: it.unitCalculationType,
         discount: it.discount,
         unit: it.unit,
         notes: it.notes,
@@ -1188,7 +2791,7 @@ function generateEmployeeStatement(params) {
         allTx.push({
           id: `${inv.id}-pmt`,
           date: inv.date,
-          refNum: `PAY-${inv.invoiceNumber}`,
+          refNum: inv.invoiceNumber,
           type: "receipt",
           typeLabel: "\u0633\u062F\u0627\u062F \u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0628\u064A\u0639\u0627\u062A",
           description: `\u0633\u062F\u0627\u062F \u0641\u0648\u0631\u064A \u0639\u0644\u0649 \u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0628\u064A\u0639\u0627\u062A ${inv.invoiceNumber} (${inv.paymentMethod === "cash" ? "\u0646\u0642\u062F\u0627\u064B" : "\u062A\u062D\u0648\u064A\u0644"})`,
@@ -1209,6 +2812,8 @@ function generateEmployeeStatement(params) {
         length: it.length,
         width: it.width,
         count: it.count,
+        hasDimensions: it.hasDimensions,
+        unitCalculationType: it.unitCalculationType,
         discount: it.discount,
         unit: it.unit,
         notes: it.notes,
@@ -1242,7 +2847,7 @@ function generateEmployeeStatement(params) {
     }
   });
   purchases.forEach((p) => {
-    const isLinked = isMatched(p.supplierId, p.supplierName, p.notes, p.employeeId);
+    const isLinked = p.counterpartyType ? p.counterpartyType === "employee" && (p.counterpartyId || p.employeeId) === empId : isMatched(p.supplierId, p.supplierName, p.notes, p.employeeId);
     if (!isLinked) return;
     const desc = p.notes || "";
     const mappedItems = (p.items || []).map((it) => ({
@@ -1252,6 +2857,11 @@ function generateEmployeeStatement(params) {
       quantity: it.quantity,
       unitPrice: it.unitPrice,
       total: it.total,
+      length: it.length,
+      width: it.width,
+      count: it.count,
+      hasDimensions: it.hasDimensions,
+      unitCalculationType: it.unitCalculationType,
       unit: it.unit || "",
       notes: it.notes || "",
       imageThumbnail: it.imageThumbnail || ""
@@ -1263,7 +2873,7 @@ function generateEmployeeStatement(params) {
       type: "purchase",
       typeLabel: "\u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0634\u062A\u0631\u064A\u0627\u062A / \u062A\u0648\u0631\u064A\u062F",
       description: desc,
-      entitlement: p.totalAmount,
+      entitlement: p.baseTotalAmount ?? p.totalAmount * (p.exchangeRate || 1),
       advance: 0,
       deduction: 0,
       disbursement: 0,
@@ -1271,23 +2881,24 @@ function generateEmployeeStatement(params) {
       invoiceNotes: p.notes,
       items: mappedItems
     });
-    if ((p.paidAmount || 0) > 0) {
+    const purchasePaid = p.basePaidAmount ?? (p.paidAmount || 0) * (p.exchangeRate || 1);
+    if (purchasePaid > 0) {
       allTx.push({
         id: `${p.id}-pmt`,
         date: p.date,
-        refNum: `PAY-${p.invoiceNumber}`,
+        refNum: p.invoiceNumber,
         type: "payment_disbursement",
         typeLabel: "\u0633\u062F\u0627\u062F \u0642\u064A\u0645\u0629 \u0645\u0634\u062A\u0631\u064A\u0627\u062A \u0644\u0644\u0645\u0648\u0638\u0641",
         description: `\u0633\u062F\u0627\u062F \u0648\u0635\u0631\u0641 \u0642\u064A\u0645\u0629 \u0645\u0634\u062A\u0631\u064A\u0627\u062A ${p.invoiceNumber}`,
         entitlement: 0,
         advance: 0,
         deduction: 0,
-        disbursement: p.paidAmount
+        disbursement: purchasePaid
       });
     }
   });
   purchaseReturns.forEach((pr) => {
-    const isLinked = isMatched(pr.supplierId, pr.supplierName, pr.notes, pr.employeeId);
+    const isLinked = pr.counterpartyType ? pr.counterpartyType === "employee" && (pr.counterpartyId || pr.employeeId) === empId : isMatched(pr.supplierId, pr.supplierName, pr.notes, pr.employeeId);
     if (!isLinked) return;
     allTx.push({
       id: pr.id,
@@ -1296,9 +2907,9 @@ function generateEmployeeStatement(params) {
       type: "purchase",
       typeLabel: "\u0645\u0631\u062F\u0648\u062F\u0627\u062A \u0645\u0634\u062A\u0631\u064A\u0627\u062A",
       description: `\u0645\u0631\u062F\u0648\u062F\u0627\u062A \u0645\u0634\u062A\u0631\u064A\u0627\u062A \u0631\u0642\u0645 ${pr.returnNumber} - \u0625\u062C\u0645\u0627\u0644\u064A ${pr.totalAmount.toFixed(2)}`,
-      entitlement: 0,
+      entitlement: pr.counterpartyType && pr.settlementType !== "credit_balance" ? pr.baseTotalAmount ?? pr.totalAmount * (pr.exchangeRate || 1) : 0,
       advance: 0,
-      deduction: pr.totalAmount,
+      deduction: pr.baseTotalAmount ?? pr.totalAmount * (pr.exchangeRate || 1),
       disbursement: 0
     });
   });
@@ -1344,14 +2955,31 @@ function generateEmployeeStatement(params) {
       }
     });
   });
-  (debtClearings || []).forEach((dc) => {
+  businessClearings(debtClearings || []).forEach((dc) => {
+    if (dc.transferVersion === 2) {
+      const credit = dc.creditPartyType === "employee" && dc.customerId === empId;
+      const debit = dc.debitPartyType === "employee" && dc.supplierId === empId;
+      if (credit || debit) allTx.push({
+        id: dc.id,
+        date: dc.date,
+        refNum: dc.clearingNumber,
+        type: "debt_clearing",
+        typeLabel: "\u0645\u0642\u0627\u0635\u0629",
+        description: "\u0645\u0642\u0627\u0635\u0629 \u0645\u0639 " + (credit ? dc.supplierName : dc.customerName) + " - " + dc.reason,
+        entitlement: credit ? dc.amount : 0,
+        advance: 0,
+        deduction: 0,
+        disbursement: debit ? dc.amount : 0
+      });
+      return;
+    }
     if (isMatched(dc.customerId, dc.customerName, dc.reason) || isMatched(dc.supplierId, dc.supplierName, dc.reason)) {
       allTx.push({
         id: dc.id,
         date: dc.date,
         refNum: dc.clearingNumber || `DC-${dc.id.slice(0, 6)}`,
         type: "debt_clearing",
-        typeLabel: "\u062A\u0633\u0648\u064A\u0629 / \u0645\u0642\u0627\u0635\u0629 \u062D\u0633\u0627\u0628",
+        typeLabel: "\u0645\u0642\u0627\u0635\u0629",
         description: dc.reason || "\u062A\u0633\u0648\u064A\u0629 \u062D\u0633\u0627\u0628 \u0645\u0627\u0644\u064A \u0648\u0645\u0642\u0627\u0635\u0629",
         entitlement: dc.amount > 0 ? dc.amount : 0,
         advance: 0,
@@ -1365,8 +2993,8 @@ function generateEmployeeStatement(params) {
     const employeeAdvanceLines = (entry.lines || []).filter((line) => line.accountCode === "1104");
     if (!employeeAdvanceLines.length) return;
     if (allTx.some((tx) => tx.id === entry.id || tx.refNum === entry.entryNumber)) return;
-    const advanceDebit = employeeAdvanceLines.reduce((sum, line) => sum + Number(line.debit || 0), 0);
-    const advanceCredit = employeeAdvanceLines.reduce((sum, line) => sum + Number(line.credit || 0), 0);
+    const advanceDebit = employeeAdvanceLines.reduce((sum3, line) => sum3 + Number(line.debit || 0), 0);
+    const advanceCredit = employeeAdvanceLines.reduce((sum3, line) => sum3 + Number(line.credit || 0), 0);
     if (advanceDebit === 0 && advanceCredit === 0) return;
     allTx.push({
       id: entry.id,
@@ -1454,7 +3082,7 @@ function generateEmployeeStatement(params) {
 
 // src/components/common/PrintHeader.tsx
 import { Building2, MapPin, Hash } from "lucide-react";
-import { jsx as jsx3, jsxs as jsxs2 } from "react/jsx-runtime";
+import { jsx as jsx5, jsxs as jsxs4 } from "react/jsx-runtime";
 var PrintHeader = ({
   title,
   subtitle,
@@ -1492,8 +3120,8 @@ var PrintHeader = ({
     }
   }
   if (hasFullHeader) {
-    return /* @__PURE__ */ jsxs2("div", { className: `print-header w-full mb-2 print:mb-1.5 print:block ${className}`, "data-component": "print-header", children: [
-      /* @__PURE__ */ jsx3("div", { className: "w-full overflow-hidden rounded-lg border border-slate-200/60 print:border-none print:rounded-none bg-white", children: /* @__PURE__ */ jsx3(
+    return /* @__PURE__ */ jsxs4("div", { className: `print-header w-full mb-2 print:mb-1.5 print:block ${className}`, "data-component": "print-header", children: [
+      /* @__PURE__ */ jsx5("div", { className: "w-full overflow-hidden rounded-lg border border-slate-200/60 print:border-none print:rounded-none bg-white", children: /* @__PURE__ */ jsx5(
         "img",
         {
           src: headerImageUrl,
@@ -1501,77 +3129,77 @@ var PrintHeader = ({
           className: "w-full max-h-40 sm:max-h-48 md:max-h-56 object-contain object-center print:max-h-44 mx-auto block"
         }
       ) }),
-      (title || docNumber || docDate || badge || extraMeta || qrCode) && /* @__PURE__ */ jsxs2("div", { className: `mt-1 pt-1 pb-1 flex items-center justify-between gap-2 text-xs w-full ${showBorder ? "border-b-2 border-slate-900" : ""}`, children: [
-        /* @__PURE__ */ jsx3("div", { className: "w-1/3 text-right font-mono text-xs text-slate-900 font-bold truncate", children: docNumber && /* @__PURE__ */ jsxs2("div", { className: "inline-flex items-center gap-1", children: [
-          /* @__PURE__ */ jsx3("span", { className: "text-slate-600 font-sans font-semibold text-xs", children: "\u0627\u0644\u0631\u0642\u0645:" }),
-          /* @__PURE__ */ jsx3("strong", { className: "text-slate-950 font-black text-sm", children: docNumber })
+      (title || docNumber || docDate || badge || extraMeta || qrCode) && /* @__PURE__ */ jsxs4("div", { className: `mt-1 pt-1 pb-1 flex items-center justify-between gap-2 text-xs w-full ${showBorder ? "border-b-2 border-slate-900" : ""}`, children: [
+        /* @__PURE__ */ jsx5("div", { className: "w-1/3 text-right font-mono text-xs text-slate-900 font-bold truncate", children: docNumber && /* @__PURE__ */ jsxs4("div", { className: "inline-flex items-center gap-1", children: [
+          /* @__PURE__ */ jsx5("span", { className: "text-slate-600 font-sans font-semibold text-xs", children: "\u0627\u0644\u0631\u0642\u0645:" }),
+          /* @__PURE__ */ jsx5("strong", { className: "text-slate-950 font-black text-sm", children: docNumber })
         ] }) }),
-        /* @__PURE__ */ jsxs2("div", { className: "w-1/3 flex flex-col justify-center items-center", children: [
-          title && /* @__PURE__ */ jsx3("div", { className: "bg-[#2b3a67] text-white border-2 border-[#2b3a67] font-black text-xs sm:text-sm px-6 py-0.5 rounded-xl text-center whitespace-nowrap inline-block tracking-wide shadow-xs", children: title }),
-          badge && /* @__PURE__ */ jsx3("span", { className: `px-2 py-0.5 rounded text-[10px] font-bold mt-1 ${badgeColor}`, children: badge })
+        /* @__PURE__ */ jsxs4("div", { className: "w-1/3 flex flex-col justify-center items-center", children: [
+          title && /* @__PURE__ */ jsx5("div", { className: "bg-[#2b3a67] text-white border-2 border-[#2b3a67] font-black text-xs sm:text-sm px-6 py-0.5 rounded-xl text-center whitespace-nowrap inline-block tracking-wide shadow-xs", children: title }),
+          badge && /* @__PURE__ */ jsx5("span", { className: `px-2 py-0.5 rounded text-[10px] font-bold mt-1 ${badgeColor}`, children: badge })
         ] }),
-        /* @__PURE__ */ jsx3("div", { className: "w-1/3 text-left font-mono text-xs text-slate-900 font-bold truncate", children: docDate && /* @__PURE__ */ jsxs2("div", { className: "inline-flex items-center gap-1", children: [
-          /* @__PURE__ */ jsx3("span", { className: "text-slate-600 font-sans font-semibold text-xs", children: "\u0627\u0644\u062A\u0627\u0631\u064A\u062E:" }),
-          /* @__PURE__ */ jsx3("span", { className: "text-slate-950 font-bold text-xs", children: docDate })
+        /* @__PURE__ */ jsx5("div", { className: "w-1/3 text-left font-mono text-xs text-slate-900 font-bold truncate", children: docDate && /* @__PURE__ */ jsxs4("div", { className: "inline-flex items-center gap-1", children: [
+          /* @__PURE__ */ jsx5("span", { className: "text-slate-600 font-sans font-semibold text-xs", children: "\u0627\u0644\u062A\u0627\u0631\u064A\u062E:" }),
+          /* @__PURE__ */ jsx5("span", { className: "text-slate-950 font-bold text-xs", children: docDate })
         ] }) })
       ] })
     ] });
   }
-  return /* @__PURE__ */ jsxs2("div", { className: `print-header w-full mb-2 print:mb-1.5 print:block ${showBorder ? "border-b-2 border-slate-900 pb-1.5" : ""} ${className}`, "data-component": "print-header", children: [
-    /* @__PURE__ */ jsxs2("div", { className: "flex flex-col sm:flex-row justify-between items-start gap-4", children: [
-      /* @__PURE__ */ jsxs2("div", { className: "flex items-start gap-3.5 flex-1 min-w-0", children: [
-        hasLogo ? /* @__PURE__ */ jsx3("div", { className: "shrink-0 w-20 h-20 sm:w-24 sm:h-24 bg-white border border-slate-200 rounded-xl p-1.5 flex items-center justify-center shadow-2xs overflow-hidden", children: /* @__PURE__ */ jsx3(
+  return /* @__PURE__ */ jsxs4("div", { className: `print-header w-full mb-2 print:mb-1.5 print:block ${showBorder ? "border-b-2 border-slate-900 pb-1.5" : ""} ${className}`, "data-component": "print-header", children: [
+    /* @__PURE__ */ jsxs4("div", { className: "flex flex-col sm:flex-row justify-between items-start gap-4", children: [
+      /* @__PURE__ */ jsxs4("div", { className: "flex items-start gap-3.5 flex-1 min-w-0", children: [
+        hasLogo ? /* @__PURE__ */ jsx5("div", { className: "shrink-0 w-20 h-20 sm:w-24 sm:h-24 bg-white border border-slate-200 rounded-xl p-1.5 flex items-center justify-center shadow-2xs overflow-hidden", children: /* @__PURE__ */ jsx5(
           "img",
           {
             src: logoUrl,
             alt: businessName,
             className: "w-full h-full object-contain object-center"
           }
-        ) }) : /* @__PURE__ */ jsxs2("div", { className: "shrink-0 w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 flex flex-col items-center justify-center font-bold text-xs p-1 shadow-2xs", children: [
-          /* @__PURE__ */ jsx3(Building2, { className: "w-6 h-6 mb-0.5 text-blue-600" }),
-          /* @__PURE__ */ jsx3("span", { className: "text-[9px] text-center leading-tight truncate max-w-full", children: settings.logoText || "\u0627\u0644\u0646\u0648\u0631" })
+        ) }) : /* @__PURE__ */ jsxs4("div", { className: "shrink-0 w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 flex flex-col items-center justify-center font-bold text-xs p-1 shadow-2xs", children: [
+          /* @__PURE__ */ jsx5(Building2, { className: "w-6 h-6 mb-0.5 text-blue-600" }),
+          /* @__PURE__ */ jsx5("span", { className: "text-[9px] text-center leading-tight truncate max-w-full", children: settings.logoText || "\u0627\u0644\u0646\u0648\u0631" })
         ] }),
-        /* @__PURE__ */ jsxs2("div", { className: "min-w-0 flex-1", children: [
-          /* @__PURE__ */ jsx3("h1", { className: "text-lg sm:text-xl font-black text-slate-900 tracking-tight leading-snug", children: businessName }),
-          settings.businessNameEn && /* @__PURE__ */ jsx3("p", { className: "text-xs sm:text-sm text-slate-600 font-bold font-mono mt-0.5 tracking-tight", children: settings.businessNameEn }),
-          (settings.activityType || settings.description) && /* @__PURE__ */ jsx3("p", { className: "text-xs text-slate-600 font-medium mt-0.5", children: settings.activityType || settings.description }),
-          /* @__PURE__ */ jsxs2("div", { className: "flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-700 font-mono mt-1.5", children: [
-            settings.taxNumber && settings.showTaxNumberInPrints !== false && /* @__PURE__ */ jsxs2("span", { className: "inline-flex items-center gap-1 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 font-bold", children: [
-              /* @__PURE__ */ jsx3(Hash, { className: "w-3 h-3 text-slate-500" }),
-              /* @__PURE__ */ jsxs2("span", { children: [
+        /* @__PURE__ */ jsxs4("div", { className: "min-w-0 flex-1", children: [
+          /* @__PURE__ */ jsx5("h1", { className: "text-lg sm:text-xl font-black text-slate-900 tracking-tight leading-snug", children: businessName }),
+          settings.businessNameEn && /* @__PURE__ */ jsx5("p", { className: "text-xs sm:text-sm text-slate-600 font-bold font-mono mt-0.5 tracking-tight", children: settings.businessNameEn }),
+          (settings.activityType || settings.description) && /* @__PURE__ */ jsx5("p", { className: "text-xs text-slate-600 font-medium mt-0.5", children: settings.activityType || settings.description }),
+          /* @__PURE__ */ jsxs4("div", { className: "flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-700 font-mono mt-1.5", children: [
+            settings.taxNumber && settings.showTaxNumberInPrints !== false && /* @__PURE__ */ jsxs4("span", { className: "inline-flex items-center gap-1 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 font-bold", children: [
+              /* @__PURE__ */ jsx5(Hash, { className: "w-3 h-3 text-slate-500" }),
+              /* @__PURE__ */ jsxs4("span", { children: [
                 "\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0636\u0631\u064A\u0628\u064A: ",
                 settings.taxNumber
               ] })
             ] }),
-            (settings.crNumber || settings.commercialRegister) && settings.showCrNumberInPrints !== false && /* @__PURE__ */ jsx3("span", { className: "inline-flex items-center gap-1 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200", children: /* @__PURE__ */ jsxs2("span", { children: [
+            (settings.crNumber || settings.commercialRegister) && settings.showCrNumberInPrints !== false && /* @__PURE__ */ jsx5("span", { className: "inline-flex items-center gap-1 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200", children: /* @__PURE__ */ jsxs4("span", { children: [
               "\u0633.\u062A: ",
               settings.crNumber || settings.commercialRegister
             ] }) })
           ] }),
-          pairedContactLines.length > 0 && /* @__PURE__ */ jsx3("div", { className: "space-y-0.5 text-[11px] text-slate-800 font-medium mt-1.5 font-sans", children: pairedContactLines.map((line, idx) => /* @__PURE__ */ jsxs2("div", { className: "flex items-center gap-1.5 leading-tight", children: [
-            /* @__PURE__ */ jsx3(MapPin, { className: "w-3.5 h-3.5 text-slate-500 shrink-0" }),
-            /* @__PURE__ */ jsx3("span", { children: line })
+          pairedContactLines.length > 0 && /* @__PURE__ */ jsx5("div", { className: "space-y-0.5 text-[11px] text-slate-800 font-medium mt-1.5 font-sans", children: pairedContactLines.map((line, idx) => /* @__PURE__ */ jsxs4("div", { className: "flex items-center gap-1.5 leading-tight", children: [
+            /* @__PURE__ */ jsx5(MapPin, { className: "w-3.5 h-3.5 text-slate-500 shrink-0" }),
+            /* @__PURE__ */ jsx5("span", { children: line })
           ] }, idx)) })
         ] })
       ] }),
-      (qrCode || rightAction) && /* @__PURE__ */ jsxs2("div", { className: "text-left shrink-0 flex flex-col items-end sm:min-w-[120px]", children: [
-        qrCode && /* @__PURE__ */ jsx3("div", { className: "mt-1", children: qrCode }),
-        rightAction && /* @__PURE__ */ jsx3("div", { className: "mt-1", children: rightAction })
+      (qrCode || rightAction) && /* @__PURE__ */ jsxs4("div", { className: "text-left shrink-0 flex flex-col items-end sm:min-w-[120px]", children: [
+        qrCode && /* @__PURE__ */ jsx5("div", { className: "mt-1", children: qrCode }),
+        rightAction && /* @__PURE__ */ jsx5("div", { className: "mt-1", children: rightAction })
       ] })
     ] }),
-    (title || docNumber || docDate || badge || extraMeta) && /* @__PURE__ */ jsxs2("div", { className: "mt-1.5 pt-1 pb-0.5 flex items-center justify-between gap-2 text-xs w-full", children: [
-      /* @__PURE__ */ jsx3("div", { className: "w-1/3 text-right font-mono text-xs text-slate-900 font-bold truncate", children: docNumber && /* @__PURE__ */ jsxs2("div", { className: "inline-flex items-center gap-1", children: [
-        /* @__PURE__ */ jsx3("span", { className: "text-slate-600 font-sans font-semibold text-xs", children: "\u0627\u0644\u0631\u0642\u0645:" }),
-        /* @__PURE__ */ jsx3("strong", { className: "text-slate-950 font-black text-sm", children: docNumber })
+    (title || docNumber || docDate || badge || extraMeta) && /* @__PURE__ */ jsxs4("div", { className: "mt-1.5 pt-1 pb-0.5 flex items-center justify-between gap-2 text-xs w-full", children: [
+      /* @__PURE__ */ jsx5("div", { className: "w-1/3 text-right font-mono text-xs text-slate-900 font-bold truncate", children: docNumber && /* @__PURE__ */ jsxs4("div", { className: "inline-flex items-center gap-1", children: [
+        /* @__PURE__ */ jsx5("span", { className: "text-slate-600 font-sans font-semibold text-xs", children: "\u0627\u0644\u0631\u0642\u0645:" }),
+        /* @__PURE__ */ jsx5("strong", { className: "text-slate-950 font-black text-sm", children: docNumber })
       ] }) }),
-      /* @__PURE__ */ jsxs2("div", { className: "w-1/3 flex flex-col justify-center items-center", children: [
-        title && /* @__PURE__ */ jsx3("div", { className: "bg-[#2b3a67] text-white border-2 border-[#2b3a67] font-black text-xs sm:text-sm px-6 py-0.5 rounded-xl text-center whitespace-nowrap inline-block tracking-wide shadow-xs", children: title }),
-        badge && /* @__PURE__ */ jsx3("span", { className: `px-2 py-0.5 rounded text-[10px] font-bold mt-1 ${badgeColor}`, children: badge })
+      /* @__PURE__ */ jsxs4("div", { className: "w-1/3 flex flex-col justify-center items-center", children: [
+        title && /* @__PURE__ */ jsx5("div", { className: "bg-[#2b3a67] text-white border-2 border-[#2b3a67] font-black text-xs sm:text-sm px-6 py-0.5 rounded-xl text-center whitespace-nowrap inline-block tracking-wide shadow-xs", children: title }),
+        badge && /* @__PURE__ */ jsx5("span", { className: `px-2 py-0.5 rounded text-[10px] font-bold mt-1 ${badgeColor}`, children: badge })
       ] }),
-      /* @__PURE__ */ jsxs2("div", { className: "w-1/3 text-left font-mono text-xs text-slate-900 font-bold truncate", children: [
-        docDate && /* @__PURE__ */ jsxs2("div", { className: "inline-flex items-center gap-1", children: [
-          /* @__PURE__ */ jsx3("span", { className: "text-slate-600 font-sans font-semibold text-xs", children: "\u0627\u0644\u062A\u0627\u0631\u064A\u062E:" }),
-          /* @__PURE__ */ jsx3("span", { className: "text-slate-950 font-bold text-xs", children: docDate })
+      /* @__PURE__ */ jsxs4("div", { className: "w-1/3 text-left font-mono text-xs text-slate-900 font-bold truncate", children: [
+        docDate && /* @__PURE__ */ jsxs4("div", { className: "inline-flex items-center gap-1", children: [
+          /* @__PURE__ */ jsx5("span", { className: "text-slate-600 font-sans font-semibold text-xs", children: "\u0627\u0644\u062A\u0627\u0631\u064A\u062E:" }),
+          /* @__PURE__ */ jsx5("span", { className: "text-slate-950 font-bold text-xs", children: docDate })
         ] }),
         extraMeta
       ] })
@@ -1579,57 +3207,23 @@ var PrintHeader = ({
   ] });
 };
 
+// src/components/common/ItemNameWithNote.tsx
+import { jsx as jsx6, jsxs as jsxs5 } from "react/jsx-runtime";
+function ItemNameWithNote({ name, notes, description, noteClassName = "", boldName = false }) {
+  const note = String(notes || "").trim() || String(description || "").trim();
+  const showNote = !!note && note !== String(name || "").trim();
+  const label2 = /* @__PURE__ */ jsx6("bdi", { dir: "auto", "data-item-name": "true", children: name });
+  return /* @__PURE__ */ jsxs5("span", { dir: "rtl", style: { unicodeBidi: "isolate" }, "data-item-name-note": "true", children: [
+    boldName ? /* @__PURE__ */ jsx6("strong", { children: label2 }) : label2,
+    showNote && /* @__PURE__ */ jsxs5("span", { dir: "rtl", style: { unicodeBidi: "isolate" }, className: noteClassName, children: [
+      /* @__PURE__ */ jsx6("span", { "data-item-note-separator": "true", children: " / " }),
+      /* @__PURE__ */ jsx6("bdi", { dir: "auto", "data-item-note": "true", children: note })
+    ] })
+  ] });
+}
+
 // src/components/UnifiedPartyStatementDocument.tsx
-import React4 from "react";
-
-// src/utils/unitsOfMeasure.ts
-function isSquareMeterUnit(unit, calculationType) {
-  if (calculationType === "area") return true;
-  if (!unit) return false;
-  const clean2 = unit.trim().toLowerCase();
-  return clean2 === "\u0645\xB2" || clean2 === "\u06452" || clean2 === "\u0645\u062A\u0631 \u0645\u0631\u0628\u0639" || clean2 === "\u0645\u062A\u0631 \u0645\u0631\u0628\u0639 (\u0645\xB2)" || clean2 === "\u0645\u062A\u0631\xB2" || clean2 === "\u0645\u062A\u06312" || clean2 === "\u0645.\u0645" || clean2 === "sqm" || clean2 === "m2" || clean2 === "square meter" || clean2.includes("\u0645\u062A\u0631 \u0645\u0631\u0628\u0639") || clean2.includes("\u0645\xB2");
-}
-
-// src/utils/invoiceDimensions.ts
-function isDimensionalInvoiceItem(item) {
-  if (item.hasDimensions === false) return false;
-  if (item.hasDimensions === true) return true;
-  return isSquareMeterUnit(item.unit, item.unitCalculationType);
-}
-function hasVisibleInvoiceDimensions(item) {
-  return isDimensionalInvoiceItem(item) && (Number(item.length || 0) > 0 || Number(item.width || 0) > 0);
-}
-function displayDimension(value, isDimensional) {
-  return isDimensional && value != null && Number(value) > 0 ? String(value) : "-";
-}
-
-// src/utils/dateUtils.ts
-var formatDateDisplay = (dateStr) => {
-  if (!dateStr) return "";
-  const cleanDate = dateStr.includes("T") ? dateStr.split("T")[0] : dateStr;
-  const normalized = cleanDate.replace(/[\/\.]/g, "-");
-  const parts = normalized.split("-");
-  if (parts.length === 3) {
-    let day = "";
-    let month = "";
-    let year = "";
-    if (parts[0].length === 4) {
-      year = parts[0];
-      month = parts[1];
-      day = parts[2];
-    } else if (parts[2].length === 4) {
-      day = parts[0];
-      month = parts[1];
-      year = parts[2];
-    } else {
-      return cleanDate;
-    }
-    const dStr = day.padStart(2, "0");
-    const mStr = month.padStart(2, "0");
-    return `${dStr}/${mStr}/${year}`;
-  }
-  return dateStr;
-};
+import React6 from "react";
 
 // src/utils/tafqeet.ts
 var ONES = ["", "\u0648\u0627\u062D\u062F", "\u0627\u062B\u0646\u0627\u0646", "\u062B\u0644\u0627\u062B\u0629", "\u0623\u0631\u0628\u0639\u0629", "\u062E\u0645\u0633\u0629", "\u0633\u062A\u0629", "\u0633\u0628\u0639\u0629", "\u062B\u0645\u0627\u0646\u064A\u0629", "\u062A\u0633\u0639\u0629", "\u0639\u0634\u0631\u0629", "\u0623\u062D\u062F \u0639\u0634\u0631", "\u0627\u062B\u0646\u0627 \u0639\u0634\u0631", "\u062B\u0644\u0627\u062B\u0629 \u0639\u0634\u0631", "\u0623\u0631\u0628\u0639\u0629 \u0639\u0634\u0631", "\u062E\u0645\u0633\u0629 \u0639\u0634\u0631", "\u0633\u062A\u0629 \u0639\u0634\u0631", "\u0633\u0628\u0639\u0629 \u0639\u0634\u0631", "\u062B\u0645\u0627\u0646\u064A\u0629 \u0639\u0634\u0631", "\u062A\u0633\u0639\u0629 \u0639\u0634\u0631"];
@@ -1658,10 +3252,10 @@ function convertGroup(num) {
   }
   return parts.join(" \u0648");
 }
-function tafqeet(amount, currencyName = "\u0634\u064A\u0643\u0644", fractionalName = "\u0623\u063A\u0648\u0631\u0629") {
-  if (amount === 0) return "\u0635\u0641\u0631 " + currencyName;
-  const isNegative = amount < 0;
-  const absAmount = Math.abs(amount);
+function tafqeet(amount2, currencyName = "\u0634\u064A\u0643\u0644", fractionalName = "\u0623\u063A\u0648\u0631\u0629") {
+  if (amount2 === 0) return "\u0635\u0641\u0631 " + currencyName;
+  const isNegative = amount2 < 0;
+  const absAmount = Math.abs(amount2);
   const integerPart = Math.floor(absAmount);
   const decimalPart = Math.round((absAmount - integerPart) * 100);
   const billions = Math.floor(integerPart / 1e9);
@@ -1698,11 +3292,42 @@ function tafqeet(amount, currencyName = "\u0634\u064A\u0643\u0644", fractionalNa
   return result;
 }
 
+// src/components/common/StatementClosingTotalLine.tsx
+import { jsx as jsx7, jsxs as jsxs6 } from "react/jsx-runtime";
+var StatementClosingTotalLine = ({
+  words,
+  amount: amount2,
+  currency
+}) => /* @__PURE__ */ jsxs6(
+  "div",
+  {
+    "data-statement-closing-total": true,
+    dir: "rtl",
+    className: "statement-closing-total flex w-full items-center justify-between gap-2 whitespace-nowrap rounded border border-slate-300 bg-white px-1.5 py-1 text-[10px] leading-tight text-slate-900 print:text-[9px]",
+    children: [
+      /* @__PURE__ */ jsxs6("span", { className: "min-w-0 text-right font-semibold", children: [
+        /* @__PURE__ */ jsx7("strong", { children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0643\u0644\u0645\u0627\u062A:" }),
+        " ",
+        /* @__PURE__ */ jsx7("span", { className: "font-arabic", children: words })
+      ] }),
+      /* @__PURE__ */ jsxs6("span", { className: "shrink-0 text-left font-semibold", children: [
+        /* @__PURE__ */ jsx7("strong", { children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0623\u0631\u0642\u0627\u0645:" }),
+        " ",
+        /* @__PURE__ */ jsxs6("bdi", { dir: "ltr", className: "font-mono font-black tabular-nums", children: [
+          amount2,
+          " ",
+          currency
+        ] })
+      ] })
+    ]
+  }
+);
+
 // src/components/common/OfficialStamp.tsx
-import { jsx as jsx4, jsxs as jsxs3 } from "react/jsx-runtime";
+import { jsx as jsx8, jsxs as jsxs7 } from "react/jsx-runtime";
 var OfficialStamp = ({
   stampUrl: propStampUrl,
-  size = "3.5cm",
+  size = "4cm",
   className = "",
   rotation = -4,
   showDefaultIfEmpty = false
@@ -1713,22 +3338,24 @@ var OfficialStamp = ({
   if (!stampUrl && !showDefaultIfEmpty) {
     return null;
   }
-  const isFixed4cm = size === "4cm";
-  const isFixed3_5cm = size === "3.5cm";
-  return /* @__PURE__ */ jsx4(
+  return /* @__PURE__ */ jsx8(
     "div",
     {
-      className: `official-stamp inline-flex items-center justify-center relative select-none pointer-events-none rounded-full ${isFixed4cm ? "w-[4cm] h-[4cm] min-w-[4cm] min-h-[4cm] max-w-[4cm] max-h-[4cm]" : isFixed3_5cm ? "w-[3.5cm] h-[3.5cm] min-w-[3.5cm] min-h-[3.5cm] max-w-[3.5cm] max-h-[3.5cm]" : "w-24 h-24"} ${className}`,
+      className: `official-stamp inline-flex items-center justify-center relative select-none pointer-events-none rounded-full w-[4cm] h-[4cm] min-w-[4cm] min-h-[4cm] max-w-[4cm] max-h-[4cm] ${className}`,
+      "data-stamp-physical-size": size,
       style: {
         transform: `rotate(${rotation}deg)`,
         mixBlendMode: "multiply"
       },
       "data-stamp-cm": "true",
-      children: stampUrl ? /* @__PURE__ */ jsx4(
+      children: stampUrl ? /* @__PURE__ */ jsx8(
         "img",
         {
           src: stampUrl,
           alt: "Official Stamp",
+          loading: "eager",
+          decoding: "sync",
+          "data-official-stamp-image": "true",
           className: "w-full h-full object-contain rounded-full filter contrast-125 saturate-110 opacity-95 mix-blend-multiply",
           style: {
             maxWidth: "100%",
@@ -1738,18 +3365,18 @@ var OfficialStamp = ({
         }
       ) : showDefaultIfEmpty ? (
         /* Authentic Generated Circular Rubber Stamp */
-        /* @__PURE__ */ jsxs3("div", { className: "w-full h-full rounded-full border-[3px] border-double border-blue-900/80 text-blue-900 flex flex-col items-center justify-between p-2.5 text-center font-bold relative bg-blue-50/20 shadow-xs", children: [
-          /* @__PURE__ */ jsx4("div", { className: "w-[calc(100%-8px)] h-[calc(100%-8px)] rounded-full border border-dashed border-blue-800/60 absolute inset-1 m-auto pointer-events-none" }),
-          /* @__PURE__ */ jsxs3("span", { className: "text-[8.5px] font-black tracking-tight text-blue-950 uppercase mt-0.5 line-clamp-1 px-2 z-10", children: [
+        /* @__PURE__ */ jsxs7("div", { className: "w-full h-full rounded-full border-[3px] border-double border-blue-900/80 text-blue-900 flex flex-col items-center justify-between p-2.5 text-center font-bold relative bg-blue-50/20 shadow-xs", children: [
+          /* @__PURE__ */ jsx8("div", { className: "w-[calc(100%-8px)] h-[calc(100%-8px)] rounded-full border border-dashed border-blue-800/60 absolute inset-1 m-auto pointer-events-none" }),
+          /* @__PURE__ */ jsxs7("span", { className: "text-[8.5px] font-black tracking-tight text-blue-950 uppercase mt-0.5 line-clamp-1 px-2 z-10", children: [
             "\u2605 ",
             businessName,
             " \u2605"
           ] }),
-          /* @__PURE__ */ jsxs3("div", { className: "flex flex-col items-center justify-center my-auto z-10", children: [
-            /* @__PURE__ */ jsx4("span", { className: "text-[11px] font-black tracking-wider text-red-700/90 border-y border-red-700/60 py-0.5 px-3 uppercase bg-white/70", children: "\u0645\u0639\u062A\u0645\u062F OFFICIAL" }),
-            /* @__PURE__ */ jsx4("span", { className: "text-[7.5px] font-mono font-bold text-blue-900 mt-0.5", children: settings.taxNumber ? `\u0636\u0631\u064A\u0628\u064A: ${settings.taxNumber}` : "\u0625\u062F\u0627\u0631\u0629 \u0627\u0644\u0645\u062D\u0627\u0633\u0628\u0629 \u0648\u0627\u0644\u0645\u0627\u0644\u064A\u0629" })
+          /* @__PURE__ */ jsxs7("div", { className: "flex flex-col items-center justify-center my-auto z-10", children: [
+            /* @__PURE__ */ jsx8("span", { className: "text-[11px] font-black tracking-wider text-red-700/90 border-y border-red-700/60 py-0.5 px-3 uppercase bg-white/70", children: "\u0645\u0639\u062A\u0645\u062F OFFICIAL" }),
+            /* @__PURE__ */ jsx8("span", { className: "text-[7.5px] font-mono font-bold text-blue-900 mt-0.5", children: settings.taxNumber ? `\u0636\u0631\u064A\u0628\u064A: ${settings.taxNumber}` : "\u0625\u062F\u0627\u0631\u0629 \u0627\u0644\u0645\u062D\u0627\u0633\u0628\u0629 \u0648\u0627\u0644\u0645\u0627\u0644\u064A\u0629" })
           ] }),
-          /* @__PURE__ */ jsx4("span", { className: "text-[7.5px] font-mono text-blue-900/80 mb-0.5 z-10", children: (/* @__PURE__ */ new Date()).toISOString().split("T")[0] })
+          /* @__PURE__ */ jsx8("span", { className: "text-[7.5px] font-mono text-blue-900/80 mb-0.5 z-10", children: (/* @__PURE__ */ new Date()).toISOString().split("T")[0] })
         ] })
       ) : null
     }
@@ -1784,19 +3411,12 @@ function statementPhotoSources(items) {
       seen.add(key);
       photos.push({ preview, original, itemName: item.itemName, itemSeq: i + 1 });
     }
-    for (const att of originals) {
-      if (att.galleryPrintIndex !== void 0 || !(att.type?.startsWith("image/") || att.data?.startsWith("data:image/"))) continue;
-      const key = att.driveFileId || att.localBlobId || att.data || att.id;
-      if (seen.has(key) || !att.data && !att.driveFileId && !att.localBlobId) continue;
-      seen.add(key);
-      photos.push({ preview: att.data || "", original: att, itemName: item.itemName, itemSeq: i + 1 });
-    }
   }
   return photos;
 }
 
 // src/components/StatementPrintPhoto.tsx
-import { useEffect as useEffect2, useState as useState2 } from "react";
+import { createContext, useContext, useEffect as useEffect4, useRef as useRef4, useState as useState3 } from "react";
 
 // src/utils/fileStorage.ts
 var DB_NAME = "LobnanPrintFileStorage";
@@ -1811,7 +3431,11 @@ function openDB() {
         db.createObjectStore(STORE_NAME, { keyPath: "id" });
       }
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     request.onerror = () => reject(request.error);
   });
 }
@@ -1822,13 +3446,220 @@ async function getBinaryAttachment(id) {
       const tx = db.transaction(STORE_NAME, "readonly");
       const store = tx.objectStore(STORE_NAME);
       const req = store.get(id);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const value = req.result || null;
+        db.close();
+        resolve(value);
+      };
+      req.onerror = () => {
+        db.close();
+        reject(req.error);
+      };
     });
   } catch (err) {
     console.error("Failed to retrieve binary file from IndexedDB:", err);
     return null;
   }
+}
+
+// src/services/centralAttachmentApi.ts
+init_secureAuth();
+
+// src/services/googleDriveAuth.ts
+var nativeBridge = () => globalThis.electronAPI || null;
+function canOfferNativeOwnerConsent() {
+  return Boolean(nativeBridge()?.isElectron && nativeBridge()?.googleOwnerDriveToken);
+}
+var directAccess = null;
+function canOfferDirectGoogleConsent() {
+  if (typeof window === "undefined") return false;
+  if (canOfferNativeOwnerConsent()) return true;
+  const clientId = String(import.meta.env.VITE_GOOGLE_OAUTH_CLIENT_ID || "").trim();
+  const origin = window.location.origin;
+  return Boolean(clientId && (origin.startsWith("https://") || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)));
+}
+function activeDirectGoogleToken() {
+  if (!canOfferDirectGoogleConsent() || !directAccess || Date.now() > directAccess.expiresAt - 6e4)
+    return null;
+  return directAccess.token;
+}
+
+// src/services/googleDriveDirectCore.ts
+var DIRECT_DRIVE_ID_PREFIX = "gd3_";
+var MAX_DIRECT_BYTES = 50 * 1024 * 1024;
+var FOLDER_NAME = "LobnanPrint Originals";
+var GOOGLE_API = "https://www.googleapis.com/drive/v3";
+var GOOGLE_UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
+var idFormat = /^[A-Za-z0-9_-]{12,180}$/;
+var isDirectDriveId = (id) => typeof id === "string" && id.startsWith(DIRECT_DRIVE_ID_PREFIX) && idFormat.test(id.slice(DIRECT_DRIVE_ID_PREFIX.length));
+function rawGoogleDriveId(id) {
+  if (!isDirectDriveId(id)) throw new Error("INVALID_DIRECT_DRIVE_FILE_ID");
+  return id.slice(DIRECT_DRIVE_ID_PREFIX.length);
+}
+function mustBeGoogleUrl(value) {
+  const url = new URL(value);
+  if (url.protocol !== "https:" || url.hostname !== "www.googleapis.com" || url.username || url.password || url.hash)
+    throw new Error("UNTRUSTED_DRIVE_UPLOAD_SESSION");
+  return url.toString();
+}
+function mimeOf(file) {
+  return file.type || "application/octet-stream";
+}
+function safeFileName(name) {
+  const value = String(name || "").replace(/[\/\\\u0000-\u001f]/g, "_").trim();
+  if (!value || value.length > 240) throw new Error("INVALID_ORIGINAL_ATTACHMENT_NAME");
+  return value;
+}
+var DirectGoogleDriveClient = class {
+  constructor(token, fetcher = fetch) {
+    this.token = token;
+    if (!token || typeof token !== "string") throw new Error("DIRECT_DRIVE_AUTH_REQUIRED");
+    this.fetcher = fetcher;
+  }
+  async request(url, init = {}, retry = false) {
+    const u = new URL(url);
+    if (u.protocol !== "https:" || u.hostname !== "www.googleapis.com")
+      throw new Error("UNTRUSTED_GOOGLE_DRIVE_ENDPOINT");
+    const headers = new Headers(init.headers || {});
+    headers.set("Authorization", "Bearer " + this.token);
+    const response = await this.fetcher(u.toString(), {
+      ...init,
+      headers,
+      cache: "no-store",
+      redirect: "error"
+    });
+    if (response.status === 401 || response.status === 403)
+      throw new Error("DIRECT_DRIVE_PERMISSION_OR_TOKEN_EXPIRED");
+    if (!response.ok && !retry)
+      throw new Error("DIRECT_DRIVE_HTTP_" + response.status);
+    return response;
+  }
+  async folder(configuredFolderId) {
+    if (!configuredFolderId) throw new Error("LOBNAN_OWNER_DRIVE_FOLDER_NOT_CONFIGURED");
+    if (configuredFolderId) {
+      if (!idFormat.test(configuredFolderId)) throw new Error("INVALID_DIRECT_DRIVE_FOLDER_ID");
+      const result2 = await this.request(GOOGLE_API + "/files/" + encodeURIComponent(configuredFolderId) + "?fields=id,mimeType,trashed");
+      const data = await result2.json();
+      if (data.mimeType !== "application/vnd.google-apps.folder" || data.trashed)
+        throw new Error("DIRECT_DRIVE_TARGET_NOT_A_FOLDER");
+      return configuredFolderId;
+    }
+    const q = "mimeType = 'application/vnd.google-apps.folder' and trashed = false and name = '" + FOLDER_NAME + "' and appProperties has { key='lobnanWorkspace' and value='lobnan_main' }";
+    const url = GOOGLE_API + "/files?" + new URLSearchParams({
+      q,
+      fields: "nextPageToken,files(id,name)",
+      pageSize: "10",
+      spaces: "drive"
+    });
+    const list = await this.request(url);
+    const result = await list.json();
+    if (result.nextPageToken || (result.files?.length || 0) > 1)
+      throw new Error("MULTIPLE_LOBNAN_DRIVE_FOLDERS");
+    if (result.files?.[0]?.id) return result.files[0].id;
+    const folder = await this.request(GOOGLE_API + "/files?fields=id", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: FOLDER_NAME,
+        mimeType: "application/vnd.google-apps.folder",
+        appProperties: { lobnanWorkspace: "lobnan_main" }
+      })
+    });
+    const created = await folder.json();
+    if (!created.id || !idFormat.test(created.id)) throw new Error("GOOGLE_FOLDER_CREATE_INVALID");
+    return created.id;
+  }
+  async allocateFileId() {
+    const response = await this.request(GOOGLE_API + "/files/generateIds?count=1&space=drive");
+    const body = await response.json();
+    const id = body.ids?.[0];
+    if (!id || !idFormat.test(id)) throw new Error("DIRECT_DRIVE_GENERATED_ID_INVALID");
+    return id;
+  }
+  async upload(file, folderId, reservedId) {
+    if (!(file instanceof Blob) || !file.size) throw new Error("ATTACHMENT_EMPTY");
+    if (file.size > MAX_DIRECT_BYTES) throw new Error("ATTACHMENT_TOO_LARGE");
+    const filename = safeFileName(file.name);
+    const parent = await this.folder(folderId);
+    const id = reservedId || await this.allocateFileId();
+    if (!idFormat.test(id)) throw new Error("INVALID_DIRECT_DRIVE_FILE_ID");
+    const init = await this.request(GOOGLE_UPLOAD + "?" + new URLSearchParams({
+      uploadType: "resumable",
+      fields: "id,name,size,mimeType,webViewLink"
+    }), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json; charset=UTF-8",
+        "X-Upload-Content-Type": mimeOf(file),
+        "X-Upload-Content-Length": String(file.size)
+      },
+      body: JSON.stringify({
+        id,
+        name: filename,
+        mimeType: mimeOf(file),
+        parents: [parent],
+        appProperties: { lobnanWorkspace: "lobnan_main", lobnanOriginal: "true" }
+      })
+    }, true);
+    if (init.status === 409 || init.status === 400) {
+      await this.verifyOriginalBytes(file, DIRECT_DRIVE_ID_PREFIX + id);
+      return {
+        fileId: DIRECT_DRIVE_ID_PREFIX + id,
+        name: filename,
+        size: file.size,
+        mimeType: mimeOf(file),
+        storageType: "drive"
+      };
+    }
+    if (!init.ok) throw new Error("DIRECT_DRIVE_RESUMABLE_INIT_HTTP_" + init.status);
+    const location = init.headers.get("location");
+    if (!location) throw new Error("DIRECT_DRIVE_SESSION_MISSING");
+    const session = mustBeGoogleUrl(location);
+    const complete = await this.request(session, {
+      method: "PUT",
+      headers: { "Content-Type": mimeOf(file) },
+      body: file
+    });
+    const receipt = await complete.json();
+    if (!receipt.id || receipt.id !== id || receipt.size === void 0 || Number(receipt.size) !== file.size)
+      throw new Error("INVALID_DIRECT_DRIVE_UPLOAD_RECEIPT");
+    await this.verifyOriginalBytes(file, DIRECT_DRIVE_ID_PREFIX + id);
+    return {
+      fileId: DIRECT_DRIVE_ID_PREFIX + id,
+      name: filename,
+      size: file.size,
+      mimeType: mimeOf(file),
+      storageType: "drive"
+    };
+  }
+  async verifyOriginalBytes(original, directId) {
+    const downloaded = await this.download(directId);
+    if (downloaded.size !== original.size)
+      throw new Error("DIRECT_DRIVE_ORIGINAL_SIZE_MISMATCH");
+    const [expected, actual] = await Promise.all([
+      crypto.subtle.digest("SHA-256", await original.arrayBuffer()),
+      crypto.subtle.digest("SHA-256", await downloaded.arrayBuffer())
+    ]);
+    const a = new Uint8Array(expected), b = new Uint8Array(actual);
+    if (a.length !== b.length || !a.every((part, index) => part === b[index]))
+      throw new Error("DIRECT_DRIVE_ORIGINAL_HASH_MISMATCH");
+  }
+  async download(directId) {
+    const id = rawGoogleDriveId(directId);
+    const response = await this.request(GOOGLE_API + "/files/" + encodeURIComponent(id) + "?alt=media");
+    return response.blob();
+  }
+};
+
+// src/services/googleDriveDirect.ts
+function authorizedClient() {
+  const token = activeDirectGoogleToken();
+  if (!token) throw new Error("DIRECT_GOOGLE_SIGN_IN_REQUIRED");
+  return new DirectGoogleDriveClient(token);
+}
+async function downloadDirectGoogleOriginal(fileId) {
+  if (!isDirectDriveId(fileId)) throw new Error("INVALID_DIRECT_DRIVE_FILE_ID");
+  return authorizedClient().download(fileId);
 }
 
 // src/services/centralAttachmentApi.ts
@@ -1838,8 +3669,8 @@ function connection() {
   if (!secureLoginEnabled()) throw new Error("ATTACHMENTS_REQUIRE_SECURE_LOGIN");
   const token = getCurrentSessionToken();
   if (!token) throw new Error("SESSION_LOGIN_REQUIRED");
-  const base = publicSyncApiUrl();
-  return { base, headers: authHeaders(base, token) };
+  const base2 = publicSyncApiUrl();
+  return { base: base2, headers: authHeaders(base2, token) };
 }
 async function failure(response) {
   const result = await response.json().catch(() => ({}));
@@ -1848,8 +3679,9 @@ async function failure(response) {
 }
 async function fetchCentralAttachmentBlob(fileId) {
   if (!VALID_ID.test(fileId)) throw new Error("INVALID_CLOUD_ATTACHMENT_ID");
-  const { base, headers } = connection();
-  const response = await fetch(base + "/api/v1/attachments/content/" + encodeURIComponent(fileId), {
+  if (isDirectDriveId(fileId)) return downloadDirectGoogleOriginal(fileId);
+  const { base: base2, headers } = connection();
+  const response = await fetch(base2 + "/api/v1/attachments/content/" + encodeURIComponent(fileId), {
     headers,
     cache: "no-store"
   });
@@ -1858,7 +3690,8 @@ async function fetchCentralAttachmentBlob(fileId) {
 }
 
 // src/components/StatementPrintPhoto.tsx
-import { jsx as jsx5 } from "react/jsx-runtime";
+import { jsx as jsx9 } from "react/jsx-runtime";
+var DeferredStatementPhotos = createContext(false);
 var StatementPrintPhoto = ({
   thumbnail,
   original,
@@ -1866,12 +3699,14 @@ var StatementPrintPhoto = ({
   className,
   onClick
 }) => {
+  const deferred = useContext(DeferredStatementPhotos);
+  const imageRef = useRef4(null);
   const inlinedOriginal = original?.data && original.type?.startsWith("image/") ? original.data : "";
-  const [source, setSource] = useState2(inlinedOriginal || thumbnail);
-  const [pending, setPending] = useState2(
+  const [source, setSource] = useState3(inlinedOriginal || thumbnail);
+  const [pending2, setPending] = useState3(
     Boolean(original && !inlinedOriginal && (original.driveFileId || original.localBlobId))
   );
-  useEffect2(() => {
+  useEffect4(() => {
     setSource(inlinedOriginal || thumbnail);
     if (!original || inlinedOriginal || !original.driveFileId && !original.localBlobId) {
       setPending(false);
@@ -1879,50 +3714,148 @@ var StatementPrintPhoto = ({
     }
     let alive = true, url = "";
     setPending(true);
-    void (async () => {
-      let blob;
-      if (original.driveFileId) {
-        try {
-          blob = await fetchCentralAttachmentBlob(original.driveFileId);
-        } catch {
+    let started = false;
+    let observer;
+    const start = () => {
+      if (started || !alive) return;
+      started = true;
+      observer?.disconnect();
+      void (async () => {
+        let blob;
+        if (original.localBlobId) {
+          try {
+            blob = (await getBinaryAttachment(original.localBlobId))?.blob;
+          } catch {
+          }
         }
-      }
-      if (!blob && original.localBlobId) {
-        try {
-          blob = (await getBinaryAttachment(original.localBlobId))?.blob;
-        } catch {
+        if (!blob && original.driveFileId) {
+          try {
+            blob = await fetchCentralAttachmentBlob(original.driveFileId);
+          } catch {
+          }
         }
-      }
-      if (!alive) return;
-      if (blob && blob.type.startsWith("image/")) {
-        url = URL.createObjectURL(blob);
-        setSource(url);
-      }
-      setPending(false);
-    })();
+        if (!alive) return;
+        if (blob && blob.type.startsWith("image/")) {
+          url = URL.createObjectURL(blob);
+          setSource(url);
+        }
+        setPending(false);
+      })();
+    };
+    window.addEventListener(STATEMENT_PRINT_PREPARE_EVENT, start);
+    if (deferred && imageRef.current && typeof IntersectionObserver === "function") {
+      observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) start();
+      }, { rootMargin: "350px" });
+      observer.observe(imageRef.current);
+    } else start();
     return () => {
       alive = false;
+      observer?.disconnect();
+      window.removeEventListener(STATEMENT_PRINT_PREPARE_EVENT, start);
       if (url) URL.revokeObjectURL(url);
     };
-  }, [inlinedOriginal, thumbnail, original?.driveFileId, original?.localBlobId, original?.id]);
-  return source ? /* @__PURE__ */ jsx5(
+  }, [deferred, inlinedOriginal, thumbnail, original?.driveFileId, original?.localBlobId, original?.id]);
+  return source ? /* @__PURE__ */ jsx9(
     "img",
     {
+      ref: (node) => {
+        imageRef.current = node;
+      },
       src: source,
       alt,
       className,
       onClick: () => onClick?.(source),
-      "data-statement-photo-status": pending ? "loading" : source === thumbnail ? "thumbnail" : "original",
+      "data-statement-photo-status": pending2 ? "loading" : source === thumbnail ? "thumbnail" : "original",
       "data-statement-original-expected": original && (original.driveFileId || original.localBlobId) ? "true" : "false",
-      title: pending ? "\u062C\u0627\u0631\u064A \u062A\u062D\u0645\u064A\u0644 \u0627\u0644\u0635\u0648\u0631\u0629 \u0627\u0644\u0623\u0635\u0644\u064A\u0629 \u0644\u0644\u0637\u0628\u0627\u0639\u0629" : alt,
+      title: pending2 ? "\u062C\u0627\u0631\u064A \u062A\u062D\u0645\u064A\u0644 \u0627\u0644\u0635\u0648\u0631\u0629 \u0627\u0644\u0623\u0635\u0644\u064A\u0629 \u0644\u0644\u0637\u0628\u0627\u0639\u0629" : alt,
       loading: "eager",
-      decoding: "sync"
+      decoding: "async"
     }
-  ) : /* @__PURE__ */ jsx5("span", { className: "block text-[9px] text-slate-400 text-center", "data-statement-photo-status": pending ? "loading" : "missing", children: pending ? "\u062C\u0627\u0631\u064A \u062A\u062D\u0645\u064A\u0644 \u0627\u0644\u0635\u0648\u0631\u0629 \u0627\u0644\u0623\u0635\u0644\u064A\u0629" : "\u0627\u0644\u0635\u0648\u0631\u0629 \u063A\u064A\u0631 \u0645\u062A\u0627\u062D\u0629" });
+  ) : /* @__PURE__ */ jsx9("span", { ref: (node) => {
+    imageRef.current = node;
+  }, className: "block text-[9px] text-slate-400 text-center", "data-statement-photo-status": pending2 ? "loading" : "missing", children: pending2 ? "\u062C\u0627\u0631\u064A \u062A\u062D\u0645\u064A\u0644 \u0627\u0644\u0635\u0648\u0631\u0629 \u0627\u0644\u0623\u0635\u0644\u064A\u0629" : "\u0627\u0644\u0635\u0648\u0631\u0629 \u063A\u064A\u0631 \u0645\u062A\u0627\u062D\u0629" });
 };
 
+// src/components/common/StatementSingleLineDetails.tsx
+import { useLayoutEffect as useLayoutEffect4, useRef as useRef5 } from "react";
+import { jsx as jsx10 } from "react/jsx-runtime";
+function StatementSingleLineDetails({ text, className = "" }) {
+  const outer = useRef5(null);
+  const inner = useRef5(null);
+  useLayoutEffect4(() => {
+    const box = outer.current, content = inner.current;
+    if (!box || !content) return;
+    let raf = 0;
+    const fit = () => {
+      const available = Math.max(1, box.clientWidth - 2);
+      content.style.fontSize = "11px";
+      content.style.transform = "none";
+      const full = content.scrollWidth || 1;
+      const fontPx = Math.max(5.5, Math.min(11, 11 * available / full));
+      content.style.fontSize = fontPx.toFixed(2) + "px";
+      const stillTooWide = content.scrollWidth;
+      if (stillTooWide > available) {
+        content.style.transform = "scaleX(" + (available / stillTooWide).toFixed(4) + ")";
+      }
+    };
+    const schedule = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(fit);
+    };
+    fit();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
+    observer?.observe(box);
+    document.fonts?.ready.then(schedule).catch(() => {
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      observer?.disconnect();
+    };
+  }, [text]);
+  return /* @__PURE__ */ jsx10(
+    "div",
+    {
+      className: "statement-single-line-details " + className,
+      ref: outer,
+      dir: "rtl",
+      title: text,
+      "aria-label": text,
+      children: /* @__PURE__ */ jsx10("span", { ref: inner, dir: "rtl", className: "statement-single-line-text", children: text })
+    }
+  );
+}
+
+// src/utils/statementPrintLayout.ts
+var clean2 = (value) => String(value || "").trim();
+function formatReceiptStatementNotes(voucherNote, treasuryName2, paymentNote) {
+  const original = clean2(voucherNote);
+  const voucher = original === "\u0633\u0646\u062F \u0642\u0628\u0636 \u0648\u062A\u062D\u0635\u064A\u0644 \u062F\u0641\u0639\u0629 \u0645\u0646 \u0627\u0644\u0639\u0645\u064A\u0644" ? "" : original;
+  const treasury = clean2(treasuryName2);
+  const settlement = clean2(paymentNote);
+  return [
+    voucher ? "\u0645\u0644\u0627\u062D\u0638\u0629: " + voucher : "",
+    treasury ? "\u0627\u0644\u0635\u0646\u062F\u0648\u0642: " + treasury : "",
+    settlement ? "\u0645\u0644\u0627\u062D\u0638\u0629: " + settlement : ""
+  ].filter(Boolean).join("   |   ");
+}
+function formatClearanceStatementNotes(reason, note) {
+  const primary = clean2(reason), secondary = clean2(note);
+  return [primary, secondary].filter((value, index, list) => Boolean(value) && list.indexOf(value) === index).join(" - ");
+}
+function splitReceiptStatementDisplay(credit, discount, runningBalance) {
+  const creditCents = Math.round((Number(credit) || 0) * 100);
+  const requestedDiscount = Math.round((Number(discount) || 0) * 100);
+  const discountCents = Math.max(0, Math.min(Math.max(0, creditCents), requestedDiscount));
+  return {
+    cashCredit: (creditCents - discountCents) / 100,
+    discount: discountCents / 100,
+    interimBalance: (Math.round((Number(runningBalance) || 0) * 100) + discountCents) / 100
+  };
+}
+
 // src/components/UnifiedPartyStatementDocument.tsx
-import { Fragment, jsx as jsx6, jsxs as jsxs4 } from "react/jsx-runtime";
+import { Fragment, jsx as jsx11, jsxs as jsxs8 } from "react/jsx-runtime";
 var UnifiedPartyStatementDocument = ({
   partyStatement,
   isCustomer,
@@ -1939,44 +3872,46 @@ var UnifiedPartyStatementDocument = ({
   const displayedPartyRows = partyStatement.rows.filter(
     (row) => filterType === "debit" ? row.debit > 0 : filterType === "credit" ? row.credit > 0 : true
   );
-  return /* @__PURE__ */ jsxs4(Fragment, { children: [
-    /* @__PURE__ */ jsx6(PrintHeader, {}),
-    /* @__PURE__ */ jsx6("div", { className: "border-b-2 border-slate-900 pb-2", children: /* @__PURE__ */ jsxs4("div", { className: "statement-document-heading text-center font-bold text-base mb-1.5 mt-2 text-slate-900 leading-relaxed", children: [
-      isCustomer ? "\u0643\u0634\u0641 \u062D\u0633\u0627\u0628 \u0639\u0645\u064A\u0644 \u062A\u0641\u0635\u064A\u0644\u064A:" : "\u0643\u0634\u0641 \u062D\u0633\u0627\u0628 \u0645\u0648\u0631\u062F \u062A\u0641\u0635\u064A\u0644\u064A:",
-      " ",
-      /* @__PURE__ */ jsx6("span", { className: isCustomer ? "text-blue-900" : "text-rose-900", children: /* @__PURE__ */ jsx6("bdi", { dir: "auto", children: clientDisplayName }) }),
-      /* @__PURE__ */ jsxs4("div", { className: "text-xs text-slate-600 mt-0.5 font-semibold", children: [
-        "\u0645\u0646 \u062A\u0627\u0631\u064A\u062E: ",
-        /* @__PURE__ */ jsx6("span", { className: "font-mono", children: fromDate || "\u0628\u062F\u0627\u064A\u0629 \u0627\u0644\u062A\u0639\u0627\u0645\u0644" }),
+  return /* @__PURE__ */ jsxs8(Fragment, { children: [
+    /* @__PURE__ */ jsx11(PrintHeader, { className: "!mb-0 print:!mb-0" }),
+    /* @__PURE__ */ jsx11("div", { className: "border-b border-slate-900 pb-0.5", children: /* @__PURE__ */ jsxs8("div", { dir: "rtl", className: "statement-document-heading flex w-full items-center justify-between gap-2 py-1 text-slate-900 leading-tight print:py-0.5", children: [
+      /* @__PURE__ */ jsxs8("div", { className: "min-w-0 whitespace-nowrap text-right text-[13px] font-bold print:text-[11px]", children: [
+        isCustomer ? "\u0643\u0634\u0641 \u062D\u0633\u0627\u0628 \u0639\u0645\u064A\u0644 \u062A\u0641\u0635\u064A\u0644\u064A:" : "\u0643\u0634\u0641 \u062D\u0633\u0627\u0628 \u0645\u0648\u0631\u062F \u062A\u0641\u0635\u064A\u0644\u064A:",
         " ",
-        "\u0625\u0644\u0649 \u062A\u0627\u0631\u064A\u062E: ",
-        /* @__PURE__ */ jsx6("span", { className: "font-mono", children: toDate || "\u062A\u0627\u0631\u064A\u062E \u0627\u0644\u064A\u0648\u0645" })
+        /* @__PURE__ */ jsx11("span", { className: isCustomer ? "text-blue-900" : "text-rose-900", children: /* @__PURE__ */ jsx11("bdi", { dir: "auto", children: clientDisplayName }) })
+      ] }),
+      /* @__PURE__ */ jsxs8("div", { className: "shrink-0 whitespace-nowrap text-left text-[11px] font-semibold text-slate-700 print:text-[10px]", children: [
+        "\u0627\u0644\u0641\u062A\u0631\u0629 \u0645\u0646 ",
+        /* @__PURE__ */ jsx11("bdi", { dir: "ltr", className: "font-mono", children: fromDate || "\u0628\u062F\u0627\u064A\u0629 \u0627\u0644\u062A\u0639\u0627\u0645\u0644" }),
+        " ",
+        "\u0625\u0644\u0649 ",
+        /* @__PURE__ */ jsx11("bdi", { dir: "ltr", className: "font-mono", children: toDate || "\u062A\u0627\u0631\u064A\u062E \u0627\u0644\u064A\u0648\u0645" })
       ] })
     ] }) }),
-    /* @__PURE__ */ jsxs4("div", { className: "space-y-3", children: [
-      /* @__PURE__ */ jsx6("div", { className: "border border-slate-400 rounded-md overflow-x-auto shadow-2xs min-h-0 bg-white print:block print:overflow-visible print:border-none print:shadow-none", children: /* @__PURE__ */ jsxs4("table", { className: "w-full text-right report-table border-collapse", children: [
-        /* @__PURE__ */ jsx6("thead", { children: /* @__PURE__ */ jsxs4("tr", { className: "bg-slate-800 text-white font-bold border-b border-slate-900 print:bg-slate-200 print:text-slate-900", children: [
-          /* @__PURE__ */ jsx6("th", { className: "w-8 min-w-8 text-center border-l border-slate-600 print:border-slate-400", children: "\u0645" }),
-          /* @__PURE__ */ jsx6("th", { className: "w-24 min-w-24 text-center border-l border-slate-600 print:border-slate-400", children: "\u0627\u0644\u062A\u0627\u0631\u064A\u062E" }),
-          /* @__PURE__ */ jsx6("th", { className: "border-l border-slate-600 print:border-slate-400", children: "\u0627\u0644\u0628\u064A\u0627\u0646 \u0648\u0627\u0644\u0634\u0631\u062D \u0648\u0627\u0644\u062A\u0641\u0627\u0635\u064A\u0644 \u0627\u0644\u0643\u0627\u0645\u0644\u0629" }),
-          /* @__PURE__ */ jsx6("th", { className: "w-[66px] min-w-[66px] text-center bg-rose-950/40 print:bg-rose-50 border-l border-slate-600 print:border-slate-400 whitespace-nowrap", children: "\u0645\u062F\u064A\u0646" }),
-          /* @__PURE__ */ jsx6("th", { className: "w-[66px] min-w-[66px] text-center bg-emerald-950/40 print:bg-emerald-50 border-l border-slate-600 print:border-slate-400 whitespace-nowrap", children: "\u062F\u0627\u0626\u0646" }),
-          /* @__PURE__ */ jsx6("th", { className: "w-[78px] min-w-[78px] text-center bg-slate-700 print:bg-slate-300 whitespace-nowrap", children: "\u0631\u0635\u064A\u062F" })
+    /* @__PURE__ */ jsxs8("div", { className: "space-y-3", children: [
+      /* @__PURE__ */ jsx11("div", { className: "border border-slate-400 rounded-md overflow-x-auto shadow-2xs min-h-0 bg-white print:block print:overflow-visible print:border-none print:shadow-none", children: /* @__PURE__ */ jsxs8("table", { className: "w-full text-right report-table border-collapse", "data-statement-opening-balance": partyStatement.openingBalance, children: [
+        /* @__PURE__ */ jsx11("thead", { children: /* @__PURE__ */ jsxs8("tr", { className: "bg-slate-800 text-white font-bold border-b border-slate-900 print:bg-slate-200 print:text-slate-900", children: [
+          /* @__PURE__ */ jsx11("th", { className: "w-8 min-w-8 text-center border-l border-slate-600 print:border-slate-400", children: "\u0645" }),
+          /* @__PURE__ */ jsx11("th", { className: "w-24 min-w-24 text-center border-l border-slate-600 print:border-slate-400", children: "\u0627\u0644\u062A\u0627\u0631\u064A\u062E" }),
+          /* @__PURE__ */ jsx11("th", { className: "border-l border-slate-600 print:border-slate-400", children: "\u0627\u0644\u0628\u064A\u0627\u0646 \u0648\u0627\u0644\u0634\u0631\u062D \u0648\u0627\u0644\u062A\u0641\u0627\u0635\u064A\u0644 \u0627\u0644\u0643\u0627\u0645\u0644\u0629" }),
+          /* @__PURE__ */ jsx11("th", { className: "w-[66px] min-w-[66px] text-center bg-rose-950/40 print:bg-rose-50 border-l border-slate-600 print:border-slate-400 whitespace-nowrap", children: "\u0645\u062F\u064A\u0646" }),
+          /* @__PURE__ */ jsx11("th", { className: "w-[66px] min-w-[66px] text-center bg-emerald-950/40 print:bg-emerald-50 border-l border-slate-600 print:border-slate-400 whitespace-nowrap", children: "\u062F\u0627\u0626\u0646" }),
+          /* @__PURE__ */ jsx11("th", { className: "w-[78px] min-w-[78px] text-center bg-slate-700 print:bg-slate-300 whitespace-nowrap", children: "\u0631\u0635\u064A\u062F" })
         ] }) }),
-        /* @__PURE__ */ jsxs4("tbody", { className: "divide-y divide-slate-200 font-mono", children: [
-          /* @__PURE__ */ jsxs4("tr", { className: "bg-slate-100/90 font-bold border-b border-slate-300 text-slate-800", children: [
-            /* @__PURE__ */ jsx6("td", { className: "text-center text-slate-400 font-sans border-l border-slate-300", children: "-" }),
-            /* @__PURE__ */ jsx6("td", { className: "text-center text-slate-600 font-mono border-l border-slate-300", children: fromDate || "\u0628\u062F\u0627\u064A\u0629 \u0627\u0644\u062A\u0639\u0627\u0645\u0644" }),
-            /* @__PURE__ */ jsxs4("td", { className: "font-sans text-slate-700 font-semibold border-l border-slate-300", children: [
+        /* @__PURE__ */ jsxs8("tbody", { className: "divide-y divide-slate-200 font-mono", children: [
+          /* @__PURE__ */ jsxs8("tr", { "data-statement-opening-row": "true", className: "bg-slate-100/90 font-bold border-b border-slate-300 text-slate-800", children: [
+            /* @__PURE__ */ jsx11("td", { className: "text-center text-slate-400 font-sans border-l border-slate-300", children: "-" }),
+            /* @__PURE__ */ jsx11("td", { className: "text-center text-slate-600 font-mono border-l border-slate-300", children: fromDate || "\u0628\u062F\u0627\u064A\u0629 \u0627\u0644\u062A\u0639\u0627\u0645\u0644" }),
+            /* @__PURE__ */ jsxs8("td", { className: "font-sans text-slate-700 font-semibold border-l border-slate-300", children: [
               "\u0631\u0635\u064A\u062F \u0627\u0641\u062A\u062A\u0627\u062D\u064A \u0633\u0627\u0628\u0642 \u0645\u062F\u0648\u0631",
               fromDate ? ` \u2014 \u0627\u0644\u0631\u0635\u064A\u062F \u0645\u0627 \u0642\u0628\u0644 \u062A\u0627\u0631\u064A\u062E ${fromDate}` : " \u2014 \u0631\u0635\u064A\u062F \u0628\u062F\u0627\u064A\u0629 \u0627\u0644\u062A\u0639\u0627\u0645\u0644"
             ] }),
-            /* @__PURE__ */ jsx6("td", { className: "text-left font-bold text-slate-700 font-mono whitespace-nowrap border-l border-slate-300", children: partyStatement.openingBalance > 0 ? partyStatement.openingBalance.toFixed(2) : "-" }),
-            /* @__PURE__ */ jsx6("td", { className: "text-left font-bold text-slate-700 font-mono whitespace-nowrap border-l border-slate-300", children: partyStatement.openingBalance < 0 ? Math.abs(partyStatement.openingBalance).toFixed(2) : "-" }),
-            /* @__PURE__ */ jsx6("td", { className: "text-left font-black text-slate-950 bg-slate-100 font-mono whitespace-nowrap", children: partyStatement.openingBalance.toFixed(2) })
+            /* @__PURE__ */ jsx11("td", { className: "text-left font-bold text-slate-700 font-mono whitespace-nowrap border-l border-slate-300", children: partyStatement.openingBalance > 0 ? partyStatement.openingBalance.toFixed(2) : "-" }),
+            /* @__PURE__ */ jsx11("td", { className: "text-left font-bold text-slate-700 font-mono whitespace-nowrap border-l border-slate-300", children: partyStatement.openingBalance < 0 ? Math.abs(partyStatement.openingBalance).toFixed(2) : "-" }),
+            /* @__PURE__ */ jsx11("td", { className: "text-left font-black text-slate-950 bg-slate-100 font-mono whitespace-nowrap", children: partyStatement.openingBalance.toFixed(2) })
           ] }),
-          displayedPartyRows.length === 0 ? /* @__PURE__ */ jsx6("tr", { children: /* @__PURE__ */ jsx6("td", { colSpan: 6, className: "py-8 text-center text-slate-400 font-sans font-bold", children: "\u0644\u0627 \u062A\u0648\u062C\u062F \u062D\u0631\u0643\u0627\u062A \u0645\u0627\u0644\u064A\u0629 \u0645\u0633\u062C\u0644\u0629 \u062E\u0644\u0627\u0644 \u0647\u0630\u0647 \u0627\u0644\u0641\u062A\u0631\u0629 \u0627\u0644\u0645\u062D\u062F\u062F\u0629." }) }) : displayedPartyRows.map((row, idx) => {
-            const typeLabel = row.typeLabel || (row.type === "invoice" ? "\u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0628\u064A\u0639\u0627\u062A" : row.type === "receipt" ? "\u0633\u0646\u062F \u0642\u0628\u0636" : row.type === "payment" ? "\u0633\u0646\u062F \u0635\u0631\u0641" : row.type === "purchase" ? "\u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0634\u062A\u0631\u064A\u0627\u062A" : row.type === "sales_return" ? "\u0645\u0631\u062F\u0648\u062F\u0627\u062A \u0645\u0628\u064A\u0639\u0627\u062A" : row.type === "purchase_return" ? "\u0645\u0631\u062F\u0648\u062F\u0627\u062A \u0645\u0634\u062A\u0631\u064A\u0627\u062A" : row.type === "clearance" ? "\u0645\u0642\u0627\u0635\u0629 \u062F\u064A\u0648\u0646" : row.type === "opening" ? "\u0631\u0635\u064A\u062F \u0633\u0627\u0628\u0642" : "\u062D\u0631\u0643\u0629 \u0645\u0627\u0644\u064A\u0629");
+          displayedPartyRows.length === 0 ? /* @__PURE__ */ jsx11("tr", { children: /* @__PURE__ */ jsx11("td", { colSpan: 6, className: "py-8 text-center text-slate-400 font-sans font-bold", children: "\u0644\u0627 \u062A\u0648\u062C\u062F \u062D\u0631\u0643\u0627\u062A \u0645\u0627\u0644\u064A\u0629 \u0645\u0633\u062C\u0644\u0629 \u062E\u0644\u0627\u0644 \u0647\u0630\u0647 \u0627\u0644\u0641\u062A\u0631\u0629 \u0627\u0644\u0645\u062D\u062F\u062F\u0629." }) }) : displayedPartyRows.map((row, idx) => {
+            const typeLabel = row.type === "clearance" ? "\u0645\u0642\u0627\u0635\u0629" : row.typeLabel || (row.type === "invoice" ? "\u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0628\u064A\u0639\u0627\u062A" : row.type === "receipt" ? "\u0633\u0646\u062F \u0642\u0628\u0636" : row.type === "payment" ? "\u0633\u0646\u062F \u0635\u0631\u0641" : row.type === "purchase" ? "\u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0634\u062A\u0631\u064A\u0627\u062A" : row.type === "sales_return" ? "\u0645\u0631\u062F\u0648\u062F\u0627\u062A \u0645\u0628\u064A\u0639\u0627\u062A" : row.type === "purchase_return" ? "\u0645\u0631\u062F\u0648\u062F\u0627\u062A \u0645\u0634\u062A\u0631\u064A\u0627\u062A" : row.type === "clearance" ? "\u0645\u0642\u0627\u0635\u0629 \u062F\u064A\u0648\u0646" : row.type === "opening" ? "\u0631\u0635\u064A\u062F \u0633\u0627\u0628\u0642" : "\u062D\u0631\u0643\u0629 \u0645\u0627\u0644\u064A\u0629");
             let note = "";
             if (row.type === "invoice") {
               if (row.invoiceNotes) {
@@ -2008,169 +3943,171 @@ var UnifiedPartyStatementDocument = ({
               note = row.description || "";
             }
             const trimmedNote = note.trim();
+            const invoiceDetailText = ["invoice", "purchase"].includes(row.type) && trimmedNote ? "\u0645\u0644\u0627\u062D\u0638\u0629: " + trimmedNote : "";
+            const receiptNoteText = row.type === "receipt" && row.receiptAmount !== void 0 ? formatReceiptStatementNotes(
+              row.voucherNotes || row.description,
+              row.treasuryName,
+              row.paymentNotes || row.transferReference
+            ) : "";
+            const clearanceDetailText = row.type === "clearance" ? formatClearanceStatementNotes(row.reason, row.voucherNotes) : "";
+            const split = splitReceiptStatementDisplay(
+              row.credit,
+              row.type === "receipt" && row.receiptAmount !== void 0 ? row.receiptDiscount : 0,
+              row.runningBalance
+            );
+            const receiptRebate = split.discount;
+            const receiptCashCredit = split.cashCredit;
+            const receiptInterimBalance = split.interimBalance;
             const hasPaymentExtraDetails = row.type === "payment" && Boolean(
               row.chequeNumber || row.chequeBank || row.chequeDueDate || row.transferReference || row.paymentMethodLabel && row.paymentMethodLabel !== "\u0646\u0642\u062F\u0627\u064B"
             );
-            return /* @__PURE__ */ jsxs4(React4.Fragment, { children: [
-              /* @__PURE__ */ jsxs4(
+            return /* @__PURE__ */ jsxs8(React6.Fragment, { children: [
+              /* @__PURE__ */ jsxs8(
                 "tr",
                 {
-                  className: row.type === "invoice" || row.type === "receipt" ? "statement-invoice-title font-bold" : "bg-white print:bg-white",
+                  "data-statement-transaction": idx + 1,
+                  "data-statement-debit": row.debit,
+                  "data-statement-credit": row.credit,
+                  "data-statement-balance": row.runningBalance,
+                  className: ["invoice", "receipt", "purchase", "payment", "sales_return", "purchase_return", "clearance"].includes(row.type) ? "statement-invoice-title font-bold" : "bg-white print:bg-white",
                   children: [
-                    /* @__PURE__ */ jsx6("td", { className: "text-center text-slate-400 font-sans align-middle border-l border-slate-300", children: idx + 1 }),
-                    /* @__PURE__ */ jsx6("td", { className: "text-slate-700 whitespace-nowrap text-center align-middle font-mono border-l border-slate-300", dir: "ltr", children: formatDateDisplay(row.date) }),
-                    /* @__PURE__ */ jsxs4("td", { className: "font-sans text-slate-800 align-middle space-y-1 border-l border-slate-300", children: [
-                      /* @__PURE__ */ jsxs4("div", { className: "font-bold text-slate-900 leading-tight flex flex-wrap items-center gap-1", children: [
-                        /* @__PURE__ */ jsx6("span", { className: "text-slate-900 font-bold", children: typeLabel }),
-                        row.referenceNumber && row.referenceNumber !== "OPENING" && /* @__PURE__ */ jsxs4(Fragment, { children: [
-                          /* @__PURE__ */ jsx6("span", { className: "text-slate-400 font-normal", children: "-" }),
-                          /* @__PURE__ */ jsx6("bdi", { dir: "ltr", className: "inline-block font-mono font-bold text-slate-800", children: row.referenceNumber })
+                    /* @__PURE__ */ jsx11("td", { className: "text-center text-slate-400 font-sans align-middle border-l border-slate-300", children: idx + 1 }),
+                    /* @__PURE__ */ jsx11("td", { className: "text-slate-700 whitespace-nowrap text-center align-middle font-mono border-l border-slate-300", dir: "ltr", children: formatDateDisplay(row.date) }),
+                    /* @__PURE__ */ jsxs8("td", { className: "font-sans text-slate-800 align-middle space-y-1 border-l border-slate-300", children: [
+                      /* @__PURE__ */ jsxs8("div", { className: "font-bold text-slate-900 leading-tight flex flex-wrap items-center gap-1", children: [
+                        /* @__PURE__ */ jsx11("span", { className: "text-slate-900 font-bold", children: typeLabel }),
+                        row.referenceNumber && row.referenceNumber !== "OPENING" && /* @__PURE__ */ jsxs8(Fragment, { children: [
+                          /* @__PURE__ */ jsx11("span", { className: "text-slate-400 font-normal", children: "-" }),
+                          /* @__PURE__ */ jsx11("bdi", { dir: "ltr", className: "inline-block font-mono font-bold text-slate-800", children: displayDocumentReference(row.referenceNumber) })
                         ] }),
-                        trimmedNote && /* @__PURE__ */ jsxs4(Fragment, { children: [
-                          /* @__PURE__ */ jsx6("span", { className: "text-slate-400 font-normal", children: "-" }),
-                          /* @__PURE__ */ jsx6("bdi", { dir: "auto", className: "text-slate-700 font-medium", children: trimmedNote })
+                        row.type === "clearance" && row.counterPartyName?.trim() && /* @__PURE__ */ jsxs8(Fragment, { children: [
+                          /* @__PURE__ */ jsx11("span", { className: "text-slate-400 font-normal", children: "-" }),
+                          /* @__PURE__ */ jsxs8("bdi", { dir: "auto", className: "font-semibold text-slate-800", children: [
+                            "(",
+                            row.counterPartyName.trim(),
+                            ")"
+                          ] })
+                        ] }),
+                        trimmedNote && !["invoice", "purchase", "receipt", "clearance"].includes(row.type) && /* @__PURE__ */ jsxs8(Fragment, { children: [
+                          /* @__PURE__ */ jsx11("span", { className: "text-slate-400 font-normal", children: "-" }),
+                          /* @__PURE__ */ jsx11("bdi", { dir: "auto", className: "text-slate-700 font-medium", children: trimmedNote })
                         ] })
                       ] }),
-                      row.type === "clearance" && (row.counterPartyName || row.reason) && /* @__PURE__ */ jsxs4("div", { className: "mt-1 p-1 bg-teal-50/60 border border-teal-200/80 rounded text-[11px] text-slate-700 flex flex-wrap items-center gap-2", children: [
-                        row.counterPartyName && /* @__PURE__ */ jsxs4("div", { children: [
-                          /* @__PURE__ */ jsx6("span", { className: "text-teal-900 font-bold", children: "\u0627\u0644\u0637\u0631\u0641 \u0627\u0644\u0645\u0642\u0627\u0628\u0644: " }),
-                          /* @__PURE__ */ jsx6("span", { className: "font-medium text-slate-800", children: row.counterPartyName })
+                      hasPaymentExtraDetails && /* @__PURE__ */ jsxs8("div", { className: "mt-1 p-1 bg-amber-50/60 border border-amber-200/80 rounded text-[11px] text-slate-700 flex flex-wrap items-center gap-x-3 gap-y-1", children: [
+                        row.paymentMethodLabel && row.paymentMethodLabel !== "\u0646\u0642\u062F\u0627\u064B" && /* @__PURE__ */ jsxs8("div", { children: [
+                          /* @__PURE__ */ jsx11("span", { className: "text-slate-500", children: "\u0637\u0631\u064A\u0642\u0629 \u0627\u0644\u0635\u0631\u0641: " }),
+                          /* @__PURE__ */ jsx11("span", { className: "font-bold text-slate-800", children: row.paymentMethodLabel })
                         ] }),
-                        row.reason && /* @__PURE__ */ jsxs4("div", { children: [
-                          /* @__PURE__ */ jsx6("span", { className: "text-teal-900 font-bold", children: "\u0627\u0644\u0633\u0628\u0628: " }),
-                          /* @__PURE__ */ jsx6("span", { className: "text-slate-700", children: row.reason })
-                        ] })
-                      ] }),
-                      hasPaymentExtraDetails && /* @__PURE__ */ jsxs4("div", { className: "mt-1 p-1 bg-amber-50/60 border border-amber-200/80 rounded text-[11px] text-slate-700 flex flex-wrap items-center gap-x-3 gap-y-1", children: [
-                        row.paymentMethodLabel && row.paymentMethodLabel !== "\u0646\u0642\u062F\u0627\u064B" && /* @__PURE__ */ jsxs4("div", { children: [
-                          /* @__PURE__ */ jsx6("span", { className: "text-slate-500", children: "\u0637\u0631\u064A\u0642\u0629 \u0627\u0644\u0635\u0631\u0641: " }),
-                          /* @__PURE__ */ jsx6("span", { className: "font-bold text-slate-800", children: row.paymentMethodLabel })
+                        row.chequeNumber && /* @__PURE__ */ jsxs8("div", { children: [
+                          /* @__PURE__ */ jsx11("span", { className: "text-slate-500", children: "\u0631\u0642\u0645 \u0627\u0644\u0634\u064A\u0643: " }),
+                          /* @__PURE__ */ jsx11("span", { className: "font-bold text-slate-900 font-mono", children: row.chequeNumber })
                         ] }),
-                        row.chequeNumber && /* @__PURE__ */ jsxs4("div", { children: [
-                          /* @__PURE__ */ jsx6("span", { className: "text-slate-500", children: "\u0631\u0642\u0645 \u0627\u0644\u0634\u064A\u0643: " }),
-                          /* @__PURE__ */ jsx6("span", { className: "font-bold text-slate-900 font-mono", children: row.chequeNumber })
+                        row.chequeBank && /* @__PURE__ */ jsxs8("div", { children: [
+                          /* @__PURE__ */ jsx11("span", { className: "text-slate-500", children: "\u0627\u0644\u0628\u0646\u0643: " }),
+                          /* @__PURE__ */ jsx11("span", { className: "font-bold text-slate-800", children: row.chequeBank })
                         ] }),
-                        row.chequeBank && /* @__PURE__ */ jsxs4("div", { children: [
-                          /* @__PURE__ */ jsx6("span", { className: "text-slate-500", children: "\u0627\u0644\u0628\u0646\u0643: " }),
-                          /* @__PURE__ */ jsx6("span", { className: "font-bold text-slate-800", children: row.chequeBank })
+                        row.chequeDueDate && /* @__PURE__ */ jsxs8("div", { children: [
+                          /* @__PURE__ */ jsx11("span", { className: "text-slate-500", children: "\u062A\u0627\u0631\u064A\u062E \u0627\u0644\u0627\u0633\u062A\u062D\u0642\u0627\u0642: " }),
+                          /* @__PURE__ */ jsx11("span", { className: "font-bold text-slate-900 font-mono", children: row.chequeDueDate })
                         ] }),
-                        row.chequeDueDate && /* @__PURE__ */ jsxs4("div", { children: [
-                          /* @__PURE__ */ jsx6("span", { className: "text-slate-500", children: "\u062A\u0627\u0631\u064A\u062E \u0627\u0644\u0627\u0633\u062A\u062D\u0642\u0627\u0642: " }),
-                          /* @__PURE__ */ jsx6("span", { className: "font-bold text-slate-900 font-mono", children: row.chequeDueDate })
-                        ] }),
-                        row.transferReference && /* @__PURE__ */ jsxs4("div", { children: [
-                          /* @__PURE__ */ jsx6("span", { className: "text-slate-500", children: "\u0631\u0642\u0645 \u0627\u0644\u062D\u0648\u0627\u0644\u0629: " }),
-                          /* @__PURE__ */ jsx6("span", { className: "font-bold text-slate-900 font-mono", children: row.transferReference })
+                        row.transferReference && /* @__PURE__ */ jsxs8("div", { children: [
+                          /* @__PURE__ */ jsx11("span", { className: "text-slate-500", children: "\u0631\u0642\u0645 \u0627\u0644\u062D\u0648\u0627\u0644\u0629: " }),
+                          /* @__PURE__ */ jsx11("span", { className: "font-bold text-slate-900 font-mono", children: row.transferReference })
                         ] })
                       ] })
                     ] }),
-                    /* @__PURE__ */ jsx6("td", { className: "text-left font-bold text-rose-700 font-mono align-middle whitespace-nowrap border-l border-slate-300", children: row.debit > 0 ? row.debit.toFixed(2) : "-" }),
-                    /* @__PURE__ */ jsx6("td", { className: "text-left font-bold text-emerald-700 font-mono align-middle whitespace-nowrap border-l border-slate-300", children: row.credit > 0 ? row.credit.toFixed(2) : "-" }),
-                    /* @__PURE__ */ jsx6("td", { className: "text-left font-black text-slate-900 bg-transparent font-mono align-middle whitespace-nowrap", children: row.runningBalance.toFixed(2) })
+                    /* @__PURE__ */ jsx11("td", { className: "text-left font-bold text-rose-700 font-mono align-middle whitespace-nowrap border-l border-slate-300", children: row.debit > 0 ? row.debit.toFixed(2) : "-" }),
+                    /* @__PURE__ */ jsx11("td", { className: "text-left font-bold text-emerald-700 font-mono align-middle whitespace-nowrap border-l border-slate-300", children: receiptCashCredit > 0 ? receiptCashCredit.toFixed(2) : "-" }),
+                    /* @__PURE__ */ jsx11("td", { className: "text-left font-black text-slate-900 bg-transparent font-mono align-middle whitespace-nowrap", children: (receiptRebate > 0 ? receiptInterimBalance : row.runningBalance).toFixed(2) })
                   ]
                 }
               ),
-              row.type === "receipt" && /* @__PURE__ */ jsx6("tr", { className: "report-receipt-detail-row bg-white print:bg-white break-inside-avoid", children: /* @__PURE__ */ jsx6("td", { colSpan: 6, className: "bg-white px-1.5 py-1 text-right font-sans text-[10px] text-slate-800 border-0", children: /* @__PURE__ */ jsxs4("div", { dir: "rtl", className: "flex flex-wrap items-center gap-x-1.5 gap-y-0.5", children: [
-                /* @__PURE__ */ jsxs4("span", { className: "font-medium", children: [
-                  "\u0637\u0631\u064A\u0642\u0629 \u0627\u0644\u062F\u0641\u0639: ",
-                  /* @__PURE__ */ jsx6("bdi", { dir: "auto", className: "font-semibold", children: row.paymentMethodLabel || "\u063A\u064A\u0631 \u0645\u062D\u062F\u062F\u0629" })
-                ] }),
-                /* @__PURE__ */ jsx6("span", { "aria-hidden": "true", className: "inline-block h-3 w-px shrink-0 bg-slate-400" }),
-                /* @__PURE__ */ jsxs4("span", { className: "whitespace-nowrap", children: [
-                  "\u0627\u0644\u0645\u0628\u0644\u063A \u0627\u0644\u0645\u0642\u0628\u0648\u0636: ",
-                  /* @__PURE__ */ jsxs4("bdi", { dir: "ltr", className: "font-semibold tabular-nums", children: [
-                    (row.receiptAmount ?? row.credit).toFixed(2),
-                    " ",
-                    settings.currency
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsx6("span", { "aria-hidden": "true", className: "inline-block h-3 w-px shrink-0 bg-slate-400" }),
-                /* @__PURE__ */ jsxs4("span", { className: "whitespace-nowrap", children: [
-                  "\u0627\u0644\u062E\u0635\u0645: ",
-                  /* @__PURE__ */ jsxs4("bdi", { dir: "ltr", className: "font-semibold tabular-nums", children: [
-                    (row.receiptDiscount ?? 0).toFixed(2),
-                    " ",
-                    settings.currency
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsx6("span", { "aria-hidden": "true", className: "inline-block h-3 w-px shrink-0 bg-slate-400" }),
-                /* @__PURE__ */ jsxs4("span", { className: "whitespace-nowrap", children: [
-                  "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u062F\u0627\u0626\u0646: ",
-                  /* @__PURE__ */ jsxs4("bdi", { dir: "ltr", className: "font-bold tabular-nums", children: [
-                    row.credit.toFixed(2),
-                    " ",
-                    settings.currency
-                  ] })
-                ] })
-              ] }) }) }),
-              row.items && row.items.length > 0 && (showItemDetails || showImageThumbnailsInStatement && statementPhotoSources(row.items).length > 0) && /* @__PURE__ */ jsx6("tr", { className: "bg-white print:bg-white print-allow-break", children: /* @__PURE__ */ jsx6("td", { colSpan: 6, className: "p-0 border-b border-slate-300 print-allow-break report-subtable-cell", children: /* @__PURE__ */ jsxs4("div", { className: "w-full bg-white print:border-none print:rounded-none print:overflow-visible print:shadow-none print:block", children: [
-                showItemDetails && /* @__PURE__ */ jsxs4("table", { className: "w-full text-right report-sub-table border-collapse", children: [
-                  /* @__PURE__ */ jsx6("thead", { children: /* @__PURE__ */ jsxs4("tr", { className: "bg-slate-100 text-slate-800 font-bold border-b border-slate-300", children: [
-                    /* @__PURE__ */ jsx6("th", { className: "text-center w-8 min-w-8 border-l border-slate-200", children: "\u0645" }),
-                    /* @__PURE__ */ jsx6("th", { className: "border-l border-slate-200", children: "\u0627\u0644\u0635\u0646\u0641 \u0648\u0627\u0644\u0628\u064A\u0627\u0646" }),
-                    /* @__PURE__ */ jsx6("th", { className: "text-center w-12 min-w-12 border-l border-slate-200", children: "\u0627\u0644\u0637\u0648\u0644" }),
-                    /* @__PURE__ */ jsx6("th", { className: "text-center w-12 min-w-12 border-l border-slate-200", children: "\u0627\u0644\u0639\u0631\u0636" }),
-                    /* @__PURE__ */ jsx6("th", { className: "text-center w-10 min-w-10 border-l border-slate-200", children: "\u0627\u0644\u0639\u062F\u062F" }),
-                    /* @__PURE__ */ jsx6("th", { className: "text-center w-12 min-w-12 border-l border-slate-200", children: "\u0627\u0644\u0643\u0645\u064A\u0629" }),
-                    /* @__PURE__ */ jsx6("th", { className: "text-left w-16 min-w-16 border-l border-slate-200", children: "\u0627\u0644\u0633\u0639\u0631" }),
-                    /* @__PURE__ */ jsx6("th", { className: "text-left w-18 min-w-18", children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A" })
-                  ] }) }),
-                  /* @__PURE__ */ jsx6("tbody", { className: "divide-y divide-slate-200", children: row.items.map((it, iIdx) => /* @__PURE__ */ jsxs4("tr", { className: "hover:bg-slate-50", children: [
-                    /* @__PURE__ */ jsx6("td", { className: "text-center font-mono font-bold text-slate-700 border-l border-slate-200 py-1", children: iIdx + 1 }),
-                    /* @__PURE__ */ jsx6("td", { className: "font-bold text-slate-900 border-l border-slate-200", children: /* @__PURE__ */ jsxs4("div", { children: [
-                      /* @__PURE__ */ jsx6("bdi", { dir: "auto", children: it.itemName }),
-                      (it.notes || it.description) && it.notes !== it.itemName && /* @__PURE__ */ jsxs4("bdi", { dir: "auto", className: "text-slate-600 font-medium", children: [
-                        " / ",
-                        it.notes || it.description
+              invoiceDetailText && /* @__PURE__ */ jsx11("tr", { className: "statement-detail-line statement-invoice-note-row", "data-statement-invoice-note": true, children: /* @__PURE__ */ jsx11("td", { colSpan: 6, className: "p-0 bg-white", children: /* @__PURE__ */ jsx11(StatementSingleLineDetails, { text: invoiceDetailText }) }) }),
+              receiptNoteText && /* @__PURE__ */ jsx11("tr", { className: "statement-detail-line report-receipt-detail-row", "data-statement-receipt-notes": true, children: /* @__PURE__ */ jsx11("td", { colSpan: 6, className: "p-0 bg-white", children: /* @__PURE__ */ jsx11(StatementSingleLineDetails, { text: receiptNoteText }) }) }),
+              receiptRebate > 0 && /* @__PURE__ */ jsxs8(
+                "tr",
+                {
+                  className: "statement-invoice-title statement-receipt-discount-row",
+                  "data-statement-receipt-discount": receiptRebate,
+                  children: [
+                    /* @__PURE__ */ jsx11("td", { className: "text-center font-sans border-l border-slate-300", children: "-" }),
+                    /* @__PURE__ */ jsx11("td", { className: "text-center font-mono border-l border-slate-300 whitespace-nowrap", dir: "ltr", children: formatDateDisplay(row.date) }),
+                    /* @__PURE__ */ jsxs8("td", { className: "font-sans font-bold border-l border-slate-300", children: [
+                      "\u062E\u0635\u0645 \u0633\u0646\u062F \u0627\u0644\u0642\u0628\u0636",
+                      row.referenceNumber && /* @__PURE__ */ jsxs8(Fragment, { children: [
+                        " - ",
+                        /* @__PURE__ */ jsx11("bdi", { dir: "ltr", children: displayDocumentReference(row.referenceNumber) })
                       ] })
-                    ] }) }),
-                    /* @__PURE__ */ jsx6("td", { className: "text-center font-mono text-slate-800 border-l border-slate-200", children: displayDimension(it.length, hasVisibleInvoiceDimensions(it)) }),
-                    /* @__PURE__ */ jsx6("td", { className: "text-center font-mono text-slate-800 border-l border-slate-200", children: displayDimension(it.width, hasVisibleInvoiceDimensions(it)) }),
-                    /* @__PURE__ */ jsx6("td", { className: "text-center font-mono font-bold text-slate-800 border-l border-slate-200", children: hasVisibleInvoiceDimensions(it) ? it.count || 1 : "-" }),
-                    /* @__PURE__ */ jsx6("td", { className: "text-center font-mono font-bold text-slate-900 border-l border-slate-200", children: it.quantity }),
-                    /* @__PURE__ */ jsx6("td", { className: "text-left font-mono text-slate-800 border-l border-slate-200", children: it.unitPrice.toFixed(2) }),
-                    /* @__PURE__ */ jsx6("td", { className: "text-left font-mono font-bold text-slate-900", children: it.total.toFixed(2) })
+                    ] }),
+                    /* @__PURE__ */ jsx11("td", { className: "text-left font-mono border-l border-slate-300", children: "-" }),
+                    /* @__PURE__ */ jsx11("td", { className: "text-left font-mono font-bold border-l border-slate-300 whitespace-nowrap", children: receiptRebate.toFixed(2) }),
+                    /* @__PURE__ */ jsx11("td", { className: "text-left font-mono font-black whitespace-nowrap", children: row.runningBalance.toFixed(2) })
+                  ]
+                }
+              ),
+              clearanceDetailText && /* @__PURE__ */ jsx11("tr", { className: "statement-detail-line statement-clearance-note-row", "data-statement-clearance-note": true, children: /* @__PURE__ */ jsx11("td", { colSpan: 6, className: "p-0 bg-white", children: /* @__PURE__ */ jsx11(StatementSingleLineDetails, { text: clearanceDetailText }) }) }),
+              row.items && row.items.length > 0 && (showItemDetails || showImageThumbnailsInStatement && statementPhotoSources(row.items).length > 0) && /* @__PURE__ */ jsx11("tr", { className: "bg-white print:bg-white print-allow-break", children: /* @__PURE__ */ jsx11("td", { colSpan: 6, className: "p-0 border-b border-slate-300 print-allow-break report-subtable-cell", children: /* @__PURE__ */ jsxs8("div", { className: "w-full bg-white print:border-none print:rounded-none print:overflow-visible print:shadow-none print:block", children: [
+                showItemDetails && /* @__PURE__ */ jsxs8("table", { className: "w-full text-right report-sub-table border-collapse", children: [
+                  /* @__PURE__ */ jsx11("thead", { children: /* @__PURE__ */ jsxs8("tr", { className: "bg-slate-100 text-slate-800 font-bold border-b border-slate-300", children: [
+                    /* @__PURE__ */ jsx11("th", { className: "text-center w-8 min-w-8 border-l border-slate-200", children: "\u0645" }),
+                    /* @__PURE__ */ jsx11("th", { className: "border-l border-slate-200", children: "\u0627\u0644\u0635\u0646\u0641 \u0648\u0627\u0644\u0628\u064A\u0627\u0646" }),
+                    /* @__PURE__ */ jsx11("th", { className: "text-center w-12 min-w-12 border-l border-slate-200", children: "\u0627\u0644\u0637\u0648\u0644" }),
+                    /* @__PURE__ */ jsx11("th", { className: "text-center w-12 min-w-12 border-l border-slate-200", children: "\u0627\u0644\u0639\u0631\u0636" }),
+                    /* @__PURE__ */ jsx11("th", { className: "text-center w-10 min-w-10 border-l border-slate-200", children: "\u0627\u0644\u0639\u062F\u062F" }),
+                    /* @__PURE__ */ jsx11("th", { className: "text-center w-12 min-w-12 border-l border-slate-200", children: "\u0627\u0644\u0643\u0645\u064A\u0629" }),
+                    /* @__PURE__ */ jsx11("th", { className: "text-left w-16 min-w-16 border-l border-slate-200", children: "\u0627\u0644\u0633\u0639\u0631" }),
+                    /* @__PURE__ */ jsx11("th", { className: "text-left w-18 min-w-18", children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A" })
+                  ] }) }),
+                  /* @__PURE__ */ jsx11("tbody", { className: "divide-y divide-slate-200", children: row.items.map((it, iIdx) => /* @__PURE__ */ jsxs8("tr", { className: "hover:bg-slate-50", children: [
+                    /* @__PURE__ */ jsx11("td", { className: "text-center font-mono font-bold text-slate-700 border-l border-slate-200 py-1", children: iIdx + 1 }),
+                    /* @__PURE__ */ jsx11("td", { className: "font-bold text-slate-900 border-l border-slate-200", children: /* @__PURE__ */ jsx11("div", { children: /* @__PURE__ */ jsx11(ItemNameWithNote, { name: it.itemName, notes: it.notes, description: it.description, noteClassName: "text-slate-600 font-medium" }) }) }),
+                    /* @__PURE__ */ jsx11("td", { className: "text-center font-mono text-slate-800 border-l border-slate-200", children: displayDimension(it.length, hasVisibleInvoiceDimensions(it)) }),
+                    /* @__PURE__ */ jsx11("td", { className: "text-center font-mono text-slate-800 border-l border-slate-200", children: displayDimension(it.width, hasVisibleInvoiceDimensions(it)) }),
+                    /* @__PURE__ */ jsx11("td", { className: "text-center font-mono font-bold text-slate-800 border-l border-slate-200", children: displayDimension(it.count, hasVisibleInvoiceDimensions(it)) }),
+                    /* @__PURE__ */ jsx11("td", { className: "text-center font-mono font-bold text-slate-900 border-l border-slate-200", children: it.quantity }),
+                    /* @__PURE__ */ jsx11("td", { className: "text-left font-mono text-slate-800 border-l border-slate-200", children: it.unitPrice.toFixed(2) }),
+                    /* @__PURE__ */ jsx11("td", { className: "text-left font-mono font-bold text-slate-900", children: it.total.toFixed(2) })
                   ] }, iIdx)) }),
-                  Boolean(row.discountTotal && row.discountTotal > 0 || row.taxAmount && row.taxAmount > 0) && /* @__PURE__ */ jsx6("tfoot", { className: "bg-slate-50 border-t border-slate-300 font-bold", children: /* @__PURE__ */ jsx6("tr", { children: /* @__PURE__ */ jsx6("td", { colSpan: 8, className: "py-1 px-1.5 text-left font-mono", children: /* @__PURE__ */ jsxs4("div", { className: "flex items-center justify-end gap-3 text-slate-800", children: [
-                    row.discountTotal !== void 0 && row.discountTotal > 0 && /* @__PURE__ */ jsxs4("span", { className: "text-rose-600 font-bold", children: [
+                  Boolean(row.discountTotal && row.discountTotal > 0 || row.taxAmount && row.taxAmount > 0) && /* @__PURE__ */ jsx11("tfoot", { className: "bg-slate-50 border-t border-slate-300 font-bold", children: /* @__PURE__ */ jsx11("tr", { children: /* @__PURE__ */ jsx11("td", { colSpan: 8, className: "py-1 px-1.5 text-left font-mono", children: /* @__PURE__ */ jsxs8("div", { className: "flex items-center justify-end gap-3 text-slate-800", children: [
+                    row.discountTotal !== void 0 && row.discountTotal > 0 && /* @__PURE__ */ jsxs8("span", { className: "text-rose-600 font-bold", children: [
                       "\u062E\u0635\u0645 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629: -",
                       row.discountTotal.toFixed(2)
                     ] }),
-                    row.taxAmount !== void 0 && row.taxAmount > 0 && /* @__PURE__ */ jsxs4("span", { className: "text-slate-600", children: [
+                    row.taxAmount !== void 0 && row.taxAmount > 0 && /* @__PURE__ */ jsxs8("span", { className: "text-slate-600", children: [
                       "\u0627\u0644\u0636\u0631\u064A\u0628\u0629: +",
                       row.taxAmount.toFixed(2)
                     ] })
                   ] }) }) }) })
                 ] }),
-                showItemDetails && row.type === "invoice" && /* @__PURE__ */ jsx6("div", { className: "invoice-financial-strip grid grid-cols-6 items-center gap-x-1 border-t border-slate-300 bg-white px-1 py-1 font-bold text-slate-900", dir: "rtl", children: [
+                showItemDetails && row.type === "invoice" && /* @__PURE__ */ jsx11("div", { className: "invoice-financial-strip grid grid-cols-6 items-center gap-x-1 border-t border-slate-300 bg-white px-1 py-1 font-bold text-slate-900", dir: "rtl", children: [
                   ["\u0642\u0628\u0644 \u0627\u0644\u062E\u0635\u0645", row.subtotal ?? row.items.reduce((total, item) => total + item.total, 0)],
                   ["\u0627\u0644\u062E\u0635\u0645", row.discountTotal ?? 0],
                   ["\u0627\u0644\u0636\u0631\u064A\u0628\u0629", row.taxAmount ?? 0],
                   ["\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A", row.totalAmount ?? row.items.reduce((total, item) => total + item.total, 0)],
                   ["\u0627\u0644\u0645\u062F\u0641\u0648\u0639", row.paidAmount ?? 0],
                   ["\u0627\u0644\u0645\u062A\u0628\u0642\u064A", row.remainingAmount ?? (row.totalAmount ?? row.items.reduce((total, item) => total + item.total, 0)) - (row.paidAmount ?? 0)]
-                ].map(([label, amount]) => /* @__PURE__ */ jsxs4("span", { className: "inline-flex items-center gap-1 whitespace-nowrap", children: [
-                  /* @__PURE__ */ jsxs4("span", { className: "text-slate-600", children: [
-                    label,
+                ].map(([label2, amount2]) => /* @__PURE__ */ jsxs8("span", { className: "inline-flex items-center gap-1 whitespace-nowrap", children: [
+                  /* @__PURE__ */ jsxs8("span", { className: "text-slate-600", children: [
+                    label2,
                     ":"
                   ] }),
-                  /* @__PURE__ */ jsxs4("b", { className: "font-mono tabular-nums text-slate-950", dir: "ltr", children: [
-                    amount.toFixed(2),
+                  /* @__PURE__ */ jsxs8("b", { className: "font-mono tabular-nums text-slate-950", dir: "ltr", children: [
+                    amount2.toFixed(2),
                     " ",
                     row.currencySymbol || settings.currency
                   ] })
-                ] }, label)) }),
-                showImageThumbnailsInStatement && row.items && statementPhotoSources(row.items).length > 0 && /* @__PURE__ */ jsx6("div", { className: "bg-white p-2 border-t border-slate-200", children: /* @__PURE__ */ jsx6("div", { className: "grid grid-cols-7 gap-2.5 w-full print:grid-cols-7", children: statementPhotoSources(row.items).map((photo, idx2) => /* @__PURE__ */ jsx6(
+                ] }, label2)) }),
+                showImageThumbnailsInStatement && row.items && statementPhotoSources(row.items).length > 0 && /* @__PURE__ */ jsx11("div", { className: "bg-white p-2 border-t border-slate-200", children: /* @__PURE__ */ jsx11("div", { className: "grid grid-cols-7 gap-2.5 w-full print:grid-cols-7", children: statementPhotoSources(row.items).map((photo, idx2) => /* @__PURE__ */ jsx11(
                   "div",
                   {
                     className: "flex flex-col items-center bg-white border border-slate-200 hover:border-purple-500 hover:shadow-md rounded-lg p-1.5 shadow-2xs w-full cursor-pointer transition-all group",
                     title: `\u0645\u0639\u0627\u064A\u0646\u0629 \u0635\u0648\u0631\u0629 "${photo.itemName}" (\u0628\u0646\u062F #${photo.itemSeq})`,
-                    children: /* @__PURE__ */ jsxs4("div", { className: "relative w-full aspect-square rounded-md overflow-hidden border border-slate-200 bg-slate-50 flex items-center justify-center p-0.5", children: [
-                      /* @__PURE__ */ jsxs4("span", { className: "absolute top-0.5 right-0.5 bg-slate-900/80 text-white text-[8px] font-mono font-black px-1 rounded-xs z-10 print:bg-slate-800", children: [
+                    children: /* @__PURE__ */ jsxs8("div", { className: "relative w-full aspect-square rounded-md overflow-hidden border border-slate-200 bg-slate-50 flex items-center justify-center p-0.5", children: [
+                      /* @__PURE__ */ jsxs8("span", { className: "absolute top-0.5 right-0.5 bg-slate-900/80 text-white text-[8px] font-mono font-black px-1 rounded-xs z-10 print:bg-slate-800", children: [
                         "#",
                         photo.itemSeq
                       ] }),
-                      /* @__PURE__ */ jsx6(
+                      /* @__PURE__ */ jsx11(
                         StatementPrintPhoto,
                         {
                           thumbnail: photo.preview,
@@ -2188,46 +4125,46 @@ var UnifiedPartyStatementDocument = ({
             ] }, `${row.id || "party-row"}-${idx}`);
           })
         ] }),
-        /* @__PURE__ */ jsx6("tfoot", { children: /* @__PURE__ */ jsxs4("tr", { className: "bg-slate-100 font-bold border-t border-slate-300 text-slate-900", children: [
-          /* @__PURE__ */ jsx6("td", { colSpan: 3, className: "text-left font-sans", children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0639\u0627\u0645 \u0644\u0644\u062D\u0631\u0643\u0627\u062A \u0628\u0627\u0644\u0641\u062A\u0631\u0629:" }),
-          /* @__PURE__ */ jsx6("td", { className: "text-left font-mono text-rose-800 font-black whitespace-nowrap", children: partyStatement.totalDebit.toFixed(2) }),
-          /* @__PURE__ */ jsx6("td", { className: "text-left font-mono text-emerald-800 font-black whitespace-nowrap", children: partyStatement.totalCredit.toFixed(2) }),
-          /* @__PURE__ */ jsxs4("td", { className: "text-left font-mono text-slate-900 font-black bg-slate-200/80 whitespace-nowrap", children: [
+        /* @__PURE__ */ jsx11("tbody", { className: "statement-final-summary", children: /* @__PURE__ */ jsxs8("tr", { className: "bg-slate-100 font-bold border-t border-slate-300 text-slate-900", children: [
+          /* @__PURE__ */ jsx11("td", { colSpan: 3, className: "text-left font-sans", children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0639\u0627\u0645 \u0644\u0644\u062D\u0631\u0643\u0627\u062A \u0628\u0627\u0644\u0641\u062A\u0631\u0629:" }),
+          /* @__PURE__ */ jsx11("td", { className: "text-left font-mono text-rose-800 font-black whitespace-nowrap", children: partyStatement.totalDebit.toFixed(2) }),
+          /* @__PURE__ */ jsx11("td", { className: "text-left font-mono text-emerald-800 font-black whitespace-nowrap", children: partyStatement.totalCredit.toFixed(2) }),
+          /* @__PURE__ */ jsxs8("td", { className: "text-left font-mono text-slate-900 font-black bg-slate-200/80 whitespace-nowrap", children: [
             partyStatement.closingBalance.toFixed(2),
             " ",
             settings.currency
           ] })
         ] }) })
       ] }) }),
-      /* @__PURE__ */ jsxs4("div", { className: "mt-2 p-1.5 bg-slate-50 border border-slate-400 rounded-md space-y-1.5 shadow-2xs print:border-slate-300", children: [
-        /* @__PURE__ */ jsxs4("div", { className: "grid grid-cols-4 gap-1.5 text-[10px]", children: [
-          /* @__PURE__ */ jsxs4("div", { className: "bg-white border border-slate-300 rounded p-1 sm:p-1.5 flex items-center justify-center gap-1.5 shadow-2xs", children: [
-            /* @__PURE__ */ jsx6("span", { className: "font-bold text-slate-700 text-[10px] whitespace-nowrap", children: "\u0631\u0635\u064A\u062F \u0633\u0627\u0628\u0642:" }),
-            /* @__PURE__ */ jsxs4("div", { className: "font-black font-mono text-slate-900 text-[11px] flex items-center gap-1 whitespace-nowrap", children: [
-              /* @__PURE__ */ jsx6("span", { children: partyStatement.openingBalance.toFixed(2) }),
-              /* @__PURE__ */ jsx6("span", { className: "text-[9px] font-sans font-bold text-slate-500", children: settings.currency })
+      /* @__PURE__ */ jsxs8("div", { className: "mt-2 p-1.5 bg-slate-50 border border-slate-400 rounded-md space-y-1.5 shadow-2xs print:border-slate-300", children: [
+        /* @__PURE__ */ jsxs8("div", { className: "grid grid-cols-4 gap-1.5 text-[10px]", children: [
+          /* @__PURE__ */ jsxs8("div", { className: "bg-white border border-slate-300 rounded p-1 sm:p-1.5 flex items-center justify-center gap-1.5 shadow-2xs", children: [
+            /* @__PURE__ */ jsx11("span", { className: "font-bold text-slate-700 text-[10px] whitespace-nowrap", children: "\u0631\u0635\u064A\u062F \u0633\u0627\u0628\u0642:" }),
+            /* @__PURE__ */ jsxs8("div", { className: "font-black font-mono text-slate-900 text-[11px] flex items-center gap-1 whitespace-nowrap", children: [
+              /* @__PURE__ */ jsx11("span", { children: partyStatement.openingBalance.toFixed(2) }),
+              /* @__PURE__ */ jsx11("span", { className: "text-[9px] font-sans font-bold text-slate-500", children: settings.currency })
             ] })
           ] }),
-          /* @__PURE__ */ jsxs4("div", { className: `bg-white border ${isCustomer ? "border-rose-300" : "border-emerald-300"} rounded p-1 sm:p-1.5 flex items-center justify-center gap-1.5 shadow-2xs`, children: [
-            /* @__PURE__ */ jsx6("span", { className: `font-bold text-[10px] whitespace-nowrap ${isCustomer ? "text-rose-900" : "text-emerald-900"}`, children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0645\u062F\u064A\u0646:" }),
-            /* @__PURE__ */ jsxs4("div", { className: `font-black font-mono text-[11px] ${isCustomer ? "text-rose-700" : "text-emerald-700"} flex items-center gap-1 whitespace-nowrap`, children: [
-              /* @__PURE__ */ jsx6("span", { children: partyStatement.totalDebit.toFixed(2) }),
-              /* @__PURE__ */ jsx6("span", { className: "text-[9px] font-sans font-bold opacity-75", children: settings.currency })
+          /* @__PURE__ */ jsxs8("div", { className: `bg-white border ${isCustomer ? "border-rose-300" : "border-emerald-300"} rounded p-1 sm:p-1.5 flex items-center justify-center gap-1.5 shadow-2xs`, children: [
+            /* @__PURE__ */ jsx11("span", { className: `font-bold text-[10px] whitespace-nowrap ${isCustomer ? "text-rose-900" : "text-emerald-900"}`, children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0645\u062F\u064A\u0646:" }),
+            /* @__PURE__ */ jsxs8("div", { className: `font-black font-mono text-[11px] ${isCustomer ? "text-rose-700" : "text-emerald-700"} flex items-center gap-1 whitespace-nowrap`, children: [
+              /* @__PURE__ */ jsx11("span", { children: partyStatement.totalDebit.toFixed(2) }),
+              /* @__PURE__ */ jsx11("span", { className: "text-[9px] font-sans font-bold opacity-75", children: settings.currency })
             ] })
           ] }),
-          /* @__PURE__ */ jsxs4("div", { className: `bg-white border ${isCustomer ? "border-emerald-300" : "border-rose-300"} rounded p-1 sm:p-1.5 flex items-center justify-center gap-1.5 shadow-2xs`, children: [
-            /* @__PURE__ */ jsx6("span", { className: `font-bold text-[10px] whitespace-nowrap ${isCustomer ? "text-emerald-900" : "text-rose-900"}`, children: "\u0625\u062C\u0645\u0627\u0644\u064A \u062F\u0627\u0626\u0646:" }),
-            /* @__PURE__ */ jsxs4("div", { className: `font-black font-mono text-[11px] ${isCustomer ? "text-emerald-700" : "text-rose-700"} flex items-center gap-1 whitespace-nowrap`, children: [
-              /* @__PURE__ */ jsx6("span", { children: partyStatement.totalCredit.toFixed(2) }),
-              /* @__PURE__ */ jsx6("span", { className: "text-[9px] font-sans font-bold opacity-75", children: settings.currency })
+          /* @__PURE__ */ jsxs8("div", { className: `bg-white border ${isCustomer ? "border-emerald-300" : "border-rose-300"} rounded p-1 sm:p-1.5 flex items-center justify-center gap-1.5 shadow-2xs`, children: [
+            /* @__PURE__ */ jsx11("span", { className: `font-bold text-[10px] whitespace-nowrap ${isCustomer ? "text-emerald-900" : "text-rose-900"}`, children: "\u0625\u062C\u0645\u0627\u0644\u064A \u062F\u0627\u0626\u0646:" }),
+            /* @__PURE__ */ jsxs8("div", { className: `font-black font-mono text-[11px] ${isCustomer ? "text-emerald-700" : "text-rose-700"} flex items-center gap-1 whitespace-nowrap`, children: [
+              /* @__PURE__ */ jsx11("span", { children: partyStatement.totalCredit.toFixed(2) }),
+              /* @__PURE__ */ jsx11("span", { className: "text-[9px] font-sans font-bold opacity-75", children: settings.currency })
             ] })
           ] }),
-          /* @__PURE__ */ jsxs4("div", { className: `bg-white border rounded p-1 sm:p-1.5 flex items-center justify-center gap-1.5 shadow-2xs ${partyStatement.closingBalance > 0 ? isCustomer ? "border-amber-400 bg-amber-50/20" : "border-rose-400 bg-rose-50/20" : partyStatement.closingBalance < 0 ? isCustomer ? "border-blue-400 bg-blue-50/20" : "border-emerald-400 bg-emerald-50/20" : "border-slate-300"}`, children: [
-            /* @__PURE__ */ jsx6("span", { className: "font-bold text-slate-900 text-[10px] whitespace-nowrap", children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A:" }),
-            /* @__PURE__ */ jsxs4("div", { className: `font-black font-mono text-[11px] flex items-center gap-1 whitespace-nowrap ${partyStatement.closingBalance > 0 ? isCustomer ? "text-amber-700" : "text-rose-700" : partyStatement.closingBalance < 0 ? isCustomer ? "text-blue-700" : "text-emerald-700" : "text-slate-800"}`, children: [
-              /* @__PURE__ */ jsx6("span", { children: Math.abs(partyStatement.closingBalance).toFixed(2) }),
-              /* @__PURE__ */ jsx6("span", { className: "text-[9px] font-sans font-bold opacity-75", children: settings.currency }),
-              /* @__PURE__ */ jsxs4("span", { className: "text-[9.5px] font-sans font-bold", children: [
+          /* @__PURE__ */ jsxs8("div", { className: `bg-white border rounded p-1 sm:p-1.5 flex items-center justify-center gap-1.5 shadow-2xs ${partyStatement.closingBalance > 0 ? isCustomer ? "border-amber-400 bg-amber-50/20" : "border-rose-400 bg-rose-50/20" : partyStatement.closingBalance < 0 ? isCustomer ? "border-blue-400 bg-blue-50/20" : "border-emerald-400 bg-emerald-50/20" : "border-slate-300"}`, children: [
+            /* @__PURE__ */ jsx11("span", { className: "font-bold text-slate-900 text-[10px] whitespace-nowrap", children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A:" }),
+            /* @__PURE__ */ jsxs8("div", { className: `font-black font-mono text-[11px] flex items-center gap-1 whitespace-nowrap ${partyStatement.closingBalance > 0 ? isCustomer ? "text-amber-700" : "text-rose-700" : partyStatement.closingBalance < 0 ? isCustomer ? "text-blue-700" : "text-emerald-700" : "text-slate-800"}`, children: [
+              /* @__PURE__ */ jsx11("span", { children: Math.abs(partyStatement.closingBalance).toFixed(2) }),
+              /* @__PURE__ */ jsx11("span", { className: "text-[9px] font-sans font-bold opacity-75", children: settings.currency }),
+              /* @__PURE__ */ jsxs8("span", { className: "text-[9.5px] font-sans font-bold", children: [
                 "(",
                 partyStatement.closingBalance > 0 ? "\u0645\u062F\u064A\u0646" : partyStatement.closingBalance < 0 ? "\u062F\u0627\u0626\u0646" : "\u0645\u062A\u0632\u0646",
                 ")"
@@ -2235,25 +4172,19 @@ var UnifiedPartyStatementDocument = ({
             ] })
           ] })
         ] }),
-        /* @__PURE__ */ jsxs4("div", { className: "bg-white p-1.5 rounded border border-slate-200", children: [
-          /* @__PURE__ */ jsxs4("div", { className: "flex items-center justify-between text-[10.5px] mb-0.5", children: [
-            /* @__PURE__ */ jsx6("span", { className: "font-bold text-slate-700", children: "\u0627\u0644\u0645\u0628\u0644\u063A \u0643\u062A\u0627\u0628\u0629 \u0648\u062A\u0641\u0642\u064A\u0637\u0627\u064B:" }),
-            /* @__PURE__ */ jsxs4("span", { className: "font-bold text-slate-900 font-mono text-[11px]", children: [
-              "\u0627\u0644\u0631\u0635\u064A\u062F \u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A (",
-              partyStatement.closingBalance > 0 ? "\u0645\u062F\u064A\u0646" : partyStatement.closingBalance < 0 ? "\u062F\u0627\u0626\u0646" : "\u0645\u062A\u0632\u0646",
-              "): ",
-              Math.abs(partyStatement.closingBalance).toFixed(2),
-              " ",
-              settings.currency
-            ] })
-          ] }),
-          /* @__PURE__ */ jsx6("div", { className: "text-[10.5px] font-semibold text-slate-800 bg-slate-50 p-1 rounded border border-slate-200 font-arabic", children: partyTafqeet })
-        ] })
+        /* @__PURE__ */ jsx11(
+          StatementClosingTotalLine,
+          {
+            words: partyTafqeet,
+            amount: partyStatement.closingBalance.toFixed(2),
+            currency: settings.currency
+          }
+        )
       ] }),
-      isCustomer ? /* @__PURE__ */ jsx6("div", { className: "statement-stamp-only flex justify-start pt-3 mt-3 border-t border-slate-300", dir: "ltr", children: /* @__PURE__ */ jsxs4("div", { className: "relative w-[4.3cm] h-[4.3cm] flex items-center justify-center", dir: "rtl", children: [
-        /* @__PURE__ */ jsx6("span", { className: "absolute inset-x-0 bottom-[0.85cm] z-0 text-center text-[11px] font-bold text-slate-600", children: "\u0627\u0644\u062E\u062A\u0645 \u0648\u0627\u0644\u062A\u0648\u0642\u064A\u0639" }),
-        settings.stampUrl && /* @__PURE__ */ jsx6("div", { className: "absolute inset-0 z-10 flex items-center justify-center", children: /* @__PURE__ */ jsx6(OfficialStamp, { size: "3.5cm" }) }),
-        settings.signatureUrl && /* @__PURE__ */ jsx6(
+      isCustomer ? /* @__PURE__ */ jsx11("div", { className: "statement-stamp-only flex justify-start pt-3 mt-3 border-t border-slate-300", dir: "ltr", children: /* @__PURE__ */ jsxs8("div", { className: "relative w-[4.3cm] h-[4.3cm] flex items-center justify-center", dir: "rtl", children: [
+        /* @__PURE__ */ jsx11("span", { className: "absolute inset-x-0 bottom-[0.85cm] z-0 text-center text-[11px] font-bold text-slate-600", children: "\u0627\u0644\u062E\u062A\u0645 \u0648\u0627\u0644\u062A\u0648\u0642\u064A\u0639" }),
+        settings.stampUrl && /* @__PURE__ */ jsx11("div", { className: "absolute inset-0 z-10 flex items-center justify-center", children: /* @__PURE__ */ jsx11(OfficialStamp, { size: "4cm" }) }),
+        settings.signatureUrl && /* @__PURE__ */ jsx11(
           "img",
           {
             src: settings.signatureUrl,
@@ -2261,22 +4192,22 @@ var UnifiedPartyStatementDocument = ({
             className: "absolute bottom-[0.8cm] left-1/2 z-20 max-h-12 max-w-[120px] -translate-x-1/2 object-contain mix-blend-multiply opacity-85 pointer-events-none"
           }
         )
-      ] }) }) : /* @__PURE__ */ jsx6(Fragment, { children: /* @__PURE__ */ jsxs4("div", { className: "pt-4 border-t border-slate-300 grid grid-cols-3 gap-4 text-center text-[10px] mt-4", children: [
-        /* @__PURE__ */ jsxs4("div", { className: "space-y-4 flex flex-col items-center justify-end", children: [
-          /* @__PURE__ */ jsx6("span", { className: "font-bold text-slate-700 block mb-auto", children: "\u0625\u0639\u062F\u0627\u062F \u0648\u062A\u062F\u0642\u064A\u0642 \u0627\u0644\u0645\u062D\u0627\u0633\u0628" }),
-          /* @__PURE__ */ jsx6("div", { className: "border-b border-dashed border-slate-400 w-28 mx-auto mt-6" }),
-          /* @__PURE__ */ jsx6("span", { className: "text-[10px] text-slate-400 block font-mono", children: "\u0627\u0644\u062A\u0648\u0642\u064A\u0639 \u0648\u0627\u0644\u062A\u0627\u0631\u064A\u062E" })
+      ] }) }) : /* @__PURE__ */ jsx11(Fragment, { children: /* @__PURE__ */ jsxs8("div", { className: "pt-4 border-t border-slate-300 grid grid-cols-3 gap-4 text-center text-[10px] mt-4", children: [
+        /* @__PURE__ */ jsxs8("div", { className: "space-y-4 flex flex-col items-center justify-end", children: [
+          /* @__PURE__ */ jsx11("span", { className: "font-bold text-slate-700 block mb-auto", children: "\u0625\u0639\u062F\u0627\u062F \u0648\u062A\u062F\u0642\u064A\u0642 \u0627\u0644\u0645\u062D\u0627\u0633\u0628" }),
+          /* @__PURE__ */ jsx11("div", { className: "border-b border-dashed border-slate-400 w-28 mx-auto mt-6" }),
+          /* @__PURE__ */ jsx11("span", { className: "text-[10px] text-slate-400 block font-mono", children: "\u0627\u0644\u062A\u0648\u0642\u064A\u0639 \u0648\u0627\u0644\u062A\u0627\u0631\u064A\u062E" })
         ] }),
-        /* @__PURE__ */ jsxs4("div", { className: "space-y-4 flex flex-col items-center justify-end", children: [
-          /* @__PURE__ */ jsx6("span", { className: "font-bold text-slate-700 block mb-auto", children: "\u062A\u0648\u0642\u064A\u0639 \u0648\u0645\u0637\u0627\u0628\u0642\u0629 \u0627\u0644\u0645\u0648\u0631\u062F" }),
-          /* @__PURE__ */ jsx6("div", { className: "border-b border-dashed border-slate-400 w-28 mx-auto mt-6" }),
-          /* @__PURE__ */ jsx6("span", { className: "text-[10px] text-slate-400 block font-mono", children: "\u0627\u0644\u0645\u0648\u0631\u062F" })
+        /* @__PURE__ */ jsxs8("div", { className: "space-y-4 flex flex-col items-center justify-end", children: [
+          /* @__PURE__ */ jsx11("span", { className: "font-bold text-slate-700 block mb-auto", children: "\u062A\u0648\u0642\u064A\u0639 \u0648\u0645\u0637\u0627\u0628\u0642\u0629 \u0627\u0644\u0645\u0648\u0631\u062F" }),
+          /* @__PURE__ */ jsx11("div", { className: "border-b border-dashed border-slate-400 w-28 mx-auto mt-6" }),
+          /* @__PURE__ */ jsx11("span", { className: "text-[10px] text-slate-400 block font-mono", children: "\u0627\u0644\u0645\u0648\u0631\u062F" })
         ] }),
-        /* @__PURE__ */ jsxs4("div", { className: "space-y-2 flex flex-col items-center justify-end", children: [
-          /* @__PURE__ */ jsx6("span", { className: "font-bold text-slate-700 block mb-auto", children: "\u0627\u0639\u062A\u0645\u0627\u062F \u0627\u0644\u0625\u062F\u0627\u0631\u0629 / \u0627\u0644\u062A\u0648\u0642\u064A\u0639" }),
-          /* @__PURE__ */ jsx6("div", { className: "min-h-[4.2cm] flex items-center justify-center relative", children: settings.stampUrl ? /* @__PURE__ */ jsxs4("div", { className: "relative flex items-center justify-center", children: [
-            /* @__PURE__ */ jsx6(OfficialStamp, { size: "3.5cm" }),
-            settings.signatureUrl && /* @__PURE__ */ jsx6(
+        /* @__PURE__ */ jsxs8("div", { className: "space-y-2 flex flex-col items-center justify-end", children: [
+          /* @__PURE__ */ jsx11("span", { className: "font-bold text-slate-700 block mb-auto", children: "\u0627\u0639\u062A\u0645\u0627\u062F \u0627\u0644\u0625\u062F\u0627\u0631\u0629 / \u0627\u0644\u062A\u0648\u0642\u064A\u0639" }),
+          /* @__PURE__ */ jsx11("div", { className: "min-h-[4.2cm] flex items-center justify-center relative", children: settings.stampUrl ? /* @__PURE__ */ jsxs8("div", { className: "relative flex items-center justify-center", children: [
+            /* @__PURE__ */ jsx11(OfficialStamp, { size: "4cm" }),
+            settings.signatureUrl && /* @__PURE__ */ jsx11(
               "img",
               {
                 src: settings.signatureUrl,
@@ -2284,15 +4215,15 @@ var UnifiedPartyStatementDocument = ({
                 className: "absolute bottom-1 max-h-12 max-w-[120px] object-contain mix-blend-multiply opacity-85 pointer-events-none"
               }
             )
-          ] }) : settings.signatureUrl ? /* @__PURE__ */ jsx6(
+          ] }) : settings.signatureUrl ? /* @__PURE__ */ jsx11(
             "img",
             {
               src: settings.signatureUrl,
               alt: "Signature",
               className: "max-h-16 max-w-[140px] object-contain mix-blend-multiply opacity-90"
             }
-          ) : /* @__PURE__ */ jsx6("div", { className: "border-b border-dashed border-slate-400 w-36 mx-auto mt-10" }) }),
-          /* @__PURE__ */ jsx6("span", { className: "text-[11px] text-slate-400 block font-mono mt-2", children: "\u0627\u0644\u062E\u062A\u0645 \u0648\u0627\u0644\u062A\u0648\u0642\u064A\u0639 \u0627\u0644\u0645\u0639\u062A\u0645\u062F" })
+          ) : /* @__PURE__ */ jsx11("div", { className: "border-b border-dashed border-slate-400 w-36 mx-auto mt-10" }) }),
+          /* @__PURE__ */ jsx11("span", { className: "text-[11px] text-slate-400 block font-mono mt-2", children: "\u0627\u0644\u062E\u062A\u0645 \u0648\u0627\u0644\u062A\u0648\u0642\u064A\u0639 \u0627\u0644\u0645\u0639\u062A\u0645\u062F" })
         ] })
       ] }) })
     ] })
@@ -2300,8 +4231,8 @@ var UnifiedPartyStatementDocument = ({
 };
 
 // src/components/UnifiedEmployeeStatementDocument.tsx
-import React5 from "react";
-import { Fragment as Fragment2, jsx as jsx7, jsxs as jsxs5 } from "react/jsx-runtime";
+import React7 from "react";
+import { Fragment as Fragment2, jsx as jsx12, jsxs as jsxs9 } from "react/jsx-runtime";
 var UnifiedEmployeeStatementDocument = ({
   statement,
   settings,
@@ -2316,147 +4247,120 @@ var UnifiedEmployeeStatementDocument = ({
     return true;
   });
   const number2 = (n) => Number(n || 0).toFixed(2);
-  const balanceMeaning = statement.closingBalance > 0 ? "\u0645\u0633\u062A\u062D\u0642 \u0644\u0644\u0645\u0648\u0638\u0641" : statement.closingBalance < 0 ? "\u0645\u0633\u062A\u062D\u0642 \u0639\u0644\u0649 \u0627\u0644\u0645\u0648\u0638\u0641" : "\u062E\u0627\u0644\u0635";
   const summary = [
     ["\u0631\u0635\u064A\u062F \u0633\u0627\u0628\u0642", statement.openingBalance],
     ["\u0627\u0633\u062A\u062D\u0642\u0627\u0642\u0627\u062A", statement.totalEntitlements],
     ["\u062E\u0635\u0648\u0645\u0627\u062A", statement.totalPaid],
     ["\u0631\u0635\u064A\u062F", Math.abs(statement.closingBalance)]
   ];
-  return /* @__PURE__ */ jsxs5(Fragment2, { children: [
-    /* @__PURE__ */ jsx7("style", { children: `
-        /* Highlight the entire sales invoice heading, on screen and A4 print. */
-        .employee-sales-invoice-heading,
-        .employee-sales-invoice-heading > td {
-          background-color: #173b50 !important;
-          color: #ffffff !important;
-          font-weight: 700;
-          -webkit-print-color-adjust: exact !important;
-          print-color-adjust: exact !important;
-        }
-        .employee-sales-invoice-heading * {
-          color: #ffffff !important;
-          -webkit-print-color-adjust: exact !important;
-          print-color-adjust: exact !important;
-        }
-        .employee-sales-invoice-heading > td {
-          border-color: #68829a !important;
-        }
-        @media print {
-          .employee-sales-invoice-heading { break-inside: avoid; }
-        }
-      ` }),
-    /* @__PURE__ */ jsx7(PrintHeader, {}),
-    /* @__PURE__ */ jsx7("div", { className: "border-b-2 border-slate-900 pb-2", children: /* @__PURE__ */ jsxs5("div", { className: "statement-document-heading text-center font-bold text-base mb-1.5 mt-2 text-slate-900 leading-relaxed", children: [
-      "\u0643\u0634\u0641 \u062D\u0633\u0627\u0628 \u0645\u0648\u0638\u0641 \u062A\u0641\u0635\u064A\u0644\u064A: ",
-      /* @__PURE__ */ jsx7("span", { className: "text-purple-900", children: statement.employee.name }),
-      /* @__PURE__ */ jsxs5("div", { className: "text-xs text-slate-600 mt-0.5 font-semibold", children: [
-        "\u0645\u0646 \u062A\u0627\u0631\u064A\u062E: ",
-        /* @__PURE__ */ jsx7("span", { className: "font-mono", children: fromDate || "\u0628\u062F\u0627\u064A\u0629 \u0627\u0644\u0639\u0645\u0644" }),
+  return /* @__PURE__ */ jsxs9(Fragment2, { children: [
+    /* @__PURE__ */ jsx12(PrintHeader, { className: "!mb-0 print:!mb-0" }),
+    /* @__PURE__ */ jsx12("div", { className: "border-b border-slate-900 pb-0.5", children: /* @__PURE__ */ jsxs9("div", { dir: "rtl", className: "statement-document-heading flex w-full items-center justify-between gap-2 py-1 text-slate-900 leading-tight print:py-0.5", children: [
+      /* @__PURE__ */ jsxs9("div", { className: "min-w-0 whitespace-nowrap text-right text-[13px] font-bold print:text-[11px]", children: [
+        "\u0643\u0634\u0641 \u062D\u0633\u0627\u0628 \u0645\u0648\u0638\u0641 \u062A\u0641\u0635\u064A\u0644\u064A: ",
+        /* @__PURE__ */ jsx12("span", { className: "text-purple-900", children: statement.employee.name })
+      ] }),
+      /* @__PURE__ */ jsxs9("div", { className: "shrink-0 whitespace-nowrap text-left text-[11px] font-semibold text-slate-700 print:text-[10px]", children: [
+        "\u0627\u0644\u0641\u062A\u0631\u0629 \u0645\u0646 ",
+        /* @__PURE__ */ jsx12("bdi", { dir: "ltr", className: "font-mono", children: fromDate || "\u0628\u062F\u0627\u064A\u0629 \u0627\u0644\u0639\u0645\u0644" }),
         " ",
-        "\u0625\u0644\u0649 \u062A\u0627\u0631\u064A\u062E: ",
-        /* @__PURE__ */ jsx7("span", { className: "font-mono", children: toDate || "\u062A\u0627\u0631\u064A\u062E \u0627\u0644\u064A\u0648\u0645" })
+        "\u0625\u0644\u0649 ",
+        /* @__PURE__ */ jsx12("bdi", { dir: "ltr", className: "font-mono", children: toDate || "\u062A\u0627\u0631\u064A\u062E \u0627\u0644\u064A\u0648\u0645" })
       ] })
     ] }) }),
-    /* @__PURE__ */ jsxs5("div", { className: "space-y-3", children: [
-      /* @__PURE__ */ jsxs5("div", { className: "flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-700 border-b border-slate-200 py-1.5", children: [
-        /* @__PURE__ */ jsxs5("span", { children: [
+    /* @__PURE__ */ jsxs9("div", { className: "space-y-3", children: [
+      /* @__PURE__ */ jsxs9("div", { className: "flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-700 border-b border-slate-200 py-1.5", children: [
+        /* @__PURE__ */ jsxs9("span", { children: [
           "\u0631\u0642\u0645 \u0627\u0644\u0645\u0648\u0638\u0641: ",
-          /* @__PURE__ */ jsx7("strong", { className: "font-mono", children: statement.employee.code || "\u2014" })
+          /* @__PURE__ */ jsx12("strong", { className: "font-mono", children: statement.employee.code || "\u2014" })
         ] }),
-        /* @__PURE__ */ jsxs5("span", { children: [
+        /* @__PURE__ */ jsxs9("span", { children: [
           "\u0627\u0644\u0645\u0633\u0645\u0649 \u0627\u0644\u0648\u0638\u064A\u0641\u064A: ",
-          /* @__PURE__ */ jsx7("strong", { children: statement.employee.jobTitle || statement.employee.position || "\u2014" })
+          /* @__PURE__ */ jsx12("strong", { children: statement.employee.jobTitle || statement.employee.position || "\u2014" })
         ] }),
-        /* @__PURE__ */ jsxs5("span", { children: [
+        /* @__PURE__ */ jsxs9("span", { children: [
           "\u0639\u062F\u062F \u0627\u0644\u062D\u0631\u0643\u0627\u062A: ",
-          /* @__PURE__ */ jsx7("strong", { children: statement.rows.length })
+          /* @__PURE__ */ jsx12("strong", { children: statement.rows.length })
         ] })
       ] }),
-      /* @__PURE__ */ jsx7("div", { className: "border border-slate-400 rounded-md overflow-x-auto shadow-2xs min-h-0 bg-white print:block print:overflow-visible print:border-none print:shadow-none", children: /* @__PURE__ */ jsxs5("table", { className: "w-full text-right report-table border-collapse", children: [
-        /* @__PURE__ */ jsx7("thead", { children: /* @__PURE__ */ jsxs5("tr", { className: "bg-slate-800 text-white font-bold border-b border-slate-900 print:bg-slate-200 print:text-slate-900", children: [
-          /* @__PURE__ */ jsx7("th", { className: "w-8 min-w-8 text-center border-l border-slate-600 print:border-slate-400", children: "\u0645" }),
-          /* @__PURE__ */ jsx7("th", { className: "w-24 min-w-24 text-center border-l border-slate-600 print:border-slate-400", children: "\u0627\u0644\u062A\u0627\u0631\u064A\u062E" }),
-          /* @__PURE__ */ jsx7("th", { className: "border-l border-slate-600 print:border-slate-400", children: "\u0627\u0644\u0628\u064A\u0627\u0646 \u0648\u0627\u0644\u0634\u0631\u062D \u0648\u0627\u0644\u062A\u0641\u0627\u0635\u064A\u0644 \u0627\u0644\u0643\u0627\u0645\u0644\u0629" }),
-          /* @__PURE__ */ jsx7("th", { className: "w-[75px] min-w-[75px] text-center bg-purple-950/40 print:bg-purple-50 border-l border-slate-600 print:border-slate-400", children: "\u0627\u0633\u062A\u062D\u0642\u0627\u0642 (+)" }),
-          /* @__PURE__ */ jsx7("th", { className: "w-[75px] min-w-[75px] text-center bg-rose-950/40 print:bg-rose-50 border-l border-slate-600 print:border-slate-400", children: "\u0645\u0646\u0635\u0631\u0641 / \u062E\u0635\u0645 (-)" }),
-          /* @__PURE__ */ jsx7("th", { className: "w-[80px] min-w-[80px] text-center bg-slate-700 print:bg-slate-300", children: "\u0627\u0644\u0631\u0635\u064A\u062F" })
+      /* @__PURE__ */ jsx12("div", { className: "border border-slate-400 rounded-md overflow-x-auto shadow-2xs min-h-0 bg-white print:block print:overflow-visible print:border-none print:shadow-none", children: /* @__PURE__ */ jsxs9("table", { className: "w-full text-right report-table border-collapse", children: [
+        /* @__PURE__ */ jsx12("thead", { children: /* @__PURE__ */ jsxs9("tr", { className: "bg-slate-800 text-white font-bold border-b border-slate-900 print:bg-slate-200 print:text-slate-900", children: [
+          /* @__PURE__ */ jsx12("th", { className: "w-8 min-w-8 text-center border-l border-slate-600 print:border-slate-400", children: "\u0645" }),
+          /* @__PURE__ */ jsx12("th", { className: "w-24 min-w-24 text-center border-l border-slate-600 print:border-slate-400", children: "\u0627\u0644\u062A\u0627\u0631\u064A\u062E" }),
+          /* @__PURE__ */ jsx12("th", { className: "border-l border-slate-600 print:border-slate-400", children: "\u0627\u0644\u0628\u064A\u0627\u0646 \u0648\u0627\u0644\u0634\u0631\u062D \u0648\u0627\u0644\u062A\u0641\u0627\u0635\u064A\u0644 \u0627\u0644\u0643\u0627\u0645\u0644\u0629" }),
+          /* @__PURE__ */ jsx12("th", { className: "w-[75px] min-w-[75px] text-center bg-purple-950/40 print:bg-purple-50 border-l border-slate-600 print:border-slate-400", children: "\u0627\u0633\u062A\u062D\u0642\u0627\u0642 (+)" }),
+          /* @__PURE__ */ jsx12("th", { className: "w-[75px] min-w-[75px] text-center bg-rose-950/40 print:bg-rose-50 border-l border-slate-600 print:border-slate-400", children: "\u0645\u0646\u0635\u0631\u0641 / \u062E\u0635\u0645 (-)" }),
+          /* @__PURE__ */ jsx12("th", { className: "w-[80px] min-w-[80px] text-center bg-slate-700 print:bg-slate-300", children: "\u0627\u0644\u0631\u0635\u064A\u062F" })
         ] }) }),
-        /* @__PURE__ */ jsxs5("tbody", { className: "divide-y divide-slate-200 font-mono", children: [
-          /* @__PURE__ */ jsxs5("tr", { className: "bg-slate-100/90 font-bold border-b border-slate-300", children: [
-            /* @__PURE__ */ jsx7("td", { className: "text-center border-l border-slate-300", children: "\u2014" }),
-            /* @__PURE__ */ jsx7("td", { className: "text-center border-l border-slate-300", children: fromDate || "\u0627\u0644\u0631\u0635\u064A\u062F \u0627\u0644\u0633\u0627\u0628\u0642" }),
-            /* @__PURE__ */ jsx7("td", { className: "border-l border-slate-300 font-sans", children: "\u0631\u0635\u064A\u062F \u0623\u0648\u0644 \u0627\u0644\u0641\u062A\u0631\u0629 / \u0627\u0644\u0631\u0635\u064A\u062F \u0627\u0644\u0645\u0631\u062D\u0651\u0644 \u0645\u0646 \u0627\u0644\u0641\u062A\u0631\u0629 \u0627\u0644\u0633\u0627\u0628\u0642\u0629" }),
-            /* @__PURE__ */ jsx7("td", { className: "text-left border-l border-slate-300 whitespace-nowrap", children: statement.openingBalance > 0 ? number2(statement.openingBalance) : "\u2014" }),
-            /* @__PURE__ */ jsx7("td", { className: "text-left border-l border-slate-300 whitespace-nowrap", children: statement.openingBalance < 0 ? number2(-statement.openingBalance) : "\u2014" }),
-            /* @__PURE__ */ jsx7("td", { className: "text-left bg-slate-100 whitespace-nowrap", children: number2(statement.openingBalance) })
+        /* @__PURE__ */ jsxs9("tbody", { className: "divide-y divide-slate-200 font-mono", children: [
+          /* @__PURE__ */ jsxs9("tr", { className: "bg-slate-100/90 font-bold border-b border-slate-300", children: [
+            /* @__PURE__ */ jsx12("td", { className: "text-center border-l border-slate-300", children: "\u2014" }),
+            /* @__PURE__ */ jsx12("td", { className: "text-center border-l border-slate-300", children: fromDate || "\u0627\u0644\u0631\u0635\u064A\u062F \u0627\u0644\u0633\u0627\u0628\u0642" }),
+            /* @__PURE__ */ jsx12("td", { className: "border-l border-slate-300 font-sans", children: "\u0631\u0635\u064A\u062F \u0623\u0648\u0644 \u0627\u0644\u0641\u062A\u0631\u0629 / \u0627\u0644\u0631\u0635\u064A\u062F \u0627\u0644\u0645\u0631\u062D\u0651\u0644 \u0645\u0646 \u0627\u0644\u0641\u062A\u0631\u0629 \u0627\u0644\u0633\u0627\u0628\u0642\u0629" }),
+            /* @__PURE__ */ jsx12("td", { className: "text-left border-l border-slate-300 whitespace-nowrap", children: statement.openingBalance > 0 ? number2(statement.openingBalance) : "\u2014" }),
+            /* @__PURE__ */ jsx12("td", { className: "text-left border-l border-slate-300 whitespace-nowrap", children: statement.openingBalance < 0 ? number2(-statement.openingBalance) : "\u2014" }),
+            /* @__PURE__ */ jsx12("td", { className: "text-left bg-slate-100 whitespace-nowrap", children: number2(statement.openingBalance) })
           ] }),
-          displayRows.length === 0 && /* @__PURE__ */ jsx7("tr", { children: /* @__PURE__ */ jsx7("td", { colSpan: 6, className: "py-8 text-center font-sans text-slate-500", children: "\u0644\u0627 \u062A\u0648\u062C\u062F \u062D\u0631\u0643\u0627\u062A \u0644\u0644\u0645\u0648\u0638\u0641 \u0641\u064A \u0627\u0644\u0641\u062A\u0631\u0629 \u0627\u0644\u0645\u062D\u062F\u062F\u0629." }) }),
+          displayRows.length === 0 && /* @__PURE__ */ jsx12("tr", { children: /* @__PURE__ */ jsx12("td", { colSpan: 6, className: "py-8 text-center font-sans text-slate-500", children: "\u0644\u0627 \u062A\u0648\u062C\u062F \u062D\u0631\u0643\u0627\u062A \u0644\u0644\u0645\u0648\u0638\u0641 \u0641\u064A \u0627\u0644\u0641\u062A\u0631\u0629 \u0627\u0644\u0645\u062D\u062F\u062F\u0629." }) }),
           displayRows.map((row, index) => {
             const paid = row.advance + row.deduction + row.disbursement;
             const notes = [row.description, row.notes && row.notes !== row.description ? row.notes : ""].filter(Boolean).join(" \u2014 ");
-            return /* @__PURE__ */ jsxs5(React5.Fragment, { children: [
-              /* @__PURE__ */ jsxs5("tr", { className: row.type === "invoice" ? "employee-sales-invoice-heading" : index % 2 ? "bg-slate-50/40" : "bg-white", children: [
-                /* @__PURE__ */ jsx7("td", { className: "text-center text-slate-500 font-sans border-l border-slate-300", children: index + 1 }),
-                /* @__PURE__ */ jsx7("td", { className: "text-center text-slate-700 whitespace-nowrap border-l border-slate-300", children: formatDateDisplay(row.date) }),
-                /* @__PURE__ */ jsxs5("td", { className: "font-sans text-slate-800 border-l border-slate-300", children: [
-                  /* @__PURE__ */ jsxs5("div", { className: "flex flex-wrap items-center gap-1 leading-tight", children: [
-                    /* @__PURE__ */ jsx7("strong", { className: "text-slate-900", children: row.typeLabel }),
-                    row.referenceNumber && /* @__PURE__ */ jsxs5("span", { className: "font-semibold text-slate-700", children: [
+            return /* @__PURE__ */ jsxs9(React7.Fragment, { children: [
+              /* @__PURE__ */ jsxs9("tr", { className: ["invoice", "purchase", "receipt", "payment", "payroll_sheet"].includes(row.type) ? "employee-sales-invoice-heading" : index % 2 ? "bg-slate-50/40" : "bg-white", children: [
+                /* @__PURE__ */ jsx12("td", { className: "text-center text-slate-500 font-sans border-l border-slate-300", children: index + 1 }),
+                /* @__PURE__ */ jsx12("td", { className: "text-center text-slate-700 whitespace-nowrap border-l border-slate-300", children: formatDateDisplay(row.date) }),
+                /* @__PURE__ */ jsxs9("td", { className: "font-sans text-slate-800 border-l border-slate-300", children: [
+                  /* @__PURE__ */ jsxs9("div", { className: "flex flex-wrap items-center gap-1 leading-tight", children: [
+                    /* @__PURE__ */ jsx12("strong", { className: "text-slate-900", children: row.typeLabel }),
+                    row.referenceNumber && /* @__PURE__ */ jsxs9("span", { className: "font-semibold text-slate-700", children: [
                       "\u2014 ",
-                      /* @__PURE__ */ jsx7("bdi", { dir: "ltr", className: "inline-block font-mono", children: row.referenceNumber })
+                      /* @__PURE__ */ jsx12("bdi", { dir: "ltr", className: "inline-block font-mono", children: displayDocumentReference(row.referenceNumber) })
                     ] }),
-                    notes && /* @__PURE__ */ jsxs5("span", { className: "text-slate-600", children: [
+                    notes && /* @__PURE__ */ jsxs9("span", { className: "text-slate-600", children: [
                       "\u2014 ",
-                      /* @__PURE__ */ jsx7("bdi", { dir: "auto", children: notes })
+                      /* @__PURE__ */ jsx12("bdi", { dir: "auto", children: notes })
                     ] })
                   ] }),
-                  (row.period || row.paymentMethod) && /* @__PURE__ */ jsxs5("div", { className: "text-[10px] text-slate-500 mt-1", children: [
-                    row.period && /* @__PURE__ */ jsxs5("span", { children: [
+                  (row.period || row.paymentMethod) && /* @__PURE__ */ jsxs9("div", { className: "text-[10px] text-slate-500 mt-1", children: [
+                    row.period && /* @__PURE__ */ jsxs9("span", { children: [
                       "\u0627\u0644\u0641\u062A\u0631\u0629: ",
                       row.period,
                       " "
                     ] }),
-                    row.paymentMethod && /* @__PURE__ */ jsxs5("span", { children: [
+                    row.paymentMethod && /* @__PURE__ */ jsxs9("span", { children: [
                       "\u0637\u0631\u064A\u0642\u0629 \u0627\u0644\u0635\u0631\u0641: ",
                       row.paymentMethod === "cash" ? "\u0646\u0642\u062F\u064B\u0627" : "\u0628\u0646\u0643\u064A / \u0645\u062D\u0641\u0638\u0629"
                     ] })
                   ] })
                 ] }),
-                /* @__PURE__ */ jsx7("td", { className: "text-left font-bold text-purple-800 border-l border-slate-300 whitespace-nowrap", children: row.entitlement ? number2(row.entitlement) : "\u2014" }),
-                /* @__PURE__ */ jsx7("td", { className: "text-left font-bold text-rose-800 border-l border-slate-300 whitespace-nowrap", children: paid ? number2(paid) : "\u2014" }),
-                /* @__PURE__ */ jsx7("td", { className: "text-left font-black bg-slate-50 whitespace-nowrap", children: number2(row.runningBalance) })
+                /* @__PURE__ */ jsx12("td", { className: "text-left font-bold text-purple-800 border-l border-slate-300 whitespace-nowrap", children: row.entitlement ? number2(row.entitlement) : "\u2014" }),
+                /* @__PURE__ */ jsx12("td", { className: "text-left font-bold text-rose-800 border-l border-slate-300 whitespace-nowrap", children: paid ? number2(paid) : "\u2014" }),
+                /* @__PURE__ */ jsx12("td", { className: "text-left font-black bg-slate-50 whitespace-nowrap", children: number2(row.runningBalance) })
               ] }),
-              showItemDetails && !!row.items?.length && /* @__PURE__ */ jsx7("tr", { className: "bg-white print:bg-white print-allow-break", children: /* @__PURE__ */ jsx7("td", { colSpan: 6, className: "p-0 border-b border-slate-300 print-allow-break report-subtable-cell", children: /* @__PURE__ */ jsxs5("div", { className: "w-full bg-white print:border-none print:block", children: [
-                /* @__PURE__ */ jsxs5("table", { className: "w-full text-right report-sub-table border-collapse", children: [
-                  /* @__PURE__ */ jsx7("thead", { children: /* @__PURE__ */ jsxs5("tr", { className: "bg-slate-100 text-slate-800 font-bold border-b border-slate-300", children: [
-                    /* @__PURE__ */ jsx7("th", { className: "text-center w-8 border-l border-slate-200", children: "\u0645" }),
-                    /* @__PURE__ */ jsx7("th", { className: "border-l border-slate-200", children: "\u0627\u0644\u0635\u0646\u0641 \u0648\u0627\u0644\u0628\u064A\u0627\u0646" }),
-                    /* @__PURE__ */ jsx7("th", { className: "text-center w-12 border-l border-slate-200", children: "\u0627\u0644\u0637\u0648\u0644" }),
-                    /* @__PURE__ */ jsx7("th", { className: "text-center w-12 border-l border-slate-200", children: "\u0627\u0644\u0639\u0631\u0636" }),
-                    /* @__PURE__ */ jsx7("th", { className: "text-center w-10 border-l border-slate-200", children: "\u0627\u0644\u0639\u062F\u062F" }),
-                    /* @__PURE__ */ jsx7("th", { className: "text-center w-12 border-l border-slate-200", children: "\u0627\u0644\u0643\u0645\u064A\u0629" }),
-                    /* @__PURE__ */ jsx7("th", { className: "text-left w-16 border-l border-slate-200", children: "\u0627\u0644\u0633\u0639\u0631" }),
-                    /* @__PURE__ */ jsx7("th", { className: "text-left w-18", children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A" })
+              showItemDetails && !!row.items?.length && /* @__PURE__ */ jsx12("tr", { className: "bg-white print:bg-white print-allow-break", children: /* @__PURE__ */ jsx12("td", { colSpan: 6, className: "p-0 border-b border-slate-300 print-allow-break report-subtable-cell", children: /* @__PURE__ */ jsxs9("div", { className: "w-full bg-white print:border-none print:block", children: [
+                /* @__PURE__ */ jsxs9("table", { className: "w-full text-right report-sub-table border-collapse", children: [
+                  /* @__PURE__ */ jsx12("thead", { children: /* @__PURE__ */ jsxs9("tr", { className: "bg-slate-100 text-slate-800 font-bold border-b border-slate-300", children: [
+                    /* @__PURE__ */ jsx12("th", { className: "text-center w-8 border-l border-slate-200", children: "\u0645" }),
+                    /* @__PURE__ */ jsx12("th", { className: "border-l border-slate-200", children: "\u0627\u0644\u0635\u0646\u0641 \u0648\u0627\u0644\u0628\u064A\u0627\u0646" }),
+                    /* @__PURE__ */ jsx12("th", { className: "text-center w-12 border-l border-slate-200", children: "\u0627\u0644\u0637\u0648\u0644" }),
+                    /* @__PURE__ */ jsx12("th", { className: "text-center w-12 border-l border-slate-200", children: "\u0627\u0644\u0639\u0631\u0636" }),
+                    /* @__PURE__ */ jsx12("th", { className: "text-center w-10 border-l border-slate-200", children: "\u0627\u0644\u0639\u062F\u062F" }),
+                    /* @__PURE__ */ jsx12("th", { className: "text-center w-12 border-l border-slate-200", children: "\u0627\u0644\u0643\u0645\u064A\u0629" }),
+                    /* @__PURE__ */ jsx12("th", { className: "text-left w-16 border-l border-slate-200", children: "\u0627\u0644\u0633\u0639\u0631" }),
+                    /* @__PURE__ */ jsx12("th", { className: "text-left w-18", children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A" })
                   ] }) }),
-                  /* @__PURE__ */ jsx7("tbody", { className: "divide-y divide-slate-200", children: row.items.map((item, ii) => /* @__PURE__ */ jsxs5("tr", { children: [
-                    /* @__PURE__ */ jsx7("td", { className: "text-center border-l border-slate-200 font-mono", children: ii + 1 }),
-                    /* @__PURE__ */ jsxs5("td", { className: "border-l border-slate-200", children: [
-                      /* @__PURE__ */ jsx7("strong", { children: /* @__PURE__ */ jsx7("bdi", { dir: "auto", children: item.itemName }) }),
-                      (item.notes || item.description) && /* @__PURE__ */ jsxs5("bdi", { dir: "auto", className: "font-medium text-slate-600", children: [
-                        " / ",
-                        item.notes || item.description
-                      ] })
-                    ] }),
-                    /* @__PURE__ */ jsx7("td", { className: "text-center font-mono border-l border-slate-200", children: displayDimension(item.length, hasVisibleInvoiceDimensions(item)) }),
-                    /* @__PURE__ */ jsx7("td", { className: "text-center font-mono border-l border-slate-200", children: displayDimension(item.width, hasVisibleInvoiceDimensions(item)) }),
-                    /* @__PURE__ */ jsx7("td", { className: "text-center font-mono border-l border-slate-200", children: hasVisibleInvoiceDimensions(item) ? item.count || 1 : "\u2014" }),
-                    /* @__PURE__ */ jsx7("td", { className: "text-center font-mono border-l border-slate-200 font-bold", children: item.quantity }),
-                    /* @__PURE__ */ jsx7("td", { className: "text-left font-mono border-l border-slate-200", children: number2(item.unitPrice) }),
-                    /* @__PURE__ */ jsx7("td", { className: "text-left font-mono font-bold", children: number2(item.total) })
+                  /* @__PURE__ */ jsx12("tbody", { className: "divide-y divide-slate-200", children: row.items.map((item, ii) => /* @__PURE__ */ jsxs9("tr", { children: [
+                    /* @__PURE__ */ jsx12("td", { className: "text-center border-l border-slate-200 font-mono", children: ii + 1 }),
+                    /* @__PURE__ */ jsx12("td", { className: "border-l border-slate-200", children: /* @__PURE__ */ jsx12(ItemNameWithNote, { name: item.itemName, notes: item.notes, description: item.description, boldName: true, noteClassName: "font-medium text-slate-600" }) }),
+                    /* @__PURE__ */ jsx12("td", { className: "text-center font-mono border-l border-slate-200", children: displayDimension(item.length, hasVisibleInvoiceDimensions(item)) }),
+                    /* @__PURE__ */ jsx12("td", { className: "text-center font-mono border-l border-slate-200", children: displayDimension(item.width, hasVisibleInvoiceDimensions(item)) }),
+                    /* @__PURE__ */ jsx12("td", { className: "text-center font-mono border-l border-slate-200", children: displayDimension(item.count, hasVisibleInvoiceDimensions(item)) }),
+                    /* @__PURE__ */ jsx12("td", { className: "text-center font-mono border-l border-slate-200 font-bold", children: item.quantity }),
+                    /* @__PURE__ */ jsx12("td", { className: "text-left font-mono border-l border-slate-200", children: number2(item.unitPrice) }),
+                    /* @__PURE__ */ jsx12("td", { className: "text-left font-mono font-bold", children: number2(item.total) })
                   ] }, ii)) })
                 ] }),
-                row.type === "invoice" && /* @__PURE__ */ jsxs5("div", { className: "invoice-financial-strip grid grid-cols-6 items-center gap-x-1 border-t border-slate-300 bg-white px-1 py-1 font-bold text-slate-900", dir: "rtl", children: [
+                row.type === "invoice" && /* @__PURE__ */ jsxs9("div", { className: "invoice-financial-strip grid grid-cols-6 items-center gap-x-1 border-t border-slate-300 bg-white px-1 py-1 font-bold text-slate-900", dir: "rtl", children: [
                   [
                     ["\u0642\u0628\u0644 \u0627\u0644\u062E\u0635\u0645", row.subtotal ?? row.items.reduce((total, item) => total + item.total, 0)],
                     ["\u0627\u0644\u062E\u0635\u0645", row.discountTotal ?? 0],
@@ -2464,38 +4368,38 @@ var UnifiedEmployeeStatementDocument = ({
                     ["\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A", row.totalAmount ?? row.items.reduce((total, item) => total + item.total, 0)],
                     ["\u0627\u0644\u0645\u062F\u0641\u0648\u0639", row.paidAmount ?? 0],
                     ["\u0627\u0644\u0645\u062A\u0628\u0642\u064A", row.remainingAmount ?? (row.totalAmount ?? 0) - (row.paidAmount ?? 0)]
-                  ].map(([label, amount]) => /* @__PURE__ */ jsxs5("span", { className: "inline-flex items-center gap-1 whitespace-nowrap text-[9px]", children: [
-                    /* @__PURE__ */ jsxs5("span", { className: "text-slate-600", children: [
-                      label,
+                  ].map(([label2, amount2]) => /* @__PURE__ */ jsxs9("span", { className: "inline-flex items-center gap-1 whitespace-nowrap text-[9px]", children: [
+                    /* @__PURE__ */ jsxs9("span", { className: "text-slate-600", children: [
+                      label2,
                       ":"
                     ] }),
-                    /* @__PURE__ */ jsx7("span", { className: "font-mono", children: number2(amount) })
-                  ] }, label)),
-                  row.invoiceCurrency && row.invoiceCurrency !== "ILS" && /* @__PURE__ */ jsxs5("span", { className: "col-span-6 text-[9px] text-slate-500", children: [
+                    /* @__PURE__ */ jsx12("span", { className: "font-mono", children: number2(amount2) })
+                  ] }, label2)),
+                  row.invoiceCurrency && row.invoiceCurrency !== "ILS" && /* @__PURE__ */ jsxs9("span", { className: "col-span-6 text-[9px] text-slate-500", children: [
                     "\u0642\u064A\u0645 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u0628\u0639\u0645\u0644\u0629 ",
                     row.invoiceCurrency,
                     "\u060C \u0628\u064A\u0646\u0645\u0627 \u0631\u0635\u064A\u062F \u0627\u0644\u0645\u0648\u0638\u0641 \u0645\u062D\u062A\u0633\u0628 \u0628\u0627\u0644\u0639\u0645\u0644\u0629 \u0627\u0644\u0623\u0633\u0627\u0633\u064A\u0629 \u20AA"
                   ] }),
-                  row.additionalCharges !== void 0 && row.additionalCharges > 0 && /* @__PURE__ */ jsxs5("span", { className: "col-span-6 text-[9px] text-slate-600", children: [
+                  row.additionalCharges !== void 0 && row.additionalCharges > 0 && /* @__PURE__ */ jsxs9("span", { className: "col-span-6 text-[9px] text-slate-600", children: [
                     "\u0625\u0636\u0627\u0641\u0627\u062A \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629: ",
                     number2(row.additionalCharges)
                   ] }),
-                  row.invoiceNotes && /* @__PURE__ */ jsxs5("span", { className: "col-span-6 text-[9px] font-normal text-slate-700", children: [
+                  row.invoiceNotes && /* @__PURE__ */ jsxs9("span", { className: "col-span-6 text-[9px] font-normal text-slate-700", children: [
                     "\u0645\u0644\u0627\u062D\u0638\u0627\u062A \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629: ",
                     row.invoiceNotes
                   ] })
                 ] })
               ] }) }) }),
-              showItemDetails && row.payrollDetails && /* @__PURE__ */ jsx7("tr", { className: "bg-white print:bg-white print-allow-break", children: /* @__PURE__ */ jsxs5("td", { colSpan: 6, className: "p-0 border-b border-slate-300 report-subtable-cell", children: [
-                /* @__PURE__ */ jsxs5("table", { className: "w-full text-right report-sub-table border-collapse", children: [
-                  /* @__PURE__ */ jsx7("thead", { children: /* @__PURE__ */ jsxs5("tr", { className: "bg-slate-100 text-slate-800 font-bold", children: [
-                    /* @__PURE__ */ jsx7("th", { className: "w-8 text-center border-l border-slate-200", children: "\u0645" }),
-                    /* @__PURE__ */ jsx7("th", { className: "border-l border-slate-200", children: "\u062A\u0641\u0627\u0635\u064A\u0644 \u0645\u0633\u064A\u0631 \u0627\u0644\u0631\u0627\u062A\u0628 \u0627\u0644\u0645\u0639\u062A\u0645\u062F" }),
-                    /* @__PURE__ */ jsx7("th", { className: "text-left w-24 border-l border-slate-200", children: "\u0627\u0633\u062A\u062D\u0642\u0627\u0642 (+)" }),
-                    /* @__PURE__ */ jsx7("th", { className: "text-left w-24 border-l border-slate-200", children: "\u0627\u0633\u062A\u0642\u0637\u0627\u0639 / \u0635\u0631\u0641 (-)" }),
-                    /* @__PURE__ */ jsx7("th", { className: "text-right", children: "\u0627\u0644\u0628\u064A\u0627\u0646" })
+              showItemDetails && row.payrollDetails && /* @__PURE__ */ jsx12("tr", { className: "bg-white print:bg-white print-allow-break", children: /* @__PURE__ */ jsxs9("td", { colSpan: 6, className: "p-0 border-b border-slate-300 report-subtable-cell", children: [
+                /* @__PURE__ */ jsxs9("table", { className: "w-full text-right report-sub-table border-collapse", children: [
+                  /* @__PURE__ */ jsx12("thead", { children: /* @__PURE__ */ jsxs9("tr", { className: "bg-slate-100 text-slate-800 font-bold", children: [
+                    /* @__PURE__ */ jsx12("th", { className: "w-8 text-center border-l border-slate-200", children: "\u0645" }),
+                    /* @__PURE__ */ jsx12("th", { className: "border-l border-slate-200", children: "\u062A\u0641\u0627\u0635\u064A\u0644 \u0645\u0633\u064A\u0631 \u0627\u0644\u0631\u0627\u062A\u0628 \u0627\u0644\u0645\u0639\u062A\u0645\u062F" }),
+                    /* @__PURE__ */ jsx12("th", { className: "text-left w-24 border-l border-slate-200", children: "\u0627\u0633\u062A\u062D\u0642\u0627\u0642 (+)" }),
+                    /* @__PURE__ */ jsx12("th", { className: "text-left w-24 border-l border-slate-200", children: "\u0627\u0633\u062A\u0642\u0637\u0627\u0639 / \u0635\u0631\u0641 (-)" }),
+                    /* @__PURE__ */ jsx12("th", { className: "text-right", children: "\u0627\u0644\u0628\u064A\u0627\u0646" })
                   ] }) }),
-                  /* @__PURE__ */ jsx7("tbody", { className: "divide-y divide-slate-200 text-[10px]", children: [
+                  /* @__PURE__ */ jsx12("tbody", { className: "divide-y divide-slate-200 text-[10px]", children: [
                     ["\u0627\u0644\u0631\u0627\u062A\u0628 \u0627\u0644\u0623\u0633\u0627\u0633\u064A", row.payrollDetails.basicSalary, 0, "\u0627\u0633\u062A\u062D\u0642\u0627\u0642 \u0645\u0639\u062A\u0645\u062F"],
                     ["\u0627\u0644\u0628\u062F\u0644\u0627\u062A", row.payrollDetails.allowances, 0, "\u0628\u062F\u0644\u0627\u062A \u0627\u0644\u0645\u0648\u0638\u0641"],
                     ["\u0627\u0644\u062D\u0648\u0627\u0641\u0632 \u0648\u0627\u0644\u0645\u0643\u0627\u0641\u0622\u062A", row.payrollDetails.incentives, 0, "\u062D\u0648\u0627\u0641\u0632 \u0645\u0639\u062A\u0645\u062F\u0629 \u0636\u0645\u0646 \u0627\u0644\u0645\u0633\u064A\u0631"],
@@ -2508,39 +4412,39 @@ var UnifiedEmployeeStatementDocument = ({
                       "\u0644\u0644\u0639\u0644\u0645 \u0641\u0642\u0637: " + number2(row.payrollDetails.advancesDeducted) + " \u2014 \u0627\u0644\u0633\u0644\u0641\u0629 \u0633\u064F\u062C\u0644\u062A \u0639\u0646\u062F \u0635\u0631\u0641\u0647\u0627\u060C \u0641\u0644\u0627 \u062A\u064F\u062E\u0635\u0645 \u0645\u0646 \u0631\u0635\u064A\u062F \u0627\u0644\u0645\u0648\u0638\u0641 \u0645\u0631\u0629 \u062B\u0627\u0646\u064A\u0629"
                     ]
                   ].filter(
-                    ([label, plus, minus]) => plus !== 0 || minus !== 0 || label === "\u0627\u0644\u0631\u0627\u062A\u0628 \u0627\u0644\u0623\u0633\u0627\u0633\u064A" || label === "\u0627\u0644\u0633\u0644\u0641 \u0627\u0644\u0645\u0633\u062A\u0642\u0637\u0639\u0629 \u0633\u0627\u0628\u0642\u064B\u0627" && row.payrollDetails.advancesDeducted > 0
-                  ).map(([label, plus, minus, description], ii) => /* @__PURE__ */ jsxs5("tr", { children: [
-                    /* @__PURE__ */ jsx7("td", { className: "text-center font-mono border-l border-slate-200", children: ii + 1 }),
-                    /* @__PURE__ */ jsx7("td", { className: "border-l border-slate-200 font-bold", children: label }),
-                    /* @__PURE__ */ jsx7("td", { className: "text-left font-mono border-l border-slate-200 text-purple-800", children: plus ? number2(plus) : "\u2014" }),
-                    /* @__PURE__ */ jsx7("td", { className: "text-left font-mono border-l border-slate-200 text-rose-800", children: minus ? number2(minus) : "\u2014" }),
-                    /* @__PURE__ */ jsx7("td", { className: "text-slate-600 font-sans", children: description })
-                  ] }, label)) })
+                    ([label2, plus, minus]) => plus !== 0 || minus !== 0 || label2 === "\u0627\u0644\u0631\u0627\u062A\u0628 \u0627\u0644\u0623\u0633\u0627\u0633\u064A" || label2 === "\u0627\u0644\u0633\u0644\u0641 \u0627\u0644\u0645\u0633\u062A\u0642\u0637\u0639\u0629 \u0633\u0627\u0628\u0642\u064B\u0627" && row.payrollDetails.advancesDeducted > 0
+                  ).map(([label2, plus, minus, description], ii) => /* @__PURE__ */ jsxs9("tr", { children: [
+                    /* @__PURE__ */ jsx12("td", { className: "text-center font-mono border-l border-slate-200", children: ii + 1 }),
+                    /* @__PURE__ */ jsx12("td", { className: "border-l border-slate-200 font-bold", children: label2 }),
+                    /* @__PURE__ */ jsx12("td", { className: "text-left font-mono border-l border-slate-200 text-purple-800", children: plus ? number2(plus) : "\u2014" }),
+                    /* @__PURE__ */ jsx12("td", { className: "text-left font-mono border-l border-slate-200 text-rose-800", children: minus ? number2(minus) : "\u2014" }),
+                    /* @__PURE__ */ jsx12("td", { className: "text-slate-600 font-sans", children: description })
+                  ] }, label2)) })
                 ] }),
-                /* @__PURE__ */ jsxs5("div", { className: "invoice-financial-strip bg-slate-50 border-t border-slate-200 flex flex-wrap justify-between gap-x-3 gap-y-1 p-1.5 text-[10px] font-bold", children: [
-                  /* @__PURE__ */ jsxs5("span", { children: [
+                /* @__PURE__ */ jsxs9("div", { className: "invoice-financial-strip bg-slate-50 border-t border-slate-200 flex flex-wrap justify-between gap-x-3 gap-y-1 p-1.5 text-[10px] font-bold", children: [
+                  /* @__PURE__ */ jsxs9("span", { children: [
                     "\u0641\u062A\u0631\u0629 \u0627\u0644\u0645\u0633\u064A\u0631: ",
                     row.payrollDetails.period || "\u2014"
                   ] }),
-                  /* @__PURE__ */ jsxs5("span", { children: [
+                  /* @__PURE__ */ jsxs9("span", { children: [
                     "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0633\u062A\u062D\u0642\u0627\u062A: ",
                     number2(row.payrollDetails.basicSalary + row.payrollDetails.allowances + row.payrollDetails.incentives),
                     " ",
                     settings.currency
                   ] }),
-                  /* @__PURE__ */ jsxs5("span", { children: [
+                  /* @__PURE__ */ jsxs9("span", { children: [
                     "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u062E\u0635\u0648\u0645\u0627\u062A: ",
                     number2(row.payrollDetails.deductions),
                     " ",
                     settings.currency
                   ] }),
-                  /* @__PURE__ */ jsxs5("span", { children: [
+                  /* @__PURE__ */ jsxs9("span", { children: [
                     "\u0633\u0644\u0641 \u0633\u0627\u0628\u0642\u0629 \u0645\u0642\u062A\u0637\u0639\u0629: ",
                     number2(row.payrollDetails.advancesDeducted),
                     " ",
                     settings.currency
                   ] }),
-                  /* @__PURE__ */ jsxs5("span", { children: [
+                  /* @__PURE__ */ jsxs9("span", { children: [
                     "\u0635\u0627\u0641\u064A \u0627\u0644\u0645\u0635\u0631\u0648\u0641: ",
                     number2(row.payrollDetails.netSalary),
                     " ",
@@ -2551,59 +4455,52 @@ var UnifiedEmployeeStatementDocument = ({
             ] }, row.id + "-" + index);
           })
         ] }),
-        /* @__PURE__ */ jsx7("tfoot", { children: /* @__PURE__ */ jsxs5("tr", { className: "bg-slate-100 font-bold border-t border-slate-300", children: [
-          /* @__PURE__ */ jsx7("td", { colSpan: 3, className: "text-left font-sans", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u062D\u0631\u0643\u0627\u062A \u0641\u064A \u0627\u0644\u0641\u062A\u0631\u0629:" }),
-          /* @__PURE__ */ jsx7("td", { className: "text-left font-mono text-purple-800", children: number2(statement.totalEntitlements) }),
-          /* @__PURE__ */ jsx7("td", { className: "text-left font-mono text-rose-800", children: number2(statement.totalPaid) }),
-          /* @__PURE__ */ jsxs5("td", { className: "text-left font-mono font-black", children: [
+        /* @__PURE__ */ jsx12("tfoot", { children: /* @__PURE__ */ jsxs9("tr", { className: "bg-slate-100 font-bold border-t border-slate-300", children: [
+          /* @__PURE__ */ jsx12("td", { colSpan: 3, className: "text-left font-sans", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u062D\u0631\u0643\u0627\u062A \u0641\u064A \u0627\u0644\u0641\u062A\u0631\u0629:" }),
+          /* @__PURE__ */ jsx12("td", { className: "text-left font-mono text-purple-800", children: number2(statement.totalEntitlements) }),
+          /* @__PURE__ */ jsx12("td", { className: "text-left font-mono text-rose-800", children: number2(statement.totalPaid) }),
+          /* @__PURE__ */ jsxs9("td", { className: "text-left font-mono font-black", children: [
             number2(statement.closingBalance),
             " ",
             settings.currency
           ] })
         ] }) })
       ] }) }),
-      /* @__PURE__ */ jsxs5("div", { className: "mt-2 p-1.5 bg-slate-50 border border-slate-400 rounded-md space-y-1.5 shadow-2xs print:border-slate-300", children: [
-        /* @__PURE__ */ jsx7("div", { className: "grid grid-cols-4 gap-1.5 text-[10px]", children: summary.map(([label, value], i) => /* @__PURE__ */ jsxs5("div", { className: "bg-white border border-slate-300 rounded p-1 sm:p-1.5 flex items-center justify-center gap-1.5", children: [
-          /* @__PURE__ */ jsxs5("span", { className: "font-bold text-slate-700 whitespace-nowrap", children: [
-            label,
+      /* @__PURE__ */ jsxs9("div", { className: "mt-2 p-1.5 bg-slate-50 border border-slate-400 rounded-md space-y-1.5 shadow-2xs print:border-slate-300", children: [
+        /* @__PURE__ */ jsx12("div", { className: "grid grid-cols-4 gap-1.5 text-[10px]", children: summary.map(([label2, value], i) => /* @__PURE__ */ jsxs9("div", { className: "bg-white border border-slate-300 rounded p-1 sm:p-1.5 flex items-center justify-center gap-1.5", children: [
+          /* @__PURE__ */ jsxs9("span", { className: "font-bold text-slate-700 whitespace-nowrap", children: [
+            label2,
             ":"
           ] }),
-          /* @__PURE__ */ jsxs5("span", { className: "font-black font-mono text-[11px] whitespace-nowrap " + (i === 1 ? "text-purple-800" : i === 2 ? "text-rose-800" : "text-slate-900"), children: [
+          /* @__PURE__ */ jsxs9("span", { className: "font-black font-mono text-[11px] whitespace-nowrap " + (i === 1 ? "text-purple-800" : i === 2 ? "text-rose-800" : "text-slate-900"), children: [
             number2(value),
             " ",
-            /* @__PURE__ */ jsx7("span", { className: "text-[9px]", children: settings.currency })
+            /* @__PURE__ */ jsx12("span", { className: "text-[9px]", children: settings.currency })
           ] })
-        ] }, label)) }),
-        /* @__PURE__ */ jsxs5("div", { className: "bg-white p-1.5 rounded border border-slate-200", children: [
-          /* @__PURE__ */ jsxs5("div", { className: "flex items-center justify-between text-[10.5px] mb-1", children: [
-            /* @__PURE__ */ jsxs5("span", { className: "font-bold text-slate-700", children: [
-              "\u0627\u0644\u0631\u0635\u064A\u062F \u0627\u0644\u062E\u062A\u0627\u0645\u064A \u2014 ",
-              balanceMeaning,
-              ":"
-            ] }),
-            /* @__PURE__ */ jsxs5("strong", { className: "font-mono", children: [
-              number2(Math.abs(statement.closingBalance)),
-              " ",
-              settings.currency
-            ] })
-          ] }),
-          /* @__PURE__ */ jsx7("div", { className: "bg-slate-50 border border-slate-200 rounded p-1 text-[10.5px] font-semibold", children: tafqeet(Math.abs(statement.closingBalance), "\u0634\u064A\u0643\u0644", "\u0623\u063A\u0648\u0631\u0629") })
-        ] })
+        ] }, label2)) }),
+        /* @__PURE__ */ jsx12(
+          StatementClosingTotalLine,
+          {
+            words: tafqeet(Math.abs(statement.closingBalance), "\u0634\u064A\u0643\u0644", "\u0623\u063A\u0648\u0631\u0629"),
+            amount: number2(statement.closingBalance),
+            currency: settings.currency
+          }
+        )
       ] }),
-      /* @__PURE__ */ jsxs5("div", { className: "pt-4 border-t border-slate-300 grid grid-cols-3 gap-4 text-center text-[10px] mt-4", children: [
-        /* @__PURE__ */ jsxs5("div", { className: "flex flex-col items-center gap-3", children: [
-          /* @__PURE__ */ jsx7("strong", { children: "\u0625\u0639\u062F\u0627\u062F \u0648\u062A\u062F\u0642\u064A\u0642 \u0627\u0644\u0645\u062D\u0627\u0633\u0628" }),
-          /* @__PURE__ */ jsx7("div", { className: "border-b border-dashed border-slate-400 w-28 mt-5" }),
-          /* @__PURE__ */ jsx7("span", { className: "text-slate-400", children: "\u0627\u0644\u062A\u0648\u0642\u064A\u0639 \u0648\u0627\u0644\u062A\u0627\u0631\u064A\u062E" })
+      /* @__PURE__ */ jsxs9("div", { className: "pt-4 border-t border-slate-300 grid grid-cols-3 gap-4 text-center text-[10px] mt-4", children: [
+        /* @__PURE__ */ jsxs9("div", { className: "flex flex-col items-center gap-3", children: [
+          /* @__PURE__ */ jsx12("strong", { children: "\u0625\u0639\u062F\u0627\u062F \u0648\u062A\u062F\u0642\u064A\u0642 \u0627\u0644\u0645\u062D\u0627\u0633\u0628" }),
+          /* @__PURE__ */ jsx12("div", { className: "border-b border-dashed border-slate-400 w-28 mt-5" }),
+          /* @__PURE__ */ jsx12("span", { className: "text-slate-400", children: "\u0627\u0644\u062A\u0648\u0642\u064A\u0639 \u0648\u0627\u0644\u062A\u0627\u0631\u064A\u062E" })
         ] }),
-        /* @__PURE__ */ jsxs5("div", { className: "flex flex-col items-center gap-3", children: [
-          /* @__PURE__ */ jsx7("strong", { children: "\u0627\u0637\u0644\u0627\u0639 \u0648\u062A\u0648\u0642\u064A\u0639 \u0627\u0644\u0645\u0648\u0638\u0641" }),
-          /* @__PURE__ */ jsx7("div", { className: "border-b border-dashed border-slate-400 w-28 mt-5" }),
-          /* @__PURE__ */ jsx7("span", { className: "text-slate-400", children: statement.employee.name })
+        /* @__PURE__ */ jsxs9("div", { className: "flex flex-col items-center gap-3", children: [
+          /* @__PURE__ */ jsx12("strong", { children: "\u0627\u0637\u0644\u0627\u0639 \u0648\u062A\u0648\u0642\u064A\u0639 \u0627\u0644\u0645\u0648\u0638\u0641" }),
+          /* @__PURE__ */ jsx12("div", { className: "border-b border-dashed border-slate-400 w-28 mt-5" }),
+          /* @__PURE__ */ jsx12("span", { className: "text-slate-400", children: statement.employee.name })
         ] }),
-        /* @__PURE__ */ jsxs5("div", { className: "flex flex-col items-center gap-2", children: [
-          /* @__PURE__ */ jsx7("strong", { children: "\u0627\u0639\u062A\u0645\u0627\u062F \u0627\u0644\u0625\u062F\u0627\u0631\u0629 / \u0627\u0644\u062E\u062A\u0645" }),
-          settings.stampUrl ? /* @__PURE__ */ jsx7(OfficialStamp, { size: "3.5cm" }) : /* @__PURE__ */ jsx7("div", { className: "border-b border-dashed border-slate-400 w-28 mt-7" })
+        /* @__PURE__ */ jsxs9("div", { className: "flex flex-col items-center gap-2", children: [
+          /* @__PURE__ */ jsx12("strong", { children: "\u0627\u0639\u062A\u0645\u0627\u062F \u0627\u0644\u0625\u062F\u0627\u0631\u0629 / \u0627\u0644\u062E\u062A\u0645" }),
+          settings.stampUrl ? /* @__PURE__ */ jsx12(OfficialStamp, { size: "4cm" }) : /* @__PURE__ */ jsx12("div", { className: "border-b border-dashed border-slate-400 w-28 mt-7" })
         ] })
       ] })
     ] })
@@ -2611,22 +4508,28 @@ var UnifiedEmployeeStatementDocument = ({
 };
 
 // src/components/common/ReportSignatures.tsx
-import { jsx as jsx8, jsxs as jsxs6 } from "react/jsx-runtime";
+import { jsx as jsx13, jsxs as jsxs10 } from "react/jsx-runtime";
 var ReportSignatures = ({
   columns = 2,
+  rightContent,
+  centerContent,
   rightLabel = "\u062A\u0648\u0642\u064A\u0639 \u0648\u062E\u062A\u0645 \u0627\u0644\u0645\u0633\u062A\u0644\u0645",
   centerLabel = "\u062A\u0648\u0642\u064A\u0639 \u0627\u0644\u0639\u0645\u064A\u0644 / \u0627\u0644\u0645\u0633\u062A\u0644\u0645",
   leftLabel = "\u0627\u0644\u062E\u062A\u0645"
 }) => {
   const { settings } = useAccounting();
-  return /* @__PURE__ */ jsxs6("div", { className: `pt-6 border-t border-slate-300 grid gap-6 text-center text-xs mt-6 ${columns === 2 ? "grid-cols-2" : "grid-cols-3"}`, children: [
-    /* @__PURE__ */ jsx8("div", { className: "space-y-4 flex flex-col items-center justify-end min-h-[80px]", children: /* @__PURE__ */ jsx8("span", { className: "font-bold text-slate-800 text-sm block mb-auto", children: rightLabel }) }),
-    columns === 3 && /* @__PURE__ */ jsx8("div", { className: "space-y-4 flex flex-col items-center justify-end min-h-[80px]", children: /* @__PURE__ */ jsx8("span", { className: "font-bold text-slate-800 text-sm block mb-auto", children: centerLabel }) }),
-    /* @__PURE__ */ jsxs6("div", { className: "space-y-2 flex flex-col items-center justify-end min-h-[80px]", children: [
-      /* @__PURE__ */ jsx8("span", { className: "font-bold text-slate-800 text-sm block mb-auto", children: leftLabel }),
-      /* @__PURE__ */ jsx8("div", { className: "min-h-[3.8cm] flex items-center justify-center relative", children: settings.stampUrl ? /* @__PURE__ */ jsxs6("div", { className: "relative flex items-center justify-center", children: [
-        /* @__PURE__ */ jsx8(OfficialStamp, { size: "3.2cm" }),
-        settings.signatureUrl && /* @__PURE__ */ jsx8(
+  const overlapsStampWord = leftLabel.includes("\u0627\u0644\u062E\u062A\u0645");
+  return /* @__PURE__ */ jsxs10("div", { "data-report-signatures": true, className: `pt-6 border-t border-slate-300 grid gap-6 text-center text-xs mt-6 ${centerContent ? "invoice-signatures-with-center" : columns === 2 ? "grid-cols-2" : "grid-cols-3"}`, children: [
+    /* @__PURE__ */ jsxs10("div", { className: "space-y-4 flex flex-col items-center justify-end min-h-[80px]", children: [
+      /* @__PURE__ */ jsx13("span", { className: "font-bold text-slate-800 text-sm block mb-auto", children: rightLabel }),
+      rightContent
+    ] }),
+    centerContent || columns === 3 && /* @__PURE__ */ jsx13("div", { className: "space-y-4 flex flex-col items-center justify-end min-h-[80px]", children: /* @__PURE__ */ jsx13("span", { className: "font-bold text-slate-800 text-sm block mb-auto", children: centerLabel }) }),
+    /* @__PURE__ */ jsxs10("div", { className: `space-y-2 flex flex-col items-center justify-end min-h-[80px] ${overlapsStampWord ? "report-stamp-column" : ""}`, children: [
+      /* @__PURE__ */ jsx13("span", { className: `font-bold text-slate-800 text-sm block ${overlapsStampWord ? "report-stamp-label" : "mb-auto"}`, children: leftLabel }),
+      /* @__PURE__ */ jsx13("div", { className: `min-h-[4cm] flex items-center justify-center relative ${overlapsStampWord ? "report-stamp-art" : ""}`, children: settings.stampUrl ? /* @__PURE__ */ jsxs10("div", { className: "relative flex items-center justify-center", children: [
+        /* @__PURE__ */ jsx13(OfficialStamp, { size: "4cm" }),
+        settings.signatureUrl && /* @__PURE__ */ jsx13(
           "img",
           {
             src: settings.signatureUrl,
@@ -2634,7 +4537,7 @@ var ReportSignatures = ({
             className: "absolute bottom-1 max-h-12 max-w-[120px] object-contain mix-blend-multiply opacity-85 pointer-events-none"
           }
         )
-      ] }) : settings.signatureUrl ? /* @__PURE__ */ jsx8(
+      ] }) : settings.signatureUrl ? /* @__PURE__ */ jsx13(
         "img",
         {
           src: settings.signatureUrl,
@@ -2647,8 +4550,8 @@ var ReportSignatures = ({
 };
 
 // src/components/common/AutocompleteCombobox.tsx
-import { useState as useState3, useRef as useRef3, useEffect as useEffect3, useMemo, useCallback as useCallback2 } from "react";
-import { createPortal as createPortal2 } from "react-dom";
+import { useState as useState4, useRef as useRef6, useEffect as useEffect5, useMemo, useCallback as useCallback3 } from "react";
+import { createPortal as createPortal3 } from "react-dom";
 import {
   Search,
   User,
@@ -2663,6 +4566,8 @@ import {
 
 // src/utils/partyUtils.ts
 function comparePartiesByCode(a, b) {
+  const primary = Number(isCashSupplier(b)) - Number(isCashSupplier(a));
+  if (primary) return primary;
   const ca = String(a.code || "").trim();
   const cb = String(b.code || "").trim();
   if (!ca && cb) return 1;
@@ -2747,25 +4652,25 @@ function formatInvoiceCustomerDisplay(inv, parties) {
 }
 
 // src/components/common/AutocompleteCombobox.tsx
-import { jsx as jsx9, jsxs as jsxs7 } from "react/jsx-runtime";
+import { jsx as jsx14, jsxs as jsxs11 } from "react/jsx-runtime";
 function normalizeText(text) {
   if (!text) return "";
   return text.toLowerCase().trim().replace(/[\u064B-\u065F\u0670]/g, "").replace(/[إأآا]/g, "\u0627").replace(/ة/g, "\u0647").replace(/[يى]/g, "\u064A").replace(/ؤ/g, "\u0648").replace(/ئ/g, "\u064A").replace(/[-_.,()/\\]/g, " ");
 }
 function HighlightMatch({ text, query }) {
-  if (!query.trim() || !text) return /* @__PURE__ */ jsx9("span", { children: text });
+  if (!query.trim() || !text) return /* @__PURE__ */ jsx14("span", { children: text });
   const normalizedText = normalizeText(text);
   const normalizedQuery = normalizeText(query);
   const index = normalizedText.indexOf(normalizedQuery);
   if (index === -1) {
-    return /* @__PURE__ */ jsx9("span", { children: text });
+    return /* @__PURE__ */ jsx14("span", { children: text });
   }
   const before = text.substring(0, index);
   const match = text.substring(index, index + query.length);
   const after = text.substring(index + query.length);
-  return /* @__PURE__ */ jsxs7("span", { children: [
+  return /* @__PURE__ */ jsxs11("span", { children: [
     before,
-    /* @__PURE__ */ jsx9("span", { className: "bg-amber-200/80 text-amber-900 font-bold px-0.5 rounded-xs underline decoration-amber-500", children: match }),
+    /* @__PURE__ */ jsx14("span", { className: "bg-amber-200/80 text-amber-900 font-bold px-0.5 rounded-xs underline decoration-amber-500", children: match }),
     after
   ] });
 }
@@ -2777,6 +4682,7 @@ var AutocompleteCombobox = ({
   onChangeText,
   onQuickAdd,
   quickAddButtonLabel,
+  allowQuickAdd = true,
   entityType = "customer",
   placeholder,
   disabled = false,
@@ -2786,19 +4692,23 @@ var AutocompleteCombobox = ({
   showCode = true,
   autoFocus = false,
   clearOnFocus = false,
+  showAllOnOpen = false,
   inputRef: externalInputRef,
-  id
+  id,
+  ariaLabel
 }) => {
-  const { addParty, addInventoryItem, addEmployee } = useAccounting();
-  const [isOpen, setIsOpen] = useState3(false);
-  const [inputText, setInputText] = useState3(value || "");
-  const [highlightedIndex, setHighlightedIndex] = useState3(-1);
-  const [coords, setCoords] = useState3(null);
-  const containerRef = useRef3(null);
-  const internalInputRef = useRef3(null);
+  const { addParty, addInventoryItem, employees, unifiedRepository, refreshEmployeeDirectory } = useAccounting();
+  const [isOpen, setIsOpen] = useState4(false);
+  const [showAllResults, setShowAllResults] = useState4(false);
+  const [inputText, setInputText] = useState4(value || "");
+  const [highlightedIndex, setHighlightedIndex] = useState4(-1);
+  const [coords, setCoords] = useState4(null);
+  const containerRef = useRef6(null);
+  const internalInputRef = useRef6(null);
   const activeInputRef = externalInputRef || internalInputRef;
-  const dropdownRef = useRef3(null);
-  useEffect3(() => {
+  const dropdownRef = useRef6(null);
+  const employeeQuickAddInFlight = useRef6(false);
+  useEffect5(() => {
     if (value !== void 0) {
       setInputText(value);
     } else if (selectedId) {
@@ -2853,9 +4763,10 @@ var AutocompleteCombobox = ({
     }
   }, [entityType]);
   const filteredItems = useMemo(() => {
-    const rawQuery = inputText.trim();
+    const rawQuery = showAllResults ? "" : inputText.trim();
     if (!rawQuery) {
-      return (entityType === "customer" || entityType === "supplier" || entityType === "party" ? sortPartiesByCode(items) : items).slice(0, 40);
+      const options = entityType === "customer" || entityType === "supplier" || entityType === "party" ? sortPartiesByCode(items) : items;
+      return showAllOnOpen && showAllResults ? options : options.slice(0, 40);
     }
     const normQuery = normalizeText(rawQuery);
     const tokens = normQuery.split(/\s+/).filter(Boolean);
@@ -2873,13 +4784,13 @@ var AutocompleteCombobox = ({
       if (codeNorm.startsWith(normQuery)) score += 50;
       return { item, score };
     }).filter((entry) => entry !== null).sort((a, b) => b.score - a.score || (entityType === "customer" || entityType === "supplier" || entityType === "party" ? comparePartiesByCode(a.item, b.item) : 0)).map((entry) => entry.item);
-  }, [items, inputText, entityType]);
+  }, [items, inputText, entityType, showAllResults, showAllOnOpen]);
   const exactMatchExists = useMemo(() => {
     const norm = normalizeText(inputText);
     if (!norm) return true;
     return items.some((i) => normalizeText(i.name) === norm);
   }, [items, inputText]);
-  const updatePosition = useCallback2(() => {
+  const updatePosition = useCallback3(() => {
     if (!activeInputRef.current) return;
     const rect = activeInputRef.current.getBoundingClientRect();
     const spaceBelow = window.innerHeight - rect.bottom;
@@ -2892,7 +4803,7 @@ var AutocompleteCombobox = ({
       showAbove
     });
   }, []);
-  useEffect3(() => {
+  useEffect5(() => {
     if (!isOpen) return;
     updatePosition();
     const handleResizeScroll = () => updatePosition();
@@ -2903,7 +4814,7 @@ var AutocompleteCombobox = ({
       window.removeEventListener("resize", handleResizeScroll);
     };
   }, [isOpen, updatePosition]);
-  useEffect3(() => {
+  useEffect5(() => {
     if (!isOpen) return;
     const handleClickOutside = (e) => {
       const target = e.target;
@@ -2915,7 +4826,9 @@ var AutocompleteCombobox = ({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [isOpen]);
   const handleSelect = (item) => {
+    if (item.disabled) return;
     setInputText(item.name);
+    setShowAllResults(false);
     if (onChangeText) onChangeText(item.name);
     onSelect(item);
     setIsOpen(false);
@@ -2923,7 +4836,7 @@ var AutocompleteCombobox = ({
   };
   const handlePerformQuickAdd = async () => {
     const trimmed = inputText.trim();
-    if (!trimmed) return;
+    if (!trimmed || !allowQuickAdd) return;
     if (onQuickAdd) {
       await onQuickAdd(trimmed);
       setIsOpen(false);
@@ -2983,26 +4896,50 @@ var AutocompleteCombobox = ({
         };
         handleSelect(option);
       } else if (entityType === "employee") {
-        const created = addEmployee({
-          name: trimmed,
-          jobTitle: "\u0645\u0648\u0638\u0641",
-          department: "\u0639\u0627\u0645",
-          salaryType: "monthly",
-          salaryAmount: 0,
-          status: "active",
-          hireDate: (/* @__PURE__ */ new Date()).toISOString().split("T")[0]
-        });
-        const option = {
-          id: created.id,
-          name: created.name,
-          code: created.id,
-          subText: "\u0645\u0648\u0638\u0641 \u062C\u062F\u064A\u062F",
-          raw: created
-        };
-        handleSelect(option);
+        if (employeeQuickAddInFlight.current) return;
+        if (!unifiedRepository) throw new Error("\u0642\u0627\u0639\u062F\u0629 \u0627\u0644\u0645\u0648\u0638\u0641\u064A\u0646 \u0627\u0644\u0645\u062D\u0644\u064A\u0629 \u0644\u0645 \u062A\u062C\u0647\u0632\u061B \u062A\u0639\u0630\u0631 \u0627\u0644\u062D\u0641\u0638.");
+        employeeQuickAddInFlight.current = true;
+        try {
+          const lastCode = employees.reduce((highest, e) => {
+            const m = /^EMP-(\d+)$/i.exec(String(e.code || "").trim());
+            return m ? Math.max(highest, Number(m[1])) : highest;
+          }, 0);
+          const id2 = "emp-" + crypto.randomUUID();
+          const created = {
+            id: id2,
+            code: "EMP-" + String(lastCode + 1).padStart(3, "0"),
+            name: trimmed,
+            jobTitle: "\u0645\u0648\u0638\u0641",
+            department: "sales_pos",
+            phone: "",
+            salaryType: "monthly",
+            salaryAmount: 0,
+            status: "active",
+            hireDate: (/* @__PURE__ */ new Date()).toISOString().split("T")[0],
+            paymentMethod: "cash",
+            paymentHistory: []
+          };
+          await unifiedRepository.put(
+            "employees",
+            id2,
+            created
+          );
+          try {
+            await refreshEmployeeDirectory();
+          } catch (error) {
+            console.warn("Employee dropdown will refresh from durable repository", error);
+          }
+          handleSelect({ id: id2, name: created.name, code: created.code, subText: "\u0645\u0648\u0638\u0641 \u0645\u062D\u0641\u0648\u0638 \u0639\u0644\u0649 \u0627\u0644\u062C\u0647\u0627\u0632 \u0628\u0627\u0646\u062A\u0638\u0627\u0631 \u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F \u0627\u0644\u0645\u0631\u0643\u0632\u064A", raw: created });
+        } finally {
+          employeeQuickAddInFlight.current = false;
+        }
       }
     } catch (err) {
       console.error("Error during quick add in combobox:", err);
+      if (entityType === "employee") {
+        window.alert("\u062A\u0639\u0630\u0631 \u062D\u0641\u0638 \u0627\u0644\u0645\u0648\u0638\u0641 \u0641\u064A \u0642\u0627\u0639\u062F\u0629 \u0627\u0644\u062C\u0647\u0627\u0632\u060C \u0648\u0644\u0645 \u064A\u064F\u0646\u0634\u0623 \u0633\u062C\u0644 \u0645\u0639\u062A\u0645\u062F. " + String(err));
+        return;
+      }
     }
     setIsOpen(false);
   };
@@ -3010,6 +4947,7 @@ var AutocompleteCombobox = ({
     if (!isOpen) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter") {
         setIsOpen(true);
+        if (showAllOnOpen) setShowAllResults(true);
         updatePosition();
         return;
       }
@@ -3017,14 +4955,14 @@ var AutocompleteCombobox = ({
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setHighlightedIndex((prev) => {
-        const max = filteredItems.length + (!exactMatchExists && inputText.trim() ? 1 : 0);
+        const max = filteredItems.length + (allowQuickAdd && !exactMatchExists && inputText.trim() ? 1 : 0);
         const next = prev + 1;
         return next >= max ? 0 : next;
       });
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setHighlightedIndex((prev) => {
-        const max = filteredItems.length + (!exactMatchExists && inputText.trim() ? 1 : 0);
+        const max = filteredItems.length + (allowQuickAdd && !exactMatchExists && inputText.trim() ? 1 : 0);
         const next = prev - 1;
         return next < 0 ? max - 1 : next;
       });
@@ -3032,11 +4970,11 @@ var AutocompleteCombobox = ({
       e.preventDefault();
       if (highlightedIndex >= 0 && highlightedIndex < filteredItems.length) {
         handleSelect(filteredItems[highlightedIndex]);
-      } else if (highlightedIndex === filteredItems.length && !exactMatchExists && inputText.trim()) {
+      } else if (highlightedIndex === filteredItems.length && allowQuickAdd && !exactMatchExists && inputText.trim()) {
         handlePerformQuickAdd();
       } else if (filteredItems.length === 1) {
         handleSelect(filteredItems[0]);
-      } else if (!exactMatchExists && inputText.trim()) {
+      } else if (allowQuickAdd && !exactMatchExists && inputText.trim()) {
         handlePerformQuickAdd();
       } else {
         setIsOpen(false);
@@ -3048,21 +4986,24 @@ var AutocompleteCombobox = ({
   const handleClear = (e) => {
     e.stopPropagation();
     setInputText("");
+    setShowAllResults(true);
     if (onChangeText) onChangeText("");
     onSelect({ id: "", name: "" });
     setIsOpen(true);
     if (activeInputRef.current) activeInputRef.current.focus();
   };
   const IconComponent = entityMeta.icon;
-  return /* @__PURE__ */ jsxs7("div", { ref: containerRef, className: `relative font-sans text-xs ${className}`, children: [
-    /* @__PURE__ */ jsxs7("div", { className: "relative flex items-center", children: [
-      /* @__PURE__ */ jsx9("div", { className: "absolute right-2.5 text-slate-400 pointer-events-none flex items-center", children: /* @__PURE__ */ jsx9(Search, { className: "w-3.5 h-3.5" }) }),
-      /* @__PURE__ */ jsx9(
+  return /* @__PURE__ */ jsxs11("div", { ref: containerRef, className: `relative font-sans text-xs ${className}`, children: [
+    /* @__PURE__ */ jsxs11("div", { className: "relative flex items-center", children: [
+      /* @__PURE__ */ jsx14("div", { className: "absolute right-2.5 text-slate-400 pointer-events-none flex items-center", children: /* @__PURE__ */ jsx14(Search, { className: "w-3.5 h-3.5" }) }),
+      /* @__PURE__ */ jsx14(
         "input",
         {
           ref: activeInputRef,
           id,
+          "aria-label": ariaLabel,
           type: "text",
+          "data-entity-search": "true",
           value: inputText,
           disabled,
           required,
@@ -3071,42 +5012,34 @@ var AutocompleteCombobox = ({
           onChange: (e) => {
             const val = e.target.value;
             setInputText(val);
+            setShowAllResults(false);
             if (onChangeText) onChangeText(val);
             setIsOpen(true);
             setHighlightedIndex(-1);
             updatePosition();
           },
           onFocus: (e) => {
-            if (clearOnFocus) {
-              setInputText("");
-              if (onChangeText) onChangeText("");
-              onSelect({ id: "", name: "" });
-              try {
-                e.currentTarget.value = "";
-              } catch {
-              }
-              setIsOpen(true);
-            } else if (!inputText) {
-              setIsOpen(true);
-            }
+            if (showAllOnOpen) setShowAllResults(true);
+            e.currentTarget.select();
+            if (clearOnFocus || !inputText) setIsOpen(true);
             updatePosition();
           },
           onKeyDown: handleKeyDown,
           className: `w-full bg-white border border-slate-300 rounded-lg pr-8 pl-14 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all font-medium disabled:bg-slate-100 disabled:cursor-not-allowed ${inputClassName}`
         }
       ),
-      /* @__PURE__ */ jsxs7("div", { className: "absolute left-1.5 flex items-center gap-0.5", children: [
-        inputText && !disabled && /* @__PURE__ */ jsx9(
+      /* @__PURE__ */ jsxs11("div", { className: "absolute left-1.5 flex items-center gap-0.5", children: [
+        inputText && !disabled && /* @__PURE__ */ jsx14(
           "button",
           {
             type: "button",
             onClick: handleClear,
             className: "p-1 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100 cursor-pointer",
             title: "\u0645\u0633\u062D",
-            children: /* @__PURE__ */ jsx9(X, { className: "w-3 h-3" })
+            children: /* @__PURE__ */ jsx14(X, { className: "w-3 h-3" })
           }
         ),
-        /* @__PURE__ */ jsx9(
+        /* @__PURE__ */ jsx14(
           "button",
           {
             type: "button",
@@ -3114,18 +5047,19 @@ var AutocompleteCombobox = ({
             onClick: () => {
               if (!disabled) {
                 setIsOpen((prev) => !prev);
+                if (showAllOnOpen) setShowAllResults(true);
                 if (activeInputRef.current) activeInputRef.current.focus();
               }
             },
             className: "p-1 text-slate-400 hover:text-slate-600 rounded hover:bg-slate-100 cursor-pointer",
             title: `\u0639\u0631\u0636 \u0642\u0627\u0626\u0645\u0629 ${entityMeta.plural}`,
-            children: /* @__PURE__ */ jsx9(ChevronDown, { className: `w-3.5 h-3.5 transition-transform duration-150 ${isOpen ? "rotate-180" : ""}` })
+            children: /* @__PURE__ */ jsx14(ChevronDown, { className: `w-3.5 h-3.5 transition-transform duration-150 ${isOpen ? "rotate-180" : ""}` })
           }
         )
       ] })
     ] }),
-    isOpen && coords && createPortal2(
-      /* @__PURE__ */ jsxs7(
+    isOpen && coords && createPortal3(
+      /* @__PURE__ */ jsxs11(
         "div",
         {
           ref: dropdownRef,
@@ -3139,13 +5073,13 @@ var AutocompleteCombobox = ({
           },
           className: "bg-white rounded-xl shadow-2xl border border-slate-300 overflow-hidden flex flex-col text-xs font-sans animate-in fade-in zoom-in-95 duration-100",
           children: [
-            /* @__PURE__ */ jsxs7("div", { className: "p-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-slate-600 text-[11px]", children: [
-              /* @__PURE__ */ jsxs7("span", { className: "font-bold flex items-center gap-1.5", children: [
-                /* @__PURE__ */ jsx9(IconComponent, { className: "w-3.5 h-3.5 text-blue-600" }),
-                /* @__PURE__ */ jsx9("span", { children: "\u0646\u062A\u0627\u0626\u062C \u0627\u0644\u0645\u0637\u0627\u0628\u0642\u0629:" }),
-                /* @__PURE__ */ jsx9("span", { className: "bg-blue-100 text-blue-800 font-mono px-1.5 py-0.5 rounded-full font-bold", children: filteredItems.length })
+            /* @__PURE__ */ jsxs11("div", { className: "p-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-slate-600 text-[11px]", children: [
+              /* @__PURE__ */ jsxs11("span", { className: "font-bold flex items-center gap-1.5", children: [
+                /* @__PURE__ */ jsx14(IconComponent, { className: "w-3.5 h-3.5 text-blue-600" }),
+                /* @__PURE__ */ jsx14("span", { children: "\u0646\u062A\u0627\u0626\u062C \u0627\u0644\u0645\u0637\u0627\u0628\u0642\u0629:" }),
+                /* @__PURE__ */ jsx14("span", { className: "bg-blue-100 text-blue-800 font-mono px-1.5 py-0.5 rounded-full font-bold", children: filteredItems.length })
               ] }),
-              !exactMatchExists && inputText.trim() && /* @__PURE__ */ jsxs7(
+              allowQuickAdd && !exactMatchExists && inputText.trim() && /* @__PURE__ */ jsxs11(
                 "button",
                 {
                   type: "button",
@@ -3153,59 +5087,65 @@ var AutocompleteCombobox = ({
                   className: "text-[10px] text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 font-bold px-2 py-0.5 rounded flex items-center gap-1 cursor-pointer transition-colors shadow-2xs",
                   title: quickAddButtonLabel ? `${quickAddButtonLabel}: ${inputText.trim()}` : `\u0625\u0636\u0627\u0641\u0629 "${inputText.trim()}" \u0645\u0628\u0627\u0634\u0631\u0629`,
                   children: [
-                    /* @__PURE__ */ jsx9(Plus, { className: "w-3 h-3 text-emerald-600" }),
-                    /* @__PURE__ */ jsx9("span", { children: quickAddButtonLabel || "+ \u0625\u0636\u0627\u0641\u0629 \u0645\u0628\u0627\u0634\u0631\u0629" })
+                    /* @__PURE__ */ jsx14(Plus, { className: "w-3 h-3 text-emerald-600" }),
+                    /* @__PURE__ */ jsx14("span", { children: quickAddButtonLabel || "+ \u0625\u0636\u0627\u0641\u0629 \u0645\u0628\u0627\u0634\u0631\u0629" })
                   ]
                 }
               )
             ] }),
-            /* @__PURE__ */ jsxs7("div", { className: "max-h-60 overflow-y-auto divide-y divide-slate-100", children: [
+            /* @__PURE__ */ jsxs11("div", { className: "max-h-60 overflow-y-auto divide-y divide-slate-100", children: [
               filteredItems.length > 0 ? filteredItems.map((item, idx) => {
                 const isSelected = item.id === selectedId;
                 const isHighlighted = idx === highlightedIndex;
-                return /* @__PURE__ */ jsxs7(
+                return /* @__PURE__ */ jsxs11(
                   "div",
                   {
-                    onClick: () => handleSelect(item),
-                    onMouseEnter: () => setHighlightedIndex(idx),
-                    className: `p-2 flex items-center justify-between gap-2 cursor-pointer transition-colors ${isHighlighted ? "bg-blue-50" : isSelected ? "bg-blue-50/50 font-semibold" : "hover:bg-slate-50"}`,
+                    onClick: () => {
+                      if (!item.disabled) handleSelect(item);
+                    },
+                    onMouseEnter: () => {
+                      if (!item.disabled) setHighlightedIndex(idx);
+                    },
+                    "aria-disabled": item.disabled || void 0,
+                    title: item.disabled ? item.subText || "\u0647\u0630\u0627 \u0627\u0644\u062D\u0633\u0627\u0628 \u0645\u062D\u0645\u064A" : void 0,
+                    className: `p-2 flex items-center justify-between gap-2 transition-colors ${item.disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"} ${isHighlighted ? "bg-blue-50" : isSelected ? "bg-blue-50/50 font-semibold" : "hover:bg-slate-50"}`,
                     children: [
-                      /* @__PURE__ */ jsxs7("div", { className: "flex items-center gap-2 flex-1 min-w-0", children: [
-                        showCode && item.code && /* @__PURE__ */ jsx9("span", { className: "font-mono text-[10px] bg-slate-100 text-slate-700 font-bold px-1.5 py-0.5 rounded border border-slate-200 shrink-0", children: item.code }),
-                        /* @__PURE__ */ jsxs7("div", { className: "flex-1 min-w-0", children: [
-                          /* @__PURE__ */ jsxs7("div", { className: "flex items-center gap-1.5", children: [
-                            /* @__PURE__ */ jsx9("span", { className: `truncate text-xs ${isSelected ? "text-blue-700 font-bold" : "text-slate-800 font-medium"}`, children: /* @__PURE__ */ jsx9(HighlightMatch, { text: item.name, query: inputText }) }),
-                            isSelected && /* @__PURE__ */ jsx9(Check, { className: "w-3 h-3 text-blue-600 shrink-0" })
+                      /* @__PURE__ */ jsxs11("div", { className: "flex items-center gap-2 flex-1 min-w-0", children: [
+                        showCode && item.code && /* @__PURE__ */ jsx14("span", { className: "font-mono text-[10px] bg-slate-100 text-slate-700 font-bold px-1.5 py-0.5 rounded border border-slate-200 shrink-0", children: item.code }),
+                        /* @__PURE__ */ jsxs11("div", { className: "flex-1 min-w-0", children: [
+                          /* @__PURE__ */ jsxs11("div", { className: "flex items-center gap-1.5", children: [
+                            /* @__PURE__ */ jsx14("span", { className: `truncate text-xs ${isSelected ? "text-blue-700 font-bold" : "text-slate-800 font-medium"}`, children: /* @__PURE__ */ jsx14(HighlightMatch, { text: item.name, query: inputText }) }),
+                            isSelected && /* @__PURE__ */ jsx14(Check, { className: "w-3 h-3 text-blue-600 shrink-0" })
                           ] }),
-                          entityType !== "item" && item.subText && /* @__PURE__ */ jsx9("div", { className: "text-[9px] text-slate-400 font-light truncate mt-0.5", children: item.subText })
+                          entityType !== "item" && item.subText && /* @__PURE__ */ jsx14("div", { className: "text-[9px] text-slate-400 font-light truncate mt-0.5", children: item.subText })
                         ] })
                       ] }),
-                      entityType !== "item" && item.badge && /* @__PURE__ */ jsx9("span", { className: "text-[10px] font-mono font-bold px-1.5 py-0.5 rounded shrink-0 bg-slate-100 text-slate-700 border border-slate-200", children: item.badge })
+                      entityType !== "item" && item.badge && /* @__PURE__ */ jsx14("span", { className: "text-[10px] font-mono font-bold px-1.5 py-0.5 rounded shrink-0 bg-slate-100 text-slate-700 border border-slate-200", children: item.badge })
                     ]
                   },
                   `ac-${item.id || idx}-${idx}`
                 );
-              }) : /* @__PURE__ */ jsx9("div", { className: "p-3 text-center text-slate-500", children: /* @__PURE__ */ jsxs7("p", { className: "text-xs", children: [
+              }) : /* @__PURE__ */ jsx14("div", { className: "p-3 text-center text-slate-500", children: /* @__PURE__ */ jsxs11("p", { className: "text-xs", children: [
                 "\u0644\u0627 \u064A\u0648\u062C\u062F ",
                 entityMeta.label,
                 " \u064A\u0637\u0627\u0628\u0642: ",
-                /* @__PURE__ */ jsxs7("span", { className: "font-bold text-slate-800", children: [
+                /* @__PURE__ */ jsxs11("span", { className: "font-bold text-slate-800", children: [
                   '"',
                   inputText,
                   '"'
                 ] })
               ] }) }),
-              !exactMatchExists && inputText.trim() && /* @__PURE__ */ jsx9("div", { className: "p-2 bg-emerald-50/60 border-t border-emerald-100", children: /* @__PURE__ */ jsxs7(
+              allowQuickAdd && !exactMatchExists && inputText.trim() && /* @__PURE__ */ jsx14("div", { className: "p-2 bg-emerald-50/60 border-t border-emerald-100", children: /* @__PURE__ */ jsxs11(
                 "button",
                 {
                   type: "button",
                   onClick: handlePerformQuickAdd,
                   className: `w-full py-1.5 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all shadow-2xs ${highlightedIndex === filteredItems.length ? "bg-emerald-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"}`,
                   children: [
-                    /* @__PURE__ */ jsx9(Plus, { className: "w-3.5 h-3.5" }),
-                    /* @__PURE__ */ jsxs7("span", { children: [
+                    /* @__PURE__ */ jsx14(Plus, { className: "w-3.5 h-3.5" }),
+                    /* @__PURE__ */ jsxs11("span", { children: [
                       "\u0625\u0636\u0627\u0641\u0629 ",
-                      /* @__PURE__ */ jsxs7("strong", { className: "underline mx-1", children: [
+                      /* @__PURE__ */ jsxs11("strong", { className: "underline mx-1", children: [
                         '"',
                         inputText.trim(),
                         '"'
@@ -3225,101 +5165,108 @@ var AutocompleteCombobox = ({
   ] });
 };
 
-// src/utils/operationalReportData.ts
-var inReportPeriod = (date, fromDate, toDate) => (!fromDate || date >= fromDate) && (!toDate || date <= toDate);
-function purchasesForReport(rows, fromDate, toDate) {
-  return rows.filter((r) => inReportPeriod(r.date, fromDate, toDate)).sort((a, b) => b.date.localeCompare(a.date) || b.invoiceNumber.localeCompare(a.invoiceNumber));
-}
-function inventoryShortagesForReport(rows) {
-  return rows.filter((r) => r.category !== "copy_scan" && r.category !== "services" && r.id !== "srv-delivery" && r.stockQuantity <= r.minAlertQuantity).sort((a, b) => a.code.localeCompare(b.code));
-}
-function expensesForReport(rows, fromDate, toDate) {
-  return rows.filter((r) => inReportPeriod(r.date, fromDate, toDate)).sort((a, b) => b.date.localeCompare(a.date));
-}
-var sumReportAmounts = (rows, amount) => rows.reduce((total, row) => total + (Number(amount(row)) || 0), 0);
+// src/utils/expenseReportAmounts.ts
+var expenseBaseAmount = (e) => e.baseAmount ?? Math.round(Number(e.amount || 0) * Number(e.exchangeRate || 1) * 100) / 100;
 
 // src/components/reports/OperationalReportDocument.tsx
-import { Fragment as Fragment3, jsx as jsx10, jsxs as jsxs8 } from "react/jsx-runtime";
-var money = (v) => Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+import { Fragment as Fragment3, jsx as jsx15, jsxs as jsxs12 } from "react/jsx-runtime";
+var money3 = (v) => Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 var quantity = (v) => Number(v || 0).toLocaleString("en-US", { maximumFractionDigits: 4 });
 var th = "border border-slate-300 bg-slate-100 px-1.5 py-1.5 text-[10px] font-bold text-slate-900";
 var td = "border border-slate-300 px-1.5 py-1 text-[10px] text-slate-800";
 var titles = { purchases_report: "\u0643\u0634\u0641 \u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0645\u0634\u062A\u0631\u064A\u0627\u062A \u0627\u0644\u062A\u0641\u0635\u064A\u0644\u064A", inventory_report: "\u0643\u0634\u0641 \u0646\u0648\u0627\u0642\u0635 \u0627\u0644\u0645\u062E\u0632\u0648\u0646", expenses_report: "\u0643\u0634\u0641 \u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062A \u0627\u0644\u062A\u0641\u0635\u064A\u0644\u064A" };
-var OperationalReportDocument = ({ kind, fromDate, toDate }) => {
+var OperationalReportDocument = ({ kind, fromDate, toDate, filteredExpenseRows, filterLabel }) => {
   const { settings, purchases, inventory, expenses } = useAccounting();
   const purchasesRows = purchasesForReport(purchases, fromDate, toDate);
   const stocks = inventoryShortagesForReport(inventory);
-  const expenseRows = expensesForReport(expenses, fromDate, toDate);
+  const expenseRows = filteredExpenseRows ? [...filteredExpenseRows] : expensesForReport(expenses, fromDate, toDate);
   const period = kind === "inventory_report" ? "\u0627\u0644\u0631\u0635\u064A\u062F \u0627\u0644\u062D\u0627\u0644\u064A" : "\u0645\u0646 " + (fromDate || "\u0628\u062F\u0627\u064A\u0629 \u0627\u0644\u0646\u0634\u0627\u0637") + " \u0625\u0644\u0649 " + (toDate || "\u0627\u0644\u0622\u0646");
-  const heading = kind === "purchases_report" ? ["\u0645", "\u0627\u0644\u062A\u0627\u0631\u064A\u062E", "\u0631\u0642\u0645 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629", "\u0627\u0644\u0645\u0648\u0631\u062F", "\u0627\u0644\u0623\u0635\u0646\u0627\u0641", "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A", "\u0627\u0644\u0645\u062F\u0641\u0648\u0639", "\u0627\u0644\u0645\u062A\u0628\u0642\u064A"] : kind === "inventory_report" ? ["\u0645", "\u0643\u0648\u062F \u0627\u0644\u0635\u0646\u0641", "\u0627\u0644\u0635\u0646\u0641", "\u0627\u0644\u0648\u062D\u062F\u0629", "\u0627\u0644\u0631\u0635\u064A\u062F", "\u0627\u0644\u062D\u062F \u0627\u0644\u0623\u062F\u0646\u0649", "\u0627\u0644\u0639\u062C\u0632", "\u0633\u0639\u0631 \u0627\u0644\u062A\u0643\u0644\u0641\u0629"] : ["\u0645", "\u0627\u0644\u062A\u0627\u0631\u064A\u062E", "\u0627\u0644\u062A\u0635\u0646\u064A\u0641", "\u0627\u0644\u062D\u0633\u0627\u0628", "\u0627\u0644\u0645\u0633\u062A\u0641\u064A\u062F", "\u0627\u0644\u0628\u064A\u0627\u0646 / \u0627\u0644\u0645\u0644\u0627\u062D\u0638\u0627\u062A", "\u0627\u0644\u0635\u0646\u062F\u0648\u0642", "\u0627\u0644\u0645\u0628\u0644\u063A"];
+  const heading = kind === "purchases_report" ? ["\u0645", "\u0627\u0644\u062A\u0627\u0631\u064A\u062E", "\u0631\u0642\u0645 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629", "\u0627\u0644\u0645\u0648\u0631\u062F", "\u0627\u0644\u0623\u0635\u0646\u0627\u0641", "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A", "\u0627\u0644\u0645\u062F\u0641\u0648\u0639", "\u0627\u0644\u0645\u062A\u0628\u0642\u064A"] : kind === "inventory_report" ? ["\u0645", "\u0643\u0648\u062F \u0627\u0644\u0635\u0646\u0641", "\u0627\u0644\u0635\u0646\u0641", "\u0627\u0644\u0648\u062D\u062F\u0629", "\u0627\u0644\u0631\u0635\u064A\u062F", "\u0627\u0644\u062D\u062F \u0627\u0644\u0623\u062F\u0646\u0649", "\u0627\u0644\u0639\u062C\u0632", "\u0633\u0639\u0631 \u0627\u0644\u062A\u0643\u0644\u0641\u0629"] : ["\u0631\u0642\u0645 \u0627\u0644\u0645\u0635\u0631\u0648\u0641", "\u0627\u0644\u062A\u0627\u0631\u064A\u062E", "\u0627\u0644\u0646\u0648\u0639", "\u0627\u0644\u0645\u0633\u062A\u0641\u064A\u062F", "\u0627\u0644\u0628\u064A\u0627\u0646", "\u0627\u0644\u0639\u0645\u0644\u0629", "\u0627\u0644\u0635\u0627\u0641\u064A \u20AA", "\u0627\u0644\u0645\u062F\u0641\u0648\u0639 \u20AA", "\u0627\u0644\u0645\u062A\u0628\u0642\u064A \u20AA"];
   const len = kind === "purchases_report" ? purchasesRows.length : kind === "inventory_report" ? stocks.length : expenseRows.length;
-  return /* @__PURE__ */ jsxs8("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 space-y-3", dir: "rtl", "data-official-report-type": kind, children: [
-    /* @__PURE__ */ jsx10(PrintHeader, { title: titles[kind], subtitle: period }),
-    /* @__PURE__ */ jsxs8("div", { className: "flex items-center justify-between border-b pb-2", children: [
-      /* @__PURE__ */ jsx10("strong", { className: "text-sm text-slate-900", children: titles[kind] }),
-      /* @__PURE__ */ jsx10("span", { className: "text-xs text-slate-500", children: period })
+  return /* @__PURE__ */ jsxs12("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 space-y-3", dir: "rtl", "data-official-report-type": kind, children: [
+    /* @__PURE__ */ jsx15(PrintHeader, { title: titles[kind], subtitle: period }),
+    /* @__PURE__ */ jsxs12("div", { className: "flex items-center justify-between border-b pb-2", children: [
+      /* @__PURE__ */ jsx15("strong", { className: "text-sm text-slate-900", children: titles[kind] }),
+      /* @__PURE__ */ jsxs12("span", { className: "text-xs text-slate-500", children: [
+        period,
+        filterLabel ? " | " + filterLabel : ""
+      ] })
     ] }),
-    /* @__PURE__ */ jsxs8("table", { className: "w-full table-fixed border-collapse text-right", children: [
-      /* @__PURE__ */ jsx10("thead", { children: /* @__PURE__ */ jsx10("tr", { children: heading.map((s) => /* @__PURE__ */ jsx10("th", { className: th, children: s }, s)) }) }),
-      /* @__PURE__ */ jsxs8("tbody", { children: [
-        kind === "purchases_report" && purchasesRows.map((r, i) => /* @__PURE__ */ jsxs8("tr", { className: "break-inside-avoid", children: [
-          /* @__PURE__ */ jsx10("td", { className: td, children: i + 1 }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: r.date }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: r.invoiceNumber }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: r.supplierName }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: r.items?.map((x) => x.itemName).filter(Boolean).join("\u060C ") || "-" }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: money(r.totalAmount) }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: money(r.paidAmount) }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: money(Math.max(0, (r.totalAmount || 0) - (r.paidAmount || 0))) })
+    /* @__PURE__ */ jsxs12("table", { className: "w-full table-fixed border-collapse text-right", children: [
+      /* @__PURE__ */ jsx15("thead", { children: /* @__PURE__ */ jsx15("tr", { children: heading.map((s) => /* @__PURE__ */ jsx15("th", { className: th, children: s }, s)) }) }),
+      /* @__PURE__ */ jsxs12("tbody", { children: [
+        kind === "purchases_report" && purchasesRows.map((r, i) => /* @__PURE__ */ jsxs12("tr", { className: "break-inside-avoid", children: [
+          /* @__PURE__ */ jsx15("td", { className: td, children: i + 1 }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: r.date }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: r.invoiceNumber }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: r.supplierName }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: r.items?.map((x) => x.itemName).filter(Boolean).join("\u060C ") || "-" }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: money3(r.totalAmount) }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: money3(r.paidAmount) }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: money3(Math.max(0, (r.totalAmount || 0) - (r.paidAmount || 0))) })
         ] }, r.id)),
-        kind === "inventory_report" && stocks.map((r, i) => /* @__PURE__ */ jsxs8("tr", { className: "break-inside-avoid", children: [
-          /* @__PURE__ */ jsx10("td", { className: td, children: i + 1 }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: r.code }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: r.name }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: r.unit }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: quantity(r.stockQuantity) }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: quantity(r.minAlertQuantity) }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: quantity(Math.max(0, r.minAlertQuantity - r.stockQuantity)) }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: money(r.purchasePrice) })
+        kind === "inventory_report" && stocks.map((r, i) => /* @__PURE__ */ jsxs12("tr", { className: "break-inside-avoid", children: [
+          /* @__PURE__ */ jsx15("td", { className: td, children: i + 1 }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: r.code }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: r.name }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: r.unit }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: quantity(r.stockQuantity) }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: quantity(r.minAlertQuantity) }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: quantity(Math.max(0, r.minAlertQuantity - r.stockQuantity)) }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: money3(r.purchasePrice) })
         ] }, r.id)),
-        kind === "expenses_report" && expenseRows.map((r, i) => /* @__PURE__ */ jsxs8("tr", { className: "break-inside-avoid", children: [
-          /* @__PURE__ */ jsx10("td", { className: td, children: i + 1 }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: r.date }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: r.categoryName }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: r.expenseAccountName }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: r.beneficiary }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: r.notes || "-" }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: r.treasuryName }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: money(r.amount) })
+        kind === "expenses_report" && expenseRows.map((r, i) => /* @__PURE__ */ jsxs12("tr", { className: "break-inside-avoid", children: [
+          /* @__PURE__ */ jsx15("td", { className: td, children: r.invoiceNumber || i + 1 }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: r.date }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: r.categoryName }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: r.beneficiary }),
+          /* @__PURE__ */ jsxs12("td", { className: td, children: [
+            r.expenseDetails?.map((l) => l.description + " \xD7 " + l.quantity + " \xD7 " + money3(l.unitPrice) + (l.discount ? " \u2014 \u062E\u0635\u0645 " + money3(l.discount) : "") + (l.notes ? " (" + l.notes + ")" : "")).join("\u060C "),
+            r.notes && /* @__PURE__ */ jsx15("div", { className: "whitespace-pre-wrap break-words", children: r.notes }),
+            !r.expenseDetails?.length && !r.notes && "-"
+          ] }),
+          /* @__PURE__ */ jsxs12("td", { className: td, children: [
+            money3(r.amount),
+            " ",
+            r.currency || "ILS"
+          ] }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: money3(expenseBaseAmount(r)) }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: r.basePaidAmount === void 0 ? "\u2014" : money3(r.basePaidAmount) }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: r.baseRemainingAmount === void 0 ? "\u2014" : money3(r.baseRemainingAmount) })
         ] }, r.id))
       ] }),
-      /* @__PURE__ */ jsx10("tfoot", { children: /* @__PURE__ */ jsxs8("tr", { className: "break-inside-avoid bg-slate-100 font-bold", children: [
-        /* @__PURE__ */ jsxs8("td", { className: th, colSpan: 5, children: [
+      /* @__PURE__ */ jsx15("tfoot", { children: /* @__PURE__ */ jsxs12("tr", { className: "break-inside-avoid bg-slate-100 font-bold", children: [
+        /* @__PURE__ */ jsxs12("td", { className: th, colSpan: kind === "expenses_report" ? 6 : 5, children: [
           "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0633\u062C\u0644\u0627\u062A: ",
           len
         ] }),
-        kind === "purchases_report" ? /* @__PURE__ */ jsxs8(Fragment3, { children: [
-          /* @__PURE__ */ jsx10("td", { className: td, children: money(sumReportAmounts(purchasesRows, (r) => r.totalAmount)) }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: money(sumReportAmounts(purchasesRows, (r) => r.paidAmount)) }),
-          /* @__PURE__ */ jsx10("td", { className: td, children: money(sumReportAmounts(purchasesRows, (r) => Math.max(0, (r.totalAmount || 0) - (r.paidAmount || 0)))) })
-        ] }) : /* @__PURE__ */ jsx10("td", { className: td, colSpan: 3, children: kind === "inventory_report" ? "\u0627\u0644\u0623\u0635\u0646\u0627\u0641 \u0627\u0644\u0646\u0627\u0642\u0635\u0629" : money(sumReportAmounts(expenseRows, (r) => r.amount)) + " " + settings.currency })
+        kind === "purchases_report" ? /* @__PURE__ */ jsxs12(Fragment3, { children: [
+          /* @__PURE__ */ jsx15("td", { className: td, children: money3(sumReportAmounts(purchasesRows, (r) => r.totalAmount)) }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: money3(sumReportAmounts(purchasesRows, (r) => r.paidAmount)) }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: money3(sumReportAmounts(purchasesRows, (r) => Math.max(0, (r.totalAmount || 0) - (r.paidAmount || 0)))) })
+        ] }) : kind === "expenses_report" ? /* @__PURE__ */ jsxs12(Fragment3, { children: [
+          /* @__PURE__ */ jsx15("td", { className: td, children: money3(sumReportAmounts(expenseRows, (r) => expenseBaseAmount(r))) }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: expenseRows.some((r) => r.basePaidAmount === void 0) ? "\u2014" : money3(sumReportAmounts(expenseRows, (r) => r.basePaidAmount || 0)) }),
+          /* @__PURE__ */ jsx15("td", { className: td, children: expenseRows.some((r) => r.baseRemainingAmount === void 0) ? "\u2014" : money3(sumReportAmounts(expenseRows, (r) => r.baseRemainingAmount || 0)) })
+        ] }) : /* @__PURE__ */ jsx15("td", { className: td, colSpan: 3, children: kind === "inventory_report" ? "\u0627\u0644\u0623\u0635\u0646\u0627\u0641 \u0627\u0644\u0646\u0627\u0642\u0635\u0629" : money3(sumReportAmounts(expenseRows, (r) => expenseBaseAmount(r))) + " " + settings.currency })
       ] }) })
     ] }),
-    /* @__PURE__ */ jsx10(ReportSignatures, { rightLabel: "\u0625\u0639\u062F\u0627\u062F \u0648\u0645\u0631\u0627\u062C\u0639\u0629", centerLabel: "\u062A\u062F\u0642\u064A\u0642 \u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A", leftLabel: "\u0627\u0644\u062E\u062A\u0645 \u0648\u0627\u0644\u062A\u0648\u0642\u064A\u0639" })
+    /* @__PURE__ */ jsx15(ReportSignatures, { rightLabel: "\u0625\u0639\u062F\u0627\u062F \u0648\u0645\u0631\u0627\u062C\u0639\u0629", centerLabel: "\u062A\u062F\u0642\u064A\u0642 \u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A", leftLabel: "\u0627\u0644\u062E\u062A\u0645 \u0648\u0627\u0644\u062A\u0648\u0642\u064A\u0639" })
   ] });
 };
 
 // src/components/ReportsView.tsx
-import { jsx as jsx11, jsxs as jsxs9 } from "react/jsx-runtime";
+import { Fragment as Fragment4, jsx as jsx16, jsxs as jsxs13 } from "react/jsx-runtime";
 var ReportsView = ({ initialReport, exportSelection }) => {
   const {
     accounts,
     settings,
-    invoices,
+    invoices: allInvoices,
     salesReturns,
     purchases,
     purchaseReturns,
-    vouchers,
+    vouchers: rawVouchers,
+    expenses,
     printOrders,
     parties,
     inventory,
@@ -3331,12 +5278,18 @@ var ReportsView = ({ initialReport, exportSelection }) => {
     employeeAdvances,
     employeeDeductions,
     employeeIncentives,
-    debtClearings
+    debtClearings,
+    reconcilePartyOpenings,
+    currentUser,
+    roles
   } = useAccounting();
-  const [activeReport, setActiveReport] = useState4(initialReport || "customer_statement");
-  const reportsConsoleRef = useRef4(null);
+  const vouchers = React9.useMemo(() => businessVouchers(rawVouchers, expenses, payrollSheets), [rawVouchers, expenses, payrollSheets]);
+  const registerVouchers = React9.useMemo(() => independentVouchers(rawVouchers, expenses, payrollSheets), [rawVouchers, expenses, payrollSheets]);
+  const invoices = React9.useMemo(() => allInvoices.filter((inv) => inv.workflowStatus !== "quotation"), [allInvoices]);
+  const [activeReport, setActiveReport] = useState5(initialReport || "customer_statement");
+  const reportsConsoleRef = useRef7(null);
   const { sidebarRef, sidebarContentRef } = useReportsSidebarFit();
-  React7.useLayoutEffect(() => {
+  React9.useLayoutEffect(() => {
     const node = reportsConsoleRef.current;
     if (!node) return;
     const fit = () => {
@@ -3347,22 +5300,25 @@ var ReportsView = ({ initialReport, exportSelection }) => {
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
   }, []);
-  useEffect4(() => {
+  useEffect6(() => {
     if (initialReport) {
       setActiveReport(initialReport);
     }
   }, [initialReport]);
-  const [fromDate, setFromDate] = useState4(exportSelection?.fromDate || "");
-  const [toDate, setToDate] = useState4(exportSelection?.toDate || "");
-  const [searchQuery, setSearchQuery] = useState4("");
+  const [fromDate, setFromDate] = useState5(exportSelection?.fromDate || "");
+  const [toDate, setToDate] = useState5(exportSelection?.toDate || "");
+  const [searchQuery, setSearchQuery] = useState5("");
+  const [expenseCategory, setExpenseCategory] = useState5(exportSelection?.expenseCategory || "all");
+  const [expenseQuery, setExpenseQuery] = useState5(exportSelection?.expenseQuery || "");
+  const filteredExpenseRows = useMemo2(() => expensesForReport(expenses, fromDate, toDate, expenseCategory, expenseQuery), [expenses, fromDate, toDate, expenseCategory, expenseQuery]);
   const mainCustomers = useMemo2(() => {
     return parties.filter((p) => (p.type === "customer" || p.type === "both") && !p.parentPartyId && !p.isSubCustomer);
   }, [parties]);
-  const [selectedCustomerId, setSelectedCustomerId] = useState4(() => {
+  const [selectedCustomerId, setSelectedCustomerId] = useState5(() => {
     const target = parties.find((p) => p.id === exportSelection?.partyId);
     return target?.parentPartyId || target?.parentCustomerId || target?.id || mainCustomers[0]?.id || "";
   });
-  const [selectedSubCustomerId, setSelectedSubCustomerId] = useState4(() => {
+  const [selectedSubCustomerId, setSelectedSubCustomerId] = useState5(() => {
     const target = parties.find((p) => p.id === exportSelection?.partyId);
     return exportSelection?.subPartyId || (target?.parentPartyId || target?.parentCustomerId ? target.id : "all");
   });
@@ -3396,17 +5352,23 @@ var ReportsView = ({ initialReport, exportSelection }) => {
   const mainSuppliers = useMemo2(() => {
     return parties.filter((p) => (p.type === "supplier" || p.type === "both") && !p.parentPartyId && !p.isSubCustomer);
   }, [parties]);
-  const [selectedSupplierId, setSelectedSupplierId] = useState4(() => {
+  const [selectedSupplierId, setSelectedSupplierId] = useState5(() => {
     const target = parties.find((p) => p.id === exportSelection?.partyId);
-    return target?.parentPartyId || target?.parentCustomerId || target?.id || mainSuppliers[0]?.id || "";
+    return target?.parentPartyId || target?.parentCustomerId || target?.id || mainSuppliers.find(isCashSupplier)?.id || "";
   });
-  const [selectedSubSupplierId, setSelectedSubSupplierId] = useState4(() => {
+  const [selectedSubSupplierId, setSelectedSubSupplierId] = useState5(() => {
     const target = parties.find((p) => p.id === exportSelection?.partyId);
     return exportSelection?.subPartyId || (target?.parentPartyId || target?.parentCustomerId ? target.id : "all");
   });
+  React9.useEffect(() => {
+    if (!selectedSupplierId) {
+      const primary = mainSuppliers.find(isCashSupplier);
+      if (primary) setSelectedSupplierId(primary.id);
+    }
+  }, [mainSuppliers, selectedSupplierId]);
   const subSuppliersForSelected = useMemo2(() => {
     if (!selectedSupplierId) return [];
-    return parties.filter((p) => p.parentPartyId === selectedSupplierId);
+    return parties.filter((p) => p.parentPartyId === selectedSupplierId && p.type === "supplier" && p.isSubCustomer);
   }, [parties, selectedSupplierId]);
   const customerComboboxOptions = useMemo2(() => {
     return parties.filter((p) => p.type === "customer" || p.type === "both").map((p) => {
@@ -3457,100 +5419,157 @@ var ReportsView = ({ initialReport, exportSelection }) => {
       raw: emp
     }));
   }, [employees]);
-  const [receiptTreasuryFilter, setReceiptTreasuryFilter] = useState4("all");
-  const [paymentTreasuryFilter, setPaymentTreasuryFilter] = useState4("all");
-  const [selectedEmpId, setSelectedEmpId] = useState4(exportSelection?.employeeId || employees[0]?.id || "");
-  const [selectedTreasuryCode, setSelectedTreasuryCode] = useState4("all");
-  const supportsDetailedStatementPdf = activeReport === "customer_statement" || activeReport === "supplier_statement" || activeReport === "employee_statement";
-  const handlePrint = () => {
-    void (async () => {
-      const ready = await waitForStatementPrintPhotos();
-      if (!ready && !window.confirm("\u0644\u0645 \u062A\u0643\u062A\u0645\u0644 \u0628\u0639\u0636 \u0627\u0644\u0635\u0648\u0631 \u0627\u0644\u0623\u0635\u0644\u064A\u0629 \u0639\u0627\u0644\u064A\u0629 \u0627\u0644\u062F\u0642\u0629. \u0647\u0644 \u062A\u0631\u063A\u0628 \u0628\u0627\u0644\u0637\u0628\u0627\u0639\u0629 \u0628\u0627\u0633\u062A\u062E\u062F\u0627\u0645 \u0627\u0644\u0635\u0648\u0631 \u0627\u0644\u0645\u0635\u063A\u0651\u0631\u0629 \u0627\u0644\u0645\u062A\u0627\u062D\u0629\u061F")) return;
-      window.print();
-    })();
-  };
-  const [serverPdfDownloading, setServerPdfDownloading] = useState4(false);
-  const [directPdfOptionsReady, setDirectPdfOptionsReady] = useState4(false);
-  useEffect4(() => {
-    const controller = new AbortController();
-    let mounted = true;
-    try {
-      fetch(publicSyncApiUrl() + "/api/v1/health", { cache: "no-store", signal: controller.signal }).then((response) => response.ok ? response.json() : null).then((data) => {
-        if (mounted) setDirectPdfOptionsReady(data?.features?.pdfDisplayOptionsV1 === true);
-      }).catch(() => {
-        if (mounted) setDirectPdfOptionsReady(false);
-      });
-    } catch {
-      setDirectPdfOptionsReady(false);
-    }
-    return () => {
-      mounted = false;
-      controller.abort();
+  const [receiptTreasuryFilter, setReceiptTreasuryFilter] = useState5("all");
+  const [paymentTreasuryFilter, setPaymentTreasuryFilter] = useState5("all");
+  const [selectedEmpId, setSelectedEmpId] = useState5(exportSelection?.employeeId || employees[0]?.id || "");
+  const [selectedTreasuryCode, setSelectedTreasuryCode] = useState5("all");
+  const [showStatementItemDetails, setShowStatementItemDetails] = useState5(exportSelection?.showItemDetails ?? true);
+  const [showStatementImageThumbnails, setShowStatementImageThumbnails] = useState5(exportSelection?.showImages ?? false);
+  const reportDataSignature = useMemo2(() => {
+    let hash = 2166136261;
+    const feed = (value) => {
+      const s = String(value ?? "");
+      for (let i = 0; i < s.length; i++) hash = Math.imul(hash ^ s.charCodeAt(i), 16777619);
     };
-  }, []);
-  const serverPdfInFlight = useRef4(false);
-  const handleDownloadDetailedStatementPdf = async () => {
-    if (!supportsDetailedStatementPdf || serverPdfInFlight.current) return;
-    let filename;
-    let partyId = "";
-    let employeeId = "";
-    let subPartyId = "all";
-    if (activeReport === "customer_statement") {
-      if (!customerStatementData.statement || !customerStatementData.party) return;
-      partyId = customerStatementData.party.id;
-      subPartyId = selectedSubCustomerId;
-      filename = accountStatementPdfFilename({
-        primaryName: customerStatementData.party.name,
-        secondaryName: selectedSubCustObj?.name,
-        fromDate,
-        toDate
-      });
-    } else if (activeReport === "supplier_statement") {
-      if (!supplierStatementData.statement || !supplierStatementData.party) return;
-      partyId = supplierStatementData.party.id;
-      subPartyId = selectedSubSupplierId;
-      filename = accountStatementPdfFilename({
-        primaryName: supplierStatementData.party.name,
-        secondaryName: selectedSubSuppObj?.name,
-        fromDate,
-        toDate
-      });
-    } else {
-      const employee = employees.find((e) => e.id === selectedEmpId);
-      if (!employee || !employeeStatementData.statement) return;
-      employeeId = employee.id;
-      filename = accountStatementPdfFilename({
-        primaryName: employee.name,
-        fromDate,
-        toDate,
-        kind: "employee"
-      });
+    const sources = [
+      allInvoices,
+      rawVouchers,
+      purchases,
+      purchaseReturns,
+      salesReturns,
+      expenses,
+      printOrders,
+      parties,
+      inventory,
+      employees,
+      payrollSheets,
+      treasuries,
+      accounts,
+      journalEntries,
+      currencies,
+      employeeAdvances,
+      employeeDeductions,
+      employeeIncentives,
+      debtClearings
+    ];
+    for (const rows of sources) {
+      feed(rows.length);
+      for (const value of rows) {
+        const row = value;
+        for (const field of ["id", "updatedAt", "date", "workflowStatus", "status", "totalAmount", "amount", "paidAmount", "remainingAmount", "balance", "notes", "name", "itemName"]) feed(row[field]);
+        if (Array.isArray(row.items)) for (const item of row.items) {
+          const line = item;
+          for (const field of ["itemId", "itemName", "description", "quantity", "unitPrice", "total", "notes"]) feed(line[field]);
+        }
+      }
     }
-    if (!directPdfOptionsReady) {
-      printStatementWithNativeBrowser(filename, handlePrint);
-      return;
+    return (hash >>> 0).toString(36);
+  }, [
+    allInvoices,
+    rawVouchers,
+    purchases,
+    purchaseReturns,
+    salesReturns,
+    expenses,
+    printOrders,
+    parties,
+    inventory,
+    employees,
+    payrollSheets,
+    treasuries,
+    accounts,
+    journalEntries,
+    currencies,
+    employeeAdvances,
+    employeeDeductions,
+    employeeIncentives,
+    debtClearings
+  ]);
+  const reportPreviewKey = JSON.stringify([
+    activeReport,
+    fromDate,
+    toDate,
+    searchQuery,
+    expenseCategory,
+    expenseQuery,
+    selectedCustomerId,
+    selectedSubCustomerId,
+    selectedSupplierId,
+    selectedSubSupplierId,
+    selectedEmpId,
+    receiptTreasuryFilter,
+    paymentTreasuryFilter,
+    selectedTreasuryCode,
+    showStatementItemDetails,
+    showStatementImageThumbnails,
+    reportDataSignature,
+    settings.businessName,
+    settings.currency,
+    settings.headerImageUrl,
+    settings.logoUrl,
+    settings.stampUrl,
+    settings.signatureUrl
+  ]);
+  const exactPdfRef = useRef7(null);
+  const [exactPdfReadyKey, setExactPdfReadyKey] = useState5("");
+  const [fallbackPdfPreviewKey, setFallbackPdfPreviewKey] = useState5("");
+  const exactPdfReady = exactPdfReadyKey === reportPreviewKey && exactPdfRef.current?.key === reportPreviewKey;
+  const onExactPdfReady = React9.useCallback((key, source) => {
+    exactPdfRef.current = { key, source };
+    setExactPdfReadyKey(key);
+  }, []);
+  const onExactPdfFailure = React9.useCallback((key, message) => {
+    if (exactPdfRef.current?.key === key) exactPdfRef.current = null;
+    setExactPdfReadyKey("");
+    if (/^(?:STATEMENT_PRINT_(?:FIRST_TRANSACTION_TOO_TALL|TRANSACTION_TOO_TALL|FINAL_BLOCK_TOO_TALL)|REPORT_GENERIC_)/.test(message))
+      setFallbackPdfPreviewKey(key);
+  }, []);
+  const requestPdfFromCurrentPreview = async () => {
+    const snapshot = exactPdfRef.current;
+    if (!snapshot || snapshot.key !== reportPreviewKey) throw Error("REPORT_PREVIEW_NOT_READY");
+    if (snapshot.source instanceof Uint8Array) return snapshot.source;
+    if (!snapshot.source.isConnected) throw Error("REPORT_PREVIEW_NOT_MOUNTED");
+    const bytes = new Uint8Array(await (await renderReportSurfacePdf(snapshot.source)).arrayBuffer());
+    if (exactPdfRef.current !== snapshot) throw Error("REPORT_PREVIEW_CHANGED_DURING_EXPORT");
+    return bytes;
+  };
+  const handlePrint = () => {
+    if (serverPdfInFlight.current) return;
+    serverPdfInFlight.current = true;
+    setServerPdfDownloading(true);
+    try {
+      void requestPdfFromCurrentPreview().then(openReportPdfForPrint).catch((error) => {
+        window.alert("\u062A\u0639\u0630\u0631 \u0641\u062A\u062D \u0645\u0644\u0641 PDF \u0644\u0644\u0637\u0628\u0627\u0639\u0629: " + (error instanceof Error ? error.message : String(error)));
+      }).finally(() => {
+        serverPdfInFlight.current = false;
+        setServerPdfDownloading(false);
+      });
+    } catch (error) {
+      serverPdfInFlight.current = false;
+      setServerPdfDownloading(false);
+      window.alert("\u0645\u0639\u0627\u064A\u0646\u0629 PDF \u0644\u0645 \u062A\u062C\u0647\u0632 \u0628\u0639\u062F. " + (error instanceof Error ? error.message : String(error)));
+    }
+  };
+  const [serverPdfDownloading, setServerPdfDownloading] = useState5(false);
+  const serverPdfInFlight = useRef7(false);
+  const handleDownloadDetailedStatementPdf = async () => {
+    if (serverPdfInFlight.current) return;
+    let filename = periodReportPdfFilename(activeReport, { fromDate, toDate });
+    if (activeReport === "customer_statement" && customerStatementData.party) {
+      filename = accountStatementPdfFilename({ primaryName: customerStatementData.party.name, secondaryName: selectedSubCustObj?.name, fromDate, toDate, showItemDetails: showStatementItemDetails, showImages: showStatementImageThumbnails });
+    } else if (activeReport === "supplier_statement" && supplierStatementData.party) {
+      filename = accountStatementPdfFilename({ primaryName: supplierStatementData.party.name, secondaryName: selectedSubSuppObj?.name, fromDate, toDate, showItemDetails: showStatementItemDetails, showImages: showStatementImageThumbnails });
+    } else if (activeReport === "employee_statement") {
+      const employee = employees.find((e) => e.id === selectedEmpId);
+      if (employee) filename = accountStatementPdfFilename({ primaryName: employee.name, fromDate, toDate, kind: "employee", showItemDetails: showStatementItemDetails, showImages: false });
     }
     serverPdfInFlight.current = true;
     setServerPdfDownloading(true);
     try {
-      await downloadServerOfficialStatementPdf({
-        type: activeReport,
-        partyId,
-        subPartyId,
-        employeeId,
-        fromDate,
-        toDate,
-        showItemDetails: showStatementItemDetails,
-        showImages: showStatementImageThumbnails
-      }, filename);
+      await downloadOriginalPdf(await requestPdfFromCurrentPreview(), filename);
     } catch (error) {
-      if (error instanceof Error && error.message === "PDF_DISPLAY_OPTIONS_NOT_CONFIRMED") {
-        setDirectPdfOptionsReady(false);
-        printStatementWithNativeBrowser(filename, handlePrint);
-        return;
-      }
-      console.error("Server Chrome statement PDF generation failed", error);
-      alert("\u062A\u0639\u0630\u0651\u0631 \u0625\u0646\u0634\u0627\u0621 \u0645\u0644\u0641 PDF \u0645\u0628\u0627\u0634\u0631\u0629 \u0645\u0646 \u0627\u0644\u062E\u0627\u062F\u0645. \u0644\u0645 \u062A\u062A\u063A\u064A\u0631 \u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u0645\u062D\u0627\u0633\u0628\u064A\u0629. \u064A\u0645\u0643\u0646 \u0627\u0633\u062A\u062E\u062F\u0627\u0645 \xAB\u0637\u0628\u0627\u0639\u0629 \u0627\u0644\u062A\u0642\u0631\u064A\u0631\xBB \u062B\u0645 Save as PDF \u0639\u0646\u062F \u0627\u0644\u062D\u0627\u062C\u0629. " + (error instanceof Error ? error.message : ""));
+      console.error("Original print PDF failed", error);
+      alert("\u062A\u0639\u0630\u0651\u0631 \u0625\u0646\u0634\u0627\u0621 \u0645\u0644\u0641 PDF. \u0644\u0645 \u062A\u062A\u063A\u064A\u0631 \u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u0645\u062D\u0627\u0633\u0628\u064A\u0629. " + (error instanceof Error ? error.message : ""));
     } finally {
       serverPdfInFlight.current = false;
       setServerPdfDownloading(false);
@@ -3565,9 +5584,7 @@ var ReportsView = ({ initialReport, exportSelection }) => {
     link.download = `${filename}_${(/* @__PURE__ */ new Date()).toISOString().split("T")[0]}.csv`;
     link.click();
   };
-  const [showStatementItemDetails, setShowStatementItemDetails] = useState4(exportSelection?.showItemDetails ?? true);
-  const [showStatementImageThumbnails, setShowStatementImageThumbnails] = useState4(exportSelection?.showImages ?? true);
-  const [previewModalImage, setPreviewModalImage] = useState4(null);
+  const [previewModalImage, setPreviewModalImage] = useState5(null);
   const selectedSubCustObj = useMemo2(() => {
     if (!selectedSubCustomerId || selectedSubCustomerId === "all") return null;
     return subCustomersForSelected.find((s) => s.id === selectedSubCustomerId);
@@ -3678,6 +5695,7 @@ var ReportsView = ({ initialReport, exportSelection }) => {
     if (!supp) return { party: null, statement: null, rows: [], totalDebit: 0, totalCredit: 0, balance: 0, openingBalance: 0, fromDate, toDate };
     const statement = generateAccountStatement({
       party: supp,
+      supplierHierarchy: true,
       invoices,
       purchases,
       purchaseReturns,
@@ -3717,7 +5735,7 @@ var ReportsView = ({ initialReport, exportSelection }) => {
     }
     const map = /* @__PURE__ */ new Map();
     purchases.forEach((pur) => {
-      const isMatch = pur.supplierId && targetSuppIds.has(pur.supplierId) || pur.supplierName === supp.name;
+      const isMatch = pur.counterpartyType ? pur.counterpartyType === "supplier" && targetSuppIds.has(pur.counterpartyId || pur.supplierId) : pur.supplierId && targetSuppIds.has(pur.supplierId) || pur.supplierName === supp.name;
       if (!isMatch) return;
       if (fromDate && pur.date < fromDate) return;
       if (toDate && pur.date > toDate) return;
@@ -3763,31 +5781,31 @@ var ReportsView = ({ initialReport, exportSelection }) => {
     };
   }, [parties, selectedSupplierId, selectedSubSupplierId, subSuppliersForSelected, purchases, fromDate, toDate]);
   const receiptVouchersData = useMemo2(() => {
-    return vouchers.filter((v) => {
+    return registerVouchers.filter((v) => {
       if (v.type !== "receipt") return false;
       if (receiptTreasuryFilter !== "all" && v.accountCode !== receiptTreasuryFilter && v.treasuryAccountCode !== receiptTreasuryFilter) return false;
       if (fromDate && v.date < fromDate) return false;
       if (toDate && v.date > toDate) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        return v.voucherNumber.toLowerCase().includes(q) || v.partyName && v.partyName.toLowerCase().includes(q) || v.description && v.description.toLowerCase().includes(q);
+        return v.voucherNumber.toLowerCase().includes(q) || displayVoucherNumber(v, rawVouchers).toLowerCase().includes(q) || v.partyName && v.partyName.toLowerCase().includes(q) || v.description && v.description.toLowerCase().includes(q);
       }
       return true;
     }).sort((a, b) => b.date.localeCompare(a.date));
-  }, [vouchers, receiptTreasuryFilter, fromDate, toDate, searchQuery]);
+  }, [registerVouchers, receiptTreasuryFilter, fromDate, toDate, searchQuery]);
   const paymentVouchersData = useMemo2(() => {
-    return vouchers.filter((v) => {
+    return registerVouchers.filter((v) => {
       if (v.type !== "payment") return false;
       if (paymentTreasuryFilter !== "all" && v.accountCode !== paymentTreasuryFilter && v.treasuryAccountCode !== paymentTreasuryFilter) return false;
       if (fromDate && v.date < fromDate) return false;
       if (toDate && v.date > toDate) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        return v.voucherNumber.toLowerCase().includes(q) || v.partyName && v.partyName.toLowerCase().includes(q) || v.description && v.description.toLowerCase().includes(q);
+        return v.voucherNumber.toLowerCase().includes(q) || displayVoucherNumber(v, rawVouchers).toLowerCase().includes(q) || v.partyName && v.partyName.toLowerCase().includes(q) || v.description && v.description.toLowerCase().includes(q);
       }
       return true;
     }).sort((a, b) => b.date.localeCompare(a.date));
-  }, [vouchers, paymentTreasuryFilter, fromDate, toDate, searchQuery]);
+  }, [registerVouchers, paymentTreasuryFilter, fromDate, toDate, searchQuery]);
   const employeeStatementData = useMemo2(() => {
     const emp = employees.find((e) => e.id === selectedEmpId);
     if (!emp) return { employee: null, statement: null, rows: [], totalDue: 0, totalPaid: 0, netBalance: 0 };
@@ -3841,7 +5859,7 @@ var ReportsView = ({ initialReport, exportSelection }) => {
     debtClearings
   ]);
   const payrollSheetsData = useMemo2(() => {
-    return (payrollSheets || []).filter((sheet) => {
+    return businessPayrolls(payrollSheets || []).filter((sheet) => {
       const sheetDate = sheet.createdAt || sheet.disbursedAt || sheet.periodMonth || "";
       if (fromDate && sheetDate < fromDate) return false;
       if (toDate && sheetDate > toDate) return false;
@@ -3857,8 +5875,17 @@ var ReportsView = ({ initialReport, exportSelection }) => {
       if (!d) return "";
       return d.split("T")[0];
     };
+    for (const t of treasuries) for (const tx of t.transactions || []) {
+      const num = tx.voucherNumber || tx.referenceId || tx.id;
+      seenTxKeys.add(t.accountCode + "_" + num);
+      if (tx.referenceId) seenTxKeys.add(t.accountCode + "_" + tx.referenceId);
+      if (["pos_sale", "sale", "invoice", "invoice_delete"].includes(String(tx.referenceType))) {
+        if (tx.referenceId) seenInvoiceNumbers.add(tx.referenceId);
+        if (tx.voucherNumber) seenInvoiceNumbers.add(tx.voucherNumber);
+      }
+    }
     targetTreasuries.forEach((t) => {
-      (t.transactions || []).forEach((tx) => {
+      projectBusinessTreasury(t, rawVouchers, expenses, payrollSheets).forEach((tx) => {
         const cleanDate = getCleanDate(tx.date);
         const actualCurr = tx.currency || tx.actualCurrency || "ILS";
         const rate = Number(tx.exchangeRate) || 1;
@@ -3866,8 +5893,14 @@ var ReportsView = ({ initialReport, exportSelection }) => {
         const baseAmt = Math.abs(Number(tx.baseAmount !== void 0 ? tx.baseAmount : actualAmt * rate) || 0);
         const isIncome = tx.type === "deposit" || tx.type === "transfer_in";
         let opLabel = "\u062D\u0631\u0643\u0629 \u0645\u0627\u0644\u064A\u0629";
-        if (tx.referenceType === "pos_sale" || tx.referenceType === "invoice") {
-          opLabel = "\u062A\u062D\u0635\u064A\u0644 \u0645\u0628\u064A\u0639\u0627\u062A";
+        if (tx.referenceType === "purchase_delete") {
+          opLabel = "\u0625\u0644\u063A\u0627\u0621 \u0633\u062F\u0627\u062F \u0645\u0634\u062A\u0631\u064A\u0627\u062A";
+        } else if (tx.referenceType === "invoice_delete") {
+          opLabel = "\u0625\u0644\u063A\u0627\u0621 \u062A\u062D\u0635\u064A\u0644 \u0641\u0627\u062A\u0648\u0631\u0629";
+        } else if (["pos_sale", "sale", "invoice"].includes(String(tx.referenceType))) {
+          opLabel = "\u062F\u0641\u0639\u0629 \u0636\u0645\u0646 \u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0628\u064A\u0639\u0627\u062A";
+        } else if (tx.referenceType === "purchase") {
+          opLabel = "\u062F\u0641\u0639\u0629 \u0636\u0645\u0646 \u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0634\u062A\u0631\u064A\u0627\u062A";
         } else if (tx.type === "transfer_in") {
           opLabel = "\u062A\u062D\u0648\u064A\u0644 \u0648\u0627\u0631\u062F";
         } else if (tx.type === "transfer_out") {
@@ -3878,8 +5911,6 @@ var ReportsView = ({ initialReport, exportSelection }) => {
           opLabel = "\u0633\u0646\u062F \u0635\u0631\u0641";
         } else if (tx.referenceType === "expense") {
           opLabel = "\u0645\u0635\u0631\u0648\u0641\u0627\u062A \u0646\u0642\u062F\u064A\u0629";
-        } else if (tx.referenceType === "purchase") {
-          opLabel = "\u0633\u062F\u0627\u062F \u0645\u0634\u062A\u0631\u064A\u0627\u062A";
         } else if (tx.referenceType === "payroll") {
           opLabel = "\u0635\u0631\u0641 \u0631\u0648\u0627\u062A\u0628";
         } else if (tx.referenceType === "advance") {
@@ -3887,7 +5918,11 @@ var ReportsView = ({ initialReport, exportSelection }) => {
         } else {
           opLabel = isIncome ? "\u0625\u064A\u062F\u0627\u0639 \u0646\u0642\u062F\u064A" : "\u0633\u062D\u0628 \u0646\u0642\u062F\u064A";
         }
-        const docNum = tx.voucherNumber || tx.referenceId || tx.id.slice(0, 10);
+        const linkedDoc = ["pos_sale", "sale", "invoice"].includes(String(tx.referenceType)) ? invoices.find((i) => i.id === tx.referenceId)?.invoiceNumber : tx.referenceType === "purchase" ? purchases.find((p) => p.id === tx.referenceId)?.invoiceNumber : void 0;
+        const sourceVoucher = rawVouchers.find((v) => v.id === tx.referenceId);
+        const initialExpense = sourceVoucher?.expensePaymentOrigin === "initial" ? expenses.find((e) => e.id === sourceVoucher.relatedDocId) : void 0;
+        if (initialExpense) opLabel = "\u062F\u0641\u0639\u0629 \u0636\u0645\u0646 \u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0635\u0631\u0648\u0641";
+        const docNum = initialExpense?.invoiceNumber || linkedDoc || (sourceVoucher ? displayVoucherNumber(sourceVoucher, rawVouchers) : tx.voucherNumber) || tx.referenceId || tx.id.slice(0, 10);
         const party = tx.partyName || (tx.targetTreasuryName ? `\u0625\u0644\u0649/\u0645\u0646: ${tx.targetTreasuryName}` : "-");
         const isInvTx = docNum && docNum.startsWith("INV-") || tx.referenceType === "pos_sale" || tx.referenceType === "invoice";
         if (isInvTx) {
@@ -3915,7 +5950,7 @@ var ReportsView = ({ initialReport, exportSelection }) => {
       });
     });
     invoices.forEach((inv) => {
-      if ((inv.paidAmount || 0) <= 0) return;
+      if ((inv.paidAmount || 0) <= 0 || Number(inv.basePaidAmount ?? inv.paidAmount) - Number(inv.receiptVoucherTotalBase || 0) <= 0) return;
       const docNum = inv.invoiceNumber;
       if (seenInvoiceNumbers.has(docNum) || inv.id && seenInvoiceNumbers.has(inv.id)) {
         return;
@@ -3931,17 +5966,17 @@ var ReportsView = ({ initialReport, exportSelection }) => {
       seenInvoiceNumbers.add(docNum);
       const tObj = treasuries.find((t) => t.accountCode === invTreasuryCode || t.id === invTreasuryCode);
       const cleanDate = getCleanDate(inv.date || inv.createdAt);
-      const curr = inv.currency || "ILS";
+      const curr2 = inv.currency || "ILS";
       const rate = Number(inv.exchangeRate) || 1;
-      const actualAmt = Number(inv.paidAmount) || 0;
-      const baseAmt = Number(inv.basePaidAmount) || actualAmt * rate;
+      const baseAmt = Math.max(0, Number(inv.basePaidAmount ?? Number(inv.paidAmount || 0) * rate) - Number(inv.receiptVoucherTotalBase || 0));
+      const actualAmt = baseAmt / rate;
       rows.push({
         date: cleanDate,
         treasuryName: tObj?.name || "\u0627\u0644\u0635\u0646\u062F\u0648\u0642",
-        type: "\u062A\u062D\u0635\u064A\u0644 \u0645\u0628\u064A\u0639\u0627\u062A (\u0643\u0627\u0634\u064A\u0631)",
+        type: "\u062F\u0641\u0639\u0629 \u0636\u0645\u0646 \u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0628\u064A\u0639\u0627\u062A",
         docNumber: docNum,
         partyName: formatInvoiceCustomerDisplay(inv, parties),
-        actualCurrency: curr,
+        actualCurrency: curr2,
         actualAmount: actualAmt,
         exchangeRate: rate,
         inflow: baseAmt,
@@ -3954,11 +5989,16 @@ var ReportsView = ({ initialReport, exportSelection }) => {
       const vTreasuryCode = v.treasuryAccountCode || v.accountCode;
       const isMatch = selectedTreasuryCode === "all" || selectedTreasuryCode === vTreasuryCode;
       if (!isMatch) return;
-      const docNum = v.voucherNumber;
-      if (seenTxKeys.has(`${vTreasuryCode}_${docNum}`)) return;
+      const origin = invoiceVoucherOrigin(v);
+      if (v.expensePaymentOrigin === "initial" && seenTxKeys.has(vTreasuryCode + "_" + v.id)) return;
+      if (origin === "revision") return;
+      if (origin === "sale" && (seenInvoiceNumbers.has(v.relatedDocId || "") || seenTxKeys.has(vTreasuryCode + "_" + (v.relatedDocId || "")))) return;
+      if (origin === "purchase" && seenTxKeys.has(vTreasuryCode + "_" + (v.relatedDocId || ""))) return;
+      const docNum = v.expensePaymentOrigin === "initial" ? expenses.find((e) => e.id === v.relatedDocId)?.invoiceNumber || v.voucherNumber : origin === "sale" ? invoices.find((i) => i.id === v.relatedDocId)?.invoiceNumber || v.voucherNumber : origin === "purchase" ? purchases.find((p) => p.id === v.relatedDocId)?.invoiceNumber || v.voucherNumber : v.voucherNumber;
+      if (seenTxKeys.has(`${vTreasuryCode}_${docNum}`) || seenTxKeys.has(vTreasuryCode + "_" + v.id)) return;
       const tObj = treasuries.find((t) => t.accountCode === vTreasuryCode);
       const cleanDate = getCleanDate(v.date);
-      const curr = v.currency || "ILS";
+      const curr2 = v.currency || "ILS";
       const rate = Number(v.exchangeRate) || 1;
       const actualAmt = Number(v.amount) || 0;
       const baseAmt = Number(v.baseAmount) || actualAmt * rate;
@@ -3966,10 +6006,10 @@ var ReportsView = ({ initialReport, exportSelection }) => {
       rows.push({
         date: cleanDate,
         treasuryName: tObj?.name || "\u0627\u0644\u062E\u0632\u064A\u0646\u0629",
-        type: isReceipt ? "\u0633\u0646\u062F \u0642\u0628\u0636" : "\u0633\u0646\u062F \u0635\u0631\u0641",
+        type: v.expensePaymentOrigin === "initial" ? "\u062F\u0641\u0639\u0629 \u0636\u0645\u0646 \u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0635\u0631\u0648\u0641" : origin === "sale" ? "\u062F\u0641\u0639\u0629 \u0636\u0645\u0646 \u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0628\u064A\u0639\u0627\u062A" : origin === "purchase" ? "\u062F\u0641\u0639\u0629 \u0636\u0645\u0646 \u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0634\u062A\u0631\u064A\u0627\u062A" : isReceipt ? "\u0633\u0646\u062F \u0642\u0628\u0636" : "\u0633\u0646\u062F \u0635\u0631\u0641",
         docNumber: docNum,
         partyName: v.partyName || "-",
-        actualCurrency: curr,
+        actualCurrency: curr2,
         actualAmount: actualAmt,
         exchangeRate: rate,
         inflow: isReceipt ? baseAmt : 0,
@@ -4020,38 +6060,23 @@ var ReportsView = ({ initialReport, exportSelection }) => {
       targetHoldings,
       currencyMovements
     };
-  }, [treasuries, selectedTreasuryCode, vouchers, invoices, fromDate, toDate]);
-  const revBookstore = accounts.find((a) => a.code === "4101")?.balance || 0;
-  const revPrinting = accounts.find((a) => a.code === "4102")?.balance || 0;
-  const revServices = accounts.find((a) => a.code === "4103")?.balance || 0;
-  const totalRevenues = revBookstore + revPrinting + revServices;
-  const cogsBookstore = accounts.find((a) => a.code === "5101")?.balance || 0;
-  const cogsPrinting = accounts.find((a) => a.code === "5102")?.balance || 0;
-  const totalCogs = cogsBookstore + cogsPrinting;
-  const grossProfit = totalRevenues - totalCogs;
-  const expSalaries = accounts.find((a) => a.code === "5201")?.balance || 0;
-  const expRent = accounts.find((a) => a.code === "5202")?.balance || 0;
-  const expMaintenance = accounts.find((a) => a.code === "5203")?.balance || 0;
-  const expUtilities = accounts.find((a) => a.code === "5204")?.balance || 0;
-  const expGeneral = accounts.find((a) => a.code === "5205")?.balance || 0;
-  const totalExpenses = expSalaries + expRent + expMaintenance + expUtilities + expGeneral;
-  const netProfit = grossProfit - totalExpenses;
-  const assetCash = accounts.find((a) => a.code === "1101")?.balance || 0;
-  const assetBank = accounts.find((a) => a.code === "1102")?.balance || 0;
-  const assetReceivables = accounts.find((a) => a.code === "1201")?.balance || 0;
-  const assetInventoryBooks = accounts.find((a) => a.code === "1301")?.balance || 0;
-  const assetInventoryPrint = accounts.find((a) => a.code === "1302")?.balance || 0;
-  const assetMachines = accounts.find((a) => a.code === "1501")?.balance || 0;
-  const totalCurrentAssets = assetCash + assetBank + assetReceivables + assetInventoryBooks + assetInventoryPrint;
-  const totalFixedAssets = assetMachines;
-  const totalAssets = totalCurrentAssets + totalFixedAssets;
-  const liabPayables = accounts.find((a) => a.code === "2101")?.balance || 0;
-  const liabVat = accounts.find((a) => a.code === "2103")?.balance || 0;
-  const liabDelivery = accounts.find((a) => a.code === "2104")?.balance || 0;
-  const totalLiabilities = liabPayables + liabVat + liabDelivery;
-  const eqCapital = accounts.find((a) => a.code === "3101")?.balance || 0;
-  const eqRetained = accounts.find((a) => a.code === "3201")?.balance || 0;
-  const totalEquity = eqCapital + eqRetained + netProfit;
+  }, [treasuries, selectedTreasuryCode, vouchers, rawVouchers, expenses, payrollSheets, invoices, purchases, fromDate, toDate]);
+  const financialTotals = financialStatementTotals(accounts);
+  const { grossProfit, netProfit, totalAssets, totalLiabilities, totalEquity } = financialTotals;
+  const totalRevenues = financialTotals.salesRevenue;
+  const totalCogs = financialTotals.cogsTotal;
+  const totalExpenses = financialTotals.operatingTotal;
+  const fxGains = financialTotals.fxGainTotal, fxLosses = financialTotals.fxLossTotal;
+  const totalCurrentAssets = financialTotals.currentAssets, totalFixedAssets = financialTotals.fixedAssets;
+  const renderFinancialRows = (rows) => rows.map((a) => /* @__PURE__ */ jsxs13("div", { className: "flex justify-between gap-2", children: [
+    /* @__PURE__ */ jsxs13("span", { children: [
+      a.name,
+      " (",
+      a.code,
+      ")"
+    ] }),
+    /* @__PURE__ */ jsx16("span", { className: "font-mono font-semibold", children: a.balance.toLocaleString("ar-SA", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) })
+  ] }, a.code));
   const confirmedSalesForTax = invoices.filter(isConfirmedSalesInvoice);
   const totalSalesTaxable = confirmedSalesForTax.reduce((acc, inv) => acc + (inv.subtotal - inv.discountTotal), 0);
   const totalOutputVat = confirmedSalesForTax.reduce((acc, inv) => acc + inv.taxAmount, 0);
@@ -4102,71 +6127,91 @@ var ReportsView = ({ initialReport, exportSelection }) => {
       ]
     }
   ];
-  return /* @__PURE__ */ jsxs9("div", { ref: reportsConsoleRef, className: "reports-dashboard flex flex-col gap-0 min-h-0 print:block", dir: "rtl", children: [
-    /* @__PURE__ */ jsxs9("div", { className: "reports-dashboard-grid grid grid-cols-1 lg:grid-cols-[minmax(390px,32%)_minmax(0,1fr)] gap-3 items-stretch flex-1 min-h-0 print:block print:space-y-0", children: [
-      /* @__PURE__ */ jsxs9("aside", { ref: sidebarRef, className: "reports-sidebar self-start print:hidden bg-white rounded-xl border border-slate-200 shadow-xs p-2.5 flex flex-col gap-2 min-h-0 overflow-visible", "aria-label": "\u0627\u062E\u062A\u064A\u0627\u0631 \u0627\u0644\u062A\u0642\u0631\u064A\u0631 \u0648\u0625\u0639\u062F\u0627\u062F\u0627\u062A\u0647", children: [
-        /* @__PURE__ */ jsxs9("header", { className: "reports-dashboard-header flex items-center justify-start gap-1.5 px-1 py-1 border-b border-slate-100 min-w-0 print:hidden", children: [
-          /* @__PURE__ */ jsxs9("div", { className: "reports-header-title flex items-center gap-1 min-w-0", title: "\u0645\u0631\u0643\u0632 \u0627\u0644\u062A\u0642\u0627\u0631\u064A\u0631 \u0627\u0644\u0645\u062D\u0627\u0633\u0628\u064A\u0629 \u0648\u0627\u0644\u062A\u0641\u0635\u064A\u0644\u064A\u0629", children: [
-            /* @__PURE__ */ jsx11("div", { className: "w-5 h-5 rounded bg-blue-50 text-blue-600 flex items-center justify-center shrink-0", children: /* @__PURE__ */ jsx11(BarChart3, { className: "w-3.5 h-3.5" }) }),
-            /* @__PURE__ */ jsx11("h1", { className: "font-bold text-slate-900 text-xs truncate whitespace-nowrap", children: "\u0645\u0631\u0643\u0632 \u0627\u0644\u062A\u0642\u0627\u0631\u064A\u0631 \u0627\u0644\u0645\u062D\u0627\u0633\u0628\u064A\u0629 \u0648\u0627\u0644\u062A\u0641\u0635\u064A\u0644\u064A\u0629" })
+  const useHtmlPagePreview = fallbackPdfPreviewKey !== reportPreviewKey;
+  const PreviewRenderer = useHtmlPagePreview ? ReportsPreviewFirstStatement : ReportsExactPdfPreview;
+  return /* @__PURE__ */ jsxs13("div", { ref: reportsConsoleRef, className: "reports-dashboard flex flex-col gap-0 min-h-0 print:block", dir: "rtl", children: [
+    /* @__PURE__ */ jsxs13("div", { className: "reports-dashboard-grid grid grid-cols-1 lg:grid-cols-[minmax(390px,32%)_minmax(0,1fr)] gap-3 items-stretch flex-1 min-h-0 print:block print:space-y-0", children: [
+      /* @__PURE__ */ jsxs13("aside", { ref: sidebarRef, className: "reports-sidebar self-start print:hidden bg-white rounded-xl border border-slate-200 shadow-xs p-2.5 flex flex-col gap-2 min-h-0 overflow-visible", "aria-label": "\u0627\u062E\u062A\u064A\u0627\u0631 \u0627\u0644\u062A\u0642\u0631\u064A\u0631 \u0648\u0625\u0639\u062F\u0627\u062F\u0627\u062A\u0647", children: [
+        /* @__PURE__ */ jsxs13("header", { className: "reports-dashboard-header flex items-center justify-start gap-1.5 px-1 py-1 border-b border-slate-100 min-w-0 print:hidden", children: [
+          /* @__PURE__ */ jsxs13("div", { className: "reports-header-title flex items-center gap-1 min-w-0", title: "\u0645\u0631\u0643\u0632 \u0627\u0644\u062A\u0642\u0627\u0631\u064A\u0631 \u0627\u0644\u0645\u062D\u0627\u0633\u0628\u064A\u0629 \u0648\u0627\u0644\u062A\u0641\u0635\u064A\u0644\u064A\u0629", children: [
+            /* @__PURE__ */ jsx16("div", { className: "w-5 h-5 rounded bg-blue-50 text-blue-600 flex items-center justify-center shrink-0", children: /* @__PURE__ */ jsx16(BarChart3, { className: "w-3.5 h-3.5" }) }),
+            /* @__PURE__ */ jsx16("h1", { className: "font-bold text-slate-900 text-xs truncate whitespace-nowrap", children: "\u0645\u0631\u0643\u0632 \u0627\u0644\u062A\u0642\u0627\u0631\u064A\u0631 \u0627\u0644\u0645\u062D\u0627\u0633\u0628\u064A\u0629 \u0648\u0627\u0644\u062A\u0641\u0635\u064A\u0644\u064A\u0629" })
           ] }),
-          /* @__PURE__ */ jsx11("div", { id: "reports-pager-toolbar", className: "reports-pager-toolbar min-w-0 print:hidden", "aria-label": "\u0627\u0644\u062A\u062D\u0643\u0645 \u0628\u0635\u0641\u062D\u0627\u062A \u0627\u0644\u062A\u0642\u0631\u064A\u0631" })
+          /* @__PURE__ */ jsx16("div", { id: "reports-pager-toolbar", className: "reports-pager-toolbar min-w-0 print:hidden", "aria-label": "\u0627\u0644\u062A\u062D\u0643\u0645 \u0628\u0635\u0641\u062D\u0627\u062A \u0627\u0644\u062A\u0642\u0631\u064A\u0631" })
         ] }),
-        /* @__PURE__ */ jsxs9("div", { ref: sidebarContentRef, className: "reports-sidebar-content", children: [
-          /* @__PURE__ */ jsxs9("div", { className: "reports-action-row grid grid-cols-2 gap-2", children: [
-            supportsDetailedStatementPdf && /* @__PURE__ */ jsxs9(
+        /* @__PURE__ */ jsxs13("div", { ref: sidebarContentRef, className: "reports-sidebar-content", children: [
+          /* @__PURE__ */ jsxs13("div", { className: "reports-action-row grid grid-cols-2 gap-2", children: [
+            /* @__PURE__ */ jsxs13(
               "button",
               {
                 type: "button",
                 onClick: () => {
                   void handleDownloadDetailedStatementPdf();
                 },
-                disabled: serverPdfDownloading,
+                disabled: serverPdfDownloading || !exactPdfReady,
                 className: "w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-wait text-white text-xs font-bold px-3.5 py-2.5 rounded-lg shadow-xs transition-colors cursor-pointer",
-                title: directPdfOptionsReady ? "\u062D\u0641\u0638 PDF \u0645\u0628\u0627\u0634\u0631\u0629 \u0645\u0646 \u0627\u0644\u062E\u0627\u062F\u0645 \u0645\u0639 \u062A\u0637\u0628\u064A\u0642 \u0627\u0644\u0635\u0648\u0631 \u0648\u0627\u0644\u062A\u0641\u0627\u0635\u064A\u0644" : "\u062D\u0641\u0638 \u0628\u0627\u0633\u062A\u062E\u062F\u0627\u0645 \u0646\u0627\u0641\u0630\u0629 \u0627\u0644\u0637\u0628\u0627\u0639\u0629 \u062B\u0645 Save as PDF \u062D\u062A\u0649 \u064A\u062A\u0645 \u062A\u062D\u062F\u064A\u062B \u062E\u062F\u0645\u0629 \u0627\u0644\u062E\u0627\u062F\u0645",
+                title: "\u062D\u0641\u0638 PDF \u0628\u0646\u0641\u0633 \u062A\u0646\u0633\u064A\u0642 \u0627\u0644\u0637\u0628\u0627\u0639\u0629 \u0648\u0627\u0644\u0635\u0648\u0631 \u0648\u0627\u0644\u062A\u0641\u0627\u0635\u064A\u0644",
                 children: [
-                  /* @__PURE__ */ jsx11(Download, { className: "w-4 h-4" }),
-                  /* @__PURE__ */ jsx11("span", { children: serverPdfDownloading ? "\u062C\u0627\u0631\u064A \u0625\u0646\u0634\u0627\u0621 PDF..." : directPdfOptionsReady ? "\u062D\u0641\u0638 PDF \u0645\u0628\u0627\u0634\u0631" : "\u062D\u0641\u0638 PDF (\u0637\u0628\u0627\u0639\u0629)" })
+                  /* @__PURE__ */ jsx16(Download, { className: "w-4 h-4" }),
+                  /* @__PURE__ */ jsx16("span", { children: serverPdfDownloading ? "\u062C\u0627\u0631\u064A \u0625\u0646\u0634\u0627\u0621 PDF..." : "\u062D\u0641\u0638 PDF \u0645\u0628\u0627\u0634\u0631" })
                 ]
               }
             ),
-            /* @__PURE__ */ jsxs9(
+            /* @__PURE__ */ jsxs13(
               "button",
               {
                 onClick: handlePrint,
+                disabled: !exactPdfReady || serverPdfDownloading,
+                title: "\u0641\u062A\u062D \u0645\u0644\u0641 PDF \u0627\u0644\u0645\u0637\u0627\u0628\u0642 \u0644\u0644\u0645\u0639\u0627\u064A\u0646\u0629 \u0644\u0644\u0637\u0628\u0627\u0639\u0629",
                 className: "w-full flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-3.5 py-2.5 rounded-lg shadow-xs transition-colors cursor-pointer",
                 children: [
-                  /* @__PURE__ */ jsx11(Printer, { className: "w-4 h-4" }),
-                  /* @__PURE__ */ jsx11("span", { children: "\u0637\u0628\u0627\u0639\u0629 \u0627\u0644\u062A\u0642\u0631\u064A\u0631" })
+                  /* @__PURE__ */ jsx16(Printer, { className: "w-4 h-4" }),
+                  /* @__PURE__ */ jsx16("span", { children: "\u0637\u0628\u0627\u0639\u0629 \u0627\u0644\u062A\u0642\u0631\u064A\u0631" })
                 ]
               }
             )
           ] }),
-          /* @__PURE__ */ jsx11("section", { className: "reports-selector border-t border-slate-200 pt-2 space-y-1", children: /* @__PURE__ */ jsx11("div", { className: "reports-report-selector-list flex flex-col gap-0.5", children: [...reportsCategories.slice(1, 5).flatMap((cat) => cat.items), ...reportsCategories[0].items, ...reportsCategories.slice(5).flatMap((cat) => cat.items)].map((item) => {
-            const Icon = item.icon;
-            const isSelected = activeReport === item.id;
-            return /* @__PURE__ */ jsxs9(
-              "button",
-              {
-                onClick: () => setActiveReport(item.id),
-                "aria-pressed": isSelected,
-                className: `w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-right font-semibold transition-all cursor-pointer ${isSelected ? "bg-blue-600 text-white shadow-xs font-bold" : "bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200"}`,
-                children: [
-                  /* @__PURE__ */ jsx11(Icon, { className: "w-4 h-4 shrink-0" }),
-                  /* @__PURE__ */ jsx11("span", { className: "min-w-0", children: item.name })
-                ]
-              },
-              item.id
-            );
-          }) }) }),
-          /* @__PURE__ */ jsxs9("section", { className: "reports-filters border-t border-slate-200 pt-2 space-y-1 text-xs", children: [
-            /* @__PURE__ */ jsxs9("div", { className: "reports-filter-fields flex flex-col items-stretch gap-1.5 w-full min-w-0", children: [
-              (activeReport === "customer_statement" || activeReport === "customer_items") && /* @__PURE__ */ jsxs9("div", { className: "reports-entity-picker flex flex-col items-stretch gap-1 min-w-0 w-full", children: [
-                /* @__PURE__ */ jsxs9("div", { className: "flex items-center gap-1.5 font-bold text-slate-700 whitespace-nowrap text-xs", children: [
-                  /* @__PURE__ */ jsx11("div", { className: "p-1 rounded bg-blue-100 text-blue-700", children: /* @__PURE__ */ jsx11(Users, { className: "w-3.5 h-3.5" }) }),
-                  /* @__PURE__ */ jsx11("span", { children: "\u0627\u0644\u0632\u0628\u0648\u0646 / \u0627\u0644\u0639\u0645\u064A\u0644:" })
+          fallbackPdfPreviewKey === reportPreviewKey && /* @__PURE__ */ jsx16("p", { role: "status", className: "text-[10px] text-amber-800 bg-amber-50 px-2 py-1 rounded", children: "\u064A\u062D\u062A\u0648\u064A \u0627\u0644\u0645\u0633\u062A\u0646\u062F \u0639\u0644\u0649 \u0643\u062A\u0644\u0629 \u0644\u0627 \u064A\u0645\u0643\u0646 \u062A\u0642\u0633\u064A\u0645\u0647\u0627 \u0639\u0644\u0649 A4\u061B \u0627\u0633\u062A\u064F\u062E\u062F\u0645\u062A \u0627\u0644\u0645\u0639\u0627\u064A\u0646\u0629 \u0627\u0644\u0627\u062D\u062A\u064A\u0627\u0637\u064A\u0629 \u062D\u062A\u0649 \u0644\u0627 \u064A\u064F\u0642\u0635 \u0627\u0644\u0645\u062D\u062A\u0648\u0649 \u0639\u0646\u062F \u0627\u0644\u0637\u0628\u0627\u0639\u0629." }),
+          /* @__PURE__ */ jsx16("section", { className: "reports-selector border-t border-slate-200 pt-2 space-y-1", "aria-label": "\u0627\u062E\u062A\u064A\u0627\u0631 \u0627\u0644\u062A\u0642\u0631\u064A\u0631", children: /* @__PURE__ */ jsx16("div", { className: "reports-report-selector-list flex flex-col gap-2", "aria-label": "\u0645\u062C\u0645\u0648\u0639\u0627\u062A \u0627\u0644\u062A\u0642\u0627\u0631\u064A\u0631", children: [...reportsCategories.slice(1, 5), reportsCategories[0], ...reportsCategories.slice(5)].map((category) => /* @__PURE__ */ jsxs13(
+            "section",
+            {
+              className: "reports-report-group rounded-lg border border-slate-200 bg-slate-50/60 p-1.5",
+              "aria-label": category.group,
+              children: [
+                /* @__PURE__ */ jsx16("h2", { className: "px-2 py-1 text-[11px] font-black text-slate-700", children: category.group }),
+                /* @__PURE__ */ jsx16("div", { className: "flex flex-col gap-0.5", children: category.items.map((item) => {
+                  const Icon = item.icon;
+                  const isSelected = activeReport === item.id;
+                  return /* @__PURE__ */ jsxs13(
+                    "button",
+                    {
+                      type: "button",
+                      onClick: () => setActiveReport(item.id),
+                      "aria-pressed": isSelected,
+                      className: [
+                        "w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-right font-semibold transition-all cursor-pointer",
+                        isSelected ? "bg-blue-600 text-white shadow-xs font-bold" : "bg-white hover:bg-slate-100 text-slate-700 border border-slate-200"
+                      ].join(" "),
+                      children: [
+                        /* @__PURE__ */ jsx16(Icon, { className: "w-4 h-4 shrink-0" }),
+                        /* @__PURE__ */ jsx16("span", { className: "min-w-0", children: item.name })
+                      ]
+                    },
+                    item.id
+                  );
+                }) })
+              ]
+            },
+            category.group
+          )) }) }),
+          /* @__PURE__ */ jsxs13("section", { className: "reports-filters border-t border-slate-200 pt-2 space-y-1 text-xs", children: [
+            /* @__PURE__ */ jsxs13("div", { className: "reports-filter-fields flex flex-col items-stretch gap-1.5 w-full min-w-0", children: [
+              (activeReport === "customer_statement" || activeReport === "customer_items") && /* @__PURE__ */ jsxs13("div", { className: "reports-entity-picker flex flex-col items-stretch gap-1 min-w-0 w-full", children: [
+                /* @__PURE__ */ jsxs13("div", { className: "flex items-center gap-1.5 font-bold text-slate-700 whitespace-nowrap text-xs", children: [
+                  /* @__PURE__ */ jsx16("div", { className: "p-1 rounded bg-blue-100 text-blue-700", children: /* @__PURE__ */ jsx16(Users, { className: "w-3.5 h-3.5" }) }),
+                  /* @__PURE__ */ jsx16("span", { children: "\u0627\u0644\u0632\u0628\u0648\u0646 / \u0627\u0644\u0639\u0645\u064A\u0644:" })
                 ] }),
-                /* @__PURE__ */ jsx11("div", { className: "w-full min-w-0", children: /* @__PURE__ */ jsx11(
+                /* @__PURE__ */ jsx16("div", { className: "w-full min-w-0", children: /* @__PURE__ */ jsx16(
                   AutocompleteCombobox,
                   {
                     items: customerComboboxOptions,
@@ -4189,28 +6234,28 @@ var ReportsView = ({ initialReport, exportSelection }) => {
                     inputClassName: "py-1 px-2.5 text-xs font-bold bg-slate-50 border-slate-200"
                   }
                 ) }),
-                subCustomersForSelected.length > 0 && /* @__PURE__ */ jsxs9("div", { className: "flex items-center gap-1.5", children: [
-                  /* @__PURE__ */ jsx11("span", { className: "font-bold text-slate-500", children: "\u0627\u0644\u0632\u0628\u0648\u0646 \u0627\u0644\u0641\u0631\u0639\u064A:" }),
-                  /* @__PURE__ */ jsxs9(
+                subCustomersForSelected.length > 0 && /* @__PURE__ */ jsxs13("div", { className: "flex items-center gap-1.5", children: [
+                  /* @__PURE__ */ jsx16("span", { className: "font-bold text-slate-500", children: "\u0627\u0644\u0632\u0628\u0648\u0646 \u0627\u0644\u0641\u0631\u0639\u064A:" }),
+                  /* @__PURE__ */ jsxs13(
                     "select",
                     {
                       value: selectedSubCustomerId,
                       onChange: (e) => setSelectedSubCustomerId(e.target.value),
                       className: "w-full bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-2 text-xs text-blue-900 font-semibold",
                       children: [
-                        /* @__PURE__ */ jsx11("option", { value: "all", children: "\u0643\u0644 \u0627\u0644\u0632\u0628\u0627\u0626\u0646 \u0627\u0644\u0641\u0631\u0639\u064A\u064A\u0646 \u0648\u0627\u0644\u062A\u0627\u0628\u0639\u0650\u064A\u0646" }),
-                        subCustomersForSelected.map((sub) => /* @__PURE__ */ jsx11("option", { value: sub.id, children: sub.name }, sub.id))
+                        /* @__PURE__ */ jsx16("option", { value: "all", children: "\u0643\u0644 \u0627\u0644\u0632\u0628\u0627\u0626\u0646 \u0627\u0644\u0641\u0631\u0639\u064A\u064A\u0646 \u0648\u0627\u0644\u062A\u0627\u0628\u0639\u0650\u064A\u0646" }),
+                        subCustomersForSelected.map((sub) => /* @__PURE__ */ jsx16("option", { value: sub.id, children: sub.name }, sub.id))
                       ]
                     }
                   )
                 ] })
               ] }),
-              (activeReport === "supplier_statement" || activeReport === "supplier_items") && /* @__PURE__ */ jsxs9("div", { className: "reports-entity-picker flex flex-col items-stretch gap-1 min-w-0 w-full", children: [
-                /* @__PURE__ */ jsxs9("div", { className: "flex items-center gap-1.5 font-bold text-slate-700 whitespace-nowrap text-xs", children: [
-                  /* @__PURE__ */ jsx11("div", { className: "p-1 rounded bg-amber-100 text-amber-700", children: /* @__PURE__ */ jsx11(Truck2, { className: "w-3.5 h-3.5" }) }),
-                  /* @__PURE__ */ jsx11("span", { children: "\u0627\u0644\u0645\u0648\u0631\u062F:" })
+              (activeReport === "supplier_statement" || activeReport === "supplier_items") && /* @__PURE__ */ jsxs13("div", { className: "reports-entity-picker flex flex-col items-stretch gap-1 min-w-0 w-full", children: [
+                /* @__PURE__ */ jsxs13("div", { className: "flex items-center gap-1.5 font-bold text-slate-700 whitespace-nowrap text-xs", children: [
+                  /* @__PURE__ */ jsx16("div", { className: "p-1 rounded bg-amber-100 text-amber-700", children: /* @__PURE__ */ jsx16(Truck2, { className: "w-3.5 h-3.5" }) }),
+                  /* @__PURE__ */ jsx16("span", { children: "\u0627\u0644\u0645\u0648\u0631\u062F:" })
                 ] }),
-                /* @__PURE__ */ jsx11("div", { className: "w-full min-w-0", children: /* @__PURE__ */ jsx11(
+                /* @__PURE__ */ jsx16("div", { className: "w-full min-w-0", children: /* @__PURE__ */ jsx16(
                   AutocompleteCombobox,
                   {
                     items: supplierComboboxOptions,
@@ -4233,28 +6278,28 @@ var ReportsView = ({ initialReport, exportSelection }) => {
                     inputClassName: "py-1 px-2.5 text-xs font-bold bg-slate-50 border-slate-200"
                   }
                 ) }),
-                subSuppliersForSelected.length > 0 && /* @__PURE__ */ jsxs9("div", { className: "flex items-center gap-1.5", children: [
-                  /* @__PURE__ */ jsx11("span", { className: "font-bold text-slate-500", children: "\u0627\u0644\u0641\u0631\u0639\u064A:" }),
-                  /* @__PURE__ */ jsxs9(
+                subSuppliersForSelected.length > 0 && /* @__PURE__ */ jsxs13("div", { className: "flex items-center gap-1.5", children: [
+                  /* @__PURE__ */ jsx16("span", { className: "font-bold text-slate-500", children: "\u0627\u0644\u0641\u0631\u0639\u064A:" }),
+                  /* @__PURE__ */ jsxs13(
                     "select",
                     {
                       value: selectedSubSupplierId,
                       onChange: (e) => setSelectedSubSupplierId(e.target.value),
                       className: "w-full bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2 text-xs text-amber-900 font-semibold",
                       children: [
-                        /* @__PURE__ */ jsx11("option", { value: "all", children: "\u0643\u0644 \u0627\u0644\u0641\u0631\u0648\u0639 \u0627\u0644\u062A\u0627\u0628\u0639\u0629" }),
-                        subSuppliersForSelected.map((sub) => /* @__PURE__ */ jsx11("option", { value: sub.id, children: sub.name }, sub.id))
+                        /* @__PURE__ */ jsx16("option", { value: "all", children: "\u0643\u0644 \u0627\u0644\u0641\u0631\u0648\u0639 \u0627\u0644\u062A\u0627\u0628\u0639\u0629" }),
+                        subSuppliersForSelected.map((sub) => /* @__PURE__ */ jsx16("option", { value: sub.id, children: sub.name }, sub.id))
                       ]
                     }
                   )
                 ] })
               ] }),
-              activeReport === "employee_statement" && /* @__PURE__ */ jsxs9("div", { className: "reports-entity-picker flex flex-col items-stretch gap-1 min-w-0 w-full", children: [
-                /* @__PURE__ */ jsxs9("div", { className: "flex items-center gap-1.5 font-bold text-slate-700 whitespace-nowrap text-xs", children: [
-                  /* @__PURE__ */ jsx11(UserCheck2, { className: "w-4 h-4 text-purple-600" }),
-                  /* @__PURE__ */ jsx11("span", { children: "\u0627\u062E\u062A\u064A\u0627\u0631 \u0627\u0644\u0645\u0648\u0638\u0641:" })
+              activeReport === "employee_statement" && /* @__PURE__ */ jsxs13("div", { className: "reports-entity-picker flex flex-col items-stretch gap-1 min-w-0 w-full", children: [
+                /* @__PURE__ */ jsxs13("div", { className: "flex items-center gap-1.5 font-bold text-slate-700 whitespace-nowrap text-xs", children: [
+                  /* @__PURE__ */ jsx16(UserCheck2, { className: "w-4 h-4 text-purple-600" }),
+                  /* @__PURE__ */ jsx16("span", { children: "\u0627\u062E\u062A\u064A\u0627\u0631 \u0627\u0644\u0645\u0648\u0638\u0641:" })
                 ] }),
-                /* @__PURE__ */ jsx11("div", { className: "w-full min-w-0", children: /* @__PURE__ */ jsx11(
+                /* @__PURE__ */ jsx16("div", { className: "w-full min-w-0", children: /* @__PURE__ */ jsx16(
                   AutocompleteCombobox,
                   {
                     items: employeeComboboxOptions,
@@ -4266,9 +6311,9 @@ var ReportsView = ({ initialReport, exportSelection }) => {
                   }
                 ) })
               ] }),
-              (activeReport === "treasuries_movement" || activeReport === "receipt_vouchers" || activeReport === "payment_vouchers") && /* @__PURE__ */ jsxs9("div", { className: "reports-treasury-picker flex flex-col items-stretch gap-1 w-full", children: [
-                /* @__PURE__ */ jsx11("span", { className: "font-bold text-slate-700", children: "\u0627\u0644\u062E\u0632\u064A\u0646\u0629 / \u0627\u0644\u062D\u0633\u0627\u0628:" }),
-                /* @__PURE__ */ jsxs9(
+              (activeReport === "treasuries_movement" || activeReport === "receipt_vouchers" || activeReport === "payment_vouchers") && /* @__PURE__ */ jsxs13("div", { className: "reports-treasury-picker flex flex-col items-stretch gap-1 w-full", children: [
+                /* @__PURE__ */ jsx16("span", { className: "font-bold text-slate-700", children: "\u0627\u0644\u062E\u0632\u064A\u0646\u0629 / \u0627\u0644\u062D\u0633\u0627\u0628:" }),
+                /* @__PURE__ */ jsxs13(
                   "select",
                   {
                     value: activeReport === "treasuries_movement" ? selectedTreasuryCode : activeReport === "receipt_vouchers" ? receiptTreasuryFilter : paymentTreasuryFilter,
@@ -4280,16 +6325,38 @@ var ReportsView = ({ initialReport, exportSelection }) => {
                     },
                     className: "w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-800",
                     children: [
-                      /* @__PURE__ */ jsx11("option", { value: "all", children: "\u0643\u0644 \u0627\u0644\u062E\u0632\u0627\u0626\u0646 \u0648\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A \u0627\u0644\u0628\u0646\u0643\u064A\u0629" }),
-                      treasuries.map((t) => /* @__PURE__ */ jsx11("option", { value: t.accountCode, children: t.name }, t.id))
+                      /* @__PURE__ */ jsx16("option", { value: "all", children: "\u0643\u0644 \u0627\u0644\u062E\u0632\u0627\u0626\u0646 \u0648\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A \u0627\u0644\u0628\u0646\u0643\u064A\u0629" }),
+                      treasuries.map((t) => /* @__PURE__ */ jsx16("option", { value: t.accountCode, children: t.name }, t.id))
                     ]
                   }
                 )
               ] })
             ] }),
-            /* @__PURE__ */ jsxs9("div", { className: "reports-date-range grid grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1 border-t border-slate-200 pt-2 text-slate-600", children: [
-              /* @__PURE__ */ jsx11("span", { className: "text-xs font-bold text-slate-600", children: "\u0645\u0646 \u062A\u0627\u0631\u064A\u062E:" }),
-              /* @__PURE__ */ jsx11(
+            activeReport === "expenses_report" && /* @__PURE__ */ jsxs13("div", { className: "flex flex-col gap-1 text-xs", children: [
+              /* @__PURE__ */ jsxs13("label", { children: [
+                "\u0646\u0648\u0639 \u0627\u0644\u0645\u0635\u0631\u0648\u0641",
+                /* @__PURE__ */ jsxs13("select", { className: "block w-full border rounded px-2 py-1", value: expenseCategory, onChange: (e) => setExpenseCategory(e.target.value), children: [
+                  /* @__PURE__ */ jsx16("option", { value: "all", children: "\u0643\u0644 \u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062A" }),
+                  Object.entries(expenseCategories).map(([k, v]) => /* @__PURE__ */ jsx16("option", { value: k, children: v.label }, k))
+                ] })
+              ] }),
+              /* @__PURE__ */ jsx16("input", { className: "border rounded px-2 py-1", value: expenseQuery, onChange: (e) => setExpenseQuery(e.target.value), placeholder: "\u0628\u062D\u062B \u0628\u0627\u0644\u0631\u0642\u0645 \u0623\u0648 \u0627\u0644\u0645\u0633\u062A\u0641\u064A\u062F \u0623\u0648 \u0627\u0644\u0628\u0646\u062F" }),
+              /* @__PURE__ */ jsxs13("div", { className: "flex justify-between", children: [
+                /* @__PURE__ */ jsxs13("span", { children: [
+                  "\u0639\u062F\u062F \u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062A: ",
+                  filteredExpenseRows.length
+                ] }),
+                /* @__PURE__ */ jsx16("button", { type: "button", onClick: () => {
+                  setExpenseCategory("all");
+                  setExpenseQuery("");
+                  setFromDate("");
+                  setToDate("");
+                }, children: "\u0625\u0644\u063A\u0627\u0621 \u0627\u0644\u062A\u0635\u0641\u064A\u0629" })
+              ] })
+            ] }),
+            /* @__PURE__ */ jsxs13("div", { className: "reports-date-range grid grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1 border-t border-slate-200 pt-2 text-slate-600", children: [
+              /* @__PURE__ */ jsx16("span", { className: "text-xs font-bold text-slate-600", children: "\u0645\u0646 \u062A\u0627\u0631\u064A\u062E:" }),
+              /* @__PURE__ */ jsx16(
                 DateInput,
                 {
                   value: fromDate,
@@ -4297,8 +6364,8 @@ var ReportsView = ({ initialReport, exportSelection }) => {
                   className: "w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-2 text-xs"
                 }
               ),
-              /* @__PURE__ */ jsx11("span", { className: "text-xs font-bold text-slate-600", children: "\u0625\u0644\u0649 \u062A\u0627\u0631\u064A\u062E:" }),
-              /* @__PURE__ */ jsx11(
+              /* @__PURE__ */ jsx16("span", { className: "text-xs font-bold text-slate-600", children: "\u0625\u0644\u0649 \u062A\u0627\u0631\u064A\u062E:" }),
+              /* @__PURE__ */ jsx16(
                 DateInput,
                 {
                   value: toDate,
@@ -4307,51 +6374,66 @@ var ReportsView = ({ initialReport, exportSelection }) => {
                 }
               )
             ] }),
-            (activeReport === "customer_statement" || activeReport === "supplier_statement" || activeReport === "employee_statement" || fromDate || toDate) && /* @__PURE__ */ jsxs9("div", { className: "reports-movement-toolbar flex items-center justify-between gap-2", children: [
-              (activeReport === "customer_statement" || activeReport === "supplier_statement" || activeReport === "employee_statement") && /* @__PURE__ */ jsxs9("span", { className: "reports-movement-count bg-slate-100 border border-slate-200 rounded-md px-2 py-1 font-bold text-slate-700", children: [
+            (activeReport === "customer_statement" || activeReport === "supplier_statement" || activeReport === "employee_statement" || fromDate || toDate) && /* @__PURE__ */ jsxs13("div", { className: "reports-movement-toolbar flex items-center justify-between gap-2", children: [
+              (activeReport === "customer_statement" || activeReport === "supplier_statement" || activeReport === "employee_statement") && /* @__PURE__ */ jsxs13("span", { className: "reports-movement-count bg-slate-100 border border-slate-200 rounded-md px-2 py-1 font-bold text-slate-700", children: [
                 "\u0639\u062F\u062F \u0627\u0644\u062D\u0631\u0643\u0627\u062A: ",
-                /* @__PURE__ */ jsx11("strong", { className: "font-mono text-slate-900", children: activeReport === "customer_statement" ? customerStatementData?.rows?.length || 0 : activeReport === "supplier_statement" ? supplierStatementData?.rows?.length || 0 : employeeStatementData?.rows?.length || 0 })
+                /* @__PURE__ */ jsx16("strong", { className: "font-mono text-slate-900", children: activeReport === "customer_statement" ? customerStatementData?.rows?.length || 0 : activeReport === "supplier_statement" ? supplierStatementData?.rows?.length || 0 : employeeStatementData?.rows?.length || 0 })
               ] }),
-              (fromDate || toDate) && /* @__PURE__ */ jsx11("button", { type: "button", onClick: () => {
+              (fromDate || toDate) && /* @__PURE__ */ jsx16("button", { type: "button", onClick: () => {
                 setFromDate("");
                 setToDate("");
               }, className: "reports-clear-date bg-rose-50 text-rose-700 border border-rose-200 rounded-md px-3 py-1 font-bold hover:bg-rose-100 cursor-pointer", children: "\u0625\u0644\u063A\u0627\u0621" })
             ] }),
-            /* @__PURE__ */ jsxs9("div", { className: "reports-summary-options", children: [
-              activeReport === "customer_statement" && /* @__PURE__ */ jsxs9("div", { className: "reports-statement-options grid grid-cols-2 gap-1 w-full", children: [
-                /* @__PURE__ */ jsx11("div", { className: "h-6 w-px bg-slate-200 self-center hidden sm:block mx-0.5" }),
-                /* @__PURE__ */ jsx11(
+            /* @__PURE__ */ jsxs13("div", { className: "reports-summary-options", children: [
+              activeReport === "customer_statement" && /* @__PURE__ */ jsxs13("div", { className: "reports-statement-options grid grid-cols-2 gap-1 w-full", children: [
+                /* @__PURE__ */ jsx16("div", { className: "h-6 w-px bg-slate-200 self-center hidden sm:block mx-0.5" }),
+                /* @__PURE__ */ jsx16(
                   "button",
                   {
                     type: "button",
                     onClick: () => setShowStatementItemDetails((prev) => !prev),
                     className: `px-2 py-1 rounded-lg font-bold text-[10.5px] cursor-pointer transition-colors flex items-center gap-1.5 border select-none ${showStatementItemDetails ? "bg-blue-600 text-white border-blue-700 shadow-xs" : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"}`,
-                    children: /* @__PURE__ */ jsx11("span", { children: showStatementItemDetails ? "\u0625\u062E\u0641\u0627\u0621 \u062A\u0641\u0627\u0635\u064A\u0644 \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631" : "\u0625\u0638\u0647\u0627\u0631 \u062A\u0641\u0627\u0635\u064A\u0644 \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0648\u0627\u0644\u0645\u0642\u0627\u0633\u0627\u062A" })
+                    children: /* @__PURE__ */ jsx16("span", { children: showStatementItemDetails ? "\u0625\u062E\u0641\u0627\u0621 \u062A\u0641\u0627\u0635\u064A\u0644 \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631" : "\u0625\u0638\u0647\u0627\u0631 \u062A\u0641\u0627\u0635\u064A\u0644 \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0648\u0627\u0644\u0645\u0642\u0627\u0633\u0627\u062A" })
                   }
                 ),
-                /* @__PURE__ */ jsxs9(
+                /* @__PURE__ */ jsxs13(
                   "button",
                   {
                     type: "button",
+                    "aria-pressed": showStatementImageThumbnails,
                     onClick: () => setShowStatementImageThumbnails((prev) => !prev),
                     className: `px-2 py-1 rounded-lg font-bold text-[10.5px] cursor-pointer transition-all flex items-center gap-1 border select-none ${showStatementImageThumbnails ? "bg-purple-600 text-white border-purple-700 shadow-2xs hover:bg-purple-700" : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"}`,
                     title: showStatementImageThumbnails ? "\u0625\u062E\u0641\u0627\u0621 \u0645\u0635\u063A\u0631\u0627\u062A \u0635\u0648\u0631 \u0627\u0644\u0623\u0635\u0646\u0627\u0641 \u0645\u0646 \u0627\u0644\u0643\u0634\u0641" : "\u0625\u0638\u0647\u0627\u0631 \u0645\u0635\u063A\u0631\u0627\u062A \u0635\u0648\u0631 \u0627\u0644\u0623\u0635\u0646\u0627\u0641 \u062A\u062D\u062A \u062C\u062F\u0648\u0644 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629",
                     children: [
-                      /* @__PURE__ */ jsx11(ImageIcon, { className: `w-3 h-3 ${showStatementImageThumbnails ? "text-amber-300" : "text-purple-600"}` }),
-                      /* @__PURE__ */ jsx11("span", { children: showStatementImageThumbnails ? "\u0625\u062E\u0641\u0627\u0621 \u0635\u0648\u0631 \u0627\u0644\u0623\u0635\u0646\u0627\u0641" : "\u0625\u0638\u0647\u0627\u0631 \u0635\u0648\u0631 \u0627\u0644\u0623\u0635\u0646\u0627\u0641 \u{1F5BC}\uFE0F" })
+                      /* @__PURE__ */ jsx16(ImageIcon, { className: `w-3 h-3 ${showStatementImageThumbnails ? "text-amber-300" : "text-purple-600"}` }),
+                      /* @__PURE__ */ jsx16("span", { children: showStatementImageThumbnails ? "\u0625\u062E\u0641\u0627\u0621 \u0635\u0648\u0631 \u0627\u0644\u0623\u0635\u0646\u0627\u0641" : "\u0625\u0638\u0647\u0627\u0631 \u0635\u0648\u0631 \u0627\u0644\u0623\u0635\u0646\u0627\u0641" })
                     ]
                   }
                 )
               ] }),
-              activeReport === "supplier_statement" && /* @__PURE__ */ jsxs9("div", { className: "reports-statement-options grid grid-cols-2 gap-1 w-full", children: [
-                /* @__PURE__ */ jsx11("div", { className: "h-6 w-px bg-slate-200 self-center hidden sm:block mx-0.5" }),
-                /* @__PURE__ */ jsx11(
+              activeReport === "supplier_statement" && /* @__PURE__ */ jsxs13("div", { className: "reports-statement-options grid grid-cols-2 gap-1 w-full", children: [
+                /* @__PURE__ */ jsx16("div", { className: "h-6 w-px bg-slate-200 self-center hidden sm:block mx-0.5" }),
+                /* @__PURE__ */ jsx16(
                   "button",
                   {
                     type: "button",
                     onClick: () => setShowStatementItemDetails((prev) => !prev),
                     className: `px-2 py-1 rounded-lg font-bold text-[10.5px] cursor-pointer transition-colors flex items-center gap-1.5 border select-none ${showStatementItemDetails ? "bg-amber-700 text-white border-amber-800 shadow-xs" : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"}`,
-                    children: /* @__PURE__ */ jsx11("span", { children: showStatementItemDetails ? "\u0625\u062E\u0641\u0627\u0621 \u062A\u0641\u0627\u0635\u064A\u0644 \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631" : "\u0625\u0638\u0647\u0627\u0631 \u062A\u0641\u0627\u0635\u064A\u0644 \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0648\u0627\u0644\u0645\u0642\u0627\u0633\u0627\u062A" })
+                    children: /* @__PURE__ */ jsx16("span", { children: showStatementItemDetails ? "\u0625\u062E\u0641\u0627\u0621 \u062A\u0641\u0627\u0635\u064A\u0644 \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631" : "\u0625\u0638\u0647\u0627\u0631 \u062A\u0641\u0627\u0635\u064A\u0644 \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0648\u0627\u0644\u0645\u0642\u0627\u0633\u0627\u062A" })
+                  }
+                ),
+                /* @__PURE__ */ jsxs13(
+                  "button",
+                  {
+                    type: "button",
+                    "aria-pressed": showStatementImageThumbnails,
+                    onClick: () => setShowStatementImageThumbnails((prev) => !prev),
+                    className: `px-2 py-1 rounded-lg font-bold text-[10.5px] cursor-pointer transition-all flex items-center gap-1 border select-none ${showStatementImageThumbnails ? "bg-purple-600 text-white border-purple-700 shadow-2xs hover:bg-purple-700" : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"}`,
+                    title: showStatementImageThumbnails ? "\u0625\u062E\u0641\u0627\u0621 \u0645\u0635\u063A\u0631\u0627\u062A \u0635\u0648\u0631 \u0627\u0644\u0623\u0635\u0646\u0627\u0641 \u0645\u0646 \u0627\u0644\u0643\u0634\u0641" : "\u0625\u0638\u0647\u0627\u0631 \u0645\u0635\u063A\u0631\u0627\u062A \u0635\u0648\u0631 \u0627\u0644\u0623\u0635\u0646\u0627\u0641 \u062A\u062D\u062A \u062C\u062F\u0648\u0644 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629",
+                    children: [
+                      /* @__PURE__ */ jsx16(ImageIcon, { className: `w-3 h-3 ${showStatementImageThumbnails ? "text-amber-300" : "text-purple-600"}` }),
+                      /* @__PURE__ */ jsx16("span", { children: showStatementImageThumbnails ? "\u0625\u062E\u0641\u0627\u0621 \u0635\u0648\u0631 \u0627\u0644\u0623\u0635\u0646\u0627\u0641" : "\u0625\u0638\u0647\u0627\u0631 \u0635\u0648\u0631 \u0627\u0644\u0623\u0635\u0646\u0627\u0641" })
+                    ]
                   }
                 )
               ] })
@@ -4359,23 +6441,23 @@ var ReportsView = ({ initialReport, exportSelection }) => {
           ] })
         ] })
       ] }),
-      /* @__PURE__ */ jsx11("div", { className: "reports-preview-area min-w-0 h-full min-h-0 overflow-hidden print:block", children: /* @__PURE__ */ jsxs9(ReportsLivePreview, { reportKey: activeReport, children: [
-        activeReport === "customer_statement" && /* @__PURE__ */ jsx11("div", { className: "bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-6 space-y-3 print:p-0 print:border-0 print:shadow-none report-a4-container", children: customerStatementData.statement ? /* @__PURE__ */ jsx11(
+      /* @__PURE__ */ jsx16("div", { className: "reports-preview-area min-w-0 h-full min-h-0 overflow-hidden print:block", children: /* @__PURE__ */ jsxs13(PreviewRenderer, { reportKey: reportPreviewKey, onReady: onExactPdfReady, onFailure: onExactPdfFailure, children: [
+        activeReport === "customer_statement" && /* @__PURE__ */ jsx16("div", { className: "bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-6 space-y-3 print:p-0 print:border-0 print:shadow-none report-a4-container", children: customerStatementData.statement ? /* @__PURE__ */ jsx16(
           UnifiedPartyStatementDocument,
           {
             partyStatement: customerStatementData.statement,
             isCustomer: true,
             settings,
-            clientDisplayName: customerStatementData.party?.name === "\u0632\u0628\u0648\u0646 \u0646\u0642\u062F\u064A" && selectedSubCustObj ? selectedSubCustObj.name : customerStatementData.party?.name || "\u063A\u064A\u0631 \u0645\u062D\u062F\u062F",
+            clientDisplayName: selectedSubCustObj ? `${customerStatementData.party?.name || "\u063A\u064A\u0631 \u0645\u062D\u062F\u062F"} / ${selectedSubCustObj.name}` : customerStatementData.party?.name || "\u063A\u064A\u0631 \u0645\u062D\u062F\u062F",
             fromDate,
             toDate,
             showItemDetails: showStatementItemDetails,
             showImageThumbnailsInStatement: showStatementImageThumbnails,
             setPreviewModalImage
           }
-        ) : /* @__PURE__ */ jsx11("div", { className: "text-center text-slate-500 p-8", children: "\u0627\u062E\u062A\u0631 \u0639\u0645\u064A\u0644\u0627\u064B \u0644\u0639\u0631\u0636 \u0643\u0634\u0641 \u062D\u0633\u0627\u0628\u0647" }) }),
-        activeReport === "customer_items" && /* @__PURE__ */ jsxs9("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
-          /* @__PURE__ */ jsx11(
+        ) : /* @__PURE__ */ jsx16("div", { className: "text-center text-slate-500 p-8", children: "\u0627\u062E\u062A\u0631 \u0639\u0645\u064A\u0644\u0627\u064B \u0644\u0639\u0631\u0636 \u0643\u0634\u0641 \u062D\u0633\u0627\u0628\u0647" }) }),
+        activeReport === "customer_items" && /* @__PURE__ */ jsxs13("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
+          /* @__PURE__ */ jsx16(
             PrintHeader,
             {
               title: "\u0643\u0634\u0641 \u0645\u0628\u064A\u0639\u0627\u062A \u0627\u0644\u0623\u0635\u0646\u0627\u0641 \u0627\u0644\u062A\u0631\u0627\u0643\u0645\u064A \u0644\u0644\u0639\u0645\u064A\u0644",
@@ -4383,92 +6465,92 @@ var ReportsView = ({ initialReport, exportSelection }) => {
               docDate: (/* @__PURE__ */ new Date()).toISOString().split("T")[0]
             }
           ),
-          /* @__PURE__ */ jsxs9("div", { className: "flex items-center justify-between border-b pb-2", children: [
-            /* @__PURE__ */ jsxs9("div", { children: [
-              /* @__PURE__ */ jsx11("span", { className: "text-[10px] text-indigo-600 font-bold bg-indigo-50 px-2 py-0.5 rounded", children: "\u062A\u0642\u0631\u064A\u0631 \u0645\u0628\u064A\u0639\u0627\u062A \u0627\u0644\u0623\u0635\u0646\u0627\u0641 \u0627\u0644\u062A\u0631\u0627\u0643\u0645\u064A" }),
-              /* @__PURE__ */ jsxs9("h2", { className: "text-sm font-bold text-slate-900 mt-1", children: [
+          /* @__PURE__ */ jsxs13("div", { className: "flex items-center justify-between border-b pb-2", children: [
+            /* @__PURE__ */ jsxs13("div", { children: [
+              /* @__PURE__ */ jsx16("span", { className: "text-[10px] text-indigo-600 font-bold bg-indigo-50 px-2 py-0.5 rounded", children: "\u062A\u0642\u0631\u064A\u0631 \u0645\u0628\u064A\u0639\u0627\u062A \u0627\u0644\u0623\u0635\u0646\u0627\u0641 \u0627\u0644\u062A\u0631\u0627\u0643\u0645\u064A" }),
+              /* @__PURE__ */ jsxs13("h2", { className: "text-sm font-bold text-slate-900 mt-1", children: [
                 "\u0643\u0634\u0641 \u0627\u0644\u0623\u0635\u0646\u0627\u0641 \u0627\u0644\u0645\u0633\u062D\u0648\u0628\u0629 \u0644\u0644\u0639\u0645\u064A\u0644: ",
                 customerItemsData.party?.name
               ] }),
-              /* @__PURE__ */ jsx11("p", { className: "text-[10px] text-slate-400 font-light mt-0.5", children: "\u062A\u062C\u0645\u064A\u0639 \u0643\u0645\u064A\u0627\u062A \u0648\u0642\u064A\u0645 \u0627\u0644\u0623\u0635\u0646\u0627\u0641 \u0648\u0645\u0648\u0627\u062F \u0627\u0644\u0637\u0628\u0627\u0639\u0629 \u0627\u0644\u0645\u0633\u062D\u0648\u0628\u0629 \u0645\u0646 \u0642\u0628\u0644 \u0627\u0644\u0639\u0645\u064A\u0644 \u0644\u0644\u0641\u062A\u0631\u0629 \u0627\u0644\u0645\u062D\u062F\u062F\u0629" })
+              /* @__PURE__ */ jsx16("p", { className: "text-[10px] text-slate-400 font-light mt-0.5", children: "\u062A\u062C\u0645\u064A\u0639 \u0643\u0645\u064A\u0627\u062A \u0648\u0642\u064A\u0645 \u0627\u0644\u0623\u0635\u0646\u0627\u0641 \u0648\u0645\u0648\u0627\u062F \u0627\u0644\u0637\u0628\u0627\u0639\u0629 \u0627\u0644\u0645\u0633\u062D\u0648\u0628\u0629 \u0645\u0646 \u0642\u0628\u0644 \u0627\u0644\u0639\u0645\u064A\u0644 \u0644\u0644\u0641\u062A\u0631\u0629 \u0627\u0644\u0645\u062D\u062F\u062F\u0629" })
             ] }),
-            /* @__PURE__ */ jsxs9("div", { className: "text-left", children: [
-              /* @__PURE__ */ jsx11("span", { className: "text-[11px] text-slate-400 block", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0642\u064A\u0645\u0629 \u0627\u0644\u0645\u0634\u062A\u0631\u064A\u0627\u062A:" }),
-              /* @__PURE__ */ jsxs9("strong", { className: "text-lg font-mono font-bold text-indigo-600", children: [
+            /* @__PURE__ */ jsxs13("div", { className: "text-left", children: [
+              /* @__PURE__ */ jsx16("span", { className: "text-[11px] text-slate-400 block", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0642\u064A\u0645\u0629 \u0627\u0644\u0645\u0634\u062A\u0631\u064A\u0627\u062A:" }),
+              /* @__PURE__ */ jsxs13("strong", { className: "text-lg font-mono font-bold text-indigo-600", children: [
                 customerItemsData.totalAmount.toLocaleString("ar-SA"),
                 " ",
                 settings.currency
               ] }),
-              /* @__PURE__ */ jsxs9("span", { className: "text-[10px] text-slate-400 block font-mono", children: [
+              /* @__PURE__ */ jsxs13("span", { className: "text-[10px] text-slate-400 block font-mono", children: [
                 "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0648\u062D\u062F\u0627\u062A: ",
                 customerItemsData.totalQuantity.toLocaleString("ar-SA")
               ] })
             ] })
           ] }),
-          /* @__PURE__ */ jsx11("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxs9("table", { className: "w-full text-right report-table border-collapse", children: [
-            /* @__PURE__ */ jsx11("thead", { className: "bg-slate-800 text-white font-semibold border-b", children: /* @__PURE__ */ jsxs9("tr", { children: [
-              /* @__PURE__ */ jsx11("th", { className: "text-center w-10 min-w-10", children: "\u0645" }),
-              /* @__PURE__ */ jsx11("th", { children: "\u0627\u0633\u0645 \u0627\u0644\u0635\u0646\u0641 / \u0627\u0644\u0645\u0637\u0628\u0648\u0639" }),
-              /* @__PURE__ */ jsx11("th", { children: "\u0627\u0644\u062A\u0635\u0646\u064A\u0641" }),
-              /* @__PURE__ */ jsx11("th", { children: "\u0627\u0644\u0648\u062D\u062F\u0629" }),
-              /* @__PURE__ */ jsx11("th", { className: "text-center w-14 min-w-14", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0643\u0645\u064A\u0629" }),
-              /* @__PURE__ */ jsx11("th", { className: "text-left w-20 min-w-20", children: "\u0645\u062A\u0648\u0633\u0637 \u0627\u0644\u0633\u0639\u0631" }),
-              /* @__PURE__ */ jsx11("th", { className: "text-left w-24 min-w-24", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0642\u064A\u0645\u0629" }),
-              /* @__PURE__ */ jsx11("th", { className: "text-center w-20 min-w-20", children: "\u0622\u062E\u0631 \u0633\u062D\u0628" }),
-              /* @__PURE__ */ jsx11("th", { className: "text-center w-16 min-w-16", children: "\u0639\u062F\u062F \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631" })
+          /* @__PURE__ */ jsx16("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxs13("table", { className: "w-full text-right report-table border-collapse", children: [
+            /* @__PURE__ */ jsx16("thead", { className: "bg-slate-800 text-white font-semibold border-b", children: /* @__PURE__ */ jsxs13("tr", { children: [
+              /* @__PURE__ */ jsx16("th", { className: "text-center w-10 min-w-10", children: "\u0645" }),
+              /* @__PURE__ */ jsx16("th", { children: "\u0627\u0633\u0645 \u0627\u0644\u0635\u0646\u0641 / \u0627\u0644\u0645\u0637\u0628\u0648\u0639" }),
+              /* @__PURE__ */ jsx16("th", { children: "\u0627\u0644\u062A\u0635\u0646\u064A\u0641" }),
+              /* @__PURE__ */ jsx16("th", { children: "\u0627\u0644\u0648\u062D\u062F\u0629" }),
+              /* @__PURE__ */ jsx16("th", { className: "text-center w-14 min-w-14", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0643\u0645\u064A\u0629" }),
+              /* @__PURE__ */ jsx16("th", { className: "text-left w-20 min-w-20", children: "\u0645\u062A\u0648\u0633\u0637 \u0627\u0644\u0633\u0639\u0631" }),
+              /* @__PURE__ */ jsx16("th", { className: "text-left w-24 min-w-24", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0642\u064A\u0645\u0629" }),
+              /* @__PURE__ */ jsx16("th", { className: "text-center w-20 min-w-20", children: "\u0622\u062E\u0631 \u0633\u062D\u0628" }),
+              /* @__PURE__ */ jsx16("th", { className: "text-center w-16 min-w-16", children: "\u0639\u062F\u062F \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631" })
             ] }) }),
-            /* @__PURE__ */ jsx11("tbody", { className: "divide-y divide-slate-200 text-slate-700", children: customerItemsData.items.length === 0 ? /* @__PURE__ */ jsx11("tr", { children: /* @__PURE__ */ jsx11("td", { colSpan: 9, className: "py-6 text-center text-slate-400", children: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0645\u0633\u062D\u0648\u0628\u0627\u062A \u0623\u0635\u0646\u0627\u0641 \u0644\u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u062E\u0644\u0627\u0644 \u0627\u0644\u0641\u062A\u0631\u0629" }) }) : customerItemsData.items.map((item, itemIdx) => {
+            /* @__PURE__ */ jsx16("tbody", { className: "divide-y divide-slate-200 text-slate-700", children: customerItemsData.items.length === 0 ? /* @__PURE__ */ jsx16("tr", { children: /* @__PURE__ */ jsx16("td", { colSpan: 9, className: "py-6 text-center text-slate-400", children: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0645\u0633\u062D\u0648\u0628\u0627\u062A \u0623\u0635\u0646\u0627\u0641 \u0644\u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u062E\u0644\u0627\u0644 \u0627\u0644\u0641\u062A\u0631\u0629" }) }) : customerItemsData.items.map((item, itemIdx) => {
               const avgPrice = item.totalQuantity > 0 ? item.totalAmount / item.totalQuantity : 0;
-              return /* @__PURE__ */ jsxs9("tr", { className: "hover:bg-slate-50", children: [
-                /* @__PURE__ */ jsx11("td", { className: "font-mono font-bold text-slate-600 text-center", children: itemIdx + 1 }),
-                /* @__PURE__ */ jsx11("td", { className: "font-bold text-slate-900", children: item.itemName }),
-                /* @__PURE__ */ jsx11("td", { className: "text-slate-600", children: item.category }),
-                /* @__PURE__ */ jsx11("td", { className: "text-slate-500", children: item.unit }),
-                /* @__PURE__ */ jsx11("td", { className: "font-mono font-bold text-indigo-700 text-center", children: item.totalQuantity.toLocaleString("ar-SA") }),
-                /* @__PURE__ */ jsxs9("td", { className: "font-mono text-slate-700 text-left", children: [
+              return /* @__PURE__ */ jsxs13("tr", { className: "hover:bg-slate-50", children: [
+                /* @__PURE__ */ jsx16("td", { className: "font-mono font-bold text-slate-600 text-center", children: itemIdx + 1 }),
+                /* @__PURE__ */ jsx16("td", { className: "font-bold text-slate-900", children: item.itemName }),
+                /* @__PURE__ */ jsx16("td", { className: "text-slate-600", children: item.category }),
+                /* @__PURE__ */ jsx16("td", { className: "text-slate-500", children: item.unit }),
+                /* @__PURE__ */ jsx16("td", { className: "font-mono font-bold text-indigo-700 text-center", children: item.totalQuantity.toLocaleString("ar-SA") }),
+                /* @__PURE__ */ jsxs13("td", { className: "font-mono text-slate-700 text-left", children: [
                   avgPrice.toLocaleString("ar-SA", { maximumFractionDigits: 2 }),
                   " ",
                   settings.currency
                 ] }),
-                /* @__PURE__ */ jsxs9("td", { className: "font-mono font-bold text-slate-900 text-left", children: [
+                /* @__PURE__ */ jsxs13("td", { className: "font-mono font-bold text-slate-900 text-left", children: [
                   item.totalAmount.toLocaleString("ar-SA"),
                   " ",
                   settings.currency
                 ] }),
-                /* @__PURE__ */ jsx11("td", { className: "font-mono text-slate-500 text-center", children: item.lastDate }),
-                /* @__PURE__ */ jsx11("td", { className: "font-mono text-blue-600 font-semibold text-center", children: item.invoiceCount })
+                /* @__PURE__ */ jsx16("td", { className: "font-mono text-slate-500 text-center", children: item.lastDate }),
+                /* @__PURE__ */ jsx16("td", { className: "font-mono text-blue-600 font-semibold text-center", children: item.invoiceCount })
               ] }, `cust-item-${item.itemId || itemIdx}-${itemIdx}`);
             }) }),
-            /* @__PURE__ */ jsx11("tfoot", { className: "bg-slate-100 font-bold border-t border-slate-300", children: /* @__PURE__ */ jsxs9("tr", { children: [
-              /* @__PURE__ */ jsx11("td", { colSpan: 4, className: "text-slate-800", children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0639\u0627\u0645:" }),
-              /* @__PURE__ */ jsx11("td", { className: "font-mono text-indigo-700 font-black text-center", children: customerItemsData.totalQuantity.toLocaleString("ar-SA") }),
-              /* @__PURE__ */ jsx11("td", {}),
-              /* @__PURE__ */ jsxs9("td", { className: "font-mono text-slate-900 font-black text-left", children: [
+            /* @__PURE__ */ jsx16("tfoot", { className: "bg-slate-100 font-bold border-t border-slate-300", children: /* @__PURE__ */ jsxs13("tr", { children: [
+              /* @__PURE__ */ jsx16("td", { colSpan: 4, className: "text-slate-800", children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0639\u0627\u0645:" }),
+              /* @__PURE__ */ jsx16("td", { className: "font-mono text-indigo-700 font-black text-center", children: customerItemsData.totalQuantity.toLocaleString("ar-SA") }),
+              /* @__PURE__ */ jsx16("td", {}),
+              /* @__PURE__ */ jsxs13("td", { className: "font-mono text-slate-900 font-black text-left", children: [
                 customerItemsData.totalAmount.toLocaleString("ar-SA"),
                 " ",
                 settings.currency
               ] }),
-              /* @__PURE__ */ jsx11("td", { colSpan: 2 })
+              /* @__PURE__ */ jsx16("td", { colSpan: 2 })
             ] }) })
           ] }) }),
-          /* @__PURE__ */ jsx11(ReportSignatures, { rightLabel: "\u0625\u0639\u062F\u0627\u062F \u0627\u0644\u062A\u0642\u0631\u064A\u0631", centerLabel: "\u062A\u0648\u0642\u064A\u0639 \u0648\u062E\u062A\u0645 \u0627\u0644\u0639\u0645\u064A\u0644 \u0628\u0627\u0644\u0645\u0637\u0627\u0628\u0642\u0629", leftLabel: "\u0627\u0644\u0645\u062F\u064A\u0631 \u0627\u0644\u0645\u0627\u0644\u064A \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
+          /* @__PURE__ */ jsx16(ReportSignatures, { rightLabel: "\u0625\u0639\u062F\u0627\u062F \u0627\u0644\u062A\u0642\u0631\u064A\u0631", centerLabel: "\u062A\u0648\u0642\u064A\u0639 \u0648\u062E\u062A\u0645 \u0627\u0644\u0639\u0645\u064A\u0644 \u0628\u0627\u0644\u0645\u0637\u0627\u0628\u0642\u0629", leftLabel: "\u0627\u0644\u0645\u062F\u064A\u0631 \u0627\u0644\u0645\u0627\u0644\u064A \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
         ] }),
-        activeReport === "supplier_statement" && /* @__PURE__ */ jsx11("div", { className: "bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-6 space-y-3 print:p-0 print:border-0 print:shadow-none report-a4-container", children: supplierStatementData.statement ? /* @__PURE__ */ jsx11(
+        activeReport === "supplier_statement" && /* @__PURE__ */ jsx16("div", { className: "bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-6 space-y-3 print:p-0 print:border-0 print:shadow-none report-a4-container", children: supplierStatementData.statement ? /* @__PURE__ */ jsx16(
           UnifiedPartyStatementDocument,
           {
             partyStatement: supplierStatementData.statement,
             isCustomer: false,
             settings,
-            clientDisplayName: supplierStatementData.party?.name === "\u0632\u0628\u0648\u0646 \u0646\u0642\u062F\u064A" && selectedSubSuppObj ? selectedSubSuppObj.name : supplierStatementData.party?.name || "\u063A\u064A\u0631 \u0645\u062D\u062F\u062F",
+            clientDisplayName: selectedSubSuppObj ? `${supplierStatementData.party?.name || "\u063A\u064A\u0631 \u0645\u062D\u062F\u062F"} / ${selectedSubSuppObj.name}` : supplierStatementData.party?.name || "\u063A\u064A\u0631 \u0645\u062D\u062F\u062F",
             fromDate,
             toDate,
             showItemDetails: showStatementItemDetails,
             showImageThumbnailsInStatement: showStatementImageThumbnails,
             setPreviewModalImage
           }
-        ) : /* @__PURE__ */ jsx11("div", { className: "text-center text-slate-500 p-8", children: "\u0627\u062E\u062A\u0631 \u0645\u0648\u0631\u062F\u0627\u064B \u0644\u0639\u0631\u0636 \u0643\u0634\u0641 \u062D\u0633\u0627\u0628\u0647" }) }),
-        activeReport === "supplier_items" && /* @__PURE__ */ jsxs9("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
-          /* @__PURE__ */ jsx11(
+        ) : /* @__PURE__ */ jsx16("div", { className: "text-center text-slate-500 p-8", children: "\u0627\u062E\u062A\u0631 \u0645\u0648\u0631\u062F\u0627\u064B \u0644\u0639\u0631\u0636 \u0643\u0634\u0641 \u062D\u0633\u0627\u0628\u0647" }) }),
+        activeReport === "supplier_items" && /* @__PURE__ */ jsxs13("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
+          /* @__PURE__ */ jsx16(
             PrintHeader,
             {
               title: "\u0643\u0634\u0641 \u0627\u0644\u062E\u0627\u0645\u0627\u062A \u0648\u0627\u0644\u0645\u0634\u062A\u0631\u064A\u0627\u062A \u0627\u0644\u062A\u0631\u0627\u0643\u0645\u064A \u0644\u0644\u0645\u0648\u0631\u062F",
@@ -4476,72 +6558,72 @@ var ReportsView = ({ initialReport, exportSelection }) => {
               docDate: (/* @__PURE__ */ new Date()).toISOString().split("T")[0]
             }
           ),
-          /* @__PURE__ */ jsxs9("div", { className: "flex items-center justify-between border-b pb-2", children: [
-            /* @__PURE__ */ jsxs9("div", { children: [
-              /* @__PURE__ */ jsx11("span", { className: "text-[10px] text-amber-700 font-bold bg-amber-50 px-2 py-0.5 rounded", children: "\u062A\u0642\u0631\u064A\u0631 \u062E\u0627\u0645\u0627\u062A \u0648\u0645\u0634\u062A\u0631\u064A\u0627\u062A \u0627\u0644\u0645\u0648\u0631\u062F \u0627\u0644\u062A\u0631\u0627\u0643\u0645\u064A" }),
-              /* @__PURE__ */ jsxs9("h2", { className: "text-sm font-bold text-slate-900 mt-1", children: [
+          /* @__PURE__ */ jsxs13("div", { className: "flex items-center justify-between border-b pb-2", children: [
+            /* @__PURE__ */ jsxs13("div", { children: [
+              /* @__PURE__ */ jsx16("span", { className: "text-[10px] text-amber-700 font-bold bg-amber-50 px-2 py-0.5 rounded", children: "\u062A\u0642\u0631\u064A\u0631 \u062E\u0627\u0645\u0627\u062A \u0648\u0645\u0634\u062A\u0631\u064A\u0627\u062A \u0627\u0644\u0645\u0648\u0631\u062F \u0627\u0644\u062A\u0631\u0627\u0643\u0645\u064A" }),
+              /* @__PURE__ */ jsxs13("h2", { className: "text-sm font-bold text-slate-900 mt-1", children: [
                 "\u0643\u0634\u0641 \u0627\u0644\u062E\u0627\u0645\u0627\u062A \u0627\u0644\u0645\u0648\u0631\u062F\u0629 \u0645\u0646: ",
                 supplierItemsData.party?.name
               ] }),
-              /* @__PURE__ */ jsx11("p", { className: "text-[10px] text-slate-400 font-light mt-0.5", children: "\u062A\u062C\u0645\u064A\u0639 \u0627\u0644\u062E\u0627\u0645\u0627\u062A \u0648\u0645\u0633\u062A\u0644\u0632\u0645\u0627\u062A \u0627\u0644\u0625\u0646\u062A\u0627\u062C \u0648\u0623\u0644\u0648\u0627\u062D \u0627\u0644\u0648\u0631\u0642 \u0627\u0644\u0645\u0648\u0631\u062F\u0629 \u0645\u0646 \u0647\u0630\u0627 \u0627\u0644\u0645\u0648\u0631\u062F \u062E\u0644\u0627\u0644 \u0627\u0644\u0641\u062A\u0631\u0629 \u0627\u0644\u0645\u062D\u062F\u062F\u0629" })
+              /* @__PURE__ */ jsx16("p", { className: "text-[10px] text-slate-400 font-light mt-0.5", children: "\u062A\u062C\u0645\u064A\u0639 \u0627\u0644\u062E\u0627\u0645\u0627\u062A \u0648\u0645\u0633\u062A\u0644\u0632\u0645\u0627\u062A \u0627\u0644\u0625\u0646\u062A\u0627\u062C \u0648\u0623\u0644\u0648\u0627\u062D \u0627\u0644\u0648\u0631\u0642 \u0627\u0644\u0645\u0648\u0631\u062F\u0629 \u0645\u0646 \u0647\u0630\u0627 \u0627\u0644\u0645\u0648\u0631\u062F \u062E\u0644\u0627\u0644 \u0627\u0644\u0641\u062A\u0631\u0629 \u0627\u0644\u0645\u062D\u062F\u062F\u0629" })
             ] }),
-            /* @__PURE__ */ jsxs9("div", { className: "text-left", children: [
-              /* @__PURE__ */ jsx11("span", { className: "text-[11px] text-slate-400 block", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0642\u064A\u0645\u0629 \u0627\u0644\u062A\u0648\u0631\u064A\u062F\u0627\u062A:" }),
-              /* @__PURE__ */ jsxs9("strong", { className: "text-lg font-mono font-bold text-amber-700", children: [
+            /* @__PURE__ */ jsxs13("div", { className: "text-left", children: [
+              /* @__PURE__ */ jsx16("span", { className: "text-[11px] text-slate-400 block", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0642\u064A\u0645\u0629 \u0627\u0644\u062A\u0648\u0631\u064A\u062F\u0627\u062A:" }),
+              /* @__PURE__ */ jsxs13("strong", { className: "text-lg font-mono font-bold text-amber-700", children: [
                 supplierItemsData.totalAmount.toLocaleString("ar-SA"),
                 " ",
                 settings.currency
               ] }),
-              /* @__PURE__ */ jsxs9("span", { className: "text-[10px] text-slate-400 block font-mono", children: [
+              /* @__PURE__ */ jsxs13("span", { className: "text-[10px] text-slate-400 block font-mono", children: [
                 "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0643\u0645\u064A\u0627\u062A: ",
                 supplierItemsData.totalQuantity.toLocaleString("ar-SA")
               ] })
             ] })
           ] }),
-          /* @__PURE__ */ jsx11("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxs9("table", { className: "w-full text-right report-table border-collapse", children: [
-            /* @__PURE__ */ jsx11("thead", { className: "bg-slate-800 text-white font-semibold border-b", children: /* @__PURE__ */ jsxs9("tr", { children: [
-              /* @__PURE__ */ jsx11("th", { children: "\u0627\u0633\u0645 \u0627\u0644\u062E\u0627\u0645\u0629 / \u0627\u0644\u0635\u0646\u0641" }),
-              /* @__PURE__ */ jsx11("th", { className: "text-center w-16 min-w-16", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0643\u0645\u064A\u0629" }),
-              /* @__PURE__ */ jsx11("th", { className: "text-left w-24 min-w-24", children: "\u0645\u062A\u0648\u0633\u0637 \u0627\u0644\u062A\u0643\u0644\u0641\u0629" }),
-              /* @__PURE__ */ jsx11("th", { className: "text-left w-24 min-w-24", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0642\u064A\u0645\u0629" }),
-              /* @__PURE__ */ jsx11("th", { className: "text-center w-20 min-w-20", children: "\u0622\u062E\u0631 \u062A\u0648\u0631\u064A\u062F" }),
-              /* @__PURE__ */ jsx11("th", { className: "text-center w-16 min-w-16", children: "\u0639\u062F\u062F \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631" })
+          /* @__PURE__ */ jsx16("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxs13("table", { className: "w-full text-right report-table border-collapse", children: [
+            /* @__PURE__ */ jsx16("thead", { className: "bg-slate-800 text-white font-semibold border-b", children: /* @__PURE__ */ jsxs13("tr", { children: [
+              /* @__PURE__ */ jsx16("th", { children: "\u0627\u0633\u0645 \u0627\u0644\u062E\u0627\u0645\u0629 / \u0627\u0644\u0635\u0646\u0641" }),
+              /* @__PURE__ */ jsx16("th", { className: "text-center w-16 min-w-16", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0643\u0645\u064A\u0629" }),
+              /* @__PURE__ */ jsx16("th", { className: "text-left w-24 min-w-24", children: "\u0645\u062A\u0648\u0633\u0637 \u0627\u0644\u062A\u0643\u0644\u0641\u0629" }),
+              /* @__PURE__ */ jsx16("th", { className: "text-left w-24 min-w-24", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0642\u064A\u0645\u0629" }),
+              /* @__PURE__ */ jsx16("th", { className: "text-center w-20 min-w-20", children: "\u0622\u062E\u0631 \u062A\u0648\u0631\u064A\u062F" }),
+              /* @__PURE__ */ jsx16("th", { className: "text-center w-16 min-w-16", children: "\u0639\u062F\u062F \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631" })
             ] }) }),
-            /* @__PURE__ */ jsx11("tbody", { className: "divide-y divide-slate-200 text-slate-700", children: supplierItemsData.items.length === 0 ? /* @__PURE__ */ jsx11("tr", { children: /* @__PURE__ */ jsx11("td", { colSpan: 6, className: "py-6 text-center text-slate-400", children: "\u0644\u0627 \u062A\u0648\u062C\u062F \u062A\u0648\u0631\u064A\u062F\u0627\u062A \u0623\u0635\u0646\u0627\u0641 \u0645\u0646 \u0647\u0630\u0627 \u0627\u0644\u0645\u0648\u0631\u062F \u062E\u0644\u0627\u0644 \u0627\u0644\u0641\u062A\u0631\u0629" }) }) : supplierItemsData.items.map((item, itemIdx) => {
+            /* @__PURE__ */ jsx16("tbody", { className: "divide-y divide-slate-200 text-slate-700", children: supplierItemsData.items.length === 0 ? /* @__PURE__ */ jsx16("tr", { children: /* @__PURE__ */ jsx16("td", { colSpan: 6, className: "py-6 text-center text-slate-400", children: "\u0644\u0627 \u062A\u0648\u062C\u062F \u062A\u0648\u0631\u064A\u062F\u0627\u062A \u0623\u0635\u0646\u0627\u0641 \u0645\u0646 \u0647\u0630\u0627 \u0627\u0644\u0645\u0648\u0631\u062F \u062E\u0644\u0627\u0644 \u0627\u0644\u0641\u062A\u0631\u0629" }) }) : supplierItemsData.items.map((item, itemIdx) => {
               const avgCost = item.totalQuantity > 0 ? item.totalAmount / item.totalQuantity : 0;
-              return /* @__PURE__ */ jsxs9("tr", { className: "hover:bg-slate-50", children: [
-                /* @__PURE__ */ jsx11("td", { className: "font-bold text-slate-900", children: item.itemName }),
-                /* @__PURE__ */ jsx11("td", { className: "font-mono font-bold text-amber-700 text-center", children: item.totalQuantity.toLocaleString("ar-SA") }),
-                /* @__PURE__ */ jsxs9("td", { className: "font-mono text-slate-700 text-left", children: [
+              return /* @__PURE__ */ jsxs13("tr", { className: "hover:bg-slate-50", children: [
+                /* @__PURE__ */ jsx16("td", { className: "font-bold text-slate-900", children: item.itemName }),
+                /* @__PURE__ */ jsx16("td", { className: "font-mono font-bold text-amber-700 text-center", children: item.totalQuantity.toLocaleString("ar-SA") }),
+                /* @__PURE__ */ jsxs13("td", { className: "font-mono text-slate-700 text-left", children: [
                   avgCost.toLocaleString("ar-SA", { maximumFractionDigits: 2 }),
                   " ",
                   settings.currency
                 ] }),
-                /* @__PURE__ */ jsxs9("td", { className: "font-mono font-bold text-slate-900 text-left", children: [
+                /* @__PURE__ */ jsxs13("td", { className: "font-mono font-bold text-slate-900 text-left", children: [
                   item.totalAmount.toLocaleString("ar-SA"),
                   " ",
                   settings.currency
                 ] }),
-                /* @__PURE__ */ jsx11("td", { className: "font-mono text-slate-500 text-center", children: item.lastDate }),
-                /* @__PURE__ */ jsx11("td", { className: "font-mono text-amber-600 font-semibold text-center", children: item.invoiceCount })
+                /* @__PURE__ */ jsx16("td", { className: "font-mono text-slate-500 text-center", children: item.lastDate }),
+                /* @__PURE__ */ jsx16("td", { className: "font-mono text-amber-600 font-semibold text-center", children: item.invoiceCount })
               ] }, `supp-item-${item.itemId || itemIdx}-${itemIdx}`);
             }) }),
-            /* @__PURE__ */ jsx11("tfoot", { className: "bg-slate-100 font-bold border-t border-slate-300", children: /* @__PURE__ */ jsxs9("tr", { children: [
-              /* @__PURE__ */ jsx11("td", { className: "text-slate-800", children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0639\u0627\u0645:" }),
-              /* @__PURE__ */ jsx11("td", { className: "font-mono text-amber-700 font-black text-center", children: supplierItemsData.totalQuantity.toLocaleString("ar-SA") }),
-              /* @__PURE__ */ jsx11("td", {}),
-              /* @__PURE__ */ jsxs9("td", { className: "font-mono text-slate-900 font-black text-left", children: [
+            /* @__PURE__ */ jsx16("tfoot", { className: "bg-slate-100 font-bold border-t border-slate-300", children: /* @__PURE__ */ jsxs13("tr", { children: [
+              /* @__PURE__ */ jsx16("td", { className: "text-slate-800", children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0639\u0627\u0645:" }),
+              /* @__PURE__ */ jsx16("td", { className: "font-mono text-amber-700 font-black text-center", children: supplierItemsData.totalQuantity.toLocaleString("ar-SA") }),
+              /* @__PURE__ */ jsx16("td", {}),
+              /* @__PURE__ */ jsxs13("td", { className: "font-mono text-slate-900 font-black text-left", children: [
                 supplierItemsData.totalAmount.toLocaleString("ar-SA"),
                 " ",
                 settings.currency
               ] }),
-              /* @__PURE__ */ jsx11("td", { colSpan: 2 })
+              /* @__PURE__ */ jsx16("td", { colSpan: 2 })
             ] }) })
           ] }) }),
-          /* @__PURE__ */ jsx11(ReportSignatures, { rightLabel: "\u0625\u0639\u062F\u0627\u062F \u0627\u0644\u062A\u0642\u0631\u064A\u0631", centerLabel: "\u0645\u0635\u0627\u062F\u0642\u0629 \u0648\u062E\u062A\u0645 \u0627\u0644\u0645\u0648\u0631\u062F", leftLabel: "\u0627\u0644\u0645\u062F\u064A\u0631 \u0627\u0644\u0645\u0627\u0644\u064A \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
+          /* @__PURE__ */ jsx16(ReportSignatures, { rightLabel: "\u0625\u0639\u062F\u0627\u062F \u0627\u0644\u062A\u0642\u0631\u064A\u0631", centerLabel: "\u0645\u0635\u0627\u062F\u0642\u0629 \u0648\u062E\u062A\u0645 \u0627\u0644\u0645\u0648\u0631\u062F", leftLabel: "\u0627\u0644\u0645\u062F\u064A\u0631 \u0627\u0644\u0645\u0627\u0644\u064A \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
         ] }),
-        activeReport === "receipt_vouchers" && /* @__PURE__ */ jsxs9("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
-          /* @__PURE__ */ jsx11(
+        activeReport === "receipt_vouchers" && /* @__PURE__ */ jsxs13("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
+          /* @__PURE__ */ jsx16(
             PrintHeader,
             {
               title: "\u062A\u0642\u0631\u064A\u0631 \u0648\u0643\u0634\u0641 \u0633\u0646\u062F\u0627\u062A \u0627\u0644\u0642\u0628\u0636",
@@ -4549,61 +6631,61 @@ var ReportsView = ({ initialReport, exportSelection }) => {
               docDate: (/* @__PURE__ */ new Date()).toISOString().split("T")[0]
             }
           ),
-          /* @__PURE__ */ jsxs9("div", { className: "flex items-center justify-between border-b pb-2", children: [
-            /* @__PURE__ */ jsxs9("div", { children: [
-              /* @__PURE__ */ jsx11("span", { className: "text-[10px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded", children: "\u062A\u0642\u0631\u064A\u0631 \u0627\u0644\u062A\u062D\u0635\u064A\u0644\u0627\u062A \u0648\u0627\u0644\u0645\u0642\u0628\u0648\u0636\u0627\u062A" }),
-              /* @__PURE__ */ jsx11("h2", { className: "text-sm font-bold text-slate-900 mt-1", children: "\u0643\u0634\u0641 \u062A\u0641\u0635\u064A\u0644\u064A \u0644\u0633\u0646\u062F\u0627\u062A \u0627\u0644\u0642\u0628\u0636" }),
-              /* @__PURE__ */ jsx11("p", { className: "text-[10px] text-slate-400 font-light mt-0.5", children: "\u0633\u062C\u0644 \u0643\u0627\u0641\u0629 \u0627\u0644\u0645\u0628\u0627\u0644\u063A \u0627\u0644\u0645\u0642\u0628\u0648\u0636\u0629 \u0645\u0646 \u0627\u0644\u0639\u0645\u0644\u0627\u0621 \u0648\u062C\u0647\u0627\u062A \u0627\u0644\u062A\u062D\u0635\u064A\u0644 \u0627\u0644\u0645\u062E\u062A\u0644\u0641\u0629" })
+          /* @__PURE__ */ jsxs13("div", { className: "flex items-center justify-between border-b pb-2", children: [
+            /* @__PURE__ */ jsxs13("div", { children: [
+              /* @__PURE__ */ jsx16("span", { className: "text-[10px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded", children: "\u062A\u0642\u0631\u064A\u0631 \u0627\u0644\u062A\u062D\u0635\u064A\u0644\u0627\u062A \u0648\u0627\u0644\u0645\u0642\u0628\u0648\u0636\u0627\u062A" }),
+              /* @__PURE__ */ jsx16("h2", { className: "text-sm font-bold text-slate-900 mt-1", children: "\u0643\u0634\u0641 \u062A\u0641\u0635\u064A\u0644\u064A \u0644\u0633\u0646\u062F\u0627\u062A \u0627\u0644\u0642\u0628\u0636" }),
+              /* @__PURE__ */ jsx16("p", { className: "text-[10px] text-slate-400 font-light mt-0.5", children: "\u0633\u062C\u0644 \u0643\u0627\u0641\u0629 \u0627\u0644\u0645\u0628\u0627\u0644\u063A \u0627\u0644\u0645\u0642\u0628\u0648\u0636\u0629 \u0645\u0646 \u0627\u0644\u0639\u0645\u0644\u0627\u0621 \u0648\u062C\u0647\u0627\u062A \u0627\u0644\u062A\u062D\u0635\u064A\u0644 \u0627\u0644\u0645\u062E\u062A\u0644\u0641\u0629" })
             ] }),
-            /* @__PURE__ */ jsxs9("div", { className: "text-left", children: [
-              /* @__PURE__ */ jsx11("span", { className: "text-[11px] text-slate-400 block", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0642\u0628\u0648\u0636\u0627\u062A:" }),
-              /* @__PURE__ */ jsxs9("strong", { className: "text-lg font-mono font-bold text-emerald-600", children: [
+            /* @__PURE__ */ jsxs13("div", { className: "text-left", children: [
+              /* @__PURE__ */ jsx16("span", { className: "text-[11px] text-slate-400 block", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0642\u0628\u0648\u0636\u0627\u062A:" }),
+              /* @__PURE__ */ jsxs13("strong", { className: "text-lg font-mono font-bold text-emerald-600", children: [
                 receiptVouchersData.reduce((s, v) => s + v.amount, 0).toLocaleString("ar-SA"),
                 " ",
                 settings.currency
               ] }),
-              /* @__PURE__ */ jsxs9("span", { className: "text-[10px] text-slate-400 block", children: [
+              /* @__PURE__ */ jsxs13("span", { className: "text-[10px] text-slate-400 block", children: [
                 "\u0639\u062F\u062F \u0627\u0644\u0633\u0646\u062F\u0627\u062A: ",
                 receiptVouchersData.length
               ] })
             ] })
           ] }),
-          /* @__PURE__ */ jsx11("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxs9("table", { className: "w-full text-right report-table border-collapse", children: [
-            /* @__PURE__ */ jsx11("thead", { className: "bg-slate-800 text-white font-semibold border-b", children: /* @__PURE__ */ jsxs9("tr", { children: [
-              /* @__PURE__ */ jsx11("th", { className: "w-20 min-w-20 text-center", children: "\u0631\u0642\u0645 \u0627\u0644\u0633\u0646\u062F" }),
-              /* @__PURE__ */ jsx11("th", { className: "w-20 min-w-20 text-center", children: "\u0627\u0644\u062A\u0627\u0631\u064A\u062E" }),
-              /* @__PURE__ */ jsx11("th", { children: "\u0627\u0633\u0645 \u0627\u0644\u0639\u0645\u064A\u0644 / \u0627\u0644\u0645\u0633\u062A\u0644\u0645 \u0645\u0646\u0647" }),
-              /* @__PURE__ */ jsx11("th", { children: "\u0627\u0644\u0628\u064A\u0627\u0646 \u0648\u0627\u0644\u0634\u0631\u062D" }),
-              /* @__PURE__ */ jsx11("th", { className: "w-20 min-w-20 text-center", children: "\u0637\u0631\u064A\u0642\u0629 \u0627\u0644\u0642\u0628\u0636" }),
-              /* @__PURE__ */ jsx11("th", { className: "w-24 min-w-24", children: "\u0627\u0644\u062E\u0632\u064A\u0646\u0629" }),
-              /* @__PURE__ */ jsx11("th", { className: "w-24 min-w-24 text-left", children: "\u0627\u0644\u0645\u0628\u0644\u063A \u0627\u0644\u0645\u0642\u0628\u0648\u0636" })
+          /* @__PURE__ */ jsx16("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxs13("table", { className: "w-full text-right report-table border-collapse", children: [
+            /* @__PURE__ */ jsx16("thead", { className: "bg-slate-800 text-white font-semibold border-b", children: /* @__PURE__ */ jsxs13("tr", { children: [
+              /* @__PURE__ */ jsx16("th", { className: "w-20 min-w-20 text-center", children: "\u0631\u0642\u0645 \u0627\u0644\u0633\u0646\u062F" }),
+              /* @__PURE__ */ jsx16("th", { className: "w-20 min-w-20 text-center", children: "\u0627\u0644\u062A\u0627\u0631\u064A\u062E" }),
+              /* @__PURE__ */ jsx16("th", { children: "\u0627\u0633\u0645 \u0627\u0644\u0639\u0645\u064A\u0644 / \u0627\u0644\u0645\u0633\u062A\u0644\u0645 \u0645\u0646\u0647" }),
+              /* @__PURE__ */ jsx16("th", { children: "\u0627\u0644\u0628\u064A\u0627\u0646 \u0648\u0627\u0644\u0634\u0631\u062D" }),
+              /* @__PURE__ */ jsx16("th", { className: "w-20 min-w-20 text-center", children: "\u0637\u0631\u064A\u0642\u0629 \u0627\u0644\u0642\u0628\u0636" }),
+              /* @__PURE__ */ jsx16("th", { className: "w-24 min-w-24", children: "\u0627\u0644\u062E\u0632\u064A\u0646\u0629" }),
+              /* @__PURE__ */ jsx16("th", { className: "w-24 min-w-24 text-left", children: "\u0627\u0644\u0645\u0628\u0644\u063A \u0627\u0644\u0645\u0642\u0628\u0648\u0636" })
             ] }) }),
-            /* @__PURE__ */ jsx11("tbody", { className: "divide-y divide-slate-200 text-slate-700", children: receiptVouchersData.length === 0 ? /* @__PURE__ */ jsx11("tr", { children: /* @__PURE__ */ jsx11("td", { colSpan: 7, className: "py-6 text-center text-slate-400", children: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0633\u0646\u062F\u0627\u062A \u0642\u0628\u0636 \u0645\u0637\u0627\u0628\u0642\u0629" }) }) : receiptVouchersData.map((v, idx) => /* @__PURE__ */ jsxs9("tr", { className: "hover:bg-slate-50", children: [
-              /* @__PURE__ */ jsx11("td", { className: "font-mono font-bold text-emerald-700 text-center", children: v.voucherNumber }),
-              /* @__PURE__ */ jsx11("td", { className: "font-mono text-slate-600 text-center", children: v.date }),
-              /* @__PURE__ */ jsx11("td", { className: "font-semibold text-slate-900", children: v.partyName }),
-              /* @__PURE__ */ jsx11("td", { className: "text-slate-600 max-w-[200px] truncate", children: v.description }),
-              /* @__PURE__ */ jsx11("td", { className: "text-center", children: /* @__PURE__ */ jsx11("span", { className: "bg-emerald-50 text-emerald-800 px-1.5 py-0.5 rounded text-[10.5px] font-medium", children: v.paymentMethod === "cash" ? "\u0646\u0642\u062F\u0627\u064B" : v.paymentMethod === "bank_transfer" ? "\u062A\u062D\u0648\u064A\u0644 \u0628\u0646\u0643\u064A" : "\u0634\u064A\u0643" }) }),
-              /* @__PURE__ */ jsx11("td", { className: "text-slate-600 font-medium", children: treasuries.find((t) => t.accountCode === v.accountCode || t.accountCode === v.treasuryAccountCode)?.name || "\u0627\u0644\u062E\u0632\u064A\u0646\u0629" }),
-              /* @__PURE__ */ jsxs9("td", { className: "font-mono font-bold text-emerald-700 text-left", children: [
+            /* @__PURE__ */ jsx16("tbody", { className: "divide-y divide-slate-200 text-slate-700", children: receiptVouchersData.length === 0 ? /* @__PURE__ */ jsx16("tr", { children: /* @__PURE__ */ jsx16("td", { colSpan: 7, className: "py-6 text-center text-slate-400", children: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0633\u0646\u062F\u0627\u062A \u0642\u0628\u0636 \u0645\u0637\u0627\u0628\u0642\u0629" }) }) : receiptVouchersData.map((v, idx) => /* @__PURE__ */ jsxs13("tr", { className: "hover:bg-slate-50", children: [
+              /* @__PURE__ */ jsx16("td", { className: "font-mono font-bold text-emerald-700 text-center", children: displayVoucherNumber(v, rawVouchers) }),
+              /* @__PURE__ */ jsx16("td", { className: "font-mono text-slate-600 text-center", children: v.date }),
+              /* @__PURE__ */ jsx16("td", { className: "font-semibold text-slate-900", children: v.partyName }),
+              /* @__PURE__ */ jsx16("td", { className: "text-slate-600 max-w-[200px] truncate", children: v.description }),
+              /* @__PURE__ */ jsx16("td", { className: "text-center", children: /* @__PURE__ */ jsx16("span", { className: "bg-emerald-50 text-emerald-800 px-1.5 py-0.5 rounded text-[10.5px] font-medium", children: v.paymentMethod === "cash" ? "\u0646\u0642\u062F\u0627\u064B" : v.paymentMethod === "bank_transfer" ? "\u062A\u062D\u0648\u064A\u0644 \u0628\u0646\u0643\u064A" : "\u0634\u064A\u0643" }) }),
+              /* @__PURE__ */ jsx16("td", { className: "text-slate-600 font-medium", children: treasuries.find((t) => t.accountCode === v.accountCode || t.accountCode === v.treasuryAccountCode)?.name || "\u0627\u0644\u062E\u0632\u064A\u0646\u0629" }),
+              /* @__PURE__ */ jsxs13("td", { className: "font-mono font-bold text-emerald-700 text-left", children: [
                 v.amount.toLocaleString("ar-SA"),
                 " ",
                 settings.currency
               ] })
             ] }, `${v.id || "rec-v"}-${idx}`)) }),
-            /* @__PURE__ */ jsx11("tfoot", { className: "bg-slate-100 font-bold border-t border-slate-300", children: /* @__PURE__ */ jsxs9("tr", { children: [
-              /* @__PURE__ */ jsx11("td", { colSpan: 6, className: "text-slate-800", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0642\u0628\u0648\u0636\u0627\u062A:" }),
-              /* @__PURE__ */ jsxs9("td", { className: "font-mono font-black text-emerald-700 text-left", children: [
+            /* @__PURE__ */ jsx16("tfoot", { className: "bg-slate-100 font-bold border-t border-slate-300", children: /* @__PURE__ */ jsxs13("tr", { children: [
+              /* @__PURE__ */ jsx16("td", { colSpan: 6, className: "text-slate-800", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0642\u0628\u0648\u0636\u0627\u062A:" }),
+              /* @__PURE__ */ jsxs13("td", { className: "font-mono font-black text-emerald-700 text-left", children: [
                 receiptVouchersData.reduce((s, v) => s + v.amount, 0).toLocaleString("ar-SA"),
                 " ",
                 settings.currency
               ] })
             ] }) })
           ] }) }),
-          /* @__PURE__ */ jsx11(ReportSignatures, { rightLabel: "\u0623\u0645\u064A\u0646 \u0627\u0644\u0635\u0646\u062F\u0648\u0642 / \u0627\u0644\u0645\u062D\u0635\u0644", centerLabel: "\u0627\u0644\u0645\u0631\u0627\u062C\u0639 \u0648\u0627\u0644\u0645\u062D\u0627\u0633\u0628", leftLabel: "\u0627\u0644\u0645\u062F\u064A\u0631 \u0627\u0644\u0645\u0627\u0644\u064A \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
+          /* @__PURE__ */ jsx16(ReportSignatures, { rightLabel: "\u0623\u0645\u064A\u0646 \u0627\u0644\u0635\u0646\u062F\u0648\u0642 / \u0627\u0644\u0645\u062D\u0635\u0644", centerLabel: "\u0627\u0644\u0645\u0631\u0627\u062C\u0639 \u0648\u0627\u0644\u0645\u062D\u0627\u0633\u0628", leftLabel: "\u0627\u0644\u0645\u062F\u064A\u0631 \u0627\u0644\u0645\u0627\u0644\u064A \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
         ] }),
-        activeReport === "payment_vouchers" && /* @__PURE__ */ jsxs9("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
-          /* @__PURE__ */ jsx11(
+        activeReport === "payment_vouchers" && /* @__PURE__ */ jsxs13("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
+          /* @__PURE__ */ jsx16(
             PrintHeader,
             {
               title: "\u062A\u0642\u0631\u064A\u0631 \u0648\u0643\u0634\u0641 \u0633\u0646\u062F\u0627\u062A \u0627\u0644\u0635\u0631\u0641",
@@ -4611,71 +6693,71 @@ var ReportsView = ({ initialReport, exportSelection }) => {
               docDate: (/* @__PURE__ */ new Date()).toISOString().split("T")[0]
             }
           ),
-          /* @__PURE__ */ jsxs9("div", { className: "flex items-center justify-between border-b pb-2", children: [
-            /* @__PURE__ */ jsxs9("div", { children: [
-              /* @__PURE__ */ jsx11("span", { className: "text-[10px] text-rose-700 font-bold bg-rose-50 px-2 py-0.5 rounded", children: "\u062A\u0642\u0631\u064A\u0631 \u0627\u0644\u0645\u062F\u0641\u0648\u0639\u0627\u062A \u0648\u0627\u0644\u0645\u0646\u0635\u0631\u0641\u0627\u062A" }),
-              /* @__PURE__ */ jsx11("h2", { className: "text-sm font-bold text-slate-900 mt-1", children: "\u0643\u0634\u0641 \u062A\u0641\u0635\u064A\u0644\u064A \u0644\u0633\u0646\u062F\u0627\u062A \u0627\u0644\u0635\u0631\u0641" }),
-              /* @__PURE__ */ jsx11("p", { className: "text-[10px] text-slate-400 font-light mt-0.5", children: "\u0633\u062C\u0644 \u0627\u0644\u0645\u0628\u0627\u0644\u063A \u0627\u0644\u0645\u0633\u062F\u062F\u0629 \u0644\u0644\u0645\u0648\u0631\u062F\u064A\u0646 \u0648\u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062A \u0648\u0627\u0644\u0639\u0647\u062F \u0627\u0644\u0646\u0642\u062F\u064A\u0629 \u0648\u0627\u0644\u0628\u0646\u0643\u064A\u0629" })
+          /* @__PURE__ */ jsxs13("div", { className: "flex items-center justify-between border-b pb-2", children: [
+            /* @__PURE__ */ jsxs13("div", { children: [
+              /* @__PURE__ */ jsx16("span", { className: "text-[10px] text-rose-700 font-bold bg-rose-50 px-2 py-0.5 rounded", children: "\u062A\u0642\u0631\u064A\u0631 \u0627\u0644\u0645\u062F\u0641\u0648\u0639\u0627\u062A \u0648\u0627\u0644\u0645\u0646\u0635\u0631\u0641\u0627\u062A" }),
+              /* @__PURE__ */ jsx16("h2", { className: "text-sm font-bold text-slate-900 mt-1", children: "\u0643\u0634\u0641 \u062A\u0641\u0635\u064A\u0644\u064A \u0644\u0633\u0646\u062F\u0627\u062A \u0627\u0644\u0635\u0631\u0641" }),
+              /* @__PURE__ */ jsx16("p", { className: "text-[10px] text-slate-400 font-light mt-0.5", children: "\u0633\u062C\u0644 \u0627\u0644\u0645\u0628\u0627\u0644\u063A \u0627\u0644\u0645\u0633\u062F\u062F\u0629 \u0644\u0644\u0645\u0648\u0631\u062F\u064A\u0646 \u0648\u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062A \u0648\u0627\u0644\u0639\u0647\u062F \u0627\u0644\u0646\u0642\u062F\u064A\u0629 \u0648\u0627\u0644\u0628\u0646\u0643\u064A\u0629" })
             ] }),
-            /* @__PURE__ */ jsxs9("div", { className: "text-left", children: [
-              /* @__PURE__ */ jsx11("span", { className: "text-[11px] text-slate-400 block", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0646\u0635\u0631\u0641\u0627\u062A:" }),
-              /* @__PURE__ */ jsxs9("strong", { className: "text-lg font-mono font-bold text-rose-600", children: [
+            /* @__PURE__ */ jsxs13("div", { className: "text-left", children: [
+              /* @__PURE__ */ jsx16("span", { className: "text-[11px] text-slate-400 block", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0646\u0635\u0631\u0641\u0627\u062A:" }),
+              /* @__PURE__ */ jsxs13("strong", { className: "text-lg font-mono font-bold text-rose-600", children: [
                 paymentVouchersData.reduce((s, v) => s + v.amount, 0).toLocaleString("ar-SA"),
                 " ",
                 settings.currency
               ] }),
-              /* @__PURE__ */ jsxs9("span", { className: "text-[10px] text-slate-400 block", children: [
+              /* @__PURE__ */ jsxs13("span", { className: "text-[10px] text-slate-400 block", children: [
                 "\u0639\u062F\u062F \u0627\u0644\u0633\u0646\u062F\u0627\u062A: ",
                 paymentVouchersData.length
               ] })
             ] })
           ] }),
-          /* @__PURE__ */ jsx11("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxs9("table", { className: "w-full text-right report-table border-collapse", children: [
-            /* @__PURE__ */ jsx11("thead", { className: "bg-slate-800 text-white font-semibold border-b", children: /* @__PURE__ */ jsxs9("tr", { children: [
-              /* @__PURE__ */ jsx11("th", { className: "w-20 min-w-20 text-center", children: "\u0631\u0642\u0645 \u0627\u0644\u0633\u0646\u062F" }),
-              /* @__PURE__ */ jsx11("th", { className: "w-20 min-w-20 text-center", children: "\u0627\u0644\u062A\u0627\u0631\u064A\u062E" }),
-              /* @__PURE__ */ jsx11("th", { children: "\u0627\u0644\u0645\u0633\u062A\u0641\u064A\u062F / \u0627\u0644\u0645\u0648\u0631\u062F" }),
-              /* @__PURE__ */ jsx11("th", { children: "\u0627\u0644\u0628\u064A\u0627\u0646 \u0648\u0627\u0644\u0634\u0631\u062D" }),
-              /* @__PURE__ */ jsx11("th", { className: "w-20 min-w-20 text-center", children: "\u0637\u0631\u064A\u0642\u0629 \u0627\u0644\u0635\u0631\u0641" }),
-              /* @__PURE__ */ jsx11("th", { className: "w-24 min-w-24", children: "\u0627\u0644\u062E\u0632\u064A\u0646\u0629" }),
-              /* @__PURE__ */ jsx11("th", { className: "w-24 min-w-24 text-left", children: "\u0627\u0644\u0645\u0628\u0644\u063A \u0627\u0644\u0645\u0635\u0631\u0648\u0641" })
+          /* @__PURE__ */ jsx16("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxs13("table", { className: "w-full text-right report-table border-collapse", children: [
+            /* @__PURE__ */ jsx16("thead", { className: "bg-slate-800 text-white font-semibold border-b", children: /* @__PURE__ */ jsxs13("tr", { children: [
+              /* @__PURE__ */ jsx16("th", { className: "w-20 min-w-20 text-center", children: "\u0631\u0642\u0645 \u0627\u0644\u0633\u0646\u062F" }),
+              /* @__PURE__ */ jsx16("th", { className: "w-20 min-w-20 text-center", children: "\u0627\u0644\u062A\u0627\u0631\u064A\u062E" }),
+              /* @__PURE__ */ jsx16("th", { children: "\u0627\u0644\u0645\u0633\u062A\u0641\u064A\u062F / \u0627\u0644\u0645\u0648\u0631\u062F" }),
+              /* @__PURE__ */ jsx16("th", { children: "\u0627\u0644\u0628\u064A\u0627\u0646 \u0648\u0627\u0644\u0634\u0631\u062D" }),
+              /* @__PURE__ */ jsx16("th", { className: "w-20 min-w-20 text-center", children: "\u0637\u0631\u064A\u0642\u0629 \u0627\u0644\u0635\u0631\u0641" }),
+              /* @__PURE__ */ jsx16("th", { className: "w-24 min-w-24", children: "\u0627\u0644\u062E\u0632\u064A\u0646\u0629" }),
+              /* @__PURE__ */ jsx16("th", { className: "w-24 min-w-24 text-left", children: "\u0627\u0644\u0645\u0628\u0644\u063A \u0627\u0644\u0645\u0635\u0631\u0648\u0641" })
             ] }) }),
-            /* @__PURE__ */ jsx11("tbody", { className: "divide-y divide-slate-200 text-slate-700", children: paymentVouchersData.length === 0 ? /* @__PURE__ */ jsx11("tr", { children: /* @__PURE__ */ jsx11("td", { colSpan: 7, className: "py-6 text-center text-slate-400", children: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0633\u0646\u062F\u0627\u062A \u0635\u0631\u0641 \u0645\u0637\u0627\u0628\u0642\u0629" }) }) : paymentVouchersData.map((v, idx) => /* @__PURE__ */ jsxs9("tr", { className: "hover:bg-slate-50", children: [
-              /* @__PURE__ */ jsx11("td", { className: "font-mono font-bold text-rose-700 text-center", children: v.voucherNumber }),
-              /* @__PURE__ */ jsx11("td", { className: "font-mono text-slate-600 text-center", children: v.date }),
-              /* @__PURE__ */ jsx11("td", { className: "font-semibold text-slate-900", children: v.partyName }),
-              /* @__PURE__ */ jsx11("td", { className: "text-slate-600 max-w-[200px] truncate", children: v.description }),
-              /* @__PURE__ */ jsx11("td", { className: "text-center", children: /* @__PURE__ */ jsx11("span", { className: "bg-rose-50 text-rose-800 px-1.5 py-0.5 rounded text-[10.5px] font-medium", children: v.paymentMethod === "cash" ? "\u0646\u0642\u062F\u0627\u064B" : v.paymentMethod === "bank_transfer" ? "\u062A\u062D\u0648\u064A\u0644 \u0628\u0646\u0643\u064A" : "\u0634\u064A\u0643" }) }),
-              /* @__PURE__ */ jsx11("td", { className: "text-slate-600 font-medium", children: treasuries.find((t) => t.accountCode === v.accountCode || t.accountCode === v.treasuryAccountCode)?.name || "\u0627\u0644\u062E\u0632\u064A\u0646\u0629" }),
-              /* @__PURE__ */ jsxs9("td", { className: "font-mono font-bold text-rose-700 text-left", children: [
+            /* @__PURE__ */ jsx16("tbody", { className: "divide-y divide-slate-200 text-slate-700", children: paymentVouchersData.length === 0 ? /* @__PURE__ */ jsx16("tr", { children: /* @__PURE__ */ jsx16("td", { colSpan: 7, className: "py-6 text-center text-slate-400", children: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0633\u0646\u062F\u0627\u062A \u0635\u0631\u0641 \u0645\u0637\u0627\u0628\u0642\u0629" }) }) : paymentVouchersData.map((v, idx) => /* @__PURE__ */ jsxs13("tr", { className: "hover:bg-slate-50", children: [
+              /* @__PURE__ */ jsx16("td", { className: "font-mono font-bold text-rose-700 text-center", children: displayVoucherNumber(v, rawVouchers) }),
+              /* @__PURE__ */ jsx16("td", { className: "font-mono text-slate-600 text-center", children: v.date }),
+              /* @__PURE__ */ jsx16("td", { className: "font-semibold text-slate-900", children: v.partyName }),
+              /* @__PURE__ */ jsx16("td", { className: "text-slate-600 max-w-[200px] truncate", children: v.description }),
+              /* @__PURE__ */ jsx16("td", { className: "text-center", children: /* @__PURE__ */ jsx16("span", { className: "bg-rose-50 text-rose-800 px-1.5 py-0.5 rounded text-[10.5px] font-medium", children: v.paymentMethod === "cash" ? "\u0646\u0642\u062F\u0627\u064B" : v.paymentMethod === "bank_transfer" ? "\u062A\u062D\u0648\u064A\u0644 \u0628\u0646\u0643\u064A" : "\u0634\u064A\u0643" }) }),
+              /* @__PURE__ */ jsx16("td", { className: "text-slate-600 font-medium", children: treasuries.find((t) => t.accountCode === v.accountCode || t.accountCode === v.treasuryAccountCode)?.name || "\u0627\u0644\u062E\u0632\u064A\u0646\u0629" }),
+              /* @__PURE__ */ jsxs13("td", { className: "font-mono font-bold text-rose-700 text-left", children: [
                 v.amount.toLocaleString("ar-SA"),
                 " ",
                 settings.currency
               ] })
             ] }, `${v.id || "pay-v"}-${idx}`)) }),
-            /* @__PURE__ */ jsx11("tfoot", { className: "bg-slate-100 font-bold border-t border-slate-300", children: /* @__PURE__ */ jsxs9("tr", { children: [
-              /* @__PURE__ */ jsx11("td", { colSpan: 6, className: "text-slate-800", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0646\u0635\u0631\u0641\u0627\u062A:" }),
-              /* @__PURE__ */ jsxs9("td", { className: "font-mono font-black text-rose-700 text-left", children: [
+            /* @__PURE__ */ jsx16("tfoot", { className: "bg-slate-100 font-bold border-t border-slate-300", children: /* @__PURE__ */ jsxs13("tr", { children: [
+              /* @__PURE__ */ jsx16("td", { colSpan: 6, className: "text-slate-800", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0646\u0635\u0631\u0641\u0627\u062A:" }),
+              /* @__PURE__ */ jsxs13("td", { className: "font-mono font-black text-rose-700 text-left", children: [
                 paymentVouchersData.reduce((s, v) => s + v.amount, 0).toLocaleString("ar-SA"),
                 " ",
                 settings.currency
               ] })
             ] }) })
           ] }) }),
-          /* @__PURE__ */ jsx11(ReportSignatures, { rightLabel: "\u0623\u0645\u064A\u0646 \u0627\u0644\u0635\u0646\u062F\u0648\u0642 / \u0627\u0644\u0635\u0627\u0631\u0641", centerLabel: "\u0627\u0644\u0645\u0633\u062A\u0644\u0645 / \u0627\u0644\u0645\u0633\u062A\u0641\u064A\u062F", leftLabel: "\u0627\u0644\u0645\u062F\u064A\u0631 \u0627\u0644\u0645\u0627\u0644\u064A \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
+          /* @__PURE__ */ jsx16(ReportSignatures, { rightLabel: "\u0623\u0645\u064A\u0646 \u0627\u0644\u0635\u0646\u062F\u0648\u0642 / \u0627\u0644\u0635\u0627\u0631\u0641", centerLabel: "\u0627\u0644\u0645\u0633\u062A\u0644\u0645 / \u0627\u0644\u0645\u0633\u062A\u0641\u064A\u062F", leftLabel: "\u0627\u0644\u0645\u062F\u064A\u0631 \u0627\u0644\u0645\u0627\u0644\u064A \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
         ] }),
-        activeReport === "employee_statement" && /* @__PURE__ */ jsx11("div", { className: "report-a4-container bg-white p-4 sm:p-6 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: employeeStatementData.statement ? /* @__PURE__ */ jsx11(
+        activeReport === "employee_statement" && /* @__PURE__ */ jsx16("div", { className: "report-a4-container bg-white p-4 sm:p-6 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: employeeStatementData.statement ? /* @__PURE__ */ jsx16(
           UnifiedEmployeeStatementDocument,
           {
             statement: employeeStatementData.statement,
             settings,
             fromDate,
             toDate,
-            showItemDetails: true
+            showItemDetails: showStatementItemDetails
           }
-        ) : /* @__PURE__ */ jsx11("div", { className: "text-center text-slate-500 p-8", children: "\u0627\u062E\u062A\u0631 \u0645\u0648\u0638\u0641\u064B\u0627 \u0644\u0639\u0631\u0636 \u0643\u0634\u0641 \u062D\u0633\u0627\u0628\u0647 \u0627\u0644\u062A\u0641\u0635\u064A\u0644\u064A." }) }),
-        activeReport === "payroll_sheets" && /* @__PURE__ */ jsxs9("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
-          /* @__PURE__ */ jsx11(
+        ) : /* @__PURE__ */ jsx16("div", { className: "text-center text-slate-500 p-8", children: "\u0627\u062E\u062A\u0631 \u0645\u0648\u0638\u0641\u064B\u0627 \u0644\u0639\u0631\u0636 \u0643\u0634\u0641 \u062D\u0633\u0627\u0628\u0647 \u0627\u0644\u062A\u0641\u0635\u064A\u0644\u064A." }) }),
+        activeReport === "payroll_sheets" && /* @__PURE__ */ jsxs13("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
+          /* @__PURE__ */ jsx16(
             PrintHeader,
             {
               title: "\u0643\u0634\u0641 \u0645\u0633\u064A\u0631\u0627\u062A \u0627\u0644\u0631\u0648\u0627\u062A\u0628 \u0627\u0644\u0634\u0647\u0631\u064A\u0629",
@@ -4683,66 +6765,66 @@ var ReportsView = ({ initialReport, exportSelection }) => {
               docDate: (/* @__PURE__ */ new Date()).toISOString().split("T")[0]
             }
           ),
-          /* @__PURE__ */ jsxs9("div", { className: "flex items-center justify-between border-b pb-2", children: [
-            /* @__PURE__ */ jsxs9("div", { children: [
-              /* @__PURE__ */ jsx11("span", { className: "text-[10px] text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded", children: "\u0634\u0624\u0648\u0646 \u0627\u0644\u0645\u0648\u0638\u0641\u064A\u0646 \u0648\u0627\u0644\u0631\u0648\u0627\u062A\u0628" }),
-              /* @__PURE__ */ jsx11("h2", { className: "text-sm font-bold text-slate-900 mt-1", children: "\u0643\u0634\u0641 \u0645\u0633\u064A\u0631\u0627\u062A \u0627\u0644\u0631\u0648\u0627\u062A\u0628 \u0627\u0644\u0634\u0647\u0631\u064A\u0629" }),
-              /* @__PURE__ */ jsx11("p", { className: "text-[10px] text-slate-400 font-light mt-0.5", children: "\u0645\u0644\u062E\u0635 \u0627\u0644\u0645\u0633\u064A\u0631\u0627\u062A \u0627\u0644\u0645\u0639\u062A\u0645\u062F\u0629 \u0648\u0627\u0644\u0645\u0633\u0648\u062F\u0627\u062A \u0648\u0645\u0628\u0627\u0644\u063A \u0627\u0644\u0631\u0648\u0627\u062A\u0628 \u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A\u0629 \u0648\u0627\u0644\u0635\u0627\u0641\u064A\u0629" })
+          /* @__PURE__ */ jsxs13("div", { className: "flex items-center justify-between border-b pb-2", children: [
+            /* @__PURE__ */ jsxs13("div", { children: [
+              /* @__PURE__ */ jsx16("span", { className: "text-[10px] text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded", children: "\u0634\u0624\u0648\u0646 \u0627\u0644\u0645\u0648\u0638\u0641\u064A\u0646 \u0648\u0627\u0644\u0631\u0648\u0627\u062A\u0628" }),
+              /* @__PURE__ */ jsx16("h2", { className: "text-sm font-bold text-slate-900 mt-1", children: "\u0643\u0634\u0641 \u0645\u0633\u064A\u0631\u0627\u062A \u0627\u0644\u0631\u0648\u0627\u062A\u0628 \u0627\u0644\u0634\u0647\u0631\u064A\u0629" }),
+              /* @__PURE__ */ jsx16("p", { className: "text-[10px] text-slate-400 font-light mt-0.5", children: "\u0645\u0644\u062E\u0635 \u0627\u0644\u0645\u0633\u064A\u0631\u0627\u062A \u0627\u0644\u0645\u0639\u062A\u0645\u062F\u0629 \u0648\u0627\u0644\u0645\u0633\u0648\u062F\u0627\u062A \u0648\u0645\u0628\u0627\u0644\u063A \u0627\u0644\u0631\u0648\u0627\u062A\u0628 \u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A\u0629 \u0648\u0627\u0644\u0635\u0627\u0641\u064A\u0629" })
             ] }),
-            /* @__PURE__ */ jsxs9("div", { className: "text-left", children: [
-              /* @__PURE__ */ jsx11("span", { className: "text-[11px] text-slate-400 block", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0631\u0648\u0627\u062A\u0628 \u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0629:" }),
-              /* @__PURE__ */ jsxs9("strong", { className: "text-lg font-mono font-bold text-blue-700", children: [
+            /* @__PURE__ */ jsxs13("div", { className: "text-left", children: [
+              /* @__PURE__ */ jsx16("span", { className: "text-[11px] text-slate-400 block", children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0631\u0648\u0627\u062A\u0628 \u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0629:" }),
+              /* @__PURE__ */ jsxs13("strong", { className: "text-lg font-mono font-bold text-blue-700", children: [
                 payrollSheetsData.filter((s) => s.status === "approved").reduce((s, p) => s + p.totalNet, 0).toLocaleString("ar-SA"),
                 " ",
                 settings.currency
               ] })
             ] })
           ] }),
-          /* @__PURE__ */ jsx11("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxs9("table", { className: "w-full text-right report-table border-collapse", children: [
-            /* @__PURE__ */ jsx11("thead", { className: "bg-slate-800 text-white font-semibold border-b", children: /* @__PURE__ */ jsxs9("tr", { children: [
-              /* @__PURE__ */ jsx11("th", { className: "text-center w-16 min-w-16", children: "\u0631\u0642\u0645 \u0627\u0644\u0645\u0633\u064A\u0631" }),
-              /* @__PURE__ */ jsx11("th", { children: "\u0634\u0647\u0631 \u0627\u0644\u0627\u0633\u062A\u062D\u0642\u0627\u0642" }),
-              /* @__PURE__ */ jsx11("th", { className: "text-center w-24 min-w-24", children: "\u0627\u0644\u062D\u0627\u0644\u0629" }),
-              /* @__PURE__ */ jsx11("th", { className: "text-center w-20 min-w-20", children: "\u0639\u062F\u062F \u0627\u0644\u0645\u0648\u0638\u0641\u064A\u0646" }),
-              /* @__PURE__ */ jsx11("th", { className: "text-left w-20 min-w-20", children: "\u0627\u0644\u0623\u0633\u0627\u0633\u064A" }),
-              /* @__PURE__ */ jsx11("th", { className: "text-left w-20 min-w-20", children: "\u0627\u0644\u0628\u062F\u0644\u0627\u062A" }),
-              /* @__PURE__ */ jsx11("th", { className: "text-left w-20 min-w-20", children: "\u0627\u0644\u0627\u0633\u062A\u0642\u0637\u0627\u0639\u0627\u062A" }),
-              /* @__PURE__ */ jsx11("th", { className: "text-left w-24 min-w-24", children: "\u0635\u0627\u0641\u064A \u0627\u0644\u0631\u0648\u0627\u062A\u0628" }),
-              /* @__PURE__ */ jsx11("th", { className: "text-center w-20 min-w-20", children: "\u062A\u0627\u0631\u064A\u062E \u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
+          /* @__PURE__ */ jsx16("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxs13("table", { className: "w-full text-right report-table border-collapse", children: [
+            /* @__PURE__ */ jsx16("thead", { className: "bg-slate-800 text-white font-semibold border-b", children: /* @__PURE__ */ jsxs13("tr", { children: [
+              /* @__PURE__ */ jsx16("th", { className: "text-center w-16 min-w-16", children: "\u0631\u0642\u0645 \u0627\u0644\u0645\u0633\u064A\u0631" }),
+              /* @__PURE__ */ jsx16("th", { children: "\u0634\u0647\u0631 \u0627\u0644\u0627\u0633\u062A\u062D\u0642\u0627\u0642" }),
+              /* @__PURE__ */ jsx16("th", { className: "text-center w-24 min-w-24", children: "\u0627\u0644\u062D\u0627\u0644\u0629" }),
+              /* @__PURE__ */ jsx16("th", { className: "text-center w-20 min-w-20", children: "\u0639\u062F\u062F \u0627\u0644\u0645\u0648\u0638\u0641\u064A\u0646" }),
+              /* @__PURE__ */ jsx16("th", { className: "text-left w-20 min-w-20", children: "\u0627\u0644\u0623\u0633\u0627\u0633\u064A" }),
+              /* @__PURE__ */ jsx16("th", { className: "text-left w-20 min-w-20", children: "\u0627\u0644\u0628\u062F\u0644\u0627\u062A" }),
+              /* @__PURE__ */ jsx16("th", { className: "text-left w-20 min-w-20", children: "\u0627\u0644\u0627\u0633\u062A\u0642\u0637\u0627\u0639\u0627\u062A" }),
+              /* @__PURE__ */ jsx16("th", { className: "text-left w-24 min-w-24", children: "\u0635\u0627\u0641\u064A \u0627\u0644\u0631\u0648\u0627\u062A\u0628" }),
+              /* @__PURE__ */ jsx16("th", { className: "text-center w-20 min-w-20", children: "\u062A\u0627\u0631\u064A\u062E \u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
             ] }) }),
-            /* @__PURE__ */ jsx11("tbody", { className: "divide-y divide-slate-200 text-slate-700", children: payrollSheetsData.length === 0 ? /* @__PURE__ */ jsx11("tr", { children: /* @__PURE__ */ jsx11("td", { colSpan: 9, className: "py-6 text-center text-slate-400", children: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0645\u0633\u064A\u0631\u0627\u062A \u0631\u0648\u0627\u062A\u0628 \u0645\u0633\u062C\u0644\u0629" }) }) : payrollSheetsData.map((sheet) => {
+            /* @__PURE__ */ jsx16("tbody", { className: "divide-y divide-slate-200 text-slate-700", children: payrollSheetsData.length === 0 ? /* @__PURE__ */ jsx16("tr", { children: /* @__PURE__ */ jsx16("td", { colSpan: 9, className: "py-6 text-center text-slate-400", children: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0645\u0633\u064A\u0631\u0627\u062A \u0631\u0648\u0627\u062A\u0628 \u0645\u0633\u062C\u0644\u0629" }) }) : payrollSheetsData.map((sheet) => {
               const sheetItems = sheet.items || sheet.lines || [];
               const employeesCount = sheetItems.length || sheet.employeesCount || 0;
-              return /* @__PURE__ */ jsxs9("tr", { className: "hover:bg-slate-50", children: [
-                /* @__PURE__ */ jsx11("td", { className: "font-mono font-bold text-blue-600 text-center", children: sheet.sheetNumber }),
-                /* @__PURE__ */ jsx11("td", { className: "font-mono font-bold text-slate-900", children: sheet.period || sheet.periodMonth || sheet.title }),
-                /* @__PURE__ */ jsx11("td", { className: "text-center", children: /* @__PURE__ */ jsx11("span", { className: `px-1.5 py-0.5 rounded text-[10px] font-bold ${sheet.status === "approved" ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-amber-50 text-amber-700 border border-amber-200"}`, children: sheet.status === "approved" ? "\u0645\u0639\u062A\u0645\u062F \u0648\u0645\u0635\u0631\u0648\u0641" : "\u0645\u0633\u0648\u062F\u0629 \u0642\u064A\u062F \u0627\u0644\u0645\u0631\u0627\u062C\u0639\u0629" }) }),
-                /* @__PURE__ */ jsxs9("td", { className: "font-mono text-center", children: [
+              return /* @__PURE__ */ jsxs13("tr", { className: "hover:bg-slate-50", children: [
+                /* @__PURE__ */ jsx16("td", { className: "font-mono font-bold text-blue-600 text-center", children: sheet.sheetNumber }),
+                /* @__PURE__ */ jsx16("td", { className: "font-mono font-bold text-slate-900", children: sheet.period || sheet.periodMonth || sheet.title }),
+                /* @__PURE__ */ jsx16("td", { className: "text-center", children: /* @__PURE__ */ jsx16("span", { className: `px-1.5 py-0.5 rounded text-[10px] font-bold ${sheet.status === "approved" ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-amber-50 text-amber-700 border border-amber-200"}`, children: sheet.status === "approved" ? "\u0645\u0639\u062A\u0645\u062F \u0648\u0645\u0635\u0631\u0648\u0641" : "\u0645\u0633\u0648\u062F\u0629 \u0642\u064A\u062F \u0627\u0644\u0645\u0631\u0627\u062C\u0639\u0629" }) }),
+                /* @__PURE__ */ jsxs13("td", { className: "font-mono text-center", children: [
                   employeesCount,
                   " \u0645\u0648\u0638\u0641"
                 ] }),
-                /* @__PURE__ */ jsx11("td", { className: "font-mono text-slate-700 text-left", children: sheet.totalBasic.toLocaleString("ar-SA") }),
-                /* @__PURE__ */ jsxs9("td", { className: "font-mono text-emerald-700 text-left", children: [
+                /* @__PURE__ */ jsx16("td", { className: "font-mono text-slate-700 text-left", children: sheet.totalBasic.toLocaleString("ar-SA") }),
+                /* @__PURE__ */ jsxs13("td", { className: "font-mono text-emerald-700 text-left", children: [
                   "+",
                   sheet.totalAllowances.toLocaleString("ar-SA")
                 ] }),
-                /* @__PURE__ */ jsxs9("td", { className: "font-mono text-rose-700 text-left", children: [
+                /* @__PURE__ */ jsxs13("td", { className: "font-mono text-rose-700 text-left", children: [
                   "-",
                   sheet.totalDeductions.toLocaleString("ar-SA")
                 ] }),
-                /* @__PURE__ */ jsxs9("td", { className: "font-mono font-bold text-slate-900 text-left", children: [
+                /* @__PURE__ */ jsxs13("td", { className: "font-mono font-bold text-slate-900 text-left", children: [
                   sheet.totalNet.toLocaleString("ar-SA"),
                   " ",
                   settings.currency
                 ] }),
-                /* @__PURE__ */ jsx11("td", { className: "font-mono text-slate-500 text-center", children: sheet.disbursedAt || sheet.approvedAt || sheet.createdAt || "-" })
+                /* @__PURE__ */ jsx16("td", { className: "font-mono text-slate-500 text-center", children: sheet.disbursedAt || sheet.approvedAt || sheet.createdAt || "-" })
               ] }, sheet.id);
             }) })
           ] }) }),
-          /* @__PURE__ */ jsx11(ReportSignatures, { rightLabel: "\u0625\u0639\u062F\u0627\u062F \u0634\u0624\u0648\u0646 \u0627\u0644\u0645\u0648\u0638\u0641\u064A\u0646", centerLabel: "\u0627\u0644\u0645\u0631\u0627\u062C\u0639\u0629 \u0627\u0644\u0645\u0627\u0644\u064A\u0629", leftLabel: "\u0627\u0644\u0645\u062F\u064A\u0631 \u0627\u0644\u0639\u0627\u0645 \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
+          /* @__PURE__ */ jsx16(ReportSignatures, { rightLabel: "\u0625\u0639\u062F\u0627\u062F \u0634\u0624\u0648\u0646 \u0627\u0644\u0645\u0648\u0638\u0641\u064A\u0646", centerLabel: "\u0627\u0644\u0645\u0631\u0627\u062C\u0639\u0629 \u0627\u0644\u0645\u0627\u0644\u064A\u0629", leftLabel: "\u0627\u0644\u0645\u062F\u064A\u0631 \u0627\u0644\u0639\u0627\u0645 \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
         ] }),
-        activeReport === "treasuries_movement" && /* @__PURE__ */ jsxs9("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
-          /* @__PURE__ */ jsx11(
+        activeReport === "treasuries_movement" && /* @__PURE__ */ jsxs13("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
+          /* @__PURE__ */ jsx16(
             PrintHeader,
             {
               title: "\u0643\u0634\u0641 \u062D\u0631\u0643\u0627\u062A \u0627\u0644\u0635\u0646\u0627\u062F\u064A\u0642 \u0648\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A \u0627\u0644\u0628\u0646\u0643\u064A\u0629",
@@ -4750,84 +6832,84 @@ var ReportsView = ({ initialReport, exportSelection }) => {
               docDate: (/* @__PURE__ */ new Date()).toISOString().split("T")[0]
             }
           ),
-          /* @__PURE__ */ jsxs9("div", { className: "flex flex-col md:flex-row md:items-center justify-between border-b pb-2 gap-2", children: [
-            /* @__PURE__ */ jsxs9("div", { children: [
-              /* @__PURE__ */ jsx11("span", { className: "text-[10px] text-teal-700 font-bold bg-teal-50 px-2 py-0.5 rounded", children: "\u0625\u062F\u0627\u0631\u0629 \u0627\u0644\u0633\u064A\u0648\u0644\u0629 \u0648\u0627\u0644\u062E\u0632\u0627\u0626\u0646" }),
-              /* @__PURE__ */ jsx11("h2", { className: "text-sm font-bold text-slate-900 mt-1", children: "\u0643\u0634\u0641 \u062D\u0631\u0643\u0627\u062A \u0627\u0644\u0635\u0646\u0627\u062F\u064A\u0642 \u0648\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A \u0627\u0644\u0628\u0646\u0643\u064A\u0629" }),
-              /* @__PURE__ */ jsx11("p", { className: "text-[10px] text-slate-400 font-light mt-0.5", children: "\u062A\u0641\u0627\u0635\u064A\u0644 \u0627\u0644\u062A\u062F\u0641\u0642\u0627\u062A \u0627\u0644\u0646\u0642\u062F\u064A\u0629 \u0627\u0644\u062F\u0627\u062E\u0644\u0629 \u0648\u0627\u0644\u062E\u0627\u0631\u062C\u0629 \u0648\u062D\u0631\u0643\u0627\u062A \u0627\u0644\u0639\u0645\u0644\u0627\u062A \u0627\u0644\u0641\u0639\u0644\u064A\u0629 \u0648\u0623\u0633\u0639\u0627\u0631 \u0627\u0644\u0635\u0631\u0641" })
+          /* @__PURE__ */ jsxs13("div", { className: "flex flex-col md:flex-row md:items-center justify-between border-b pb-2 gap-2", children: [
+            /* @__PURE__ */ jsxs13("div", { children: [
+              /* @__PURE__ */ jsx16("span", { className: "text-[10px] text-teal-700 font-bold bg-teal-50 px-2 py-0.5 rounded", children: "\u0625\u062F\u0627\u0631\u0629 \u0627\u0644\u0633\u064A\u0648\u0644\u0629 \u0648\u0627\u0644\u062E\u0632\u0627\u0626\u0646" }),
+              /* @__PURE__ */ jsx16("h2", { className: "text-sm font-bold text-slate-900 mt-1", children: "\u0643\u0634\u0641 \u062D\u0631\u0643\u0627\u062A \u0627\u0644\u0635\u0646\u0627\u062F\u064A\u0642 \u0648\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A \u0627\u0644\u0628\u0646\u0643\u064A\u0629" }),
+              /* @__PURE__ */ jsx16("p", { className: "text-[10px] text-slate-400 font-light mt-0.5", children: "\u062A\u0641\u0627\u0635\u064A\u0644 \u0627\u0644\u062A\u062F\u0641\u0642\u0627\u062A \u0627\u0644\u0646\u0642\u062F\u064A\u0629 \u0627\u0644\u062F\u0627\u062E\u0644\u0629 \u0648\u0627\u0644\u062E\u0627\u0631\u062C\u0629 \u0648\u062D\u0631\u0643\u0627\u062A \u0627\u0644\u0639\u0645\u0644\u0627\u062A \u0627\u0644\u0641\u0639\u0644\u064A\u0629 \u0648\u0623\u0633\u0639\u0627\u0631 \u0627\u0644\u0635\u0631\u0641" })
             ] }),
-            /* @__PURE__ */ jsxs9("div", { className: "text-right sm:text-left space-y-1", children: [
-              /* @__PURE__ */ jsx11("span", { className: "text-[10px] text-slate-400 font-light block font-semibold", children: "\u0627\u0644\u0645\u0648\u062C\u0648\u062F\u0627\u062A \u0627\u0644\u0641\u0639\u0644\u064A\u0629 \u0641\u064A \u0627\u0644\u0635\u0646\u0627\u062F\u064A\u0642 \u0627\u0644\u0645\u062E\u062A\u0627\u0631\u0629:" }),
-              /* @__PURE__ */ jsx11("div", { className: "flex flex-wrap items-center gap-1.5 justify-end", children: Object.entries(treasuriesMovementData.targetHoldings).map(([currCode, amt]) => {
+            /* @__PURE__ */ jsxs13("div", { className: "text-right sm:text-left space-y-1", children: [
+              /* @__PURE__ */ jsx16("span", { className: "text-[10px] text-slate-400 font-light block font-semibold", children: "\u0627\u0644\u0645\u0648\u062C\u0648\u062F\u0627\u062A \u0627\u0644\u0641\u0639\u0644\u064A\u0629 \u0641\u064A \u0627\u0644\u0635\u0646\u0627\u062F\u064A\u0642 \u0627\u0644\u0645\u062E\u062A\u0627\u0631\u0629:" }),
+              /* @__PURE__ */ jsx16("div", { className: "flex flex-wrap items-center gap-1.5 justify-end", children: Object.entries(treasuriesMovementData.targetHoldings).map(([currCode, amt]) => {
                 const currObj = currencies.find((c) => c.code === currCode);
                 const sym = currCode === "ILS" ? "\u20AA" : currObj?.symbol || currCode;
                 const name = currObj?.name || currCode;
                 const num = Number(amt) || 0;
-                return /* @__PURE__ */ jsxs9("div", { className: "bg-slate-50 border border-slate-200 px-2 py-0.5 rounded text-xs flex items-center gap-1", children: [
-                  /* @__PURE__ */ jsxs9("span", { className: "text-slate-500 font-sans", children: [
+                return /* @__PURE__ */ jsxs13("div", { className: "bg-slate-50 border border-slate-200 px-2 py-0.5 rounded text-xs flex items-center gap-1", children: [
+                  /* @__PURE__ */ jsxs13("span", { className: "text-slate-500 font-sans", children: [
                     name,
                     ":"
                   ] }),
-                  /* @__PURE__ */ jsxs9("strong", { className: "font-mono text-slate-900", children: [
+                  /* @__PURE__ */ jsxs13("strong", { className: "font-mono text-slate-900", children: [
                     num.toLocaleString("ar-SA"),
                     " ",
                     sym
                   ] })
                 ] }, currCode);
               }) }),
-              /* @__PURE__ */ jsxs9("div", { className: "text-[10px] text-slate-400", children: [
+              /* @__PURE__ */ jsxs13("div", { className: "text-[10px] text-slate-400", children: [
                 "\u0627\u0644\u0645\u0639\u0627\u062F\u0644 \u0627\u0644\u0645\u062D\u0627\u0633\u0628\u064A \u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A: ",
-                /* @__PURE__ */ jsxs9("strong", { className: "font-mono text-teal-700 font-bold", children: [
+                /* @__PURE__ */ jsxs13("strong", { className: "font-mono text-teal-700 font-bold", children: [
                   treasuriesMovementData.targetTreasuries.reduce((s, t) => s + t.balance, 0).toLocaleString("ar-SA"),
                   " \u20AA"
                 ] })
               ] })
             ] })
           ] }),
-          /* @__PURE__ */ jsx11("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxs9("table", { className: "w-full text-right report-table border-collapse", children: [
-            /* @__PURE__ */ jsx11("thead", { className: "bg-slate-800 text-white font-semibold border-b", children: /* @__PURE__ */ jsxs9("tr", { children: [
-              /* @__PURE__ */ jsx11("th", { className: "w-20 min-w-20 text-center", children: "\u0627\u0644\u062A\u0627\u0631\u064A\u062E" }),
-              /* @__PURE__ */ jsx11("th", { className: "w-24 min-w-24", children: "\u0627\u0644\u0635\u0646\u062F\u0648\u0642" }),
-              /* @__PURE__ */ jsx11("th", { className: "w-20 min-w-20 text-center", children: "\u0627\u0644\u0639\u0645\u0644\u064A\u0629" }),
-              /* @__PURE__ */ jsx11("th", { className: "w-16 min-w-16 text-center", children: "\u0627\u0644\u0645\u0633\u062A\u0646\u062F" }),
-              /* @__PURE__ */ jsx11("th", { children: "\u0627\u0644\u0637\u0631\u0641 / \u0627\u0644\u0645\u0633\u062A\u0641\u064A\u062F" }),
-              /* @__PURE__ */ jsx11("th", { className: "w-20 min-w-20 text-left", children: "\u0627\u0644\u0645\u0628\u0644\u063A \u0627\u0644\u0641\u0639\u0644\u064A" }),
-              /* @__PURE__ */ jsx11("th", { className: "w-16 min-w-16 text-center", children: "\u0627\u0644\u0635\u0631\u0641" }),
-              /* @__PURE__ */ jsx11("th", { className: "w-20 min-w-20 text-left", children: "\u0648\u0627\u0631\u062F (\u20AA)" }),
-              /* @__PURE__ */ jsx11("th", { className: "w-20 min-w-20 text-left", children: "\u0645\u0646\u0635\u0631\u0641 (\u20AA)" }),
-              /* @__PURE__ */ jsx11("th", { children: "\u0627\u0644\u0628\u064A\u0627\u0646 \u0648\u0627\u0644\u0634\u0631\u062D" })
+          /* @__PURE__ */ jsx16("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxs13("table", { className: "w-full text-right report-table border-collapse", children: [
+            /* @__PURE__ */ jsx16("thead", { className: "bg-slate-800 text-white font-semibold border-b", children: /* @__PURE__ */ jsxs13("tr", { children: [
+              /* @__PURE__ */ jsx16("th", { className: "w-20 min-w-20 text-center", children: "\u0627\u0644\u062A\u0627\u0631\u064A\u062E" }),
+              /* @__PURE__ */ jsx16("th", { className: "w-24 min-w-24", children: "\u0627\u0644\u0635\u0646\u062F\u0648\u0642" }),
+              /* @__PURE__ */ jsx16("th", { className: "w-20 min-w-20 text-center", children: "\u0627\u0644\u0639\u0645\u0644\u064A\u0629" }),
+              /* @__PURE__ */ jsx16("th", { className: "w-16 min-w-16 text-center", children: "\u0627\u0644\u0645\u0633\u062A\u0646\u062F" }),
+              /* @__PURE__ */ jsx16("th", { children: "\u0627\u0644\u0637\u0631\u0641 / \u0627\u0644\u0645\u0633\u062A\u0641\u064A\u062F" }),
+              /* @__PURE__ */ jsx16("th", { className: "w-20 min-w-20 text-left", children: "\u0627\u0644\u0645\u0628\u0644\u063A \u0627\u0644\u0641\u0639\u0644\u064A" }),
+              /* @__PURE__ */ jsx16("th", { className: "w-16 min-w-16 text-center", children: "\u0627\u0644\u0635\u0631\u0641" }),
+              /* @__PURE__ */ jsx16("th", { className: "w-20 min-w-20 text-left", children: "\u0648\u0627\u0631\u062F (\u20AA)" }),
+              /* @__PURE__ */ jsx16("th", { className: "w-20 min-w-20 text-left", children: "\u0645\u0646\u0635\u0631\u0641 (\u20AA)" }),
+              /* @__PURE__ */ jsx16("th", { children: "\u0627\u0644\u0628\u064A\u0627\u0646 \u0648\u0627\u0644\u0634\u0631\u062D" })
             ] }) }),
-            /* @__PURE__ */ jsx11("tbody", { className: "divide-y divide-slate-200 text-slate-700", children: treasuriesMovementData.rows.length === 0 ? /* @__PURE__ */ jsx11("tr", { children: /* @__PURE__ */ jsx11("td", { colSpan: 10, className: "py-6 text-center text-slate-400", children: "\u0644\u0627 \u062A\u0648\u062C\u062F \u062D\u0631\u0643\u0627\u062A \u0645\u0633\u062C\u0644\u0629 \u0644\u0644\u0635\u0646\u0627\u062F\u064A\u0642 \u062E\u0644\u0627\u0644 \u0627\u0644\u0641\u062A\u0631\u0629" }) }) : treasuriesMovementData.rows.map((row, idx) => {
+            /* @__PURE__ */ jsx16("tbody", { className: "divide-y divide-slate-200 text-slate-700", children: treasuriesMovementData.rows.length === 0 ? /* @__PURE__ */ jsx16("tr", { children: /* @__PURE__ */ jsx16("td", { colSpan: 10, className: "py-6 text-center text-slate-400", children: "\u0644\u0627 \u062A\u0648\u062C\u062F \u062D\u0631\u0643\u0627\u062A \u0645\u0633\u062C\u0644\u0629 \u0644\u0644\u0635\u0646\u0627\u062F\u064A\u0642 \u062E\u0644\u0627\u0644 \u0627\u0644\u0641\u062A\u0631\u0629" }) }) : treasuriesMovementData.rows.map((row, idx) => {
               const currObj = currencies.find((c) => c.code === row.actualCurrency);
               const sym = row.actualCurrency === "ILS" ? "\u20AA" : currObj?.symbol || row.actualCurrency;
-              return /* @__PURE__ */ jsxs9("tr", { className: "hover:bg-slate-50", children: [
-                /* @__PURE__ */ jsx11("td", { className: "font-mono text-slate-600 text-center whitespace-nowrap", children: row.date }),
-                /* @__PURE__ */ jsx11("td", { className: "font-semibold text-slate-900", children: row.treasuryName }),
-                /* @__PURE__ */ jsx11("td", { className: "text-center font-medium whitespace-nowrap", children: row.type }),
-                /* @__PURE__ */ jsx11("td", { className: "font-mono text-blue-600 font-bold text-center whitespace-nowrap", children: row.docNumber }),
-                /* @__PURE__ */ jsx11("td", { className: "text-slate-700", children: row.partyName }),
-                /* @__PURE__ */ jsxs9("td", { className: "font-mono font-bold text-slate-900 text-left whitespace-nowrap", children: [
+              return /* @__PURE__ */ jsxs13("tr", { className: "hover:bg-slate-50", children: [
+                /* @__PURE__ */ jsx16("td", { className: "font-mono text-slate-600 text-center whitespace-nowrap", children: row.date }),
+                /* @__PURE__ */ jsx16("td", { className: "font-semibold text-slate-900", children: row.treasuryName }),
+                /* @__PURE__ */ jsx16("td", { className: "text-center font-medium whitespace-nowrap", children: row.type }),
+                /* @__PURE__ */ jsx16("td", { className: "font-mono text-blue-600 font-bold text-center whitespace-nowrap", children: row.docNumber }),
+                /* @__PURE__ */ jsx16("td", { className: "text-slate-700", children: row.partyName }),
+                /* @__PURE__ */ jsxs13("td", { className: "font-mono font-bold text-slate-900 text-left whitespace-nowrap", children: [
                   row.actualAmount.toLocaleString("ar-SA"),
                   " ",
                   sym
                 ] }),
-                /* @__PURE__ */ jsx11("td", { className: "font-mono text-center text-slate-500 whitespace-nowrap", children: row.exchangeRate.toFixed(4) }),
-                /* @__PURE__ */ jsx11("td", { className: "font-mono font-bold text-emerald-700 text-left whitespace-nowrap", children: row.inflow > 0 ? row.inflow.toLocaleString("ar-SA") : "-" }),
-                /* @__PURE__ */ jsx11("td", { className: "font-mono font-bold text-rose-700 text-left whitespace-nowrap", children: row.outflow > 0 ? row.outflow.toLocaleString("ar-SA") : "-" }),
-                /* @__PURE__ */ jsx11("td", { className: "text-slate-500 max-w-[150px] truncate", children: row.notes })
+                /* @__PURE__ */ jsx16("td", { className: "font-mono text-center text-slate-500 whitespace-nowrap", children: row.exchangeRate.toFixed(4) }),
+                /* @__PURE__ */ jsx16("td", { className: "font-mono font-bold text-emerald-700 text-left whitespace-nowrap", children: row.inflow > 0 ? row.inflow.toLocaleString("ar-SA") : "-" }),
+                /* @__PURE__ */ jsx16("td", { className: "font-mono font-bold text-rose-700 text-left whitespace-nowrap", children: row.outflow > 0 ? row.outflow.toLocaleString("ar-SA") : "-" }),
+                /* @__PURE__ */ jsx16("td", { className: "text-slate-500 max-w-[150px] truncate", children: row.notes })
               ] }, idx);
             }) }),
-            /* @__PURE__ */ jsx11("tfoot", { className: "bg-slate-100 font-bold border-t border-slate-300", children: /* @__PURE__ */ jsxs9("tr", { children: [
-              /* @__PURE__ */ jsx11("td", { colSpan: 7, className: "text-slate-800", children: /* @__PURE__ */ jsxs9("div", { className: "space-y-1", children: [
-                /* @__PURE__ */ jsx11("span", { children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u062A\u062F\u0641\u0642\u0627\u062A \u0627\u0644\u0645\u0643\u0627\u0641\u0626\u0629 (\u0634\u064A\u0643\u0644):" }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex flex-wrap gap-2 text-[10.5px] font-normal text-slate-600", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0635\u0627\u0641\u064A \u062D\u0631\u0643\u0629 \u0627\u0644\u0639\u0645\u0644\u0627\u062A:" }),
+            /* @__PURE__ */ jsx16("tfoot", { className: "bg-slate-100 font-bold border-t border-slate-300", children: /* @__PURE__ */ jsxs13("tr", { children: [
+              /* @__PURE__ */ jsx16("td", { colSpan: 7, className: "text-slate-800", children: /* @__PURE__ */ jsxs13("div", { className: "space-y-1", children: [
+                /* @__PURE__ */ jsx16("span", { children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u062A\u062F\u0641\u0642\u0627\u062A \u0627\u0644\u0645\u0643\u0627\u0641\u0626\u0629 (\u0634\u064A\u0643\u0644):" }),
+                /* @__PURE__ */ jsxs13("div", { className: "flex flex-wrap gap-2 text-[10.5px] font-normal text-slate-600", children: [
+                  /* @__PURE__ */ jsx16("span", { children: "\u0635\u0627\u0641\u064A \u062D\u0631\u0643\u0629 \u0627\u0644\u0639\u0645\u0644\u0627\u062A:" }),
                   Object.entries(treasuriesMovementData.currencyMovements).map(([currCode, mov]) => {
                     const m = mov;
                     const net = m.in - m.out;
                     const currObj = currencies.find((c) => c.code === currCode);
                     const sym = currCode === "ILS" ? "\u20AA" : currObj?.symbol || currCode;
-                    return /* @__PURE__ */ jsxs9("span", { className: `font-mono font-bold px-1.5 py-0.5 rounded ${net >= 0 ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`, children: [
+                    return /* @__PURE__ */ jsxs13("span", { className: `font-mono font-bold px-1.5 py-0.5 rounded ${net >= 0 ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`, children: [
                       currCode,
                       ": ",
                       net >= 0 ? "+" : "",
@@ -4838,35 +6920,37 @@ var ReportsView = ({ initialReport, exportSelection }) => {
                   })
                 ] })
               ] }) }),
-              /* @__PURE__ */ jsxs9("td", { className: "font-mono text-emerald-700 font-black text-left whitespace-nowrap", children: [
+              /* @__PURE__ */ jsxs13("td", { className: "font-mono text-emerald-700 font-black text-left whitespace-nowrap", children: [
                 "+",
                 treasuriesMovementData.totalInflow.toLocaleString("ar-SA"),
                 " \u20AA"
               ] }),
-              /* @__PURE__ */ jsxs9("td", { className: "font-mono text-rose-700 font-black text-left whitespace-nowrap", children: [
+              /* @__PURE__ */ jsxs13("td", { className: "font-mono text-rose-700 font-black text-left whitespace-nowrap", children: [
                 "-",
                 treasuriesMovementData.totalOutflow.toLocaleString("ar-SA"),
                 " \u20AA"
               ] }),
-              /* @__PURE__ */ jsxs9("td", { className: "font-mono text-teal-700 font-black text-left whitespace-nowrap", children: [
+              /* @__PURE__ */ jsxs13("td", { className: "font-mono text-teal-700 font-black text-left whitespace-nowrap", children: [
                 "\u0635\u0627\u0641\u064A: ",
                 treasuriesMovementData.netMovement.toLocaleString("ar-SA"),
                 " \u20AA"
               ] })
             ] }) })
           ] }) }),
-          /* @__PURE__ */ jsx11(ReportSignatures, { rightLabel: "\u0645\u0633\u0624\u0648\u0644 \u0627\u0644\u0635\u0646\u062F\u0648\u0642", centerLabel: "\u0627\u0644\u0645\u0631\u0627\u062C\u0639 \u0627\u0644\u062F\u0627\u062E\u0644\u064A", leftLabel: "\u0627\u0644\u0645\u062F\u064A\u0631 \u0627\u0644\u0645\u0627\u0644\u064A \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
+          /* @__PURE__ */ jsx16(ReportSignatures, { rightLabel: "\u0645\u0633\u0624\u0648\u0644 \u0627\u0644\u0635\u0646\u062F\u0648\u0642", centerLabel: "\u0627\u0644\u0645\u0631\u0627\u062C\u0639 \u0627\u0644\u062F\u0627\u062E\u0644\u064A", leftLabel: "\u0627\u0644\u0645\u062F\u064A\u0631 \u0627\u0644\u0645\u0627\u0644\u064A \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
         ] }),
-        ["purchases_report", "inventory_report", "expenses_report"].includes(activeReport) && /* @__PURE__ */ jsx11(
+        ["purchases_report", "inventory_report", "expenses_report"].includes(activeReport) && /* @__PURE__ */ jsx16(
           OperationalReportDocument,
           {
             kind: activeReport,
             fromDate,
-            toDate
+            toDate,
+            filteredExpenseRows: activeReport === "expenses_report" ? filteredExpenseRows : void 0,
+            filterLabel: activeReport === "expenses_report" ? [expenseCategory === "all" ? "\u0643\u0644 \u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062A" : expenseCategories[expenseCategory]?.label, expenseQuery ? "\u0628\u062D\u062B: " + expenseQuery : ""].filter(Boolean).join(" | ") : void 0
           }
         ),
-        activeReport === "income" && /* @__PURE__ */ jsxs9("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
-          /* @__PURE__ */ jsx11(
+        activeReport === "income" && /* @__PURE__ */ jsxs13("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
+          /* @__PURE__ */ jsx16(
             PrintHeader,
             {
               title: "\u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062F\u062E\u0644 \u0648\u0627\u0644\u0623\u0631\u0628\u0627\u062D \u0648\u0627\u0644\u062E\u0633\u0627\u0626\u0631",
@@ -4874,146 +6958,77 @@ var ReportsView = ({ initialReport, exportSelection }) => {
               docDate: (/* @__PURE__ */ new Date()).toISOString().split("T")[0]
             }
           ),
-          /* @__PURE__ */ jsxs9("div", { className: "space-y-3 text-xs", children: [
-            /* @__PURE__ */ jsxs9("div", { children: [
-              /* @__PURE__ */ jsxs9("div", { className: "font-bold text-xs text-slate-900 bg-slate-100 p-2 rounded mb-1 flex justify-between border border-slate-300", children: [
-                /* @__PURE__ */ jsx11("span", { children: "\u0623\u0648\u0644\u0627\u064B: \u0627\u0644\u0625\u064A\u0631\u0627\u062F\u0627\u062A \u0627\u0644\u062A\u0634\u063A\u064A\u0644\u064A\u0629 (Revenues)" }),
-                /* @__PURE__ */ jsxs9("span", { className: "font-mono text-blue-700 font-black", children: [
+          /* @__PURE__ */ jsxs13("div", { className: "space-y-3 text-xs", children: [
+            /* @__PURE__ */ jsxs13("div", { children: [
+              /* @__PURE__ */ jsxs13("div", { className: "font-bold text-xs text-slate-900 bg-slate-100 p-2 rounded mb-1 flex justify-between border border-slate-300", children: [
+                /* @__PURE__ */ jsx16("span", { children: "\u0623\u0648\u0644\u0627\u064B: \u0627\u0644\u0625\u064A\u0631\u0627\u062F\u0627\u062A \u0627\u0644\u062A\u0634\u063A\u064A\u0644\u064A\u0629 (Revenues)" }),
+                /* @__PURE__ */ jsxs13("span", { className: "font-mono text-blue-700 font-black", children: [
                   totalRevenues.toLocaleString("ar-SA"),
                   " ",
                   settings.currency
                 ] })
               ] }),
-              /* @__PURE__ */ jsxs9("div", { className: "space-y-1 px-2 text-xs", children: [
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between text-slate-700", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0625\u064A\u0631\u0627\u062F\u0627\u062A \u0623\u0639\u0645\u0627\u0644 \u0648\u0645\u0637\u0628\u0648\u0639\u0627\u062A \u0627\u0644\u0645\u0637\u0628\u0639\u0629:" }),
-                  /* @__PURE__ */ jsxs9("span", { className: "font-mono font-semibold", children: [
-                    revPrinting.toLocaleString("ar-SA"),
-                    " ",
-                    settings.currency
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between text-slate-700", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0625\u064A\u0631\u0627\u062F\u0627\u062A \u0645\u0628\u064A\u0639\u0627\u062A \u0627\u0644\u0645\u0643\u062A\u0628\u0629 \u0648\u0627\u0644\u0642\u0631\u0637\u0627\u0633\u064A\u0629:" }),
-                  /* @__PURE__ */ jsxs9("span", { className: "font-mono font-semibold", children: [
-                    revBookstore.toLocaleString("ar-SA"),
-                    " ",
-                    settings.currency
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between text-slate-700", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0625\u064A\u0631\u0627\u062F\u0627\u062A \u062E\u062F\u0645\u0627\u062A \u0627\u0644\u062A\u0635\u0648\u064A\u0631 \u0648\u0627\u0644\u062A\u062C\u0644\u064A\u062F:" }),
-                  /* @__PURE__ */ jsxs9("span", { className: "font-mono font-semibold", children: [
-                    revServices.toLocaleString("ar-SA"),
-                    " ",
-                    settings.currency
-                  ] })
-                ] })
-              ] })
+              /* @__PURE__ */ jsx16("div", { className: "space-y-1 px-2 text-xs", children: renderFinancialRows(financialTotals.sales) })
             ] }),
-            /* @__PURE__ */ jsxs9("div", { children: [
-              /* @__PURE__ */ jsxs9("div", { className: "font-bold text-xs text-slate-900 bg-slate-100 p-2 rounded mb-1 flex justify-between border border-slate-300", children: [
-                /* @__PURE__ */ jsx11("span", { children: "\u062B\u0627\u0646\u064A\u0627\u064B: \u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A \u0648\u0627\u0644\u062E\u0627\u0645\u0627\u062A (Cost of Goods Sold)" }),
-                /* @__PURE__ */ jsxs9("span", { className: "font-mono text-rose-600 font-black", children: [
+            /* @__PURE__ */ jsxs13("div", { children: [
+              /* @__PURE__ */ jsxs13("div", { className: "font-bold text-xs text-slate-900 bg-slate-100 p-2 rounded mb-1 flex justify-between border border-slate-300", children: [
+                /* @__PURE__ */ jsx16("span", { children: "\u062B\u0627\u0646\u064A\u0627\u064B: \u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A \u0648\u0627\u0644\u062E\u0627\u0645\u0627\u062A (Cost of Goods Sold)" }),
+                /* @__PURE__ */ jsxs13("span", { className: "font-mono text-rose-600 font-black", children: [
                   "(",
                   totalCogs.toLocaleString("ar-SA"),
                   ") ",
                   settings.currency
                 ] })
               ] }),
-              /* @__PURE__ */ jsxs9("div", { className: "space-y-1 px-2 text-xs", children: [
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between text-slate-700", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u062A\u0643\u0644\u0641\u0629 \u062E\u0627\u0645\u0627\u062A \u0648\u0623\u062D\u0628\u0627\u0631 \u0648\u0645\u0633\u062A\u0647\u0644\u0643\u0627\u062A \u0627\u0644\u0637\u0628\u0627\u0639\u0629:" }),
-                  /* @__PURE__ */ jsxs9("span", { className: "font-mono font-semibold", children: [
-                    cogsPrinting.toLocaleString("ar-SA"),
-                    " ",
-                    settings.currency
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between text-slate-700", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u062A\u0643\u0644\u0641\u0629 \u0628\u0636\u0627\u0639\u0629 \u0645\u0628\u064A\u0639\u0627\u062A \u0627\u0644\u0642\u0631\u0637\u0627\u0633\u064A\u0629 \u0648\u0627\u0644\u0643\u062A\u0628:" }),
-                  /* @__PURE__ */ jsxs9("span", { className: "font-mono font-semibold", children: [
-                    cogsBookstore.toLocaleString("ar-SA"),
-                    " ",
-                    settings.currency
-                  ] })
-                ] })
-              ] })
+              /* @__PURE__ */ jsx16("div", { className: "space-y-1 px-2 text-xs", children: renderFinancialRows(financialTotals.cogs) })
             ] }),
-            /* @__PURE__ */ jsxs9("div", { className: "bg-emerald-50 border border-emerald-300 p-2 rounded flex justify-between text-xs font-bold text-emerald-900", children: [
-              /* @__PURE__ */ jsx11("span", { children: "\u0645\u062C\u0645\u0644 \u0627\u0644\u0631\u0628\u062D (Gross Profit):" }),
-              /* @__PURE__ */ jsxs9("span", { className: "font-mono font-black", children: [
+            /* @__PURE__ */ jsxs13("div", { className: "bg-emerald-50 border border-emerald-300 p-2 rounded flex justify-between text-xs font-bold text-emerald-900", children: [
+              /* @__PURE__ */ jsx16("span", { children: "\u0645\u062C\u0645\u0644 \u0627\u0644\u0631\u0628\u062D (Gross Profit):" }),
+              /* @__PURE__ */ jsxs13("span", { className: "font-mono font-black", children: [
                 grossProfit.toLocaleString("ar-SA"),
                 " ",
                 settings.currency
               ] })
             ] }),
-            /* @__PURE__ */ jsxs9("div", { children: [
-              /* @__PURE__ */ jsxs9("div", { className: "font-bold text-xs text-slate-900 bg-slate-100 p-2 rounded mb-1 flex justify-between border border-slate-300", children: [
-                /* @__PURE__ */ jsx11("span", { children: "\u062B\u0627\u0644\u062B\u0627\u064B: \u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062A \u0627\u0644\u062A\u0634\u063A\u064A\u0644\u064A\u0629 \u0648\u0627\u0644\u0639\u0645\u0648\u0645\u064A\u0629 (Operating Expenses)" }),
-                /* @__PURE__ */ jsxs9("span", { className: "font-mono text-rose-600 font-black", children: [
+            /* @__PURE__ */ jsxs13("div", { children: [
+              /* @__PURE__ */ jsxs13("div", { className: "font-bold text-xs text-slate-900 bg-slate-100 p-2 rounded mb-1 flex justify-between border border-slate-300", children: [
+                /* @__PURE__ */ jsx16("span", { children: "\u062B\u0627\u0644\u062B\u0627\u064B: \u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062A \u0627\u0644\u062A\u0634\u063A\u064A\u0644\u064A\u0629 \u0648\u0627\u0644\u0639\u0645\u0648\u0645\u064A\u0629 (Operating Expenses)" }),
+                /* @__PURE__ */ jsxs13("span", { className: "font-mono text-rose-600 font-black", children: [
                   "(",
                   totalExpenses.toLocaleString("ar-SA"),
                   ") ",
                   settings.currency
                 ] })
               ] }),
-              /* @__PURE__ */ jsxs9("div", { className: "space-y-1 px-2 text-xs", children: [
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between text-slate-700", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0645\u0635\u0631\u0648\u0641\u0627\u062A \u0627\u0644\u0631\u0648\u0627\u062A\u0628 \u0648\u0627\u0644\u0623\u062C\u0648\u0631:" }),
-                  /* @__PURE__ */ jsxs9("span", { className: "font-mono font-semibold", children: [
-                    expSalaries.toLocaleString("ar-SA"),
-                    " ",
-                    settings.currency
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between text-slate-700", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0625\u064A\u062C\u0627\u0631 \u0627\u0644\u0645\u0639\u0631\u0636 \u0648\u0627\u0644\u0645\u0637\u0628\u0639\u0629:" }),
-                  /* @__PURE__ */ jsxs9("span", { className: "font-mono font-semibold", children: [
-                    expRent.toLocaleString("ar-SA"),
-                    " ",
-                    settings.currency
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between text-slate-700", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0645\u0635\u0631\u0648\u0641\u0627\u062A \u0635\u064A\u0627\u0646\u0629 \u0645\u0627\u0643\u064A\u0646\u0627\u062A \u0627\u0644\u0637\u0628\u0627\u0639\u0629:" }),
-                  /* @__PURE__ */ jsxs9("span", { className: "font-mono font-semibold", children: [
-                    expMaintenance.toLocaleString("ar-SA"),
-                    " ",
-                    settings.currency
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between text-slate-700", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0643\u0647\u0631\u0628\u0627\u0621 \u0648\u0627\u0644\u0645\u064A\u0627\u0647:" }),
-                  /* @__PURE__ */ jsxs9("span", { className: "font-mono font-semibold", children: [
-                    expUtilities.toLocaleString("ar-SA"),
-                    " ",
-                    settings.currency
-                  ] })
-                ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between text-slate-700", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0645\u0635\u0631\u0648\u0641\u0627\u062A \u0639\u0645\u0648\u0645\u064A\u0629 \u0648\u062A\u0633\u0648\u064A\u0642:" }),
-                  /* @__PURE__ */ jsxs9("span", { className: "font-mono font-semibold", children: [
-                    expGeneral.toLocaleString("ar-SA"),
-                    " ",
-                    settings.currency
-                  ] })
-                ] })
+              /* @__PURE__ */ jsx16("div", { className: "space-y-1 px-2 text-xs", children: renderFinancialRows(financialTotals.operating) })
+            ] }),
+            /* @__PURE__ */ jsxs13("div", { className: "space-y-1 px-2 text-xs", children: [
+              /* @__PURE__ */ jsx16("div", { className: "font-bold border-b py-1", children: "\u0627\u0644\u0625\u064A\u0631\u0627\u062F\u0627\u062A \u0627\u0644\u0623\u062E\u0631\u0649 \u0648\u062E\u0635\u0648\u0645\u0627\u062A \u0627\u0644\u062A\u0633\u0648\u064A\u0629 \u0648\u0641\u0631\u0648\u0642 \u0627\u0644\u0639\u0645\u0644\u0627\u062A" }),
+              renderFinancialRows(financialTotals.otherRevenue),
+              renderFinancialRows(financialTotals.settlementDiscounts),
+              /* @__PURE__ */ jsxs13("div", { className: "flex justify-between", children: [
+                /* @__PURE__ */ jsx16("span", { children: "\u0623\u0631\u0628\u0627\u062D \u0641\u0631\u0648\u0642 \u0627\u0644\u0639\u0645\u0644\u0629" }),
+                /* @__PURE__ */ jsx16("span", { children: fxGains.toFixed(2) })
+              ] }),
+              /* @__PURE__ */ jsxs13("div", { className: "flex justify-between", children: [
+                /* @__PURE__ */ jsx16("span", { children: "\u062E\u0633\u0627\u0626\u0631 \u0641\u0631\u0648\u0642 \u0627\u0644\u0639\u0645\u0644\u0629" }),
+                /* @__PURE__ */ jsx16("span", { children: fxLosses.toFixed(2) })
               ] })
             ] }),
-            /* @__PURE__ */ jsxs9("div", { className: "bg-slate-900 text-white p-2.5 rounded flex justify-between text-xs font-bold", children: [
-              /* @__PURE__ */ jsx11("span", { children: "\u0635\u0627\u0641\u064A \u0627\u0644\u0631\u0628\u062D \u0644\u0644\u0641\u062A\u0631\u0629 (Net Profit):" }),
-              /* @__PURE__ */ jsxs9("span", { className: "font-mono font-black text-emerald-400", children: [
+            /* @__PURE__ */ jsxs13("div", { className: "bg-slate-900 text-white p-2.5 rounded flex justify-between text-xs font-bold", children: [
+              /* @__PURE__ */ jsx16("span", { children: "\u0635\u0627\u0641\u064A \u0627\u0644\u0631\u0628\u062D \u0644\u0644\u0641\u062A\u0631\u0629 (Net Profit):" }),
+              /* @__PURE__ */ jsxs13("span", { className: "font-mono font-black text-emerald-400", children: [
                 netProfit.toLocaleString("ar-SA"),
                 " ",
                 settings.currency
               ] })
             ] })
           ] }),
-          /* @__PURE__ */ jsx11(ReportSignatures, { rightLabel: "\u0625\u0639\u062F\u0627\u062F \u0627\u0644\u0645\u062D\u0627\u0633\u0628 \u0627\u0644\u0642\u0627\u0646\u0648\u0646\u064A", centerLabel: "\u0627\u0644\u0645\u0631\u0627\u062C\u0639 \u0627\u0644\u0645\u0627\u0644\u064A", leftLabel: "\u0627\u0644\u0645\u062F\u064A\u0631 \u0627\u0644\u0639\u0627\u0645 \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
+          /* @__PURE__ */ jsx16(ReportSignatures, { rightLabel: "\u0625\u0639\u062F\u0627\u062F \u0627\u0644\u0645\u062D\u0627\u0633\u0628 \u0627\u0644\u0642\u0627\u0646\u0648\u0646\u064A", centerLabel: "\u0627\u0644\u0645\u0631\u0627\u062C\u0639 \u0627\u0644\u0645\u0627\u0644\u064A", leftLabel: "\u0627\u0644\u0645\u062F\u064A\u0631 \u0627\u0644\u0639\u0627\u0645 \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
         ] }),
-        activeReport === "balance_sheet" && /* @__PURE__ */ jsxs9("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
-          /* @__PURE__ */ jsx11(
+        activeReport === "balance_sheet" && /* @__PURE__ */ jsxs13("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
+          roles.find((r) => r.id === currentUser.roleId)?.code === "SYS_ADMIN" && /* @__PURE__ */ jsx16("div", { className: "print:hidden", children: /* @__PURE__ */ jsx16("button", { type: "button", className: "border rounded p-2 text-xs font-bold text-blue-700", onClick: () => void reconcilePartyOpenings().catch((e) => alert(String(e.message || e))), children: "\u0645\u0637\u0627\u0628\u0642\u0629 \u0648\u062A\u0631\u062D\u064A\u0644 \u0627\u0644\u0623\u0631\u0635\u062F\u0629 \u0627\u0644\u0627\u0641\u062A\u062A\u0627\u062D\u064A\u0629 \u0644\u0644\u0630\u0645\u0645" }) }),
+          /* @__PURE__ */ jsx16(
             PrintHeader,
             {
               title: "\u0627\u0644\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0627\u0644\u0639\u0645\u0648\u0645\u064A\u0629 \u0648\u0627\u0644\u0645\u0631\u0643\u0632 \u0627\u0644\u0645\u0627\u0644\u064A",
@@ -5021,94 +7036,70 @@ var ReportsView = ({ initialReport, exportSelection }) => {
               docDate: (/* @__PURE__ */ new Date()).toISOString().split("T")[0]
             }
           ),
-          /* @__PURE__ */ jsxs9("div", { className: "grid grid-cols-1 md:grid-cols-2 gap-3 text-xs", children: [
-            /* @__PURE__ */ jsxs9("div", { className: "space-y-2", children: [
-              /* @__PURE__ */ jsx11("h4", { className: "text-xs font-bold text-slate-900 bg-slate-100 p-1.5 rounded border border-slate-300", children: "\u0627\u0644\u062C\u0627\u0646\u0628 \u0627\u0644\u0623\u064A\u0645\u0646: \u0627\u0644\u0623\u0635\u0648\u0644 (Assets)" }),
-              /* @__PURE__ */ jsxs9("div", { className: "space-y-1 text-xs", children: [
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0646\u0642\u062F\u064A\u0629 \u0628\u0627\u0644\u0635\u0646\u062F\u0648\u0642 (\u0627\u0644\u0643\u0627\u0634\u064A\u0631):" }),
-                  /* @__PURE__ */ jsx11("span", { className: "font-mono font-semibold", children: assetCash.toLocaleString("ar-SA") })
+          /* @__PURE__ */ jsxs13("div", { className: "grid grid-cols-1 md:grid-cols-2 gap-3 text-xs", children: [
+            /* @__PURE__ */ jsxs13("div", { className: "space-y-2", children: [
+              /* @__PURE__ */ jsx16("h4", { className: "text-xs font-bold text-slate-900 bg-slate-100 p-1.5 rounded border border-slate-300", children: "\u0627\u0644\u062C\u0627\u0646\u0628 \u0627\u0644\u0623\u064A\u0645\u0646: \u0627\u0644\u0623\u0635\u0648\u0644 (Assets)" }),
+              /* @__PURE__ */ jsxs13("div", { className: "space-y-1 text-xs", children: [
+                renderFinancialRows(financialTotals.assetCurrent),
+                /* @__PURE__ */ jsxs13("div", { className: "flex justify-between border-t font-bold", children: [
+                  /* @__PURE__ */ jsx16("span", { children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0623\u0635\u0648\u0644 \u0627\u0644\u0645\u062A\u062F\u0627\u0648\u0644\u0629" }),
+                  /* @__PURE__ */ jsx16("span", { children: totalCurrentAssets.toFixed(2) })
                 ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0623\u0631\u0635\u062F\u0629 \u0627\u0644\u0628\u0646\u0648\u0643:" }),
-                  /* @__PURE__ */ jsx11("span", { className: "font-mono font-semibold", children: assetBank.toLocaleString("ar-SA") })
+                renderFinancialRows(financialTotals.assetFixed),
+                /* @__PURE__ */ jsxs13("div", { className: "flex justify-between border-t font-bold", children: [
+                  /* @__PURE__ */ jsx16("span", { children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0623\u0635\u0648\u0644 \u0627\u0644\u062B\u0627\u0628\u062A\u0629" }),
+                  /* @__PURE__ */ jsx16("span", { children: totalFixedAssets.toFixed(2) })
                 ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0627\u0644\u0639\u0645\u0644\u0627\u0621 \u0648\u0627\u0644\u0630\u0645\u0645 \u0627\u0644\u0645\u062F\u064A\u0646\u0629:" }),
-                  /* @__PURE__ */ jsx11("span", { className: "font-mono font-semibold", children: assetReceivables.toLocaleString("ar-SA") })
+                financialTotals.otherAssets.length > 0 && /* @__PURE__ */ jsxs13(Fragment4, { children: [
+                  /* @__PURE__ */ jsx16("div", { className: "font-bold border-t", children: "\u0623\u0635\u0648\u0644 \u0623\u062E\u0631\u0649" }),
+                  renderFinancialRows(financialTotals.otherAssets)
                 ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0645\u062E\u0632\u0648\u0646 \u0627\u0644\u0643\u062A\u0628 \u0648\u0627\u0644\u0642\u0631\u0637\u0627\u0633\u064A\u0629:" }),
-                  /* @__PURE__ */ jsx11("span", { className: "font-mono font-semibold", children: assetInventoryBooks.toLocaleString("ar-SA") })
-                ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0645\u062E\u0632\u0648\u0646 \u0627\u0644\u0648\u0631\u0642 \u0648\u062E\u0627\u0645\u0627\u062A \u0627\u0644\u0637\u0628\u0627\u0639\u0629:" }),
-                  /* @__PURE__ */ jsx11("span", { className: "font-mono font-semibold", children: assetInventoryPrint.toLocaleString("ar-SA") })
-                ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between pt-1 border-t font-bold", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0623\u0635\u0648\u0644 \u0627\u0644\u0645\u062A\u062F\u0627\u0648\u0644\u0629:" }),
-                  /* @__PURE__ */ jsx11("span", { className: "font-mono text-blue-700", children: totalCurrentAssets.toLocaleString("ar-SA") })
-                ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between pt-1", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0622\u0644\u0627\u062A \u0648\u0645\u0639\u062F\u0627\u062A \u0627\u0644\u0637\u0628\u0627\u0639\u0629 (\u0623\u0635\u0648\u0644 \u062B\u0627\u0628\u062A\u0629):" }),
-                  /* @__PURE__ */ jsx11("span", { className: "font-mono font-semibold", children: totalFixedAssets.toLocaleString("ar-SA") })
-                ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between bg-blue-50 border border-blue-200 p-1.5 rounded font-bold text-blue-900 mt-1", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0645\u062C\u0645\u0648\u0639 \u0627\u0644\u0623\u0635\u0648\u0644:" }),
-                  /* @__PURE__ */ jsxs9("span", { className: "font-mono", children: [
-                    totalAssets.toLocaleString("ar-SA"),
+                /* @__PURE__ */ jsxs13("div", { className: "flex justify-between bg-blue-50 border p-2 rounded font-bold", children: [
+                  /* @__PURE__ */ jsx16("span", { children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0623\u0635\u0648\u0644" }),
+                  /* @__PURE__ */ jsxs13("span", { children: [
+                    totalAssets.toFixed(2),
                     " ",
                     settings.currency
                   ] })
                 ] })
               ] })
             ] }),
-            /* @__PURE__ */ jsxs9("div", { className: "space-y-2", children: [
-              /* @__PURE__ */ jsx11("h4", { className: "text-xs font-bold text-slate-900 bg-slate-100 p-1.5 rounded border border-slate-300", children: "\u0627\u0644\u062C\u0627\u0646\u0628 \u0627\u0644\u0623\u064A\u0633\u0631: \u0627\u0644\u062E\u0635\u0648\u0645 \u0648\u062D\u0642\u0648\u0642 \u0627\u0644\u0645\u0644\u0643\u064A\u0629" }),
-              /* @__PURE__ */ jsxs9("div", { className: "space-y-1 text-xs", children: [
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0627\u0644\u0645\u0648\u0631\u062F\u0648\u0646 \u0648\u0627\u0644\u0630\u0645\u0645 \u0627\u0644\u062F\u0627\u0626\u0646\u0629:" }),
-                  /* @__PURE__ */ jsx11("span", { className: "font-mono font-semibold", children: liabPayables.toLocaleString("ar-SA") })
+            /* @__PURE__ */ jsxs13("div", { className: "space-y-2", children: [
+              /* @__PURE__ */ jsx16("h4", { className: "text-xs font-bold text-slate-900 bg-slate-100 p-1.5 rounded border border-slate-300", children: "\u0627\u0644\u062C\u0627\u0646\u0628 \u0627\u0644\u0623\u064A\u0633\u0631: \u0627\u0644\u062E\u0635\u0648\u0645 \u0648\u062D\u0642\u0648\u0642 \u0627\u0644\u0645\u0644\u0643\u064A\u0629" }),
+              /* @__PURE__ */ jsxs13("div", { className: "space-y-1 text-xs", children: [
+                renderFinancialRows(financialTotals.liabilities),
+                /* @__PURE__ */ jsxs13("div", { className: "flex justify-between border-t font-bold", children: [
+                  /* @__PURE__ */ jsx16("span", { children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0627\u0644\u062A\u0632\u0627\u0645\u0627\u062A" }),
+                  /* @__PURE__ */ jsx16("span", { children: totalLiabilities.toFixed(2) })
                 ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0623\u0645\u0627\u0646\u0627\u062A \u0636\u0631\u064A\u0628\u0629 \u0627\u0644\u0642\u064A\u0645\u0629 \u0627\u0644\u0645\u0636\u0627\u0641\u0629:" }),
-                  /* @__PURE__ */ jsx11("span", { className: "font-mono font-semibold", children: liabVat.toLocaleString("ar-SA") })
+                renderFinancialRows(financialTotals.equity),
+                /* @__PURE__ */ jsxs13("div", { className: "flex justify-between", children: [
+                  /* @__PURE__ */ jsx16("span", { children: "\u0635\u0627\u0641\u064A \u0627\u0644\u0631\u0628\u062D \u0623\u0648 \u0627\u0644\u062E\u0633\u0627\u0631\u0629" }),
+                  /* @__PURE__ */ jsx16("span", { children: netProfit.toFixed(2) })
                 ] }),
-                liabDelivery > 0 && /* @__PURE__ */ jsxs9("div", { className: "flex justify-between text-amber-800", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0623\u0645\u0627\u0646\u0627\u062A \u0648\u0645\u0633\u062A\u062D\u0642\u0627\u062A \u0639\u0645\u0627\u0644 \u0627\u0644\u062A\u0648\u0635\u064A\u0644:" }),
-                  /* @__PURE__ */ jsx11("span", { className: "font-mono font-semibold", children: liabDelivery.toLocaleString("ar-SA") })
+                /* @__PURE__ */ jsxs13("div", { className: "flex justify-between border-t font-bold", children: [
+                  /* @__PURE__ */ jsx16("span", { children: "\u0625\u062C\u0645\u0627\u0644\u064A \u062D\u0642\u0648\u0642 \u0627\u0644\u0645\u0644\u0643\u064A\u0629" }),
+                  /* @__PURE__ */ jsx16("span", { children: totalEquity.toFixed(2) })
                 ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between pt-1 border-t font-bold", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u062E\u0635\u0648\u0645 \u0648\u0627\u0644\u0627\u0644\u062A\u0632\u0627\u0645\u0627\u062A:" }),
-                  /* @__PURE__ */ jsx11("span", { className: "font-mono text-rose-700", children: totalLiabilities.toLocaleString("ar-SA") })
-                ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between pt-1", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0631\u0623\u0633 \u0627\u0644\u0645\u0627\u0644 \u0627\u0644\u0645\u062F\u0641\u0648\u0639:" }),
-                  /* @__PURE__ */ jsx11("span", { className: "font-mono font-semibold", children: eqCapital.toLocaleString("ar-SA") })
-                ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0627\u0644\u0623\u0631\u0628\u0627\u062D \u0627\u0644\u0645\u0628\u0642\u0627\u0629 / \u0627\u0644\u0645\u062D\u062A\u062C\u0632\u0629:" }),
-                  /* @__PURE__ */ jsx11("span", { className: "font-mono font-semibold", children: eqRetained.toLocaleString("ar-SA") })
-                ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0623\u0631\u0628\u0627\u062D \u0627\u0644\u0641\u062A\u0631\u0629 \u0627\u0644\u062D\u0627\u0644\u064A\u0629:" }),
-                  /* @__PURE__ */ jsx11("span", { className: "font-mono font-semibold text-emerald-600", children: netProfit.toLocaleString("ar-SA") })
-                ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between bg-blue-50 border border-blue-200 p-1.5 rounded font-bold text-blue-900 mt-1", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0645\u062C\u0645\u0648\u0639 \u0627\u0644\u062E\u0635\u0648\u0645 \u0648\u062D\u0642\u0648\u0642 \u0627\u0644\u0645\u0644\u0643\u064A\u0629:" }),
-                  /* @__PURE__ */ jsxs9("span", { className: "font-mono", children: [
-                    totalEquity.toLocaleString("ar-SA"),
+                /* @__PURE__ */ jsxs13("div", { className: "flex justify-between bg-blue-50 border p-2 rounded font-bold", children: [
+                  /* @__PURE__ */ jsx16("span", { children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u062E\u0635\u0648\u0645 \u0648\u062D\u0642\u0648\u0642 \u0627\u0644\u0645\u0644\u0643\u064A\u0629" }),
+                  /* @__PURE__ */ jsxs13("span", { children: [
+                    (totalLiabilities + totalEquity).toFixed(2),
                     " ",
                     settings.currency
                   ] })
+                ] }),
+                /* @__PURE__ */ jsxs13("div", { className: "flex justify-between font-bold " + (Math.abs(financialTotals.balanceDifference) > 5e-3 ? "text-rose-700" : "text-emerald-700"), children: [
+                  /* @__PURE__ */ jsx16("span", { children: "\u0641\u0631\u0642 \u0627\u0644\u0645\u064A\u0632\u0627\u0646\u064A\u0629" }),
+                  /* @__PURE__ */ jsx16("span", { children: financialTotals.balanceDifference.toFixed(2) })
                 ] })
               ] })
             ] })
           ] }),
-          /* @__PURE__ */ jsx11(ReportSignatures, { rightLabel: "\u0625\u0639\u062F\u0627\u062F \u0627\u0644\u0645\u062D\u0627\u0633\u0628 \u0627\u0644\u0642\u0627\u0646\u0648\u0646\u064A", centerLabel: "\u0627\u0644\u0645\u0631\u0627\u062C\u0639 \u0627\u0644\u0645\u0627\u0644\u064A", leftLabel: "\u0645\u062C\u0644\u0633 \u0627\u0644\u0625\u062F\u0627\u0631\u0629 \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
+          /* @__PURE__ */ jsx16(ReportSignatures, { rightLabel: "\u0625\u0639\u062F\u0627\u062F \u0627\u0644\u0645\u062D\u0627\u0633\u0628 \u0627\u0644\u0642\u0627\u0646\u0648\u0646\u064A", centerLabel: "\u0627\u0644\u0645\u0631\u0627\u062C\u0639 \u0627\u0644\u0645\u0627\u0644\u064A", leftLabel: "\u0645\u062C\u0644\u0633 \u0627\u0644\u0625\u062F\u0627\u0631\u0629 \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
         ] }),
-        activeReport === "vat" && /* @__PURE__ */ jsxs9("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
-          /* @__PURE__ */ jsx11(
+        activeReport === "vat" && /* @__PURE__ */ jsxs13("div", { className: "report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3", children: [
+          /* @__PURE__ */ jsx16(
             PrintHeader,
             {
               title: "\u0625\u0642\u0631\u0627\u0631 \u0636\u0631\u064A\u0628\u0629 \u0627\u0644\u0642\u064A\u0645\u0629 \u0627\u0644\u0645\u0636\u0627\u0641\u0629 \u0627\u0644\u0645\u0639\u062A\u0645\u062F",
@@ -5116,32 +7107,32 @@ var ReportsView = ({ initialReport, exportSelection }) => {
               docDate: (/* @__PURE__ */ new Date()).toISOString().split("T")[0]
             }
           ),
-          /* @__PURE__ */ jsxs9("div", { className: "space-y-3 text-xs", children: [
-            /* @__PURE__ */ jsxs9("div", { children: [
-              /* @__PURE__ */ jsxs9("div", { className: "font-bold text-xs text-slate-900 bg-slate-100 p-2 rounded mb-1 flex justify-between border border-slate-300", children: [
-                /* @__PURE__ */ jsx11("span", { children: "1. \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A \u0648\u0636\u0631\u064A\u0628\u0629 \u0627\u0644\u0645\u062E\u0631\u062C\u0627\u062A:" }),
-                /* @__PURE__ */ jsxs9("span", { className: "font-mono text-blue-700 font-black", children: [
+          /* @__PURE__ */ jsxs13("div", { className: "space-y-3 text-xs", children: [
+            /* @__PURE__ */ jsxs13("div", { children: [
+              /* @__PURE__ */ jsxs13("div", { className: "font-bold text-xs text-slate-900 bg-slate-100 p-2 rounded mb-1 flex justify-between border border-slate-300", children: [
+                /* @__PURE__ */ jsx16("span", { children: "1. \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A \u0648\u0636\u0631\u064A\u0628\u0629 \u0627\u0644\u0645\u062E\u0631\u062C\u0627\u062A:" }),
+                /* @__PURE__ */ jsxs13("span", { className: "font-mono text-blue-700 font-black", children: [
                   totalOutputVat.toLocaleString("ar-SA"),
                   " ",
                   settings.currency
                 ] })
               ] }),
-              /* @__PURE__ */ jsxs9("div", { className: "space-y-1 px-2 text-xs", children: [
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between", children: [
-                  /* @__PURE__ */ jsxs9("span", { children: [
+              /* @__PURE__ */ jsxs13("div", { className: "space-y-1 px-2 text-xs", children: [
+                /* @__PURE__ */ jsxs13("div", { className: "flex justify-between", children: [
+                  /* @__PURE__ */ jsxs13("span", { children: [
                     "\u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A \u0627\u0644\u062E\u0627\u0636\u0639\u0629 \u0644\u0644\u0646\u0633\u0628\u0629 \u0627\u0644\u0623\u0633\u0627\u0633\u064A\u0629 (",
                     settings.vatRate || 0,
                     "%):"
                   ] }),
-                  /* @__PURE__ */ jsxs9("span", { className: "font-mono font-semibold", children: [
+                  /* @__PURE__ */ jsxs13("span", { className: "font-mono font-semibold", children: [
                     totalSalesTaxable.toLocaleString("ar-SA"),
                     " ",
                     settings.currency
                   ] })
                 ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0636\u0631\u064A\u0628\u0629 \u0627\u0644\u0645\u062E\u0631\u062C\u0627\u062A \u0627\u0644\u0645\u0633\u062A\u062D\u0642\u0629:" }),
-                  /* @__PURE__ */ jsxs9("span", { className: "font-mono font-semibold text-blue-600", children: [
+                /* @__PURE__ */ jsxs13("div", { className: "flex justify-between", children: [
+                  /* @__PURE__ */ jsx16("span", { children: "\u0636\u0631\u064A\u0628\u0629 \u0627\u0644\u0645\u062E\u0631\u062C\u0627\u062A \u0627\u0644\u0645\u0633\u062A\u062D\u0642\u0629:" }),
+                  /* @__PURE__ */ jsxs13("span", { className: "font-mono font-semibold text-blue-600", children: [
                     totalOutputVat.toLocaleString("ar-SA"),
                     " ",
                     settings.currency
@@ -5149,27 +7140,27 @@ var ReportsView = ({ initialReport, exportSelection }) => {
                 ] })
               ] })
             ] }),
-            /* @__PURE__ */ jsxs9("div", { children: [
-              /* @__PURE__ */ jsxs9("div", { className: "font-bold text-xs text-slate-900 bg-slate-100 p-2 rounded mb-1 flex justify-between border border-slate-300", children: [
-                /* @__PURE__ */ jsx11("span", { children: "2. \u0627\u0644\u0645\u0634\u062A\u0631\u064A\u0627\u062A \u0648\u0636\u0631\u064A\u0628\u0629 \u0627\u0644\u0645\u062F\u062E\u0644\u0627\u062A:" }),
-                /* @__PURE__ */ jsxs9("span", { className: "font-mono text-emerald-700 font-black", children: [
+            /* @__PURE__ */ jsxs13("div", { children: [
+              /* @__PURE__ */ jsxs13("div", { className: "font-bold text-xs text-slate-900 bg-slate-100 p-2 rounded mb-1 flex justify-between border border-slate-300", children: [
+                /* @__PURE__ */ jsx16("span", { children: "2. \u0627\u0644\u0645\u0634\u062A\u0631\u064A\u0627\u062A \u0648\u0636\u0631\u064A\u0628\u0629 \u0627\u0644\u0645\u062F\u062E\u0644\u0627\u062A:" }),
+                /* @__PURE__ */ jsxs13("span", { className: "font-mono text-emerald-700 font-black", children: [
                   totalInputVat.toLocaleString("ar-SA"),
                   " ",
                   settings.currency
                 ] })
               ] }),
-              /* @__PURE__ */ jsxs9("div", { className: "space-y-1 px-2 text-xs", children: [
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0627\u0644\u0645\u0634\u062A\u0631\u064A\u0627\u062A \u0627\u0644\u062E\u0627\u0636\u0639\u0629 \u0644\u0644\u0646\u0633\u0628\u0629 \u0627\u0644\u0623\u0633\u0627\u0633\u064A\u0629:" }),
-                  /* @__PURE__ */ jsxs9("span", { className: "font-mono font-semibold", children: [
+              /* @__PURE__ */ jsxs13("div", { className: "space-y-1 px-2 text-xs", children: [
+                /* @__PURE__ */ jsxs13("div", { className: "flex justify-between", children: [
+                  /* @__PURE__ */ jsx16("span", { children: "\u0627\u0644\u0645\u0634\u062A\u0631\u064A\u0627\u062A \u0627\u0644\u062E\u0627\u0636\u0639\u0629 \u0644\u0644\u0646\u0633\u0628\u0629 \u0627\u0644\u0623\u0633\u0627\u0633\u064A\u0629:" }),
+                  /* @__PURE__ */ jsxs13("span", { className: "font-mono font-semibold", children: [
                     totalPurchasesTaxable.toLocaleString("ar-SA"),
                     " ",
                     settings.currency
                   ] })
                 ] }),
-                /* @__PURE__ */ jsxs9("div", { className: "flex justify-between", children: [
-                  /* @__PURE__ */ jsx11("span", { children: "\u0636\u0631\u064A\u0628\u0629 \u0627\u0644\u0645\u062F\u062E\u0644\u0627\u062A \u0627\u0644\u0642\u0627\u0628\u0644\u0629 \u0644\u0644\u062E\u0635\u0645:" }),
-                  /* @__PURE__ */ jsxs9("span", { className: "font-mono font-semibold text-emerald-600", children: [
+                /* @__PURE__ */ jsxs13("div", { className: "flex justify-between", children: [
+                  /* @__PURE__ */ jsx16("span", { children: "\u0636\u0631\u064A\u0628\u0629 \u0627\u0644\u0645\u062F\u062E\u0644\u0627\u062A \u0627\u0644\u0642\u0627\u0628\u0644\u0629 \u0644\u0644\u062E\u0635\u0645:" }),
+                  /* @__PURE__ */ jsxs13("span", { className: "font-mono font-semibold text-emerald-600", children: [
                     totalInputVat.toLocaleString("ar-SA"),
                     " ",
                     settings.currency
@@ -5177,46 +7168,46 @@ var ReportsView = ({ initialReport, exportSelection }) => {
                 ] })
               ] })
             ] }),
-            /* @__PURE__ */ jsxs9("div", { className: "bg-slate-900 text-white p-2.5 rounded flex justify-between text-xs font-bold", children: [
-              /* @__PURE__ */ jsx11("span", { children: "\u0635\u0627\u0641\u064A \u0627\u0644\u0636\u0631\u064A\u0628\u0629 \u0627\u0644\u0645\u0633\u062A\u062D\u0642\u0629 \u0644\u0644\u0633\u062F\u0627\u062F:" }),
-              /* @__PURE__ */ jsxs9("span", { className: "font-mono font-black text-amber-400", children: [
+            /* @__PURE__ */ jsxs13("div", { className: "bg-slate-900 text-white p-2.5 rounded flex justify-between text-xs font-bold", children: [
+              /* @__PURE__ */ jsx16("span", { children: "\u0635\u0627\u0641\u064A \u0627\u0644\u0636\u0631\u064A\u0628\u0629 \u0627\u0644\u0645\u0633\u062A\u062D\u0642\u0629 \u0644\u0644\u0633\u062F\u0627\u062F:" }),
+              /* @__PURE__ */ jsxs13("span", { className: "font-mono font-black text-amber-400", children: [
                 netVatPayable.toLocaleString("ar-SA"),
                 " ",
                 settings.currency
               ] })
             ] })
           ] }),
-          /* @__PURE__ */ jsx11(ReportSignatures, { rightLabel: "\u0625\u0639\u062F\u0627\u062F \u0645\u0633\u0624\u0648\u0644 \u0627\u0644\u0636\u0631\u0627\u0626\u0628", centerLabel: "\u0627\u0644\u0645\u0631\u0627\u062C\u0639 \u0627\u0644\u0642\u0627\u0646\u0648\u0646\u064A", leftLabel: "\u0627\u0644\u0645\u0641\u0648\u0636 \u0628\u0627\u0644\u062A\u0648\u0642\u064A\u0639 \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
+          /* @__PURE__ */ jsx16(ReportSignatures, { rightLabel: "\u0625\u0639\u062F\u0627\u062F \u0645\u0633\u0624\u0648\u0644 \u0627\u0644\u0636\u0631\u0627\u0626\u0628", centerLabel: "\u0627\u0644\u0645\u0631\u0627\u062C\u0639 \u0627\u0644\u0642\u0627\u0646\u0648\u0646\u064A", leftLabel: "\u0627\u0644\u0645\u0641\u0648\u0636 \u0628\u0627\u0644\u062A\u0648\u0642\u064A\u0639 \u0648\u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F" })
         ] })
       ] }) })
     ] }),
-    previewModalImage && /* @__PURE__ */ jsx11(
+    previewModalImage && /* @__PURE__ */ jsx16(
       "div",
       {
         className: "fixed inset-0 z-[150] bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150 print:hidden",
         onClick: () => setPreviewModalImage(null),
-        children: /* @__PURE__ */ jsxs9(
+        children: /* @__PURE__ */ jsxs13(
           "div",
           {
             className: "bg-white rounded-2xl shadow-2xl max-w-2xl w-full overflow-hidden border border-slate-300 animate-in zoom-in-95 duration-150",
             onClick: (e) => e.stopPropagation(),
             children: [
-              /* @__PURE__ */ jsxs9("div", { className: "p-3.5 bg-slate-900 text-white flex items-center justify-between", children: [
-                /* @__PURE__ */ jsxs9("div", { className: "flex items-center gap-2", children: [
-                  /* @__PURE__ */ jsx11(ImageIcon, { className: "w-4 h-4 text-purple-400" }),
-                  /* @__PURE__ */ jsx11("span", { className: "font-bold text-sm truncate", children: previewModalImage.name })
+              /* @__PURE__ */ jsxs13("div", { className: "p-3.5 bg-slate-900 text-white flex items-center justify-between", children: [
+                /* @__PURE__ */ jsxs13("div", { className: "flex items-center gap-2", children: [
+                  /* @__PURE__ */ jsx16(ImageIcon, { className: "w-4 h-4 text-purple-400" }),
+                  /* @__PURE__ */ jsx16("span", { className: "font-bold text-sm truncate", children: previewModalImage.name })
                 ] }),
-                /* @__PURE__ */ jsx11(
+                /* @__PURE__ */ jsx16(
                   "button",
                   {
                     type: "button",
                     onClick: () => setPreviewModalImage(null),
                     className: "p-1 rounded-lg hover:bg-white/20 text-slate-300 hover:text-white cursor-pointer",
-                    children: /* @__PURE__ */ jsx11(X2, { className: "w-5 h-5" })
+                    children: /* @__PURE__ */ jsx16(X2, { className: "w-5 h-5" })
                   }
                 )
               ] }),
-              /* @__PURE__ */ jsx11("div", { className: "p-4 bg-slate-950 flex items-center justify-center max-h-[75vh] overflow-hidden", children: /* @__PURE__ */ jsx11(
+              /* @__PURE__ */ jsx16("div", { className: "p-4 bg-slate-950 flex items-center justify-center max-h-[75vh] overflow-hidden", children: /* @__PURE__ */ jsx16(
                 "img",
                 {
                   src: previewModalImage.url,
@@ -5224,9 +7215,9 @@ var ReportsView = ({ initialReport, exportSelection }) => {
                   className: "max-h-[70vh] max-w-full object-contain rounded-lg shadow-lg"
                 }
               ) }),
-              /* @__PURE__ */ jsxs9("div", { className: "p-3 bg-slate-100 border-t border-slate-200 flex items-center justify-between text-xs", children: [
-                /* @__PURE__ */ jsx11("span", { className: "text-slate-600 font-medium", children: "\u0635\u0648\u0631\u0629 \u0645\u0635\u063A\u0631\u0629 \u0644\u0628\u0646\u062F \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u0641\u064A \u0643\u0634\u0641 \u0627\u0644\u062D\u0633\u0627\u0628" }),
-                /* @__PURE__ */ jsx11(
+              /* @__PURE__ */ jsxs13("div", { className: "p-3 bg-slate-100 border-t border-slate-200 flex items-center justify-between text-xs", children: [
+                /* @__PURE__ */ jsx16("span", { className: "text-slate-600 font-medium", children: "\u0635\u0648\u0631\u0629 \u0645\u0635\u063A\u0631\u0629 \u0644\u0628\u0646\u062F \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u0641\u064A \u0643\u0634\u0641 \u0627\u0644\u062D\u0633\u0627\u0628" }),
+                /* @__PURE__ */ jsx16(
                   "button",
                   {
                     type: "button",
@@ -5243,6 +7234,953 @@ var ReportsView = ({ initialReport, exportSelection }) => {
     )
   ] });
 };
+
+// src/components/common/ReportPdfButton.tsx
+init_reportPdfEngine();
+import { useRef as useRef8, useState as useState6 } from "react";
+import { FileDown } from "lucide-react";
+import { jsx as jsx17, jsxs as jsxs14 } from "react/jsx-runtime";
+function ReportPdfButton({ filename, selector, scope, paper = "a4", compact, numberPages, includeFormValues, className }) {
+  const [busy, setBusy] = useState6(false);
+  const running = useRef8(false);
+  const button = useRef8(null);
+  const save = async () => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    try {
+      const parent = scope ? button.current?.closest(scope) : document;
+      if (!parent) throw Error("\u0644\u0645 \u064A\u062A\u0645 \u0627\u0644\u0639\u062B\u0648\u0631 \u0639\u0644\u0649 \u0646\u0627\u0641\u0630\u0629 \u0627\u0644\u0645\u0633\u062A\u0646\u062F.");
+      const root = parent instanceof HTMLElement && parent.matches(selector) ? parent : requirePdfRoot(selector, parent);
+      const ready = await waitForStatementPrintPhotos();
+      if (!ready && !window.confirm("\u0644\u0645 \u062A\u0643\u062A\u0645\u0644 \u0628\u0639\u0636 \u0627\u0644\u0635\u0648\u0631 \u0627\u0644\u0623\u0635\u0644\u064A\u0629. \u0647\u0644 \u062A\u0631\u064A\u062F \u0627\u0644\u062D\u0641\u0638 \u0628\u0627\u0644\u0635\u0648\u0631 \u0627\u0644\u0645\u062A\u0627\u062D\u0629\u061F")) return;
+      await saveReportPdf(root, { filename, paper, compact, numberPages, includeFormValues });
+    } catch (error) {
+      console.error("Local document PDF export failed", error);
+      alert("\u062A\u0639\u0630\u0651\u0631 \u062D\u0641\u0638 PDF. \u0644\u0645 \u062A\u062A\u063A\u064A\u0631 \u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u0645\u062D\u0627\u0633\u0628\u064A\u0629. " + (error instanceof Error ? error.message : ""));
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  };
+  return /* @__PURE__ */ jsxs14(
+    "button",
+    {
+      ref: button,
+      type: "button",
+      disabled: busy,
+      onClick: () => void save(),
+      title: "\u062D\u0641\u0638 PDF \u0645\u0637\u0627\u0628\u0642 \u0644\u0625\u0639\u062F\u0627\u062F\u0627\u062A \u0627\u0644\u0637\u0628\u0627\u0639\u0629 \u0627\u0644\u062D\u0627\u0644\u064A\u0629",
+      className: className || "print:hidden inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg disabled:opacity-50",
+      children: [
+        /* @__PURE__ */ jsx17(FileDown, { className: "w-4 h-4" }),
+        busy ? "\u062C\u0627\u0631\u064D \u0625\u0646\u0634\u0627\u0621 PDF\u2026" : "\u062D\u0641\u0638 PDF"
+      ]
+    }
+  );
+}
+
+// src/components/PurchasePrintModal.tsx
+import { Printer as Printer2, X as X3, Truck as Truck3, RotateCcw } from "lucide-react";
+import { Fragment as Fragment5, jsx as jsx18, jsxs as jsxs15 } from "react/jsx-runtime";
+var PurchasePrintModal = () => {
+  const {
+    selectedPurchaseForPrint,
+    setSelectedPurchaseForPrint,
+    selectedReturnForPrint,
+    setSelectedReturnForPrint,
+    settings,
+    purchases,
+    purchaseReturns
+  } = useAccounting();
+  if (!selectedPurchaseForPrint && !selectedReturnForPrint) return null;
+  const isReturn = !!selectedReturnForPrint;
+  const data = selectedReturnForPrint && purchaseReturns.find((p) => p.id === selectedReturnForPrint.id) || selectedReturnForPrint || purchases.find((p) => p.id === selectedPurchaseForPrint?.id) || selectedPurchaseForPrint;
+  const pendingPurchase = ("returnNumber" in data ? data.returnNumber : data.invoiceNumber).startsWith("TEMP-");
+  const handlePrint = () => {
+    if (pendingPurchase) return;
+    window.print();
+  };
+  const handleClose = () => {
+    if (isReturn) {
+      setSelectedReturnForPrint(null);
+    } else {
+      setSelectedPurchaseForPrint(null);
+    }
+  };
+  const currencySymbol = data.currencySymbol || settings.currency || "\u20AA";
+  const totalInWords = tafqeet(data.totalAmount, "\u0634\u064A\u0643\u0644", "\u0623\u063A\u0648\u0631\u0629");
+  return /* @__PURE__ */ jsx18("div", { "data-pdf-document": true, className: "fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4 bg-slate-900/65 backdrop-blur-xs overflow-y-auto print:p-0 print:m-0 print:bg-white print:static print:overflow-visible print-modal-container", children: /* @__PURE__ */ jsxs15("div", { className: "bg-white rounded-xl shadow-2xl max-w-4xl w-full border border-slate-200 overflow-hidden my-auto print:shadow-none print:border-none print:max-w-none print:w-full print:rounded-none print:overflow-visible", children: [
+    /* @__PURE__ */ jsxs15("div", { className: "bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between print:hidden", children: [
+      /* @__PURE__ */ jsxs15("div", { className: "flex items-center gap-2", children: [
+        isReturn ? /* @__PURE__ */ jsx18(RotateCcw, { className: "w-5 h-5 text-amber-400" }) : /* @__PURE__ */ jsx18(Truck3, { className: "w-5 h-5 text-blue-400" }),
+        /* @__PURE__ */ jsx18("h2", { className: "font-bold text-sm", children: isReturn ? `\u0637\u0628\u0627\u0639\u0629 \u0625\u0634\u0639\u0627\u0631 \u0645\u062F\u064A\u0646 / \u0645\u0631\u062F\u0648\u062F\u0627\u062A \u0645\u0634\u062A\u0631\u064A\u0627\u062A - ${data.returnNumber}` : `\u0637\u0628\u0627\u0639\u0629 \u0641\u0627\u062A\u0648\u0631\u0629 \u062A\u0648\u0631\u064A\u062F \u0645\u0634\u062A\u0631\u064A\u0627\u062A - ${data.invoiceNumber}` })
+      ] }),
+      /* @__PURE__ */ jsxs15("div", { className: "flex items-center gap-2", children: [
+        !pendingPurchase && /* @__PURE__ */ jsx18(ReportPdfButton, { filename: documentPdfFilename(isReturn ? "\u0645\u0631\u062A\u062C\u0639 \u0645\u0634\u062A\u0631\u064A\u0627\u062A" : "\u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0634\u062A\u0631\u064A\u0627\u062A", data.returnNumber || data.invoiceNumber, data.supplierName, data.date), selector: "[data-pdf-document]", scope: "[data-pdf-document]" }),
+        /* @__PURE__ */ jsxs15(
+          "button",
+          {
+            disabled: pendingPurchase,
+            onClick: handlePrint,
+            className: "px-4 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs",
+            children: [
+              /* @__PURE__ */ jsx18(Printer2, { className: "w-4 h-4" }),
+              /* @__PURE__ */ jsx18("span", { children: "\u0637\u0628\u0627\u0639\u0629 (A4)" })
+            ]
+          }
+        ),
+        /* @__PURE__ */ jsx18(
+          "button",
+          {
+            onClick: handleClose,
+            className: "p-1.5 text-slate-400 hover:text-white rounded-lg transition-colors cursor-pointer",
+            title: "\u0625\u063A\u0644\u0627\u0642",
+            children: /* @__PURE__ */ jsx18(X3, { className: "w-5 h-5" })
+          }
+        )
+      ] })
+    ] }),
+    pendingPurchase && /* @__PURE__ */ jsx18("div", { role: "status", className: "p-3 font-bold bg-amber-50 text-amber-800 print:hidden", children: "\u0645\u062D\u0641\u0648\u0638\u0629 \u0645\u062D\u0644\u064A\u064B\u0627\u061B \u064A\u0646\u062A\u0638\u0631 \u0627\u0639\u062A\u0645\u0627\u062F \u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0631\u0633\u0645\u064A \u0642\u0628\u0644 \u0627\u0644\u0637\u0628\u0627\u0639\u0629." }),
+    /* @__PURE__ */ jsxs15("div", { className: "purchase-invoice-paper p-6 sm:p-8 space-y-5 text-slate-800 text-xs print:p-4 print:space-y-4 font-sans", dir: "rtl", children: [
+      /* @__PURE__ */ jsx18(
+        PrintHeader,
+        {
+          title: isReturn ? "\u0625\u0634\u0639\u0627\u0631 \u0645\u062F\u064A\u0646 / \u0645\u0631\u062F\u0648\u062F\u0627\u062A \u0645\u0634\u062A\u0631\u064A\u0627\u062A" : "\u0641\u0627\u062A\u0648\u0631\u0629 \u062A\u0648\u0631\u064A\u062F \u0645\u0648\u0627\u062F \u062E\u0627\u0645 \u0648\u0645\u0633\u062A\u0644\u0632\u0645\u0627\u062A",
+          subtitle: isReturn ? "Debit Note / Purchase Return" : "Purchase Invoice / Raw Materials",
+          docNumber: data.returnNumber || data.invoiceNumber,
+          docDate: data.date,
+          badge: isReturn ? "\u0645\u0631\u062F\u0648\u062F\u0627\u062A \u0645\u0634\u062A\u0631\u064A\u0627\u062A" : "\u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0634\u062A\u0631\u064A\u0627\u062A",
+          extraMeta: /* @__PURE__ */ jsxs15("div", { children: [
+            /* @__PURE__ */ jsx18("span", { className: "text-slate-400", children: "\u0627\u0644\u0639\u0645\u0644\u0629: " }),
+            /* @__PURE__ */ jsxs15("span", { children: [
+              data.currency || "ILS",
+              " (",
+              currencySymbol,
+              ")"
+            ] }),
+            data.exchangeRate && data.exchangeRate !== 1 && /* @__PURE__ */ jsxs15("div", { children: [
+              "\u0633\u0639\u0631 \u0627\u0644\u0635\u0631\u0641: ",
+              data.exchangeRate
+            ] })
+          ] })
+        }
+      ),
+      data.warehouseName && /* @__PURE__ */ jsxs15("div", { className: "border border-slate-200 rounded px-3 py-2", children: [
+        "\u0627\u0644\u0641\u0631\u0639: ",
+        data.branchName,
+        " \u2014 \u0627\u0644\u0645\u0633\u062A\u0648\u062F\u0639: ",
+        data.warehouseName
+      ] }),
+      /* @__PURE__ */ jsxs15("div", { className: "bg-slate-50 p-3 rounded-lg border border-slate-200 grid grid-cols-2 sm:grid-cols-3 gap-3", children: [
+        /* @__PURE__ */ jsxs15("div", { children: [
+          /* @__PURE__ */ jsxs15("span", { className: "text-[9px] text-slate-400 font-light font-semibold block", children: [
+            data.counterpartyType === "employee" ? "\u0627\u0644\u0645\u0648\u0638\u0641" : data.counterpartyType === "customer" ? "\u0627\u0644\u0639\u0645\u064A\u0644" : "\u0627\u0644\u0645\u0648\u0631\u062F / \u0627\u0644\u062C\u0647\u0629 \u0627\u0644\u0645\u0648\u0631\u062F\u0629",
+            ":"
+          ] }),
+          /* @__PURE__ */ jsx18("span", { className: "font-bold text-slate-900 text-xs", children: data.supplierName })
+        ] }),
+        isReturn ? /* @__PURE__ */ jsxs15(Fragment5, { children: [
+          /* @__PURE__ */ jsxs15("div", { children: [
+            /* @__PURE__ */ jsx18("span", { className: "text-[9px] text-slate-400 font-light font-semibold block", children: "\u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u0627\u0644\u0623\u0635\u0644\u064A\u0629 \u0627\u0644\u0645\u0631\u062C\u0639\u064A\u0629:" }),
+            /* @__PURE__ */ jsx18("span", { className: "font-mono text-slate-800", children: data.purchaseInvoiceNumber || "\u0634\u0631\u0627\u0621 \u0645\u0628\u0627\u0634\u0631" })
+          ] }),
+          /* @__PURE__ */ jsxs15("div", { children: [
+            /* @__PURE__ */ jsx18("span", { className: "text-[9px] text-slate-400 font-light font-semibold block", children: "\u0637\u0631\u064A\u0642\u0629 \u0627\u0644\u062A\u0633\u0648\u064A\u0629:" }),
+            /* @__PURE__ */ jsx18("span", { className: "font-semibold text-slate-800", children: ["cash_refund", "bank_refund"].includes(data.settlementType) ? "\u0627\u0633\u062A\u0631\u062F\u0627\u062F \u0646\u0642\u062F\u064A / \u0628\u0646\u0643\u064A" : "\u062A\u0633\u0648\u064A\u0629 \u0639\u0644\u0649 \u062D\u0633\u0627\u0628 \u0627\u0644\u0637\u0631\u0641" })
+          ] })
+        ] }) : /* @__PURE__ */ jsxs15(Fragment5, { children: [
+          /* @__PURE__ */ jsxs15("div", { children: [
+            /* @__PURE__ */ jsx18("span", { className: "text-[9px] text-slate-400 font-light font-semibold block", children: "\u0637\u0631\u064A\u0642\u0629 \u0627\u0644\u0633\u062F\u0627\u062F \u0627\u0644\u0645\u0639\u062A\u0645\u062F\u0629:" }),
+            /* @__PURE__ */ jsx18("span", { className: "font-semibold text-slate-800", children: data.paymentMethod === "cash" ? "\u0646\u0642\u062F\u0627\u064B \u0645\u0646 \u0627\u0644\u0635\u0646\u062F\u0648\u0642" : data.paymentMethod === "bank_transfer" ? "\u062A\u062D\u0648\u064A\u0644 \u0628\u0646\u0643\u064A" : "\u0622\u062C\u0644 \u0639\u0644\u0649 \u0627\u0644\u062D\u0633\u0627\u0628" })
+          ] }),
+          /* @__PURE__ */ jsxs15("div", { children: [
+            /* @__PURE__ */ jsx18("span", { className: "text-[9px] text-slate-400 font-light font-semibold block", children: "\u062D\u0627\u0644\u0629 \u0627\u0644\u062F\u0641\u0639:" }),
+            /* @__PURE__ */ jsx18("span", { className: "font-semibold text-slate-800", children: data.paidAmount >= data.totalAmount ? "\u0645\u0633\u062F\u062F\u0629 \u0628\u0627\u0644\u0643\u0627\u0645\u0644" : data.paidAmount > 0 ? `\u0645\u062F\u0641\u0648\u0639 \u062C\u0632\u0626\u064A (${data.paidAmount} ${currencySymbol})` : "\u0622\u062C\u0644\u0629" })
+          ] })
+        ] })
+      ] }),
+      /* @__PURE__ */ jsx18("div", { className: "border border-slate-200 rounded-lg overflow-hidden", children: /* @__PURE__ */ jsxs15("table", { className: "w-full text-right border-collapse text-xs", children: [
+        /* @__PURE__ */ jsx18("thead", { children: /* @__PURE__ */ jsxs15("tr", { className: "bg-slate-100 text-slate-800 font-bold border-b border-slate-200", children: [
+          /* @__PURE__ */ jsx18("th", { className: "py-2 px-3 w-10 text-center", children: "\u0645" }),
+          /* @__PURE__ */ jsx18("th", { className: "py-2 px-3", children: "\u0628\u064A\u0627\u0646 \u0627\u0644\u0635\u0646\u0641 \u0648\u0627\u0644\u0645\u0648\u0627\u0635\u0641\u0627\u062A" }),
+          /* @__PURE__ */ jsx18("th", { className: "py-2 px-3 w-24 text-center font-mono", children: "\u0627\u0644\u0643\u0645\u064A\u0629" }),
+          /* @__PURE__ */ jsxs15("th", { className: "py-2 px-3 w-28 text-left font-mono", children: [
+            "\u0633\u0639\u0631 \u0627\u0644\u0648\u062D\u062F\u0629 (",
+            currencySymbol,
+            ")"
+          ] }),
+          /* @__PURE__ */ jsxs15("th", { className: "py-2 px-3 w-28 text-left font-mono", children: [
+            "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A (",
+            currencySymbol,
+            ")"
+          ] })
+        ] }) }),
+        /* @__PURE__ */ jsx18("tbody", { className: "divide-y divide-slate-200 text-slate-700", children: data.items.map((it, idx) => /* @__PURE__ */ jsxs15("tr", { className: "hover:bg-slate-50", children: [
+          /* @__PURE__ */ jsx18("td", { className: "py-2 px-3 text-center font-mono text-[11px] text-slate-400", children: idx + 1 }),
+          /* @__PURE__ */ jsx18("td", { className: "py-2 px-3 font-semibold text-slate-900", children: it.itemName }),
+          /* @__PURE__ */ jsx18("td", { className: "py-2 px-3 text-center font-mono font-bold text-slate-800", children: it.quantity }),
+          /* @__PURE__ */ jsx18("td", { className: "py-2 px-3 text-left font-mono", children: it.unitPrice.toFixed(2) }),
+          /* @__PURE__ */ jsx18("td", { className: "py-2 px-3 text-left font-mono font-bold text-slate-900", children: it.total.toFixed(2) })
+        ] }, idx)) })
+      ] }) }),
+      /* @__PURE__ */ jsxs15("div", { className: "flex flex-col sm:flex-row justify-between items-start gap-4", children: [
+        /* @__PURE__ */ jsxs15("div", { className: "flex-1 space-y-1 bg-slate-50 p-3 rounded-lg border border-slate-200 w-full sm:w-auto", children: [
+          /* @__PURE__ */ jsx18("span", { className: "font-bold text-slate-700 text-xs block", children: "\u0627\u0644\u0645\u0628\u0644\u063A \u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0643\u062A\u0627\u0628\u0629\u064B:" }),
+          /* @__PURE__ */ jsx18("p", { className: "font-medium text-slate-800 bg-white p-2 rounded border border-slate-200 text-xs", children: totalInWords }),
+          data.notes && /* @__PURE__ */ jsxs15("p", { className: "text-[10px] text-slate-400 font-light pt-1", children: [
+            /* @__PURE__ */ jsx18("strong", { children: "\u0645\u0644\u0627\u062D\u0638\u0627\u062A:" }),
+            " ",
+            data.notes
+          ] })
+        ] }),
+        /* @__PURE__ */ jsxs15("div", { className: "w-full sm:w-64 space-y-1.5 bg-slate-50 p-3 rounded-lg border border-slate-200 font-mono text-xs", children: [
+          /* @__PURE__ */ jsxs15("div", { className: "flex justify-between text-slate-600", children: [
+            /* @__PURE__ */ jsx18("span", { children: "\u0627\u0644\u0645\u062C\u0645\u0648\u0639 \u0627\u0644\u0641\u0631\u0639\u064A:" }),
+            /* @__PURE__ */ jsxs15("span", { className: "font-bold", children: [
+              data.subtotal.toFixed(2),
+              " ",
+              currencySymbol
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxs15("div", { className: "flex justify-between text-slate-600", children: [
+            /* @__PURE__ */ jsxs15("span", { children: [
+              "\u0636\u0631\u064A\u0628\u0629 \u0627\u0644\u0642\u064A\u0645\u0629 \u0627\u0644\u0645\u0636\u0627\u0641\u0629 (",
+              data.taxRate || settings.vatRate,
+              "%):"
+            ] }),
+            /* @__PURE__ */ jsxs15("span", { className: "font-bold", children: [
+              data.taxAmount.toFixed(2),
+              " ",
+              currencySymbol
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxs15("div", { className: "flex justify-between text-slate-900 font-black pt-1.5 border-t border-slate-300 text-sm", children: [
+            /* @__PURE__ */ jsx18("span", { children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0646\u0647\u0627\u0626\u064A:" }),
+            /* @__PURE__ */ jsxs15("span", { className: "text-blue-700", children: [
+              data.totalAmount.toFixed(2),
+              " ",
+              currencySymbol
+            ] })
+          ] }),
+          !isReturn && data.paidAmount !== void 0 && /* @__PURE__ */ jsxs15(Fragment5, { children: [
+            /* @__PURE__ */ jsxs15("div", { className: "flex justify-between text-emerald-700 pt-1 border-t border-slate-200 text-xs", children: [
+              /* @__PURE__ */ jsx18("span", { children: "\u0627\u0644\u0645\u0628\u0644\u063A \u0627\u0644\u0645\u0633\u062F\u062F:" }),
+              /* @__PURE__ */ jsxs15("span", { children: [
+                data.paidAmount.toFixed(2),
+                " ",
+                currencySymbol
+              ] })
+            ] }),
+            /* @__PURE__ */ jsxs15("div", { className: "flex justify-between text-amber-800 font-bold text-xs", children: [
+              /* @__PURE__ */ jsx18("span", { children: "\u0627\u0644\u0645\u062A\u0628\u0642\u064A \u0644\u0644\u0637\u0631\u0641:" }),
+              /* @__PURE__ */ jsxs15("span", { children: [
+                (data.totalAmount - data.paidAmount).toFixed(2),
+                " ",
+                currencySymbol
+              ] })
+            ] })
+          ] })
+        ] })
+      ] }),
+      /* @__PURE__ */ jsxs15("div", { "data-invoice-footer": true, className: "purchase-invoice-signatures mt-8 pt-6 border-t border-slate-300 grid grid-cols-4 gap-4 text-center text-xs", children: [
+        /* @__PURE__ */ jsxs15("div", { className: "space-y-2", children: [
+          /* @__PURE__ */ jsx18("span", { className: "font-bold text-slate-700 block", children: "\u0623\u0645\u064A\u0646 \u0627\u0644\u0645\u0633\u062A\u0648\u062F\u0639" }),
+          /* @__PURE__ */ jsx18("div", { className: "h-16 flex items-end justify-center", children: /* @__PURE__ */ jsx18("div", { className: "border-b border-dashed border-slate-400 w-24 mx-auto" }) })
+        ] }),
+        /* @__PURE__ */ jsxs15("div", { className: "report-stamp-column space-y-2", children: [
+          /* @__PURE__ */ jsx18("span", { className: "report-stamp-label font-bold text-slate-700 block", children: "\u0627\u0644\u062E\u062A\u0645 \u0627\u0644\u0631\u0633\u0645\u064A" }),
+          settings.stampUrl ? /* @__PURE__ */ jsx18("div", { className: "report-stamp-art min-h-[4.2cm] flex items-center justify-center", children: /* @__PURE__ */ jsx18(OfficialStamp, {}) }) : /* @__PURE__ */ jsx18("div", { className: "h-16 flex items-end justify-center", children: /* @__PURE__ */ jsx18("div", { className: "border-b border-dashed border-slate-400 w-24 mx-auto" }) })
+        ] }),
+        /* @__PURE__ */ jsxs15("div", { className: "space-y-2", children: [
+          /* @__PURE__ */ jsx18("span", { className: "font-bold text-slate-700 block", children: "\u062A\u0648\u0642\u064A\u0639 \u0627\u0644\u0625\u062F\u0627\u0631\u0629 / \u0627\u0644\u0645\u062D\u0627\u0633\u0628" }),
+          settings.signatureUrl ? /* @__PURE__ */ jsx18("div", { className: "h-16 flex items-end justify-center", children: /* @__PURE__ */ jsx18("img", { src: settings.signatureUrl, alt: "Signature", className: "max-h-full object-contain mix-blend-multiply opacity-80" }) }) : /* @__PURE__ */ jsx18("div", { className: "h-16 flex items-end justify-center", children: /* @__PURE__ */ jsx18("div", { className: "border-b border-dashed border-slate-400 w-24 mx-auto" }) })
+        ] }),
+        /* @__PURE__ */ jsxs15("div", { className: "space-y-2", children: [
+          /* @__PURE__ */ jsx18("span", { className: "font-bold text-slate-700 block", children: "\u0627\u0644\u0637\u0631\u0641 \u0627\u0644\u0645\u062D\u0627\u0633\u0628\u064A" }),
+          /* @__PURE__ */ jsx18("div", { className: "h-16 flex items-end justify-center", children: /* @__PURE__ */ jsx18("div", { className: "border-b border-dashed border-slate-400 w-24 mx-auto" }) })
+        ] })
+      ] })
+    ] })
+  ] }) });
+};
+
+// src/components/common/EntitySelect.tsx
+import React11, { useMemo as useMemo3 } from "react";
+import { jsx as jsx19 } from "react/jsx-runtime";
+
+// src/components/SalesReturnsView.tsx
+import React12, { useState as useState7, useMemo as useMemo4 } from "react";
+import {
+  RotateCcw as RotateCcw2,
+  Plus as Plus2,
+  Search as Search3,
+  Printer as Printer3,
+  Trash2,
+  CheckCircle2,
+  X as X4,
+  Package as Package2,
+  Filter as Filter2
+} from "lucide-react";
+import { jsx as jsx20, jsxs as jsxs16 } from "react/jsx-runtime";
+var SalesReturnPrintModal = () => {
+  const { selectedSalesReturnForPrint: selection, setSelectedSalesReturnForPrint, salesReturns, settings, currentUser } = useAccounting();
+  const selectedSalesReturnForPrint = salesReturns.find((r) => r.id === selection?.id) || selection;
+  if (!selectedSalesReturnForPrint) return null;
+  const pending2 = selectedSalesReturnForPrint.returnNumber.startsWith("TEMP-");
+  return /* @__PURE__ */ jsx20("div", { "data-pdf-document": true, className: "fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto print:p-0 print:bg-white print:static print:h-auto", children: /* @__PURE__ */ jsxs16("div", { className: "bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col max-h-[92vh] print:max-h-none print:shadow-none print:border-none print:w-full", children: [
+    /* @__PURE__ */ jsxs16("div", { className: "bg-slate-900 text-white px-5 py-3 flex items-center justify-between print:hidden", children: [
+      /* @__PURE__ */ jsxs16("div", { className: "flex items-center gap-2", children: [
+        /* @__PURE__ */ jsx20(RotateCcw2, { className: "w-5 h-5 text-rose-400" }),
+        /* @__PURE__ */ jsx20("h3", { className: "font-bold text-sm", children: "\u0645\u0639\u0627\u064A\u0646\u0629 \u0648\u0637\u0628\u0627\u0639\u0629 \u0625\u0634\u0639\u0627\u0631 \u062F\u0627\u0626\u0646 \u0636\u0631\u064A\u0628\u064A (\u0645\u0631\u062A\u062C\u0639 \u0645\u0628\u064A\u0639\u0627\u062A)" }),
+        /* @__PURE__ */ jsx20("span", { className: "font-mono text-xs bg-slate-800 text-slate-200 px-2 py-0.5 rounded border border-slate-700", children: selectedSalesReturnForPrint.returnNumber })
+      ] }),
+      /* @__PURE__ */ jsxs16("div", { className: "flex items-center gap-2", children: [
+        !pending2 && /* @__PURE__ */ jsx20(ReportPdfButton, { filename: documentPdfFilename("\u0645\u0631\u062A\u062C\u0639 \u0645\u0628\u064A\u0639\u0627\u062A", selectedSalesReturnForPrint.returnNumber, selectedSalesReturnForPrint.customerName, selectedSalesReturnForPrint.date), selector: "[data-pdf-document]", scope: "[data-pdf-document]" }),
+        /* @__PURE__ */ jsxs16(
+          "button",
+          {
+            disabled: pending2,
+            onClick: () => {
+              if (!pending2) window.print();
+            },
+            className: "bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer",
+            children: [
+              /* @__PURE__ */ jsx20(Printer3, { className: "w-4 h-4" }),
+              /* @__PURE__ */ jsx20("span", { children: "\u0637\u0628\u0627\u0639\u0629 \u0627\u0644\u0625\u0634\u0639\u0627\u0631" })
+            ]
+          }
+        ),
+        /* @__PURE__ */ jsx20(
+          "button",
+          {
+            onClick: () => setSelectedSalesReturnForPrint(null),
+            className: "text-slate-400 hover:text-white p-1",
+            children: /* @__PURE__ */ jsx20(X4, { className: "w-5 h-5" })
+          }
+        )
+      ] })
+    ] }),
+    /* @__PURE__ */ jsxs16("div", { className: "sales-return-print-paper p-8 space-y-6 text-slate-800 print:p-6 overflow-y-auto font-sans", dir: "rtl", children: [
+      /* @__PURE__ */ jsx20(
+        PrintHeader,
+        {
+          title: "\u0625\u0634\u0639\u0627\u0631 \u062F\u0627\u0626\u0646 \u0636\u0631\u064A\u0628\u064A / \u0645\u0631\u062F\u0648\u062F\u0627\u062A \u0645\u0628\u064A\u0639\u0627\u062A",
+          subtitle: "Tax Credit Note - Sales Return",
+          docNumber: selectedSalesReturnForPrint.returnNumber,
+          docDate: selectedSalesReturnForPrint.date,
+          badge: pending2 ? "\u0628\u0627\u0646\u062A\u0638\u0627\u0631 \u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0631\u0633\u0645\u064A" : "\u0625\u0634\u0639\u0627\u0631 \u062F\u0627\u0626\u0646 \u0636\u0631\u064A\u0628\u064A \u0645\u0639\u062A\u0645\u062F"
+        }
+      ),
+      /* @__PURE__ */ jsxs16("div", { className: "grid grid-cols-2 gap-4 bg-slate-50 p-3.5 rounded-lg border border-slate-200 text-xs", children: [
+        /* @__PURE__ */ jsxs16("div", { children: [
+          /* @__PURE__ */ jsx20("span", { className: "text-slate-400 block text-[10px]", children: "\u0627\u0644\u0645\u0633\u062A\u0641\u064A\u062F / \u0627\u0644\u0639\u0645\u064A\u0644:" }),
+          /* @__PURE__ */ jsx20("strong", { className: "text-slate-900 text-sm", children: selectedSalesReturnForPrint.customerName })
+        ] }),
+        /* @__PURE__ */ jsxs16("div", { children: [
+          /* @__PURE__ */ jsx20("span", { className: "text-slate-400 block text-[10px]", children: "\u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u0627\u0644\u0645\u0631\u062C\u0639\u064A\u0629:" }),
+          /* @__PURE__ */ jsx20("strong", { className: "text-slate-900 font-mono", children: selectedSalesReturnForPrint.invoiceNumber ? `#${selectedSalesReturnForPrint.invoiceNumber}` : "\u0645\u0631\u062A\u062C\u0639 \u0628\u0636\u0627\u0639\u0629 \u0645\u0628\u0627\u0634\u0631" })
+        ] }),
+        /* @__PURE__ */ jsxs16("div", { children: [
+          /* @__PURE__ */ jsx20("span", { className: "text-slate-400 block text-[10px]", children: "\u0646\u0648\u0639 \u062A\u0633\u0648\u064A\u0629 \u0627\u0644\u0625\u0631\u062C\u0627\u0639:" }),
+          /* @__PURE__ */ jsx20("span", { className: "font-medium text-slate-800", children: selectedSalesReturnForPrint.settlementType === "credit_balance" ? "\u0642\u064A\u062F \u0643\u0631\u0635\u064A\u062F \u062F\u0627\u0626\u0646 \u0641\u064A \u062D\u0633\u0627\u0628 \u0627\u0644\u0639\u0645\u064A\u0644" : selectedSalesReturnForPrint.settlementType === "cash_refund" ? "\u0627\u0633\u062A\u0631\u062F\u0627\u062F \u0646\u0642\u062F\u064A \u0641\u0648\u0631\u064A" : "\u062A\u062D\u0648\u064A\u0644 \u0628\u0646\u0643\u064A \u0645\u0633\u062A\u0631\u062F" })
+        ] }),
+        /* @__PURE__ */ jsxs16("div", { children: [
+          /* @__PURE__ */ jsx20("span", { className: "text-slate-400 block text-[10px]", children: "\u0627\u0644\u0641\u0631\u0639 \u0648\u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645:" }),
+          /* @__PURE__ */ jsx20("span", { className: "text-slate-700", children: currentUser?.fullName || "\u0627\u0644\u0643\u0627\u0634\u064A\u0631" })
+        ] })
+      ] }),
+      /* @__PURE__ */ jsx20("div", { className: "border border-slate-200 rounded-lg overflow-hidden", children: /* @__PURE__ */ jsxs16("table", { className: "w-full text-right text-xs", children: [
+        /* @__PURE__ */ jsx20("thead", { className: "bg-slate-100 text-slate-700 font-bold border-b border-slate-200", children: /* @__PURE__ */ jsxs16("tr", { children: [
+          /* @__PURE__ */ jsx20("th", { className: "p-2.5", children: "\u0645" }),
+          /* @__PURE__ */ jsx20("th", { className: "p-2.5", children: "\u0627\u0644\u0635\u0646\u0641 / \u0627\u0644\u0628\u064A\u0627\u0646 \u0627\u0644\u0645\u0631\u062A\u062C\u0639" }),
+          /* @__PURE__ */ jsx20("th", { className: "p-2.5 text-center", children: "\u0627\u0644\u0643\u0645\u064A\u0629" }),
+          /* @__PURE__ */ jsx20("th", { className: "p-2.5 text-left", children: "\u0633\u0639\u0631 \u0627\u0644\u0648\u062D\u062F\u0629" }),
+          /* @__PURE__ */ jsx20("th", { className: "p-2.5 text-left", children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0635\u0627\u0641\u064A" }),
+          /* @__PURE__ */ jsx20("th", { className: "p-2.5", children: "\u0633\u0628\u0628 \u0627\u0644\u0625\u0631\u062C\u0627\u0639" })
+        ] }) }),
+        /* @__PURE__ */ jsx20("tbody", { className: "divide-y divide-slate-100", children: selectedSalesReturnForPrint.items?.map((it, idx) => /* @__PURE__ */ jsxs16("tr", { children: [
+          /* @__PURE__ */ jsx20("td", { className: "p-2.5 text-slate-500 font-mono", children: idx + 1 }),
+          /* @__PURE__ */ jsx20("td", { className: "p-2.5 font-semibold text-slate-800", children: it.itemName }),
+          /* @__PURE__ */ jsx20("td", { className: "p-2.5 text-center font-mono font-bold", children: it.quantity }),
+          /* @__PURE__ */ jsx20("td", { className: "p-2.5 text-left font-mono", children: it.unitPrice.toFixed(2) }),
+          /* @__PURE__ */ jsx20("td", { className: "p-2.5 text-left font-mono font-bold", children: it.total.toFixed(2) }),
+          /* @__PURE__ */ jsx20("td", { className: "p-2.5 text-slate-500 text-[11px]", children: it.reason || "-" })
+        ] }, idx)) })
+      ] }) }),
+      /* @__PURE__ */ jsx20("div", { className: "flex justify-end", children: /* @__PURE__ */ jsxs16("div", { className: "w-72 bg-slate-50 p-4 rounded-lg border border-slate-200 space-y-2 text-xs", children: [
+        /* @__PURE__ */ jsxs16("div", { className: "flex justify-between text-slate-600", children: [
+          /* @__PURE__ */ jsx20("span", { children: "\u0627\u0644\u0645\u062C\u0645\u0648\u0639 \u0627\u0644\u0635\u0627\u0641\u064A:" }),
+          /* @__PURE__ */ jsxs16("span", { className: "font-mono font-bold", children: [
+            selectedSalesReturnForPrint.subtotal.toFixed(2),
+            " ",
+            settings.currency
+          ] })
+        ] }),
+        /* @__PURE__ */ jsxs16("div", { className: "flex justify-between text-slate-600", children: [
+          /* @__PURE__ */ jsxs16("span", { children: [
+            "\u0636\u0631\u064A\u0628\u0629 \u0627\u0644\u0642\u064A\u0645\u0629 \u0627\u0644\u0645\u0636\u0627\u0641\u0629 (",
+            selectedSalesReturnForPrint.taxRate,
+            "%):"
+          ] }),
+          /* @__PURE__ */ jsxs16("span", { className: "font-mono font-bold", children: [
+            selectedSalesReturnForPrint.taxAmount.toFixed(2),
+            " ",
+            settings.currency
+          ] })
+        ] }),
+        /* @__PURE__ */ jsxs16("div", { className: "border-t border-slate-300 pt-2 flex justify-between font-bold text-sm text-slate-900", children: [
+          /* @__PURE__ */ jsx20("span", { children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0633\u062A\u062D\u0642 \u0644\u0644\u062F\u0627\u0626\u0646:" }),
+          /* @__PURE__ */ jsxs16("span", { className: "font-mono text-rose-700", children: [
+            selectedSalesReturnForPrint.totalAmount.toFixed(2),
+            " ",
+            settings.currency
+          ] })
+        ] })
+      ] }) }),
+      /* @__PURE__ */ jsxs16("div", { className: "bg-slate-50 p-2.5 rounded border border-slate-200 text-xs", children: [
+        /* @__PURE__ */ jsx20("span", { className: "text-slate-500", children: "\u0627\u0644\u0645\u0628\u0644\u063A \u0643\u062A\u0627\u0628\u0629\u064B: " }),
+        /* @__PURE__ */ jsx20("strong", { className: "text-slate-800", children: tafqeet(selectedSalesReturnForPrint.totalAmount, settings.currency || "\u0631\u064A\u0627\u0644 \u0633\u0639\u0648\u062F\u064A", "\u0647\u0644\u0644\u0629") })
+      ] }),
+      selectedSalesReturnForPrint.notes && /* @__PURE__ */ jsxs16("div", { className: "text-xs text-slate-600", children: [
+        /* @__PURE__ */ jsx20("span", { className: "font-semibold", children: "\u0645\u0644\u0627\u062D\u0638\u0627\u062A: " }),
+        /* @__PURE__ */ jsx20("span", { children: selectedSalesReturnForPrint.notes })
+      ] }),
+      /* @__PURE__ */ jsxs16("div", { className: "grid grid-cols-3 gap-8 pt-8 text-center text-xs text-slate-600 border-t border-slate-200", children: [
+        /* @__PURE__ */ jsxs16("div", { children: [
+          /* @__PURE__ */ jsx20("span", { className: "block font-semibold mb-8", children: "\u0627\u0644\u0645\u062D\u0627\u0633\u0628 / \u0627\u0644\u0643\u0627\u0634\u064A\u0631" }),
+          /* @__PURE__ */ jsx20("span", { className: "border-t border-slate-400 block pt-1", children: "\u0627\u0644\u062A\u0648\u0642\u064A\u0639: ....................." })
+        ] }),
+        /* @__PURE__ */ jsxs16("div", { children: [
+          /* @__PURE__ */ jsx20("span", { className: "block font-semibold mb-8", children: "\u0623\u0645\u064A\u0646 \u0627\u0644\u0645\u0633\u062A\u0648\u062F\u0639" }),
+          /* @__PURE__ */ jsx20("span", { className: "border-t border-slate-400 block pt-1", children: "\u0627\u0633\u062A\u0644\u0627\u0645 \u0627\u0644\u0628\u0636\u0627\u0639\u0629: ....................." })
+        ] }),
+        /* @__PURE__ */ jsxs16("div", { children: [
+          /* @__PURE__ */ jsx20("span", { className: "block font-semibold mb-8", children: "\u0627\u0644\u0639\u0645\u064A\u0644 / \u0627\u0644\u0645\u0633\u062A\u0644\u0645" }),
+          /* @__PURE__ */ jsx20("span", { className: "border-t border-slate-400 block pt-1", children: "\u0627\u0644\u062A\u0648\u0642\u064A\u0639: ....................." })
+        ] })
+      ] })
+    ] })
+  ] }) });
+};
+
+// src/components/VoucherPrintModal.tsx
+init_reportPdfEngine();
+
+// src/utils/voucherOutputAfterSave.ts
+var pending = null;
+function consumePostedVoucherOutput(id) {
+  if (!pending || pending.id !== id) return null;
+  const value = pending;
+  pending = null;
+  return Date.now() - value.createdAt <= 12e4 ? value.action : null;
+}
+
+// src/components/VoucherPrintModal.tsx
+import { useEffect as useEffect7, useState as useState8 } from "react";
+import { Printer as Printer4, X as X5, Receipt as Receipt2 } from "lucide-react";
+import { jsx as jsx21, jsxs as jsxs17 } from "react/jsx-runtime";
+var VoucherPrintModal = () => {
+  const { selectedVoucherForPrint, setSelectedVoucherForPrint, settings, treasuries, parties, vouchers } = useAccounting();
+  const [outputError, setOutputError] = useState8("");
+  const voucherId = selectedVoucherForPrint?.id;
+  useEffect7(() => {
+    setOutputError("");
+    if (!voucherId) return;
+    const action = consumePostedVoucherOutput(voucherId);
+    if (!action || action === "preview") return;
+    let cancelled = false;
+    const renderOutput = async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+      if (cancelled) return;
+      const root = requirePdfRoot(".voucher-print-sheets", document);
+      if (action === "print") {
+        await printReportSurface(root);
+        return;
+      }
+      const confirmed = selectedVoucherForPrint;
+      if (!confirmed || confirmed.id !== voucherId) throw Error("PRINT_VOUCHER_CHANGED");
+      if (!await waitForStatementPrintPhotos())
+        throw Error("\u0644\u0645 \u062A\u0643\u062A\u0645\u0644 \u0635\u0648\u0631 \u0627\u0644\u0645\u0633\u062A\u0646\u062F. \u064A\u0645\u0643\u0646\u0643 \u062D\u0641\u0638 PDF \u0645\u0646 \u0632\u0631 \u0627\u0644\u0645\u0639\u0627\u064A\u0646\u0629.");
+      await saveReportPdf(root, {
+        filename: documentPdfFilename(
+          confirmed.type === "payment" ? "\u0633\u0646\u062F \u0635\u0631\u0641" : "\u0633\u0646\u062F \u0642\u0628\u0636",
+          displayVoucherNumber(confirmed, vouchers),
+          void 0,
+          confirmed.date
+        ),
+        paper: "a4"
+      });
+    };
+    void renderOutput().catch((error) => {
+      if (cancelled) return;
+      console.error("Voucher already posted; output failed", error);
+      setOutputError("\u062A\u0645 \u0627\u0639\u062A\u0645\u0627\u062F \u0627\u0644\u0633\u0646\u062F \u0645\u062D\u0627\u0633\u0628\u064A\u064B\u0627\u060C \u0644\u0643\u0646 \u0625\u062E\u0631\u0627\u062C " + (action === "pdf" ? "PDF" : "\u0627\u0644\u0637\u0628\u0627\u0639\u0629") + " \u0644\u0645 \u064A\u0643\u062A\u0645\u0644. \u0627\u0633\u062A\u062E\u062F\u0645 \u0632\u0631 \u0627\u0644\u0637\u0628\u0627\u0639\u0629 \u0623\u0648 \u062D\u0641\u0638 PDF \u0647\u0646\u0627 \u062F\u0648\u0646 \u0625\u0639\u0627\u062F\u0629 \u062D\u0641\u0638 \u0627\u0644\u0639\u0645\u0644\u064A\u0629.");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [voucherId]);
+  if (!selectedVoucherForPrint) return null;
+  const voucher = selectedVoucherForPrint;
+  const isPayment = voucher.type === "payment";
+  const party = parties.find((p) => p.id === voucher.partyId);
+  const treasury = treasuries.find((t) => t.accountCode === voucher.accountCode || t.accountCode === voucher.treasuryAccountCode);
+  const treasuryName2 = treasury?.name || (voucher.paymentMethod === "cash" ? "\u0627\u0644\u0635\u0646\u062F\u0648\u0642 \u0627\u0644\u0631\u0626\u064A\u0633\u064A" : "\u0627\u0644\u062D\u0633\u0627\u0628 \u0627\u0644\u0628\u0646\u0643\u064A");
+  const voucherNote = voucher.description?.trim() || "";
+  const receiptNote = (voucher.paymentNotes || voucher.transferReference || "").trim();
+  const paymentDetailNote = isPayment ? String(voucher.paymentNotes || "").trim() : receiptNote;
+  const receiptPaymentLabel = voucher.paymentMethod === "cash" ? "\u0646\u0642\u062F\u0627\u064B" : voucher.paymentMethod === "cheque" ? `\u0634\u064A\u0643 \u0639\u0644\u0649 (${treasuryName2})` : `\u062D\u0648\u0627\u0644\u0629 \u0639\u0644\u0649 (${treasuryName2})`;
+  const getCurrencyNames = (currCode) => {
+    switch (currCode) {
+      case "USD":
+        return { name: "\u062F\u0648\u0644\u0627\u0631 \u0623\u0645\u0631\u064A\u0643\u064A", frac: "\u0633\u0646\u062A" };
+      case "JOD":
+        return { name: "\u062F\u064A\u0646\u0627\u0631 \u0623\u0631\u062F\u0646\u064A", frac: "\u0641\u0644\u0633" };
+      case "EUR":
+        return { name: "\u064A\u0648\u0631\u0648", frac: "\u0633\u0646\u062A" };
+      case "SAR":
+        return { name: "\u0631\u064A\u0627\u0644 \u0633\u0639\u0648\u062F\u064A", frac: "\u0647\u0644\u0644\u0629" };
+      case "EGP":
+        return { name: "\u062C\u0646\u064A\u0647 \u0645\u0635\u0631\u064A", frac: "\u0642\u0631\u0634" };
+      case "ILS":
+      default:
+        return { name: "\u0634\u064A\u0643\u0644", frac: "\u0623\u063A\u0648\u0631\u0629" };
+    }
+  };
+  const { name: currName, frac: fracName } = getCurrencyNames(voucher.currency || settings.baseCurrencyCode);
+  const amountWords = tafqeet(voucher.amount, currName, fracName);
+  const handlePrint = () => {
+    void (async () => {
+      await printReportSurface(requirePdfRoot(".voucher-print-sheets", document));
+    })().catch((error) => alert("\u062A\u0639\u0630\u0651\u0631\u062A \u0627\u0644\u0637\u0628\u0627\u0639\u0629: " + (error instanceof Error ? error.message : String(error))));
+  };
+  const getPaymentMethodLabel = (method) => {
+    switch (method) {
+      case "cash":
+        return "\u0646\u0642\u062F\u0627\u064B";
+      case "bank_transfer":
+        return "\u062A\u062D\u0648\u064A\u0644 \u0628\u0646\u0643\u064A / \u0625\u064A\u062F\u0627\u0639";
+      case "cheque":
+        return "\u0634\u064A\u0643 \u0645\u0635\u0631\u0641\u064A";
+      default:
+        return method;
+    }
+  };
+  const formattedDate = (() => {
+    if (!voucher.date) return (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
+    const parts = voucher.date.split("-");
+    if (parts.length === 3) {
+      return `${parts[0]} / ${parts[1]} / ${parts[2]}`;
+    }
+    return voucher.date;
+  })();
+  const receiptHeaderDate = /^\d{4}-\d{2}-\d{2}$/.test(voucher.date || "") ? `${voucher.date.slice(8, 10)}/${voucher.date.slice(5, 7)}/${voucher.date.slice(0, 4)}` : formattedDate;
+  const partyDisplayName = (() => {
+    let name = voucher.partyName || (party ? party.name : isPayment ? "\u0627\u0644\u0645\u0633\u062A\u0641\u064A\u062F \u063A\u064A\u0631 \u0645\u062D\u062F\u062F" : "\u0639\u0645\u064A\u0644 \u0639\u0627\u0645");
+    if (voucher.subCustomerName) {
+      name += ` - ${voucher.subCustomerName}`;
+    }
+    return name;
+  })();
+  const currencySymbol = voucher.currencySymbol || (voucher.currency === "USD" ? "$" : voucher.currency === "JOD" ? "\u062F.\u0623" : voucher.currency === "SAR" ? "\u0631.\u0633" : settings.currency || "\u20AA");
+  return /* @__PURE__ */ jsx21("div", { className: "fixed inset-0 z-[100] bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto print:p-0 print:m-0 print:bg-white print:static print:h-auto print:overflow-visible print-modal-container", dir: "rtl", children: /* @__PURE__ */ jsxs17("div", { className: "bg-white rounded-2xl shadow-2xl border border-slate-300 w-full max-w-3xl overflow-hidden flex flex-col max-h-[95vh] print:max-h-none print:shadow-none print:border-none print:w-full print:rounded-none print:overflow-visible", children: [
+    /* @__PURE__ */ jsxs17("div", { className: "bg-slate-900 text-white px-5 py-3 flex items-center justify-between print:hidden border-b border-slate-800", children: [
+      /* @__PURE__ */ jsxs17("div", { className: "flex items-center gap-2.5", children: [
+        /* @__PURE__ */ jsx21("div", { className: "p-1.5 bg-blue-600 text-white rounded-lg", children: /* @__PURE__ */ jsx21(Receipt2, { className: "w-4 h-4" }) }),
+        /* @__PURE__ */ jsxs17("div", { children: [
+          /* @__PURE__ */ jsx21("h3", { className: "font-bold text-sm", children: isPayment ? "\u0645\u0639\u0627\u064A\u0646\u0629 \u0633\u0646\u062F \u0627\u0644\u0635\u0631\u0641" : "\u0645\u0639\u0627\u064A\u0646\u0629 \u0633\u0646\u062F \u0627\u0644\u0642\u0628\u0636" }),
+          /* @__PURE__ */ jsx21("span", { className: "font-mono text-xs text-blue-300", children: displayVoucherNumber(voucher, vouchers) })
+        ] })
+      ] }),
+      /* @__PURE__ */ jsxs17("div", { className: "flex items-center gap-2", children: [
+        /* @__PURE__ */ jsx21(ReportPdfButton, { filename: documentPdfFilename(isPayment ? "\u0633\u0646\u062F \u0635\u0631\u0641" : "\u0633\u0646\u062F \u0642\u0628\u0636", displayVoucherNumber(voucher, vouchers), void 0, voucher.date), selector: ".voucher-print-sheets", scope: ".print-modal-container", compact: true }),
+        /* @__PURE__ */ jsxs17(
+          "button",
+          {
+            onClick: handlePrint,
+            className: "bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer",
+            children: [
+              /* @__PURE__ */ jsx21(Printer4, { className: "w-4 h-4" }),
+              /* @__PURE__ */ jsx21("span", { children: "\u0637\u0628\u0627\u0639\u0629 \u0627\u0644\u0633\u0646\u062F" })
+            ]
+          }
+        ),
+        /* @__PURE__ */ jsx21(
+          "button",
+          {
+            onClick: () => setSelectedVoucherForPrint(null),
+            className: "text-slate-400 hover:text-white p-2 rounded-xl hover:bg-slate-800 transition-colors cursor-pointer",
+            children: /* @__PURE__ */ jsx21(X5, { className: "w-5 h-5" })
+          }
+        )
+      ] })
+    ] }),
+    outputError && /* @__PURE__ */ jsx21("div", { role: "alert", className: "print:hidden border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-800", children: outputError }),
+    /* @__PURE__ */ jsx21("div", { className: "voucher-print-sheets receipt-a5-sheet", children: [0, 1].map((copyIndex) => /* @__PURE__ */ jsxs17(
+      "div",
+      {
+        "data-receipt-print-copy": copyIndex,
+        className: "p-6 sm:p-10 flex-1 overflow-y-auto print:p-0 print:m-0 print:overflow-visible text-slate-950 font-sans bg-white select-none printable-paper print-document receipt-a5-copy",
+        children: [
+          /* @__PURE__ */ jsx21("div", { className: "mb-4 receipt-a5-letterhead", children: /* @__PURE__ */ jsx21(PrintHeader, { showBorder: false }) }),
+          /* @__PURE__ */ jsxs17("div", { className: "receipt-a5-title grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 my-3 sm:my-4", dir: "rtl", children: [
+            /* @__PURE__ */ jsx21("span", { dir: "ltr", className: "justify-self-stretch text-right font-mono font-extrabold text-xs sm:text-sm text-slate-950 whitespace-nowrap", children: displayVoucherNumber(voucher, vouchers) }),
+            /* @__PURE__ */ jsx21("span", { className: "justify-self-center bg-black text-white px-6 sm:px-8 py-1.5 sm:py-2 rounded-lg font-black text-base sm:text-xl tracking-wide shadow-xs whitespace-nowrap", children: isPayment ? "\u0633\u0646\u062F \u0635\u0631\u0641" : "\u0633\u0646\u062F \u0642\u0628\u0636" }),
+            /* @__PURE__ */ jsxs17("span", { className: "justify-self-stretch text-left font-bold text-xs sm:text-sm text-slate-950 whitespace-nowrap", children: [
+              "\u0627\u0644\u062A\u0627\u0631\u064A\u062E: ",
+              /* @__PURE__ */ jsx21("bdi", { dir: "ltr", className: "font-mono", children: receiptHeaderDate })
+            ] })
+          ] }),
+          /* @__PURE__ */ jsx21("div", { className: "receipt-a5-amount-row flex items-end gap-4 mt-4 mb-6 pb-3 border-b border-slate-200 justify-start", children: /* @__PURE__ */ jsxs17("div", { className: "flex flex-row items-center gap-2 text-right", children: [
+            /* @__PURE__ */ jsx21("span", { className: "receipt-a5-currency text-xs font-bold text-slate-700 whitespace-nowrap", children: currName }),
+            /* @__PURE__ */ jsx21("div", { className: "border-2 border-black rounded-full px-6 py-1.5 min-w-[150px] sm:min-w-[170px] text-center bg-white shadow-2xs", children: /* @__PURE__ */ jsxs17("span", { className: "font-mono font-black text-lg sm:text-xl text-black", children: [
+              voucher.amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+              " ",
+              currencySymbol
+            ] }) })
+          ] }) }),
+          Number(voucher.discountAmount || 0) > 0 && /* @__PURE__ */ jsxs17("div", { className: "flex flex-wrap justify-between gap-2 px-3 py-2 mb-3 border border-slate-300 rounded-md text-sm font-bold", children: [
+            /* @__PURE__ */ jsxs17("span", { children: [
+              isPayment ? "\u062E\u0635\u0645 \u062A\u0633\u0648\u064A\u0629 \u0627\u0644\u0645\u0648\u0631\u062F:" : "\u062E\u0635\u0645 \u062A\u0633\u0648\u064A\u0629 \u0627\u0644\u0639\u0645\u064A\u0644:",
+              " ",
+              /* @__PURE__ */ jsxs17("bdi", { dir: "ltr", children: [
+                Number(voucher.discountAmount).toFixed(2),
+                " ",
+                currencySymbol
+              ] })
+            ] }),
+            /* @__PURE__ */ jsxs17("span", { children: [
+              "\u0625\u062C\u0645\u0627\u0644\u064A \u062A\u062E\u0641\u064A\u0636 \u0627\u0644\u0630\u0645\u0629: ",
+              /* @__PURE__ */ jsxs17("bdi", { dir: "ltr", children: [
+                (Number(voucher.amount) + Number(voucher.discountAmount)).toFixed(2),
+                " ",
+                currencySymbol
+              ] })
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxs17("div", { className: "receipt-a5-fields space-y-4 my-6 text-sm sm:text-[15px]", children: [
+            /* @__PURE__ */ jsxs17("div", { className: "flex items-baseline gap-2 py-1", children: [
+              /* @__PURE__ */ jsx21("span", { className: "font-black text-black whitespace-nowrap text-base min-w-[100px]", children: isPayment ? "\u0635\u0631\u0641\u062A \u0625\u0644\u0649 /" : "\u0625\u0633\u062A\u0644\u0645\u062A \u0645\u0646 /" }),
+              /* @__PURE__ */ jsx21("span", { className: "font-bold text-slate-900 flex-1 px-1 text-right text-base sm:text-lg", children: partyDisplayName })
+            ] }),
+            /* @__PURE__ */ jsxs17("div", { className: "flex items-baseline gap-2 py-1", children: [
+              /* @__PURE__ */ jsx21("span", { className: "font-black text-black whitespace-nowrap text-base min-w-[100px]", children: "\u0645\u0628\u0644\u063A \u0648\u0642\u062F\u0631\u0647 /" }),
+              /* @__PURE__ */ jsx21("span", { className: "font-bold text-slate-900 flex-1 px-1 text-right", children: amountWords })
+            ] }),
+            /* @__PURE__ */ jsxs17("div", { className: "flex items-baseline gap-2 py-1", children: [
+              /* @__PURE__ */ jsx21("span", { className: "font-black text-black whitespace-nowrap text-base min-w-[100px]", children: isPayment ? "\u0645\u0644\u0627\u062D\u0638\u0629 \u0627\u0644\u0635\u0631\u0641 /" : "\u0645\u0644\u0627\u062D\u0638\u0627\u062A /" }),
+              /* @__PURE__ */ jsx21("span", { className: "font-bold text-slate-900 flex-1 px-1 text-right leading-relaxed", children: voucherNote || "\u2014" })
+            ] }),
+            /* @__PURE__ */ jsxs17("div", { className: "flex items-baseline gap-2 py-1", children: [
+              /* @__PURE__ */ jsx21("span", { className: "font-black text-black whitespace-nowrap text-base min-w-[100px]", children: isPayment ? "\u0637\u0631\u064A\u0642\u0629 \u0627\u0644\u0635\u0631\u0641 /" : "\u0637\u0631\u064A\u0642\u0629 \u0627\u0644\u062F\u0641\u0639 /" }),
+              /* @__PURE__ */ jsxs17("span", { className: "font-bold text-slate-900 flex-1 px-1 text-right leading-relaxed", children: [
+                receiptPaymentLabel,
+                paymentDetailNote && /* @__PURE__ */ jsxs17("span", { children: [
+                  " / ",
+                  paymentDetailNote
+                ] })
+              ] })
+            ] }),
+            voucher.paymentMethod === "cheque" && /* @__PURE__ */ jsxs17("div", { className: "flex items-baseline gap-2 py-1", children: [
+              /* @__PURE__ */ jsx21("span", { className: "font-black text-black whitespace-nowrap text-base min-w-[100px]", children: "\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u0634\u064A\u0643 /" }),
+              /* @__PURE__ */ jsxs17("span", { className: "font-bold text-slate-900 flex-1 px-1 text-right leading-relaxed", children: [
+                voucher.chequeNumber || "\u2014",
+                " \xB7 ",
+                voucher.chequeBank || "\u2014",
+                " \xB7 \u0627\u0633\u062A\u062D\u0642\u0627\u0642: ",
+                voucher.chequeDueDate || "\u2014"
+              ] })
+            ] }),
+            isPayment && (voucher.receiptNumber || voucher.transferReference) && /* @__PURE__ */ jsxs17("div", { className: "flex items-baseline gap-2 py-1", children: [
+              /* @__PURE__ */ jsx21("span", { className: "font-black text-black whitespace-nowrap text-base min-w-[100px]", children: "\u0631\u0642\u0645 \u0627\u0644\u0625\u064A\u0635\u0627\u0644 /" }),
+              /* @__PURE__ */ jsx21("span", { className: "font-bold text-slate-900 flex-1 px-1 text-right leading-relaxed", children: voucher.receiptNumber || voucher.transferReference })
+            ] })
+          ] }),
+          /* @__PURE__ */ jsx21("div", { className: "receipt-a5-signatures", children: /* @__PURE__ */ jsxs17("div", { className: "receipt-a5-signature-grid", dir: "rtl", children: [
+            /* @__PURE__ */ jsx21("div", { className: "receipt-a5-signature-label", children: isPayment ? "\u062A\u0648\u0642\u064A\u0639 \u0645\u0633\u062A\u0644\u0645 \u0627\u0644\u0645\u0628\u0644\u063A" : "\u062A\u0648\u0642\u064A\u0639 \u0627\u0644\u0645\u062D\u0627\u0633\u0628 / \u0627\u0644\u0645\u0633\u062A\u0644\u0645" }),
+            /* @__PURE__ */ jsxs17("div", { className: "receipt-a5-hand-stamp", children: [
+              /* @__PURE__ */ jsx21("span", { className: "receipt-a5-hand-stamp-label", children: "\u0627\u0644\u062E\u062A\u0645 \u0648\u0627\u0644\u062A\u0648\u0642\u064A\u0639" }),
+              settings.stampUrl && /* @__PURE__ */ jsx21("div", { className: "receipt-a5-stamp-ink", children: /* @__PURE__ */ jsx21(OfficialStamp, { size: "4cm" }) }),
+              settings.signatureUrl && /* @__PURE__ */ jsx21("img", { src: settings.signatureUrl, alt: "\u0627\u0644\u062A\u0648\u0642\u064A\u0639 \u0627\u0644\u0645\u0639\u062A\u0645\u062F", className: "receipt-a5-stamp-signature" })
+            ] })
+          ] }) })
+        ]
+      },
+      copyIndex
+    )) })
+  ] }) });
+};
+
+// src/utils/invoicePrintParts.ts
+function printedInvoicePartNumber(base2, pageIndex, pageCount) {
+  return pageCount > 1 ? `${base2}-${String(pageIndex + 1).padStart(2, "0")}` : base2;
+}
+function printedInvoicePageLabel(pageIndex, pageCount) {
+  return `${pageIndex + 1} \u0645\u0646 ${pageCount}`;
+}
+
+// src/components/SalesInvoicePrintPage.tsx
+import { Fragment as Fragment6, jsx as jsx22, jsxs as jsxs18 } from "react/jsx-runtime";
+var amount = (value) => (Number(value) || 0).toFixed(2);
+var SalesInvoicePrintPage = ({
+  invoice,
+  items,
+  pageIndex,
+  pageCount,
+  currency,
+  treasuries,
+  isDraft,
+  compact,
+  startIndex = pageIndex * 15,
+  qrParts = [],
+  customerDisplayName,
+  pageAmounts
+}) => {
+  const symbol = invoice.currencySymbol || currency;
+  const customerName = customerDisplayName || (invoice.subCustomerName || invoice.customerName || "").trim();
+  const total = Number(invoice.totalAmount) || 0;
+  const paid = Number(invoice.paidAmount) || 0;
+  const remaining = Number.isFinite(Number(invoice.remainingAmount)) ? Number(invoice.remainingAmount) : Math.max(0, total - paid);
+  const tenderSymbol = (code) => code === "ILS" ? "\u20AA" : code === "USD" ? "$" : code === "EUR" ? "\u20AC" : code === "JOD" ? "\u062F.\u0623" : code || symbol;
+  const cashPaid = Number(invoice.cashPaidAmount) || 0;
+  const bankPaid = Number(invoice.bankPaidAmount) || 0;
+  const treasuryCode = invoice.bankTreasuryCode || invoice.treasuryAccountCode;
+  const treasuryName2 = treasuries.find((t) => t.accountCode === treasuryCode)?.name || treasuryCode || "";
+  const paymentChannels = [];
+  if (cashPaid > 0) paymentChannels.push(`\u0646\u0642\u062F\u0627\u064B (${amount(cashPaid)} ${tenderSymbol(invoice.cashCurrency)})`);
+  if (bankPaid > 0) paymentChannels.push(
+    `\u062D\u0648\u0627\u0644\u0629 \u0639\u0644\u0649 (${treasuryName2 || "\u0627\u0644\u0635\u0646\u062F\u0648\u0642 \u0627\u0644\u0645\u062D\u062F\u062F"}) (${amount(bankPaid)} ${tenderSymbol(invoice.bankCurrency)})`
+  );
+  if (paymentChannels.length === 0) {
+    if (invoice.paymentMethod === "cash") paymentChannels.push("\u0646\u0642\u062F\u0627\u064B");
+    else if (["bank_transfer", "e_wallet", "electronic", "card", "pos", "cheque"].includes(invoice.paymentMethod)) {
+      paymentChannels.push(`${invoice.paymentMethod === "cheque" ? "\u0634\u064A\u0643" : "\u062D\u0648\u0627\u0644\u0629 \u0639\u0644\u0649"} (${treasuryName2 || "\u0627\u0644\u0635\u0646\u062F\u0648\u0642 \u0627\u0644\u0645\u062D\u062F\u062F"})`);
+    } else paymentChannels.push("\u0639\u0644\u0649 \u0627\u0644\u062D\u0633\u0627\u0628");
+  }
+  const isLastPage = pageIndex === pageCount - 1;
+  return /* @__PURE__ */ jsxs18("div", { className: `sales-invoice-page ${compact ? "sales-invoice-compact" : ""}`, dir: "rtl", "data-sales-page": pageIndex + 1, children: [
+    /* @__PURE__ */ jsx22(PrintHeader, { showBorder: false }),
+    /* @__PURE__ */ jsxs18("div", { className: "sales-invoice-title", children: [
+      /* @__PURE__ */ jsx22("span", { className: "sales-invoice-number", dir: "ltr", children: printedInvoicePartNumber(invoice.invoiceNumber, pageIndex, pageCount) }),
+      /* @__PURE__ */ jsx22("span", { className: "sales-invoice-title-text", children: getInvoicePrintTitle(invoice.workflowStatus, isDraft) }),
+      /* @__PURE__ */ jsx22("span", { className: "sales-invoice-date", dir: "ltr", children: formatDateDisplay(invoice.date) })
+    ] }),
+    /* @__PURE__ */ jsxs18("section", { className: "sales-invoice-meta", children: [
+      /* @__PURE__ */ jsxs18("div", { children: [
+        /* @__PURE__ */ jsx22("strong", { children: "\u0627\u0633\u0645 \u0627\u0644\u0639\u0645\u064A\u0644:" }),
+        " ",
+        /* @__PURE__ */ jsx22("span", { children: customerName })
+      ] }),
+      /* @__PURE__ */ jsxs18("div", { children: [
+        /* @__PURE__ */ jsx22("strong", { children: "\u0645\u0644\u0627\u062D\u0638\u0627\u062A:" }),
+        " ",
+        /* @__PURE__ */ jsx22("span", { className: "sales-invoice-note", children: invoice.notes || "" })
+      ] })
+    ] }),
+    /* @__PURE__ */ jsxs18("table", { className: "sales-invoice-items", children: [
+      /* @__PURE__ */ jsxs18("colgroup", { children: [
+        /* @__PURE__ */ jsx22("col", { style: { width: "4%" } }),
+        /* @__PURE__ */ jsx22("col", { style: { width: "54%" } }),
+        /* @__PURE__ */ jsx22("col", { style: { width: "6%" } }),
+        /* @__PURE__ */ jsx22("col", { style: { width: "6%" } }),
+        /* @__PURE__ */ jsx22("col", { style: { width: "6%" } }),
+        /* @__PURE__ */ jsx22("col", { style: { width: "7%" } }),
+        /* @__PURE__ */ jsx22("col", { style: { width: "7%" } }),
+        /* @__PURE__ */ jsx22("col", { style: { width: "10%" } })
+      ] }),
+      /* @__PURE__ */ jsx22("thead", { children: /* @__PURE__ */ jsxs18("tr", { children: [
+        /* @__PURE__ */ jsx22("th", { children: "\u0645" }),
+        /* @__PURE__ */ jsx22("th", { children: "\u0627\u0644\u0635\u0646\u0641 / \u0627\u0644\u0628\u064A\u0627\u0646" }),
+        /* @__PURE__ */ jsx22("th", { children: "\u0627\u0644\u0637\u0648\u0644" }),
+        /* @__PURE__ */ jsx22("th", { children: "\u0627\u0644\u0639\u0631\u0636" }),
+        /* @__PURE__ */ jsx22("th", { children: "\u0627\u0644\u0639\u062F\u062F" }),
+        /* @__PURE__ */ jsx22("th", { children: "\u0627\u0644\u0643\u0645\u064A\u0629" }),
+        /* @__PURE__ */ jsx22("th", { children: "\u0627\u0644\u0633\u0639\u0631" }),
+        /* @__PURE__ */ jsx22("th", { children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A" })
+      ] }) }),
+      /* @__PURE__ */ jsx22("tbody", { children: items.map((it, i) => {
+        const showDimensions = hasVisibleInvoiceDimensions(it);
+        return /* @__PURE__ */ jsxs18("tr", { children: [
+          /* @__PURE__ */ jsx22("td", { className: "sales-invoice-cell-center", children: startIndex + i + 1 }),
+          /* @__PURE__ */ jsx22("td", { className: "sales-invoice-item-name", children: /* @__PURE__ */ jsx22(ItemNameWithNote, { name: it.itemName, notes: it.notes, description: it.description, boldName: true }) }),
+          /* @__PURE__ */ jsx22("td", { className: "sales-invoice-cell-center", children: displayDimension(it.length, showDimensions) }),
+          /* @__PURE__ */ jsx22("td", { className: "sales-invoice-cell-center", children: displayDimension(it.width, showDimensions) }),
+          /* @__PURE__ */ jsx22("td", { className: "sales-invoice-cell-center", children: displayDimension(it.count, showDimensions) }),
+          /* @__PURE__ */ jsx22("td", { className: "sales-invoice-cell-center sales-invoice-quantity", children: it.quantity }),
+          /* @__PURE__ */ jsx22("td", { className: "sales-invoice-cell-number", children: amount(it.unitPrice) }),
+          /* @__PURE__ */ jsx22("td", { className: "sales-invoice-cell-number sales-invoice-total", children: amount(it.total) })
+        ] }, `${startIndex + i}-${it.itemId}`);
+      }) })
+    ] }),
+    /* @__PURE__ */ jsxs18(Fragment6, { children: [
+      /* @__PURE__ */ jsxs18("div", { className: "sales-invoice-payment-area", children: [
+        /* @__PURE__ */ jsx22("section", { className: "sales-invoice-payment-info", children: /* @__PURE__ */ jsxs18("div", { className: "invoice-payment-text", children: [
+          /* @__PURE__ */ jsxs18("div", { children: [
+            /* @__PURE__ */ jsx22("strong", { children: "\u0637\u0631\u064A\u0642\u0629 \u0627\u0644\u062F\u0641\u0639:" }),
+            " ",
+            /* @__PURE__ */ jsx22("span", { children: paymentChannels.join(" / ") })
+          ] }),
+          /* @__PURE__ */ jsxs18("div", { children: [
+            /* @__PURE__ */ jsx22("strong", { children: "\u0645\u0644\u0627\u062D\u0638\u0629 \u0627\u0644\u062F\u0641\u0639 \u0648\u0627\u0644\u0625\u064A\u0635\u0627\u0644:" }),
+            " ",
+            /* @__PURE__ */ jsx22("span", { children: invoice.paymentNotes || "" })
+          ] })
+        ] }) }),
+        /* @__PURE__ */ jsx22("section", { className: "sales-invoice-totals", children: pageCount > 1 ? /* @__PURE__ */ jsxs18(Fragment6, { children: [
+          /* @__PURE__ */ jsxs18("div", { children: [
+            /* @__PURE__ */ jsx22("strong", { children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0628\u0646\u0648\u062F" }),
+            /* @__PURE__ */ jsxs18("bdi", { dir: "ltr", children: [
+              amount(pageAmounts?.subtotal),
+              " ",
+              symbol
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxs18("div", { children: [
+            /* @__PURE__ */ jsx22("strong", { children: "\u0627\u0644\u062E\u0635\u0645" }),
+            /* @__PURE__ */ jsxs18("bdi", { dir: "ltr", children: [
+              amount(pageAmounts?.discount),
+              " ",
+              symbol
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxs18("div", { children: [
+            /* @__PURE__ */ jsx22("strong", { children: "\u0627\u0644\u0636\u0631\u064A\u0628\u0629" }),
+            /* @__PURE__ */ jsxs18("bdi", { dir: "ltr", children: [
+              amount(pageAmounts?.tax),
+              " ",
+              symbol
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxs18("div", { className: "sales-invoice-part-total", children: [
+            /* @__PURE__ */ jsxs18("strong", { children: [
+              "\u0625\u062C\u0645\u0627\u0644\u064A \u0641\u0627\u062A\u0648\u0631\u0629 ",
+              printedInvoicePartNumber(invoice.invoiceNumber, pageIndex, pageCount)
+            ] }),
+            /* @__PURE__ */ jsxs18("bdi", { dir: "ltr", children: [
+              amount(pageAmounts?.total),
+              " ",
+              symbol
+            ] })
+          ] }),
+          isLastPage && /* @__PURE__ */ jsxs18("div", { className: "sales-invoice-whole-total", children: [
+            /* @__PURE__ */ jsx22("strong", { children: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u0627\u0644\u0643\u0644\u064A" }),
+            /* @__PURE__ */ jsxs18("bdi", { dir: "ltr", children: [
+              amount(invoice.totalAmount),
+              " ",
+              symbol
+            ] })
+          ] })
+        ] }) : /* @__PURE__ */ jsxs18(Fragment6, { children: [
+          /* @__PURE__ */ jsxs18("div", { children: [
+            /* @__PURE__ */ jsx22("strong", { children: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A" }),
+            /* @__PURE__ */ jsxs18("bdi", { dir: "ltr", children: [
+              amount(invoice.subtotal),
+              " ",
+              symbol
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxs18("div", { children: [
+            /* @__PURE__ */ jsx22("strong", { children: "\u062E\u0635\u0645" }),
+            /* @__PURE__ */ jsxs18("bdi", { dir: "ltr", children: [
+              amount(invoice.discountTotal),
+              " ",
+              symbol
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxs18("div", { children: [
+            /* @__PURE__ */ jsx22("strong", { children: "\u0645\u062F\u0641\u0648\u0639" }),
+            /* @__PURE__ */ jsxs18("bdi", { dir: "ltr", children: [
+              amount(paid),
+              " ",
+              symbol
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxs18("div", { children: [
+            /* @__PURE__ */ jsx22("strong", { children: "\u0645\u062A\u0628\u0642\u064A" }),
+            /* @__PURE__ */ jsxs18("bdi", { dir: "ltr", children: [
+              amount(remaining),
+              " ",
+              symbol
+            ] })
+          ] })
+        ] }) })
+      ] }),
+      /* @__PURE__ */ jsxs18("div", { className: "sales-invoice-signature sales-signatures-with-center", children: [
+        /* @__PURE__ */ jsx22("div", { className: "sales-invoice-signature-receiver", children: "\u062A\u0648\u0642\u064A\u0639 \u0648\u062E\u062A\u0645 \u0627\u0644\u0645\u0633\u062A\u0644\u0645" }),
+        /* @__PURE__ */ jsx22("div", { className: "sales-signature-center", children: /* @__PURE__ */ jsx22(InvoiceQrPaperCenter, { parts: qrParts }) }),
+        /* @__PURE__ */ jsxs18("div", { className: "sales-invoice-stamp", children: [
+          /* @__PURE__ */ jsx22("span", { children: "\u0627\u0644\u062E\u062A\u0645 \u0648\u0627\u0644\u062A\u0648\u0642\u064A\u0639" }),
+          /* @__PURE__ */ jsx22("div", { className: "sales-invoice-stamp-image", children: /* @__PURE__ */ jsx22(OfficialStamp, { size: "4cm" }) })
+        ] })
+      ] })
+    ] }),
+    pageCount > 1 && /* @__PURE__ */ jsx22("div", { className: "sales-invoice-page-number", children: printedInvoicePageLabel(pageIndex, pageCount) })
+  ] });
+};
+
+// src/utils/clearingPrintDocument.ts
+var CLEARING_PRINT_CSS = ".clearing-paper{box-sizing:border-box;background:#fff;color:#24334a;width:100%;max-width:190mm;margin:0 auto;padding:4mm;font-size:12px;line-height:1.65;font-family:'Helvetica Neue LT Arabic App','Helvetica Neue LT Arabic','IBM Plex Sans Arabic',Tahoma,Arial,sans-serif}.clearing-paper *{box-sizing:border-box}.clr-title{display:grid;grid-template-columns:1fr 2fr 1fr;align-items:center;border-bottom:2px solid #284778;padding:10px 0;margin-bottom:12px;font-weight:700}.clr-title b{justify-self:center;background:#203e76;color:white;border-radius:4px;padding:4px 13px;font-size:16px;white-space:nowrap}.clr-title span:last-child{text-align:left}.clr-meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px 10px;background:#f5f7fa;border:1px solid #c3cfe0;border-radius:4px}.clr-parties{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}.clr-party{border:1px solid #c3cfe0;border-radius:4px;padding:10px;background:#fafbfd}.clr-party h3{margin:0 0 5px;color:#203e76;font-size:13px}.clr-party strong{font-size:14px}.clr-section{font-weight:700;color:#203e76;margin:12px 0 5px}.clearing-paper table{width:100%;border-collapse:collapse;table-layout:fixed}.clearing-paper th,.clearing-paper td{border:1px solid #b9c6d8;padding:6px 8px;text-align:right;overflow-wrap:anywhere}.clearing-paper th{background:#e5edf5;font-weight:700}.clr-num{direction:ltr;text-align:center!important;white-space:nowrap}.clr-total{display:flex;justify-content:space-between;align-items:center;background:#f2f6fb;border:1px solid #c3cfe0;padding:9px 12px;margin:12px 0;border-radius:4px}.clr-total strong{color:#203e76;font-size:18px}.clr-notes{padding:9px 10px;border:1px solid #c3cfe0;border-radius:4px;white-space:pre-wrap;overflow-wrap:anywhere}.clr-sign{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;text-align:center;margin-top:14px;min-height:48mm}.clr-sign>div{position:relative;min-width:0}.clr-sign .clr-line{display:block;border-bottom:1px solid #8693a4;margin:19mm 12px 0}.clr-sign .clr-stamp{position:absolute;top:4mm;left:50%;transform:translateX(-50%);width:4cm;height:4cm}.clr-foot{border-top:1px solid #d4dce6;padding-top:5px;font-size:10px;color:#65748a}.clr-sample{font-size:11px;font-weight:700;color:#8b3f20;text-align:center;margin:6px 0}@media print{@page{size:A4 portrait;margin:10mm}.clearing-print-modal{position:static!important;display:block!important;background:white!important;padding:0!important;overflow:visible!important;max-height:none!important}.clearing-paper{width:100%;max-width:none;padding:0;box-shadow:none!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}.clearing-paper table,.clr-party,.clr-sign{break-inside:avoid}.clearing-print-toolbar{display:none!important}}";
+function renderClearingBody(r, currency, status = "\u0645\u0639\u062A\u0645\u062F") {
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const type = (t) => t === "expense" ? "\u0645\u0635\u0631\u0648\u0641" : t === "employee" ? "\u0645\u0648\u0638\u0641" : t === "supplier" ? "\u0645\u0648\u0631\u062F" : "\u0639\u0645\u064A\u0644";
+  const cur = r.currency || currency;
+  const money5 = (n) => Number.isFinite(Number(n)) && n != null ? Number(n).toFixed(2) : "\u2014";
+  const bal = (n, sub) => sub ? "\u0631\u0627\u062C\u0639 \u0643\u0634\u0641 \u0627\u0644\u0641\u0631\u0639\u064A" : n == null ? "\u0631\u0627\u062C\u0639 \u0643\u0634\u0641 \u0627\u0644\u062D\u0633\u0627\u0628" : money5(Math.abs(n)) + " " + esc(cur) + (n > 0 ? " \u0645\u062F\u064A\u0646" : n < 0 ? " \u062F\u0627\u0626\u0646" : "");
+  const party = (title, name2, t, sub) => `<section class="clr-party"><h3>${title} \u2014 ${type(t)}</h3><strong>${esc(name2)}</strong>${sub ? `<div>\u0627\u0644\u0641\u0631\u0639\u064A: ${esc(sub)}</div>` : ""}</section>`;
+  const ct = r.creditPartyType || "customer", dt = r.debitPartyType || "supplier";
+  const name = (n, s) => esc(n) + (s ? " / " + esc(s) : "");
+  const code = (t) => t === "expense" ? "2190" : t === "employee" ? "1104" : t === "supplier" ? "2101" : "1201";
+  const isDebit = r.balanceSide !== "credit";
+  return `<div dir="rtl"><div class="clr-title"><span dir="ltr">${esc(r.clearingNumber)}</span><b>\u0633\u0646\u062F \u0645\u0642\u0627\u0635\u0629 \u0648\u062A\u062D\u0648\u064A\u0644 \u062D\u0633\u0627\u0628\u0627\u062A</b><span dir="ltr">${esc(r.date.split("-").reverse().join("/"))}</span></div><div class="clr-meta"><div><strong>\u0627\u0644\u062D\u0627\u0644\u0629:</strong> ${esc(status)}</div><div><strong>\u0627\u0644\u0642\u064A\u062F:</strong> <bdi>${esc(r.journalEntryNumber || "JV-" + r.clearingNumber)}</bdi></div><div><strong>\u0646\u0648\u0639 \u0627\u0644\u0631\u0635\u064A\u062F \u0627\u0644\u0645\u0646\u0642\u0648\u0644:</strong> ${isDebit ? "\u0645\u062F\u064A\u0646" : "\u062F\u0627\u0626\u0646"}</div><div><strong>\u0627\u0644\u0645\u0646\u0641\u0630:</strong> ${esc(r.createdBy)}</div></div><div class="clr-parties">${isDebit ? party("\u0645\u0646 \u062D\u0633\u0627\u0628", r.customerName, ct, r.creditSubCustomerName) + party("\u0625\u0644\u0649 \u062D\u0633\u0627\u0628", r.supplierName, dt, r.debitSubCustomerName) : party("\u0645\u0646 \u062D\u0633\u0627\u0628", r.supplierName, dt, r.debitSubCustomerName) + party("\u0625\u0644\u0649 \u062D\u0633\u0627\u0628", r.customerName, ct, r.creditSubCustomerName)}</div><div class="clr-total"><b>\u0645\u0628\u0644\u063A \u0627\u0644\u0645\u0642\u0627\u0635\u0629</b><strong dir="ltr">${money5(r.amount)} ${esc(cur)}</strong>${r.expenseCurrency && r.expenseNativeAmount !== void 0 ? `<span dir="ltr">${money5(r.expenseNativeAmount)} ${esc(r.expenseCurrency)} (\u0639\u0645\u0644\u0629 \u0627\u0644\u0645\u0635\u0631\u0648\u0641)</span>` : ""}</div><div class="clr-section">\u0627\u0644\u0623\u0631\u0635\u062F\u0629 \u0642\u0628\u0644 \u0648\u0628\u0639\u062F \u0627\u0644\u0639\u0645\u0644\u064A\u0629</div><table><colgroup><col style="width:44%"><col style="width:28%"><col style="width:28%"></colgroup><thead><tr><th>\u0627\u0644\u062D\u0633\u0627\u0628</th><th>\u0627\u0644\u0631\u0635\u064A\u062F \u0627\u0644\u0633\u0627\u0628\u0642</th><th>\u0627\u0644\u0631\u0635\u064A\u062F \u0628\u0639\u062F \u0627\u0644\u0639\u0645\u0644\u064A\u0629</th></tr></thead><tbody><tr><td>${name(r.customerName, r.creditSubCustomerName)}</td><td>${bal(r.customerOldBalance, r.creditSubCustomerId)}</td><td>${bal(r.customerNewBalance, r.creditSubCustomerId)}</td></tr><tr><td>${name(r.supplierName, r.debitSubCustomerName)}</td><td>${bal(r.supplierOldBalance, r.debitSubCustomerId)}</td><td>${bal(r.supplierNewBalance, r.debitSubCustomerId)}</td></tr></tbody></table><div class="clr-section">\u0627\u0644\u0642\u064A\u062F \u0627\u0644\u0645\u062D\u0627\u0633\u0628\u064A</div><table><colgroup><col style="width:13%"><col style="width:51%"><col style="width:18%"><col style="width:18%"></colgroup><thead><tr><th>\u0627\u0644\u0643\u0648\u062F</th><th>\u0627\u0644\u062D\u0633\u0627\u0628 / \u0627\u0644\u0637\u0631\u0641</th><th class="clr-num">\u0645\u062F\u064A\u0646</th><th class="clr-num">\u062F\u0627\u0626\u0646</th></tr></thead><tbody><tr><td class="clr-num">${code(dt)}</td><td>${name(r.supplierName, r.debitSubCustomerName)} \u2014 ${type(dt)}</td><td class="clr-num">${money5(r.amount)}</td><td class="clr-num">\u2014</td></tr><tr><td class="clr-num">${code(ct)}</td><td>${name(r.customerName, r.creditSubCustomerName)} \u2014 ${type(ct)}</td><td class="clr-num">\u2014</td><td class="clr-num">${money5(r.amount)}</td></tr><tr><th colspan="2">\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A</th><th class="clr-num">${money5(r.amount)}</th><th class="clr-num">${money5(r.amount)}</th></tr></tbody></table><div class="clr-section">\u0627\u0644\u0628\u064A\u0627\u0646 \u0648\u0627\u0644\u0645\u0644\u0627\u062D\u0638\u0627\u062A</div><div class="clr-notes"><strong>\u0627\u0644\u0628\u064A\u0627\u0646:</strong> ${esc(r.reason)}<br><strong>\u0645\u0644\u0627\u062D\u0638\u0627\u062A:</strong> ${esc(r.notes) || "\u2014"}</div></div>`;
+}
+
+// src/utils/clearingActions.ts
+var label = (t) => t === "employee" ? "\u0645\u0648\u0638\u0641" : t === "supplier" ? "\u0645\u0648\u0631\u062F" : "\u0639\u0645\u064A\u0644";
+var clean3 = (v) => String(v ?? "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, " - ").replace(/\s+/g, " ").trim().replace(/[ .]+$/g, "");
+function clearingPdfFilename(r) {
+  const debit = r.balanceSide !== "credit";
+  const fromType = r.sourceType || (debit ? r.creditPartyType || "customer" : r.debitPartyType || "supplier");
+  const toType = r.targetType || (debit ? r.debitPartyType || "supplier" : r.creditPartyType || "customer");
+  const from = r.sourceName || (debit ? r.customerName : r.supplierName);
+  const to = r.targetName || (debit ? r.supplierName : r.customerName);
+  const fromSub = r.sourceSubCustomerName || (debit ? r.creditSubCustomerName : r.debitSubCustomerName);
+  const toSub = r.targetSubCustomerName || (debit ? r.debitSubCustomerName : r.creditSubCustomerName);
+  const party = (name, sub) => clean3(name + (sub ? " - " + sub : "")).slice(0, 72).trim();
+  const date = clean3(/^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date.split("-").reverse().join("-") : r.date);
+  return "\u0645\u0642\u0627\u0635\u0629 " + label(fromType) + " " + party(from, fromSub) + " \u0625\u0644\u0649 " + label(toType) + " " + party(to, toSub) + " - " + date + " - " + clean3(r.clearingNumber) + ".pdf";
+}
+
+// src/utils/paginateSalesInvoice.ts
+function paginateSalesInvoice(rowHeights, bodyCapacity, lastCapacity) {
+  if (!rowHeights.length) return [0];
+  const rows = rowHeights.map((h) => Number.isFinite(h) && h > 0 ? h : 1);
+  const capacity = Math.max(1, bodyCapacity);
+  const finalCapacity = Math.max(0, Math.min(capacity, lastCapacity));
+  const counts = [];
+  const suffix = new Array(rows.length + 1).fill(0);
+  for (let i = rows.length - 1; i >= 0; i--) suffix[i] = suffix[i + 1] + rows[i];
+  let start = 0;
+  while (start < rows.length) {
+    if (suffix[start] <= finalCapacity) {
+      counts.push(rows.length - start);
+      return counts;
+    }
+    let end = start, height = 0;
+    while (end < rows.length && height + rows[end] <= capacity) {
+      height += rows[end++];
+    }
+    if (end === start) end++;
+    if (end === rows.length && end - start > 1 && rows[end - 1] <= finalCapacity) end--;
+    counts.push(end - start);
+    start = end;
+  }
+  counts.push(0);
+  return counts;
+}
+
+// src/utils/openReportPrintWindow.ts
+init_reportPdfEngine();
 
 // src/utils/reportTypography.ts
 var REPORT_TYPOGRAPHY_CSS = [
@@ -5261,10 +8199,10 @@ var safeImage = (value) => {
   const url = String(value || "").trim();
   return /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(url) || /^https?:\/\//i.test(url) || /^blob:/i.test(url) ? url : "";
 };
-var clean = (value) => String(value || "").trim();
-var listOf = (values, fallback) => (Array.isArray(values) && values.some((value) => clean(value)) ? values : [fallback || ""]).map(clean).filter(Boolean);
+var clean4 = (value) => String(value || "").trim();
+var listOf = (values, fallback) => (Array.isArray(values) && values.some((value) => clean4(value)) ? values : [fallback || ""]).map(clean4).filter(Boolean);
 function renderBusinessReportHeader(settings) {
-  const business = clean(settings.businessName) || clean(settings.name) || "\u0627\u0644\u0645\u0646\u0634\u0623\u0629";
+  const business = clean4(settings.businessName) || clean4(settings.name) || "\u0627\u0644\u0645\u0646\u0634\u0623\u0629";
   const officialLetterhead = safeImage(settings.headerImageUrl || settings.letterheadUrl);
   if (officialLetterhead) {
     return '<div class="business-letterhead"><img src="' + escapeAttr(officialLetterhead) + '" alt="\u062A\u0631\u0648\u064A\u0633\u0629 ' + escapeAttr(business) + '"></div>';
@@ -5275,13 +8213,13 @@ function renderBusinessReportHeader(settings) {
   const contact = [
     ...phones.map((phone) => '<span dir="ltr">' + escapeAttr(phone) + "</span>"),
     ...addresses.map((address) => "<span>" + escapeAttr(address) + "</span>"),
-    ...clean(settings.email) ? ["<span>" + escapeAttr(settings.email) + "</span>"] : []
+    ...clean4(settings.email) ? ["<span>" + escapeAttr(settings.email) + "</span>"] : []
   ].join("");
   const legal = [
     settings.taxNumber && settings.showTaxNumberInPrints !== false ? "<span>\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0636\u0631\u064A\u0628\u064A: " + escapeAttr(settings.taxNumber) + "</span>" : "",
     settings.crNumber && settings.showCrNumberInPrints !== false ? "<span>\u0627\u0644\u0633\u062C\u0644 \u0627\u0644\u062A\u062C\u0627\u0631\u064A: " + escapeAttr(settings.crNumber) + "</span>" : ""
   ].filter(Boolean).join("");
-  return '<div class="business-standard">' + (logo ? '<img class="business-logo" src="' + escapeAttr(logo) + '" alt="\u0634\u0639\u0627\u0631 ' + escapeAttr(business) + '">' : "") + '<div class="business-identity"><strong>' + escapeAttr(business) + "</strong>" + (clean(settings.businessNameEn) ? '<small dir="ltr">' + escapeAttr(settings.businessNameEn) + "</small>" : "") + (clean(settings.activityType) ? "<small>" + escapeAttr(settings.activityType) + "</small>" : "") + '</div><div class="business-contact">' + contact + legal + "</div></div>";
+  return '<div class="business-standard">' + (logo ? '<img class="business-logo" src="' + escapeAttr(logo) + '" alt="\u0634\u0639\u0627\u0631 ' + escapeAttr(business) + '">' : "") + '<div class="business-identity"><strong>' + escapeAttr(business) + "</strong>" + (clean4(settings.businessNameEn) ? '<small dir="ltr">' + escapeAttr(settings.businessNameEn) + "</small>" : "") + (clean4(settings.activityType) ? "<small>" + escapeAttr(settings.activityType) + "</small>" : "") + '</div><div class="business-contact">' + contact + legal + "</div></div>";
 }
 
 // src/utils/printDetailedSalesInvoiceRegister.ts
@@ -5293,14 +8231,13 @@ var number = (value) => {
   const result = Number(value ?? 0);
   return Number.isFinite(result) ? result : 0;
 };
-var money2 = (value) => number(value).toLocaleString("en-US", {
+var money4 = (value) => number(value).toLocaleString("en-US", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2
 });
 var quantity2 = (value) => number(value).toLocaleString("en-US", {
   maximumFractionDigits: 4
 });
-var dimension = (value) => value === null || value === void 0 || value === "" ? "\u2014" : quantity2(value);
 var currencyFor = (invoice) => {
   const code = String(invoice.currency || "ILS");
   const symbol = String(invoice.currencySymbol || (code === "ILS" ? "\u20AA" : code));
@@ -5365,7 +8302,7 @@ function invoicePaymentRows(invoice, treasuries) {
 }
 var paymentRowHtml = (row) => {
   const first = row.kind === "cash" ? ["\u0646\u0642\u062F\u064A", row.account] : row.kind === "bank" ? [row.account] : row.kind === "credit" ? ["\u0622\u062C\u0644"] : [row.account];
-  const pieces = [...first, row.note, money2(row.amount) + " " + row.currency].filter(Boolean);
+  const pieces = [...first, row.note, money4(row.amount) + " " + row.currency].filter(Boolean);
   return '<span class="payment-entry' + (row.kind === "bank" ? " bank-entry" : "") + '">' + joinPieces(...pieces) + "</span>";
 };
 var invoiceKind = (invoice) => invoice.type === "pos" ? "\u0646\u0642\u0637\u0629 \u0628\u064A\u0639" : invoice.type === "print_order" ? "\u0623\u0645\u0631 \u0637\u0628\u0627\u0639\u0629" : "\u0641\u0627\u062A\u0648\u0631\u0629 \u0628\u064A\u0639";
@@ -5391,7 +8328,8 @@ function invoiceMarkup(invoice, index, options) {
   const symbol = currencyFor(invoice).symbol;
   const rows = (invoice.items || []).length ? (invoice.items || []).map((item, i) => {
     const note2 = noteFor(item);
-    return "<tr><td>" + escapeHtml(i + 1) + '</td><td class="sku">' + escapeHtml(item.itemCode || item.itemId || "\u2014") + '</td><td class="item-cell"><b>' + escapeHtml(item.itemName || "\u2014") + "</b>" + (note2 ? '<span class="item-note"> \u2014 ' + escapeHtml(note2) + "</span>" : "") + '</td><td class="num">' + escapeHtml(dimension(item.length)) + '</td><td class="num">' + escapeHtml(dimension(item.width)) + '</td><td class="num">' + escapeHtml(dimension(item.count)) + '</td><td class="num">' + quantity2(item.quantity) + '</td><td class="num">' + money2(item.unitPrice) + '</td><td class="num">' + money2(item.discount) + '</td><td class="num">' + money2(item.tax) + '</td><td class="num strong">' + money2(item.total) + "</td></tr>";
+    const showDimensions = hasVisibleInvoiceDimensions(item);
+    return "<tr><td>" + escapeHtml(i + 1) + '</td><td class="sku">' + escapeHtml(item.itemCode || item.itemId || "\u2014") + '</td><td class="item-cell"><span dir="rtl" style="unicode-bidi:isolate"><b><bdi dir="auto">' + escapeHtml(item.itemName || "\u2014") + "</bdi></b>" + (note2 ? '<span dir="rtl" style="unicode-bidi:isolate" class="item-note"> \u2014 <bdi dir="auto">' + escapeHtml(note2) + "</bdi></span>" : "") + '</span></td><td class="num">' + escapeHtml(displayDimension(item.length, showDimensions)) + '</td><td class="num">' + escapeHtml(displayDimension(item.width, showDimensions)) + '</td><td class="num">' + escapeHtml(displayDimension(item.count, showDimensions)) + '</td><td class="num">' + quantity2(item.quantity) + '</td><td class="num">' + money4(item.unitPrice) + '</td><td class="num">' + money4(item.discount) + '</td><td class="num">' + money4(item.tax) + '</td><td class="num strong">' + money4(item.total) + "</td></tr>";
   }).join("") : '<tr><td colspan="11">\u0644\u0627 \u062A\u0648\u062C\u062F \u0628\u0646\u0648\u062F \u0645\u062D\u0641\u0648\u0638\u0629</td></tr>';
   const totals = [
     ["\u0642\u0628\u0644 \u0627\u0644\u062E\u0635\u0645", invoice.subtotal],
@@ -5399,26 +8337,25 @@ function invoiceMarkup(invoice, index, options) {
     ["\u0627\u0644\u0636\u0631\u064A\u0628\u0629", invoice.taxAmount],
     ...number(invoice.additionalCharges) !== 0 ? [["\u0625\u0636\u0627\u0641\u0627\u062A", invoice.additionalCharges]] : [],
     ["\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A", invoice.totalAmount],
-    ["\u0627\u0644\u0645\u062F\u0641\u0648\u0639", invoice.paidAmount],
-    ["\u0627\u0644\u0645\u062A\u0628\u0642\u064A", invoice.remainingAmount ?? number(invoice.totalAmount) - number(invoice.paidAmount)]
-  ].map(([label, value]) => "<span>" + escapeHtml(label) + ': <b dir="ltr">' + money2(value) + " " + escapeHtml(symbol) + "</b></span>").join("");
+    ...options.quotationRegister ? [] : [["\u0627\u0644\u0645\u062F\u0641\u0648\u0639", invoice.paidAmount], ["\u0627\u0644\u0645\u062A\u0628\u0642\u064A", invoice.remainingAmount ?? number(invoice.totalAmount) - number(invoice.paidAmount)]]
+  ].map(([label2, value]) => "<span>" + escapeHtml(label2) + ': <b dir="ltr">' + money4(value) + " " + escapeHtml(symbol) + "</b></span>").join("");
   const otherMeta = joinPieces(
     "\u0627\u0644\u0646\u0648\u0639: " + invoiceKind(invoice),
     invoice.warehouse ? "\u0627\u0644\u0645\u062E\u0632\u0646: " + invoice.warehouse : null,
     options.categoryName?.(invoice) ? "\u0627\u0644\u062A\u0635\u0646\u064A\u0641: " + options.categoryName(invoice) : null
   );
-  const payment = invoicePaymentRows(invoice, options.treasuries);
+  const payment = options.quotationRegister ? [] : invoicePaymentRows(invoice, options.treasuries);
   const split = payment.length > 1;
   const note = String(invoice.notes || "").trim();
   return [
     '<article class="invoice">',
-    '<div class="invoice-heading"><strong>\u0641\u0627\u062A\u0648\u0631\u0629 ' + escapeHtml(index + 1) + " / <bdi>" + escapeHtml(invoice.invoiceNumber) + "</bdi></strong>",
+    '<div class="invoice-heading"><strong>' + (options.quotationRegister ? "\u0639\u0631\u0636 \u0633\u0639\u0631 " : "\u0641\u0627\u062A\u0648\u0631\u0629 ") + escapeHtml(index + 1) + " / <bdi>" + escapeHtml(invoice.invoiceNumber) + "</bdi></strong>",
     "<span>\u0627\u0644\u062A\u0627\u0631\u064A\u062E: " + escapeHtml(formatDateDisplay(invoice.date)) + "</span>",
     '<span class="customer">\u0627\u0644\u0639\u0645\u064A\u0644: ' + escapeHtml(options.customerName(invoice)) + "</span></div>",
     '<table class="lines">' + linesTableHeader + "<tbody>" + rows + "</tbody></table>",
     '<div class="invoice-tail">',
     '<div class="invoice-totals">' + totals + "</div>",
-    note ? '<div class="document-note">\u0645\u0644\u0627\u062D\u0638\u0629 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629: ' + escapeHtml(note) + "</div>" : "",
+    note ? '<div class="document-note">' + (options.quotationRegister ? "\u0645\u0644\u0627\u062D\u0638\u0629 \u0627\u0644\u0639\u0631\u0636: " : "\u0645\u0644\u0627\u062D\u0638\u0629 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629: ") + escapeHtml(note) + "</div>" : "",
     '<div class="invoice-meta">' + otherMeta + (!split && payment.length ? '<span class="separator">|</span>' + paymentRowHtml(payment[0]) : "") + "</div>",
     split ? '<div class="payment-splits">' + payment.map((row) => '<div class="split-row">' + paymentRowHtml(row) + "</div>").join("") + "</div>" : "",
     "</div></article>"
@@ -5546,13 +8483,13 @@ var css = [
   ".criteria{display:flex;flex-wrap:wrap;align-items:center;gap:1mm 3mm;font-size:8pt;padding:0 0 2mm;border-bottom:1px solid #1b5284;}",
   ".summary,.lines{border-collapse:collapse;direction:rtl;width:100%;table-layout:fixed;}",
   ".summary th,.summary td{padding:1.2mm 1mm;text-align:center;border:1px solid #adbed1;font-size:8pt;}",
-  ".summary th{color:#173c66;background:#eef4fb;font-weight:700;}",
+  ".summary th{color:#173c66;background:#dce8f2;font-weight:700;}",
   ".summary td{font-weight:600;}",
   ".report-intro{margin-bottom:1.8mm;}",
   ".report-subtitle{margin-bottom:1mm;}",
   ".invoice{border:1px solid #315d8a;border-radius:2px;margin:0;padding:0;break-inside:auto;page-break-inside:auto;}",
   ".invoice+.invoice{border-top:0;}",
-  ".invoice-heading{display:flex;align-items:center;gap:1.5mm 5mm;flex-wrap:wrap;background:#123f72!important;color:white;padding:1.8mm 2.4mm;min-height:7mm;break-after:avoid;page-break-after:avoid;}",
+  ".invoice-heading{display:flex;align-items:center;gap:1.5mm 5mm;flex-wrap:wrap;background:#c1d1e3!important;color:#172b45;padding:1.8mm 2.4mm;min-height:7mm;break-after:avoid;page-break-after:avoid;}",
   ".invoice-heading strong{font-size:9pt;white-space:nowrap;}",
   ".invoice-heading span{font-size:8pt;}.invoice-heading .customer{flex:1;min-width:30mm;}",
   ".invoice-heading .continued{margin-right:auto;opacity:.8;}",
@@ -5566,7 +8503,7 @@ var css = [
   ".lines .num{direction:ltr;font-size:7pt;white-space:nowrap;font-variant-numeric:tabular-nums;}",
   ".strong{font-weight:700;color:#133d66;}",
   ".invoice-tail{padding:1mm 2mm;background:white!important;break-inside:avoid;page-break-inside:avoid;}",
-  ".invoice-totals{display:flex;flex-wrap:wrap;gap:1mm 2.5mm;align-items:center;justify-content:space-between;padding:1mm 0;border-top:1px solid #9cb6cf;border-bottom:1px solid #b6c7d8;font-size:7.2pt;}",
+  ".invoice-totals{display:flex;flex-wrap:wrap;gap:1mm 2.5mm;align-items:center;justify-content:space-between;padding:1mm 0;border-top:2px solid #475569;border-bottom:2px solid #475569;font-size:7.2pt;}",
   ".invoice-totals span{white-space:nowrap;}.invoice-totals b{font-variant-numeric:tabular-nums;}",
   ".invoice-meta{display:flex;align-items:center;flex-wrap:wrap;gap:1mm 1.5mm;min-height:5mm;padding:.9mm 0;font-size:7.25pt;}",
   ".invoice-meta>span{white-space:nowrap;}",
@@ -5594,12 +8531,12 @@ function buildDetailedSalesReportHtml(invoices, options) {
     grouped.set(code, row);
   }
   const summaryRows = [...grouped.values()].map(
-    (row) => "<tr><td>" + escapeHtml(row.code) + "</td><td>" + row.count + "</td><td>" + money2(row.total) + " " + escapeHtml(row.symbol) + "</td><td>" + money2(row.paid) + " " + escapeHtml(row.symbol) + "</td><td>" + money2(row.balance) + " " + escapeHtml(row.symbol) + "</td><td>" + money2(row.discount) + " " + escapeHtml(row.symbol) + "</td><td>" + money2(row.tax) + " " + escapeHtml(row.symbol) + "</td></tr>"
+    (row) => "<tr><td>" + escapeHtml(row.code) + "</td><td>" + row.count + "</td><td>" + money4(row.total) + " " + escapeHtml(row.symbol) + "</td><td>" + (options.quotationRegister ? "" : money4(row.paid) + " " + escapeHtml(row.symbol) + "</td><td>" + money4(row.balance) + " " + escapeHtml(row.symbol) + "</td><td>") + money4(row.discount) + " " + escapeHtml(row.symbol) + "</td><td>" + money4(row.tax) + " " + escapeHtml(row.symbol) + "</td></tr>"
   ).join("");
   const intro = [
     '<div class="report-intro">',
     renderBusinessReportHeader(options.settings),
-    "<h1>\u0643\u0634\u0641 \u062A\u0641\u0635\u064A\u0644\u064A \u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A</h1>",
+    "<h1>" + (options.quotationRegister ? "\u0643\u0634\u0641 \u062A\u0641\u0635\u064A\u0644\u064A \u0644\u0639\u0631\u0648\u0636 \u0627\u0644\u0623\u0633\u0639\u0627\u0631 \u2014 \u063A\u064A\u0631 \u0645\u062D\u0627\u0633\u0628\u064A" : "\u0643\u0634\u0641 \u062A\u0641\u0635\u064A\u0644\u064A \u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A") + "</h1>",
     '<div class="criteria">',
     "<span><b>\u0627\u0644\u0641\u062A\u0631\u0629:</b> " + escapeHtml(options.periodLabel) + "</span>",
     "<span><b>\u0646\u0648\u0639 \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631:</b> " + escapeHtml(options.invoiceTypeLabel) + "</span>",
@@ -5607,8 +8544,8 @@ function buildDetailedSalesReportHtml(invoices, options) {
     "<span><b>\u0627\u0644\u0639\u062F\u062F:</b> " + invoices.length + "</span>",
     "<span><b>\u062A\u0627\u0631\u064A\u062E \u0637\u0628\u0627\u0639\u0629 \u0627\u0644\u0643\u0634\u0641:</b> " + escapeHtml((/* @__PURE__ */ new Date()).toLocaleString("ar-EG")) + "</span>",
     "</div><h2>\u0625\u062C\u0645\u0627\u0644\u064A\u0627\u062A \u062D\u0633\u0628 \u0627\u0644\u0639\u0645\u0644\u0629</h2>",
-    '<table class="summary"><thead><tr><th>\u0627\u0644\u0639\u0645\u0644\u0629</th><th>\u0639\u062F\u062F \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631</th>',
-    "<th>\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A</th><th>\u0627\u0644\u0645\u062F\u0641\u0648\u0639</th><th>\u0627\u0644\u0645\u062A\u0628\u0642\u064A</th><th>\u0627\u0644\u062E\u0635\u0648\u0645\u0627\u062A</th><th>\u0627\u0644\u0636\u0631\u0627\u0626\u0628</th></tr></thead>",
+    '<table class="summary"><thead><tr><th>\u0627\u0644\u0639\u0645\u0644\u0629</th><th>' + (options.quotationRegister ? "\u0639\u062F\u062F \u0627\u0644\u0639\u0631\u0648\u0636" : "\u0639\u062F\u062F \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631") + "</th>",
+    "<th>\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A</th>" + (options.quotationRegister ? "" : "<th>\u0627\u0644\u0645\u062F\u0641\u0648\u0639</th><th>\u0627\u0644\u0645\u062A\u0628\u0642\u064A</th>") + "<th>\u0627\u0644\u062E\u0635\u0648\u0645\u0627\u062A</th><th>\u0627\u0644\u0636\u0631\u0627\u0626\u0628</th></tr></thead>",
     "<tbody>" + summaryRows + "</tbody></table>",
     "</div>"
   ].join("");
@@ -5616,7 +8553,7 @@ function buildDetailedSalesReportHtml(invoices, options) {
   return [
     '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
-    "<title>\u0643\u0634\u0641 \u062A\u0641\u0635\u064A\u0644\u064A \u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A</title>",
+    "<title>" + (options.quotationRegister ? "\u0643\u0634\u0641 \u062A\u0641\u0635\u064A\u0644\u064A \u0644\u0639\u0631\u0648\u0636 \u0627\u0644\u0623\u0633\u0639\u0627\u0631" : "\u0643\u0634\u0641 \u062A\u0641\u0635\u064A\u0644\u064A \u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A") + "</title>",
     "<style>",
     REPORT_TYPOGRAPHY_CSS,
     css,
@@ -5631,16 +8568,18 @@ function buildDetailedSalesReportHtml(invoices, options) {
     reports,
     "</template>",
     "<script>",
-    options.autoPrint === false ? pagerJs.replace(
+    options.autoPrint === false ? (options.quotationRegister ? pagerJs.replace("\u0643\u0634\u0641 \u062A\u0641\u0635\u064A\u0644\u064A \u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A", "\u0643\u0634\u0641 \u062A\u0641\u0635\u064A\u0644\u064A \u0644\u0639\u0631\u0648\u0636 \u0627\u0644\u0623\u0633\u0639\u0627\u0631") : pagerJs).replace(
       "}).then(()=>setTimeout(()=>window.print(),180));",
       '}).then(()=>{document.documentElement.dataset.printReady="true";});'
-    ) : pagerJs,
+    ) : options.quotationRegister ? pagerJs.replace("\u0643\u0634\u0641 \u062A\u0641\u0635\u064A\u0644\u064A \u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A", "\u0643\u0634\u0641 \u062A\u0641\u0635\u064A\u0644\u064A \u0644\u0639\u0631\u0648\u0636 \u0627\u0644\u0623\u0633\u0639\u0627\u0631") : pagerJs,
     "</script>",
     "</body></html>"
   ].join("");
 }
 
 // local-server/report-ssr-entry.tsx
+init_paginatePartyStatementPrint();
+import { jsx as jsx23, jsxs as jsxs19 } from "react/jsx-runtime";
 function renderSalesReport(snapshot, { fromDate = "", toDate = "", periodLabel = "\u0643\u0627\u0645\u0644 \u0627\u0644\u0641\u062A\u0631\u0629" } = {}) {
   const invoices = (snapshot.invoices || []).filter((inv) => isConfirmedSalesInvoice(inv) && (!fromDate || inv.date >= fromDate) && (!toDate || inv.date <= toDate));
   return buildDetailedSalesReportHtml(invoices, {
@@ -5657,7 +8596,7 @@ function renderSalesReport(snapshot, { fromDate = "", toDate = "", periodLabel =
 function renderReport(snapshot, options = {}) {
   globalThis.__reportSnapshot = snapshot;
   try {
-    const html = renderToStaticMarkup(React8.createElement(ReportsView, {
+    const html = renderToStaticMarkup(React14.createElement(ReportsView, {
       initialReport: options.type || "customer_statement",
       exportSelection: {
         partyId: options.partyId,
@@ -5680,7 +8619,75 @@ function renderReport(snapshot, options = {}) {
     globalThis.__reportSnapshot = null;
   }
 }
+function renderDocument(snapshot, kind, record) {
+  globalThis.__reportSnapshot = { ...snapshot, selectedVoucherForPrint: kind === "voucher" ? record : null, selectedPurchaseForPrint: kind === "purchase" ? record : null, selectedReturnForPrint: kind === "purchaseReturn" ? record : null, selectedSalesReturnForPrint: kind === "saleReturn" ? record : null };
+  try {
+    if (kind === "voucher") return { html: renderToStaticMarkup(React14.createElement(VoucherPrintModal)), filename: documentPdfFilename(record.type === "payment" ? "\u0633\u0646\u062F \u0635\u0631\u0641" : "\u0633\u0646\u062F \u0642\u0628\u0636", record.voucherNumber, void 0, record.date), script: "document.documentElement.dataset.printReady='true';", css: "" };
+    if (kind === "clearing") {
+      const reversed = snapshot.debtClearings.some((r) => r.reversesId === record.id);
+      const status = record.reversesId ? "\u0642\u064A\u062F \u0639\u0643\u0633\u064A" : reversed ? snapshot.debtClearings.some((r) => r.replacesId === record.id) ? "\u0645\u0639\u062F\u0651\u0644" : "\u0645\u0644\u063A\u0649" : "\u0645\u0639\u062A\u0645\u062F";
+      const html2 = renderToStaticMarkup(/* @__PURE__ */ jsxs19("div", { id: "clearing-print-document", className: "clearing-paper", children: [
+        /* @__PURE__ */ jsx23(PrintHeader, { showBorder: false }),
+        /* @__PURE__ */ jsx23("div", { dangerouslySetInnerHTML: { __html: renderClearingBody(record, snapshot.settings.currency, status) } }),
+        /* @__PURE__ */ jsxs19("div", { className: "clr-sign", children: [
+          /* @__PURE__ */ jsxs19("div", { children: [
+            "\u062A\u0648\u0642\u064A\u0639 \u0627\u0644\u0637\u0631\u0641 \u0627\u0644\u0623\u0648\u0644",
+            /* @__PURE__ */ jsx23("span", { className: "clr-line" })
+          ] }),
+          /* @__PURE__ */ jsxs19("div", { children: [
+            "\u062A\u0648\u0642\u064A\u0639 \u0627\u0644\u0637\u0631\u0641 \u0627\u0644\u062B\u0627\u0646\u064A",
+            /* @__PURE__ */ jsx23("span", { className: "clr-line" })
+          ] }),
+          /* @__PURE__ */ jsxs19("div", { children: [
+            "\u0627\u0644\u062E\u062A\u0645 \u0648\u0627\u0644\u062A\u0648\u0642\u064A\u0639",
+            /* @__PURE__ */ jsx23("span", { className: "clr-line" }),
+            /* @__PURE__ */ jsx23("div", { className: "clr-stamp", children: /* @__PURE__ */ jsx23(OfficialStamp, { size: "4cm" }) })
+          ] })
+        ] }),
+        /* @__PURE__ */ jsx23("div", { className: "clr-foot", children: "\u062A\u0633\u0648\u064A\u0629 \u0645\u062D\u0627\u0633\u0628\u064A\u0629 \u062F\u0648\u0646 \u062D\u0631\u0643\u0629 \u0646\u0642\u062F\u064A\u0629 \u0623\u0648 \u0628\u0646\u0643\u064A\u0629." })
+      ] }));
+      return { html: html2, filename: clearingPdfFilename(record), script: "document.documentElement.dataset.printReady='true';", css: CLEARING_PRINT_CSS };
+    }
+    if (["purchase", "purchaseReturn", "saleReturn"].includes(kind)) return { html: renderToStaticMarkup(React14.createElement(kind === "saleReturn" ? SalesReturnPrintModal : PurchasePrintModal)), filename: documentPdfFilename(kind === "saleReturn" ? "\u0645\u0631\u062A\u062C\u0639 \u0645\u0628\u064A\u0639\u0627\u062A" : kind === "purchaseReturn" ? "\u0645\u0631\u062A\u062C\u0639 \u0645\u0634\u062A\u0631\u064A\u0627\u062A" : "\u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0634\u062A\u0631\u064A\u0627\u062A", record.returnNumber || record.invoiceNumber, record.customerName || record.supplierName, record.date), script: "document.documentElement.dataset.printReady='true';", css: "" };
+    if (kind !== "invoice") throw Error("OFFICIAL_DOCUMENT_KIND_INVALID");
+    const qrParts = buildInvoiceQrParts(record, snapshot.settings, formatInvoiceCustomerDisplay(record, snapshot.parties || []), false, snapshot.treasuries || []);
+    const html = renderToStaticMarkup(/* @__PURE__ */ jsxs19("div", { className: "sales-invoice-print-root sales-invoice-portrait", dir: "rtl", children: [
+      /* @__PURE__ */ jsx23("div", { className: "sales-invoice-print-wrap", children: /* @__PURE__ */ jsx23(SalesInvoicePrintPage, { invoice: record, items: record.items || [], startIndex: 0, pageIndex: 0, pageCount: 1, currency: record.currencySymbol || snapshot.settings.currency, treasuries: snapshot.treasuries, compact: false, isDraft: false, qrParts, customerDisplayName: formatInvoiceCustomerDisplay(record, snapshot.parties || []) }) }),
+      /* @__PURE__ */ jsx23(InvoiceQrAppendix, { parts: qrParts, number: record.invoiceNumber })
+    ] }));
+    const script = "const paginate=" + paginateSalesInvoice.toString() + ";" + String.raw`
+  (async()=>{
+   await document.fonts.ready;
+   const root=document.querySelector('.sales-invoice-print-root'),wrap=root.firstElementChild,page=wrap.firstElementChild;
+   await Promise.all([...page.images||page.querySelectorAll('img')].map(i=>i.decode().catch(()=>{})));
+   const table=page.querySelector('table'),body=table.tBodies[0],rows=[...body.rows],rect=page.getBoundingClientRect();
+   const payment=page.querySelector('.sales-invoice-payment-area'),signature=page.querySelector('.sales-invoice-signature');
+   const paddingBottom=parseFloat(getComputedStyle(page).paddingBottom);
+   const footerHeight=payment?Math.max(0,payment.getBoundingClientRect().bottom-table.getBoundingClientRect().bottom):0;
+   const cap=rect.width*297/210-paddingBottom-(body.getBoundingClientRect().top-rect.top)-28;
+   const counts=paginate(rows.map(r=>r.getBoundingClientRect().height),cap,cap-footerHeight);
+   if(counts.length>1){
+    let start=0;const number=page.querySelector('.sales-invoice-number').textContent;
+    const fragments=counts.map((count,i)=>{
+     const clone=wrap.cloneNode(true),p=clone.firstElementChild;
+     const b=p.querySelector('table').tBodies[0];b.replaceChildren(...rows.slice(start,start+count).map(row=>row.cloneNode(true)));start+=count;
+     if(i!==counts.length-1){p.querySelector('.sales-invoice-payment-area')?.remove();p.querySelector('.sales-invoice-signature')?.remove();}
+     p.dataset.salesPage=String(i+1);p.querySelector('.sales-invoice-number').textContent=number+'-'+(i+1);
+     const n=document.createElement('div');n.className='sales-invoice-page-number';n.textContent='صفحة '+(i+1)+' من '+counts.length;p.append(n);return clone;
+    });
+    if(start!==rows.length)throw Error('INVOICE_PAGINATION_LOST_ROW');const appendix=root.querySelector('[data-invoice-qr-appendix]');root.replaceChildren(...fragments,...(appendix?[appendix]:[]));
+   }
+   document.documentElement.dataset.printReady='true';
+  })();
+`;
+    return { html, filename: documentPdfFilename(record.workflowStatus === "quotation" ? "\u0639\u0631\u0636 \u0633\u0639\u0631" : "\u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0628\u064A\u0639\u0627\u062A", record.invoiceNumber, formatInvoiceCustomerDisplay(record, snapshot.parties || []), record.date), script, css: "" };
+  } finally {
+    globalThis.__reportSnapshot = null;
+  }
+}
 export {
+  paginatePartyStatementPrint,
+  renderDocument,
   renderReport,
   renderSalesReport
 };

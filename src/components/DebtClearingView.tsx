@@ -116,7 +116,7 @@ export const DebtClearingView:React.FC=()=>{
    <div ref={paperRef} id="clearing-print-document" className="clearing-paper" data-pdf-document data-no-modal-expand>
     <PrintHeader showBorder={false}/>
     {preview?<><div dangerouslySetInnerHTML={{__html:renderClearingBody(preview,settings.currency,status(preview))}}/>
-     <div className="clr-sign"><div>توقيع الطرف الأول<span className="clr-line"/></div><div>توقيع الطرف الثاني<span className="clr-line"/></div><div>الختم والتوقيع<span className="clr-line"/><div className="clr-stamp"><OfficialStamp size="3.5cm"/></div></div></div>
+     <div className="clr-sign"><div>توقيع الطرف الأول<span className="clr-line"/></div><div>توقيع الطرف الثاني<span className="clr-line"/></div><div>الختم والتوقيع<span className="clr-line"/><div className="clr-stamp"><OfficialStamp size="4cm"/></div></div></div>
      <div className="clr-foot">تسوية محاسبية دون حركة نقدية أو بنكية.</div></>:<><h2 className="clr-section text-center">سجل المقاصة والتحويل بين الحسابات</h2><table><thead><tr>{head.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map(r=><tr key={r.id}>{cell(r).map((v,i)=><td key={i}>{v}</td>)}</tr>)}</tbody></table></>}
    </div>
    </div>

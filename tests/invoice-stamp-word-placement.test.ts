@@ -30,10 +30,10 @@ test('invoice QR, customer signature, existing captions and the uploaded seal st
   assert.match(sales,/sales-invoice-signature-receiver">توقيع وختم المستلم/);
   assert.match(sales,/sales-signature-center"><InvoiceQrPaperCenter parts=\{qrParts\}/);
   assert.match(sales,/sales-invoice-stamp">[\s\S]*?<span>الختم والتوقيع<\/span>/);
-  assert.match(sales,/OfficialStamp size="3\.5cm"/);
+  assert.match(sales,/OfficialStamp size="4cm"/);
   assert.match(invoice,/ReportSignatures centerContent=\{<InvoiceQrPaperCenter parts=\{qrParts\}\/>\} columns=\{2\}/);
   assert.match(purchases,/report-stamp-column/);
-  assert.match(shared,/OfficialStamp size="3\.2cm"/);
+  assert.match(shared,/OfficialStamp size="4cm"/);
   assert.match(shared,/settings\.signatureUrl/);
 });
 

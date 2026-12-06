@@ -140,7 +140,7 @@ export const SalesInvoicePrintPage: React.FC<SalesInvoicePrintPageProps> = ({
             <div className="sales-invoice-stamp">
               <span>الختم والتوقيع</span>
               <div className="sales-invoice-stamp-image">
-                <OfficialStamp size="3.5cm" />
+                <OfficialStamp size="4cm" />
               </div>
             </div>
           </div>

@@ -40,10 +40,10 @@ export const ReportSignatures: React.FC<ReportSignaturesProps> = ({
       {/* Left Column: الختم */}
       <div className={`space-y-2 flex flex-col items-center justify-end min-h-[80px] ${overlapsStampWord ? "report-stamp-column" : ""}`}>
         <span className={`font-bold text-slate-800 text-sm block ${overlapsStampWord ? "report-stamp-label" : "mb-auto"}`}>{leftLabel}</span>
-        <div className={`min-h-[3.8cm] flex items-center justify-center relative ${overlapsStampWord ? "report-stamp-art" : ""}`}>
+        <div className={`min-h-[4cm] flex items-center justify-center relative ${overlapsStampWord ? "report-stamp-art" : ""}`}>
           {settings.stampUrl ? (
             <div className="relative flex items-center justify-center">
-              <OfficialStamp size="3.2cm" />
+              <OfficialStamp size="4cm" />
               {settings.signatureUrl && (
                 <img
                   src={settings.signatureUrl}

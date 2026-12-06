@@ -269,7 +269,7 @@ export const UnifiedEmployeeStatementDocument: React.FC<Props> = ({
           </div>
           <div className="flex flex-col items-center gap-2">
             <strong>اعتماد الإدارة / الختم</strong>
-            {settings.stampUrl ? <OfficialStamp size="3.5cm" /> :
+            {settings.stampUrl ? <OfficialStamp size="4cm" /> :
               <div className="border-b border-dashed border-slate-400 w-28 mt-7" />}
           </div>
         </div>

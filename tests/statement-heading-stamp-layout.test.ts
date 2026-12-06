@@ -20,6 +20,6 @@ test('customer stamp is on the left with label beneath the stamped ink area', ()
   assert.match(section, /dir="ltr"/);
   assert.match(section, /absolute inset-x-0 bottom-\[0\.85cm\]/);
   assert.match(section, /الختم والتوقيع/);
-  assert.match(section, /OfficialStamp size="3\.5cm"/);
+  assert.match(section, /OfficialStamp size="4cm"/);
   assert.doesNotMatch(section, /الختم والتوقيع المعتمد/);
 });

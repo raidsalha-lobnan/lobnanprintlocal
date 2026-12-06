@@ -504,7 +504,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                   <span className="absolute inset-x-0 bottom-[0.85cm] z-0 text-center text-[11px] font-bold text-slate-600">الختم والتوقيع</span>
                   {settings.stampUrl && (
                     <div className="absolute inset-0 z-10 flex items-center justify-center">
-                      <OfficialStamp size="3.5cm" />
+                      <OfficialStamp size="4cm" />
                     </div>
                   )}
                   {settings.signatureUrl && (
@@ -541,7 +541,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                   <div className="min-h-[4.2cm] flex items-center justify-center relative">
                     {settings.stampUrl ? (
                       <div className="relative flex items-center justify-center">
-                        <OfficialStamp size="3.5cm" />
+                        <OfficialStamp size="4cm" />
                         {settings.signatureUrl && (
                           <img
                             src={settings.signatureUrl}

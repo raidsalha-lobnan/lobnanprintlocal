@@ -34,12 +34,12 @@ test('all tax PDF downloads use the centrally confirmed image and two-up builder
  assert.match(view,/await downloadTaxPdf\(r\)/);
 });
 
-test('official stamp has a physical maximum dimension of 38mm in both A5 copies',()=>{
+test('official stamp has a physical maximum dimension of 40mm in both A5 copies',()=>{
  const {original,copy}=taxTwoUpLayout(1024,1455);
  for(const slot of [original,copy]){
-  assert.ok(Math.abs(taxStampTemplateSize()*slot.width/1024-38)<1e-8);
+  assert.ok(Math.abs(taxStampTemplateSize()*slot.width/1024-40)<1e-8);
  }
- assert.equal(TAX_STAMP_MM,38);
+ assert.equal(TAX_STAMP_MM,40);
  const view=readFileSync(new URL('../src/components/TaxInvoicePrintView.tsx',import.meta.url),'utf8');
  assert.match(view,/const maxSize=taxStampTemplateSize\(\)/);
  assert.match(view,/ctx\.translate\(717,1218\)/);

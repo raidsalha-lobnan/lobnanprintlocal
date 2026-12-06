@@ -3,7 +3,7 @@ import { useAccounting } from '../../context/AccountingContext';
 
 interface OfficialStampProps {
   stampUrl?: string;
-  size?: '4cm' | '3.5cm' | 'sm' | 'md' | 'lg';
+  size?: '4cm';
   className?: string;
   rotation?: number; // degrees, e.g. -4
   showDefaultIfEmpty?: boolean; // if true, renders a generated circular official seal if no image uploaded
@@ -17,7 +17,7 @@ interface OfficialStampProps {
  */
 export const OfficialStamp: React.FC<OfficialStampProps> = ({
   stampUrl: propStampUrl,
-  size = '3.5cm',
+  size = '4cm',
   className = '',
   rotation = -4,
   showDefaultIfEmpty = false,
@@ -30,15 +30,10 @@ export const OfficialStamp: React.FC<OfficialStampProps> = ({
     return null;
   }
 
-  // Size styles
-  const isFixed4cm = size === '4cm';
-  const isFixed3_5cm = size === '3.5cm';
-
   return (
     <div
-      className={`official-stamp inline-flex items-center justify-center relative select-none pointer-events-none rounded-full ${
-        isFixed4cm ? 'w-[4cm] h-[4cm] min-w-[4cm] min-h-[4cm] max-w-[4cm] max-h-[4cm]' : isFixed3_5cm ? 'w-[3.5cm] h-[3.5cm] min-w-[3.5cm] min-h-[3.5cm] max-w-[3.5cm] max-h-[3.5cm]' : 'w-24 h-24'
-      } ${className}`}
+      className={`official-stamp inline-flex items-center justify-center relative select-none pointer-events-none rounded-full w-[4cm] h-[4cm] min-w-[4cm] min-h-[4cm] max-w-[4cm] max-h-[4cm] ${className}`}
+      data-stamp-physical-size={size}
       style={{
         transform: `rotate(${rotation}deg)`,
         mixBlendMode: 'multiply',
