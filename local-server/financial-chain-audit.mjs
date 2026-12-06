@@ -212,8 +212,59 @@ export function assessFinancialChains(data){
   const movements=treasuryMovements.get(voucherId)||[];
   if(matched.length!==1&&!embedded.has(voucherId))report('VOUCHER_JOURNAL_CARDINALITY','vouchers',voucherId,
    {voucher:v.voucherNumber,type:v.type,count:matched.length},'high');
-  if(movements.length!==1&&(!v.relatedDocId||v.employeePostingVersion===3))report('VOUCHER_TREASURY_CARDINALITY','vouchers',voucherId,
-   {voucher:v.voucherNumber,count:movements.length},'high');
+  // A later supplier payment linked to a purchase is a NEW standalone
+  // financial operation. A relatedDocId alone never proves a treasury leg.
+  // Verified immediate purchase/sale/revision payments are already embedded
+  // above and continue to use their original source-document evidence.
+  const standaloneSupplierSettlement=v.type==='payment'&&
+   v.partyType==='supplier'&&v.postingVersion===2;
+  if(movements.length!==1&&(!v.relatedDocId||
+   v.employeePostingVersion===3||standaloneSupplierSettlement)&&
+   !embedded.has(voucherId))
+   report('VOUCHER_TREASURY_CARDINALITY','vouchers',voucherId,
+    {voucher:v.voucherNumber,count:movements.length},'high');
+  // A balanced journal is NOT enough: the actual cash/bank movement must
+  // match the voucher and the journal's liquid-account leg, in both native
+  // and base currency. This is read-only; it never corrects a stored amount.
+  const customerReceipt=v.type==='receipt'&&v.accountCode==='1201'&&
+   v.employeePostingVersion!==3&&v.expensePostingVersion!==1;
+  const supplierPayment=standaloneSupplierSettlement;
+  if((customerReceipt||supplierPayment)&&!embedded.has(voucherId)&&
+   matched.length===1&&movements.length===1){
+   const {treasury,movement:m}=movements[0];
+   const expectedNative=cents(v.amount);
+   const bookAmount=cents(supplierPayment?
+    (v.cashBookAmount??v.baseAmount??v.amount):(v.baseAmount??v.amount));
+   const actualNative=cents(m.actualAmount??m.amount);
+   const actualBook=cents(m.baseAmount);
+   const direction=customerReceipt?1:-1;
+   const cashLedgerCode=val(treasury).type==='cash_box'?'1101':'1102';
+   const journalBook=lines(matched[0]).reduce((n,l)=>l.accountCode===cashLedgerCode?
+    n+(cents(l.debit??0)||0)-(cents(l.credit??0)||0):n,0);
+   if(expectedNative===null||expectedNative<=0||bookAmount===null||
+      bookAmount<=0||actualNative!==expectedNative||
+      actualBook!==direction*bookAmount||
+      m.type!==(customerReceipt?'deposit':'withdrawal')||
+      m.referenceType!==v.type||m.referenceId!==voucherId||
+      m.currency!==(v.currency||'ILS')||
+      Number(m.exchangeRate)!==Number(v.exchangeRate??1)||
+      val(treasury).accountCode!==v.treasuryAccountCode||
+      journalBook!==direction*bookAmount)
+    report('VOUCHER_TREASURY_POSTING_MISMATCH','vouchers',voucherId,{
+     voucher:v.voucherNumber,expectedNative:expectedNative===null?null:money(expectedNative),
+     postedNative:actualNative===null?null:money(actualNative),
+     expectedBook:bookAmount===null?null:money(direction*bookAmount),
+     postedBook:actualBook===null?null:money(actualBook),
+     journalBook:money(journalBook),treasury:val(treasury).accountCode},'high');
+   // A GL journal can balance yet allocate the receivable/payable to an
+   // unrelated party. Verify explicit party attribution when it is recorded.
+   const subledger=customerReceipt?'1201':'2101';
+   const owners=lines(matched[0]).filter(l=>l.accountCode===subledger&&l.counterpartyId);
+   if(owners.some(l=>l.counterpartyId!==v.partyId))
+    report('VOUCHER_PARTY_ALLOCATION_MISMATCH','vouchers',voucherId,
+     {voucher:v.voucherNumber,expectedPartyId:v.partyId,
+      journalPartyIds:[...new Set(owners.map(l=>l.counterpartyId))]},'high');
+  }
   const amount=cents(v.baseAmount??v.amount);
   if(v.type==='receipt'&&v.employeePostingVersion!==3&&v.expensePostingVersion!==1&&matched.length===1&&amount!==null){
    const ar=lines(matched[0]).reduce((n,l)=>n+
