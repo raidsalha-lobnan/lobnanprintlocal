@@ -3765,3 +3765,60 @@ div.a4-notes-box {
 
 .invoice-qr-publish-status{font-size:12px;padding:9px;border:1px solid #c4d7ec;border-radius:8px;background:#edf5ff;color:#174c83;line-height:1.7;overflow-wrap:anywhere}
 .invoice-sidebar-actions button:disabled{opacity:.48;cursor:not-allowed}
+
+/* Invoice sidebar PDF action: its white text must never inherit the
+   pale button background from .invoice-sidebar-actions button. */
+@media screen {
+  .invoice-print-sidebar .invoice-sidebar-actions .invoice-sidebar-pdf {
+    width: 100%;
+    min-height: 43px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    border: 1px solid #086b53;
+    border-radius: 9px;
+    background: linear-gradient(180deg, #12856b 0%, #096a55 100%);
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: 800;
+    line-height: 1.5;
+    box-shadow: 0 2px 6px rgba(8, 96, 77, 0.19);
+    opacity: 1;
+    cursor: pointer;
+  }
+  .invoice-print-sidebar .invoice-sidebar-actions .invoice-sidebar-pdf:hover:not(:disabled) {
+    background: linear-gradient(180deg, #0b765e 0%, #07543f 100%);
+  }
+  .invoice-print-sidebar .invoice-sidebar-actions .invoice-sidebar-pdf:focus-visible {
+    outline: 3px solid #72cfb5;
+    outline-offset: 2px;
+  }
+  .invoice-print-sidebar .invoice-sidebar-actions .invoice-sidebar-pdf:disabled {
+    opacity: 0.8;
+    cursor: progress;
+  }
+  .invoice-print-sidebar .invoice-sidebar-actions .invoice-sidebar-pdf svg {
+    color: #ffffff;
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+  }
+  .invoice-print-sidebar .invoice-sidebar-actions .invoice-sidebar-pdf-pending {
+    width: 100%;
+    min-height: 43px;
+    border: 1px solid #b2c4d9;
+    border-radius: 9px;
+    background: #eaf0f7;
+    color: #36536f;
+    font-size: 13px;
+    font-weight: 750;
+    line-height: 1.5;
+    opacity: 1;
+    cursor: not-allowed;
+  }
+  .invoice-print-sidebar .invoice-sidebar-actions .invoice-sidebar-pdf-pending svg {
+    color: #476b8e;
+    flex-shrink: 0;
+  }
+}

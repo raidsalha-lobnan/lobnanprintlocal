@@ -560,8 +560,8 @@ export const InvoicePrintModal: React.FC = () => {
             {qrReady ? <ReportPdfButton filename={documentPdfFilename(inv.workflowStatus==='quotation'?'عرض سعر':'فاتورة مبيعات',visibleInvoiceNumber,formattedCustomerDisplayName,inv.date)}
               selector="[data-invoice-pdf]" scope="[data-invoice-pdf]"
               paper={printFormat==='thermal'?'thermal':printFormat==='a4-custom'?'a5':salesOrientation==='landscape'?'a4-landscape':'a4'}
-              compact={salesMargins==='compact'}/> :
-              <button type="button" disabled aria-disabled="true"><FileDown size={17}/> تصدير PDF بعد التجهيز</button>}
+              compact={salesMargins==='compact'} className="invoice-sidebar-pdf print:hidden"/> :
+              <button type="button" disabled aria-disabled="true" className="invoice-sidebar-pdf-pending"><FileDown size={17}/> حفظ PDF بعد تجهيز رمز QR</button>}
             {printFormat === 'sales' && <button type="button" onClick={exportSalesCsv}><Download size={17}/> تصدير CSV</button>}
             <button type="button" className="invoice-sidebar-print" onClick={handlePrint} disabled={!qrReady}><Printer size={19}/> طباعة</button>
           </section>
