@@ -190,7 +190,7 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
   const clearingNumber=r.reversesId?originalTransfer.clearingNumber
    :r.replacesId?replaced.clearingNumber
    :await allocateClearingNumber(client,workspace,year);
-  if(!/^CLR-\\d{4}-\\d+$/.test(clearingNumber||''))fail('ACCOUNT_TRANSFER_SERIAL_INVALID',409);
+  if(!/^CLR-\d{4}-\d+$/.test(clearingNumber||''))fail('ACCOUNT_TRANSFER_SERIAL_INVALID',409);
   const journalEntryNumber='JV-'+clearingNumber+
    (r.reversesId?'-REV-'+r.requestId:r.replacesId?'-EDIT-'+r.requestId:'');
   const journalId='entry-'+id,changes=[],balances=new Map();
