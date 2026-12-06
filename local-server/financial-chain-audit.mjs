@@ -20,7 +20,8 @@ const stockKey=i=>String(val(i).id||id(i));
  * reverse historical stock from this diagnostic.
  */
 export function assessFinancialChains(data){
- const read=k=>data[k]||[];
+ const isLive=r=>r!=null&&r.value!==null&&r.value?._deleted!==true&&r._deleted!==true;
+ const read=k=>(data[k]||[]).filter(isLive);
  const invoices=read('invoices'),journals=read('journalEntries'),
   inventory=read('inventory'),stock=read('stockMovements'),parties=read('parties'),
   accounts=read('accounts'),treasuries=read('treasuries'),vouchers=read('vouchers'),
