@@ -55,7 +55,7 @@ export function nextClearingNumber(serials){
  let sequence=0;
  for(const row of serials){
   const value=row.number;
-  if(!/^CLR-\\d{8}$/.test(value||''))fail('ACCOUNT_TRANSFER_SERIAL_FORMAT_MIGRATION_REQUIRED',409);
+  if(!/^CLR-\d{8}$/.test(value||''))fail('ACCOUNT_TRANSFER_SERIAL_FORMAT_MIGRATION_REQUIRED',409);
   const n=Number(value.slice(4));
   if(!Number.isSafeInteger(n)||n<1||n>99999999)fail('ACCOUNT_TRANSFER_SERIAL_INVALID',409);
   sequence=Math.max(sequence,n);
