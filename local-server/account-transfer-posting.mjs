@@ -47,32 +47,28 @@ export function normalizeAccountTransferRequest(input){
  if(newExpense&&amount>newExpense.amount)fail('EXPENSE_CLEARING_EXCEEDS_DUE');
  return {requestId,date,source,target,amount,balanceSide,reason:clean(input.reason,500),notes:clean(input.notes||'',2000),...(input.replacesId?{replacesId:input.replacesId}:{}),...(newExpense?{newExpense}:{})};
 }
-/** Public clearing numbers belong to documents, not reversal bookkeeping. */
-export function nextClearingNumber(year,serials){
- const used=new Set();
+/** Public clearing serials are eight digits, global across years.
+ * Reversals and amendments retain the original number and do not reserve one.
+ * Existing year-formatted records MUST be migrated, never silently skipped.
+ */
+export function nextClearingNumber(serials){
  let sequence=0;
  for(const row of serials){
-  const m=/^CLR-(\d{4})-(\d+)$/.exec(row.number||'');
-  if(m&&m[1]===year){const n=Number(m[2]);if(!Number.isSafeInteger(n))fail('ACCOUNT_TRANSFER_SERIAL_INVALID',409);used.add(n);sequence=Math.max(sequence,n);}
+  const value=row.number;
+  if(!/^CLR-\\d{8}$/.test(value||''))fail('ACCOUNT_TRANSFER_SERIAL_FORMAT_MIGRATION_REQUIRED',409);
+  const n=Number(value.slice(4));
+  if(!Number.isSafeInteger(n)||n<1||n>99999999)fail('ACCOUNT_TRANSFER_SERIAL_INVALID',409);
+  sequence=Math.max(sequence,n);
  }
- if(year==='2026'&&!used.has(1))return 'CLR-2026-001';
- return 'CLR-'+year+'-'+String(sequence+1).padStart(3,'0');
+ if(sequence>=99999999)fail('ACCOUNT_TRANSFER_SERIAL_EXHAUSTED',409);
+ return 'CLR-'+String(sequence+1).padStart(8,'0');
 }
-export async function allocateClearingNumber(client,workspace,year){
- // Called under the workspace lock, so no two approvals can claim 001.
+export async function allocateClearingNumber(client,workspace){
+ // Caller holds the workspace row lock, serializing every new document.
  const serials=(await client.query(
   "SELECT value->>'clearingNumber' AS number FROM sync_records WHERE workspace=$1 AND entity='debtClearings' AND value IS NOT NULL",
   [workspace])).rows;
- const number=nextClearingNumber(year,serials);
- if(number==='CLR-2026-001'){
-  // The old demo was hard-purged, including its journals. Do not delete or
-  // overwrite unidentified financial history if an unexpected remnant exists.
-  const old=(await client.query(
-   "SELECT entity,record_id FROM sync_records WHERE workspace=$1 AND value IS NOT NULL AND ((entity='debtClearings' AND (record_id='clr-1' OR value->>'clearingNumber'=$2)) OR (entity='journalEntries' AND (record_id='entry-clr-sample-1' OR value->>'entryNumber' IN ($2,'JV-'||$2) OR value->>'referenceId' IN ('clr-1',$2)))) LIMIT 1",
-   [workspace,number])).rows;
-  if(old.length)fail('CLEARING_001_LEGACY_REMAINS_REVIEW_REQUIRED',409);
- }
- return number;
+ return nextClearingNumber(serials);
 }
 const hash=r=>createHash('sha256').update(JSON.stringify(r)).digest('hex');
 const rowChange=(entity,row,value)=>({entity,id:row.record_id,expectedVersion:Number(row.version),value});
@@ -181,7 +177,7 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
    amount=expenseEffect.baseAmount;
   }
   const plan=buildAccountTransferPlan({source:a.party,target:b.party,amount,balanceSide});
-  const now=new Date().toISOString(),year=now.slice(0,4);
+  const now=new Date().toISOString();
   // Reversals and amendments are operations on the original clearing document.
   // They retain its public number; only a genuinely new clearing allocates one.
   let replaced;
@@ -195,8 +191,8 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
   }
   const clearingNumber=r.reversesId?originalTransfer.clearingNumber
    :r.replacesId?replaced.clearingNumber
-   :await allocateClearingNumber(client,workspace,year);
-  if(!/^CLR-\d{4}-\d+$/.test(clearingNumber||''))fail('ACCOUNT_TRANSFER_SERIAL_INVALID',409);
+   :await allocateClearingNumber(client,workspace);
+  if(!/^CLR-\d{8}$/.test(clearingNumber||''))fail('ACCOUNT_TRANSFER_SERIAL_INVALID',409);
   const journalEntryNumber='JV-'+clearingNumber+
    (r.reversesId?'-REV-'+r.requestId:r.replacesId?'-EDIT-'+r.requestId:'');
   const journalId='entry-'+id,changes=[],balances=new Map();
