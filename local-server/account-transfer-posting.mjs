@@ -53,7 +53,7 @@ export function nextClearingNumber(year,serials){
  let sequence=0;
  for(const row of serials){
   const m=/^CLR-(\d{4})-(\d+)$/.exec(row.number||'');
-  if(m&&m[1]===year&&!row.reversesId){const n=Number(m[2]);if(!Number.isSafeInteger(n))fail('ACCOUNT_TRANSFER_SERIAL_INVALID',409);used.add(n);sequence=Math.max(sequence,n);}
+  if(m&&m[1]===year){const n=Number(m[2]);if(!Number.isSafeInteger(n))fail('ACCOUNT_TRANSFER_SERIAL_INVALID',409);used.add(n);sequence=Math.max(sequence,n);}
  }
  if(year==='2026'&&!used.has(1))return 'CLR-2026-001';
  return 'CLR-'+year+'-'+String(sequence+1).padStart(3,'0');
@@ -61,7 +61,7 @@ export function nextClearingNumber(year,serials){
 export async function allocateClearingNumber(client,workspace,year){
  // Called under the workspace lock, so no two approvals can claim 001.
  const serials=(await client.query(
-  "SELECT value->>'clearingNumber' AS number, value->>'reversesId' AS \"reversesId\" FROM sync_records WHERE workspace=$1 AND entity='debtClearings' AND value IS NOT NULL",
+  "SELECT value->>'clearingNumber' AS number FROM sync_records WHERE workspace=$1 AND entity='debtClearings' AND value IS NOT NULL",
   [workspace])).rows;
  const number=nextClearingNumber(year,serials);
  if(number==='CLR-2026-001'){
