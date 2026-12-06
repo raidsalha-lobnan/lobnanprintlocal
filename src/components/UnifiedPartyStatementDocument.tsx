@@ -59,7 +59,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
 
               {/* Detailed Transactions Table - Optimized Font 12 & A4 Width */}
               <div className="border border-slate-400 rounded-md overflow-x-auto shadow-2xs min-h-0 bg-white print:block print:overflow-visible print:border-none print:shadow-none">
-                <table className="w-full text-right report-table border-collapse">
+                <table className="w-full text-right report-table border-collapse" data-statement-opening-balance={partyStatement.openingBalance}>
                   <thead>
                     <tr className="bg-slate-800 text-white font-bold border-b border-slate-900 print:bg-slate-200 print:text-slate-900">
                       <th className="w-8 min-w-8 text-center border-l border-slate-600 print:border-slate-400">م</th>
@@ -81,7 +81,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                         every statement. It already includes the original
                         foundational balance and all pre-period transactions,
                         so it must never appear a second time among rows. */}
-                    <tr className="bg-slate-100/90 font-bold border-b border-slate-300 text-slate-800">
+                    <tr data-statement-opening-row="true" className="bg-slate-100/90 font-bold border-b border-slate-300 text-slate-800">
                       <td className="text-center text-slate-400 font-sans border-l border-slate-300">-</td>
                       <td className="text-center text-slate-600 font-mono border-l border-slate-300">{fromDate || 'بداية التعامل'}</td>
                       <td className="font-sans text-slate-700 font-semibold border-l border-slate-300">
@@ -167,6 +167,10 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                         return (
                         <React.Fragment key={`${row.id || 'party-row'}-${idx}`}>
                           <tr
+                            data-statement-transaction={idx+1}
+                            data-statement-debit={row.debit}
+                            data-statement-credit={row.credit}
+                            data-statement-balance={row.runningBalance}
                             className={['invoice', 'receipt', 'purchase', 'payment', 'sales_return', 'purchase_return'].includes(row.type)
                               ? 'statement-invoice-title font-bold'
                               : 'bg-white print:bg-white'}

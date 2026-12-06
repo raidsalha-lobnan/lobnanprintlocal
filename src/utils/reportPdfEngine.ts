@@ -1,3 +1,5 @@
+import {paginatePartyStatementPrint} from './paginatePartyStatementPrint';
+
 /** Save the original print document; HTML/CSS are the source of truth.
  * This module never recalculates totals, retypesets or rasterizes pages. */
 export type PdfPaper='a4'|'a4-landscape'|'a5'|'a5-landscape'|'thermal';
@@ -123,14 +125,36 @@ async function renderOriginalReportBytes(root:HTMLElement,title?:string):Promise
  if(!root.isConnected)throw Error('PRINT_DOCUMENT_NOT_MOUNTED');
  savingPrintDocument=true;
  let scoped:ReturnType<typeof scopeOriginalPrint>|undefined;
+ let statementShell:HTMLElement|undefined;
  try{
-  scoped=scopeOriginalPrint(root);
+  let printable=root;
+  if(root.querySelector('table.report-table[data-statement-opening-balance]')){
+   const doc=root.ownerDocument;
+   statementShell=doc.createElement('div');
+   statementShell.className='reports-dashboard statement-clone-shell';
+   statementShell.style.cssText='position:fixed;left:-10000px;top:0;visibility:hidden;width:210mm;pointer-events:none';
+   printable=root.cloneNode(true) as HTMLElement;
+   statementShell.appendChild(printable);
+   doc.body.appendChild(statementShell);
+   try {
+     await paginatePartyStatementPrint(printable);
+   } catch (cause) {
+     const message=cause instanceof Error?cause.message:String(cause);
+     if (!/^STATEMENT_PRINT_(?:FIRST_TRANSACTION_TOO_TALL|TRANSACTION_TOO_TALL|FINAL_BLOCK_TOO_TALL)$/.test(message))throw cause;
+     // An exceptional transaction taller than A4 must never be clipped or
+     // make PDF saving fail. Preserve the established continuous print flow.
+     console.warn('STATEMENT_PAGINATION_FALLBACK',message);
+     printable=root.cloneNode(true) as HTMLElement;
+     statementShell.replaceChildren(printable);
+   }
+  }
+  scoped=scopeOriginalPrint(printable);
   await waitOriginalPrintResources(scoped.surface);
   if(title)scoped.doc.title=title;
   const bytes=await renderScopedPdf(scoped.doc);
   if(bytes.length<100||new TextDecoder().decode(bytes.subarray(0,5))!=='%PDF-')throw Error('PRINT_PDF_INVALID');
   return bytes;
- }finally{scoped?.restore();savingPrintDocument=false;}
+ }finally{scoped?.restore();statementShell?.remove();savingPrintDocument=false;}
 }
 /** Same original-print PDF bytes for non-download consumers such as Telegram. */
 export async function renderReportSurfacePdf(root:HTMLElement):Promise<Blob>{
