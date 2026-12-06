@@ -53,6 +53,7 @@ export interface StatementRow {
   description: string;
   invoiceNotes?: string;
   voucherNotes?: string;
+  paymentNotes?: string;
   subtotal?: number;
   discountTotal?: number;
   discountAmount?: number;
@@ -146,6 +147,7 @@ export function generateAccountStatement(params: {
     description: string;
     invoiceNotes?: string;
     voucherNotes?: string;
+    paymentNotes?: string;
     subtotal?: number;
     discountTotal?: number;
     taxAmount?: number;
@@ -549,6 +551,7 @@ export function generateAccountStatement(params: {
           typeLabel: 'سند قبض',
           description: vch.description || 'سند قبض وتحصيل دفعة من العميل',
           voucherNotes: vchNote,
+          paymentNotes: vch.paymentNotes || vch.transferReference || '',
           paymentMethod: vch.paymentMethod,
           paymentMethodLabel,
           receiptAmount: cashBase,
@@ -765,6 +768,7 @@ export function generateAccountStatement(params: {
       description: tx.description,
       invoiceNotes: tx.invoiceNotes,
       voucherNotes: tx.voucherNotes,
+      paymentNotes: tx.paymentNotes,
       subtotal: tx.subtotal,
       discountTotal: tx.discountTotal,
       discountAmount: tx.discountTotal,

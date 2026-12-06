@@ -13,6 +13,8 @@ import type { StatementResult } from '../utils/statementGenerator';
 import type { BusinessSettings } from '../types';
 import {statementPhotoSources} from '../utils/statementPhotoSources';
 import {StatementPrintPhoto} from './StatementPrintPhoto';
+import {StatementSingleLineDetails} from './common/StatementSingleLineDetails';
+import {formatReceiptStatementNotes,formatClearanceStatementNotes,splitReceiptStatementDisplay} from '../utils/statementPrintLayout';
 
 export interface UnifiedPartyStatementProps {
   partyStatement: StatementResult;
@@ -158,6 +160,27 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                           note = row.description || '';
                         }
                         const trimmedNote = note.trim();
+                        // Voucher description, payment note and clearance fields
+                        // are independent saved inputs. Never fabricate a summary.
+                        const invoiceDetailText = ['invoice','purchase'].includes(row.type) && trimmedNote
+                          ? 'ملاحظة الفاتورة: '+trimmedNote : '';
+                        const receiptNoteText=row.type==='receipt' && row.receiptAmount!==undefined
+                          ? formatReceiptStatementNotes(row.voucherNotes||row.description,
+                              row.paymentNotes||row.transferReference)
+                          : '';
+                        const clearanceDetailText=row.type==='clearance'
+                          ? formatClearanceStatementNotes(row.reason,row.voucherNotes)
+                          : '';
+                        // Split only the PRINTED receipt amount; the ledger
+                        // movement and all saved accounting totals stay intact.
+                        const split=splitReceiptStatementDisplay(
+                          row.credit,
+                          row.type==='receipt' && row.receiptAmount!==undefined?row.receiptDiscount:0,
+                          row.runningBalance
+                        );
+                        const receiptRebate=split.discount;
+                        const receiptCashCredit=split.cashCredit;
+                        const receiptInterimBalance=split.interimBalance;
 
                         const hasPaymentExtraDetails = row.type === 'payment' && Boolean(
                           row.chequeNumber || row.chequeBank || row.chequeDueDate || row.transferReference ||
@@ -171,7 +194,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                             data-statement-debit={row.debit}
                             data-statement-credit={row.credit}
                             data-statement-balance={row.runningBalance}
-                            className={['invoice', 'receipt', 'purchase', 'payment', 'sales_return', 'purchase_return'].includes(row.type)
+                            className={['invoice', 'receipt', 'purchase', 'payment', 'sales_return', 'purchase_return', 'clearance'].includes(row.type)
                               ? 'statement-invoice-title font-bold'
                               : 'bg-white print:bg-white'}
                           >
@@ -187,31 +210,19 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                                     <bdi dir="ltr" className="inline-block font-mono font-bold text-slate-800">{displayDocumentReference(row.referenceNumber)}</bdi>
                                   </>
                                 )}
-                                {trimmedNote && (
+                                {row.type==='clearance' && row.counterPartyName?.trim() && (
+                                  <>
+                                    <span className="text-slate-400 font-normal">-</span>
+                                    <bdi dir="auto" className="font-semibold text-slate-800">({row.counterPartyName.trim()})</bdi>
+                                  </>
+                                )}
+                                {trimmedNote && !['invoice','purchase','receipt','clearance'].includes(row.type) && (
                                   <>
                                     <span className="text-slate-400 font-normal">-</span>
                                     <bdi dir="auto" className="text-slate-700 font-medium">{trimmedNote}</bdi>
                                   </>
                                 )}
                               </div>
-
-                              {/* تفاصيل المقاصة */}
-                              {row.type === 'clearance' && (row.counterPartyName || row.reason) && (
-                                <div className="mt-1 p-1 bg-teal-50/60 border border-teal-200/80 rounded text-[11px] text-slate-700 flex flex-wrap items-center gap-2">
-                                  {row.counterPartyName && (
-                                    <div>
-                                      <span className="text-teal-900 font-bold">الطرف المقابل: </span>
-                                      <span className="font-medium text-slate-800">{row.counterPartyName}</span>
-                                    </div>
-                                  )}
-                                  {row.reason && (
-                                    <div>
-                                      <span className="text-teal-900 font-bold">السبب: </span>
-                                      <span className="text-slate-700">{row.reason}</span>
-                                    </div>
-                                  )}
-                                </div>
-                              )}
 
                               {/* تفاصيل إضافية لسند الصرف بدون تكرار السند أو رقمه أو المبلغ */}
                               {hasPaymentExtraDetails && (
@@ -253,34 +264,57 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                               {row.debit > 0 ? row.debit.toFixed(2) : '-'}
                             </td>
                             <td className="text-left font-bold text-emerald-700 font-mono align-middle whitespace-nowrap border-l border-slate-300">
-                              {row.credit > 0 ? row.credit.toFixed(2) : '-'}
+                              {receiptCashCredit > 0 ? receiptCashCredit.toFixed(2) : '-'}
                             </td>
                             <td className="text-left font-black text-slate-900 bg-transparent font-mono align-middle whitespace-nowrap">
-                              {row.runningBalance.toFixed(2)}
+                              {(receiptRebate > 0 ? receiptInterimBalance : row.runningBalance).toFixed(2)}
                             </td>
                           </tr>
 
-                          {/* تفاصيل سند القبض في سطر مستقل أبيض دون إطارات، لا يُحتسب كحركة جديدة */}
-                          {row.type === 'receipt' && (
-                            <tr className="report-receipt-detail-row bg-white print:bg-white break-inside-avoid">
-                              <td colSpan={6} className="bg-white px-1.5 py-1 text-right font-sans text-[10px] text-slate-800 border-0">
-                                <div dir="rtl" className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                                  <span className="font-medium">
-                                    طريقة الدفع: <bdi dir="auto" className="font-semibold">{row.paymentMethodLabel || 'غير محددة'}</bdi>
-                                  </span>
-                                  <span aria-hidden="true" className="inline-block h-3 w-px shrink-0 bg-slate-400" />
-                                  <span className="whitespace-nowrap">
-                                    المبلغ المقبوض: <bdi dir="ltr" className="font-semibold tabular-nums">{(row.receiptAmount ?? row.credit).toFixed(2)} {settings.currency}</bdi>
-                                  </span>
-                                  <span aria-hidden="true" className="inline-block h-3 w-px shrink-0 bg-slate-400" />
-                                  <span className="whitespace-nowrap">
-                                    الخصم: <bdi dir="ltr" className="font-semibold tabular-nums">{(row.receiptDiscount ?? 0).toFixed(2)} {settings.currency}</bdi>
-                                  </span>
-                                  <span aria-hidden="true" className="inline-block h-3 w-px shrink-0 bg-slate-400" />
-                                  <span className="whitespace-nowrap">
-                                    إجمالي الدائن: <bdi dir="ltr" className="font-bold tabular-nums">{row.credit.toFixed(2)} {settings.currency}</bdi>
-                                  </span>
-                                </div>
+                          {/* Invoice remarks span the entire table, immediately below
+                              the shaded transaction and above the item subtable. */}
+                          {invoiceDetailText && (
+                            <tr className="statement-detail-line statement-invoice-note-row" data-statement-invoice-note>
+                              <td colSpan={6} className="p-0 bg-white">
+                                <StatementSingleLineDetails text={invoiceDetailText}/>
+                              </td>
+                            </tr>
+                          )}
+
+                          {/* The voucher description and the separate payment note
+                              occupy ONE white row. Do not repeat amount or method. */}
+                          {receiptNoteText && (
+                            <tr className="statement-detail-line report-receipt-detail-row" data-statement-receipt-notes>
+                              <td colSpan={6} className="p-0 bg-white">
+                                <StatementSingleLineDetails text={receiptNoteText}/>
+                              </td>
+                            </tr>
+                          )}
+
+                          {/* A discount belongs to the same saved voucher but is
+                              shown as an additional financial display line.
+                              Original total credit = cash line + discount. */}
+                          {receiptRebate > 0 && (
+                            <tr className="statement-invoice-title statement-receipt-discount-row"
+                              data-statement-receipt-discount={receiptRebate}>
+                              <td className="text-center font-sans border-l border-slate-300">-</td>
+                              <td className="text-center font-mono border-l border-slate-300 whitespace-nowrap" dir="ltr">{formatDateDisplay(row.date)}</td>
+                              <td className="font-sans font-bold border-l border-slate-300">
+                                خصم سند القبض
+                                {row.referenceNumber && <> - <bdi dir="ltr">{displayDocumentReference(row.referenceNumber)}</bdi></>}
+                              </td>
+                              <td className="text-left font-mono border-l border-slate-300">-</td>
+                              <td className="text-left font-mono font-bold border-l border-slate-300 whitespace-nowrap">{receiptRebate.toFixed(2)}</td>
+                              <td className="text-left font-mono font-black whitespace-nowrap">{row.runningBalance.toFixed(2)}</td>
+                            </tr>
+                          )}
+
+                          {/* No labels or repeated party names on clearing details:
+                              the header has (counterparty), this line has reason - notes. */}
+                          {clearanceDetailText && (
+                            <tr className="statement-detail-line statement-clearance-note-row" data-statement-clearance-note>
+                              <td colSpan={6} className="p-0 bg-white">
+                                <StatementSingleLineDetails text={clearanceDetailText}/>
                               </td>
                             </tr>
                           )}

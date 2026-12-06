@@ -4255,3 +4255,65 @@ div.a4-notes-box {
     print-color-adjust: exact;
   }
 }
+
+/* Financial statements - a single white full-width note row between
+   the shaded document header and any item table (screen, print, PDF). */
+.report-table tbody > tr.statement-detail-line,
+.report-table tbody > tr.statement-detail-line > td {
+  background: #ffffff !important;
+  color: #20334f !important;
+  -webkit-text-fill-color: #20334f !important;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+.report-table tbody > tr.statement-detail-line > td {
+  border-top: 1px solid #9db3ca !important;
+  border-bottom: 1px solid #9db3ca !important;
+  border-left: 1px solid #9db3ca !important;
+  border-right: 1px solid #9db3ca !important;
+  padding: 3px 6px !important;
+  vertical-align: middle !important;
+}
+.report-table .statement-single-line-details {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 15px;
+  line-height: 1.25;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  direction: rtl;
+  font-family: inherit;
+  font-weight: 500;
+}
+.report-table .statement-single-line-text {
+  display: inline-block;
+  width: max-content;
+  max-width: none;
+  vertical-align: middle;
+  direction: rtl;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.25;
+  transform-origin: right center;
+}
+.report-table tbody > tr.statement-receipt-discount-row,
+.report-table tbody > tr.statement-receipt-discount-row > td {
+  background: var(--report-heading-bg) !important;
+  color: var(--report-heading-ink) !important;
+  border-color: #9db3ca !important;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+  break-inside: avoid !important;
+}
+
+/* Give single-line Arabic marks a little vertical breathing room, without
+   allowing the note to wrap or widen the statement table. */
+.report-table .statement-single-line-details {
+  min-height: 20px;
+  padding-block: 2px;
+  box-sizing: border-box;
+}
