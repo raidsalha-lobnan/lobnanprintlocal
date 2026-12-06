@@ -418,7 +418,7 @@ textarea::selection {
 @media print {
   @page {
     size: A4 portrait;
-    margin: 2mm 4mm 3mm;
+    margin: 0 4mm 3mm;
   }
 
   /* 1. Global Reset for Clean Document Printing */
@@ -2924,7 +2924,7 @@ div.a4-notes-box {
 
 /* Reports only: the real print engine determines physical A4 page breaks.
    Named pages avoid changing the separate invoice and thermal print formats. */
-@page lobnanReportA4 { size: A4 portrait; margin: 2mm 4mm 3mm; }
+@page lobnanReportA4 { size: A4 portrait; margin: 0 4mm 3mm; }
 @media print {
   .reports-dashboard { page: lobnanReportA4; }
   .reports-dashboard, .reports-dashboard-grid, .reports-preview-area,
