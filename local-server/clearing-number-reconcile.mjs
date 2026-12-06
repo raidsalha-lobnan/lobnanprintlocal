@@ -18,7 +18,7 @@ export function planClearingNumberReconciliation(clearings,journals,at='2026-12-
   check(!byId.has(row.id),'CLEARING_RECONCILE_DUPLICATE_ID');
   byId.set(row.id,row);
   check(row.value?.transferVersion===2,'CLEARING_RECONCILE_LEGACY_REVIEW_REQUIRED');
-  check(Number.isSafeInteger(row.version)&&row.version>0,'CLEARING_RECONCILE_BAD_VERSION');
+  check(Number.isSafeInteger(Number(row.version))&&Number(row.version)>0,'CLEARING_RECONCILE_BAD_VERSION');
   parseNumber(row.value.clearingNumber);
  }
  const rootCache=new Map();
@@ -57,6 +57,7 @@ export function planClearingNumberReconciliation(clearings,journals,at='2026-12-
  const changes=[];
  const documentMapping=[];
  const plannedJournalNumbers=new Set();
+ const linkedJournalIds=new Set(clearings.map(row=>row.value.journalEntryId));
  for(const root of roots){
   const number=publicNumber.get(root.id);
   documentMapping.push({originalId:root.id,oldNumber:root.row.value.clearingNumber,newNumber:number});
@@ -74,20 +75,20 @@ export function planClearingNumberReconciliation(clearings,journals,at='2026-12-
     newClear.numberingReconciliation=old.numberingReconciliation||{
      migrationId:MIGRATION_ID,previousClearingNumber:old.clearingNumber,
      previousJournalEntryNumber:j.value.entryNumber,at};
-    changes.push({entity:'debtClearings',id:row.id,version:row.version,
+    changes.push({entity:'debtClearings',id:row.id,version:Number(row.version),
      oldNumber:old.clearingNumber,newNumber:number,value:newClear});
    }
    if(j.value.entryNumber!==journalNumber){
     newJournal.numberingReconciliation=j.value.numberingReconciliation||{
      migrationId:MIGRATION_ID,previousEntryNumber:j.value.entryNumber,at};
-    changes.push({entity:'journalEntries',id:j.id,version:j.version,
+    changes.push({entity:'journalEntries',id:j.id,version:Number(j.version),
      oldNumber:j.value.entryNumber,newNumber:journalNumber,value:newJournal});
    }
   }
  }
  // Another source may never own a newly proposed journal number.
  for(const j of journals){
-  if(j.value?.referenceType!=='clearance'&&plannedJournalNumbers.has(j.value?.entryNumber))
+  if(!linkedJournalIds.has(j.id)&&plannedJournalNumbers.has(j.value?.entryNumber))
    throw Error('CLEARING_RECONCILE_JOURNAL_SERIAL_TAKEN');
  }
  return {migrationId:MIGRATION_ID,documents:documentMapping,changes};
