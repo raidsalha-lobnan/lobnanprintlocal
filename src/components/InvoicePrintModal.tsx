@@ -12,7 +12,7 @@ import {ReportPdfButton} from './common/ReportPdfButton';
 import { fitInvoicePreview } from '../utils/fitInvoicePreview';
 import { paginateSalesInvoice } from '../utils/paginateSalesInvoice';
 import { useAccounting } from '../context/AccountingContext';
-import { Printer, X, FileText, Download, FileDown, Settings2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Printer, X, FileText, Download, FileDown, Settings2, ZoomIn, ZoomOut, Maximize2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { SalesInvoicePrintPage } from './SalesInvoicePrintPage';
 import { PrintHeader, ThermalReceiptHeader } from './common/PrintHeader';
 import { ReportSignatures } from './common/ReportSignatures';
@@ -420,6 +420,21 @@ export const InvoicePrintModal: React.FC = () => {
   const changeSalesPage = (difference: number) => {
     setSalesPageIndex(index => Math.min(Math.max(0, index + difference), totalPages - 1));
   };
+  const currentQrStatus = qrPublication?.key===qrKey ? qrPublication.status : 'reserving';
+  const qrStatusText = {
+    reserving:'جارٍ إعداد QR',
+    publishing:'QR جاهز • تجهيز PDF',
+    queued:'QR جاهز • رفع PDF',
+    ready:'PDF جاهز عبر QR',
+    error:'تعذّر تجهيز PDF',
+  }[currentQrStatus];
+  const qrStatusDetail = {
+    reserving:'يجري تخصيص رابط QR مباشر لهذه الفاتورة.',
+    publishing:'رمز QR جاهز للطباعة الآن، وسيُنشأ ملف PDF ويُرفع إلى Drive دون تأخير الطباعة.',
+    queued:'حُفظ PDF في طابور الرفع، وسيصبح رابط QR صالحًا للتنزيل بعد اكتمال رفعه.',
+    ready:'PDF متوفر بالفعل عبر رمز QR مباشرة من Google Drive.',
+    error:'تعذّر تجهيز PDF: '+(qrPublication?.message||'يرجى إعادة فتح الفاتورة لإعادة المحاولة'),
+  }[currentQrStatus];
 
   return (
     <div data-pdf-document data-invoice-pdf className="invoice-fit-overlay fixed inset-0 z-[100] bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4 print:p-0 print:m-0 print:bg-white print:static print:overflow-visible print-modal-container">
@@ -513,56 +528,52 @@ export const InvoicePrintModal: React.FC = () => {
               ))}
             </div>
           </section>
-          <section className="invoice-sidebar-section">
+          <section className="invoice-sidebar-section invoice-sidebar-settings">
             <h3>إعدادات الصفحة</h3>
-            <label>حجم واتجاه الورق
-              <select value={salesOrientation} onChange={e => setSalesOrientation(e.target.value as 'portrait' | 'landscape')}
-                disabled={printFormat === 'thermal'}>
-                <option value="portrait">A4 عمودي</option><option value="landscape">A4 أفقي</option>
-              </select>
-            </label>
-            <label>الهوامش
-              <select value={salesMargins} onChange={e => setSalesMargins(e.target.value as 'normal' | 'compact')}>
-                <option value="normal">افتراضية</option><option value="compact">مضغوطة</option>
-              </select>
-            </label>
-          </section>
-          <section className="invoice-sidebar-section">
-            <h3>العرض والتكبير</h3>
-            <div className="invoice-sidebar-inline">
-              <button type="button" onClick={() => setSalesZoom(Math.max(10, actualSalesZoom - 10))} disabled={actualSalesZoom <= 10}><ZoomOut size={18}/></button>
-              <strong>{actualSalesZoom}%</strong>
-              <button type="button" onClick={() => setSalesZoom(Math.min(fittedZoom, actualSalesZoom + 10))} disabled={actualSalesZoom >= fittedZoom}><ZoomIn size={18}/></button>
-              <button type="button" onClick={() => setSalesZoom(0)}>ملاءمة</button>
+            <div className="invoice-sidebar-settings-grid">
+              <label>الورق والاتجاه
+                <select value={salesOrientation} onChange={e => setSalesOrientation(e.target.value as 'portrait' | 'landscape')}
+                  disabled={printFormat === 'thermal'}>
+                  <option value="portrait">A4 عمودي</option><option value="landscape">A4 أفقي</option>
+                </select>
+              </label>
+              <label>الهوامش
+                <select value={salesMargins} onChange={e => setSalesMargins(e.target.value as 'normal' | 'compact')}>
+                  <option value="normal">افتراضية</option><option value="compact">مضغوطة</option>
+                </select>
+              </label>
             </div>
           </section>
-          <section className="invoice-sidebar-section">
-            <h3>التنقل بين الصفحات</h3>
-            <div className="invoice-sidebar-inline">
-              <button type="button" onClick={() => changeSalesPage(-1)} disabled={currentSalesPage <= 0}><ChevronRight size={18}/></button>
-              <strong>{currentSalesPage + 1} من {totalPages}</strong>
-              <button type="button" onClick={() => changeSalesPage(1)} disabled={currentSalesPage >= totalPages - 1}><ChevronLeft size={18}/></button>
+          <section className="invoice-sidebar-section invoice-sidebar-preview-tools">
+            <h3>العرض والتكبير والتنقل بين الصفحات</h3>
+            <div className="invoice-sidebar-compact-controls">
+              <div className="invoice-sidebar-zoom-control" role="group" aria-label="العرض والتكبير">
+                <button type="button" title="تصغير" aria-label="تصغير" onClick={() => setSalesZoom(Math.max(10, actualSalesZoom - 10))} disabled={actualSalesZoom <= 10}><ZoomOut size={16}/></button>
+                <strong dir="ltr" aria-label="نسبة التكبير">{actualSalesZoom}%</strong>
+                <button type="button" title="تكبير" aria-label="تكبير" onClick={() => setSalesZoom(Math.min(fittedZoom, actualSalesZoom + 10))} disabled={actualSalesZoom >= fittedZoom}><ZoomIn size={16}/></button>
+                <button type="button" title="ملاءمة الصفحة" aria-label="ملاءمة الصفحة" onClick={() => setSalesZoom(0)}><Maximize2 size={16}/></button>
+              </div>
+              <div className="invoice-sidebar-page-control" role="group" aria-label="التنقل بين الصفحات">
+                <button type="button" title="الصفحة السابقة" aria-label="الصفحة السابقة" onClick={() => changeSalesPage(-1)} disabled={currentSalesPage <= 0}><ChevronRight size={16}/></button>
+                <strong dir="ltr" aria-label="رقم الصفحة">{currentSalesPage + 1}/{totalPages}</strong>
+                <button type="button" title="الصفحة التالية" aria-label="الصفحة التالية" onClick={() => changeSalesPage(1)} disabled={currentSalesPage >= totalPages - 1}><ChevronLeft size={16}/></button>
+              </div>
             </div>
           </section>
           <section className="invoice-sidebar-section invoice-sidebar-actions">
-            <h3>التصدير والطباعة</h3>
-            {qrEligible && <div className="invoice-qr-publish-status" role="status">
-              {qrPublication?.key!==qrKey||qrPublication.status==='reserving'
-                ?'يجري تخصيص رابط QR مباشر لهذه الفاتورة.'
-                :qrPublication.status==='publishing'
-                ?'رمز QR جاهز للطباعة الآن؛ يُنشأ PDF ويرفع بعد الطباعة دون انتظار.'
-                :qrPublication.status==='queued'
-                ?'تم حفظ PDF في طابور الرفع؛ رمز QR مطبوع وجاهز للتنزيل بعد اكتمال الرفع.'
-                :qrPublication.status==='ready'
-                ?'PDF متوفر بالفعل عبر رمز QR مباشرة من Google Drive.'
-                :'تعذّر تجهيز PDF: '+(qrPublication.message||'يرجى إعادة فتح الفاتورة لإعادة المحاولة')}
-            </div>}
-            {qrReady ? <ReportPdfButton filename={documentPdfFilename(inv.workflowStatus==='quotation'?'عرض سعر':'فاتورة مبيعات',visibleInvoiceNumber,formattedCustomerDisplayName,inv.date)}
-              selector="[data-invoice-pdf]" scope="[data-invoice-pdf]"
-              paper={printFormat==='thermal'?'thermal':printFormat==='a4-custom'?'a5':salesOrientation==='landscape'?'a4-landscape':'a4'}
-              compact={salesMargins==='compact'} className="invoice-sidebar-pdf print:hidden"/> :
-              <button type="button" disabled aria-disabled="true" className="invoice-sidebar-pdf-pending"><FileDown size={17}/> حفظ PDF بعد تجهيز رمز QR</button>}
-            {printFormat === 'sales' && <button type="button" onClick={exportSalesCsv}><Download size={17}/> تصدير CSV</button>}
+            <div className="invoice-sidebar-actions-heading">
+              <h3>التصدير والطباعة</h3>
+              {qrEligible && <span className={'invoice-qr-publish-status invoice-qr-status-'+currentQrStatus}
+                role="status" title={qrStatusDetail} aria-label={qrStatusDetail}>{qrStatusText}</span>}
+            </div>
+            <div className={'invoice-sidebar-file-actions'+(printFormat==='sales'?' with-csv':'')}>
+              {qrReady ? <ReportPdfButton filename={documentPdfFilename(inv.workflowStatus==='quotation'?'عرض سعر':'فاتورة مبيعات',visibleInvoiceNumber,formattedCustomerDisplayName,inv.date)}
+                selector="[data-invoice-pdf]" scope="[data-invoice-pdf]"
+                paper={printFormat==='thermal'?'thermal':printFormat==='a4-custom'?'a5':salesOrientation==='landscape'?'a4-landscape':'a4'}
+                compact={salesMargins==='compact'} className="invoice-sidebar-pdf print:hidden"/> :
+                <button type="button" disabled aria-disabled="true" className="invoice-sidebar-pdf-pending"><FileDown size={17}/> حفظ PDF</button>}
+              {printFormat === 'sales' && <button type="button" className="invoice-sidebar-csv" onClick={exportSalesCsv}><Download size={16}/> تصدير CSV</button>}
+            </div>
             <button type="button" className="invoice-sidebar-print" onClick={handlePrint} disabled={!qrReady}><Printer size={19}/> طباعة</button>
           </section>
         </aside>
