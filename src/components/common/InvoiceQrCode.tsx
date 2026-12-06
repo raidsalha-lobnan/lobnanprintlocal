@@ -7,7 +7,7 @@ export function InvoiceQrCode({part,size}:{part:InvoiceQrPart;size?:string;key?:
    <rect x="0" y="0" width={n} height={n} fill="#ffffff"/>
    <path d={part.path} fill="#000000"/>
   </svg>
-  <div className="invoice-data-qr-caption" dir="rtl">{part.count>1?'الجزء '+part.index+' / '+part.count:'بيانات الفاتورة'}</div>
+  {part.count>1 && <div className="invoice-data-qr-caption" dir="rtl">الجزء {part.index} / {part.count}</div>}
  </div>;
 }
 export function InvoiceQrAppendix({parts,number,paper='a4'}:{parts:InvoiceQrPart[];number:string;paper?:'a4'|'a5'|'thermal'}){
@@ -21,15 +21,16 @@ export function InvoiceQrAppendix({parts,number,paper='a4'}:{parts:InvoiceQrPart
   </section>)}
  </div>;
 }
-export function InvoiceQrReference(){return <span className="invoice-qr-reference">بيانات QR في الملحق المرفق</span>;}
+// Long invoices still have the detailed QR appendix, but the invoice itself
+// must not show a placeholder sentence instead of a scannable QR.
 
 /** Small, centered paper QR; size grows only to preserve a printable module pitch.
  * A5's template is scaled to 70% of its authored dimensions. */
 export function InvoiceQrPaperCenter({parts,scale=1}:{parts:InvoiceQrPart[];scale?:number}){
- if(!parts.length)return null;
+ if(parts.length!==1)return null;
  const part=parts[0];
  const mm=Math.max(24,(part.modules+8)*.32)/scale;
  return <div className="invoice-paper-qr-center">
-  {parts.length===1?<InvoiceQrCode part={part} size={mm.toFixed(2)+'mm'}/>:<InvoiceQrReference/>}
+  <InvoiceQrCode part={part} size={mm.toFixed(2)+'mm'}/>
  </div>;
 }

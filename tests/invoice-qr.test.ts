@@ -121,3 +121,16 @@ test('non-thermal center slot is compact, accounts for A5 scale, and preserves t
  assert.match(sales,/sales-signature-center"><InvoiceQrPaperCenter/);
  assert.match(modal,/receipt-qr-list/);
 });
+
+test('invoice paper hides QR explanatory captions without changing encoded invoice data',()=>{
+ const part=buildInvoiceQrParts(fixture,settings,fixture.customerName)[0];
+ const single=renderToStaticMarkup(React.createElement(InvoiceQrPaperCenter,{parts:[part]}));
+ assert.match(single,/data-invoice-qr-part="1"/);
+ assert.doesNotMatch(single,/بيانات الفاتورة|بيانات QR في الملحق المرفق/);
+ const oversized=[{...part,index:1,count:2},{...part,index:2,count:2}];
+ const center=renderToStaticMarkup(React.createElement(InvoiceQrPaperCenter,{parts:oversized}));
+ assert.equal(center,'');
+ assert.doesNotMatch(center,/بيانات QR في الملحق المرفق/);
+ const appendix=renderToStaticMarkup(React.createElement(InvoiceQrAppendix,{parts:oversized,number:'INV-936'}));
+ assert.match(appendix,/الجزء 1 \/ 2/);
+});
