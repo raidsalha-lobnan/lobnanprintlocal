@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import {SyncService} from '../sync-service.mjs';
 import {postAccountTransfer} from '../account-transfer-posting.mjs';
 import {reconcileClearingNumbers} from '../clearing-number-reconcile.mjs';
+import {migrateEightDigitClearingNumbers} from '../clearing-eight-digit-migration.mjs';
 import {buildExpensePosting,expenseCommandId} from '../expense-posting-builder.compiled.mjs';
 import {assessFinancialChains} from '../financial-chain-audit.mjs';
 const url=process.env.TEST_DATABASE_URL;
@@ -98,5 +99,37 @@ test('expense clearing settles original currency and AR, with no treasury moveme
   assert.deepEqual(afterReceipt,beforeReceipt);
   assert.equal((await transfer(r)).record.clearingNumber,(await get('debtClearings',first.record.id)).clearingNumber);
   assert.equal((await reconcileClearingNumbers(pool,w,{apply:true})).alreadyApplied,true);
+
+  // Second migration converts the audited year-prefixed public identifiers
+  // into a perpetual eight-digit document sequence, without touching amounts,
+  // old receipts, journal lines, expense settlements or treasury balances.
+  const beforeEight=await snapshot();
+  const eightPreview=await migrateEightDigitClearingNumbers(pool,w,{apply:false});
+  assert.equal(eightPreview.dryRun,true);
+  assert.deepEqual(eightPreview.documents.map(x=>x.newNumber),
+   ['CLR-00000001','CLR-00000002','CLR-00000003','CLR-00000004']);
+  const eightApplied=await migrateEightDigitClearingNumbers(pool,w,{apply:true});
+  assert.equal(eightApplied.dryRun,false);
+  assert.ok(eightApplied.changedCount>=8);
+  assert.equal((await get('parties','customer-x')).balance,beforeBalance);
+  assert.deepEqual(await get('treasuries','cash'),cash);
+  const afterEight=await snapshot();
+  for(const old of beforeEight.filter(x=>!['debtClearings','journalEntries'].includes(x.entity))){
+   assert.deepEqual(afterEight.find(x=>x.entity===old.entity&&x.id===old.id)?.value,old.value);
+  }
+  const eightReceipts=(await pool.query(
+   'SELECT receipt FROM sync_commands WHERE workspace=$1 AND command_id=$2',
+   [w,'account-transfer-'+r.requestId])).rows[0].receipt;
+  assert.deepEqual(eightReceipts,beforeReceipt);
+  assert.equal((await transfer(r)).record.clearingNumber,'CLR-00000001');
+  const fromCurrent=afterEight.filter(x=>x.entity==='debtClearings');
+  assert.ok(fromCurrent.every(x=>/^CLR-\d{8}$/.test(x.value.clearingNumber)));
+  const reversedJournal=afterEight.filter(x=>x.entity==='journalEntries'&&x.value?.accountTransferVersion===2);
+  assert.ok(reversedJournal.every(x=>x.value.entryNumber.startsWith('JV-CLR-0000000')));
+  assert.equal((await migrateEightDigitClearingNumbers(pool,w,{apply:true})).alreadyApplied,true);
+
+  const later=await transfer({...r,requestId:crypto.randomUUID(),amount:1});
+  assert.equal(later.record.clearingNumber,'CLR-00000005');
+  assert.equal((await get('journalEntries',later.record.journalEntryId)).entryNumber,'JV-CLR-00000005');
  }finally{await pool.end()}
 });
