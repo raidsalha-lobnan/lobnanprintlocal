@@ -98,48 +98,44 @@ test('only explicitly marked local print windows are allowed and report preview 
  for(const file of ['customerPeriodReport','otherPartyPeriodReports','printReceiptRegister','printDetailedSalesInvoiceRegister']){
   assert.match(read('src/utils/'+file+'.ts'),/openReportPrintWindow\(\)/);
  }
- assert.match(read('src/components/ReportsView.tsx'),/<ReportsLivePreview /);
+ assert.match(read('src/components/ReportsView.tsx'),/<ReportsExactPdfPreview /);
  assert.doesNotMatch(read('src/components/ReportsView.tsx'),/<ReportA4PreviewButton /);
  assert.match(read('src/index.css'),/@page lobnanReportA4 \{ size: A4 portrait;/);
 });
 
-test('live report display defers original photos but print explicitly requests them',()=>{
- const preview=read('src/components/ReportsLivePreview.tsx');
+test('exact PDF preview waits for original report photos before generating pages',()=>{
+ const preview=read('src/components/ReportsExactPdfPreview.tsx');
  const photo=read('src/components/StatementPrintPhoto.tsx');
  const readiness=read('src/utils/statementPrintReadiness.ts');
- assert.match(preview,/DeferredStatementPhotos\.Provider value=\{true\}/);
- assert.match(preview,/addEventListener\('scroll',scroll,\{passive:true\}\)/);
- // The requested page-by-page wheel behavior is intentionally scoped to the paper shell.
- assert.match(preview,/shell\.addEventListener\('wheel',wheel,\{passive:false\}\)/);
- assert.match(preview,/shell\.removeEventListener\('wheel',wheel\)/);
- assert.match(preview,/goTo\(latest\.current\.page\+direction\)/);
- assert.match(preview,/if\(event\.altKey\)/);
- assert.doesNotMatch(preview,/(?:window|document)\.addEventListener\('wheel'/);
+ assert.match(preview,/waitForStatementPrintPhotos\(\)/);
+ assert.match(preview,/const blob=await renderReportSurfacePdf\(root\)/);
+ assert.match(preview,/getDocument\(\{data:bytes\.slice\(\),useSystemFonts:true\}\)/);
+ assert.match(preview,/pdfPage\.render\(\{canvasContext:ctx,canvas,viewport\}\)/);
+ assert.doesNotMatch(preview,/window\.print\(\)/);
  assert.match(photo,/new IntersectionObserver/);
  assert.match(photo,/addEventListener\(STATEMENT_PRINT_PREPARE_EVENT,start\)/);
  assert.match(readiness,/dispatchEvent\(new Event\(STATEMENT_PRINT_PREPARE_EVENT\)\)/);
  assert.match(read('src/components/ReportA4PreviewButton.tsx'),/await waitForStatementPrintPhotos\(\)/);
 });
 
-test('report viewing is live A4 pagination without PDF generation',()=>{
- const preview=read('src/components/ReportsLivePreview.tsx');
- const css=read('src/index.css');
+test('report preview, download and physical print share one PDF revision',()=>{
+ const preview=read('src/components/ReportsExactPdfPreview.tsx');
  const view=read('src/components/ReportsView.tsx');
- assert.match(preview,/PAGE_WIDTH=210\*96\/25\.4/);
- assert.match(preview,/PAGE_HEIGHT=297\*96\/25\.4/);
- assert.match(preview,/content\.scrollWidth/);
- assert.match(preview,/reports-live-a4-flow/);
- assert.doesNotMatch(preview,/printToPDF|fetch\(|pdfjs|canvas/);
- assert.match(css,/column-width:198mm; column-count:1; column-gap:12mm/);
- assert.match(css,/column-fill:auto/);
- assert.match(css,/padding:0 6mm 8mm !important/);
+ const engine=read('src/utils/reportPdfEngine.ts');
+ const main=read('electron/main.cjs');
+ const css=read('src/index.css');
+ assert.match(preview,/const bytes=new Uint8Array\(await blob\.arrayBuffer\(\)\)/);
+ assert.match(preview,/getDocument\(\{data:bytes\.slice\(\),useSystemFonts:true\}\)/);
+ assert.match(preview,/callbacksRef\.current\.onReady\(reportKey,bytes\)/);
+ assert.match(view,/<ReportsExactPdfPreview reportKey=\{reportPreviewKey\}/);
+ assert.match(view,/await downloadOriginalPdf\(requireExactPdf\(\),filename\)/);
+ assert.match(view,/openReportPdfForPrint\(requireExactPdf\(\)\)/);
+ assert.doesNotMatch(view,/<ReportsLivePreview /);
+ assert.match(engine,/openPdfForPrint\(\{bytes:bytes\.slice\(\)\}\)/);
+ assert.match(main,/lobnan:open-pdf-for-print/);
  assert.match(css,/@page lobnanReportA4 \{ size: A4 portrait; margin: 0 6mm 8mm; \}/);
- assert.match(css,/\.report-a4-container \[data-component="print-header"\] > div:first-child > img \{/);
- assert.match(css,/tr\.print-allow-break/);
- assert.match(view,/<ReportsLivePreview reportKey=\{JSON\.stringify/);
- assert.doesNotMatch(view,/<ReportA4PreviewButton /);
+ assert.match(css,/max-height: none !important/);
 });
-
 test('explicit desktop restart installs after safe close and never relaunches the old version first',()=>{
  const main=read('electron/main.cjs');
  const manager=read('electron/update-manager.cjs');

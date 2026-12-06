@@ -10,7 +10,7 @@ export function invoicePdfFilename(number:unknown,partyName:unknown,fallbackPart
  const party=clean(partyName)||fallbackParty;
  return (id+' - '+party).slice(0,180).replace(/[ .]+$/g,'')+'.pdf';
 }
-type NativePrintApi={savePdfDownload?:(request:{filename:string;bytes:Uint8Array})=>Promise<string>;renderPrintPdf?:(request:{windowName?:string})=>Promise<Uint8Array>;isElectron?:boolean};
+type NativePrintApi={savePdfDownload?:(request:{filename:string;bytes:Uint8Array})=>Promise<string>;openPdfForPrint?:(request:{bytes:Uint8Array})=>Promise<boolean>;renderPrintPdf?:(request:{windowName?:string})=>Promise<Uint8Array>;isElectron?:boolean};
 const nativePrintApi=()=> (globalThis as unknown as {electronAPI?:NativePrintApi}).electronAPI;
 let savingPrintDocument=false;
 
@@ -67,6 +67,19 @@ export async function downloadOriginalPdf(bytes:Uint8Array,filename:string){
  document.body.appendChild(a);a.click();a.remove();
  setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
+/** Print from the exact previewed PDF bytes, never reflow the report HTML. */
+export async function openReportPdfForPrint(bytes:Uint8Array):Promise<void>{
+ if(bytes.length<100||new TextDecoder().decode(bytes.subarray(0,5))!=='%PDF-')throw Error('PRINT_PDF_INVALID');
+ const native=nativePrintApi();
+ if(native?.openPdfForPrint){await native.openPdfForPrint({bytes:bytes.slice()});return;}
+ if(native?.isElectron)throw Error('PDF_PRINT_VIEWER_UNAVAILABLE');
+ const url=URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:'application/pdf'}));
+ const viewer=window.open(url,'_blank');
+ if(!viewer){URL.revokeObjectURL(url);throw Error('PDF_PRINT_POPUP_BLOCKED');}
+ // The system PDF viewer prints the original vector document, not a reflow.
+ setTimeout(()=>URL.revokeObjectURL(url),15*60*1000);
+}
+
 /** Physical printing only. PDF saving never opens this dialog. */
 function openOriginalBrowserPrint(doc:Document):Promise<void>{
  const view=doc.defaultView;
