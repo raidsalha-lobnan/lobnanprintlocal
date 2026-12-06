@@ -51,6 +51,16 @@ test('one-time reclaim: 002,003 then 001 then 004; no renumbering and no other g
  assert.equal(nextClearingNumber('2026',[...rows,{number:'CLR-2026-006'}]),'CLR-2026-007');
  assert.equal(nextClearingNumber('2027',[{number:'CLR-2027-003'}]),'CLR-2027-004');
 });
+test('internal reversals do not consume public clearing numbers',()=>{
+ const rows=[
+  {number:'CLR-2026-001'},
+  {number:'CLR-2026-001',reversesId:'clr-one'},
+  {number:'CLR-2026-002'},
+  {number:'CLR-2026-002',reversesId:'clr-two'}
+ ];
+ assert.equal(nextClearingNumber('2026',rows),'CLR-2026-003');
+ assert.equal(nextClearingNumber('2027',rows),'CLR-2027-001');
+});
 test('reclaim fails closed on residual demo ledger record; no destructive queries',async()=>{
  const queries=[];const client={async query(sql,args){queries.push(sql);assert.match(sql,/^SELECT/);return {rows:queries.length===1?[{number:'CLR-2026-002'},{number:'CLR-2026-003'}]:[{entity:'journalEntries',record_id:'entry-clr-sample-1'}]};}};
  await assert.rejects(()=>allocateClearingNumber(client,'lobnan_main','2026'),/LEGACY_REMAINS_REVIEW_REQUIRED/);
