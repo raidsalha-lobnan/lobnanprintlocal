@@ -135,7 +135,7 @@ test('isolated PostgreSQL: historical CLR years become exactly eight digits with
    [workspace,'prior-command','historic',originalCommand]);
   await pool.query(
    'INSERT INTO sync_events(workspace,sequence,command_id,changes) VALUES($1,1,$2,$3)',
-   [workspace,'prior-command',originalCommand.changes]);
+   [workspace,'prior-command',JSON.stringify(originalCommand.changes)]);
   const before=(await pool.query(
    "SELECT entity,record_id,value FROM sync_records WHERE workspace=$1",
    [workspace])).rows;
