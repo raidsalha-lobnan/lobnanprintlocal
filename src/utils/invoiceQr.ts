@@ -91,3 +91,15 @@ export function buildInvoiceQrParts(invoice:Invoice,settings:Partial<BusinessSet
  }
  return chunks.map((chunk,i)=>makePart(prefix(i+1,chunks.length)+chunk,i+1,chunks.length));
 }
+
+/** Compact one-symbol QR for the exact public PDF on Google Drive.
+ * Only a file-scoped Google download URL is accepted; no Drive folder links. */
+export function buildInvoiceQrDownloadParts(downloadUrl:string):InvoiceQrPart[]{
+ const url=new URL(downloadUrl);
+ if(url.protocol!=='https:'||url.hostname!=='drive.google.com'||
+    url.pathname!=='/uc'||url.searchParams.get('export')!=='download'||
+    !/^[A-Za-z0-9_-]{12,180}$/.test(url.searchParams.get('id')||'')||
+    url.username||url.password||url.hash)
+   throw Error('INVOICE_QR_DOWNLOAD_LINK_INVALID');
+ return [makePart(url.toString(),1,1)];
+}

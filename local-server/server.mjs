@@ -11,6 +11,7 @@ import {ensurePermanentCashParties} from './permanent-cash-parties.mjs';
 import {revisePostedInvoice} from './invoice-revision-service.mjs';
 import {deletePostedPurchase} from './purchase-deletion-service.mjs';
 import {generateOfficialReportPdf,generateOfficialDocumentPdf} from './official-report-renderer.mjs';
+import {InvoiceQrPublicationService,prepareInvoiceQrTable} from './invoice-qr-publications.mjs';
 import {renderPrintSurfacePdf} from './print-surface-pdf.mjs';
 import {decodePdfSnapshot} from './pdf-snapshot-transport.mjs';
 import {TelegramDelivery} from './telegram-delivery.mjs';
@@ -72,6 +73,7 @@ if(STRICT_AUTH && (allowedOrigins.has('*')||allowedOrigins.has('null')))
 const pool=new pg.Pool({connectionString:DATABASE_URL,max:12});
 const schema=fs.readFileSync(path.join(dir,'schema.sql'),'utf8');
 await pool.query(schema);
+await prepareInvoiceQrTable(pool);
 // Existing audited catalog deployments retain their trigger and evolve only the registry rule.
 const catalogGuard=(await pool.query("SELECT CASE WHEN to_regprocedure('sync_catalog_protect_permanent_identity()') IS NULL THEN false ELSE position('CATALOG_CATEGORY_DUPLICATE_OR_INVALID' in pg_get_functiondef(to_regprocedure('sync_catalog_protect_permanent_identity()')))=0 END AS needs_update")).rows[0]?.needs_update;
 if(catalogGuard)await pool.query(fs.readFileSync(path.join(dir,'catalog-registry-v2.sql'),'utf8'));
@@ -89,6 +91,14 @@ await driveAuthorization.prepare();
 const driveStorage=useRcloneDrive()?new RcloneDriveStorage():
   driveAuthorization.ready()?new DriveStorage({refreshTokenProvider:()=>driveAuthorization.refreshToken()}):new DriveStorage();
 const driveOwnerWeb=new RcloneOwnerWebOAuth({registry:driveAccounts});
+const invoiceQrPublications=new InvoiceQrPublicationService({
+  pool,driveAccount:async()=>{
+    const current=await driveAccounts.current();
+    const live=await driveOwnerWeb.activeAccountEmail();
+    if(current?.email&&live&&current.email!==live)return {email:null};
+    return {email:live||current?.email||null};
+  }
+});
 const windowsBackup=windowsHourlyBackupDispatcher();
 let lastBackupResult={ok:false,remoteVerified:false,error:'NOT_YET_RUN'};
 let backupScheduler=null;
@@ -253,7 +263,7 @@ const srv=http.createServer(async(req,res)=>{
     if(workspace!==WORKSPACE)throw new InputError('WRONG_WORKSPACE',403);
     if(req.method==='GET' && url.pathname==='/api/v1/health')
       return json(res,200,{ok:true,workspace,authMode:STRICT_AUTH?'users':'legacy',
-        features:{atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true}},cors);
+        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true}},cors);
     const bearer=(req.headers.authorization||'').replace(/^Bearer /i,'');
     if(STRICT_AUTH && req.method==='POST' && url.pathname==='/api/v1/auth/login'){
       const payload=await parseBody(req,4096);
@@ -332,8 +342,48 @@ const srv=http.createServer(async(req,res)=>{
     if(STRICT_AUTH&&!user)return json(res,401,{code:'LOGIN_REQUIRED'},cors);
     const access=STRICT_AUTH?await resolveAccess(pool,workspace,user,ADMIN_USER_ID):null;
     if(!STRICT_AUTH&&!safeEq(bearer,TOKEN))return json(res,401,{code:'UNAUTHORIZED'},cors);
-    // Drive is never public. Every file request is authenticated as a program user;
-    // no OAuth token, shareable public link or actual file bytes enter PostgreSQL.
+    // QR publication is authenticated and only touches a newly created PDF
+    // in the separate plain-Drive invoices folder. Attachments and backups
+    // remain private/encrypted; QR scans go straight to Google's single file.
+    if(STRICT_AUTH && req.method==='POST' && url.pathname==='/api/v1/invoices/qr-reserve'){
+      const input=await parseBody(req,2048);
+      try {
+        const result=await invoiceQrPublications.reserve({
+          workspace,access,invoiceId:input?.invoiceId,
+          printFormat:input?.printFormat,orientation:input?.orientation,
+          margins:input?.margins
+        });
+        return json(res,200,result,cors);
+      }catch(error){
+        throw new InputError(error?.message||'INVOICE_QR_RESERVE_FAILED',
+          Number(error?.status)||503);
+      }
+    }
+    if(STRICT_AUTH && req.method==='POST' && url.pathname==='/api/v1/invoices/qr-publish'){
+      if(req.headers['content-type']!=='application/pdf')
+        throw new InputError('INVOICE_QR_PDF_CONTENT_TYPE',415);
+      const max=24*1024*1024;
+      if(Number(req.headers['content-length']||0)>max)
+        throw new InputError('INVOICE_QR_PDF_TOO_LARGE',413);
+      const chunks=[];let size=0;
+      for await(const chunk of req){
+        size+=chunk.length;
+        if(size>max)throw new InputError('INVOICE_QR_PDF_TOO_LARGE',413);
+        chunks.push(chunk);
+      }
+      try{
+        const result=await invoiceQrPublications.publish({
+          workspace,access,publicationId:url.searchParams.get('id'),
+          pdf:Buffer.concat(chunks)
+        });
+        return json(res,200,result,cors);
+      }catch(error){
+        throw new InputError(error?.message||'INVOICE_QR_PUBLISH_FAILED',
+          Number(error?.status)||503);
+      }
+    }
+    // Original attachments remain private; only individually approved invoice
+    // PDFs are ever shared through the direct Google download service.
     if(url.pathname==='/api/v1/drive/status' && req.method==='GET'){
       if(!STRICT_AUTH)throw new InputError('SECURE_LOGIN_REQUIRED',403);
       const hourly=driveStorage instanceof RcloneDriveStorage

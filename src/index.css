@@ -3762,3 +3762,6 @@ div.a4-notes-box {
   .invoice-format-choice {min-height:66px;font-size:11px}
 }
 @media print { .invoice-print-sidebar {display:none!important} }
+
+.invoice-qr-publish-status{font-size:12px;padding:9px;border:1px solid #c4d7ec;border-radius:8px;background:#edf5ff;color:#174c83;line-height:1.7;overflow-wrap:anywhere}
+.invoice-sidebar-actions button:disabled{opacity:.48;cursor:not-allowed}

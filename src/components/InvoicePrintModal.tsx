@@ -1,10 +1,11 @@
 import {receiptCalculation,receiptMoney,receiptPayment} from '../utils/thermalReceipt';
-import {buildInvoiceQrParts} from '../utils/invoiceQr';
+import {buildInvoiceQrDownloadParts} from '../utils/invoiceQr';
 import {InvoiceQrCode,InvoiceQrAppendix,InvoiceQrPaperCenter} from './common/InvoiceQrCode';
 import {ItemNameWithNote} from './common/ItemNameWithNote';
 import {documentPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import {displayDocumentNumber} from '../utils/documentNumberDisplay';
-import {printReportSurface,requirePdfRoot,invoicePdfFilename} from '../utils/reportPdfEngine';
+import {printReportSurface,renderReportSurfacePdf,requirePdfRoot,invoicePdfFilename} from '../utils/reportPdfEngine';
+import {reserveInvoiceQrPdf,publishInvoiceQrPdf} from '../services/invoiceQrDrivePublication';
 import {ReportPdfButton} from './common/ReportPdfButton';
 ﻿import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { fitInvoicePreview } from '../utils/fitInvoicePreview';
@@ -53,6 +54,10 @@ export const InvoicePrintModal: React.FC = () => {
   const [salesMargins, setSalesMargins] = useState<'normal' | 'compact'>('normal');
   const [salesSettingsOpen, setSalesSettingsOpen] = useState(false);
   const [showQrAppendix,setShowQrAppendix]=useState(false);
+  const [qrPublication,setQrPublication]=useState<null | {
+    key:string;status:'reserving'|'publishing'|'ready'|'error';
+    url?:string;publicationId?:string;message?:string;
+  }>(null);
   const paginationProbe = useRef<HTMLDivElement>(null);
   const [salesPagination,setSalesPagination] = useState<{invoice:typeof selectedInvoiceForPrint; orientation:typeof salesOrientation; margins:typeof salesMargins; counts:number[]} | null>(null);
   useLayoutEffect(() => {
@@ -123,10 +128,99 @@ export const InvoicePrintModal: React.FC = () => {
   }, [selectedInvoiceForPrint, printFormat, salesPageIndex, salesOrientation, salesMargins,salesPagination]);
   const actualSalesZoom = Math.min(salesZoom || fittedZoom,fittedZoom);
 
+  const qrEligible=!!selectedInvoiceForPrint &&
+    selectedInvoiceForPrint.id!=='draft-pos-preview' &&
+    !selectedInvoiceForPrint.invoiceNumber?.includes('مسودة') &&
+    selectedInvoiceForPrint.workflowStatus!=='quotation';
+  const qrOrientation=printFormat==='thermal'?'portrait':salesOrientation;
+  const qrKey=selectedInvoiceForPrint?.id+'|'+printFormat+'|'+qrOrientation+'|'+salesMargins;
+  const qrReady=!qrEligible||(
+    qrPublication?.key===qrKey&&qrPublication.status==='ready'
+  );
+
+  // The accounting save is independent. Start Drive publishing only when the
+  // user opens this particular invoice + print template in the preview.
+  useEffect(()=>{
+    if(!qrEligible||!selectedInvoiceForPrint)return;
+    const controller=new AbortController();
+    let active=true;
+    setQrPublication({key:qrKey,status:'reserving'});
+    void (async()=>{
+      for(let attempt=0;attempt<12;attempt++){
+        try{
+          const result=await reserveInvoiceQrPdf({
+            invoiceId:selectedInvoiceForPrint.id,printFormat,
+            orientation:qrOrientation,margins:salesMargins
+          },controller.signal);
+          if(active)setQrPublication({
+            key:qrKey,publicationId:result.publicationId,url:result.url,
+            status:result.ready?'ready':'publishing'
+          });
+          return;
+        }catch(error){
+          if(controller.signal.aborted)return;
+          if(error instanceof Error&&
+            ['INVOICE_QR_PREPARATION_IN_PROGRESS','INVOICE_QR_INVOICE_NOT_AVAILABLE'].includes(error.message)&&
+            attempt<11){
+            await new Promise(resolve=>setTimeout(resolve,1200));
+            if(!active)return;
+            continue;
+          }
+          if(active)setQrPublication({
+            key:qrKey,status:'error',
+            message:error instanceof Error?error.message:'INVOICE_QR_UNAVAILABLE'
+          });
+          return;
+        }
+      }
+    })();
+    return ()=>{active=false;controller.abort();};
+  },[qrEligible,qrKey,selectedInvoiceForPrint?.id,printFormat,qrOrientation,salesMargins]);
+
+  const qrParts=useMemo(()=>{
+    if(!qrEligible||qrPublication?.key!==qrKey||!qrPublication.url)return [];
+    try{return buildInvoiceQrDownloadParts(qrPublication.url);}catch{return [];}
+  },[qrEligible,qrPublication?.key,qrPublication?.url,qrKey]);
+
+  // Two animation frames let React paint the public-link QR into the exact
+  // invoice preview. Export those same pages, then replace the reserved Drive
+  // object without changing its Google file ID (and thus its printed QR).
+  useEffect(()=>{
+    if(!qrEligible||!selectedInvoiceForPrint||
+      qrPublication?.key!==qrKey||qrPublication.status!=='publishing'||
+      !qrPublication.publicationId||!qrPublication.url)return;
+    let active=true;
+    const controller=new AbortController();
+    void (async()=>{
+      try{
+        await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+        if(!active)return;
+        const pdf=await renderReportSurfacePdf(requirePdfRoot('[data-invoice-pdf]',document));
+        if(!active)return;
+        await publishInvoiceQrPdf(qrPublication.publicationId!,pdf,controller.signal);
+        if(active)setQrPublication(old=>old?.key===qrKey?{...old,status:'ready'}:old);
+      }catch(error){
+        if(active)setQrPublication(old=>old?.key===qrKey?{
+          ...old,status:'error',
+          message:error instanceof Error?error.message:'INVOICE_QR_PDF_FAILED'
+        }:old);
+      }
+    })();
+    return ()=>{active=false;controller.abort();};
+  },[qrEligible,qrKey,selectedInvoiceForPrint?.id,qrPublication?.key,
+     qrPublication?.status,qrPublication?.publicationId,qrPublication?.url]);
+
   useEffect(() => {
     if (directPrintOptions) {
       setPrintFormat(directPrintOptions.format);
       if (directPrintOptions.autoPrint) {
+        const isDraft=selectedInvoiceForPrint?.id==='draft-pos-preview'||
+          selectedInvoiceForPrint?.invoiceNumber?.includes('مسودة');
+        const needsQr=!!selectedInvoiceForPrint&&!isDraft&&
+          selectedInvoiceForPrint.workflowStatus!=='quotation';
+        const expectedKey=selectedInvoiceForPrint?.id+'|'+directPrintOptions.format+'|'+
+          (directPrintOptions.format==='thermal'?'portrait':salesOrientation)+'|'+salesMargins;
+        if(needsQr&&!(qrPublication?.key===expectedKey&&qrPublication.status==='ready'))return;
         const timer = setTimeout(() => {
           window.print();
           setDirectPrintOptions(null);
@@ -135,14 +229,9 @@ export const InvoicePrintModal: React.FC = () => {
         return () => clearTimeout(timer);
       }
     }
-  }, [directPrintOptions, setDirectPrintOptions, setSelectedInvoiceForPrint]);
-
-  const qrParts=useMemo(()=>{
-    const record=selectedInvoiceForPrint;
-    if(!record)return [];
-    const draft=record.id==='draft-pos-preview'||record.invoiceNumber?.includes('مسودة');
-    return buildInvoiceQrParts(record,settings,formatInvoiceCustomerDisplay(record,parties),!!draft,treasuries);
-  },[selectedInvoiceForPrint,settings,parties,treasuries]);
+  }, [directPrintOptions, setDirectPrintOptions, setSelectedInvoiceForPrint,
+      selectedInvoiceForPrint?.id,qrPublication?.key,qrPublication?.status,
+      salesOrientation,salesMargins]);
 
   if (!selectedInvoiceForPrint) return null;
 
@@ -156,6 +245,10 @@ export const InvoicePrintModal: React.FC = () => {
   const taxStyleTitle=getInvoicePrintTitle(inv.workflowStatus,!!isDraftPreview,isDraftPreview?'فاتورة مبيعات':'فاتورة ضريبية مبسطة');
 
   const handlePrint = () => {
+    if(!qrReady){
+      alert('لم يصبح ملف PDF المرتبط برمز QR جاهزًا بعد. لن تتم طباعة رمز تنزيل غير مكتمل.');
+      return;
+    }
     void (async()=>{
       await printReportSurface(requirePdfRoot('[data-invoice-pdf]',document));
     })().catch(error=>alert('تعذّرت الطباعة: '+(error instanceof Error?error.message:String(error))));
@@ -343,14 +436,25 @@ export const InvoicePrintModal: React.FC = () => {
           </section>
           <section className="invoice-sidebar-section invoice-sidebar-actions">
             <h3>التصدير والطباعة</h3>
-            <ReportPdfButton filename={documentPdfFilename(inv.workflowStatus==='quotation'?'عرض سعر':'فاتورة مبيعات',visibleInvoiceNumber,formattedCustomerDisplayName,inv.date)}
+            {qrEligible&&!qrReady && <div className="invoice-qr-publish-status" role="status">
+              {qrPublication?.key===qrKey&&qrPublication.status==='error'
+                ?'تعذّر تجهيز رابط PDF: '+(qrPublication.message||'خطأ غير معروف')
+                :'يجري تجهيز ملف PDF على Drive وربطه برمز QR.'}
+            </div>}
+            {qrReady ? <ReportPdfButton filename={documentPdfFilename(inv.workflowStatus==='quotation'?'عرض سعر':'فاتورة مبيعات',visibleInvoiceNumber,formattedCustomerDisplayName,inv.date)}
               selector="[data-invoice-pdf]" scope="[data-invoice-pdf]"
               paper={printFormat==='thermal'?'thermal':printFormat==='a4-custom'?'a5':salesOrientation==='landscape'?'a4-landscape':'a4'}
-              compact={salesMargins==='compact'}/>
+              compact={salesMargins==='compact'}/> :
+              <button type="button" disabled aria-disabled="true"><FileDown size={17}/> تصدير PDF بعد التجهيز</button>}
             {printFormat === 'sales' && <button type="button" onClick={exportSalesCsv}><Download size={17}/> تصدير CSV</button>}
-            {printFormat !== 'thermal' && qrParts.length > 1 &&
-              <button type="button" onClick={() => setShowQrAppendix(v => !v)}>{showQrAppendix?'إخفاء رموز QR':'عرض رموز QR'}</button>}
-            <button type="button" className="invoice-sidebar-print" onClick={handlePrint}><Printer size={19}/> طباعة</button>
+            <button type="button" className="invoice-sidebar-print" onClick={handlePrint} disabled={!qrReady}><Printer size={19}/> طباعة</button>
+            {qrEligible&&!qrReady&&qrPublication?.status==='error'&&
+              <button type="button" onClick={()=>{
+                if(window.confirm('لن تتوفر نسخة PDF للتنزيل من QR. هل تريد طباعة الفاتورة بدون QR؟')){
+                  void printReportSurface(requirePdfRoot('[data-invoice-pdf]',document))
+                    .catch(error=>alert(String(error)));
+                }
+              }}>طباعة بدون رمز QR عند تعطل Drive</button>}
           </section>
         </aside>
 

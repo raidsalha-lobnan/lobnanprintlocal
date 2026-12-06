@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {Invoice,BusinessSettings} from '../src/types';
-import {buildInvoiceQrParts,invoiceQrText,INVOICE_QR_MAX_VERSION,INVOICE_QR_QUIET_ZONE,type InvoiceQrPart} from '../src/utils/invoiceQr';
+import {buildInvoiceQrParts,buildInvoiceQrDownloadParts,invoiceQrText,INVOICE_QR_MAX_VERSION,INVOICE_QR_QUIET_ZONE,type InvoiceQrPart} from '../src/utils/invoiceQr';
 import {InvoiceQrCode,InvoiceQrAppendix,InvoiceQrPaperCenter} from '../src/components/common/InvoiceQrCode';
 const require=createRequire(import.meta.url);
 const Z=require('html5-qrcode/third_party/zxing-js.umd');
@@ -71,11 +71,12 @@ test('oversized invoices split into fully reconstructable readable symbols, with
  assert.equal((html.match(/data-invoice-qr-part=/g)||[]).length,parts.length);
  console.log('INVOICE_QR_LONG '+JSON.stringify({parts:parts.length,maxModules:Math.max(...parts.map(p=>p.modules))}));
 });
-test('all sales layouts and Telegram share the same builder; no dummy tax QR or unsaved draft label',()=>{
+test('print preview uses direct Drive PDF QR while Telegram retains the legacy invoice-text builder',()=>{
  const modal=readFileSync(new URL('../src/components/InvoicePrintModal.tsx',import.meta.url),'utf8');
  const ssr=readFileSync(new URL('../local-server/report-ssr-entry.tsx',import.meta.url),'utf8');
  assert.doesNotMatch(modal,/<QrCode|ZATCA QR|Official Tax Compliant/);
- assert.match(modal,/buildInvoiceQrParts\(record,settings/);
+ assert.match(modal,/buildInvoiceQrDownloadParts\(qrPublication.url\)/);
+ assert.match(modal,/publishInvoiceQrPdf\(qrPublication.publicationId/);
  assert.match(ssr,/buildInvoiceQrParts\(record,snapshot.settings/);
  assert.match(ssr,/qrParts=\{qrParts\}/);
  assert.match(plain(invoiceQrText({...fixture,workflowStatus:'quotation'},settings,'عميل')),/^عرض سعر /m);
@@ -133,4 +134,13 @@ test('invoice paper hides QR explanatory captions without changing encoded invoi
  assert.doesNotMatch(center,/بيانات QR في الملحق المرفق/);
  const appendix=renderToStaticMarkup(React.createElement(InvoiceQrAppendix,{parts:oversized,number:'INV-936'}));
  assert.match(appendix,/الجزء 1 \/ 2/);
+});
+
+test('direct invoice QR decodes to one Google Drive PDF download, never a folder',()=>{
+ const url='https://drive.google.com/uc?export=download&id=1kj2wfHyD5-OmcCYG6JiwXQ4-toT-vdJm';
+ const parts=buildInvoiceQrDownloadParts(url);
+ assert.equal(parts.length,1);
+ assert.equal(decode(parts[0]),url);
+ assert.throws(()=>buildInvoiceQrDownloadParts('https://drive.google.com/drive/folders/any'));
+ assert.throws(()=>buildInvoiceQrDownloadParts('https://google.example/file.pdf'));
 });
