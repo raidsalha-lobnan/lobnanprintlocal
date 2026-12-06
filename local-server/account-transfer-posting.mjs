@@ -47,7 +47,7 @@ export function normalizeAccountTransferRequest(input){
  if(newExpense&&amount>newExpense.amount)fail('EXPENSE_CLEARING_EXCEEDS_DUE');
  return {requestId,date,source,target,amount,balanceSide,reason:clean(input.reason,500),notes:clean(input.notes||'',2000),...(input.replacesId?{replacesId:input.replacesId}:{}),...(newExpense?{newExpense}:{})};
 }
-/** Reclaim only the explicitly retired 2026-001; no other gaps are reused. */
+/** Public clearing numbers belong to documents, not reversal bookkeeping. */
 export function nextClearingNumber(year,serials){
  const used=new Set();
  let sequence=0;
@@ -111,7 +111,13 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
    if(previous.actor_id!==actorId||saved?.requestFingerprint!==fingerprint)
     fail('ACCOUNT_TRANSFER_REQUEST_REUSED',409);
    if(!access.canRead('debtClearings',saved,id))fail('ACCOUNT_TRANSFER_PERMISSION_DENIED',403);
-   return {record:saved,commandId};
+   // Keep the original immutable command receipt, but return the current
+   // projection after an audited public-number reconciliation.
+   const current=(await client.query(
+    "SELECT value FROM sync_records WHERE workspace=$1 AND entity='debtClearings' AND record_id=$2",
+    [workspace,id])).rows[0]?.value;
+   if(!current||current.transferVersion!==2)fail('ACCOUNT_TRANSFER_RECORD_MISSING',409);
+   return {record:current,commandId};
   }
   let source=r.source,target=r.target,amount=r.amount,balanceSide=r.balanceSide,originalTransfer;
   if(r.reversesId){
@@ -176,7 +182,23 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
   }
   const plan=buildAccountTransferPlan({source:a.party,target:b.party,amount,balanceSide});
   const now=new Date().toISOString(),year=now.slice(0,4);
-  const clearingNumber=await allocateClearingNumber(client,workspace,year);
+  // Reversals and amendments are operations on the original clearing document.
+  // They retain its public number; only a genuinely new clearing allocates one.
+  let replaced;
+  if(r.replacesId){
+   replaced=(await client.query(
+    "SELECT value FROM sync_records WHERE workspace=$1 AND entity='debtClearings' AND record_id=$2",
+    [workspace,r.replacesId])).rows[0]?.value;
+   if(!replaced||replaced.transferVersion!==2||replaced.reversesId||
+      !access.canRead('debtClearings',replaced,r.replacesId))
+    fail('ACCOUNT_TRANSFER_REPLACEMENT_NOT_ALLOWED',409);
+  }
+  const clearingNumber=r.reversesId?originalTransfer.clearingNumber
+   :r.replacesId?replaced.clearingNumber
+   :await allocateClearingNumber(client,workspace,year);
+  if(!/^CLR-\d{4}-\d+$/.test(clearingNumber||''))fail('ACCOUNT_TRANSFER_SERIAL_INVALID',409);
+  const journalEntryNumber='JV-'+clearingNumber+
+   (r.reversesId?'-REV-'+r.requestId:r.replacesId?'-EDIT-'+r.requestId:'');
   const journalId='entry-'+id,changes=[],balances=new Map();
   // Aggregate by actual ledger owner. A transfer between two subcustomers of
   // one parent changes the allocations but leaves its total unchanged.
@@ -218,7 +240,7 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
   const cb=balances.get(credit.entity+':'+credit.party.id),db=balances.get(debit.entity+':'+debit.party.id);
   // Legacy names represent the credit and debit legs, respectively. Explicit
   // types prevent employee IDs from being interpreted as customer/supplier IDs.
-  const record={id,clearingNumber,date:r.date,amount,reason:r.reason,notes:r.notes,
+  const record={id,clearingNumber,journalEntryNumber,date:r.date,amount,reason:r.reason,notes:r.notes,
    createdBy:access.profile?.fullName||actorId,createdAt:now,
    ...(expense?{expenseNativeAmount:nativeAmount,expenseCurrency:expense.currency||'ILS'}:{}),
    transferVersion:2,requestFingerprint:fingerprint,sourceId:a.party.id,sourceType:a.party.type,
@@ -233,7 +255,7 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
    customerOldBalance:cb.before,customerNewBalance:cb.after,
    supplierOldBalance:db.before,supplierNewBalance:db.after,journalEntryId:journalId,
    ...(r.reversesId?{reversesId:r.reversesId}:{}) ,...(r.replacesId?{replacesId:r.replacesId}:{})};
-  const journal={id:journalId,entryNumber:'JV-'+clearingNumber,date:r.date,
+  const journal={id:journalId,entryNumber:journalEntryNumber,date:r.date,
    description:'مقاصة وتحويل حسابات: '+a.party.name+' / '+b.party.name+' - '+r.reason,
    referenceType:'clearance',referenceId:id,accountTransferVersion:2,lines:plan.lines.map((line,i)=>{const leg=i===0?debit:credit;return {...line,...(leg.party.subCustomerId?{subCustomerId:leg.party.subCustomerId,subCustomerName:leg.party.subCustomerName}: {})};}),createdAt:now};
   if(!access.canChange('debtClearings',record,null)||!access.canChange('journalEntries',journal,null))

@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
 import {SyncService} from '../sync-service.mjs';
 import {postAccountTransfer} from '../account-transfer-posting.mjs';
+import {reconcileClearingNumbers} from '../clearing-number-reconcile.mjs';
 import {buildExpensePosting,expenseCommandId} from '../expense-posting-builder.compiled.mjs';
 import {assessFinancialChains} from '../financial-chain-audit.mjs';
 const url=process.env.TEST_DATABASE_URL;
@@ -76,5 +77,26 @@ test('expense clearing settles original currency and AR, with no treasury moveme
   assert.equal(finalRows.vouchers?.length||0,0);
   assert.equal(assessFinancialChains(finalRows).problems.filter(p=>p.kind.startsWith('EXPENSE_')).length,0);
 
+  // Audited migration: only public identifiers change; receipts, balances,
+  // journal lines and expense settlements must retain their posted values.
+  const beforeBalance=(await get('parties','customer-x')).balance;
+  const beforeReceipt=(await pool.query(
+   'SELECT receipt FROM sync_commands WHERE workspace=$1 AND command_id=$2',
+   [w,'account-transfer-'+r.requestId])).rows[0].receipt;
+  const preview=await reconcileClearingNumbers(pool,w,{apply:false});
+  assert.equal(preview.dryRun,true);
+  assert.equal(preview.documents.length,4);
+  const migration=await reconcileClearingNumbers(pool,w,{apply:true});
+  assert.equal(migration.dryRun,false);
+  assert.ok(migration.changedCount>0);
+  const docNumbers=migration.documents.map(x=>x.newNumber);
+  assert.deepEqual(docNumbers,docNumbers.map((x,i)=>'CLR-'+date.slice(0,4)+'-'+String(i+1).padStart(3,'0')));
+  assert.equal((await get('parties','customer-x')).balance,beforeBalance);
+  const afterReceipt=(await pool.query(
+   'SELECT receipt FROM sync_commands WHERE workspace=$1 AND command_id=$2',
+   [w,'account-transfer-'+r.requestId])).rows[0].receipt;
+  assert.deepEqual(afterReceipt,beforeReceipt);
+  assert.equal((await transfer(r)).record.clearingNumber,(await get('debtClearings',first.record.id)).clearingNumber);
+  assert.equal((await reconcileClearingNumbers(pool,w,{apply:true})).alreadyApplied,true);
  }finally{await pool.end()}
 });

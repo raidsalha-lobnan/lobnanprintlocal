@@ -50,7 +50,7 @@ test('each detailed account statement opens from today to today in numeric local
   assert.match(s,/setDatePreset/);
 });
 
-test('sales A4 and A5 and purchase invoice copies anchor signatures to the last sheet',()=>{
+test('sales invoice parts and purchase copies retain independent signatures and stamped footer',()=>{
   const css=src('src/index.css');
   const sales=src('src/components/SalesInvoicePrintPage.tsx');
   const invoice=src('src/components/InvoicePrintModal.tsx');
@@ -58,7 +58,10 @@ test('sales A4 and A5 and purchase invoice copies anchor signatures to the last 
   const signatures=src('src/components/common/ReportSignatures.tsx');
   assert.match(css,/\.sales-invoice-page \.sales-invoice-signature \{\s*margin-top: auto/);
   assert.match(css,/\.sales-invoice-page \.sales-invoice-signature ~ \.sales-invoice-page-number \{\s*margin-top: 0/);
-  assert.match(sales,/showFooter && \(/);
+  // Each independently printed invoice part now receives its own totals,
+  // signatures, QR and stamp; only the page counter varies by sheet.
+  assert.match(sales,/sales-invoice-signature sales-signatures-with-center/);
+  assert.match(sales,/pageCount > 1 && <div className="sales-invoice-page-number"/);
   assert.match(invoice,/invoice-a4-sheet space-y-6/);
   assert.match(invoice,/invoice-a4-end space-y-6/);
   assert.match(invoice,/invoice-a5-signatures" data-invoice-footer/);

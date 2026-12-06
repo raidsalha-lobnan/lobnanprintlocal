@@ -1119,6 +1119,7 @@ export interface DebtClearingRecord {
   supplierOldBalance: number | null;
   supplierNewBalance: number | null;
   journalEntryId?: string;
+  journalEntryNumber?: string;
 }
 
 // Multi-Company, Multi-Branch, Users & Granular Permissions System
