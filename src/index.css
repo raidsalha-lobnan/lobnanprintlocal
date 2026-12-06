@@ -2924,7 +2924,15 @@ div.a4-notes-box {
 
 /* Reports only: the real print engine determines physical A4 page breaks.
    Named pages avoid changing the separate invoice and thermal print formats. */
-@page lobnanReportA4 { size: A4 portrait; margin: 8mm 6mm; }
+@page lobnanReportA4 { size: A4 portrait; margin: 0 6mm 8mm; }
+/* Reports only: show the entire uploaded letterhead at the available paper width.
+   Do not change invoice templates or crop the uploaded image. */
+.report-a4-container [data-component="print-header"] > div:first-child > img {
+  width: 100% !important;
+  max-height: none !important;
+  height: auto !important;
+  object-fit: contain !important;
+}
 @media print {
   .reports-dashboard { page: lobnanReportA4; }
   .reports-dashboard, .reports-dashboard-grid, .reports-preview-area,
@@ -2967,7 +2975,7 @@ div.a4-notes-box {
  }
  .reports-live-a4-flow {
   position:relative; box-sizing:border-box; width:210mm !important;
-  height:297mm !important; padding:8mm 6mm !important;
+  height:297mm !important; padding:0 6mm 8mm !important;
   column-width:198mm; column-count:1; column-gap:12mm;
   column-fill:auto; direction:ltr !important;
   background:transparent;
