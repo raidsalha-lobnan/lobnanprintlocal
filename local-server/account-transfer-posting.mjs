@@ -111,7 +111,13 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
    if(previous.actor_id!==actorId||saved?.requestFingerprint!==fingerprint)
     fail('ACCOUNT_TRANSFER_REQUEST_REUSED',409);
    if(!access.canRead('debtClearings',saved,id))fail('ACCOUNT_TRANSFER_PERMISSION_DENIED',403);
-   return {record:saved,commandId};
+   // Keep the original immutable command receipt, but return the current
+   // projection after an audited public-number reconciliation.
+   const current=(await client.query(
+    "SELECT value FROM sync_records WHERE workspace=$1 AND entity='debtClearings' AND record_id=$2",
+    [workspace,id])).rows[0]?.value;
+   if(!current||current.transferVersion!==2)fail('ACCOUNT_TRANSFER_RECORD_MISSING',409);
+   return {record:current,commandId};
   }
   let source=r.source,target=r.target,amount=r.amount,balanceSide=r.balanceSide,originalTransfer;
   if(r.reversesId){
