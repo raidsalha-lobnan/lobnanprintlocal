@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {planEightDigitClearingNumbers} from '../clearing-eight-digit-migration.mjs';
+import {planEightDigitClearingNumbers,inspectEightDigitClearingRecords} from '../clearing-eight-digit-migration.mjs';
 
 const when='2026-12-06T12:00:00.000Z';
 const record=(id,clearingNumber,opts={})=>({
@@ -87,4 +87,29 @@ test('production backup gate and migration CLI are explicit and use protected cr
  assert.match(script,/CLEARING_RECONCILE_BACKUP_NOT_READABLE/);
  assert.match(script,/\$env:PGPASSWORD=\$pwd/);
  assert.ok(script.indexOf('Remove-Item Env:PGPASSWORD')<script.indexOf('& node.exe $cli'));
+});
+
+
+test('independent committed-record audit proves gap-free serials and correct journal references',()=>{
+ const old=[
+  record('first','CLR-2026-001'),
+  record('reverse','CLR-2026-001',{reversesId:'first'}),
+  record('second','CLR-2026-002')
+ ];
+ const oldJournals=old.map(journal);
+ const plan=planEightDigitClearingNumbers(old,oldJournals,when);
+ const modified=new Map(plan.changes.map(c=>[c.entity+':'+c.id,c.value]));
+ const docs=old.map(r=>({...r,value:modified.get('debtClearings:'+r.id)||r.value}));
+ const journals=oldJournals.map(r=>({...r,value:modified.get('journalEntries:'+r.id)||r.value}));
+ const verified=inspectEightDigitClearingRecords(docs,journals);
+ assert.deepEqual(verified.publicNumbers,['CLR-00000001','CLR-00000002']);
+ assert.equal(verified.recordCount,3);
+ assert.equal(verified.linkedJournalCount,3);
+ assert.equal(verified.nextNumber,'CLR-00000003');
+ assert.throws(()=>inspectEightDigitClearingRecords(
+  docs.map(r=>r.id==='second'?{...r,value:{...r.value,clearingNumber:'CLR-00000004'}}:r),journals),
+  /JOURNAL_NUMBER_INVALID|SEQUENCE_GAP/);
+ assert.throws(()=>inspectEightDigitClearingRecords(
+  docs,[...journals,{id:'orphan',version:'1',value:{entryNumber:'JV-CLR-00000099',accountTransferVersion:2}}]),
+  /UNLINKED_TRANSFER_JOURNAL/);
 });
