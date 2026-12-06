@@ -290,6 +290,70 @@ export const InvoicePrintModal: React.FC = () => {
         </div>
 
 
+        {/* Unified right-hand preview controls; rendered outside the printable paper. */}
+        <aside className="invoice-print-sidebar print:hidden" dir="rtl">
+          <section className="invoice-sidebar-section">
+            <h3>نوع المستند</h3>
+            <div className="invoice-format-grid">
+              {([
+                ['sales', documentTitle],
+                ['a4', 'فاتورة ضريبية A4'],
+                ['a4-custom', 'فاتورة A5 (تصميم 2)'],
+                ['thermal', 'إيصال حراري (80mm)'],
+              ] as const).map(([format, label]) => (
+                <button key={format} type="button" aria-pressed={printFormat === format}
+                  className={'invoice-format-choice' + (printFormat === format ? ' is-active' : '')}
+                  onClick={() => setPrintFormat(format)}>
+                  <FileText size={20}/><span>{label}</span>
+                  {printFormat === format && <span className="invoice-format-check">✓</span>}
+                </button>
+              ))}
+            </div>
+          </section>
+          <section className="invoice-sidebar-section">
+            <h3>إعدادات الصفحة</h3>
+            <label>حجم واتجاه الورق
+              <select value={salesOrientation} onChange={e => setSalesOrientation(e.target.value as 'portrait' | 'landscape')}
+                disabled={printFormat === 'thermal'}>
+                <option value="portrait">A4 عمودي</option><option value="landscape">A4 أفقي</option>
+              </select>
+            </label>
+            <label>الهوامش
+              <select value={salesMargins} onChange={e => setSalesMargins(e.target.value as 'normal' | 'compact')}>
+                <option value="normal">افتراضية</option><option value="compact">مضغوطة</option>
+              </select>
+            </label>
+          </section>
+          <section className="invoice-sidebar-section">
+            <h3>العرض والتكبير</h3>
+            <div className="invoice-sidebar-inline">
+              <button type="button" onClick={() => setSalesZoom(Math.max(10, actualSalesZoom - 10))} disabled={actualSalesZoom <= 10}><ZoomOut size={18}/></button>
+              <strong>{actualSalesZoom}%</strong>
+              <button type="button" onClick={() => setSalesZoom(Math.min(fittedZoom, actualSalesZoom + 10))} disabled={actualSalesZoom >= fittedZoom}><ZoomIn size={18}/></button>
+              <button type="button" onClick={() => setSalesZoom(0)}>ملاءمة</button>
+            </div>
+          </section>
+          <section className="invoice-sidebar-section">
+            <h3>التنقل بين الصفحات</h3>
+            <div className="invoice-sidebar-inline">
+              <button type="button" onClick={() => changeSalesPage(-1)} disabled={currentSalesPage <= 0}><ChevronRight size={18}/></button>
+              <strong>{currentSalesPage + 1} من {totalPages}</strong>
+              <button type="button" onClick={() => changeSalesPage(1)} disabled={currentSalesPage >= totalPages - 1}><ChevronLeft size={18}/></button>
+            </div>
+          </section>
+          <section className="invoice-sidebar-section invoice-sidebar-actions">
+            <h3>التصدير والطباعة</h3>
+            <ReportPdfButton filename={documentPdfFilename(inv.workflowStatus==='quotation'?'عرض سعر':'فاتورة مبيعات',visibleInvoiceNumber,formattedCustomerDisplayName,inv.date)}
+              selector="[data-invoice-pdf]" scope="[data-invoice-pdf]"
+              paper={printFormat==='thermal'?'thermal':printFormat==='a4-custom'?'a5':salesOrientation==='landscape'?'a4-landscape':'a4'}
+              compact={salesMargins==='compact'}/>
+            {printFormat === 'sales' && <button type="button" onClick={exportSalesCsv}><Download size={17}/> تصدير CSV</button>}
+            {printFormat !== 'thermal' && qrParts.length > 1 &&
+              <button type="button" onClick={() => setShowQrAppendix(v => !v)}>{showQrAppendix?'إخفاء رموز QR':'عرض رموز QR'}</button>}
+            <button type="button" className="invoice-sidebar-print" onClick={handlePrint}><Printer size={19}/> طباعة</button>
+          </section>
+        </aside>
+
         {/* Functional toolbar for sales print preview. */}
         {printFormat === 'sales' && (
           <div className="sales-invoice-toolbar print:hidden" dir="rtl">

@@ -3711,3 +3711,54 @@ div.a4-notes-box {
     page:lobnanGenericReportA4!important;
   }
 }
+
+/* Print preview: approved right-side controls and large clean paper canvas. */
+@media screen {
+  .invoice-fit-overlay { padding:0!important; }
+  .invoice-fit-dialog:has(> .invoice-print-sidebar) {
+    display:grid!important;
+    grid-template-columns:minmax(0,1fr) 350px;
+    grid-template-rows:52px minmax(0,1fr);
+    width:100%!important; max-width:none!important; height:100%!important;
+    border-radius:0!important; overflow:hidden;
+  }
+  .invoice-fit-dialog:has(> .invoice-print-sidebar) > .invoice-fit-header {
+    grid-column:1 / -1;grid-row:1;background:linear-gradient(90deg,#0b4b96,#1765b8)!important;
+    color:white; padding:8px 16px!important; border:0!important;
+  }
+  .invoice-fit-dialog:has(> .invoice-print-sidebar) > .invoice-fit-header > div:first-child {display:none!important}
+  .invoice-fit-dialog:has(> .invoice-print-sidebar) > .invoice-fit-header > div:last-child > button:not(:last-child) {display:none!important}
+  .invoice-fit-dialog:has(> .invoice-print-sidebar) > .invoice-fit-header > div:last-child > button:last-child {color:white!important}
+  .invoice-fit-dialog:has(> .invoice-print-sidebar) > .sales-invoice-toolbar,
+  .invoice-fit-dialog:has(> .invoice-print-sidebar) > .invoice-preview-navigation {display:none!important}
+  .invoice-fit-dialog:has(> .invoice-print-sidebar) > .invoice-fit-viewport {
+    grid-column:1;grid-row:2;width:100%;height:100%;background:#e5edf7;
+    overflow:auto;min-height:0;padding:16px;box-sizing:border-box;
+  }
+  .invoice-print-sidebar {grid-column:2;grid-row:2;z-index:3;min-height:0;overflow-y:auto;
+    background:#f7faff;border-left:1px solid #cad7e8;padding:13px;display:flex;flex-direction:column;gap:10px;
+    font-size:13px;color:#24354d}
+  .invoice-sidebar-section {background:#fff;border:1px solid #d3deed;border-radius:11px;padding:11px;display:flex;flex-direction:column;gap:10px}
+  .invoice-sidebar-section h3 {font-size:14px;font-weight:800;color:#134e91;margin:0 0 2px}
+  .invoice-format-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .invoice-format-choice {position:relative;min-height:75px;border:1px solid #becde0;border-radius:10px;
+    background:linear-gradient(#fff,#f0f4fa);display:flex;align-items:center;justify-content:center;
+    flex-direction:column;gap:6px;padding:9px 6px;font-size:12px;font-weight:700;cursor:pointer;text-align:center}
+  .invoice-format-choice.is-active {background:linear-gradient(145deg,#1681ed,#0642a5);color:#fff;border-color:#125cb3;box-shadow:0 2px 6px #135cb333}
+  .invoice-format-check {position:absolute;top:5px;right:8px;background:white;color:#1566cb;border-radius:50%;width:17px;height:17px;line-height:17px}
+  .invoice-sidebar-section label {display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:650}
+  .invoice-sidebar-section select {border:1px solid #c5d1e2;border-radius:7px;background:#f7f9fd;min-width:130px;max-width:180px;padding:7px;font-size:12px}
+  .invoice-sidebar-inline {display:flex;align-items:center;justify-content:space-between;gap:7px}
+  .invoice-sidebar-inline button,.invoice-sidebar-actions button {display:flex;align-items:center;justify-content:center;gap:7px;
+    border:1px solid #c6d2e3;background:#f6f8fc;border-radius:8px;padding:8px 10px;cursor:pointer;font-weight:700}
+  .invoice-sidebar-inline button:disabled {opacity:.4;cursor:not-allowed}
+  .invoice-sidebar-actions .invoice-sidebar-print {background:linear-gradient(#167dee,#064bb3);color:white;border:0;font-size:16px;padding:12px}
+  .invoice-sidebar-actions > button {width:100%}
+  .invoice-fit-dialog:has(> .invoice-print-sidebar) > .sales-pagination-probe {position:absolute!important;pointer-events:none}
+}
+@media screen and (max-width:760px) {
+  .invoice-fit-dialog:has(> .invoice-print-sidebar) {grid-template-columns:minmax(0,1fr) 260px}
+  .invoice-print-sidebar {padding:7px}
+  .invoice-format-choice {min-height:66px;font-size:11px}
+}
+@media print { .invoice-print-sidebar {display:none!important} }
