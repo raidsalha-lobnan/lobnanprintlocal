@@ -47,7 +47,7 @@ test('historic CLR-YYYY-NNN becomes one global eight-digit series, including acr
   if(c.entity==='journalEntries')assert.equal(c.value.lines[0].credit,123.45);
  }
  assert.equal(plan.changes.find(x=>x.id==='reverse-a'&&x.entity==='debtClearings').value.clearingNumber,'CLR-00000001');
- assert.equal(plan.changes.find(x=>x.id==='edit-a'&&x.entity==='journalEntries').value.entryNumber,'JV-CLR-00000001-EDIT-edit-a');
+ assert.equal(plan.changes.find(x=>x.id==='entry-edit-a'&&x.entity==='journalEntries').value.entryNumber,'JV-CLR-00000001-EDIT-edit-a');
  assert.equal(plan.changes.find(x=>x.id==='doc-27-a').value.clearingNumber,'CLR-00000003');
 });
 test('a historic mismatch or unknown linked journal aborts without partial changes',()=>{
