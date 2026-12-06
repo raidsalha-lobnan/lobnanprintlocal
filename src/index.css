@@ -4210,9 +4210,20 @@ div.a4-notes-box {
 .invoice-preview-a4 .invoice-a4-sheet.invoice-a4-part > .invoice-a4-end > * + * {
   margin-top: 0 !important;
 }
+/* Sales invoice template only: actual item rows retain their natural height.
+   Never distribute unused page height into real rows or append blank rows. */
 .sales-invoice-page .sales-invoice-items {
-  flex: 1 1 auto;
+  flex: 0 0 auto;
+  height: auto;
   min-height: 0;
+  align-self: stretch;
+}
+.sales-invoice-page .sales-invoice-items tbody tr {
+  height: auto;
+}
+.sales-invoice-page .sales-invoice-items tbody td {
+  height: auto;
+  vertical-align: middle;
 }
 .sales-invoice-page .sales-invoice-payment-area {
   flex: none;

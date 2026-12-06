@@ -72,12 +72,12 @@ export const SalesInvoicePrintPage: React.FC<SalesInvoicePrintPageProps> = ({
       <table className="sales-invoice-items">
         <colgroup>
           <col style={{ width: '4%' }} />
-          <col style={{ width: '44%' }} />
-          <col style={{ width: '8%' }} />
-          <col style={{ width: '8%' }} />
-          <col style={{ width: '8%' }} />
-          <col style={{ width: '8%' }} />
-          <col style={{ width: '10%' }} />
+          <col style={{ width: '54%' }} />
+          <col style={{ width: '6%' }} />
+          <col style={{ width: '6%' }} />
+          <col style={{ width: '6%' }} />
+          <col style={{ width: '7%' }} />
+          <col style={{ width: '7%' }} />
           <col style={{ width: '10%' }} />
         </colgroup>
         <thead>
