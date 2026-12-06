@@ -159,3 +159,83 @@ export async function migrateEightDigitClearingNumbers(pool,workspace,{apply=fal
  }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}
  finally{client.release();}
 }
+
+
+/** Independent read-only post-commit proof: validates actual SQL records,
+ * journal links, document families, uniqueness and a gap-free global series.
+ * Unlike the migration marker, it is not satisfied just by a past command.
+ */
+export function inspectEightDigitClearingRecords(clearings,journals){
+ const byId=new Map(clearings.map(r=>[r.id,r]));
+ check(byId.size===clearings.length,'CLEARING_EIGHT_DIGIT_DUPLICATE_DOCUMENT_ID');
+ check(clearings.length>0,'CLEARING_EIGHT_DIGIT_EMPTY_VERIFICATION');
+ const journalsById=new Map(journals.map(j=>[j.id,j]));
+ check(journalsById.size===journals.length,'CLEARING_EIGHT_DIGIT_DUPLICATE_JOURNAL_ID');
+ const seenJournalNumbers=new Set(),seenJournalIds=new Set(),rootGroups=new Map();
+ const resolveRoot=(id,path=new Set())=>{
+  const row=byId.get(id);
+  check(!!row,'CLEARING_EIGHT_DIGIT_MISSING_PARENT');
+  check(!path.has(id),'CLEARING_EIGHT_DIGIT_CHAIN_CYCLE');
+  const parent=row.value.reversesId||row.value.replacesId;
+  if(!parent)return id;
+  path.add(id);
+  return resolveRoot(parent,path);
+ };
+ for(const row of clearings){
+  const doc=row.value;
+  check(/^CLR-\d{8}$/.test(doc?.clearingNumber||'')&&Number(doc.clearingNumber.slice(4))>0,
+   'CLEARING_EIGHT_DIGIT_INVALID_DOCUMENT_NUMBER');
+  const root=resolveRoot(row.id);
+  if(!rootGroups.has(root))rootGroups.set(root,[]);
+  rootGroups.get(root).push(row);
+  const j=journalsById.get(doc.journalEntryId);
+  check(!!j&&j.value?.referenceType==='clearance'&&
+   j.value.accountTransferVersion===2&&j.value.referenceId===row.id,
+   'CLEARING_EIGHT_DIGIT_JOURNAL_LINK_INVALID');
+  const prefix='JV-'+doc.clearingNumber;
+  check(j.value.entryNumber===doc.journalEntryNumber &&
+   typeof j.value.entryNumber==='string'&&j.value.entryNumber.startsWith(prefix),
+   'CLEARING_EIGHT_DIGIT_JOURNAL_NUMBER_INVALID');
+  const suffix=j.value.entryNumber.slice(prefix.length);
+  check(doc.reversesId? /^-REV-[-a-zA-Z0-9_]{1,150}$/.test(suffix)
+   :doc.replacesId? /^-EDIT-[-a-zA-Z0-9_]{1,150}$/.test(suffix)
+   :suffix==='','CLEARING_EIGHT_DIGIT_JOURNAL_SUFFIX_INVALID');
+  check(!seenJournalIds.has(j.id)&&!seenJournalNumbers.has(j.value.entryNumber),
+   'CLEARING_EIGHT_DIGIT_DUPLICATE_JOURNAL');
+  seenJournalIds.add(j.id);seenJournalNumbers.add(j.value.entryNumber);
+ }
+ for(const j of journals){
+  if(j.value?.accountTransferVersion===2||j.value?.referenceType==='clearance')
+   check(seenJournalIds.has(j.id),'CLEARING_EIGHT_DIGIT_UNLINKED_TRANSFER_JOURNAL');
+ }
+ const numbers=[];
+ for(const [root,rows] of rootGroups){
+  const number=byId.get(root).value.clearingNumber;
+  check(rows.every(r=>r.value.clearingNumber===number),'CLEARING_EIGHT_DIGIT_FAMILY_NUMBER_MISMATCH');
+  numbers.push(number);
+ }
+ numbers.sort((a,b)=>Number(a.slice(4))-Number(b.slice(4)));
+ for(let i=0;i<numbers.length;i++)
+  check(numbers[i]==='CLR-'+String(i+1).padStart(8,'0'),
+   'CLEARING_EIGHT_DIGIT_SEQUENCE_GAP_OR_DUPLICATE');
+ check(numbers.length<99999999,'CLEARING_EIGHT_DIGIT_SEQUENCE_EXHAUSTED');
+ return {verified:true,documents:numbers.length,recordCount:clearings.length,
+  linkedJournalCount:seenJournalIds.size,publicNumbers:numbers,
+  nextNumber:'CLR-'+String(numbers.length+1).padStart(8,'0')};
+}
+
+export async function verifyEightDigitClearingNumbers(pool,workspace){
+ check(/^[a-z0-9_-]{2,64}$/.test(workspace),'CLEARING_EIGHT_DIGIT_WORKSPACE_INVALID');
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  const rs=(await client.query(
+   "SELECT entity,record_id AS id,version,value FROM sync_records WHERE workspace=$1 AND entity IN ('debtClearings','journalEntries') AND value IS NOT NULL",
+   [workspace])).rows;
+  const proof=inspectEightDigitClearingRecords(
+   rs.filter(r=>r.entity==='debtClearings'),rs.filter(r=>r.entity==='journalEntries'));
+  await client.query('COMMIT');
+  return proof;
+ }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}
+ finally{client.release();}
+}
