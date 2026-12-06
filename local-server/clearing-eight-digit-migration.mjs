@@ -96,7 +96,8 @@ export function planEightDigitClearingNumbers(clearings,journals,at='2026-12-06T
  // Another source may never own a newly proposed journal number.
  for(const j of journals){
   if(!linkedJournalIds.has(j.id)&&
-     (/^JV-CLR-\d{4}-\d+/.test(j.value?.entryNumber||'')||
+     (j.value?.referenceType==='clearance'||j.value?.accountTransferVersion===2||
+      /^JV-CLR-\d{4}-\d+/.test(j.value?.entryNumber||'')||
       plannedJournalNumbers.has(j.value?.entryNumber)))
    throw Error('CLEARING_EIGHT_DIGIT_UNLINKED_JOURNAL_REVIEW_REQUIRED');
  }
