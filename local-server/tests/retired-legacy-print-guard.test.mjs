@@ -62,8 +62,10 @@ test('legacy frontend never seeds or reloads the fake clearing or independently 
  assert.doesNotMatch(src,/entry-clr-sample-1/);
  assert.doesNotMatch(src,/customerId: 'p-cust-1'/);
  assert.ok(src.includes("const clean = stored.filter(record => record.id !== 'clr-1');"));
- assert.ok(src.includes('currentYear === 2026 ? 1 : 0'));
- assert.ok(src.includes('lastClearingSequence + 1'));
+ assert.match(src,/const addDebtClearing =/);
+ assert.match(src,/يجب اعتماد المقاصة من شاشة المقاصة المتصلة بالخادم/);
+ assert.doesNotMatch(src,/lastClearingSequence \+ 1/);
+ assert.doesNotMatch(src,/currentYear === 2026/);
 });
 
 test('only central atomic transfer can use the retired serial on a new genuine ID',async()=>{

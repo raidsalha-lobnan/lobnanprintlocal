@@ -11,8 +11,8 @@ test('save shortcuts are exclusive and work with Arabic keyboard layout',()=>{
  assert.equal(clearingShortcut({...k,ctrlKey:true,shiftKey:true}),null);
 });
 test('PDF filename follows selected source and target, not debit/credit order',()=>{
- const r={sourceType:'employee',sourceName:'أحمد',targetType:'customer',targetName:'مؤسسة / غزة',targetSubCustomerName:'فرع',balanceSide:'credit',date:'2026-11-28',clearingNumber:'CLR-2026-002'} as DebtClearingRecord;
- assert.equal(clearingPdfFilename(r),'مقاصة موظف أحمد إلى عميل مؤسسة - غزة - فرع - 28-11-2026 - CLR-2026-002.pdf');
+ const r={sourceType:'employee',sourceName:'أحمد',targetType:'customer',targetName:'مؤسسة / غزة',targetSubCustomerName:'فرع',balanceSide:'credit',date:'2026-11-28',clearingNumber:'CLR-00000002'} as DebtClearingRecord;
+ assert.equal(clearingPdfFilename(r),'مقاصة موظف أحمد إلى عميل مؤسسة - غزة - فرع - 28-11-2026 - CLR-00000002.pdf');
 });
 test('all save actions share a single authenticated posting and output runs only after the receipt',()=>{
  const modal=readFileSync(new URL('../src/components/AccountTransferModal.tsx',import.meta.url),'utf8');

@@ -6,7 +6,7 @@ const parent={id:'parent',name:'Main',type:'customer',openingBalance:0,balance:0
 const a={id:'sub-a',name:'A',type:'customer',isSubCustomer:true,parentPartyId:parent.id,openingBalance:0,balance:0} as Party;
 const b={...a,id:'sub-b',name:'B'};
 const other={...a,id:'sub-c',parentPartyId:'other-parent'};
-const clearing={id:'clr-1',clearingNumber:'CLR-2026-002',date:'2026-11-27',createdAt:'2026-11-27T00:00:00Z',transferVersion:2,customerId:parent.id,customerName:parent.name,supplierId:parent.id,supplierName:parent.name,creditPartyType:'customer',debitPartyType:'customer',creditSubCustomerId:a.id,creditSubCustomerName:a.name,debitSubCustomerId:b.id,debitSubCustomerName:b.name,amount:50,reason:'transfer',notes:''} as DebtClearingRecord;
+const clearing={id:'clr-1',clearingNumber:'CLR-00000002',date:'2026-11-27',createdAt:'2026-11-27T00:00:00Z',transferVersion:2,customerId:parent.id,customerName:parent.name,supplierId:parent.id,supplierName:parent.name,creditPartyType:'customer',debitPartyType:'customer',creditSubCustomerId:a.id,creditSubCustomerName:a.name,debitSubCustomerId:b.id,debitSubCustomerName:b.name,amount:50,reason:'transfer',notes:''} as DebtClearingRecord;
 const stmt=(party:Party,subCustomerId?:string)=>generateAccountStatement({party,subCustomerId,subCustomers:[a,b,other],invoices:[],debtClearings:[clearing]});
 test('intra-parent transfer is allocated by registered subcustomer ID only',()=>{
  assert.equal(stmt(parent).closingBalance,0);

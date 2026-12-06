@@ -1,6 +1,6 @@
 # Starts only the PRIVATE Node API. Never exposes PostgreSQL to the network.
 # Usage: powershell -ExecutionPolicy Bypass -File .\scripts\start-secure-sync.ps1 -FrontendOrigin "https://YOUR-APP.vercel.app"
-param([Parameter(Mandatory=$true)][string]$FrontendOrigin,[ValidateSet('none','audit','apply')][string]$ClearingNumberReconcile='none')
+param([Parameter(Mandatory=$true)][string]$FrontendOrigin,[ValidateSet('none','audit','apply')][string]$ClearingNumberReconcile='none',[ValidateSet('none','audit','apply','verify')][string]$ClearingNumberFormat='none')
 $ErrorActionPreference='Stop'
 $allowedOrigins=@($FrontendOrigin -split ',' | ForEach-Object {$_.Trim()})
 if(!$allowedOrigins.Count -or @($allowedOrigins | Where-Object {$_ -notmatch '^https://[a-zA-Z0-9.-]+$'}).Count) {
@@ -52,13 +52,18 @@ try{
   $env:SYNC_ALLOWED_ORIGINS=($allowedOrigins -join ',')
   $env:CF_ACCESS_REQUIRED='0'
   # Explicit maintenance only. Never triggered by a normal startup or health query.
-  if($ClearingNumberReconcile -ne 'none'){
-    $cli=Join-Path $root 'local-server\clearing-number-reconcile-cli.mjs'
+  if($ClearingNumberReconcile -ne 'none' -or $ClearingNumberFormat -ne 'none'){
+    if($ClearingNumberReconcile -ne 'none' -and $ClearingNumberFormat -ne 'none'){throw 'SELECT_ONE_CLEARING_MIGRATION'}
+    $isFormat=$ClearingNumberFormat -ne 'none'
+    $mode=if($isFormat){$ClearingNumberFormat}else{$ClearingNumberReconcile}
+    $cliName=if($isFormat){'clearing-eight-digit-cli.mjs'}else{'clearing-number-reconcile-cli.mjs'}
+    $cli=Join-Path $root ('local-server\'+$cliName)
     if(!(Test-Path -LiteralPath $cli)){throw 'CLEARING_RECONCILE_CLI_NOT_FOUND'}
-    if($ClearingNumberReconcile -eq 'apply'){
+    if($mode -eq 'apply'){
       $dir=Join-Path $pgRoot 'backups\clearing-number-reconcile'
       New-Item -ItemType Directory -Path $dir -Force | Out-Null
-      $backup=Join-Path $dir ('before-clearing-renumber-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'.dump')
+      $backupPrefix=if($isFormat){'before-clearing-eight-digit-'}else{'before-clearing-renumber-'}
+      $backup=Join-Path $dir ($backupPrefix+(Get-Date -Format 'yyyyMMdd-HHmmss')+'.dump')
       $dump=Join-Path $pgRoot 'pgsql-17\pgsql\bin\pg_dump.exe'
       $restore=Join-Path $pgRoot 'pgsql-17\pgsql\bin\pg_restore.exe'
       if(!(Test-Path $dump) -or !(Test-Path $restore)){throw 'POSTGRES_BACKUP_BINARIES_MISSING'}
@@ -79,9 +84,10 @@ try{
       if($LASTEXITCODE -ne 0){throw 'CLEARING_RECONCILE_BACKUP_NOT_READABLE'}
       Write-Host 'CLEARING_RECONCILE_BACKUP_VERIFIED'
     }
-    & node.exe $cli ('--'+$ClearingNumberReconcile)
+    & node.exe $cli ('--'+$mode)
     if($LASTEXITCODE -ne 0){throw 'CLEARING_RECONCILE_ABORTED_NO_PARTIAL_COMMIT'}
-    Write-Host ('CLEARING_RECONCILE_'+$ClearingNumberReconcile.ToUpperInvariant()+'_DONE')
+    $label=if($isFormat){'CLEARING_EIGHT_DIGIT_'}else{'CLEARING_RECONCILE_'}
+    Write-Host ($label+$mode.ToUpperInvariant()+'_DONE')
     return
   }
   if(Get-NetTCPConnection -State Listen -LocalPort 4577 -ErrorAction SilentlyContinue){

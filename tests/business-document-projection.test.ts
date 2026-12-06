@@ -4,7 +4,7 @@ import {businessClearings,businessExpenses,businessPayrolls,businessVouchers,pro
 import {projectBusinessStockMovements,businessStockRunningBalance} from '../src/utils/stockMovementProjection';
 import {generateAccountStatement,generateEmployeeStatement} from '../src/utils/statementGenerator';
 import type {DebtClearingRecord,ExpenseItem,PayrollSheet,PaymentVoucher,Treasury,Party,Invoice,Employee} from '../src/types';
-const original={id:'c1',clearingNumber:'CLR-1',date:'2026-11-01',transferVersion:2,amount:100,currency:'ILS',customerId:'a',supplierId:'b',creditPartyType:'customer',debitPartyType:'supplier'} as DebtClearingRecord;
+const original={id:'c1',clearingNumber:'CLR-00000001',date:'2026-11-01',transferVersion:2,amount:100,currency:'ILS',customerId:'a',supplierId:'b',creditPartyType:'customer',debitPartyType:'supplier'} as DebtClearingRecord;
 const reversed={...original,id:'rev',date:'2026-12-01',customerId:'b',supplierId:'a',creditPartyType:'supplier',debitPartyType:'customer',reversesId:'c1'} as DebtClearingRecord;
 const final={...original,id:'c2',amount:75,replacesId:'c1'};
 test('clearing amendment and deletion hide only exact inverse pairs and keep final approved document',()=>{

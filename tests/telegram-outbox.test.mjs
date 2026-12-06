@@ -65,8 +65,8 @@ test('UI awaits durable enqueue before sending; server rejects changed owner and
 
 test('clearing stays pending until its official clearing record acknowledgement',async()=>{
  const q=createOutbox(await openIndexedStore(new IDBFactory()),owner);await q.put(id,'clearing',{source:{type:'customer',id:'c1'},target:{type:'employee',id:'e1'},amount:100});
- await assert.rejects(q.confirm(id,{ok:true,draftId:id,voucherId:'vch-tg-'+id,voucherNumber:'CLR-2026-001'}),/OFFICIAL_CONFIRMATION_REQUIRED/);
- assert.equal((await q.read(id)).status,'pending');await q.confirm(id,{ok:true,draftId:id,voucherId:'clr-transfer-'+id,voucherNumber:'CLR-2026-001'});assert.equal((await q.read(id)).status,'confirmed');
+ await assert.rejects(q.confirm(id,{ok:true,draftId:id,voucherId:'vch-tg-'+id,voucherNumber:'CLR-00000001'}),/OFFICIAL_CONFIRMATION_REQUIRED/);
+ assert.equal((await q.read(id)).status,'pending');await q.confirm(id,{ok:true,draftId:id,voucherId:'clr-transfer-'+id,voucherNumber:'CLR-00000001'});assert.equal((await q.read(id)).status,'confirmed');
 });
 test('PDF intent waits for official invoice and concurrent claims cannot duplicate delivery',async()=>{
  const store=await openIndexedStore(new IDBFactory());

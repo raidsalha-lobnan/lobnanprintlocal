@@ -44,29 +44,34 @@ test('invalid inputs and same underlying balance are rejected',()=>{
  assert.throws(()=>buildAccountTransferPlan({source,target,amount:10,balanceSide:'unknown'}),/SIDE_INVALID/);
 });
 
-test('one-time reclaim: 002,003 then 001 then 004; no renumbering and no other gap reuse',()=>{
- const rows=[{number:'CLR-2026-002'},{number:'CLR-2026-003'}];
- assert.equal(nextClearingNumber('2026',rows),'CLR-2026-001');
- rows.push({number:'CLR-2026-001'});assert.equal(nextClearingNumber('2026',rows),'CLR-2026-004');
- assert.equal(nextClearingNumber('2026',[...rows,{number:'CLR-2026-006'}]),'CLR-2026-007');
- assert.equal(nextClearingNumber('2027',[{number:'CLR-2027-003'}]),'CLR-2027-004');
+test('clearing serial is eight digits with no year and never resets',()=>{
+ assert.equal(nextClearingNumber([]),'CLR-00000001');
+ assert.equal(nextClearingNumber([{number:'CLR-00000001'}]),'CLR-00000002');
+ assert.equal(nextClearingNumber([{number:'CLR-00000001'},{number:'CLR-00000002'}]),'CLR-00000003');
+ assert.equal(nextClearingNumber([{number:'CLR-00000042'}]),'CLR-00000043');
+ assert.equal(nextClearingNumber([{number:'CLR-99999998'}]),'CLR-99999999');
 });
-test('internal reversals do not consume public clearing numbers',()=>{
- const rows=[
-  {number:'CLR-2026-001'},
-  {number:'CLR-2026-001',reversesId:'clr-one'},
-  {number:'CLR-2026-002'},
-  {number:'CLR-2026-002',reversesId:'clr-two'}
- ];
- assert.equal(nextClearingNumber('2026',rows),'CLR-2026-003');
- assert.equal(nextClearingNumber('2027',rows),'CLR-2027-001');
+test('internal reversals reuse the source number and cannot consume serials',()=>{
+ const rows=[{number:'CLR-00000001'},
+  {number:'CLR-00000001',reversesId:'original'},
+  {number:'CLR-00000002',replacesId:'original'},
+  {number:'CLR-00000002',reversesId:'second'}];
+ assert.equal(nextClearingNumber(rows),'CLR-00000003');
 });
-test('reclaim fails closed on residual demo ledger record; no destructive queries',async()=>{
- const queries=[];const client={async query(sql,args){queries.push(sql);assert.match(sql,/^SELECT/);return {rows:queries.length===1?[{number:'CLR-2026-002'},{number:'CLR-2026-003'}]:[{entity:'journalEntries',record_id:'entry-clr-sample-1'}]};}};
- await assert.rejects(()=>allocateClearingNumber(client,'lobnan_main','2026'),/LEGACY_REMAINS_REVIEW_REQUIRED/);
- assert.equal(queries.length,2);
+test('unmigrated annual formats, malformed serial and exhausted sequence fail closed',()=>{
+ for(const v of ['CLR-2026-003','CLR-001','CLR-00000000','CLR-100000000','PAY-00000001','CLR-99999999']){
+  assert.throws(()=>nextClearingNumber([{number:v}]),/ACCOUNT_TRANSFER_SERIAL_/);
+ }
 });
-test('clean retired number may be allocated',async()=>{
- const client={async query(sql){return {rows:sql.startsWith('SELECT value')?[{number:'CLR-2026-002'},{number:'CLR-2026-003'}]:[]};}};
- assert.equal(await allocateClearingNumber(client,'lobnan_main','2026'),'CLR-2026-001');
+test('locked server allocator only reads central numbers and never uses date',async()=>{
+ const calls=[];
+ const client={async query(sql,args){calls.push({sql,args});return {rows:[{number:'CLR-00000003'}]};}};
+ assert.equal(await allocateClearingNumber(client,'lobnan_main'),'CLR-00000004');
+ assert.equal(calls.length,1);
+ assert.match(calls[0].sql,/^SELECT value/);
+ assert.deepEqual(calls[0].args,['lobnan_main']);
+});
+test('server allocator refuses old format before allocating a mixed series',async()=>{
+ const client={async query(){return {rows:[{number:'CLR-2026-003'}]};}};
+ await assert.rejects(()=>allocateClearingNumber(client,'lobnan_main'),/FORMAT_MIGRATION_REQUIRED/);
 });
