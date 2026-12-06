@@ -34,6 +34,8 @@ export const ReportsExactPdfPreview: React.FC<Props> = ({reportKey,children,onRe
   const [toolbar,setToolbar]=useState<HTMLElement|null>(null);
   const [size,setSize]=useState({width:720,height:800});
   const [pageCount,setPageCount]=useState(1);
+  // A page is visible only after PDF.js has finished painting every object.
+  const [renderedPage,setRenderedPage]=useState(0);
   const pageRef=useRef(1),countRef=useRef(1),wheelRef=useRef(0);
   const loadingRef=useRef<PDFDocumentLoadingTask|null>(null);
   const activeDocumentRef=useRef<PDFDocumentProxy|null>(null);
@@ -49,7 +51,7 @@ export const ReportsExactPdfPreview: React.FC<Props> = ({reportKey,children,onRe
 
   useEffect(()=>{
     let active=true;
-    setBusy(true);setError('');setPdf(null);
+    setBusy(true);setError('');setPdf(null);setRenderedPage(0);
     setPage(1);setZoom(1);setPageCount(1);pageRef.current=1;countRef.current=1;
     const timer=window.setTimeout(()=>{
       workQueue.current=workQueue.current.catch(()=>undefined).then(async()=>{
@@ -100,6 +102,7 @@ export const ReportsExactPdfPreview: React.FC<Props> = ({reportKey,children,onRe
   useEffect(()=>{
     const canvas=canvasRef.current;
     if(!pdf||!canvas)return;
+    setRenderedPage(0);
     let closed=false;
     let task:RenderTask|undefined;
     void (async()=>{
@@ -111,14 +114,23 @@ export const ReportsExactPdfPreview: React.FC<Props> = ({reportKey,children,onRe
         const fitX=(size.width-24)/natural.width;
         const ratio=Math.min(2,window.devicePixelRatio||1);
         const viewport=pdfPage.getViewport({scale:Math.max(.15,(fitWidth?fitX:fit)*zoom)*ratio});
+        // Render offscreen. Never reveal partial pages or pixels from a previous page.
+        const offscreen=document.createElement('canvas');
+        offscreen.width=Math.ceil(viewport.width);
+        offscreen.height=Math.ceil(viewport.height);
+        const offscreenCtx=offscreen.getContext('2d',{alpha:false});
+        if(!offscreenCtx)return;
+        task=pdfPage.render({canvasContext:offscreenCtx,canvas:offscreen,viewport});
+        await task.promise;
+        if(closed)return;
         const ctx=canvas.getContext('2d',{alpha:false});
         if(!ctx)return;
-        canvas.width=Math.ceil(viewport.width);
-        canvas.height=Math.ceil(viewport.height);
+        canvas.width=offscreen.width;
+        canvas.height=offscreen.height;
         canvas.style.width=Math.ceil(viewport.width/ratio)+'px';
         canvas.style.height=Math.ceil(viewport.height/ratio)+'px';
-        task=pdfPage.render({canvasContext:ctx,canvas,viewport});
-        await task.promise;
+        ctx.drawImage(offscreen,0,0);
+        setRenderedPage(page);
       }catch(cause){
         if(!closed&&!(cause instanceof Error&&cause.name==='RenderingCancelledException'))
           setError(cause instanceof Error?cause.message:'تعذر عرض صفحة PDF');
@@ -129,6 +141,7 @@ export const ReportsExactPdfPreview: React.FC<Props> = ({reportKey,children,onRe
 
   const goTo=useCallback((requested:number)=>{
     const next=Math.max(1,Math.min(countRef.current,requested));
+    if(next!==pageRef.current)setRenderedPage(0);
     pageRef.current=next;setPage(next);
     if(scrollRef.current){scrollRef.current.scrollLeft=0;scrollRef.current.scrollTop=0;}
   },[]);
@@ -155,16 +168,17 @@ export const ReportsExactPdfPreview: React.FC<Props> = ({reportKey,children,onRe
       <span className="reports-page-label tabular-nums">صفحة {page} من {pageCount}</span>
       <button type="button" disabled={!pdf||page>=pageCount} title="الصفحة التالية" onClick={()=>goTo(page+1)}><ChevronLeft className="h-4 w-4"/></button>
       <button type="button" disabled={!pdf||page>=pageCount} title="الصفحة الأخيرة" onClick={()=>goTo(pageCount)}><ChevronsLeft className="h-4 w-4"/></button>
-      <button type="button" title="احتواء الورقة" disabled={!pdf} onClick={()=>{setZoom(1);setFitWidth(false)}}>عرض</button>
-      <button type="button" title="احتواء العرض" disabled={!pdf} onClick={()=>{setZoom(1);setFitWidth(true)}}>العرض</button>
-      <button type="button" title="تكبير" disabled={!pdf||zoom>=3} onClick={()=>setZoom(v=>Math.min(3,+(v+.25).toFixed(2)))}><ZoomIn className="h-4 w-4"/></button>
-      <button type="button" title="تصغير" disabled={!pdf||zoom<=.5} onClick={()=>setZoom(v=>Math.max(.5,+(v-.25).toFixed(2)))}><ZoomOut className="h-4 w-4"/></button>
+      <button type="button" title="احتواء الورقة" disabled={!pdf} onClick={()=>{setRenderedPage(0);setZoom(1);setFitWidth(false)}}>عرض</button>
+      <button type="button" title="احتواء العرض" disabled={!pdf} onClick={()=>{setRenderedPage(0);setZoom(1);setFitWidth(true)}}>العرض</button>
+      <button type="button" title="تكبير" disabled={!pdf||zoom>=3} onClick={()=>{setRenderedPage(0);setZoom(v=>Math.min(3,+(v+.25).toFixed(2)))}}><ZoomIn className="h-4 w-4"/></button>
+      <button type="button" title="تصغير" disabled={!pdf||zoom<=.5} onClick={()=>{setRenderedPage(0);setZoom(v=>Math.max(.5,+(v-.25).toFixed(2)))}}><ZoomOut className="h-4 w-4"/></button>
     </div>,toolbar)}
     {error?<div className="reports-preview-notice" role="alert">تعذر إنشاء معاينة PDF المطابقة للطباعة: {error}</div>:null}
-    <div ref={scrollRef} className="reports-official-canvas" tabIndex={0} aria-label="معاينة صفحات PDF الفعلية">
-      {pdf?<canvas ref={canvasRef} aria-label={'صفحة '+page+' من '+pageCount}/>:<div className="flex gap-2 items-center text-slate-600 text-sm" role="status">
+    <div ref={scrollRef} className="reports-official-canvas" style={{position:'relative'}} tabIndex={0} aria-label="معاينة صفحات PDF الفعلية">
+      {pdf?<canvas ref={canvasRef} data-rendered-page={renderedPage} style={{visibility:renderedPage===page?'visible':'hidden'}} aria-label={'صفحة '+page+' من '+pageCount}/>:<div className="flex gap-2 items-center text-slate-600 text-sm" role="status">
         {busy?<LoaderCircle className="h-4 w-4 animate-spin"/>:null}{busy?'تجهيز صفحات PDF...':'لا تتوفر معاينة مطابقة حاليًا'}
       </div>}
+      {pdf&&renderedPage!==page&&!error?<div style={{position:'absolute',left:'50%',top:'50%',transform:'translate(-50%,-50%)'}} role="status">جارٍ عرض الصفحة...</div>:null}
     </div>
     <div ref={sourceRef} className="reports-original-print-document" aria-hidden="true">{children}</div>
   </div>;

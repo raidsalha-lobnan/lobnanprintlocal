@@ -11,7 +11,8 @@ const lines=[
 ];
 const kinds=['parties','invoices','purchases','salesReturns','purchaseReturns','vouchers','printOrders','journalEntries','debtClearings','inventory','treasuries','employees','employeeAdvances','employeeDeductions','employeeIncentives','payrollSheets','accounts','currencies','expenses'];
 
-test('A4 user-shaped statement shows one grand total and no orphan invoice headers', async()=>{
+test('A4 user-shaped statement shows one grand total and no orphan invoice headers',
+ {skip:process.platform!=='win32'&&!process.env.LOBNAN_PDF_ELECTRON_PATH},async()=>{
  const snapshot=Object.fromEntries(kinds.map(key=>[key,[]]));
  snapshot.settings={businessName:'Test Printshop',currency:'ILS'};
  snapshot.parties=[{id:'customer-1',code:'CUST-0002',name:'Example Customer',type:'customer',balance:4905,openingBalance:2174,openingBalanceType:'debit'}];

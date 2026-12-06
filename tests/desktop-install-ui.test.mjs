@@ -110,7 +110,10 @@ test('exact PDF preview waits for original report photos before generating pages
  assert.match(preview,/waitForStatementPrintPhotos\(\)/);
  assert.match(preview,/const blob=await renderReportSurfacePdf\(root\)/);
  assert.match(preview,/getDocument\(\{data:bytes\.slice\(\),useSystemFonts:true\}\)/);
- assert.match(preview,/pdfPage\.render\(\{canvasContext:ctx,canvas,viewport\}\)/);
+ assert.match(preview,/pdfPage\.render\(\{canvasContext:offscreenCtx,canvas:offscreen,viewport\}\)/);
+ assert.match(preview,/ctx\.drawImage\(offscreen,0,0\)/);
+ assert.match(preview,/setRenderedPage\(page\)/);
+ assert.match(preview,/visibility:renderedPage===page\?'visible':'hidden'/);
  assert.doesNotMatch(preview,/window\.print\(\)/);
  assert.match(photo,/new IntersectionObserver/);
  assert.match(photo,/addEventListener\(STATEMENT_PRINT_PREPARE_EVENT,start\)/);
