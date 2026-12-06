@@ -62,7 +62,7 @@ try{
       $dump=Join-Path $pgRoot 'pgsql-17\pgsql\bin\pg_dump.exe'
       $restore=Join-Path $pgRoot 'pgsql-17\pgsql\bin\pg_restore.exe'
       if(!(Test-Path $dump) -or !(Test-Path $restore)){throw 'POSTGRES_BACKUP_BINARIES_MISSING'}
-      & $dump -X -w -Fc -h 127.0.0.1 -U lobnan_pg_admin -d lobnan_main -f $backup
+      & $dump -w -Fc -h 127.0.0.1 -U lobnan_pg_admin -d lobnan_main -f $backup
       if($LASTEXITCODE -ne 0 -or !(Test-Path $backup) -or (Get-Item $backup).Length -lt 1024){
         throw 'CLEARING_RECONCILE_BACKUP_FAILED'
       }
