@@ -684,7 +684,7 @@ export function generateAccountStatement(params: {
         createdAt: clr.createdAt,
         type: 'clearance',
         category: 'receipt',
-        typeLabel: 'مقاصة حسابات (قبض / تسوية دائنة)',
+        typeLabel: 'مقاصة',
         description: `مقاصة تسوية مع ${clr.supplierName} - ${clr.reason || 'تسوية أرصدة متبادلة'}`,
         voucherNotes: clr.notes,
         counterPartyName: clr.supplierName+(clr.debitSubCustomerName?' / '+clr.debitSubCustomerName:''),
@@ -704,7 +704,7 @@ export function generateAccountStatement(params: {
         createdAt: clr.createdAt,
         type: 'clearance',
         category: 'disbursement',
-        typeLabel: 'مقاصة حسابات (صرف / تسوية مدينة)',
+        typeLabel: 'مقاصة',
         description: `مقاصة تسوية مع ${clr.customerName} - ${clr.reason || 'تسوية أرصدة متبادلة'}`,
         voucherNotes: clr.notes,
         counterPartyName: clr.customerName+(clr.creditSubCustomerName?' / '+clr.creditSubCustomerName:''),
@@ -1423,7 +1423,7 @@ export function generateEmployeeStatement(params: {
       const debit=dc.debitPartyType==='employee'&&dc.supplierId===empId;
       if(credit||debit)allTx.push({
         id:dc.id,date:dc.date,refNum:dc.clearingNumber,type:'debt_clearing',
-        typeLabel:'مقاصة وتحويل حساب',
+        typeLabel:'مقاصة',
         description:'مقاصة مع '+(credit?dc.supplierName:dc.customerName)+' - '+dc.reason,
         entitlement:credit?dc.amount:0,advance:0,deduction:0,disbursement:debit?dc.amount:0
       });
@@ -1435,7 +1435,7 @@ export function generateEmployeeStatement(params: {
         date: dc.date,
         refNum: dc.clearingNumber || `DC-${dc.id.slice(0, 6)}`,
         type: 'debt_clearing',
-        typeLabel: 'تسوية / مقاصة حساب',
+        typeLabel: 'مقاصة',
         description: dc.reason || 'تسوية حساب مالي ومقاصة',
         entitlement: dc.amount > 0 ? dc.amount : 0,
         advance: 0,

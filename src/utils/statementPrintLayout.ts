@@ -1,13 +1,21 @@
 /** Statement print-only formatting: never changes journal or accounting balances. */
 const clean=(value:string|undefined|null)=>String(value||'').trim();
 
-export function formatReceiptStatementNotes(voucherNote:string|undefined,paymentNote:string|undefined){
+export function formatReceiptStatementNotes(
+  voucherNote:string|undefined,
+  treasuryName:string|undefined,
+  paymentNote:string|undefined
+){
   const original=clean(voucherNote);
   const voucher=original==='سند قبض وتحصيل دفعة من العميل'?'':original;
+  const treasury=clean(treasuryName);
   const settlement=clean(paymentNote);
+  // Preserve two distinct note fields and the real treasury name in one row.
+  // Omit genuinely empty fields rather than inventing data.
   return [
-    voucher?'ملاحظة السند: '+voucher:'',
-    settlement?'ملاحظة السداد: '+settlement:'',
+    voucher?'ملاحظة: '+voucher:'',
+    treasury?'الصندوق: '+treasury:'',
+    settlement?'ملاحظة: '+settlement:'',
   ].filter(Boolean).join('   |   ');
 }
 

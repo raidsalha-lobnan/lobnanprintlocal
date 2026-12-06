@@ -109,7 +109,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                       </tr>
                     ) : (
                       displayedPartyRows.map((row, idx) => {
-                        const typeLabel = row.typeLabel || (
+                        const typeLabel = row.type==='clearance' ? 'مقاصة' : row.typeLabel || (
                           row.type === 'invoice' ? 'فاتورة مبيعات' :
                           row.type === 'receipt' ? 'سند قبض' :
                           row.type === 'payment' ? 'سند صرف' :
@@ -163,10 +163,10 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                         // Voucher description, payment note and clearance fields
                         // are independent saved inputs. Never fabricate a summary.
                         const invoiceDetailText = ['invoice','purchase'].includes(row.type) && trimmedNote
-                          ? 'ملاحظة الفاتورة: '+trimmedNote : '';
+                          ? 'ملاحظة: '+trimmedNote : '';
                         const receiptNoteText=row.type==='receipt' && row.receiptAmount!==undefined
                           ? formatReceiptStatementNotes(row.voucherNotes||row.description,
-                              row.paymentNotes||row.transferReference)
+                              row.treasuryName,row.paymentNotes||row.transferReference)
                           : '';
                         const clearanceDetailText=row.type==='clearance'
                           ? formatClearanceStatementNotes(row.reason,row.voucherNotes)

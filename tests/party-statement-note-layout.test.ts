@@ -14,10 +14,11 @@ import type {Party,PaymentVoucher,DebtClearingRecord} from '../src/types';
 const source=(name:string)=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
 
 test('receipt uses the two saved notes in ONE white full-width line without repeating its amount',()=>{
-  const result=formatReceiptStatementNotes('تسديد الحساب على دفعتين','حوالة مالية مباشرة');
-  assert.equal(result,'ملاحظة السند: تسديد الحساب على دفعتين   |   ملاحظة السداد: حوالة مالية مباشرة');
-  assert.equal(formatReceiptStatementNotes('سند قبض وتحصيل دفعة من العميل',''),'');
-  assert.equal(formatReceiptStatementNotes('','تحويل مباشر'),'ملاحظة السداد: تحويل مباشر');
+  const result=formatReceiptStatementNotes('تسديد الحساب على دفعتين','الصندوق الرئيسي','حوالة مالية مباشرة');
+  assert.equal(result,'ملاحظة: تسديد الحساب على دفعتين   |   الصندوق: الصندوق الرئيسي   |   ملاحظة: حوالة مالية مباشرة');
+  assert.equal(formatReceiptStatementNotes('سند قبض وتحصيل دفعة من العميل','',''),'');
+  assert.equal(formatReceiptStatementNotes('','','تحويل مباشر'),'ملاحظة: تحويل مباشر');
+  assert.equal(formatReceiptStatementNotes('','المحفظة الإلكترونية',''),'الصندوق: المحفظة الإلكترونية');
   const layout=source('src/components/UnifiedPartyStatementDocument.tsx');
   assert.match(layout,/data-statement-receipt-notes/);
   assert.match(layout,/receiptNoteText/);
@@ -33,6 +34,7 @@ test('clearing header shows reference then (other party); white line contains on
   assert.equal(formatClearanceStatementNotes('مقاصة تسوية','مقاصة تسوية'),'مقاصة تسوية');
   const doc=source('src/components/UnifiedPartyStatementDocument.tsx');
   assert.match(doc,/row\.type==='clearance' && row\.counterPartyName\?\.trim\(\)/);
+  assert.match(doc,/row\.type==='clearance' \? 'مقاصة' : row\.typeLabel/);
   assert.match(doc,/row\.counterPartyName\.trim\(\)/);
   assert.match(doc,/data-statement-clearance-note/);
   assert.doesNotMatch(doc,/الطرف المقابل:/);
@@ -82,15 +84,33 @@ test('statement model carries the independent saved voucher and payment notes an
   assert.equal(receipt.type,'receipt');
   assert.equal(receipt.voucherNotes,'تسديد الحساب على دفعتين');
   assert.equal(receipt.paymentNotes,'حوالة مالية مباشرة');
+  assert.equal(formatReceiptStatementNotes(receipt.voucherNotes,receipt.treasuryName,receipt.paymentNotes),
+    'ملاحظة: تسديد الحساب على دفعتين   |   ملاحظة: حوالة مالية مباشرة');
   assert.equal(receipt.receiptDiscount,50);
   assert.equal(receipt.credit,1505);
   const clearance=statement.rows.find(r=>r.type==='clearance');
   assert.ok(clearance);
   assert.equal(clearance.counterPartyName,'سكاي برنت - حسن البرقوني');
+  assert.equal(clearance.typeLabel,'مقاصة');
   assert.equal(clearance.reason,'مقاصة تسوية');
   assert.equal(clearance.voucherNotes,'تحويل مباشر');
   assert.equal(statement.totalCredit,1705);
   assert.equal(statement.closingBalance,-1705);
+
+  // The same clearance is printed under the same short title from the
+  // supplier's perspective; amounts still reverse debit/credit correctly.
+  const supplier={id:'other',name:'سكاي برنت - حسن البرقوني',type:'supplier',
+    openingBalance:0,openingBalanceType:'credit'} as Party;
+  const supplierStatement=generateAccountStatement({
+    party:supplier,fromDate:'2026-11-01',toDate:'2026-12-06',
+    invoices:[],purchases:[],vouchers:[],debtClearings:clearings
+  });
+  const supplierClearance=supplierStatement.rows.find(r=>r.type==='clearance');
+  assert.ok(supplierClearance);
+  assert.equal(supplierClearance.typeLabel,'مقاصة');
+  assert.equal(supplierClearance.counterPartyName,'رامي غبون');
+  assert.equal(supplierClearance.debit,200);
+  assert.equal(supplierClearance.credit,0);
 });
 
 test('single-line note keeps the full original text in its accessible white row',()=>{
@@ -107,4 +127,6 @@ test('single-line note keeps the full original text in its accessible white row'
   const doc=source('src/components/UnifiedPartyStatementDocument.tsx');
   assert.match(doc,/data-statement-invoice-note/);
   assert.match(doc,/invoiceDetailText/);
+  assert.match(doc,/'ملاحظة: '\+trimmedNote/);
+  assert.match(doc,/row\.treasuryName,row\.paymentNotes\|\|row\.transferReference/);
 });
