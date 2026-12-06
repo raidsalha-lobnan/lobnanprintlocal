@@ -336,9 +336,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     parties,inventory,employees,payrollSheets,treasuries,accounts,journalEntries,
     currencies,employeeAdvances,employeeDeductions,employeeIncentives,debtClearings]);
 
-  // A direct HTML document is the preview source for customer/supplier statements.
-  // Other report families retain their verified PDF preview until their own
-  // page-box migration passes layout and accounting regression tests.
+  // Every Reports Center family uses one preview-first HTML revision. PDF and
+  // physical printing are on-demand conversions of the displayed page boxes.
   const reportPreviewKey = JSON.stringify([
     activeReport,fromDate,toDate,searchQuery,expenseCategory,expenseQuery,
     selectedCustomerId,selectedSubCustomerId,selectedSupplierId,selectedSubSupplierId,
@@ -362,7 +361,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     setExactPdfReadyKey('');
     // A transaction taller than the physical sheet needs the established
     // continuous-flow fallback, not a cropped or unusable blank HTML preview.
-    if(/^STATEMENT_PRINT_(?:FIRST_TRANSACTION_TOO_TALL|TRANSACTION_TOO_TALL|FINAL_BLOCK_TOO_TALL)$/.test(message))
+    if(/^(?:STATEMENT_PRINT_(?:FIRST_TRANSACTION_TOO_TALL|TRANSACTION_TOO_TALL|FINAL_BLOCK_TOO_TALL)|REPORT_GENERIC_)/.test(message))
       setFallbackPdfPreviewKey(key);
   },[]);
   const requestPdfFromCurrentPreview = async ():Promise<Uint8Array> => {
@@ -1126,8 +1125,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     }
   ];
 
-  const useHtmlPagePreview=(activeReport==='customer_statement'||activeReport==='supplier_statement')
-    && fallbackPdfPreviewKey!==reportPreviewKey;
+  const useHtmlPagePreview=fallbackPdfPreviewKey!==reportPreviewKey;
   const PreviewRenderer = useHtmlPagePreview ? ReportsPreviewFirstStatement : ReportsExactPdfPreview;
 
   return (
@@ -1167,7 +1165,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
           </div>
           {fallbackPdfPreviewKey===reportPreviewKey && (
             <p role="status" className="text-[10px] text-amber-800 bg-amber-50 px-2 py-1 rounded">
-              هذا الكشف يحتوي على تفاصيل طويلة؛ استُخدمت المعاينة الاحتياطية حتى لا تُقص البنود عند الطباعة.
+              يحتوي المستند على كتلة لا يمكن تقسيمها على A4؛ استُخدمت المعاينة الاحتياطية حتى لا يُقص المحتوى عند الطباعة.
             </p>
           )}
 

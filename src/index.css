@@ -3632,3 +3632,55 @@ div.a4-notes-box {
   display:none !important;
  }
 }
+
+/* Explicit, source-driven physical A4 pages for non-statement reports.
+   Only the on-screen selection is hidden; printed HTML includes every sheet. */
+@page lobnanGenericReportA4 { size: A4 portrait; margin: 0; }
+.report-a4-container.report-generic-paged {
+  box-sizing:border-box!important;width:210mm!important;max-width:none!important;
+  height:auto!important;min-height:0!important;padding:0!important;
+  margin:0!important;background:white!important;overflow:visible!important;
+}
+.report-generic-paged > .report-generic-page {
+  box-sizing:border-box!important;
+  width:210mm!important;height:296.6mm!important;min-height:296.6mm!important;
+  max-height:296.6mm!important;
+  padding:0 6mm 16mm!important;margin:0!important;
+  background:white!important;position:relative!important;
+  overflow:hidden!important;page:lobnanGenericReportA4!important;
+}
+.report-generic-page.report-generic-follow {padding-top:8mm!important;}
+.report-generic-page:not(:last-child) {break-after:page!important;page-break-after:always!important;}
+.report-generic-page .report-generic-content {width:100%;min-height:0;box-sizing:border-box;}
+.report-generic-page .report-table {width:100%!important;}
+.report-generic-page .overflow-x-auto,
+.report-generic-page .overflow-y-auto,
+.report-generic-page .overflow-hidden {
+  overflow:visible!important;
+}
+.report-generic-page .report-generic-rows > tr {
+  break-inside:avoid-page!important;page-break-inside:avoid!important;
+}
+.report-generic-page .print\:hidden,
+.report-generic-page .no-print,
+.report-generic-page [data-no-print="true"]{display:none!important;}
+.report-generic-footer{
+  position:absolute!important;bottom:6mm!important;left:6mm!important;right:6mm!important;
+  height:7mm!important;padding-top:1mm!important;
+  border-top:.45pt solid #a4b4c2!important;
+  display:flex!important;align-items:center!important;justify-content:space-between!important;gap:3mm!important;
+  text-align:center!important;color:#52667a!important;
+  font:400 9px/1.2 Arial,"Segoe UI",sans-serif!important;
+}
+.report-generic-footer > span:only-child{margin-inline:auto!important;}
+.report-generic-footer-note{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+@media screen {
+  .reports-preview-first-physical .report-generic-page{display:none!important;}
+  .reports-preview-first-physical .report-generic-page[data-current-preview-page="true"]{display:block!important;}
+}
+@media print {
+  .reports-preview-first-physical .report-generic-page{display:block!important;}
+  .reports-dashboard .report-a4-container.report-generic-paged{
+    page:lobnanGenericReportA4!important;
+  }
+}

@@ -42,11 +42,14 @@ import { Party, Employee } from '../types';
 import { PrintHeader } from './common/PrintHeader';
 import { UnifiedPartyStatementDocument } from './UnifiedPartyStatementDocument';
 import { ReportsLivePreview } from './ReportsLivePreview';
+import { ReportsPreviewFirstStatement } from './ReportsPreviewFirstStatement';
 import { UnifiedEmployeeStatementDocument } from './UnifiedEmployeeStatementDocument';
 import { formatDateDisplay } from '../utils/dateUtils';
 import { AutocompleteCombobox, ComboboxOption } from './common/AutocompleteCombobox';
 import {initialStatementPartyKind, matchesStatementPartyKind, type StatementPartyKind} from '../utils/statementPartySelection';
 import { Search } from 'lucide-react';
+
+const LegacyStatementPreview:React.FC<{toolbarId?:string;reportKey:string;children:React.ReactNode;onReady?:(key:string,root:HTMLElement)=>void;onFailure?:(key:string,reason:string)=>void}> = ({toolbarId,reportKey,children}) => <ReportsLivePreview toolbarId={toolbarId} reportKey={reportKey}>{children}</ReportsLivePreview>;
 
 const parseThumbnails = (val?: string): string[] => {
   if (!val) return [];
@@ -236,6 +239,10 @@ export const AccountStatementModal: React.FC = () => {
   // An early return before these hooks caused React error #310 when reopened.
   const [serverPdfDownloading,setServerPdfDownloading]=useState(false);
   const pdfInFlight=useRef(false);
+  const [previewReadyKey,setPreviewReadyKey]=useState('');
+  const [legacyPreviewKey,setLegacyPreviewKey]=useState('');
+  const previewRoot=useRef<{key:string;root:HTMLElement}|null>(null);
+  const reportPreviewKey=JSON.stringify([statementMode,partyKind,currentParty?.id,currentEmployee?.id,fromDate,toDate,filterType,showItemDetails,showImageThumbnailsInStatement]);
   const isOpen = Boolean(selectedPartyForStatement || selectedEmployeeForStatement);
   // Reset the default period on each fresh opening, not while the user edits it.
   useEffect(() => {
@@ -254,11 +261,27 @@ export const AccountStatementModal: React.FC = () => {
     setSelectedEmpId('');
   };
 
+  const previewForOutput=():HTMLElement=>{
+    const snapshot=previewRoot.current;
+    if(legacyPreviewKey===reportPreviewKey)return requirePdfRoot('.print-area .report-a4-container',document);
+    if(!snapshot||snapshot.key!==reportPreviewKey||!snapshot.root.isConnected)throw Error('STATEMENT_PREVIEW_NOT_READY');
+    return snapshot.root;
+  };
+
+  const onPreviewReady=(key:string,root:HTMLElement)=>{previewRoot.current={key,root};setPreviewReadyKey(key);};
+  const onPreviewFailure=(key:string,reason:string)=>{
+    if(previewRoot.current?.key===key)previewRoot.current=null;
+    setPreviewReadyKey('');
+    if(/^(?:STATEMENT_PRINT_|REPORT_GENERIC_)/.test(reason))setLegacyPreviewKey(key);
+  };
+  const StatementPreviewRenderer = legacyPreviewKey===reportPreviewKey ? LegacyStatementPreview : ReportsPreviewFirstStatement;
+  const previewReady=previewReadyKey===reportPreviewKey&&!!previewRoot.current?.root.isConnected;
+
   const handlePrint = () => {
     void (async()=>{
       const ready=await waitForStatementPrintPhotos();
       if(!ready&&!window.confirm('لم تكتمل بعض الصور الأصلية. هل تريد الطباعة بالصور المتاحة؟'))return;
-      await printReportSurface(requirePdfRoot('.print-area .report-a4-container',document));
+      await printReportSurface(previewForOutput());
     })().catch(error=>alert('تعذّرت الطباعة: '+(error instanceof Error?error.message:String(error))));
   };
 
@@ -281,7 +304,7 @@ export const AccountStatementModal: React.FC = () => {
     try{
       const ready=await waitForStatementPrintPhotos();
       if(!ready&&!window.confirm('لم تكتمل بعض الصور الأصلية. هل تريد الحفظ بالصور المتاحة؟'))return;
-      const root=requirePdfRoot('.print-area .report-a4-container');
+      const root=previewForOutput();
       await saveReportPdf(root,{filename,paper:'a4',numberPages:true});
     }catch(error){
       console.error('Original print PDF export failed',error);
@@ -396,7 +419,7 @@ export const AccountStatementModal: React.FC = () => {
             <button
               type="button"
               onClick={() => {void handleSavePdf();}}
-              disabled={serverPdfDownloading || (!partyStatement && !employeeStatement)}
+              disabled={serverPdfDownloading || (!partyStatement && !employeeStatement) || (!previewReady&&legacyPreviewKey!==reportPreviewKey)}
               className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-60 text-white text-xs font-bold px-3.5 py-1.5 rounded-lg shadow-sm transition-colors cursor-pointer"
               title="حفظ PDF مطابق للمستند المطبوع"
             >
@@ -660,9 +683,10 @@ export const AccountStatementModal: React.FC = () => {
 
         <div id="statement-pager-toolbar" className="statement-pager-toolbar reports-pager-toolbar print:hidden" aria-label="التحكم بصفحات كشف الحساب"/>
         </aside>
-        {/* Keep one live report tree for preview, PDF and printing. */}
+        {/* The shared physical HTML document is the only normal output source. */}
         <div className="statement-preview-viewport">
-          <ReportsLivePreview toolbarId="statement-pager-toolbar" reportKey={JSON.stringify([statementMode,partyKind,currentParty?.id,currentEmployee?.id,fromDate,toDate,filterType,showItemDetails,showImageThumbnailsInStatement])}>
+          {legacyPreviewKey===reportPreviewKey&&<p role="status" className="print:hidden text-[10px] text-amber-800 px-2 py-1 bg-amber-50">هذا الكشف يحتوي على تفاصيل لا يمكن احتواؤها في صفحة واحدة؛ فُعّلت المعاينة الاحتياطية لتجنب قص البنود.</p>}
+          <StatementPreviewRenderer toolbarId="statement-pager-toolbar" reportKey={reportPreviewKey} onReady={onPreviewReady} onFailure={onPreviewFailure}>
           <div className="space-y-4 print:p-0 print:overflow-visible report-a4-container">
           
           {/* ========================================================= */}
@@ -708,7 +732,7 @@ export const AccountStatementModal: React.FC = () => {
           </div>
         </div>
 
-          </ReportsLivePreview>
+          </StatementPreviewRenderer>
         </div>
 
         {/* Image Preview Lightbox Modal */}

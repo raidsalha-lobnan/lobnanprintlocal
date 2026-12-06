@@ -16,15 +16,17 @@ test('Reports Center itself has a visible PDF button next to the report print bu
   assert.ok(reports.includes("activeReport==='employee_statement'"));
 });
 
-test('customer and supplier statements preview live HTML before any PDF is generated',()=>{
+test('all Reports Center families preview live physical HTML before generating PDF',()=>{
   const preview=readFileSync(new URL('../src/components/ReportsPreviewFirstStatement.tsx',import.meta.url),'utf8');
-  assert.ok(reports.includes("activeReport==='customer_statement'||activeReport==='supplier_statement'"));
+  assert.ok(reports.includes('const useHtmlPagePreview=fallbackPdfPreviewKey!==reportPreviewKey;'));
+  assert.ok(reports.includes('REPORT_GENERIC_'));
   assert.ok(reports.includes('<PreviewRenderer reportKey={reportPreviewKey}'));
   assert.ok(reports.includes('await downloadOriginalPdf(await requestPdfFromCurrentPreview(),filename);'));
   assert.ok(reports.includes('requestPdfFromCurrentPreview().then(openReportPdfForPrint)'));
   assert.ok(reports.includes('await renderReportSurfacePdf(snapshot.source)'));
   assert.ok(reports.includes('if(snapshot.source instanceof Uint8Array)return snapshot.source'));
   assert.ok(preview.includes('await paginatePartyStatementPrint(clone)'));
+  assert.ok(preview.includes('await paginateGenericA4Report(clone)'));
   assert.ok(preview.includes('callbacksRef.current.onReady(reportKey,clone)'));
   assert.ok(preview.includes('data-preview-kind="html-a4"'));
   assert.ok(!preview.includes('renderReportSurfacePdf('),'opening preview must not generate PDF');

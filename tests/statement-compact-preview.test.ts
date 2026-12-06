@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const read=(p:string)=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
-test('direct statements use their own A4 pager and the original statement DOM',()=>{
+test('direct statements use the live physical A4 page-box preview and retain legacy fallback',()=>{
  const modal=read('src/components/AccountStatementModal.tsx');
  const viewer=read('src/components/ReportsLivePreview.tsx');
  assert.match(modal,/id="statement-pager-toolbar"/);
- assert.match(modal,/<ReportsLivePreview toolbarId="statement-pager-toolbar"/);
+ assert.match(modal,/<StatementPreviewRenderer toolbarId="statement-pager-toolbar"/);
+ assert.match(modal,/LegacyStatementPreview/);
+ assert.match(modal,/ReportsPreviewFirstStatement/);
  assert.equal((modal.match(/<UnifiedPartyStatementDocument\s/g)||[]).length,1);
  assert.equal((modal.match(/<UnifiedEmployeeStatementDocument\s/g)||[]).length,1);
  assert.match(viewer,/document\.getElementById\(toolbarId\)/);

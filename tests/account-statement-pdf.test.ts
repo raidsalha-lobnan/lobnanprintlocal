@@ -56,7 +56,7 @@ test('ISO date formatting and same-name redundancy are safe',()=>{
    'كشف حساب تفصيلي - سليم - من بداية التعامل إلى 17-11-2026.pdf');
 });
 
-test('Modal Save PDF uses original print PDF with current live statement values without print preview',()=>{
+test('Modal Save PDF uses the already-visible live statement physical pages',()=>{
  const component=readFileSync(
    new URL('../src/components/AccountStatementModal.tsx',import.meta.url),'utf8');
  const helper=readFileSync(
@@ -64,7 +64,10 @@ test('Modal Save PDF uses original print PDF with current live statement values 
  assert.ok(component.includes('حفظ PDF مباشر'));
  assert.ok(component.includes('accountStatementPdfFilename({'));
  assert.ok(component.includes('await saveReportPdf(root,{filename,paper:'));
- assert.ok(component.includes("requirePdfRoot('.print-area .report-a4-container')"));
+ assert.ok(component.includes('const root=previewForOutput();'));
+ assert.ok(component.includes('previewRoot.current'));
+ assert.ok(component.includes('ReportsPreviewFirstStatement'));
+ assert.ok(component.includes('reportKey={reportPreviewKey}'));
  assert.ok(component.includes('await waitForStatementPrintPhotos()'));
  assert.ok(!component.includes('downloadServerOfficialStatementPdf('));
  assert.ok(component.includes('const handlePrint = () => {'));

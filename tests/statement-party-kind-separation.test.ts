@@ -63,7 +63,8 @@ test('statement screen provides separate customer, supplier and employee selecto
  assert.match(modal,/selectedPartyId\s*\?\s*\(parties\.find/);
  assert.match(modal,/return selected && matchesStatementPartyKind\(selected, partyKind\) \? selected : null/);
  assert.match(modal,/setSelectedPartyId\(''\); \/\/ Require an explicit entity/);
- assert.match(modal,/reportKey=\{JSON\.stringify\(\[statementMode,partyKind,currentParty\?\.id/);
+ assert.match(modal,/const reportPreviewKey=JSON\.stringify\(\[statementMode,partyKind,currentParty\?\.id/);
+ assert.match(modal,/reportKey=\{reportPreviewKey\}/);
  assert.match(modal,/const isCustomer = Boolean\(currentParty\) && partyKind === 'customer'/);
  assert.match(modal,/const isSupplier = Boolean\(currentParty\) && partyKind === 'supplier'/);
  assert.match(modal,/partyKind === 'customer' \? 'العميل:' : 'المورد:'/);
