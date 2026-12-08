@@ -63,7 +63,12 @@ export const CustomerDisplayControl:React.FC<{
         ||displays[0];
       if(target)setSelected(target.id);
     }).catch(()=>{if(mounted)setError('تعذّر قراءة الشاشات من Windows');});
-    const off=desktop.onCustomerDisplayStatus(s=>{if(!s.open)setOpened(false);});
+    const off=desktop.onCustomerDisplayStatus(s=>{
+      if(!s.open){
+        setOpened(false);
+        window.dispatchEvent(new Event('pos:return-keyboard-focus'));
+      }
+    });
     return ()=>{mounted=false;off();};
   },[desktop]);
 
@@ -112,6 +117,7 @@ export const CustomerDisplayControl:React.FC<{
         const result=await desktop.openCustomerDisplay(target.id);
         if(!result.opened)throw Error('CANNOT_OPEN_CUSTOMER_DISPLAY');
         setOpened(true);
+        window.dispatchEvent(new Event('pos:return-keyboard-focus'));
         // The child sends its own ready event after load; live data is sent
         // again on the heartbeat, including the first invoice snapshot.
         transmit();
@@ -133,13 +139,17 @@ export const CustomerDisplayControl:React.FC<{
       channel.current=new BroadcastChannel(session.current);
       channel.current.onmessage=event=>{
         if(event.data?.type==='ready')transmit();
-        if(event.data?.type==='closed')setOpened(false);
+        if(event.data?.type==='closed'){
+          setOpened(false);
+          window.dispatchEvent(new Event('pos:return-keyboard-focus'));
+        }
       };
     }
     setOpened(true);
     transmit();
     child.blur();
     window.focus();
+    window.dispatchEvent(new Event('pos:return-keyboard-focus'));
   };
 
   const close=useCallback(()=>{
@@ -150,6 +160,7 @@ export const CustomerDisplayControl:React.FC<{
       popup.current=null;
     }
     setOpened(false);
+    window.dispatchEvent(new Event('pos:return-keyboard-focus'));
   },[desktop]);
 
   useEffect(()=>{

@@ -35,6 +35,7 @@ import { QuickAddPartyModal } from './pos/QuickAddPartyModal';
 import { QuickAddItemModal } from './pos/QuickAddItemModal';
 import { ItemAutocompleteInput } from './pos/ItemAutocompleteInput';
 import { PosLineThumbnailGallery } from './pos/PosLineThumbnailGallery';
+import {chooseCashierReturnField,cashierReturnAllowed} from '../utils/cashierFocusReturn';
 import { CustomerDisplayControl } from './pos/CustomerDisplayControl';
 import {formatCustomerAmount,totalDigitsSize} from '../utils/customerDisplayData';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
@@ -972,6 +973,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   // A user click or keyboard entry in the log owns focus until an explicit editor action.
   const requestEditorFocus=()=>{sidebarInteractionRef.current=false;setDailyFocusRequest(value=>value+1);};
   const lastCashierFieldRef=useRef<HTMLElement|null>(null);
+  const focusReturnPendingRef=useRef(false);
   useEffect(()=>{
     const remember=(event:FocusEvent)=>{
       const field=event.target;
@@ -987,7 +989,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const closed = wasDailyInvoicesOpenRef.current && !isDailyInvoicesOpen;
     wasDailyInvoicesOpenRef.current = isDailyInvoicesOpen;
     const loaded = handledDailyFocusRef.current !== dailyFocusRequest;
-    if (selectedInvoiceForPrint || leaveTargetTab || newInvoiceConfirmation || document.querySelector('[aria-modal="true"], [data-receipt-voucher-modal="true"], .account-transfer-overlay')) return;
+    if (cashierOverlayOpen || selectedInvoiceForPrint || leaveTargetTab || newInvoiceConfirmation ||
+      activeHeaderSubModal || isPostingCloudInvoice ||
+      document.querySelector('[aria-modal="true"], [data-receipt-voucher-modal="true"], .account-transfer-overlay')) return;
+    if (!document.hasFocus()) { focusReturnPendingRef.current=true; return; }
     handledDailyFocusRef.current = dailyFocusRequest;
     if (!closed && !loaded) return;
     if (!closed && sidebarInteractionRef.current) return;
@@ -1003,13 +1008,25 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const rowFields = rowId ? ['item','notes','quantity','dim-quantity','price'].map(key =>
       document.getElementById(key+'-input-'+rowId)) : [];
     const firstEntry = root.querySelector<HTMLElement>('input[id^="item-input-"]:not([disabled]):not([readonly])');
-    const candidates = isBarcodeHandMode && !loaded
-      ? [barcodeInputRef.current,...rowFields,firstEntry,customerInputRef.current]
-      : [...rowFields,firstEntry,barcodeInputRef.current,customerInputRef.current];
-    const target = candidates.find(canFocus);
-    if (target) {
+    // When leaving a dialog, return to the previous mounted cashier input.
+    // Barcode-hand mode takes precedence; invoice replacement falls back to
+    // the current row if the prior input was removed after Save/Cancel.
+    const target=chooseCashierReturnField(root,{
+      barcodeHandMode:isBarcodeHandMode,barcode:barcodeInputRef.current,
+      previous:lastCashierFieldRef.current,rowFields,firstItem:firstEntry,
+      customer:customerInputRef.current
+    });
+    if (target && canFocus(target)) {
       target.dispatchEvent(new Event('pos:close-item-suggestions'));
       target.focus({preventScroll:true});
+      focusReturnPendingRef.current=false;
+      // The native keyboard owner may be lost after print/dialog close on
+      // Electron. This bridge only succeeds for our foreground main window.
+      const native=(window as unknown as {electronAPI?:{
+        isElectron?:boolean;restoreKeyboardFocus?:()=>Promise<boolean>
+      }}).electronAPI;
+      if(native?.isElectron&&native.restoreKeyboardFocus)
+        void native.restoreKeyboardFocus().catch(()=>{});
     }
   }, [isDailyInvoicesOpen,dailyFocusRequest,activeRowId,tableLines,isBarcodeHandMode,selectedInvoiceForPrint,leaveTargetTab,newInvoiceConfirmation]);
 
@@ -2111,21 +2128,74 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     isQuickAddOpen || isDraftQueueOpen || isItemSearchOpen || isCameraScannerOpen || isInlineCameraOpen || isHeldInvoicesOpen ||
     isInvoicesReviewOpen || isPriceEditOpen || isCustomerLedgerOpen || isSpecialPricesModalOpen || isAddPartyModalOpen ||
     isButtonCustomizerOpen || isLayoutDesignerOpen || isDeletedInvoicesOpen || isAuditLogModalOpen ||
-    isCalculatorOpen || isRequisitionOpen || isFavoritesOpen || activeLineForAttachments);
+    isCalculatorOpen || isRequisitionOpen || isFavoritesOpen || activeLineForAttachments ||
+    activeHeaderSubModal || isAddPartyModalOpen);
   const overlayWasOpenRef=useRef(false);
   React.useLayoutEffect(()=>{
     const closed=overlayWasOpenRef.current&&!cashierOverlayOpen;
     overlayWasOpenRef.current=cashierOverlayOpen;
-    if(!closed)return;
+    if(cashierOverlayOpen){
+      focusReturnPendingRef.current=true;
+      return;
+    }
+    if(!closed&&!focusReturnPendingRef.current)return;
+    // Some modals unmount before their async Save finishes. Wait until the
+    // write settles, and never focus an input behind another visible dialog.
+    if(isPostingCloudInvoice||posSaveUiInFlightRef.current||heldBusy)return;
     const frame=requestAnimationFrame(()=>{
-      if(document.querySelector('[aria-modal="true"], [data-receipt-voucher-modal="true"], .account-transfer-overlay'))return;
+      const modalVisible=Boolean(document.querySelector(
+        '[aria-modal="true"], [data-receipt-voucher-modal="true"], .account-transfer-overlay'
+      ));
+      if(!cashierReturnAllowed({
+        foreground:document.hasFocus(),modalOpen:modalVisible,
+        posting:isPostingCloudInvoice||posSaveUiInFlightRef.current||heldBusy
+      }))return;
       const active=document.activeElement;
-      if(sidebarInteractionRef.current|| (active instanceof HTMLElement&&active.closest('[data-pos-daily-invoices]')))return;
-      if(active instanceof HTMLElement&&cashierEntryRef.current?.contains(active)&&active.matches('input:not([disabled]),textarea:not([disabled])'))return;
+      if(active instanceof HTMLElement&&cashierEntryRef.current?.contains(active)&&
+         active.matches('input:not([disabled]):not([readonly]),textarea:not([disabled]):not([readonly])')){
+        focusReturnPendingRef.current=false;
+        return;
+      }
+      sidebarInteractionRef.current=false;
       setDailyFocusRequest(value=>value+1);
     });
     return()=>cancelAnimationFrame(frame);
-  },[cashierOverlayOpen]);
+  },[cashierOverlayOpen,isPostingCloudInvoice,heldBusy]);
+
+  // A native PDF/print window can temporarily own Windows keyboard focus.
+  // Resume only after the actual cashier window is foreground again. The
+  // customer-display controller also signals this after opening or closing
+  // its second-screen view, without requesting a new accounting operation.
+  useEffect(()=>{
+    const resume=()=>{
+      if(!focusReturnPendingRef.current || cashierOverlayOpen || activeHeaderSubModal ||
+         isPostingCloudInvoice || posSaveUiInFlightRef.current || heldBusy)return;
+      requestAnimationFrame(()=>{
+        if(!cashierReturnAllowed({
+          foreground:document.hasFocus(),
+          modalOpen:Boolean(document.querySelector(
+            '[aria-modal="true"], [data-receipt-voucher-modal="true"], .account-transfer-overlay'
+          )),
+          posting:isPostingCloudInvoice||posSaveUiInFlightRef.current||heldBusy
+        }))return;
+        const focused=document.activeElement;
+        if(focused instanceof HTMLElement&&cashierEntryRef.current?.contains(focused)&&
+           focused.matches('input:not([disabled]):not([readonly]),textarea:not([disabled]):not([readonly])')){
+          focusReturnPendingRef.current=false;
+          return;
+        }
+        sidebarInteractionRef.current=false;
+        setDailyFocusRequest(value=>value+1);
+      });
+    };
+    const explicit=()=>{focusReturnPendingRef.current=true;resume();};
+    window.addEventListener('focus',resume);
+    window.addEventListener('pos:return-keyboard-focus',explicit);
+    return()=>{
+      window.removeEventListener('focus',resume);
+      window.removeEventListener('pos:return-keyboard-focus',explicit);
+    };
+  },[cashierOverlayOpen,activeHeaderSubModal,isPostingCloudInvoice,heldBusy]);
 
   // 10-second Inactivity timer: automatically returns focus to barcode input when in Barcode Hand Mode
   const resetInactivityTimer = useCallback(() => {
@@ -3879,12 +3949,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     }finally{allowLocalHoldForLeaveRef.current=false;setNewInvoiceBusy(false);}
   };
   const restoreCashierAfterDialog=()=>{
+    // Run after React unmounts the dialog, not while its buttons still own
+    // focus. The shared overlay lifecycle will choose the valid POS field.
+    focusReturnPendingRef.current=true;
+    sidebarInteractionRef.current=false;
     setDailyFocusRequest(value=>value+1);
-    requestAnimationFrame(()=>{
-      const field=lastCashierFieldRef.current;
-      if(!document.querySelector('[aria-modal="true"]') && field?.isConnected && cashierEntryRef.current?.contains(field) &&
-        field.getClientRects().length && !field.matches(':disabled,[readonly]') && !field.closest('[inert]'))field.focus({preventScroll:true});
-    });
   };
   const cancelNewInvoice = () => {
     if(newInvoiceBusy)return;
