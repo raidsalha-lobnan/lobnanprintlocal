@@ -389,8 +389,8 @@ export class LocalSyncDb {
       if(!cmd?.invoiceRevision||cmd.status!=='rejected'||cmd.changes.length!==1||
          !cmd.actorId||cmd.actorId!==getCurrentSessionActorId()||
          change?.entity!=='invoices'||!change.value||
-         !/NON_CUSTOMER_INVOICE_PAYMENT_REQUIRES_COUNTERPARTY_SETTLEMENT/.test(String(cmd.error||'')))
-        throw new Error('هذه ليست عملية تسوية فاتورة مرفوضة بسبب سياسة السداد السابقة أو لا تخص المستخدم الحالي.');
+         !/(NON_CUSTOMER_INVOICE_PAYMENT_REQUIRES_COUNTERPARTY_SETTLEMENT|ATOMIC_POS_GENERAL_LEDGER_ACCOUNT_MISSING_OR_DUPLICATED)/.test(String(cmd.error||'')))
+        throw new Error('لا يمكن استعادة هذا الأمر: يجب أن يكون تصحيح فاتورة مرحّلة مرفوضًا بسبب خلل تم إصلاحه وأن يخص المستخدم الحالي.');
       const row=await request(tx.objectStore(RECORDS).get(recordKey('invoices',change.id))) as StoredRecord|undefined;
       if(!row?.value||row.version!==change.expectedVersion||row.value.isAccountingPosted!==true||
          row.value.id!==change.id||row.value.invoiceNumber!==change.value.invoiceNumber)

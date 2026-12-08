@@ -1,3 +1,4 @@
+import {planInvoiceTenderRouting} from './invoice-revision-tender-routing.mjs';
 // Auditable debit-positive projections for posted POS invoice corrections.
 // These are purely mathematical; the server must reconcile the actual journal
 // and lock all affected balances before using a projection to authorize writes.
@@ -117,7 +118,8 @@ export const financialDelta=(original,proposed,posted)=>{
  const checked=validatePostedSalesAccounts(original,posted);
  const nextDebtor=debtorAccount(proposed);
  const next=invoiceAmounts(proposed);
- const payment=plannedPaymentAccounts(original,proposed,checked.payment);
+ const tender=planInvoiceTenderRouting(original,proposed,checked.payment,checked.amounts.paid,next.paid);
+ const payment=tender.nextLedger;
  const desired=new Map([
   [nextDebtor,next.outstanding],['4101',-next.revenue],
   ['2103',-next.tax],['2104',-next.delivery]]);
@@ -129,12 +131,9 @@ export const financialDelta=(original,proposed,posted)=>{
  }
  if([...delta.values()].reduce((s,v)=>s+v,0)!==0)
   throw new Error('REVISION_JOURNAL_UNBALANCED');
- const paymentDelta=new Map();
- for(const account of new Set([...payment.keys(),...checked.payment.keys()])){
-  const change=(payment.get(account)||0)-(checked.payment.get(account)||0);
-  if(change)paymentDelta.set(account,change);
- }
+ // Journal projections use chart-of-accounts codes (1101/1102), while
+ // physical treasury movements remain keyed by exact CASH-#### wallet IDs.
  return {accountDeltas:Object.fromEntries(delta),
-  paymentDeltas:Object.fromEntries(paymentDelta),
+  paymentDeltas:tender.paymentDeltas,
   originalAllocation:checked.amounts,newAllocation:next};
 };

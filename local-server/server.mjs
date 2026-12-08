@@ -263,7 +263,7 @@ const srv=http.createServer(async(req,res)=>{
     if(workspace!==WORKSPACE)throw new InputError('WRONG_WORKSPACE',403);
     if(req.method==='GET' && url.pathname==='/api/v1/health')
       return json(res,200,{ok:true,workspace,authMode:STRICT_AUTH?'users':'legacy',
-        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true}},cors);
+        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true}},cors);
     const bearer=(req.headers.authorization||'').replace(/^Bearer /i,'');
     if(STRICT_AUTH && req.method==='POST' && url.pathname==='/api/v1/auth/login'){
       const payload=await parseBody(req,4096);

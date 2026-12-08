@@ -17,14 +17,14 @@ const original=(type,paid)=>({
   paymentMethod:paid?'bank_transfer':'credit',
   paymentStatus:paid?'paid':'credit',
   cashPaidAmount:0,cashBaseAmount:0,bankPaidAmount:paid,bankBaseAmount:paid,
-  bankTreasuryCode:'BANK-1102',cashTreasuryCode:'CASH-1101',
+  bankTreasuryCode:'CASH-1106',cashTreasuryCode:'CASH-1101',
   currency:'ILS',exchangeRate:1,statusHistory:[],
   items:[{itemId:'serv-1',itemName:'خدمة اختبار',category:'services',
    quantity:1,unitPrice:100,total:100,discount:0,tax:0}]
 });
 const sale=(account,deposit=0)=>({record_id:'sale',version:1,value:{
   id:'sale',referenceId:'inv-pos-example-920',referenceType:'pos_invoice',
-  lines:[...(deposit?[{accountCode:'BANK-1102',debit:100,credit:0}]
+  lines:[...(deposit?[{accountCode:'1102',debit:100,credit:0}]
                    :[{accountCode:account,debit:100,credit:0}]),
          {accountCode:'4101',debit:0,credit:100}]
 }});
@@ -42,7 +42,7 @@ function fixture(source, {missingTarget=false}={}){
     :source.counterpartyType==='supplier'?[sale('2101')]
     :[sale('1201',source.paidAmount)];
   const dbTreasury={record_id:'bank-1',id:'bank-1',version:1,value:{
-    id:'bank-1',name:'Bank',accountCode:'BANK-1102',balance:250,
+    id:'bank-1',name:'MalChat wallet',type:'digital_wallet',status:'active',accountCode:'CASH-1106',balance:250,
     currency:'ILS',currencyBalances:{ILS:250},transactions:[]
   }};
   const customer={record_id:'cust-1',id:'cust-1',version:5,value:{
@@ -112,7 +112,7 @@ test('employee credit 100 -> cash customer paid to bank 100 is one atomic correc
   assert.equal(transfer.value.lines.find(l=>l.accountCode==='1201').debit,100);
   const settle=finance.find(c=>!c.value.counterpartyTransfer);
   assert.equal(settle.value.lines.find(l=>l.accountCode==='1201').credit,100);
-  assert.equal(settle.value.lines.find(l=>l.accountCode==='BANK-1102').debit,100);
+  assert.equal(settle.value.lines.find(l=>l.accountCode==='1102').debit,100);
   assert.equal(receipt.changes.filter(c=>c.entity==='stockMovements').length,0);
   assert.equal(receipt.changes.filter(c=>c.entity==='parties').length,0);
   assert.equal(receipt.changes.find(c=>c.entity==='treasuries').value.balance,350);
@@ -123,6 +123,32 @@ test('employee credit 100 -> cash customer paid to bank 100 is one atomic correc
   const again=await send(src,proposed,f);
   assert.deepEqual(again,JSON.parse(JSON.stringify(receipt)));
   assert.equal(f.writes.length,1,'idempotency must prevent repeated bank receipt');
+});
+
+test('original rejected 920: card wallet paid 100 with stale credit badge normalizes to paid_bank and GL 1102',async()=>{
+  const src=original('employee',0);
+  const proposed={...src,counterpartyType:'customer',counterpartyId:'cust-1',
+    customerId:'cust-1',employeeId:undefined,customerName:'زبون اختبار',
+    paymentMethod:'card',paymentStatus:'credit',status:'paid',
+    paidAmount:100,basePaidAmount:100,bankPaidAmount:100,bankBaseAmount:100,
+    remainingAmount:0,baseRemainingAmount:0,bankTreasuryCode:'CASH-1106',
+    treasuryAccountCode:'CASH-1106'};
+  const f=fixture(src);
+  const receipt=await send(src,proposed,f,'fae3089e-7471-4b61-8377-1c3e72aa5963');
+  const updated=receipt.changes.find(c=>c.entity==='invoices').value;
+  assert.equal(updated.paymentStatus,'paid_bank');
+  assert.equal(updated.status,'paid');
+  assert.equal(updated.customerId,'cust-1');
+  assert.equal(updated.invoiceNumber,'INV-00000920');
+  assert.equal(updated.paidAmount,100);
+  const financial=receipt.changes.filter(c=>c.entity==='journalEntries');
+  assert.equal(financial.length,2);
+  assert.equal(financial.flatMap(c=>c.value.lines).some(l=>l.accountCode==='CASH-1106'),false);
+  assert.equal(financial.flatMap(c=>c.value.lines).some(l=>l.accountCode==='1102'&&l.debit===100),true);
+  assert.equal(receipt.changes.find(c=>c.entity==='treasuryTransactions').value.treasuryId,'bank-1');
+  assert.equal(receipt.changes.find(c=>c.entity==='treasuries').value.balance,350);
+  assert.equal(receipt.changes.filter(c=>c.entity==='stockMovements').length,0);
+  assert.equal(receipt.changes.filter(c=>c.entity==='inventory').length,0);
 });
 
 test('later revisions preserve the verifiable historical employee reclassification',async()=>{
@@ -163,7 +189,7 @@ test('paid customer 100 -> employee credit 100 reverses only verified bank payme
   assert.equal(f.writes.length,1);
   const journal=receipt.changes.find(c=>c.entity==='journalEntries'&&c.value.correctionKind==='financial').value;
   assert.equal(journal.lines.find(l=>l.accountCode==='1104').debit,100);
-  assert.equal(journal.lines.find(l=>l.accountCode==='BANK-1102').credit,100);
+  assert.equal(journal.lines.find(l=>l.accountCode==='1102').credit,100);
   assert.equal(receipt.changes.find(c=>c.entity==='treasuries').value.balance,150);
   const voucher=receipt.changes.find(c=>c.entity==='vouchers').value;
   assert.equal(voucher.accountCode,'1104');

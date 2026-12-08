@@ -586,7 +586,7 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
                             </button>
 
                             {cmd.invoiceRevision && cmd.status === 'rejected' &&
-                              /NON_CUSTOMER_INVOICE_PAYMENT_REQUIRES_COUNTERPARTY_SETTLEMENT/.test(String(cmd.error || '')) && (
+                              /(NON_CUSTOMER_INVOICE_PAYMENT_REQUIRES_COUNTERPARTY_SETTLEMENT|ATOMIC_POS_GENERAL_LEDGER_ACCOUNT_MISSING_OR_DUPLICATED)/.test(String(cmd.error || '')) && (
                               <button
                                 type="button"
                                 onClick={() => handleRetryCounterpartySettlement(cmd.id)}

@@ -11,6 +11,7 @@ import {validateProposedInvoice} from './invoice-revision-arithmetic.mjs';
 import {proveInvoiceOnlyPartyBalance} from './invoice-party-balance.mjs';
 import {buildVerifiedInvoiceDeletionPayments} from './invoice-deletion-payments.mjs';
 import {validateInvoiceCounterparty} from './invoice-counterparty.mjs';
+import {normalizeInvoicePaymentStatus} from './invoice-revision-tender-routing.mjs';
 
 /**
  * Authenticated server-side invoice correction. There are no client-provided
@@ -84,6 +85,16 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
   if(invoice.id!==request.invoiceId||proposed.id!==invoice.id||
      proposed.invoiceNumber!==invoice.invoiceNumber)
    throw new InputError('INVOICE_REVISION_IDENTITY_IMMUTABLE',422);
+  // A client may preserve the old 'credit' badge even after changing the
+  // actual receipt to paid-by-wallet. The server derives the authoritative
+  // status from amounts and tender allocation, not this stale UI flag.
+  const tenderChanged=!deleteConfirmed&&[
+   'paidAmount','basePaidAmount','cashPaidAmount','bankPaidAmount',
+   'cashBaseAmount','bankBaseAmount','paymentMethod',
+   'cashTreasuryCode','bankTreasuryCode','treasuryAccountCode'
+  ].some(field=>JSON.stringify(invoice[field]??null)!==JSON.stringify(proposed[field]??null));
+  if(tenderChanged&&invoice.workflowStatus!=='quotation')
+   proposed=normalizeInvoicePaymentStatus(proposed);
   // Crossing the quotation/sale boundary is not a descriptive amendment.
   // Require a separate verified posting/reversal workflow, never hide a posted sale.
   if((invoice.workflowStatus==='quotation')!==(proposed.workflowStatus==='quotation'))
