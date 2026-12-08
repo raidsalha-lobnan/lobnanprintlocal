@@ -3,7 +3,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAccounting } from '../context/AccountingContext';
 import {LegacyInvoiceAuditPanel} from './LegacyInvoiceAuditPanel';
 import {OperationalHealthPanel} from './OperationalHealthPanel';
-import { syncAuditService, SyncAuditItem, SyncConnectionIssue, ENTITY_ARABIC_NAMES } from '../services/syncAuditService';
+import { syncAuditService, auditCommandId, effectiveAuditProof, type AuditProof, SyncAuditItem, SyncConnectionIssue, ENTITY_ARABIC_NAMES } from '../services/syncAuditService';
 
 // Inlined self-contained reconciliation helpers to eliminate external module resolution issues in remote CI/CD builds
 export type ComparisonStatus = 'NOT_CHECKED' | 'MATCH' | 'DIFFERENT';
@@ -169,6 +169,7 @@ export const SyncAuditStatementView: React.FC = () => {
   const [serverPingMs, setServerPingMs] = useState<number | null>(null);
   const [connectionState, setConnectionState] = useState<'connected' | 'disconnected' | 'checking'>('checking');
   const [auditLogs, setAuditLogs] = useState<SyncAuditItem[]>([]);
+  const [auditProofs, setAuditProofs] = useState<Record<string, AuditProof>>({});
   const [connectionIssues, setConnectionIssues] = useState<SyncConnectionIssue[]>([]);
   const [actionFeedback, setActionFeedback] = useState<{ success: boolean; message: string } | null>(null);
   const [hasDriveToken, setHasDriveToken] = useState<boolean>(false);
@@ -239,10 +240,28 @@ export const SyncAuditStatementView: React.FC = () => {
   };
 
   // Load audit logs and errors from local and الخادم الرئيسي
-  const loadLocalLogs = useCallback(() => {
-    setAuditLogs(syncAuditService.getAuditLogs());
+  const loadLocalLogs = useCallback(async () => {
+    const logs = syncAuditService.getAuditLogs();
+    setAuditLogs(logs);
     setConnectionIssues(syncAuditService.getConnectionIssues());
-  }, []);
+    if (!unifiedRepository) {
+      setAuditProofs({});
+      return;
+    }
+    // Read-only exact receipt checks. No server writes, queue changes, or
+    // bulk re-download. Old entries without a command UUID remain unverified.
+    try {
+      const commands = logs.flatMap(log => {
+        const commandId = auditCommandId(log);
+        return log.direction === 'push' && commandId && log.documentId
+          ? [{commandId, entity:log.entity, documentId:log.documentId}]
+          : [];
+      });
+      setAuditProofs(await unifiedRepository.getLocalDb().inspectAuditProofs(commands));
+    } catch {
+      setAuditProofs({});
+    }
+  }, [unifiedRepository]);
 
   // The canonical PostgreSQL coordinator records acknowledgements locally.
   // Refresh the audit view without opening a second cloud subscription.
@@ -516,8 +535,8 @@ export const SyncAuditStatementView: React.FC = () => {
               </strong>
             )}
           </span>
-          <span className="inline-flex items-center gap-1 whitespace-nowrap" title="عدد حركات الإرسال الناجحة في سجل هذا المتصفح">
-            <span className="text-slate-500">إرسال:</span><strong className="text-emerald-700">{auditLogs.filter(l => l.direction === 'push' && l.status === 'success').length}</strong>
+          <span className="inline-flex items-center gap-1 whitespace-nowrap" title="عدد أوامر الإرسال ذات إيصال اعتماد مطابق في قاعدة المزامنة المحلية، وليس عدد الحفظ المحلي">
+            <span className="text-slate-500">إرسال معتمد:</span><strong className="text-emerald-700">{auditLogs.filter(l => effectiveAuditProof(l, auditProofs) === 'confirmed').length}</strong>
           </span>
           <span className="inline-flex items-center gap-1 whitespace-nowrap" title="عدد حركات الاستقبال الناجحة في سجل هذا المتصفح">
             <span className="text-slate-500">استقبال:</span><strong className="text-blue-700">{auditLogs.filter(l => l.direction === 'pull' && l.status === 'success').length}</strong>
@@ -837,16 +856,24 @@ export const SyncAuditStatementView: React.FC = () => {
                         {item.documentNumber || item.documentId || '—'}
                       </td>
                       <td className="p-2.5">
-                        {item.status === 'success' ? (
-                          <span className="font-bold text-amber-700 text-[10px]">مسجل محليًا — لا يثبت اعتماد الخادم</span>
-                        ) : item.status === 'pending' ? (
-                          <span className="font-bold text-amber-700 text-[10px]">بانتظار التأكيد</span>
+                        {effectiveAuditProof(item, auditProofs) === 'confirmed' ? (
+                          <span className="font-bold text-emerald-700 text-[10px]" title="إيصال اعتماد محفوظ للمعرّف نفسه ويطابق الكيان والسجل">
+                            معتمد من PostgreSQL — إيصال مطابق
+                          </span>
+                        ) : effectiveAuditProof(item, auditProofs) === 'rejected' ? (
+                          <span className="font-bold text-rose-700 text-[10px]">مرفوض / متعارض — راجع الطابور</span>
+                        ) : effectiveAuditProof(item, auditProofs) === 'queued' ? (
+                          <span className="font-bold text-amber-700 text-[10px]">في الطابور — لم يُعتمد بعد</span>
                         ) : (
-                          <span className="font-bold text-rose-700 text-[10px]">فشل / يحتاج مراجعة</span>
+                          <span className="font-medium text-slate-600 text-[10px]">
+                            حدث محلي سابق — لا يوجد إيصال اعتماد مطابق
+                          </span>
                         )}
                       </td>
                       <td className="p-2.5 text-slate-600 text-[11px]">
-                        {item.details}
+                        {effectiveAuditProof(item, auditProofs) === 'confirmed'
+                          ? 'ثبت اعتماد الأمر نفسه في PostgreSQL، وحُفظ إيصال مطابق في قاعدة المزامنة.'
+                          : item.details}
                       </td>
                     </tr>
                   ))}

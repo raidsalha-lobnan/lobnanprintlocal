@@ -2291,7 +2291,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
       const commandId = await repo.commit(operations);
       syncAuditService.logEvent({
-        direction: 'push', entity, op, status: 'success',
+        direction: 'push', entity, op, status: 'pending',
+        commandId,
         documentId: operations[0]?.id,
         details: `محفوظ محلياً فقط وبانتظار تأكيد السحابة؛ العملية ${commandId}`
       });

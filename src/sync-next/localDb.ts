@@ -12,6 +12,7 @@ import {planExactReceiptReplay} from './safeQueueRecovery';
 import {canIndependentSaleBypassKey,isNewAtomicPosSale} from './atomicRecoveryPolicy';
 import {hydrateFromPinnedSqlite,mirrorCompletedTransaction} from './desktopSqliteMirror';
 import {durableWriteTransaction} from './durableWriteTransaction';
+import {classifyAuditCommandProof, type AuditCommandProof} from './auditReceiptProof';
 
 const DB_VERSION = 3;
 const RECORDS = 'records';
@@ -429,6 +430,38 @@ export class LocalSyncDb {
       await done.catch(() => {});
       throw error;
     }
+  }
+
+  /** Read-only, exact per-command audit proof. A local history entry with
+   * status=success only proves that IndexedDB accepted its enqueue request.
+   * Require a durable acknowledged receipt covering this SAME entity/id.
+   * Never mark old entries green from a zero queue or matching document name.
+   */
+  async inspectAuditProofs(
+    entries: readonly {commandId: string; entity: string; documentId: string}[]
+  ): Promise<Record<string, AuditCommandProof>> {
+    const result: Record<string, AuditCommandProof> = {};
+    const valid = entries.filter(entry => entry.commandId && entry.entity && entry.documentId);
+    if (!valid.length) return result;
+    const db = await this.getDb();
+    const tx = db.transaction([OUTBOX, RECEIPTS], 'readonly');
+    const pending = tx.objectStore(OUTBOX);
+    const receipts = tx.objectStore(RECEIPTS);
+    // Start all IndexedDB requests before awaiting: avoid closing an idle tx.
+    const rows = await Promise.all(valid.map(async entry => {
+      const [receipt, cmd] = await Promise.all([
+        request(receipts.get(entry.commandId)) as Promise<{
+          requestChanges?: {entity:string;id:string}[];
+          changes?: {entity:string;id:string;version:number}[];
+        } | undefined>,
+        request(pending.get(entry.commandId)) as Promise<SyncCommand | undefined>
+      ]);
+      return {entry,receipt,cmd};
+    }));
+    for (const {entry,receipt,cmd} of rows) {
+      result[entry.commandId] = classifyAuditCommandProof(entry, receipt, cmd);
+    }
+    return result;
   }
 
   async pending(): Promise<SyncCommand[]> {
