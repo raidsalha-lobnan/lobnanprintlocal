@@ -1,6 +1,7 @@
 import {projectProductionMaterials} from './atomic-pos-builder.compiled.mjs';
 import {validateJournal} from './sync-domain.mjs';
 import {computeInvoiceStockRevision} from './invoice-warehouse-stock.mjs';
+import {debtorAccount,invoiceAmounts,counterpartyType} from './invoice-revision-ledger.mjs';
 const minor=v=>{
  const n=Number(v);if(!Number.isFinite(n)||Math.abs(n*100-Math.round(n*100))>0.00001)
   throw new Error('REVISION_INVALID_MONETARY_VALUE');
@@ -45,7 +46,10 @@ export function buildVerifiedInvoiceRevisionBundle({
  }
  const changes=[];
  const changedDimensions={};
- for(const field of ['date','warehouse','exchangeRate','currency']){
+ for(const field of ['date','warehouse','exchangeRate','currency',
+   'counterpartyType','counterpartyId','customerId','employeeId','subCustomerId',
+   'paymentMethod','paymentStatus','paidAmount','basePaidAmount','cashPaidAmount',
+   'bankPaidAmount','cashTreasuryCode','bankTreasuryCode']){
   if(JSON.stringify(invoice[field]??null)!==JSON.stringify(proposed[field]??null))
    changedDimensions[field]={previous:invoice[field]??null,current:proposed[field]??null};
  }
@@ -56,8 +60,14 @@ export function buildVerifiedInvoiceRevisionBundle({
   ...(invoice.costPostingEvidence?{costPostingEvidence:invoice.costPostingEvidence}:{}),
   isOfficial:true,isAccountingPosted:true,postedAt:invoice.postedAt,
   updatedAt:now,
+  // The approval reason belongs in the immutable revision history, not as a
+  // reusable blanket authorization on the invoice's current financial data.
+  revisionSettlementEvidence:undefined,
   statusHistory:[...(invoice.statusHistory||[]),{
    id:group,userName:'معالجة مركزية',
+   ...(proposed.revisionSettlementEvidence?{
+    settlementCorrectionEvidence:proposed.revisionSettlementEvidence
+   }:{}),
    date:String(now).slice(0,10),createdAt:now,
    previousStatus:invoice.workflowStatus||'new',
    newStatus:proposed.workflowStatus||invoice.workflowStatus||'new',
@@ -71,9 +81,29 @@ export function buildVerifiedInvoiceRevisionBundle({
    minor(proposed.basePaidAmount??proposed.paidAmount*Number(proposed.exchangeRate||1))
   )};
  changes.push({entity:'invoices',id:invoice.id,expectedVersion:invoiceVersion,value:amended});
- const accountDeltas=plan.accountDeltas||{
+ // An outstanding employee/supplier/customer balance must be explicitly
+ // transferred to the new debtor account BEFORE recording its new settlement.
+ // Without this journal a net bank receipt could appear to clear an employee
+ // while its voucher incorrectly names a customer account.
+ const originalDebtor=debtorAccount(invoice),nextDebtor=debtorAccount(proposed);
+ const accountDeltas={...(plan.accountDeltas||{
   '1201':plan.totalDeltaMinor,'4101':-plan.totalDeltaMinor
- };
+ })};
+ const transferMinor=originalDebtor===nextDebtor?0:invoiceAmounts(invoice).outstanding;
+ if(transferMinor>0){
+  const transfer=journal('je-'+commandId+'-counterparty',invoice,group,'financial',
+   nextDebtor,originalDebtor,transferMinor,
+   'نقل ذمة الفاتورة '+invoice.invoiceNumber+' إلى الجهة المصححة',now);
+  transfer.value.date=String(now).slice(0,10);
+  transfer.value.counterpartyTransfer={
+   fromType:counterpartyType(invoice),fromId:invoice.counterpartyId||invoice.customerId,
+   toType:counterpartyType(proposed),toId:proposed.counterpartyId||proposed.customerId,
+   outstandingTransferred:money(transferMinor)
+  };
+  changes.push({...transfer,expectedVersion:0});
+  accountDeltas[originalDebtor]=(accountDeltas[originalDebtor]||0)+transferMinor;
+  accountDeltas[nextDebtor]=(accountDeltas[nextDebtor]||0)-transferMinor;
+ }
  const lines=Object.entries(accountDeltas).filter(([,amount])=>amount!==0)
   .map(([accountCode,amount])=>({
    accountCode,debit:amount>0?money(amount):0,
@@ -235,7 +265,10 @@ export function buildVerifiedInvoiceRevisionBundle({
    balanceAfter:money(updated),referenceType:'invoice',referenceId:invoice.id,
    voucherNumber:invoice.invoiceNumber,partyName:proposed.customerName,
    description:'تسوية تحصيل فاتورة معتمدة '+invoice.invoiceNumber,
-   contraAccountCode:'1201',paymentMethod:proposed.paymentMethod,
+   contraAccountCode:nextDebtor,paymentMethod:proposed.paymentMethod,
+   correctionFromPartyId:invoice.customerId,correctionToPartyId:proposed.customerId,
+   correctionFromPartyType:counterpartyType(invoice),
+   correctionToPartyType:counterpartyType(proposed),
    notes:'revision-'+commandId
   };
   changes.push({entity:'treasuryTransactions',id,expectedVersion:0,value:movement});
@@ -250,11 +283,15 @@ export function buildVerifiedInvoiceRevisionBundle({
    id:voucherId,voucherNumber:'REV-'+commandId.slice(0,12)+'-'+accountCode,
    type:amountMinor>0?'receipt':'payment',
    date:String(now).slice(0,10),
-   partyId:(amountMinor>0?proposed.customerId:invoice.customerId)||'',
-   partyName:amountMinor>0?(proposed.customerName||''):(invoice.customerName||''),
+   partyId:proposed.counterpartyId||proposed.customerId||'',
+   partyName:proposed.customerName||'',
+   partyType:counterpartyType(proposed),
+   ...(counterpartyType(proposed)==='employee'?{employeeId:proposed.customerId}:{}),
+   correctionFromPartyId:invoice.customerId,
+   correctionFromPartyType:counterpartyType(invoice),
    amount:money(Math.abs(amountMinor)),
    paymentMethod:treasury.value.type==='cash_box'?'cash':'bank_transfer',
-   accountCode:'1201',
+   accountCode:nextDebtor,
    treasuryAccountCode:accountCode,
    referenceInvoiceId:invoice.id,relatedDocType:'invoice_revision',
    relatedDocId:invoice.id,description:'سند تسوية تحصيل الفاتورة '+invoice.invoiceNumber,

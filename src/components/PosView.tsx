@@ -2896,6 +2896,56 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       return;
     }
 
+    // A previously posted bank/cash receipt is a real accounting event.
+    // Reducing or reallocating it requires an explicit operator explanation;
+    // never turn a paid invoice into credit by silently withdrawing money.
+    let revisionSettlementEvidence: {
+      kind: 'operator_verified_correction'; reason: string; confirmedAt: string
+    } | undefined;
+    const originalForSettlement = intendedEditingInvoiceId
+      ? invoices.find(inv => inv.id === intendedEditingInvoiceId)
+      : undefined;
+    if (originalForSettlement) {
+      const oldRate = Number(originalForSettlement.exchangeRate || 1);
+      const oldPaid = Number(originalForSettlement.basePaidAmount ??
+        Number(originalForSettlement.paidAmount || 0) * oldRate);
+      const oldCash = Number(originalForSettlement.cashBaseAmount ??
+        Number(originalForSettlement.cashPaidAmount || 0) *
+          Number(originalForSettlement.cashExchangeRate || oldRate));
+      const oldBank = Number(originalForSettlement.bankBaseAmount ??
+        Number(originalForSettlement.bankPaidAmount || 0) *
+          Number(originalForSettlement.bankExchangeRate || oldRate));
+      const bankAccountChanged = oldBank > 0.005 && bBase > 0.005 &&
+        !!originalForSettlement.bankTreasuryCode &&
+        originalForSettlement.bankTreasuryCode !==
+          (forcedPayment?.method === 'card' || forcedPayment?.method === 'bank_transfer'
+            ? forcedPayment.treasuryCode : bankTreasuryCode);
+      const reversesPriorReceipt = oldPaid > tPaidBase + 0.005 ||
+        oldCash > cBase + 0.005 || oldBank > bBase + 0.005 ||
+        bankAccountChanged;
+      if (reversesPriorReceipt) {
+        // Electron does not support native window.prompt. The existing
+        // payment-notes field is the signed explanation for this correction.
+        const explanation = paymentNotes.trim();
+        if (explanation.length < 12 ||
+            explanation === String(originalForSettlement.paymentNotes || '').trim()) {
+          alert('لتصحيح قبض سابق، أضف سببًا جديدًا واضحًا في خانة ملاحظات السداد/البنك (12 حرفًا على الأقل)، ثم احفظ مرة أخرى.');
+          return;
+        }
+        if (!window.confirm(
+          'هذا التصحيح سيعكس قبضًا ماليًا سابقًا أو ينقله إلى خزينة أخرى.\n' +
+          'أكد فقط إذا كان رد المال/نقله قد حدث فعلًا أو كان القيد السابق خاطئًا ويمكن إثبات ذلك.\n' +
+          'سيُحتفظ بسبب التصحيح ومعلومات العملية في سجل الفاتورة.\n\n' +
+          'سبب التصحيح: ' + explanation
+        )) return;
+        revisionSettlementEvidence = {
+          kind: 'operator_verified_correction',
+          reason: explanation,
+          confirmedAt: new Date().toISOString()
+        };
+      }
+    }
+
     posSaveUiInFlightRef.current = true;
     setIsPostingCloudInvoice(true);
     try {
@@ -2961,6 +3011,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         bankTreasuryCode: forcedPayment && (forcedPayment.method === 'card' || forcedPayment.method === 'bank_transfer') ? forcedPayment.treasuryCode : bankTreasuryCode,
         // Empty string is an intentional clearing of the previous receipt note.
         paymentNotes,
+        revisionSettlementEvidence,
         workflowStatus: invoiceWorkflowStatus
       }
     );

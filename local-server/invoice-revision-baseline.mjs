@@ -60,11 +60,44 @@ export function verifyInvoiceRevisionBaseline({invoice,journals,movements,propos
  // The signed 1104/1201 reclassification is part of the finance baseline:
  // never treat it as a second sale, payment, or revenue correction.
  if(reclasses.length){
-  if(reclasses.length!==1 || invoice.counterpartyType!=='employee' &&
-     !(invoice.employeeId===invoice.customerId || /^emp-/.test(invoice.customerId||'')))
+  if(reclasses.length!==1)
    throw new Error('REVISION_RECLASSIFICATION_UNVERIFIED');
   const e=value(reclasses[0]),a=e.lines||[];
-  if(e.referenceId!==invoice.id||e.employeeId!==invoice.customerId||
+  // An invoice corrected from employee to customer/supplier MUST keep its
+  // historical employee reclassification. This cannot be validated against
+  // the CURRENT owner ID after a genuine, audited cross-party revision.
+  // Accept the original employee ID only when a signed correction journal
+  // explicitly links that old owner to the replacement counterparty.
+  const linkedEmployeeIds=new Set([e.employeeId]);
+  // Employee-to-employee corrections share account 1104, so their approved
+  // invoice audit entry (not a fabricated control-account journal) documents
+  // the reassignment of the individual subledger owner.
+  for(const event of invoice.statusHistory||[]){
+    const c=event?.revisionChanges;
+    const previous=c?.counterpartyId?.previous||c?.customerId?.previous;
+    const next=c?.counterpartyId?.current||c?.customerId?.current;
+    const approved=typeof event?.notes==='string'&&
+      event.notes.startsWith('اعتماد تعديل الفاتورة محاسبيًا - revision-');
+    if(approved&&linkedEmployeeIds.has(previous)&&next&&
+       (c?.counterpartyType?.previous==='employee'||!c?.counterpartyType)&&
+       (c?.counterpartyType?.current==='employee'||!c?.counterpartyType))
+      linkedEmployeeIds.add(next);
+  }
+  const currentEmployee=(invoice.counterpartyType==='employee'||
+    (!invoice.counterpartyType && /^emp-/.test(invoice.customerId||'')))&&
+    linkedEmployeeIds.has(invoice.counterpartyId||invoice.employeeId||invoice.customerId);
+  const historicEmployeeTransfer=corrections.some(j=>{
+    const entry=value(j),transfer=entry.counterpartyTransfer;
+    return entry.referenceId===invoice.id&&
+      entry.approvedRevision===true&&entry.internalCorrection===true&&
+      entry.correctionKind==='financial'&&entry.correctionGroupId&&
+      transfer?.fromType==='employee'&&linkedEmployeeIds.has(transfer.fromId)&&
+      ['customer','supplier'].includes(transfer.toType)&&
+      typeof transfer.toId==='string'&&transfer.toId.length>0;
+  });
+  if(!currentEmployee&&!historicEmployeeTransfer)
+   throw new Error('REVISION_RECLASSIFICATION_UNVERIFIED');
+  if(e.referenceId!==invoice.id||!e.employeeId||
      e.sourceInvoiceNumber!==invoice.invoiceNumber||a.length!==2||
      a[0].accountCode!=='1104'||a[1].accountCode!=='1201'||
      Number(a[0].credit||0)!==0||Number(a[1].debit||0)!==0||

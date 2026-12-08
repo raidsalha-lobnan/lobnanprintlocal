@@ -375,6 +375,32 @@ export class LocalSyncDb {
     }catch(error){try{tx.abort();}catch{}await done.catch(()=>{});throw error;}
   }
 
+  /** Re-send exactly the same financially protected revision after upgrading
+   * a server that previously rejected employee/supplier settlement changes.
+   * Never rebase, renumber, recreate, or change any invoice/treasury amounts. */
+  async retryRejectedCounterpartySettlementRevision(commandId:string){
+    const db=await this.getDb();
+    const tx=durableWriteTransaction(db,[RECORDS,OUTBOX]);
+    const done=completed(tx);
+    try{
+      const outbox=tx.objectStore(OUTBOX);
+      const cmd=await request(outbox.get(commandId)) as SyncCommand|undefined;
+      const change=cmd?.changes[0];
+      if(!cmd?.invoiceRevision||cmd.status!=='rejected'||cmd.changes.length!==1||
+         !cmd.actorId||cmd.actorId!==getCurrentSessionActorId()||
+         change?.entity!=='invoices'||!change.value||
+         !/NON_CUSTOMER_INVOICE_PAYMENT_REQUIRES_COUNTERPARTY_SETTLEMENT/.test(String(cmd.error||'')))
+        throw new Error('هذه ليست عملية تسوية فاتورة مرفوضة بسبب سياسة السداد السابقة أو لا تخص المستخدم الحالي.');
+      const row=await request(tx.objectStore(RECORDS).get(recordKey('invoices',change.id))) as StoredRecord|undefined;
+      if(!row?.value||row.version!==change.expectedVersion||row.value.isAccountingPosted!==true||
+         row.value.id!==change.id||row.value.invoiceNumber!==change.value.invoiceNumber)
+        throw new Error('تغيرت النسخة المركزية أو هوية الفاتورة. لا يجوز إعادة المحاولة قبل مطابقة PostgreSQL.');
+      outbox.put({...cmd,status:'pending',retryAt:0,attempts:0,error:undefined});
+      await done;
+      this.changed(true,cmd.changes);
+    }catch(error){try{tx.abort();}catch{}await done.catch(()=>{});throw error;}
+  }
+
   async resolveReviewedRevision(commandId: string, reviewedVersion: number, useLocal: boolean) {
     const db = await this.getDb();
     const tx = durableWriteTransaction(db,[RECORDS, OUTBOX, RECEIPTS]);

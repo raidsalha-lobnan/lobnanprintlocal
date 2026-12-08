@@ -456,6 +456,8 @@ export interface Invoice {
   baseTotalAmount?: number;   // Total converted to Palestinian Shekels (₪ ILS)
   basePaidAmount?: number;    // Paid amount converted to Palestinian Shekels (₪ ILS)
   paymentNotes?: string;      // ملاحظة إيصال السداد / الدفعة (منفصلة تماماً عن ملاحظات الفاتورة)
+  /** Operator confirmation for a correction reversing/reallocating prior real cash/bank receipts. */
+  revisionSettlementEvidence?: { kind: 'operator_verified_correction'; reason: string; confirmedAt: string };
   cashPaidAmount?: number;
   bankPaidAmount?: number;
   cashCurrency?: string;
