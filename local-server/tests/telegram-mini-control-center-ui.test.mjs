@@ -13,7 +13,10 @@ test('one embedded Mini App houses the management, reports, alerts, invoice and 
   'miniHomeButton','voucherPanel','cashier'])
   assert.match(html,new RegExp('id="'+part+'"'));
  assert.match(html,/data-telegram-launcher="telegram-launcher-v1"/);
- assert.match(menu,/مركز إدارة لبنان — داخل تلجرام/);
+ // Main options now live in native Telegram chat; the Mini App remains
+ // available only for entry forms or an explicitly opened management view.
+ assert.match(menu,/chat_dashboard_today/);
+ assert.match(menu,/web_app:\{url:TELEGRAM_MINI_POS_URL\}/);
  assert.match(menu,/TELEGRAM_LAUNCHER_URL/);
 });
 test('home and report tabs remain in the original Telegram webview',()=>{

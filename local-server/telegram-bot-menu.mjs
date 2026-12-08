@@ -10,16 +10,22 @@ export const TELEGRAM_REPORT_COMMANDS = Object.freeze([
   {command:'menu',description:'القائمة الرئيسية'},
   {command:'invoice',description:'فاتورة مبيعات - مشتريات - مصروفات'},
   {command:'voucher',description:'سند قبض - صرف'},
-  {command:'reports',description:'الكشوفات والتقارير'},
+  {command:'reports',description:'الكشوفات والتقارير في المحادثة'},
+  {command:'dashboard',description:'لوحة المتابعة داخل المحادثة'},
+  {command:'alerts',description:'تنبيهات النظام داخل المحادثة'},
   {command:'drive',description:'حالة النسخ والمرفقات لمدير النظام'}
 ]);
 
 export function telegramMainInlineMenu(){
  return {inline_keyboard:[
-  [{text:'فاتورة مبيعات - مشتريات - مصروفات',web_app:{url:TELEGRAM_MINI_POS_URL}}],
-  [{text:'سند قبض - صرف',web_app:{url:TELEGRAM_VOUCHERS_URL}}],
-  [{text:'🏠 مركز إدارة لبنان — داخل تلجرام',web_app:{url:TELEGRAM_LAUNCHER_URL}}],
-  ...telegramReportsInlineMenu().inline_keyboard.map(row=>row.filter(button=>button.callback_data!=='menu_main')).filter(row=>row.length)
+  // Only data-entry forms need a Telegram Mini App. All main choices and
+  // informational screens are native Telegram inline buttons in this chat.
+  [{text:'🧾 فواتير المبيعات والمشتريات',web_app:{url:TELEGRAM_MINI_POS_URL}}],
+  [{text:'💳 سند قبض أو صرف',web_app:{url:TELEGRAM_VOUCHERS_URL}}],
+  [{text:'📊 لوحة المتابعة',callback_data:'chat_dashboard_today'},
+   {text:'🔔 التنبيهات',callback_data:'chat_alerts'}],
+  [{text:'📑 الكشوفات والتقارير',callback_data:'menu_reports'},
+   {text:'💾 حالة النسخ',callback_data:'admin_drive_status'}]
  ]};
 }
 /** The public list is navigation only. Financial data remains protected by the
@@ -55,8 +61,16 @@ export function telegramReportsInlineMenu(){
 // Remove the old reply keyboard from previously registered chats.
 export function telegramPersistentMainMenuKeyboard(){return {remove_keyboard:true};}
 
-export const telegramMenuText='القائمة الرئيسية';
+export const telegramMenuText='القائمة الرئيسية — جميع الخيارات هنا في محادثة البوت. تفتح شاشة الإدخال فقط عند اختيار الفواتير أو السندات.';
 export const telegramReportsText='اختر الكشف أو التقرير المطلوب:';
+export function isTelegramDashboardMessage(text){
+ const value=String(text||'').trim();
+ return /^\/dashboard(?:@\w+)?$/i.test(value)||['لوحة المتابعة','المتابعة','ملخص المبيعات'].includes(value);
+}
+export function isTelegramAlertsMessage(text){
+ const value=String(text||'').trim();
+ return /^\/alerts(?:@\w+)?$/i.test(value)||['التنبيهات','تنبيهات النظام'].includes(value);
+}
 export function isTelegramReportsMessage(text){
  const n=String(text||'').trim().replace(/\s+/g,' ');
  return /^\/(?:reports|report)(?:@\w+)?(?:\s.*)?$/i.test(n)||['عرض الكشوفات والتقارير','تقارير','التقارير','الكشوفات','قائمة الكشوفات'].includes(n);

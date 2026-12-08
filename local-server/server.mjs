@@ -131,7 +131,7 @@ const telegramHub=new TelegramHub(pool,WORKSPACE,fetch,async telegramId=>{
     ownerOAuthReady:encrypted&&await driveOwnerWeb.ready(),
     backupRemoteVerified:hourly?hourly.remoteVerified:lastBackupResult.remoteVerified===true
   };
-});
+},ADMIN_USER_ID);
 const telegramMiniPos=new TelegramMiniPos(pool,WORKSPACE,service,ADMIN_USER_ID);
 const telegramReportGateway=new TelegramReportGateway(pool,WORKSPACE);
 const telegramServerReportWorker=new TelegramServerReportWorker(pool,WORKSPACE,telegramReportGateway,ADMIN_USER_ID,driveStorage);

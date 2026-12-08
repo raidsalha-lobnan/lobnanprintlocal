@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import {telegramDriveStatusMessage} from './telegram-drive-admin.mjs';
-import {TELEGRAM_DRIVE_ADMIN_URL,TELEGRAM_REPORT_COMMANDS,telegramMainInlineMenu,telegramReportsText,isTelegramReportsMessage,isTelegramVoucherMessage,TELEGRAM_VOUCHERS_URL,TELEGRAM_LAUNCHER_URL,TELEGRAM_LAUNCHER_REVISION,telegramReportsInlineMenu,telegramPersistentMainMenuKeyboard,telegramMenuText,isTelegramMenuMessage,isTelegramStartMessage,isTelegramMainMenuCallback,isTelegramQuickInvoiceMessage,telegramQuickInvoiceUrl} from './telegram-bot-menu.mjs';
+import {getTelegramChatControlCenter,telegramChatDashboardText,telegramChatAlertsText,telegramChatDashboardButtons,telegramChatAlertsButtons} from './telegram-chat-control-center.mjs';
+import {TELEGRAM_DRIVE_ADMIN_URL,TELEGRAM_REPORT_COMMANDS,telegramMainInlineMenu,telegramReportsText,isTelegramReportsMessage,isTelegramVoucherMessage,TELEGRAM_VOUCHERS_URL,TELEGRAM_LAUNCHER_URL,TELEGRAM_LAUNCHER_REVISION,telegramReportsInlineMenu,telegramPersistentMainMenuKeyboard,telegramMenuText,isTelegramMenuMessage,isTelegramStartMessage,isTelegramMainMenuCallback,isTelegramQuickInvoiceMessage,isTelegramDashboardMessage,isTelegramAlertsMessage,telegramQuickInvoiceUrl} from './telegram-bot-menu.mjs';
 
 // A single server-side poller handles public Telegram /start and /stop even
 // when no sales dashboard is open. Interactive report commands are queued for
@@ -8,9 +9,9 @@ import {TELEGRAM_DRIVE_ADMIN_URL,TELEGRAM_REPORT_COMMANDS,telegramMainInlineMenu
 const validChat=id=>/^-?\d{1,20}$/.test(String(id||''));
 const updateText=x=>String(x||'').trim();
 export class TelegramHub {
- constructor(pool,workspace,fetchImpl=fetch,driveStatusProvider=null){
+ constructor(pool,workspace,fetchImpl=fetch,driveStatusProvider=null,adminUserId=''){
   this.pool=pool;this.workspace=workspace;this.fetch=fetchImpl;
-  this.driveStatusProvider=driveStatusProvider;
+  this.driveStatusProvider=driveStatusProvider;this.adminUserId=adminUserId;
   this.polling=false;this.nextPoll=0;
   this.serverReportQueue=false;
   this.inboxWaiters=new Set();
@@ -53,6 +54,20 @@ export class TelegramHub {
   if(persistent)await this.sendReply(token,chatId,'استخدم زر المنيو بجانب خانة الكتابة.',telegramPersistentMainMenuKeyboard());
   return this.sendReply(token,chatId,telegramMenuText,telegramMainInlineMenu(),true);
  }
+ async sendChatPanel(token,chatId,messageId,text,markup){
+  // Inline callbacks replace the current bot message inside Telegram chat;
+  // if Telegram no longer allows editing it, send the panel as a new message.
+  if(Number.isSafeInteger(Number(messageId))&&Number(messageId)>0){
+   try{
+    return await this.callBotApi(token,'editMessageText',{
+     chat_id:chatId,message_id:Number(messageId),text,reply_markup:markup
+    });
+   }catch(error){
+    console.warn('telegram chat panel fallback',String(error?.message||error).slice(0,85));
+   }
+  }
+  return this.sendReply(token,chatId,text,markup);
+ }
  async configureTelegramMenu(token){
   if(this.botMenuAttemptedToken===token&&Date.now()<this.botMenuNextCheck)return;
   this.botMenuAttemptedToken=token;
@@ -60,12 +75,11 @@ export class TelegramHub {
    await this.callBotApi(token,'setMyCommands',{
     commands:TELEGRAM_REPORT_COMMANDS,scope:{type:'default'}
    });
-   // Keep the command fallback until the deployed page actually contains the launcher.
-   let launcherReady=false;
-   try{const response=await this.fetch(TELEGRAM_LAUNCHER_URL+'&revision='+TELEGRAM_LAUNCHER_REVISION,{cache:'no-store',signal:AbortSignal.timeout(5000)});launcherReady=response.ok&&(await response.text()).includes('data-telegram-launcher="'+TELEGRAM_LAUNCHER_REVISION+'"');}catch{}
-   await this.callBotApi(token,'setChatMenuButton',{menu_button:launcherReady?{type:'web_app',text:'المنيو',web_app:{url:TELEGRAM_LAUNCHER_URL}}:{type:'commands'}});
+   // The native Telegram Menu must show chat commands, NOT launch a Web App.
+   // /menu returns a native inline-keyboard panel inside the conversation.
+   await this.callBotApi(token,'setChatMenuButton',{menu_button:{type:'commands'}});
    this.botMenuConfiguredToken=token;
-   this.botMenuNextCheck=Date.now()+(launcherReady?6*60*60*1000:60000);
+   this.botMenuNextCheck=Date.now()+6*60*60*1000;
   }catch(error){
    this.botMenuNextCheck=Date.now()+60000;
    throw error;
@@ -95,8 +109,13 @@ export class TelegramHub {
     isTelegramMainMenuCallback(callback?.data));
   const showDrive=!showMenu&&(/\/drive(?:@\w+)?$/i.test(text)||callback?.data==='admin_drive_status');
   const showReports=!showMenu&&!showDrive&&(isTelegramReportsMessage(text)||callback?.data==='menu_reports');
-  const showVoucher=!showMenu&&!showReports&&isTelegramVoucherMessage(text);
-  const showInvoice=!showMenu&&!showReports&&!showVoucher&&isTelegramQuickInvoiceMessage(text);
+  const data=String(callback?.data||'');
+  const showDashboard=!showMenu&&!showReports&&!showDrive&&
+   (isTelegramDashboardMessage(text)||['chat_dashboard_today','chat_dashboard_week','chat_dashboard_month'].includes(data));
+  const showAlerts=!showMenu&&!showReports&&!showDrive&&!showDashboard&&
+   (isTelegramAlertsMessage(text)||data==='chat_alerts');
+  const showVoucher=!showMenu&&!showReports&&!showDashboard&&!showAlerts&&isTelegramVoucherMessage(text);
+  const showInvoice=!showMenu&&!showReports&&!showDashboard&&!showAlerts&&!showVoucher&&isTelegramQuickInvoiceMessage(text);
   const sender=message?.from||callback?.from;
   const payload={
    processor:this.serverReportQueue?'server':'browser',
@@ -145,6 +164,10 @@ export class TelegramHub {
       action='drive';
      }else if(showReports){
       action='reports';
+     }else if(showDashboard){
+      action='dashboard';
+     }else if(showAlerts){
+      action='alerts';
      }else if(showVoucher){
       action='voucher';
      }else if(showInvoice){
@@ -175,7 +198,9 @@ export class TelegramHub {
      if(!String(error.message).includes('HTTP_400'))console.warn('telegram menu callback acknowledgement',error.message);
     }
    }
-   await this.sendMainMenu(token,chatId,{persistent:true});
+   if(callback?.id)await this.sendChatPanel(token,chatId,callback?.message?.message_id,
+    telegramMenuText,telegramMainInlineMenu());
+   else await this.sendMainMenu(token,chatId,{persistent:true});
   }else if(action==='drive'){
    if(callback?.id)await this.callBotApi(token,'answerCallbackQuery',{
     callback_query_id:String(callback.id)}).catch(()=>{});
@@ -197,7 +222,25 @@ export class TelegramHub {
    }
   }else if(action==='reports'){
    if(callback?.id)await this.callBotApi(token,'answerCallbackQuery',{callback_query_id:String(callback.id)}).catch(()=>{});
-   await this.sendReply(token,chatId,telegramReportsText,telegramReportsInlineMenu());
+   await this.sendChatPanel(token,chatId,callback?.message?.message_id,telegramReportsText,telegramReportsInlineMenu());
+  }else if(action==='dashboard'||action==='alerts'){
+   if(callback?.id)await this.callBotApi(token,'answerCallbackQuery',{callback_query_id:String(callback.id)}).catch(()=>{});
+   try{
+    const period=data==='chat_dashboard_week'?'week':data==='chat_dashboard_month'?'month':'today';
+    const panel=await getTelegramChatControlCenter({
+     pool:this.pool,workspace:this.workspace,telegramId:payload.telegramUserId,
+     chatId,adminUserId:this.adminUserId,period
+    });
+    const text=action==='dashboard'?telegramChatDashboardText(panel):telegramChatAlertsText(panel);
+    const buttons=action==='dashboard'?telegramChatDashboardButtons(period):telegramChatAlertsButtons();
+    await this.sendChatPanel(token,chatId,callback?.message?.message_id,text,buttons);
+   }catch(error){
+    // Don't leak accounting records or stack traces to an unlinked account.
+    console.warn('telegram private chat panel denied/unavailable',String(error?.message||error).slice(0,75));
+    await this.sendChatPanel(token,chatId,callback?.message?.message_id,
+     'تعذّر عرض البيانات. تحقّق من ربط حساب تلجرام وصلاحياتك واتصال الخادم.',
+     {inline_keyboard:[[{text:'🏠 القائمة الرئيسية',callback_data:'menu_main'}]]});
+   }
   }else if(action==='voucher'){
    await this.sendReply(token,chatId,'سند قبض - صرف',{inline_keyboard:[[{text:'فتح شاشة إدخال السند',web_app:{url:TELEGRAM_VOUCHERS_URL}}]]});
   }else if(action==='invoice'){
