@@ -22,6 +22,8 @@ test('home and report tabs remain in the original Telegram webview',()=>{
  assert.match(js,/telegram\?\.BackButton\?\.onClick\?\.\(miniGoHome\)/);
  assert.match(js,/if\(miniCurrentMode===action\)/);
  assert.match(js,/if\(action==='voucher'&&miniCurrentMode==='invoice'&&state\.lines\.length&&!state\.saved\)/);
+ assert.match(js,/Number\(el\('vAmount'\)\.value\)>0/);
+ assert.match(js,/if\(action==='invoice'&&state\.saved\)el\('newButton'\)\.click\(\)/);
  const launch=js.slice(js.indexOf("let launchBusy=false;"));
  assert.ok(launch.length>200);
  assert.ok(!launch.includes('telegram?.close?.()'));

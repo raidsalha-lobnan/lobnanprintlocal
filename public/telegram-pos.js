@@ -1400,7 +1400,8 @@ for(const button of el('launcherPanel').querySelectorAll('[data-launch]'))button
     msg('هناك فاتورة غير محفوظة. احفظها كمسودة قبل الانتقال إلى السندات.','error');
     return;
    }
-   if(action==='invoice'&&miniCurrentMode==='voucher'&&vPending){
+   if(action==='invoice'&&miniCurrentMode==='voucher'&&
+     (vPending||Number(el('vAmount').value)>0||Number(el('cAmount').value)>0)){
     msg('هناك سند غير مكتمل. أكمله أو ألغِه قبل الانتقال إلى الفواتير.','error');
     return;
    }
@@ -1408,7 +1409,8 @@ for(const button of el('launcherPanel').querySelectorAll('[data-launch]'))button
    document.body.classList.toggle('voucher-mode',voucherMode);
    telegram?.expand?.();
    if(miniCurrentMode===action){
-    show(action==='invoice'?'cashier':'voucherPanel');
+    if(action==='invoice'&&state.saved)el('newButton').click();
+    else show(action==='invoice'?'cashier':'voucherPanel');
     msg('تم الرجوع إلى الشاشة نفسها دون فقدان الإدخال.','success');
    }else{
     msg('جارٍ فتح الشاشة داخل تلجرام...');
