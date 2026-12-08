@@ -18,6 +18,7 @@ export function telegramMainInlineMenu(){
  return {inline_keyboard:[
   [{text:'فاتورة مبيعات - مشتريات - مصروفات',web_app:{url:TELEGRAM_MINI_POS_URL}}],
   [{text:'سند قبض - صرف',web_app:{url:TELEGRAM_VOUCHERS_URL}}],
+  [{text:'🏠 مركز إدارة لبنان — داخل تلجرام',web_app:{url:TELEGRAM_LAUNCHER_URL}}],
   ...telegramReportsInlineMenu().inline_keyboard.map(row=>row.filter(button=>button.callback_data!=='menu_main')).filter(row=>row.length)
  ]};
 }

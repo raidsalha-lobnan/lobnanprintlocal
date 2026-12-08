@@ -51,7 +51,7 @@ test('private /start removes old reply keyboard and expands cashier, vouchers an
  assert.deepEqual(f.replies[0].reply_markup,{remove_keyboard:true});
  assert.equal(f.replies[1].parse_mode,'HTML');
  assert.match(f.replies[1].text,/القائمة الرئيسية/);
- assert.equal(f.replies[1].reply_markup.inline_keyboard.length,7);
+ assert.equal(f.replies[1].reply_markup.inline_keyboard.length,8);
  assert.match(f.replies[1].reply_markup.inline_keyboard[0][0].web_app.url,/telegram-pos$/);
  assert.ok(f.replies[1].reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='menu_customer_statement'));
 });
@@ -61,7 +61,7 @@ test('bot /menu and one-tap Arabic reply button reopen menu without adding to ac
  await f.hub.ingest(message(5,'/menu'),'100','100:dummy');
  await f.hub.ingest(message(6,'📋 القائمة الرئيسية'),'100','100:dummy');
  assert.equal(f.replies.length,4);
- assert.equal(f.replies.filter(r=>r.reply_markup.inline_keyboard?.length===7).length,2);
+ assert.equal(f.replies.filter(r=>r.reply_markup.inline_keyboard?.length===8).length,2);
  assert.equal(f.queries.some(x=>x.sql.includes('INSERT INTO sync_telegram_inbox')),false);
 });
 
@@ -74,7 +74,7 @@ test('callback menu_main is answered and served on server even when report brows
  assert.equal(f.queries.some(x=>x.sql.includes('INSERT INTO sync_telegram_inbox')),false);
  assert.equal(f.replies.length,3);
  assert.equal(f.replies[0].callback_query_id,'callback-7');
- assert.equal(f.replies[2].reply_markup.inline_keyboard.length,7);
+ assert.equal(f.replies[2].reply_markup.inline_keyboard.length,8);
 });
 
 test('bot report commands and Telegram menu button are set once per token',async()=>{

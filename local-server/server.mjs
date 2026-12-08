@@ -18,6 +18,7 @@ import {TelegramDelivery} from './telegram-delivery.mjs';
 import {TelegramHub} from './telegram-hub.mjs';
 import {telegramDriveAdminIdentity} from './telegram-drive-admin.mjs';
 import {TelegramMiniPos} from './telegram-mini-pos.mjs';
+import {getMiniControlCenter} from './telegram-mini-control-center.mjs';
 import {TelegramReportGateway} from './telegram-report-gateway.mjs';
 import {TelegramServerReportWorker} from './telegram-report-worker.mjs';
 import {ensureTelegramReportSchema} from './telegram-report-schema.mjs';
@@ -287,6 +288,12 @@ const srv=http.createServer(async(req,res)=>{
         return json(res,200,await telegramHub.navigateFromLauncher(identity.telegramUserId,data?.action),cors);
        }
        if(method==='bootstrap')return json(res,200,await telegramMiniPos.bootstrap(data?.initData),cors);
+       if(method==='control-center'){
+        const auth=await telegramMiniPos.session(data?.initData);
+        return json(res,200,await getMiniControlCenter({
+         pool,workspace:WORKSPACE,auth,period:data?.period||'today'
+        }),cors);
+       }
       if(method==='search')return json(res,200,await telegramMiniPos.search(data?.initData,data?.query),cors);
       if(method==='revision/list'||method==='revision/open'||method==='revision/commit'){
        const auth=await telegramMiniPos.session(data?.initData);

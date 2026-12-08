@@ -18,6 +18,31 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
 .subcustomer-row{margin-top:8px;padding:2px 0 3px}
 #subCustomerNewPanel{background:#f7fafb;border:1px solid #dbe8e9;padding:10px;border-radius:10px;margin-top:7px}
 #paymentNotes{margin-bottom:2px}
+
+/* All management views render inside the SAME Telegram Mini App webview. */
+.mini-hub-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.mini-hub-actions button{min-height:38px;padding:6px 8px;font-size:12px;text-align:center}
+.mini-hub-actions [data-launch=invoice]{grid-column:span 2}
+.mini-hub-toolbar{display:flex;align-items:center;gap:6px;margin-top:12px}
+.mini-hub-toolbar label{margin:0;white-space:nowrap}
+.mini-hub-toolbar select{min-height:33px;height:33px;padding:3px 7px;flex:1;min-width:80px}
+.mini-hub-toolbar button{min-height:33px;padding:3px 8px;font-size:12px}
+.mini-hub-section{margin-top:10px}
+.mini-hub-section h3{font-size:13px;margin:12px 0 5px;color:#16384a}
+.mini-hub-state{margin:9px 0 3px!important;background:#edf5f7;border-radius:7px;padding:7px;font-size:12px;color:#2c5263!important}
+.mini-hub-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.mini-hub-stat{background:#eff6f6;border:1px solid #dce9e9;border-radius:9px;padding:9px;min-width:0}
+.mini-hub-stat strong{display:block;font-size:19px;color:#0d624f;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.mini-hub-stat span{display:block;font-size:11px;color:#45606c}
+.mini-hub-rows{display:grid;gap:6px}
+.mini-hub-row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:7px;align-items:center;border:1px solid #dde9eb;border-radius:8px;padding:7px 9px;background:#fbfdfd;font-size:12px}
+.mini-hub-row strong{font-size:13px;color:#214a5d}
+.mini-hub-row small{display:block;color:#617b86}
+.mini-hub-alerts{display:grid;gap:5px;margin-top:8px}
+.mini-hub-warning{background:#fff6e7;border:1px solid #f0dbb8;border-radius:8px;padding:7px 9px;font-size:12px}
+.mini-hub-stamp{font-size:10px!important;color:#66808a!important;margin-top:10px!important}
+#miniSendReportOptions{width:100%;font-size:12px;margin-top:10px;min-height:36px}
+#miniHomeButton{flex-shrink:0}
 </style>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 
@@ -26,7 +51,10 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
 <body>
 <header class="top">
  <div class="brand"><span class="logo">ل</span><div><strong>كاشير تلجرام</strong><small>مطبعة ومكتبة لبنان</small></div></div>
- <span id="userBadge" class="small-badge">🔒 مستخدم معتمد</span>
+ <div style="display:flex;align-items:center;gap:6px">
+  <button id="miniHomeButton" type="button" class="secondary hidden" style="min-height:31px;padding:4px 8px;font-size:12px" aria-label="الرجوع إلى الرئيسية داخل تلجرام">⌂ الرئيسية</button>
+  <span id="userBadge" class="small-badge">🔒 مستخدم معتمد</span>
+ </div>
 </header>
 <main>
 <div id="status" class="status" role="status" aria-live="polite">جارٍ التحقق من جلسة تلجرام...</div>
@@ -35,13 +63,42 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
 </div>
 <div id="queueList" class="panel hidden" style="padding:5px;margin:0 0 5px;font-size:12px"><strong>عمليات محفوظة محليًا</strong><div id="queueRows"></div><button id="queueHide" type="button" class="secondary" style="min-height:26px;padding:2px 6px">إخفاء</button></div>
 
-<section id="launcherPanel" data-telegram-launcher="telegram-launcher-v1" class="panel hidden" style="padding:8px">
- <div style="display:grid;gap:6px">
-  <button type="button" class="secondary" data-launch="main">القائمة الرئيسية</button>
-  <button type="button" class="primary" data-launch="invoice">فاتورة مبيعات - مشتريات - مصروفات</button>
-  <button type="button" class="primary" data-launch="voucher">سند قبض - صرف</button>
-  <button type="button" class="secondary" data-launch="reports">الكشوفات والتقارير</button>
+<section id="launcherPanel" data-telegram-launcher="telegram-launcher-v1" class="panel hidden" style="padding:10px">
+ <h2 style="margin-bottom:8px">مركز إدارة لبنان — داخل تلجرام</h2>
+ <div class="mini-hub-actions">
+  <button type="button" class="primary" data-launch="invoice">🧾 الفواتير والكاشير</button>
+  <button type="button" class="primary" data-launch="voucher">💳 سند قبض أو صرف</button>
+  <button type="button" class="secondary" data-launch="main">🏠 لوحة المتابعة</button>
+  <button type="button" class="secondary" data-launch="reports">📊 التقارير</button>
+  <button type="button" class="secondary" data-launch="alerts">🔔 التنبيهات</button>
  </div>
+ <div class="mini-hub-toolbar">
+  <label for="miniDashboardPeriod">الفترة</label>
+  <select id="miniDashboardPeriod" aria-label="الفترة الزمنية للتقرير">
+   <option value="today">اليوم</option>
+   <option value="week">آخر 7 أيام</option>
+   <option value="month">هذا الشهر</option>
+  </select>
+  <button type="button" id="miniDashboardRefresh" class="secondary" aria-label="تحديث لوحة المتابعة">↻ تحديث</button>
+ </div>
+ <p id="miniDashboardState" class="mini-hub-state" role="status">اضغط تحديث لقراءة الأرقام المعتمدة من PostgreSQL.</p>
+ <div id="miniDashboardOverview" class="mini-hub-section" aria-label="ملخص الإدارة">
+  <div id="miniDashboardNumbers" class="mini-hub-summary"></div>
+  <div id="miniDashboardTopAlerts" class="mini-hub-alerts"></div>
+ </div>
+ <div id="miniDashboardReports" class="mini-hub-section hidden" aria-label="التقارير داخل تلجرام">
+  <h3>ملخص المبيعات المعتمدة</h3>
+  <div id="miniDashboardSales" class="mini-hub-rows"></div>
+  <h3>المخزون الذي يحتاج مراجعة</h3>
+  <div id="miniDashboardStock" class="mini-hub-rows"></div>
+  <button type="button" id="miniSendReportOptions" class="secondary">إرسال قائمة الكشوف التفصيلية إلى محادثتي دون إغلاق الشاشة</button>
+ </div>
+ <div id="miniDashboardAlerts" class="mini-hub-section hidden" aria-label="تنبيهات الإدارة">
+  <h3>حالة الخادم والعمليات</h3>
+  <div id="miniDashboardAlertRows" class="mini-hub-rows"></div>
+  <p class="hint">هذه الفحوصات للقراءة فقط. لا تؤكد سلامة كل الأجهزة أو اكتمال جميع عمليات المزامنة.</p>
+ </div>
+ <p id="miniDashboardVerifiedAt" class="mini-hub-stamp"></p>
 </section>
 <section id="notTelegram" class="panel hidden">
  <h2>افتح الكاشير من البوت</h2>
@@ -257,6 +314,6 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
 <script src="/telegram-offline.js?v=3"></script>
 <script src="/vendor/html5-qrcode-2.3.8.min.js"></script>
 <script src="/telegram-barcode.js?v=2"></script>
-<script src="/telegram-pos.js?v=revision-20261203"></script>
+<script src="/telegram-pos.js?v=telegram-internal-hub-20261208"></script>
 </body>
 </html>
