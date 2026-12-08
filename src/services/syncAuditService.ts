@@ -45,7 +45,7 @@ const SYNC_COMMAND_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f
  * a local event's historical "success" label. */
 export function auditCommandId(item: SyncAuditItem): string | null {
   if (item.commandId && SYNC_COMMAND_UUID.test(item.commandId)) return item.commandId;
-  const match = String(item.details || '').match(/العملية\s+([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?=\s|$)/i);
+  const match = String(item.details || '').match(/العملية\s*[:：-]?\s*([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?=\s|$|[،؛])/i);
   return match && SYNC_COMMAND_UUID.test(match[1]) ? match[1] : null;
 }
 

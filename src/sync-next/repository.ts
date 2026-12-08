@@ -1,5 +1,6 @@
 import type {CashierRevisionTarget,RevisionEntity,RevisionDocument} from '../utils/cashierRevision';
 import { LocalSyncDb, type SyncRecordRef } from './localDb';
+import {canArchiveHistoricalSyncEvent} from './historicalSyncAuditReview';
 import {compareQueueWithAuthoritativeRecords} from './queueDiagnostics';
 import {compareDeviceQueueWithPostgresV2} from './deviceQueueReviewV2';
 import { SyncCoordinator } from './coordinator';
@@ -24,6 +25,35 @@ export class UnifiedRepository {
   /** Targeted local reads; never fetches PostgreSQL or scans unrelated invoices. */
   async getVisibleByIds(keys: readonly SyncRecordRef[]): Promise<Record<string, LocalView|null>> {
     return this.local.listVisibleByKeys(keys);
+  }
+
+  /** Read-only, targeted PostgreSQL comparison of unproven historical audit
+   * rows. This does NOT acknowledge a command, mutate accounting records,
+   * remove a local event, or replay a missing operation.
+   */
+  async verifyHistoricalAuditStates(keys: readonly SyncRecordRef[]):
+      Promise<Array<{entity:EntityName;id:string;version:number}>> {
+    const unique=[...new Map(keys.filter(key=>key.entity&&key.id)
+      .map(key=>[key.entity+'\u001f'+key.id,key])).values()];
+    if(!unique.length)return [];
+    if(unique.length>50)throw new Error('HISTORICAL_AUDIT_BATCH_TOO_LARGE');
+    const remote=(this.sync as any).remote;
+    if(typeof remote?.fetchRecordsById!=='function')
+      throw new Error('POSTGRES_HISTORICAL_RECORD_LOOKUP_UNAVAILABLE');
+    const [server, local, pending]=await Promise.all([
+      remote.fetchRecordsById(unique.map(key=>({...key,version:1}))) as
+        Promise<import('./types').StoredRecord[]>,
+      this.local.listVisibleByKeys(unique),
+      this.local.pending()
+    ]);
+    const indexed=new Map(server.map(row=>[row.entity+'\u001f'+row.id,row]));
+    return unique.flatMap(key=>{
+      const index=key.entity+'\u001f'+key.id;
+      const onServer=indexed.get(index);
+      return canArchiveHistoricalSyncEvent(key.entity,key.id,local[index],onServer,pending)
+        ? [{entity:key.entity,id:key.id,version:onServer!.version}]
+        : [];
+    });
   }
 
   async all(entity: EntityName): Promise<LocalView[]> {

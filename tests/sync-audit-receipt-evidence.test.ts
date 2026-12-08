@@ -19,6 +19,7 @@ const queued={status:'pending' as const,changes:[{entity:'inventory',id:inventor
 
 test('legacy locally successful audit log exposes real command UUID without treating its badge as server evidence',()=>{
  assert.equal(auditCommandId(auditItem),commandId);
+ assert.equal(auditCommandId({...auditItem,details:'محفوظ محليًا فقط؛ العملية: '+commandId}),commandId);
  assert.equal(effectiveAuditProof(auditItem,{}),'unverified');
  assert.equal(effectiveAuditProof(auditItem,{[commandId]:'confirmed'}),'confirmed');
  assert.equal(effectiveAuditProof(auditItem,{[commandId]:'rejected'}),'rejected');
