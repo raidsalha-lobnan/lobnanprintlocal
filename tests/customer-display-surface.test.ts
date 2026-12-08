@@ -3,11 +3,15 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const source=(file:string)=>readFileSync(new URL(file,import.meta.url),'utf8');
 
-test('the POS shows a fixed top-left LED and never restores draggable position',()=>{
+test('cashier LED keeps its original saved position but never becomes draggable',()=>{
  const pos=source('../src/components/PosView.tsx');
  assert.ok(pos.includes('data-testid="pos-fixed-led-total"'));
- assert.ok(pos.includes('className="fixed left-0 top-0'));
- assert.ok(!pos.includes("localStorage.getItem('pos_digital_display_state')"));
+ assert.ok(pos.includes('className="absolute z-[60]'));
+ assert.ok(pos.includes("localStorage.getItem('pos_digital_display_state')"));
+ assert.ok(!pos.includes('className="fixed left-0 top-0'));
+ assert.ok(pos.includes('cashierLedTextSize(amount)'));
+ assert.ok(!pos.includes('onMouseDown={handleMouseDown}'));
+ assert.ok(!pos.includes("localStorage.setItem('pos_digital_display_state')"));
  assert.ok(pos.includes('<CustomerDisplayControl'));
 });
 
@@ -22,6 +26,13 @@ test('the customer page contains no account actions, customer info, or external 
  assert.ok(!page.includes('document.write'));
  assert.ok(!page.includes('innerHTML'));
  assert.ok(!page.includes('<script src='));
+ // Retain the requested text sizes; reduce vertical whitespace, not fonts.
+ assert.ok(page.includes('font-size:clamp(18px,2.55vw,35px)'));
+ assert.ok(page.includes('padding:7px 20px'));
+ assert.ok(page.includes('min-height:0;line-height:1.18'));
+ assert.ok(page.includes('.summary{flex:0 0 auto;padding:9px'));
+ assert.ok(!page.includes('min-height:29vh'));
+ assert.ok(!page.includes('min-height:24vh'));
 });
 
 test('the Windows child preload grants no accounting, auth, storage, or printer capability',()=>{

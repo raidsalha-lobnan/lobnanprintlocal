@@ -8,26 +8,26 @@
     :root{font-family:Tahoma,Arial,sans-serif;color-scheme:dark}
     *{box-sizing:border-box}
     body{margin:0;background:#081326;color:#eef6ff;min-height:100vh;overflow:hidden}
-    main{height:100vh;display:flex;flex-direction:column;padding:clamp(16px,3.5vh,40px);gap:2vh}
+    main{height:100vh;display:flex;flex-direction:column;padding:clamp(12px,2.4vh,28px);gap:1.2vh}
     header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding:0 2px}
     header .brand{font-weight:900;letter-spacing:.1px;font-size:clamp(22px,3.1vw,36px)}
     header .status{font-size:clamp(13px,1.65vw,20px);color:#94ffbe}
     .items{flex:1;overflow:auto;background:#101f35;border:1px solid #344761;border-radius:20px;box-shadow:0 8px 34px #0005}
-    .head,.item{display:grid;grid-template-columns:minmax(200px,1fr) minmax(95px,14%) minmax(115px,17%) minmax(125px,18%);gap:12px;align-items:center;padding:15px 24px}
-    .head{position:sticky;top:0;background:#1c304b;color:#b7ccec;font-size:clamp(13px,1.65vw,21px);font-weight:800;z-index:1}
-    .item{font-size:clamp(18px,2.55vw,35px);border-top:1px solid #ffffff1b;min-height:76px}
+    .head,.item{display:grid;grid-template-columns:minmax(200px,1fr) minmax(95px,14%) minmax(115px,17%) minmax(125px,18%);gap:8px;align-items:center;padding:7px 20px}
+    .head{position:sticky;top:0;background:#1c304b;color:#b7ccec;font-size:clamp(13px,1.65vw,21px);font-weight:800;z-index:1;padding-top:9px;padding-bottom:9px}
+    .item{font-size:clamp(18px,2.55vw,35px);border-top:1px solid #ffffff1b;min-height:0;line-height:1.18}
     .item:first-child{background:#17415b}
     .item .name{font-weight:800;overflow-wrap:anywhere}
     .item .price,.item .qty,.item .subtotal{text-align:center;font-variant-numeric:tabular-nums}
     .item .subtotal{color:#e6fbff;font-weight:900}
     .empty{height:100%;min-height:180px;display:grid;place-content:center;text-align:center;gap:15px;font-size:clamp(25px,3.6vw,48px);color:#a5b9d6}
     .empty small{font-size:clamp(14px,1.65vw,22px)}
-    .summary{min-height:29vh;padding:18px clamp(20px,4vw,52px);background:linear-gradient(135deg,#0e6d59,#075047);border:2px solid #42d4ac;border-radius:22px;display:flex;align-items:center;justify-content:space-between;gap:20px;box-shadow:0 0 36px #119e8760}
+    .summary{flex:0 0 auto;padding:9px clamp(20px,3vw,38px);background:linear-gradient(135deg,#0e6d59,#075047);border:2px solid #42d4ac;border-radius:18px;display:flex;align-items:center;justify-content:space-between;gap:12px;box-shadow:0 0 30px #119e8760}
     .summary .label{font-size:clamp(25px,3.2vw,46px);font-weight:900;white-space:nowrap}
     .summary .amount{font-family:Tahoma,Arial,sans-serif;font-size:clamp(45px,7vw,128px);font-weight:900;line-height:1.1;letter-spacing:-.035em;font-variant-numeric:tabular-nums;text-align:left;overflow-wrap:anywhere}
     .summary .currency{font-size:clamp(20px,3vw,43px);font-weight:700;white-space:nowrap}
     footer{font-size:clamp(12px,1.4vw,18px);color:#9aafca;text-align:center}
-    @media(max-width:750px){.head,.item{grid-template-columns:minmax(110px,1fr) 14% 20% 22%;gap:4px;padding:12px 10px}.summary{min-height:24vh;padding:15px;flex-wrap:wrap}.summary .amount{font-size:clamp(40px,8vw,78px)}}
+    @media(max-width:750px){.head,.item{grid-template-columns:minmax(110px,1fr) 14% 20% 22%;gap:4px;padding:6px 10px}.head{padding-top:8px;padding-bottom:8px}.summary{padding:8px 14px;flex-wrap:wrap}.summary .amount{font-size:clamp(40px,8vw,78px)}}
   </style>
 </head>
 <body>

@@ -42,6 +42,11 @@ export function totalDigitsSize(amount:number):number {
   if(text.length<=12)return 40;
   return 30;
 }
+/** Readable LED digits that fit naturally without enlarging its black backing. */
+export function cashierLedTextSize(amount:number):number {
+  const length=formatCustomerAmount(amount).length;
+  return Math.max(16,Math.min(45,Math.floor(192/(length*0.56))));
+}
 export function formatCustomerAmount(value:number):string {
   return money(value).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 }

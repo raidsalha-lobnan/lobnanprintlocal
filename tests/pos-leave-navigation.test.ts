@@ -45,7 +45,12 @@ test('cashier cancellation restores live field focus and pauses scanner while co
  const dialog=readFileSync(new URL('../src/components/pos/PosLeaveDialog.tsx',import.meta.url),'utf8');
  const app=readFileSync(new URL('../src/App.tsx',import.meta.url),'utf8');
  assert.match(pos,/setLeaveTargetTab\(null\);restoreCashierAfterDialog\(\)/);
- assert.match(pos,/field\?\.isConnected && cashierEntryRef.current\?\.contains\(field\)/);
+ // Focus restoration is scheduled after the dialog unmounts. It must use
+ // the shared mounted/visible cashier-field guard, not focus behind it.
+ assert.match(pos,/const restoreCashierAfterDialog=\(\)=>\{/);
+ assert.match(pos,/focusReturnPendingRef\.current=true/);
+ assert.match(pos,/chooseCashierReturnField\(root/);
+ assert.match(pos,/root\.contains\(el\) && el\.isConnected/);
  assert.match(pos,/!newInvoiceConfirmation && !leaveTargetTab && !selectedInvoiceForPrint/);
  assert.match(pos,/selectedInvoiceForPrint \|\| leaveTargetTab \|\| newInvoiceConfirmation/);
  assert.match(dialog,/event.key==='Escape'/);

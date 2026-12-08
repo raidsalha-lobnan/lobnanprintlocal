@@ -37,7 +37,7 @@ import { ItemAutocompleteInput } from './pos/ItemAutocompleteInput';
 import { PosLineThumbnailGallery } from './pos/PosLineThumbnailGallery';
 import {chooseCashierReturnField,cashierReturnAllowed} from '../utils/cashierFocusReturn';
 import { CustomerDisplayControl } from './pos/CustomerDisplayControl';
-import {formatCustomerAmount,totalDigitsSize} from '../utils/customerDisplayData';
+import {formatCustomerAmount,cashierLedTextSize} from '../utils/customerDisplayData';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
 import { AutocompleteCombobox, ComboboxOption } from './common/AutocompleteCombobox';
 import { PosFavoritesSidebar } from './pos/PosFavoritesSidebar';
@@ -197,18 +197,29 @@ const getNextSequentialInvoiceNumber = (allInvoices: Invoice[]): string => {
 };
 
 const DraggableDigitalDisplay = ({ amount }: {amount:number}) => {
-  // Fixed to the viewport in the same top-left position as the legacy LED.
-  // Never draggable/resizable: long amounts scale without clipping.
+  // The original LED was absolutely anchored inside the POS container.
+  // Keep the cashier-relative saved coordinates, but disable drag/resize.
+  const [position] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('pos_digital_display_state') || 'null');
+      const clamp=(value:unknown,limit:number,defaultValue:number)=>
+        typeof value==='number' && Number.isFinite(value)
+          ?Math.max(0,Math.min(value,limit)):defaultValue;
+      return {
+        x:clamp(saved?.x,Math.max(0,window.innerWidth-220),8),
+        y:clamp(saved?.y,Math.max(0,window.innerHeight-75),8)
+      };
+    } catch { return {x:8,y:8}; }
+  });
   const formatted=formatCustomerAmount(amount);
   return (
     <div role="status" aria-label={'المجموع '+formatted} data-testid="pos-fixed-led-total"
-      className="fixed left-0 top-0 z-[70] print:hidden flex select-none items-center justify-center overflow-hidden rounded-md border border-slate-700 bg-black shadow-[0_0_17px_rgba(239,68,68,0.42)] pointer-events-none"
-      style={{width:176,height:106}} dir="ltr">
-      <svg viewBox="0 0 300 145" aria-hidden="true" className="h-full w-full drop-shadow-[0_0_9px_rgba(239,68,68,0.75)]" preserveAspectRatio="xMidYMid meet">
-        <text x="150" y="91" textAnchor="middle" fill="#ff3333"
-          fontFamily="Consolas,monospace" fontWeight="900"
-          fontSize={totalDigitsSize(amount)}>{formatted}</text>
-      </svg>
+      className="absolute z-[60] print:hidden pointer-events-none select-none inline-flex items-center justify-center rounded-lg border-2 border-slate-700 bg-black px-3 py-2 shadow-[0_0_15px_rgba(239,68,68,0.4)]"
+      style={{left:position.x,top:position.y,maxWidth:'calc(100vw - 16px)'}} dir="ltr">
+      <span className="font-mono font-black tabular-nums tracking-tighter whitespace-nowrap text-red-500"
+        style={{fontSize:cashierLedTextSize(amount),lineHeight:1.05,textShadow:'0 0 8px rgba(239,68,68,0.75)'}}>
+        {formatted}
+      </span>
     </div>
   );
 };

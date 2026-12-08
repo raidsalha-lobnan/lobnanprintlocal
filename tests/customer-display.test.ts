@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {customerDisplaySnapshot,totalDigitsSize,formatCustomerAmount} from '../src/utils/customerDisplayData';
+import {customerDisplaySnapshot,totalDigitsSize,formatCustomerAmount,cashierLedTextSize} from '../src/utils/customerDisplayData';
 
 test('customer display shows only sold items, amounts, and currency',()=>{
  const data=customerDisplaySnapshot([
@@ -31,6 +31,8 @@ test('large totals scale down within a fixed box while short totals are larger',
  assert.equal(totalDigitsSize(100),72);
  assert.ok(totalDigitsSize(679.5)>=totalDigitsSize(12345678.9));
  assert.ok(totalDigitsSize(123456789123.12)<totalDigitsSize(100));
+ assert.equal(cashierLedTextSize(679.5),45);
+ assert.ok(cashierLedTextSize(123456789123.12)<cashierLedTextSize(679.5));
 });
 
 test('non-finite and malformed monetary values never render NaN or sensitive data',()=>{
