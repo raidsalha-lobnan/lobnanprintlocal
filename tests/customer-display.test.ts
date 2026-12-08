@@ -57,7 +57,7 @@ test('black cashier box keeps the SAME 176x108 dimensions for 0.00 and 679.50',(
   const unchanged=cashierLedGeometry(null,1516,760);
   assert.deepEqual(unchanged,geometry);
   const size=cashierLedTextSize(amount,geometry.width,geometry.height);
-  assert.ok(size>=14&&size<=54);
+  assert.ok(size>=14&&size<=104);
  }
 });
 test('last original saved black panel geometry is honored and never resized by shorter totals',()=>{
@@ -76,4 +76,25 @@ test('legacy 0.00-sized preferences cannot shrink the black panel into a badge',
 test('original position stays within viewport after screen resolution changes',()=>{
  const geometry=cashierLedGeometry({x:1500,y:500,w:200,h:115},900,600);
  assert.deepEqual(geometry,{x:700,y:485,width:200,height:115});
+});
+test('measured cashier glyph size uses nearly ALL available width rather than conservative estimate',()=>{
+ const panel={width:176,height:108};
+ const actualMeasured100={width:295,height:72};
+ const size=cashierLedTextSize(679.5,panel.width,panel.height,actualMeasured100);
+ assert.ok(size>cashierLedTextSize(679.5,panel.width,panel.height));
+ assert.ok(size>=50);
+ assert.ok(size*actualMeasured100.width/100<=panel.width-12);
+ assert.ok(size*actualMeasured100.height/100<=panel.height-12);
+ // The very next pixel size must cross a bound or we did not maximize text.
+ assert.ok((size+1)*actualMeasured100.width/100>panel.width-12 ||
+           (size+1)*actualMeasured100.height/100>panel.height-12);
+});
+test('short 0.00 fills most of the panel while larger totals get an appropriate fit',()=>{
+ const zero=cashierLedTextSize(0,176,108,{width:215,height:74});
+ const middle=cashierLedTextSize(679.5,176,108,{width:295,height:74});
+ const long=cashierLedTextSize(1267950.75,176,108,{width:580,height:74});
+ assert.ok(zero>=70,'0.00 must be large inside the fixed black rectangle');
+ assert.ok(middle>=50,'679.50 must not be needlessly small');
+ assert.ok(zero>middle);
+ assert.ok(middle>long);
 });

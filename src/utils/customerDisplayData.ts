@@ -65,13 +65,29 @@ export function cashierLedGeometry(
   };
 }
 
-/** Only the digits change size; the black panel never changes with amounts. */
-export function cashierLedTextSize(amount:number,width=176,height=108):number {
-  const length=formatCustomerAmount(amount).length;
-  const available=Math.max(100,width-26);
-  const fitWidth=Math.floor(available/(Math.max(1,length)*0.65));
-  const fitHeight=Math.floor(Math.max(65,height-18)*0.75);
-  return Math.max(14,Math.min(54,fitWidth,fitHeight));
+/** Use the real glyph width in the cashier's font, not a conservative
+ * character-count estimate. The largest size that fits is chosen while the
+ * black panel remains exactly the same size and in the same saved position.
+ * Measured dimensions are for the full rendered amount at a 100px font size.
+ */
+export function cashierLedTextSize(
+  amount:number,
+  width=176,
+  height=108,
+  measuredAt100?:{width:number;height:number}
+):number {
+  const digits=formatCustomerAmount(amount).length;
+  const fallback={width:digits*56,height:78};
+  const measured=measuredAt100 &&
+    Number.isFinite(measuredAt100.width) && measuredAt100.width>0 &&
+    Number.isFinite(measuredAt100.height) && measuredAt100.height>0
+      ?measuredAt100:fallback;
+  const usableWidth=Math.max(50,width-12);
+  const usableHeight=Math.max(35,height-12);
+  // A small safety margin handles differences between canvas and DOM
+  // rasterization and the red LED glow without wasting large blank borders.
+  const factor=Math.min(usableWidth/measured.width,usableHeight/measured.height);
+  return Math.max(14,Math.min(104,Math.floor(100*factor)));
 }
 export function formatCustomerAmount(value:number):string {
   return money(value).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});

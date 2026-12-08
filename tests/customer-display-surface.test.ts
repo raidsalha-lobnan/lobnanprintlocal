@@ -9,7 +9,10 @@ test('cashier LED keeps its original saved position but never becomes draggable'
  assert.ok(pos.includes('className="absolute z-[60]'));
  assert.ok(pos.includes("localStorage.getItem('pos_digital_display_state')"));
  assert.ok(!pos.includes('className="fixed left-0 top-0'));
- assert.ok(pos.includes('cashierLedTextSize(amount,geometry.width,geometry.height)'));
+ assert.ok(pos.includes('context.measureText(formatted)'));
+ assert.ok(pos.includes('setFontSize(cashierLedTextSize(amount,geometry.width,geometry.height,{'));
+ assert.ok(pos.includes('fontFamily:ledFontFamily'));
+ assert.ok(pos.includes('fontSize,'));
  assert.ok(!pos.includes('onMouseDown={handleMouseDown}'));
  assert.ok(!pos.includes("localStorage.setItem('pos_digital_display_state')"));
  assert.ok(pos.includes('<CustomerDisplayControl'));

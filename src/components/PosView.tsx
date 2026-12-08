@@ -207,17 +207,34 @@ const DraggableDigitalDisplay = ({ amount }: {amount:number}) => {
     return cashierLedGeometry(saved,window.innerWidth,window.innerHeight);
   });
   const formatted=formatCustomerAmount(amount);
+  const ledFontFamily='"Arial Narrow", "Roboto Condensed", Arial, sans-serif';
+  const [fontSize,setFontSize]=useState(()=>
+    cashierLedTextSize(amount,geometry.width,geometry.height));
+  React.useLayoutEffect(()=>{
+    // Measure the actual rendered font at 100px instead of guessing widths
+    // from character counts. The black panel itself never changes size.
+    const context=document.createElement('canvas').getContext('2d');
+    if(!context)return;
+    context.font='900 100px '+ledFontFamily;
+    const metrics=context.measureText(formatted);
+    const inkHeight=metrics.actualBoundingBoxAscent+metrics.actualBoundingBoxDescent;
+    setFontSize(cashierLedTextSize(amount,geometry.width,geometry.height,{
+      width:metrics.width,
+      height:inkHeight>0?inkHeight:78
+    }));
+  },[formatted,amount,geometry.width,geometry.height]);
   return (
     <div role="status" aria-label={'المجموع '+formatted} data-testid="pos-fixed-led-total"
-      className="absolute z-[60] print:hidden pointer-events-none select-none flex items-center justify-center overflow-hidden rounded-lg border-2 border-slate-700 bg-black px-2 shadow-[0_0_15px_rgba(239,68,68,0.4)]"
+      className="absolute z-[60] print:hidden pointer-events-none select-none flex items-center justify-center overflow-hidden rounded-lg border-2 border-slate-700 bg-black px-1 shadow-[0_0_15px_rgba(239,68,68,0.4)]"
       style={{
         left:geometry.x,top:geometry.y,
         width:geometry.width,height:geometry.height,
         boxSizing:'border-box'
       }} dir="ltr">
-      <span className="block w-full text-center font-mono font-black tabular-nums tracking-tighter whitespace-nowrap text-red-500"
+      <span className="block w-full text-center font-black tabular-nums tracking-tighter whitespace-nowrap text-red-500"
         style={{
-          fontSize:cashierLedTextSize(amount,geometry.width,geometry.height),
+          fontFamily:ledFontFamily,
+          fontSize,
           lineHeight:1.05,
           textShadow:'0 0 8px rgba(239,68,68,0.75)'
         }}>{formatted}</span>
