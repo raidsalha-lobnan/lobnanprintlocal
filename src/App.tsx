@@ -207,14 +207,10 @@ const MainLayout: React.FC = () => {
   // The button is always clickable. When a financial form is in use, queue
   // mandatory updating until the operator safely returns to the dashboard.
   // Durable pending PostgreSQL sync does not make the button permanently inert.
-  const mayApplyBuildUpdate = localWriteCount===0 && !isPrintModalActive &&
+  const mayApplyBuildUpdate = !hasUnsyncedChanges && localWriteCount===0 && !isPrintModalActive &&
     (activeTab === 'home' || activeTab === 'dashboard');
   const applyBuildUpdateManually = async () => {
-    if(!mayApplyBuildUpdate){
-      setBuildUpdateRequested(true);
-      window.alert('تم تسجيل طلب التحديث. احفظ الفاتورة أو السند المفتوح وعد إلى الرئيسية؛ سيبدأ التحديث عند اكتمال الحفظ المحلي بأمان.');
-      return;
-    }
+    if (!mayApplyBuildUpdate) return;
     setBuildUpdateRequested(false);
     if ('serviceWorker' in navigator) {
       try {
@@ -240,6 +236,14 @@ const MainLayout: React.FC = () => {
       }
     }
     window.location.reload();
+  };
+  const requestBuildUpdate = () => {
+    if (!mayApplyBuildUpdate) {
+      setBuildUpdateRequested(true);
+      window.alert('طلب التحديث محفوظ. احفظ العمل الجاري وأكمل المزامنة ثم عد إلى الرئيسية لتطبيق التحديث بأمان.');
+      return;
+    }
+    void applyBuildUpdateManually();
   };
   React.useEffect(()=>{
     if(buildUpdateRequested && availableBuildVersion && mayApplyBuildUpdate)
@@ -760,7 +764,7 @@ const MainLayout: React.FC = () => {
             <span>يوجد تحديث إلزامي. يُطبّق تلقائيًا بعد اكتمال الحفظ والعودة للرئيسية؛ يمكنك طلب التحديث الآن.</span>
             <button type="button"
               title={mayApplyBuildUpdate ? 'تحديث البرنامج الآن' : 'طلب التحديث الآن وتطبيقه تلقائيًا عند الرجوع للرئيسية بأمان'}
-              onClick={() => { void applyBuildUpdateManually(); }}
+              onClick={requestBuildUpdate}
               className="rounded-md bg-sky-700 px-2.5 py-1 font-bold text-white hover:bg-sky-800">
               تحديث الآن
             </button>
