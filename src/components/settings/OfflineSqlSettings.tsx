@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
-import { publicSyncApiUrl } from '../../services/secureAuth';
+import {checkSyncHealth,type SyncHealthStatus} from '../../services/syncHealthCheck';
 import { AlertTriangle, CheckCircle2, Database, History, RefreshCw, Server, ShieldAlert } from 'lucide-react';
 
-type ServerCheck = 'checking' | 'healthy' | 'unreachable' | 'wrong_workspace';
+type ServerCheck = 'checking' | SyncHealthStatus;
 type SyncNotice = {success: boolean; message: string};
 
 /** Read-only server diagnostics and the canonical outbox sync; no legacy SQL configuration. */
@@ -21,15 +21,7 @@ export const OfflineSqlSettings: React.FC = () => {
     setChecking(true);
     setServerCheck('checking');
     try {
-      const base = publicSyncApiUrl();
-      const response = await fetch(base + '/api/v1/health', {
-        cache: 'no-store',
-        signal: AbortSignal.timeout(10000)
-      });
-      if (!response.ok) throw new Error('UNAVAILABLE');
-      const result = await response.json() as { ok?: boolean; workspace?: string };
-      setServerCheck(result.ok !== true ? 'unreachable'
-        : result.workspace !== 'lobnan_main' ? 'wrong_workspace' : 'healthy');
+      setServerCheck(await checkSyncHealth());
     } catch {
       setServerCheck('unreachable');
     } finally {
@@ -60,8 +52,9 @@ export const OfflineSqlSettings: React.FC = () => {
   const statusLabel: Record<ServerCheck, string> = {
     checking: 'جارٍ التحقق...',
     healthy: 'الخادم المعتمد يستجيب',
-    unreachable: 'تعذر التحقق من الخادم',
-    wrong_workspace: 'الخادم يخص مساحة عمل أخرى'
+    unreachable: 'تعذر الاتصال بالخادم الآن (لا يلغي نجاح مزامنة سابقة)',
+    wrong_workspace: 'الخادم يخص مساحة عمل أخرى',
+    gateway_response: 'بوابة الاتصال أعادت صفحة ويب؛ لم يُتحقق من PostgreSQL'
   };
   const statusSuccess = serverCheck === 'healthy';
   return (
@@ -82,13 +75,16 @@ export const OfflineSqlSettings: React.FC = () => {
           <strong role="status" className={statusSuccess ? 'text-emerald-800' : 'text-amber-900'}>
             {statusLabel[serverCheck]}
           </strong>
-          <span className="text-slate-500">PostgreSQL · مساحة العمل lobnan_main</span>
+          <span className="text-slate-500">PostgreSQL · مساحة العمل lobnan_main · فحص الاتصال الحالي فقط</span>
         </div>
         <p className="mt-1 text-slate-600">
           يعمل البرنامج بتخزين دائم على الجهاز وطابور مزامنة موحد مع PostgreSQL.
           صحة اتصال الإنترنت وحدها لا تؤكد وصول العمليات إلى الخادم.
         </p>
         {isLocalOnlyMode && <p className="mt-1 font-semibold text-amber-800">الجهاز في وضع محلي؛ لن تُعد العمليات مُرحّلة حتى يؤكدها الخادم.</p>}
+        {serverCheck === 'gateway_response' && (
+          <p role="alert" className="mt-1 font-semibold text-amber-900">استجابت بوابة الربط بصفحة HTML بدلاً من بيانات الخدمة. لا يمكن استنتاج توقف PostgreSQL من هذا الرد. تحقق من إعدادات وسيط الاتصال.</p>
+        )}
         {serverCheck === 'wrong_workspace' && (
           <p role="alert" className="mt-1 font-bold text-rose-700">لا تستخدم هذا الاتصال للترحيل؛ مساحة العمل لا تطابق المشروع.</p>
         )}
@@ -109,7 +105,7 @@ export const OfflineSqlSettings: React.FC = () => {
             </div>
           ))}
           <div className="rounded-md bg-slate-50 px-3 py-2">
-            <div className="text-slate-600">آخر مزامنة مؤكدة</div>
+            <div className="text-slate-600">آخر مزامنة مؤكدة (سجل سابق، لا يثبت الاتصال الآن)</div>
             <div className="mt-1 font-semibold text-slate-800">{lastSuccess}</div>
           </div>
         </div>
