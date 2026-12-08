@@ -109,7 +109,7 @@ function registerIpc(){
   trusted(event);
   return availableCustomerDisplays();
  });
- ipcMain.handle('lobnan:customer-display-open',async(event,targetId)=>{
+ ipcMain.handle('lobnan:customer-display-open',async(event,targetId,windowSize=null)=>{
   trusted(event);
   if(typeof targetId!=='string'||!/^primary$|^display-\d+$/.test(targetId))throw Error('CUSTOMER_DISPLAY_INVALID_TARGET');
   const choices=availableCustomerDisplays();
@@ -120,13 +120,25 @@ function registerIpc(){
   closeCustomerDisplay();
   const isSecondary=display.id!==screen.getPrimaryDisplay().id;
   const bounds=display.bounds;
-  const width=isSecondary?bounds.width:Math.min(940,bounds.width);
-  const height=isSecondary?bounds.height:Math.min(700,bounds.height);
+  // Auto mode fills the second screen. Presets/custom choose a window size
+  // ON the selected display; never change the Windows monitor resolution.
+  const configured=windowSize!==null && windowSize!==undefined;
+  if(configured&&(
+   typeof windowSize!=='object'||Array.isArray(windowSize)||
+   !Number.isSafeInteger(windowSize.width)||!Number.isSafeInteger(windowSize.height)||
+   windowSize.width<640||windowSize.width>3840||
+   windowSize.height<360||windowSize.height>2160
+  ))throw Error('CUSTOMER_DISPLAY_WINDOW_SIZE_INVALID');
+  const width=configured?Math.min(bounds.width,windowSize.width):
+   (isSecondary?bounds.width:Math.min(940,bounds.width));
+  const height=configured?Math.min(bounds.height,windowSize.height):
+   (isSecondary?bounds.height:Math.min(700,bounds.height));
+  const fullScreen=!configured&&isSecondary;
   const win=new BrowserWindow({
    x:bounds.x+Math.max(0,Math.floor((bounds.width-width)/2)),
    y:bounds.y+Math.max(0,Math.floor((bounds.height-height)/2)),
    width,height,
-   show:false,frame:!isSecondary,fullscreen:isSecondary,
+   show:false,frame:!fullScreen,fullscreen:fullScreen,
    autoHideMenuBar:true,backgroundColor:'#081326',
    title:'شاشة الزبون - مطبعة ومكتبة لبنان',
    webPreferences:{

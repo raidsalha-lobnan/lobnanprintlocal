@@ -203,10 +203,19 @@ const MainLayout: React.FC = () => {
   // while the authoritative projection is initialized again. Let the operator
   // explicitly apply a new build from a safe screen instead.
   const [availableBuildVersion, setAvailableBuildVersion] = React.useState<string | null>(null);
-  const mayApplyBuildUpdate = !hasUnsyncedChanges && localWriteCount===0 && !isPrintModalActive &&
+  const [buildUpdateRequested,setBuildUpdateRequested]=React.useState(false);
+  // The button is always clickable. When a financial form is in use, queue
+  // mandatory updating until the operator safely returns to the dashboard.
+  // Durable pending PostgreSQL sync does not make the button permanently inert.
+  const mayApplyBuildUpdate = localWriteCount===0 && !isPrintModalActive &&
     (activeTab === 'home' || activeTab === 'dashboard');
   const applyBuildUpdateManually = async () => {
-    if (!mayApplyBuildUpdate) return;
+    if(!mayApplyBuildUpdate){
+      setBuildUpdateRequested(true);
+      window.alert('تم تسجيل طلب التحديث. احفظ الفاتورة أو السند المفتوح وعد إلى الرئيسية؛ سيبدأ التحديث عند اكتمال الحفظ المحلي بأمان.');
+      return;
+    }
+    setBuildUpdateRequested(false);
     if ('serviceWorker' in navigator) {
       try {
         const registration = await navigator.serviceWorker.getRegistration();
@@ -221,8 +230,9 @@ const MainLayout: React.FC = () => {
           };
           navigator.serviceWorker.addEventListener('controllerchange', reloadOnce, {once: true});
           registration.waiting.postMessage({type: 'SKIP_WAITING'});
-          // In case another browser tab delays activation, leave current
-          // accounting screen intact rather than forcing a stale refresh.
+          // Some browsers do not emit controllerchange when another tab
+          // holds the old worker. Keep the explicitly requested refresh live.
+          window.setTimeout(reloadOnce,3500);
           return;
         }
       } catch (error) {
@@ -231,6 +241,10 @@ const MainLayout: React.FC = () => {
     }
     window.location.reload();
   };
+  React.useEffect(()=>{
+    if(buildUpdateRequested && availableBuildVersion && mayApplyBuildUpdate)
+      void applyBuildUpdateManually();
+  },[buildUpdateRequested,availableBuildVersion,mayApplyBuildUpdate]);
   React.useEffect(() => {
     const loadedBuildSha = String(import.meta.env.VITE_CLIENT_BUILD_SHA || '').trim();
     let currentServerVersion: string | null = null;
@@ -246,7 +260,10 @@ const MainLayout: React.FC = () => {
         if (!next) return;
         const upgradeAvailable = shouldUpgradeClientBuild(loadedBuildSha,currentServerVersion,next);
         currentServerVersion = next;
-        if (upgradeAvailable) setAvailableBuildVersion(next);
+        if (upgradeAvailable) {
+          setAvailableBuildVersion(next);
+          setBuildUpdateRequested(true);
+        }
       } catch (e) {
         // An unavailable version endpoint never interrupts offline work.
       } finally { checking = false; }
@@ -740,11 +757,11 @@ const MainLayout: React.FC = () => {
       {availableBuildVersion && !isPrintModalActive && (
         <div role="status" className="shrink-0 print:hidden border-b border-sky-200 bg-sky-50 px-3 py-1.5 text-xs text-slate-800">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>يوجد تحديث للبرنامج. لن تُعاد تحميل الفواتير أو الصفحة تلقائياً.</span>
-            <button type="button" disabled={!mayApplyBuildUpdate}
-              title={mayApplyBuildUpdate ? 'تحديث البرنامج الآن' : 'انتقل للرئيسية بعد حفظ جميع الأعمال وإكمال المزامنة'}
+            <span>يوجد تحديث إلزامي. يُطبّق تلقائيًا بعد اكتمال الحفظ والعودة للرئيسية؛ يمكنك طلب التحديث الآن.</span>
+            <button type="button"
+              title={mayApplyBuildUpdate ? 'تحديث البرنامج الآن' : 'طلب التحديث الآن وتطبيقه تلقائيًا عند الرجوع للرئيسية بأمان'}
               onClick={() => { void applyBuildUpdateManually(); }}
-              className="rounded-md bg-sky-700 px-2.5 py-1 font-bold text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:bg-slate-400">
+              className="rounded-md bg-sky-700 px-2.5 py-1 font-bold text-white hover:bg-sky-800">
               تحديث الآن
             </button>
           </div>

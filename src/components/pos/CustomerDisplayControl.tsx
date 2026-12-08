@@ -1,27 +1,47 @@
-import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {Monitor,MonitorOff,RefreshCw} from 'lucide-react';
+import React, {useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
+import {Monitor,MonitorOff,RefreshCw,X} from 'lucide-react';
 import {customerDisplaySnapshot,type CustomerDisplayLine,type CustomerDisplaySnapshot} from '../../utils/customerDisplayData';
 
-interface DisplayTarget {
-  id:string;
-  label:string;
-  left?:number;
-  top?:number;
-  width?:number;
-  height?:number;
-}
+type DisplayTarget={id:string;label:string;left?:number;top?:number;width?:number;height?:number};
+type DisplayWindowSize={width:number;height:number}|null;
 interface DesktopDisplayBridge {
   listCustomerDisplays:()=>Promise<DisplayTarget[]>;
-  openCustomerDisplay:(displayId:string)=>Promise<{opened:boolean;displayId:string}>;
+  openCustomerDisplay:(displayId:string,options?:DisplayWindowSize)=>Promise<{opened:boolean;displayId:string}>;
   closeCustomerDisplay:()=>Promise<boolean>;
   updateCustomerDisplay:(data:CustomerDisplaySnapshot)=>Promise<boolean>;
   onCustomerDisplayStatus:(callback:(status:{open:boolean;displayId?:string})=>void)=>()=>void;
 }
 type BrowserScreenDetail={label?:string;left:number;top:number;width:number;height:number;isPrimary?:boolean};
-const fallback:DisplayTarget={id:'browser-manual',label:'نافذة جديدة (انقلها للشاشة الثانية)'};
+const fallback:DisplayTarget={id:'browser-manual',label:'نافذة جديدة (نقلها للشاشة الثانية)'};
 const bridge=():DesktopDisplayBridge|null=>
   ((window as unknown as {electronAPI?:DesktopDisplayBridge}).electronAPI?.listCustomerDisplays
     ?(window as unknown as {electronAPI:DesktopDisplayBridge}).electronAPI:null);
+const PRESETS=[
+  {id:'auto',label:'ملء الشاشة المختارة — المقاس الفعلي'},
+  {id:'1920x1080',label:'1920 × 1080 — Full HD'},
+  {id:'1600x900',label:'1600 × 900'},
+  {id:'1366x768',label:'1366 × 768'},
+  {id:'1280x720',label:'1280 × 720 — HD'},
+  {id:'1024x768',label:'1024 × 768'},
+  {id:'800x600',label:'800 × 600'},
+  {id:'custom',label:'مقاس مخصص'}
+] as const;
+export const CUSTOMER_DISPLAY_RESOLUTIONS=PRESETS;
+function safeDimension(value:number,low:number,high:number){
+  return Math.min(high,Math.max(low,Number.isFinite(value)?Math.round(value):low));
+}
+export function getCustomerDisplayWindowSize(preset:string,width:number,height:number):DisplayWindowSize{
+  if(preset==='auto')return null;
+  if(preset==='custom')return {
+    width:safeDimension(width,640,3840),height:safeDimension(height,360,2160)
+  };
+  const match=/^(\d{3,4})x(\d{3,4})$/.exec(preset);
+  return match?{
+    width:safeDimension(Number(match[1]),640,3840),
+    height:safeDimension(Number(match[2]),360,2160)
+  }:null;
+}
 
 export const CustomerDisplayControl:React.FC<{
   lines:readonly CustomerDisplayLine[];amount:number;currency:string;enabled:boolean
@@ -30,6 +50,10 @@ export const CustomerDisplayControl:React.FC<{
   const [targets,setTargets]=useState<DisplayTarget[]>([fallback]);
   const [selected,setSelected]=useState('browser-manual');
   const [opened,setOpened]=useState(false);
+  const [configOpen,setConfigOpen]=useState(false);
+  const [preset,setPreset]=useState('auto');
+  const [customWidth,setCustomWidth]=useState(1280);
+  const [customHeight,setCustomHeight]=useState(720);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const popup=useRef<Window|null>(null);
@@ -48,7 +72,7 @@ export const CustomerDisplayControl:React.FC<{
     }
     channel.current?.postMessage({session:session.current,payload});
     const child=popup.current;
-    if(child && !child.closed) child.postMessage({session:session.current,payload},window.location.origin);
+    if(child&&!child.closed)child.postMessage({session:session.current,payload},window.location.origin);
     if(child?.closed){popup.current=null;setOpened(false);}
   },[desktop]);
 
@@ -58,82 +82,75 @@ export const CustomerDisplayControl:React.FC<{
     void desktop.listCustomerDisplays().then(displays=>{
       if(!mounted)return;
       setTargets(displays);
-      const target=displays.find(x=>x.id!==displays.find(y=>y.id==='primary')?.id)
-        ||displays.find(x=>x.id!=='primary' && !x.label.includes('الرئيسية'))
-        ||displays[0];
-      if(target)setSelected(target.id);
-    }).catch(()=>{if(mounted)setError('تعذّر قراءة الشاشات من Windows');});
+      setSelected((displays.find(x=>x.id!=='primary')||displays[0]||fallback).id);
+    }).catch(()=>{if(mounted)setError('تعذّر قراءة الشاشات من Windows.');});
     const off=desktop.onCustomerDisplayStatus(s=>{
-      if(!s.open){
-        setOpened(false);
-        window.dispatchEvent(new Event('pos:return-keyboard-focus'));
-      }
+      if(!s.open){setOpened(false);window.dispatchEvent(new Event('pos:return-keyboard-focus'));}
     });
-    return ()=>{mounted=false;off();};
+    return()=>{mounted=false;off();};
   },[desktop]);
 
-  const findBrowserDisplays=async()=>{
-    if(desktop){
-      setBusy(true);
-      try {
-        const next=await desktop.listCustomerDisplays();
-        setTargets(next);
-        if(!next.some(x=>x.id===selected))setSelected(next.find(x=>x.id!=='primary')?.id||next[0]?.id||'');
-        setError('');
-      }catch{setError('تعذّر تحديد الشاشات المتصلة');}
-      finally{setBusy(false);}
-      return;
-    }
-    const browser=window as Window & {getScreenDetails?:()=>Promise<{screens:BrowserScreenDetail[]}>};
-    if(!browser.getScreenDetails){
-      setTargets([fallback]);setSelected(fallback.id);
-      setError('المتصفح لا يدعم اختيار الشاشة تلقائيًا. افتح النافذة وانقلها للشاشة الثانية.');
-      return;
-    }
+  const refreshDisplays=async()=>{
     setBusy(true);
     try{
-      const detail=await browser.getScreenDetails();
-      const list=detail.screens.map((s,index)=>({
-        id:'browser-'+index,
-        label:(s.isPrimary?'الشاشة الرئيسية':'الشاشة '+(index+1))+(s.label?' — '+s.label:''),
-        left:s.left,top:s.top,width:s.width,height:s.height
-      }));
-      setTargets(list.length?list:[fallback]);
-      setSelected((list.find(x=>!x.label.startsWith('الشاشة الرئيسية'))||list[0]||fallback).id);
+      let next:DisplayTarget[]=[];
+      if(desktop)next=await desktop.listCustomerDisplays();
+      else{
+        const browser=window as Window&{getScreenDetails?:()=>Promise<{screens:BrowserScreenDetail[]}>};
+        if(browser.getScreenDetails){
+          const detail=await browser.getScreenDetails();
+          next=detail.screens.map((screen,index)=>({
+            id:'browser-'+index,
+            label:(screen.isPrimary?'الشاشة الرئيسية':'الشاشة الثانية / '+(index+1))+
+              (screen.label?' — '+screen.label:''),
+            left:screen.left,top:screen.top,width:screen.width,height:screen.height
+          }));
+        }
+      }
+      if(next.length){
+        setTargets(next);
+        setSelected(current=>next.some(x=>x.id===current)?current:
+          (next.find(x=>x.id!=='primary'&&!x.label.includes('الرئيسية'))||next[0]).id);
+      }else{setTargets([fallback]);setSelected(fallback.id);}
       setError('');
     }catch{
-      setTargets([fallback]);setSelected(fallback.id);
-      setError('لم يسمح المتصفح بتحديد الشاشة؛ يمكنك نقل نافذة الزبون إلى الشاشة الثانية يدويًا.');
+      if(!desktop){setTargets([fallback]);setSelected(fallback.id);}
+      setError(desktop?'تعذّر تحديث قائمة الشاشات.':
+        'لم يسمح المتصفح بتحديد الشاشة تلقائيًا؛ افتح النافذة ثم انقلها للشاشة الثانية.');
     }finally{setBusy(false);}
   };
 
   const open=async()=>{
-    if(opened || busy)return;
+    if(opened||busy)return;
     setError('');
     const target=targets.find(x=>x.id===selected)||targets[0];
+    const requested=getCustomerDisplayWindowSize(preset,customWidth,customHeight);
     if(desktop){
       setBusy(true);
       try{
-        const result=await desktop.openCustomerDisplay(target.id);
+        const result=await desktop.openCustomerDisplay(target.id,requested);
         if(!result.opened)throw Error('CANNOT_OPEN_CUSTOMER_DISPLAY');
-        setOpened(true);
+        setOpened(true);setConfigOpen(false);
         window.dispatchEvent(new Event('pos:return-keyboard-focus'));
-        // The child sends its own ready event after load; live data is sent
-        // again on the heartbeat, including the first invoice snapshot.
         transmit();
-      }catch(e){setError('لم يمكن فتح شاشة الزبون: '+String(e));}
+      }catch(error){setError('لم يمكن تشغيل شاشة الزبون: '+String(error));}
       finally{setBusy(false);}
       return;
     }
-    // Window creation occurs synchronously inside the button click to
-    // avoid browser popup blocking. Only screen-location metadata is shared.
+    // Browser pop-up must be opened synchronously in the activation click.
     const url=new URL('/customer-display.html',window.location.origin);
     url.searchParams.set('session',session.current);
-    const feature=target.left===undefined
-      ?'popup=yes,width=1050,height=720'
-      :'popup=yes,left='+target.left+',top='+target.top+',width='+target.width+',height='+target.height;
-    const child=window.open(url.toString(),'lobnan-customer-'+session.current,feature);
-    if(!child){setError('المتصفح منع النافذة الجديدة. اسمح بالنوافذ المنبثقة لهذا الموقع.');return;}
+    const w=requested?.width||target.width||1050;
+    const h=requested?.height||target.height||720;
+    const left=target.left===undefined?undefined:
+      target.left+Math.max(0,Math.floor(((target.width||w)-w)/2));
+    const top=target.top===undefined?undefined:
+      target.top+Math.max(0,Math.floor(((target.height||h)-h)/2));
+    const features='popup=yes,width='+w+',height='+h+
+      (left===undefined?'':',left='+left)+
+      (top===undefined?'':',top='+top);
+    const child=window.open(url.toString(),'lobnan-customer-'+session.current,features);
+    if(!child){setError('المتصفح منع فتح الشاشة؛ اسمح بالنوافذ المنبثقة لهذا الموقع.');return;}
     popup.current=child;
     if(!channel.current){
       channel.current=new BroadcastChannel(session.current);
@@ -145,21 +162,19 @@ export const CustomerDisplayControl:React.FC<{
         }
       };
     }
-    setOpened(true);
-    transmit();
-    child.blur();
-    window.focus();
+    setOpened(true);setConfigOpen(false);
+    transmit();child.blur();window.focus();
     window.dispatchEvent(new Event('pos:return-keyboard-focus'));
   };
 
   const close=useCallback(()=>{
     if(desktop)void desktop.closeCustomerDisplay().catch(()=>{});
-    else {
+    else{
       channel.current?.postMessage({type:'close'});
-      if(popup.current && !popup.current.closed)popup.current.close();
+      if(popup.current&&!popup.current.closed)popup.current.close();
       popup.current=null;
     }
-    setOpened(false);
+    setOpened(false);setConfigOpen(false);
     window.dispatchEvent(new Event('pos:return-keyboard-focus'));
   },[desktop]);
 
@@ -167,44 +182,87 @@ export const CustomerDisplayControl:React.FC<{
     if(!opened)return;
     transmit();
     const interval=window.setInterval(transmit,1500);
-    return ()=>window.clearInterval(interval);
+    return()=>window.clearInterval(interval);
   },[opened,snapshot,transmit]);
 
   useEffect(()=>{
-    return ()=>{
+    return()=>{
       if(desktop)void desktop.closeCustomerDisplay().catch(()=>{});
-      else if(popup.current && !popup.current.closed)popup.current.close();
-      channel.current?.close();
-      channel.current=null;
+      else if(popup.current&&!popup.current.closed)popup.current.close();
+      channel.current?.close();channel.current=null;
     };
   },[desktop]);
 
+  const dismissSettings=()=>{
+    if(busy)return;
+    setConfigOpen(false);
+    window.dispatchEvent(new Event('pos:return-keyboard-focus'));
+  };
+  useEffect(()=>{
+    if(!configOpen)return;
+    const onKeyDown=(event:KeyboardEvent)=>{
+      if(event.key==='Escape'&&!busy){
+        event.preventDefault();
+        setConfigOpen(false);
+        window.dispatchEvent(new Event('pos:return-keyboard-focus'));
+      }
+    };
+    window.addEventListener('keydown',onKeyDown);
+    return()=>window.removeEventListener('keydown',onKeyDown);
+  },[configOpen,busy]);
+
   return (
-    <div className="flex items-center gap-1 shrink-0 print:hidden" data-testid="customer-display-controls" dir="rtl">
-      <button type="button" onClick={opened?close:()=>void open()}
+    <div className="relative shrink-0 print:hidden" data-testid="customer-display-controls" dir="rtl">
+      <button type="button" onClick={()=>{
+        if(opened){close();return;}
+        setConfigOpen(previous=>!previous);
+        if(!configOpen)void refreshDisplays();
+      }}
         disabled={busy||(!enabled&&!opened)}
-        className={'flex items-center gap-1 rounded px-2 py-1 text-xs font-black border whitespace-nowrap '+(
-          opened?'bg-rose-700 text-white border-rose-800 hover:bg-rose-800':
-          'bg-sky-700 text-white border-sky-800 hover:bg-sky-800'
-        )}
-        title="شاشة عرض للزبون فقط: الصنف، الكمية، السعر والإجمالي">
-        {opened?<MonitorOff size={16}/>:<Monitor size={16}/>}
+        className={'inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-bold whitespace-nowrap '+
+          (opened?'bg-rose-700 border-rose-800 text-white':'bg-sky-700 border-sky-800 text-white')}
+        aria-expanded={configOpen}
+        aria-label={opened?'إغلاق شاشة الزبون':'تفعيل شاشة الزبون'}>
+        {opened?<MonitorOff size={15}/>:<Monitor size={15}/>}
         {opened?'إغلاق شاشة الزبون':'شاشة الزبون'}
       </button>
-      {!opened&&(
-        <>
-          <select aria-label="اختر شاشة عرض الزبون"
-            className="max-w-[175px] min-w-[105px] rounded border border-sky-300 bg-white px-1 py-1 text-[11px] text-slate-900"
-            value={selected} onChange={e=>setSelected(e.target.value)}>
-            {targets.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}
+      {opened&&<span className="mr-1 text-[10px] font-bold text-emerald-700">● تعمل</span>}
+      {configOpen&&!opened&&createPortal(
+        <div data-testid="customer-display-setup-overlay"
+          className="fixed inset-0 z-[250] flex items-center justify-center bg-slate-950/30 p-3 print:hidden"
+          onMouseDown={event=>{if(event.target===event.currentTarget)dismissSettings();}}>
+          <div role="dialog" aria-modal="true" aria-label="خيارات تفعيل شاشة الزبون"
+            className="w-[360px] max-w-[calc(100vw-1.5rem)] max-h-[90dvh] overflow-y-auto rounded-xl border border-sky-300 bg-white p-3 shadow-2xl"
+            dir="rtl" onMouseDown={event=>event.stopPropagation()}>
+          <div className="mb-2 flex items-center justify-between">
+            <strong className="text-sm text-slate-900">إعداد شاشة الزبون</strong>
+            <button type="button" onClick={dismissSettings} className="rounded p-1 text-slate-700" aria-label="إلغاء"><X size={16}/></button>
+          </div>
+          <label className="mb-1 block text-xs font-bold text-slate-700">أين تظهر؟</label>
+          <div className="mb-2 flex items-center gap-1">
+            <select value={selected} onChange={e=>setSelected(e.target.value)}
+              aria-label="اختر شاشة عرض الزبون"
+              className="w-full min-w-0 rounded-md border border-slate-300 bg-white p-1.5 text-xs text-slate-900">
+              {targets.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}
+            </select>
+            <button type="button" onClick={()=>void refreshDisplays()} disabled={busy} className="rounded-md border border-slate-300 p-1.5 text-slate-700" aria-label="تحديث الشاشات"><RefreshCw size={15}/></button>
+          </div>
+          <label htmlFor="customer-display-resolution" className="mb-1 block text-xs font-bold text-slate-700">الدقة / مقاس نافذة العرض</label>
+          <select id="customer-display-resolution" value={preset} onChange={e=>setPreset(e.target.value)}
+            className="mb-2 w-full rounded-md border border-slate-300 bg-white p-1.5 text-xs text-slate-900">
+            {PRESETS.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
           </select>
-          <button type="button" onClick={()=>void findBrowserDisplays()} disabled={busy}
-            className="rounded border border-slate-300 bg-white p-1 text-sky-800"
-            title="تحديث الشاشات المتصلة"><RefreshCw size={14}/></button>
-        </>
-      )}
-      {opened&&<span className="text-[10px] text-emerald-800 font-bold">● تعمل</span>}
-      {error&&<span role="status" className="max-w-60 text-[10px] text-amber-900 font-bold">{error}</span>}
+          {preset==='custom'&&(
+            <div className="mb-2 flex items-center gap-2">
+              <label className="text-xs text-slate-700">العرض <input aria-label="عرض شاشة الزبون" type="number" min={640} max={3840} value={customWidth} onChange={e=>setCustomWidth(Number(e.target.value))} className="w-24 rounded border border-slate-300 p-1"/></label>
+              <label className="text-xs text-slate-700">الارتفاع <input aria-label="ارتفاع شاشة الزبون" type="number" min={360} max={2160} value={customHeight} onChange={e=>setCustomHeight(Number(e.target.value))} className="w-24 rounded border border-slate-300 p-1"/></label>
+            </div>
+          )}
+          <p className="mb-2 text-[11px] leading-relaxed text-slate-500">يحدد هذا مقاس نافذة العرض، ولا يغيّر دقة الشاشة من إعدادات Windows.</p>
+          {error&&<div role="status" className="mb-2 text-[11px] font-bold text-amber-900">{error}</div>}
+          <button type="button" onClick={()=>void open()} disabled={busy} className="w-full rounded-md bg-emerald-700 px-2 py-2 text-xs font-black text-white hover:bg-emerald-800 disabled:opacity-50">تفعيل العرض الآن</button>
+          </div>
+        </div>,document.body)}
     </div>
   );
 };

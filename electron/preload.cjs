@@ -21,7 +21,7 @@ contextBridge.exposeInMainWorld('electronAPI',{
  },
  openDisplaySettings:()=>ipcRenderer.invoke('lobnan:display-menu'),
  listCustomerDisplays:()=>ipcRenderer.invoke('lobnan:customer-display-list'),
- openCustomerDisplay:(targetId)=>ipcRenderer.invoke('lobnan:customer-display-open',targetId),
+ openCustomerDisplay:(targetId,options=null)=>ipcRenderer.invoke('lobnan:customer-display-open',targetId,options),
  closeCustomerDisplay:()=>ipcRenderer.invoke('lobnan:customer-display-close'),
  updateCustomerDisplay:(snapshot)=>ipcRenderer.invoke('lobnan:customer-display-update',snapshot),
  onCustomerDisplayStatus:(handler)=>{

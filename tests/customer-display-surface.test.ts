@@ -6,11 +6,18 @@ const source=(file:string)=>readFileSync(new URL(file,import.meta.url),'utf8');
 test('cashier LED keeps its original saved position but never becomes draggable',()=>{
  const pos=source('../src/components/PosView.tsx');
  assert.ok(pos.includes('data-testid="pos-fixed-led-total"'));
- assert.ok(pos.includes('className="absolute z-[60]'));
+ assert.ok(pos.includes("embedded?'relative h-full w-full min-h-[100px]"));
+ assert.ok(pos.includes('data-testid="cashier-header-split"'));
+ assert.ok(pos.includes('data-testid="cashier-header-fields"'));
+ assert.ok(pos.includes('data-testid="pos-header-total-fill"'));
+ assert.ok(pos.includes('data-testid="customer-display-below-toolbar"'));
+ assert.ok(pos.includes('<DraggableDigitalDisplay embedded amount={calculatedTotalAmount} />'));
+ assert.ok(pos.includes('!posLayoutConfig.showCustomerHeader && <DraggableDigitalDisplay amount={calculatedTotalAmount} />'));
+ assert.ok(pos.includes('new ResizeObserver(update)'));
  assert.ok(pos.includes("localStorage.getItem('pos_digital_display_state')"));
  assert.ok(!pos.includes('className="fixed left-0 top-0'));
  assert.ok(pos.includes('context.measureText(formatted)'));
- assert.ok(pos.includes('setFontSize(cashierLedTextSize(amount,geometry.width,geometry.height,{'));
+ assert.ok(pos.includes('setFontSize(cashierLedTextSize(amount,frame.width,frame.height,{'));
  assert.ok(pos.includes('fontFamily:ledFontFamily'));
  assert.ok(pos.includes('fontSize,'));
  assert.ok(!pos.includes('onMouseDown={handleMouseDown}'));
@@ -18,6 +25,19 @@ test('cashier LED keeps its original saved position but never becomes draggable'
  assert.ok(pos.includes('<CustomerDisplayControl'));
 });
 
+test('customer screen settings are temporary, overlay the POS, and close after activation',()=>{
+ const control=source('../src/components/pos/CustomerDisplayControl.tsx');
+ assert.ok(control.includes('createPortal('));
+ assert.ok(control.includes('data-testid="customer-display-setup-overlay"'));
+ assert.ok(control.includes('fixed inset-0 z-[250]'));
+ assert.ok(control.includes('role="dialog" aria-modal="true"'));
+ assert.ok(control.includes('setConfigOpen(false)'));
+ assert.ok(control.includes('if(event.key===\'Escape\''));
+ assert.ok(control.includes('onClick={dismissSettings}'));
+ assert.ok(control.includes('onClick={()=>void open()}'));
+ assert.ok(control.includes('document.body)'));
+ assert.ok(!control.includes('absolute left-0 top-full z-[90]'));
+});
 test('the customer page contains no account actions, customer info, or external resources',()=>{
  const page=source('../public/customer-display.html');
  assert.match(page,/<span>الصنف<\/span>/);

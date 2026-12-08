@@ -196,7 +196,7 @@ const getNextSequentialInvoiceNumber = (allInvoices: Invoice[]): string => {
   return String(candidateNum);
 };
 
-const DraggableDigitalDisplay = ({ amount }: {amount:number}) => {
+const DraggableDigitalDisplay = ({ amount,embedded=false }: {amount:number;embedded?:boolean}) => {
   // The reference panel has a persistent physical size (not text-sized).
   // Preserve saved cashier-relative x/y and w/h from the original display.
   // Neither a short 0.00 nor a long invoice total may resize the black panel.
@@ -206,10 +206,27 @@ const DraggableDigitalDisplay = ({ amount }: {amount:number}) => {
     catch { /* first use / damaged old preference */ }
     return cashierLedGeometry(saved,window.innerWidth,window.innerHeight);
   });
+  const containerRef=useRef<HTMLDivElement|null>(null);
+  const [embeddedFrame,setEmbeddedFrame]=useState({width:220,height:110});
+  React.useLayoutEffect(()=>{
+    if(!embedded || !containerRef.current)return;
+    const element=containerRef.current;
+    const update=()=>{
+      const rect=element.getBoundingClientRect();
+      if(rect.width>30&&rect.height>30)
+        setEmbeddedFrame(prev=>prev.width===rect.width&&prev.height===rect.height
+          ?prev:{width:rect.width,height:rect.height});
+    };
+    update();
+    const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(update);
+    observer?.observe(element);
+    return()=>observer?.disconnect();
+  },[embedded]);
+  const frame=embedded?embeddedFrame:geometry;
   const formatted=formatCustomerAmount(amount);
   const ledFontFamily='"Arial Narrow", "Roboto Condensed", Arial, sans-serif';
   const [fontSize,setFontSize]=useState(()=>
-    cashierLedTextSize(amount,geometry.width,geometry.height));
+    cashierLedTextSize(amount,frame.width,frame.height));
   React.useLayoutEffect(()=>{
     // Measure the actual rendered font at 100px instead of guessing widths
     // from character counts. The black panel itself never changes size.
@@ -218,15 +235,16 @@ const DraggableDigitalDisplay = ({ amount }: {amount:number}) => {
     context.font='900 100px '+ledFontFamily;
     const metrics=context.measureText(formatted);
     const inkHeight=metrics.actualBoundingBoxAscent+metrics.actualBoundingBoxDescent;
-    setFontSize(cashierLedTextSize(amount,geometry.width,geometry.height,{
+    setFontSize(cashierLedTextSize(amount,frame.width,frame.height,{
       width:metrics.width,
       height:inkHeight>0?inkHeight:78
     }));
-  },[formatted,amount,geometry.width,geometry.height]);
+  },[formatted,amount,frame.width,frame.height]);
   return (
-    <div role="status" aria-label={'المجموع '+formatted} data-testid="pos-fixed-led-total"
-      className="absolute z-[60] print:hidden pointer-events-none select-none flex items-center justify-center overflow-hidden rounded-lg border-2 border-slate-700 bg-black px-1 shadow-[0_0_15px_rgba(239,68,68,0.4)]"
-      style={{
+    <div ref={containerRef} role="status" aria-label={'المجموع '+formatted} data-testid="pos-fixed-led-total"
+      className={(embedded?'relative h-full w-full min-h-[100px] ':'absolute z-[60] ')+
+        "print:hidden pointer-events-none select-none flex items-center justify-center overflow-hidden rounded-lg border-2 border-slate-700 bg-black px-1 shadow-[0_0_15px_rgba(239,68,68,0.4)]"}
+      style={embedded?{boxSizing:'border-box'}:{
         left:geometry.x,top:geometry.y,
         width:geometry.width,height:geometry.height,
         boxSizing:'border-box'
@@ -4324,7 +4342,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       
       {!posLayoutConfig.showCustomerHeader&&<div className="absolute top-1 left-1 z-20"><CashierOperationButton mode={operation} onCycle={()=>void cycleCashierOperation()} disabled={isPostingCloudInvoice||heldBusy}/>{isReturnOperation&&<select aria-label="الفاتورة الأصلية" className="max-w-[230px] shrink-0 rounded border bg-white p-1" value={returnSourceId} onChange={e=>selectReturnSource(e.target.value)}><option value="">اختر الفاتورة الأصلية</option>{returnSources.map(r=><option key={r.id} value={r.id}>{r.invoiceNumber} — {'customerName' in r?r.customerName:r.supplierName}</option>)}</select>}</div>}
       {/* شاشة رقمية للإجمالي */}
-      <DraggableDigitalDisplay amount={calculatedTotalAmount} />
+      {!posLayoutConfig.showCustomerHeader && <DraggableDigitalDisplay amount={calculatedTotalAmount} />}
       {!posLayoutConfig.showCustomerHeader && (
         <div className="absolute top-1 right-2 z-[75] rounded bg-white/90 p-1 shadow-sm">
           <CustomerDisplayControl lines={activeTableLines} amount={calculatedTotalAmount} currency={activeCurrency.symbol} enabled={operation==='sale'}/>
@@ -4695,12 +4713,13 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
               </button>
             </div>
           )}
+          <div data-testid="cashier-header-split" className="flex w-full min-w-0 items-stretch gap-1" dir="rtl">
+            <div data-testid="cashier-header-fields" className="flex min-w-0 flex-1 flex-col">
           {/* Main Top Header System Strip (أعلى شاشة الكاشير): الفرع | المستخدم | رقم الفاتورة | التاريخ | حالة الفاتورة */}
           <div className="bg-white/90 border border-slate-300 rounded-lg p-1 mb-1 shadow-2xs w-full min-w-0">
             <div className="flex flex-nowrap items-center justify-start gap-1 text-xs w-full min-w-0 overflow-x-auto pb-0.5">
               
               <CashierOperationButton mode={operation} onCycle={()=>void cycleCashierOperation()} disabled={isPostingCloudInvoice||heldBusy}/>
-              <CustomerDisplayControl lines={activeTableLines} amount={calculatedTotalAmount} currency={activeCurrency.symbol} enabled={operation==='sale'}/>
               {isReturnOperation&&<select aria-label="الفاتورة الأصلية" className="max-w-[230px] shrink-0 rounded border bg-white p-1" value={returnSourceId} onChange={e=>selectReturnSource(e.target.value)}><option value="">اختر الفاتورة الأصلية</option>{returnSources.map(r=><option key={r.id} value={r.id}>{r.invoiceNumber} — {'customerName' in r?r.customerName:r.supplierName}</option>)}</select>}
               {/* 1. رقم الفاتورة (تسلسلي موحد غير مكرر لكل حالات الفاتورة يصدر بعد إتمام الحفظ) */}
               <div className="flex items-center gap-1 bg-slate-50 border border-slate-300 rounded-lg px-1.5 py-0.5 shrink-0 whitespace-nowrap">
@@ -5111,6 +5130,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
               </button>
             )}
           </div>
+          <div className="mr-auto shrink-0" data-testid="customer-display-below-toolbar">
+            <CustomerDisplayControl lines={activeTableLines} amount={calculatedTotalAmount} currency={activeCurrency.symbol} enabled={operation==='sale'}/>
+          </div>
         </div>
 
         {/* Sub-tools Toolbar Row: ملاحظات الفاتورة | خدمة التوصيل | يد الباركود | سطر الباركود | كاميرا الباركود | تجميع الكميات | آخر سعر | الأسعار الخاصة */}
@@ -5270,6 +5292,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
             )}
           </div>
         )}
+            </div>
+            <div data-testid="pos-header-total-fill" className="w-[clamp(150px,17vw,280px)] shrink-0 self-stretch min-h-[110px]">
+              <DraggableDigitalDisplay embedded amount={calculatedTotalAmount} />
+            </div>
+          </div>
       </div>
       )}
 
