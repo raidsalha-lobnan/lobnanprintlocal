@@ -37,7 +37,7 @@ import { ItemAutocompleteInput } from './pos/ItemAutocompleteInput';
 import { PosLineThumbnailGallery } from './pos/PosLineThumbnailGallery';
 import {chooseCashierReturnField,cashierReturnAllowed} from '../utils/cashierFocusReturn';
 import { CustomerDisplayControl } from './pos/CustomerDisplayControl';
-import {formatCustomerAmount,cashierLedTextSize} from '../utils/customerDisplayData';
+import {formatCustomerAmount,cashierLedTextSize,cashierLedGeometry} from '../utils/customerDisplayData';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
 import { AutocompleteCombobox, ComboboxOption } from './common/AutocompleteCombobox';
 import { PosFavoritesSidebar } from './pos/PosFavoritesSidebar';
@@ -197,29 +197,30 @@ const getNextSequentialInvoiceNumber = (allInvoices: Invoice[]): string => {
 };
 
 const DraggableDigitalDisplay = ({ amount }: {amount:number}) => {
-  // The original LED was absolutely anchored inside the POS container.
-  // Keep the cashier-relative saved coordinates, but disable drag/resize.
-  const [position] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('pos_digital_display_state') || 'null');
-      const clamp=(value:unknown,limit:number,defaultValue:number)=>
-        typeof value==='number' && Number.isFinite(value)
-          ?Math.max(0,Math.min(value,limit)):defaultValue;
-      return {
-        x:clamp(saved?.x,Math.max(0,window.innerWidth-220),8),
-        y:clamp(saved?.y,Math.max(0,window.innerHeight-75),8)
-      };
-    } catch { return {x:8,y:8}; }
+  // The reference panel has a persistent physical size (not text-sized).
+  // Preserve saved cashier-relative x/y and w/h from the original display.
+  // Neither a short 0.00 nor a long invoice total may resize the black panel.
+  const [geometry] = useState(() => {
+    let saved:unknown=null;
+    try {saved=JSON.parse(localStorage.getItem('pos_digital_display_state')||'null');}
+    catch { /* first use / damaged old preference */ }
+    return cashierLedGeometry(saved,window.innerWidth,window.innerHeight);
   });
   const formatted=formatCustomerAmount(amount);
   return (
     <div role="status" aria-label={'المجموع '+formatted} data-testid="pos-fixed-led-total"
-      className="absolute z-[60] print:hidden pointer-events-none select-none inline-flex items-center justify-center rounded-lg border-2 border-slate-700 bg-black px-3 py-2 shadow-[0_0_15px_rgba(239,68,68,0.4)]"
-      style={{left:position.x,top:position.y,maxWidth:'calc(100vw - 16px)'}} dir="ltr">
-      <span className="font-mono font-black tabular-nums tracking-tighter whitespace-nowrap text-red-500"
-        style={{fontSize:cashierLedTextSize(amount),lineHeight:1.05,textShadow:'0 0 8px rgba(239,68,68,0.75)'}}>
-        {formatted}
-      </span>
+      className="absolute z-[60] print:hidden pointer-events-none select-none flex items-center justify-center overflow-hidden rounded-lg border-2 border-slate-700 bg-black px-2 shadow-[0_0_15px_rgba(239,68,68,0.4)]"
+      style={{
+        left:geometry.x,top:geometry.y,
+        width:geometry.width,height:geometry.height,
+        boxSizing:'border-box'
+      }} dir="ltr">
+      <span className="block w-full text-center font-mono font-black tabular-nums tracking-tighter whitespace-nowrap text-red-500"
+        style={{
+          fontSize:cashierLedTextSize(amount,geometry.width,geometry.height),
+          lineHeight:1.05,
+          textShadow:'0 0 8px rgba(239,68,68,0.75)'
+        }}>{formatted}</span>
     </div>
   );
 };

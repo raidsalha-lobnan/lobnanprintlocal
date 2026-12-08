@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {customerDisplaySnapshot,totalDigitsSize,formatCustomerAmount,cashierLedTextSize} from '../src/utils/customerDisplayData';
+import {customerDisplaySnapshot,totalDigitsSize,formatCustomerAmount,cashierLedTextSize,cashierLedGeometry} from '../src/utils/customerDisplayData';
 
 test('customer display shows only sold items, amounts, and currency',()=>{
  const data=customerDisplaySnapshot([
@@ -31,7 +31,8 @@ test('large totals scale down within a fixed box while short totals are larger',
  assert.equal(totalDigitsSize(100),72);
  assert.ok(totalDigitsSize(679.5)>=totalDigitsSize(12345678.9));
  assert.ok(totalDigitsSize(123456789123.12)<totalDigitsSize(100));
- assert.equal(cashierLedTextSize(679.5),45);
+ assert.ok(cashierLedTextSize(679.5)>=35);
+ assert.ok(cashierLedTextSize(0)>cashierLedTextSize(679.5));
  assert.ok(cashierLedTextSize(123456789123.12)<cashierLedTextSize(679.5));
 });
 
@@ -47,4 +48,32 @@ test('customer-facing snapshot limits long rows and name length',()=>{
  const data=customerDisplaySnapshot(Array.from({length:100},(_,i)=>({id:String(i),itemName:'x'.repeat(200),quantity:1,unitPrice:1,total:1})),100,'₪',true);
  assert.equal(data.items.length,60);
  assert.equal(data.items[0].name.length,140);
+});
+
+test('black cashier box keeps the SAME 176x108 dimensions for 0.00 and 679.50',()=>{
+ const geometry=cashierLedGeometry(null,1516,760);
+ assert.deepEqual(geometry,{x:0,y:0,width:176,height:108});
+ for(const amount of [0,679.50,12345.67,987654321.21]){
+  const unchanged=cashierLedGeometry(null,1516,760);
+  assert.deepEqual(unchanged,geometry);
+  const size=cashierLedTextSize(amount,geometry.width,geometry.height);
+  assert.ok(size>=14&&size<=54);
+ }
+});
+test('last original saved black panel geometry is honored and never resized by shorter totals',()=>{
+ const saved={x:3,y:0,w:176,h:106};
+ const geometry=cashierLedGeometry(saved,1516,760);
+ assert.deepEqual(geometry,{x:3,y:0,width:176,height:106});
+ assert.ok(cashierLedTextSize(0,geometry.width,geometry.height)>
+   cashierLedTextSize(679.50,geometry.width,geometry.height));
+ assert.deepEqual(cashierLedGeometry(saved,1516,760),geometry);
+});
+test('legacy 0.00-sized preferences cannot shrink the black panel into a badge',()=>{
+ const geometry=cashierLedGeometry({x:0,y:0,w:40,h:23},1516,760);
+ assert.ok(geometry.width>=164);
+ assert.ok(geometry.height>=96);
+});
+test('original position stays within viewport after screen resolution changes',()=>{
+ const geometry=cashierLedGeometry({x:1500,y:500,w:200,h:115},900,600);
+ assert.deepEqual(geometry,{x:700,y:485,width:200,height:115});
 });

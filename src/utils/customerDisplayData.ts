@@ -42,10 +42,36 @@ export function totalDigitsSize(amount:number):number {
   if(text.length<=12)return 40;
   return 30;
 }
-/** Readable LED digits that fit naturally without enlarging its black backing. */
-export function cashierLedTextSize(amount:number):number {
+/** The box belongs to the cashier layout, not to the number of digits.
+ * Earlier versions saved {x,y,w,h}; preserve the user's last real box size.
+ * Missing or corrupt dimensions fall back to the black panel in the reference
+ * screenshot (176 × 108 pixels). A previous auto-sized 0.00 must NOT shrink it.
+ */
+export type CashierLedGeometry = {x:number;y:number;width:number;height:number};
+export function cashierLedGeometry(
+  stored:unknown, viewportWidth:number, viewportHeight:number
+):CashierLedGeometry {
+  const obj=(stored&&typeof stored==='object'?stored:{}) as Record<string,unknown>;
+  const bound=(raw:unknown,lo:number,hi:number,otherwise:number)=>{
+    const n=typeof raw==='number'?raw:NaN;
+    return Number.isFinite(n)?Math.round(Math.min(hi,Math.max(lo,n))):otherwise;
+  };
+  const width=bound(obj.w ?? obj.width,164,Math.min(320,Math.max(164,viewportWidth)),176);
+  const height=bound(obj.h ?? obj.height,96,Math.min(150,Math.max(96,viewportHeight)),108);
+  return {
+    x:bound(obj.x,0,Math.max(0,viewportWidth-width),0),
+    y:bound(obj.y,0,Math.max(0,viewportHeight-height),0),
+    width,height
+  };
+}
+
+/** Only the digits change size; the black panel never changes with amounts. */
+export function cashierLedTextSize(amount:number,width=176,height=108):number {
   const length=formatCustomerAmount(amount).length;
-  return Math.max(16,Math.min(45,Math.floor(192/(length*0.56))));
+  const available=Math.max(100,width-26);
+  const fitWidth=Math.floor(available/(Math.max(1,length)*0.65));
+  const fitHeight=Math.floor(Math.max(65,height-18)*0.75);
+  return Math.max(14,Math.min(54,fitWidth,fitHeight));
 }
 export function formatCustomerAmount(value:number):string {
   return money(value).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
