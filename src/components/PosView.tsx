@@ -35,6 +35,8 @@ import { QuickAddPartyModal } from './pos/QuickAddPartyModal';
 import { QuickAddItemModal } from './pos/QuickAddItemModal';
 import { ItemAutocompleteInput } from './pos/ItemAutocompleteInput';
 import { PosLineThumbnailGallery } from './pos/PosLineThumbnailGallery';
+import { CustomerDisplayControl } from './pos/CustomerDisplayControl';
+import {formatCustomerAmount,totalDigitsSize} from '../utils/customerDisplayData';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
 import { AutocompleteCombobox, ComboboxOption } from './common/AutocompleteCombobox';
 import { PosFavoritesSidebar } from './pos/PosFavoritesSidebar';
@@ -193,125 +195,19 @@ const getNextSequentialInvoiceNumber = (allInvoices: Invoice[]): string => {
   return String(candidateNum);
 };
 
-const DraggableDigitalDisplay = ({ amount }: { amount: number }) => {
-  const [position] = useState(() => {
-    const saved = localStorage.getItem('pos_digital_display_state');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch(e) {}
-    }
-    return { x: 8, y: 8, w: 226, h: 113 };
-  });
-
-  const displayRef = useRef<HTMLDivElement>(null);
-  const isDragging = useRef(false);
-  const dragStart = useRef({ x: 0, y: 0, initialX: 0, initialY: 0 });
-
-  useEffect(() => {
-    if (displayRef.current) {
-      displayRef.current.style.left = `${position.x}px`;
-      displayRef.current.style.top = `${position.y}px`;
-      displayRef.current.style.width = `${position.w}px`;
-      displayRef.current.style.height = `${position.h}px`;
-    }
-  }, []);
-
-  const saveState = () => {
-    if (!displayRef.current) return;
-    const newState = {
-      x: displayRef.current.offsetLeft,
-      y: displayRef.current.offsetTop,
-      w: displayRef.current.offsetWidth,
-      h: displayRef.current.offsetHeight,
-    };
-    localStorage.setItem('pos_digital_display_state', JSON.stringify(newState));
-  };
-
-  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const isResizeZone = e.clientY > rect.bottom - 20 && (e.clientX < rect.left + 20 || e.clientX > rect.right - 20);
-    
-    if (isResizeZone) {
-       const handleResizeEnd = () => {
-          saveState();
-          window.removeEventListener('mouseup', handleResizeEnd);
-       };
-       window.addEventListener('mouseup', handleResizeEnd);
-       return;
-    }
-
-    isDragging.current = true;
-    dragStart.current = {
-      x: e.clientX,
-      y: e.clientY,
-      initialX: displayRef.current?.offsetLeft || 0,
-      initialY: displayRef.current?.offsetTop || 0
-    };
-    
-    if (displayRef.current) {
-      displayRef.current.style.cursor = 'grabbing';
-      displayRef.current.style.opacity = '0.9';
-    }
-
-    const handleMouseMove = (ev: MouseEvent) => {
-      if (!isDragging.current || !displayRef.current) return;
-      ev.preventDefault();
-      const dx = ev.clientX - dragStart.current.x;
-      const dy = ev.clientY - dragStart.current.y;
-      
-      const newX = Math.max(0, dragStart.current.initialX + dx);
-      const newY = Math.max(0, dragStart.current.initialY + dy);
-      
-      displayRef.current.style.left = `${newX}px`;
-      displayRef.current.style.top = `${newY}px`;
-    };
-
-    const handleMouseUp = () => {
-      isDragging.current = false;
-      if (displayRef.current) {
-        displayRef.current.style.cursor = 'grab';
-        displayRef.current.style.opacity = '1';
-      }
-      saveState();
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-    };
-
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
-  };
-
+const DraggableDigitalDisplay = ({ amount }: {amount:number}) => {
+  // Fixed to the viewport in the same top-left position as the legacy LED.
+  // Never draggable/resizable: long amounts scale without clipping.
+  const formatted=formatCustomerAmount(amount);
   return (
-    <div 
-      ref={displayRef}
-      onMouseDown={handleMouseDown}
-      className="absolute bg-black border-2 border-slate-700 rounded-lg flex items-center justify-center shadow-[0_0_15px_rgba(239,68,68,0.4)] z-[60] px-2 cursor-grab select-none"
-      style={{ 
-        resize: 'both',
-        overflow: 'hidden',
-        minWidth: '100px',
-        minHeight: '50px'
-      }}
-    >
-      <div className="w-full h-full flex items-center justify-center pointer-events-none">
-        <svg viewBox="0 0 100 40" className="w-full h-full drop-shadow-[0_0_8px_rgba(239,68,68,0.8)]">
-          <text 
-            x="50" 
-            y="28" 
-            textAnchor="middle" 
-            className="fill-red-500 font-black font-mono tabular-nums tracking-tighter"
-            style={{ fontSize: (Number(amount) || 0).toFixed(2).length > 7 ? '22px' : '28px' }}
-          >
-            {(Number(amount) || 0).toFixed(2)}
-          </text>
-        </svg>
-      </div>
-      
-      {/* Icon to indicate dragging capability */}
-      <div className="absolute top-1 left-1 opacity-40 pointer-events-none text-slate-500">
-        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M9 19l3 3 3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg>
-      </div>
+    <div role="status" aria-label={'المجموع '+formatted} data-testid="pos-fixed-led-total"
+      className="fixed left-0 top-0 z-[70] print:hidden flex select-none items-center justify-center overflow-hidden rounded-md border border-slate-700 bg-black shadow-[0_0_17px_rgba(239,68,68,0.42)] pointer-events-none"
+      style={{width:176,height:106}} dir="ltr">
+      <svg viewBox="0 0 300 145" aria-hidden="true" className="h-full w-full drop-shadow-[0_0_9px_rgba(239,68,68,0.75)]" preserveAspectRatio="xMidYMid meet">
+        <text x="150" y="91" textAnchor="middle" fill="#ff3333"
+          fontFamily="Consolas,monospace" fontWeight="900"
+          fontSize={totalDigitsSize(amount)}>{formatted}</text>
+      </svg>
     </div>
   );
 };
@@ -4331,6 +4227,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       {!posLayoutConfig.showCustomerHeader&&<div className="absolute top-1 left-1 z-20"><CashierOperationButton mode={operation} onCycle={()=>void cycleCashierOperation()} disabled={isPostingCloudInvoice||heldBusy}/>{isReturnOperation&&<select aria-label="الفاتورة الأصلية" className="max-w-[230px] shrink-0 rounded border bg-white p-1" value={returnSourceId} onChange={e=>selectReturnSource(e.target.value)}><option value="">اختر الفاتورة الأصلية</option>{returnSources.map(r=><option key={r.id} value={r.id}>{r.invoiceNumber} — {'customerName' in r?r.customerName:r.supplierName}</option>)}</select>}</div>}
       {/* شاشة رقمية للإجمالي */}
       <DraggableDigitalDisplay amount={calculatedTotalAmount} />
+      {!posLayoutConfig.showCustomerHeader && (
+        <div className="absolute top-1 right-2 z-[75] rounded bg-white/90 p-1 shadow-sm">
+          <CustomerDisplayControl lines={activeTableLines} amount={calculatedTotalAmount} currency={activeCurrency.symbol} enabled={operation==='sale'}/>
+        </div>
+      )}
 
       {/* تنبيه: الصنف غير موجود */}
       {barcodeNotFoundAlert && (
@@ -4701,6 +4602,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
             <div className="flex flex-nowrap items-center justify-start gap-1 text-xs w-full min-w-0 overflow-x-auto pb-0.5">
               
               <CashierOperationButton mode={operation} onCycle={()=>void cycleCashierOperation()} disabled={isPostingCloudInvoice||heldBusy}/>
+              <CustomerDisplayControl lines={activeTableLines} amount={calculatedTotalAmount} currency={activeCurrency.symbol} enabled={operation==='sale'}/>
               {isReturnOperation&&<select aria-label="الفاتورة الأصلية" className="max-w-[230px] shrink-0 rounded border bg-white p-1" value={returnSourceId} onChange={e=>selectReturnSource(e.target.value)}><option value="">اختر الفاتورة الأصلية</option>{returnSources.map(r=><option key={r.id} value={r.id}>{r.invoiceNumber} — {'customerName' in r?r.customerName:r.supplierName}</option>)}</select>}
               {/* 1. رقم الفاتورة (تسلسلي موحد غير مكرر لكل حالات الفاتورة يصدر بعد إتمام الحفظ) */}
               <div className="flex items-center gap-1 bg-slate-50 border border-slate-300 rounded-lg px-1.5 py-0.5 shrink-0 whitespace-nowrap">

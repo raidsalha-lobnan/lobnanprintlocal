@@ -20,6 +20,16 @@ contextBridge.exposeInMainWorld('electronAPI',{
   return ()=>ipcRenderer.removeListener('lobnan:window-state',listener);
  },
  openDisplaySettings:()=>ipcRenderer.invoke('lobnan:display-menu'),
+ listCustomerDisplays:()=>ipcRenderer.invoke('lobnan:customer-display-list'),
+ openCustomerDisplay:(targetId)=>ipcRenderer.invoke('lobnan:customer-display-open',targetId),
+ closeCustomerDisplay:()=>ipcRenderer.invoke('lobnan:customer-display-close'),
+ updateCustomerDisplay:(snapshot)=>ipcRenderer.invoke('lobnan:customer-display-update',snapshot),
+ onCustomerDisplayStatus:(handler)=>{
+  if(typeof handler!=='function')throw Error('CUSTOMER_DISPLAY_INVALID_LISTENER');
+  const listener=(_event,data)=>handler(data);
+  ipcRenderer.on('lobnan:customer-display-status',listener);
+  return ()=>ipcRenderer.removeListener('lobnan:customer-display-status',listener);
+ },
  driveReconnectCapability:()=>ipcRenderer.invoke('lobnan:drive-reconnect-capability'),
  startDriveReconnect:(token,email)=>ipcRenderer.invoke('lobnan:drive-reconnect-start',token,email),
  googleOwnerDriveCapability:()=>ipcRenderer.invoke('lobnan:google-owner-direct-capability'),
