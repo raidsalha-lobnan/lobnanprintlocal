@@ -1,0 +1,150 @@
+/**
+ * Paginate employee ledger entries as complete invoice / detail groups.
+ *
+ * The generic A4 paginator sees nested item tables and used to split the
+ * metadata and empty wrapper shells onto separate pages. Employee rows are
+ * grouped here without changing any totals, prices or ledger balances.
+ */
+export async function paginateEmployeeStatementPrint(root: HTMLElement): Promise<number> {
+  const doc = root.ownerDocument;
+  const source = root.querySelector<HTMLTableElement>('table.report-table[data-employee-statement]');
+  if (!source) return 0;
+  if (root.dataset.employeeStatementPaginated === 'true') {
+    return root.querySelectorAll('.report-generic-page').length;
+  }
+  if (!source.tHead || !source.tBodies.length) throw Error('STATEMENT_PRINT_EMPLOYEE_TABLE_INVALID');
+  await Promise.race([
+    doc.fonts?.ready || Promise.resolve(),
+    new Promise<void>(resolve => setTimeout(resolve, 10000))
+  ]);
+  await Promise.all(Array.from(root.querySelectorAll('img')).map(img =>
+    img.decode().catch(() => undefined)
+  ));
+  const wrapper = source.parentElement;
+  const section = wrapper?.parentElement;
+  if (!wrapper || !section) throw Error('STATEMENT_PRINT_EMPLOYEE_STRUCTURE_INVALID');
+  const rootBlocks = Array.from(root.children) as HTMLElement[];
+  const sectionIndex = rootBlocks.indexOf(section);
+  const wrapperIndex = Array.from(section.children).indexOf(wrapper);
+  if (sectionIndex < 0 || wrapperIndex < 0) throw Error('STATEMENT_PRINT_EMPLOYEE_LOCATION_INVALID');
+
+  const intro = [
+    ...rootBlocks.slice(0, sectionIndex),
+    ...Array.from(section.children).slice(0, wrapperIndex)
+  ] as HTMLElement[];
+  const closing = [
+    ...Array.from(section.children).slice(wrapperIndex + 1),
+    ...rootBlocks.slice(sectionIndex + 1)
+  ] as HTMLElement[];
+  const bodyRows = Array.from(source.tBodies).flatMap(body => Array.from(body.rows));
+  const opening = bodyRows.shift();
+  if (!opening) throw Error('STATEMENT_PRINT_EMPLOYEE_OPENING_MISSING');
+
+  // Each main ledger transaction remains attached to its item/payroll details.
+  const groups: HTMLTableRowElement[][] = [];
+  for (const row of bodyRows) {
+    if (row.classList.contains('print-allow-break')) {
+      if (!groups.length) throw Error('STATEMENT_PRINT_EMPLOYEE_ORPHAN_DETAILS');
+      groups[groups.length - 1].push(row);
+    } else {
+      groups.push([row]);
+    }
+  }
+
+  root.replaceChildren();
+  root.classList.add('report-generic-paged');
+  const pages: Array<{ page: HTMLElement; body: HTMLElement; table: HTMLTableElement; hasEntries: boolean }> = [];
+  const mm = 96 / 25.4;
+  const fit = (target: typeof pages[number]) => {
+    const available = (297 - (pages.indexOf(target) === 0 ? 0 : 8) - 16) * mm;
+    return target.body.getBoundingClientRect().height <= available + 0.35;
+  };
+  const newPage = () => {
+    const page = doc.createElement('section');
+    page.className = 'report-generic-page' + (pages.length ? ' report-generic-follow' : ' report-generic-first');
+    page.dir = 'rtl';
+    const body = doc.createElement('div');
+    body.className = 'report-generic-content';
+    page.appendChild(body);
+    const footer = doc.createElement('footer');
+    footer.className = 'report-generic-footer';
+    page.appendChild(footer);
+    root.appendChild(page);
+    if (pages.length === 0) {
+      for (const item of intro) body.appendChild(item.cloneNode(true));
+    }
+    const copyWrap = wrapper.cloneNode(false) as HTMLElement;
+    copyWrap.classList.add('statement-page-table-wrap');
+    const table = source.cloneNode(false) as HTMLTableElement;
+    table.removeAttribute('data-employee-statement');
+    table.appendChild(source.tHead!.cloneNode(true));
+    table.appendChild(doc.createElement('tbody'));
+    copyWrap.appendChild(table);
+    body.appendChild(copyWrap);
+    const record = {page, body, table, hasEntries: false};
+    pages.push(record);
+    return record;
+  };
+  let current = newPage();
+  current.table.tBodies[0].appendChild(opening.cloneNode(true));
+  if (!fit(current)) throw Error('STATEMENT_PRINT_EMPLOYEE_HEADER_TOO_TALL');
+
+  for (const group of groups) {
+    const appendGroup = (target: typeof pages[number]) => {
+      const tbody = doc.createElement('tbody');
+      tbody.className = 'employee-statement-transaction';
+      for (const row of group) tbody.appendChild(row.cloneNode(true));
+      target.table.appendChild(tbody);
+      if (fit(target)) return true;
+      tbody.remove();
+      return false;
+    };
+    if (!appendGroup(current)) {
+      if (!current.hasEntries && pages.length === 1) {
+        throw Error('STATEMENT_PRINT_FIRST_TRANSACTION_TOO_TALL');
+      }
+      current = newPage();
+      if (!appendGroup(current)) throw Error('STATEMENT_PRINT_TRANSACTION_TOO_TALL');
+    }
+    current.hasEntries = true;
+  }
+  if (source.tFoot) {
+    const tail = source.tFoot.cloneNode(true) as HTMLTableSectionElement;
+    current.table.appendChild(tail);
+    if (!fit(current)) {
+      tail.remove();
+      current = newPage();
+      current.table.appendChild(source.tFoot.cloneNode(true));
+      if (!fit(current)) throw Error('STATEMENT_PRINT_FINAL_BLOCK_TOO_TALL');
+    }
+  }
+  for (const block of closing) {
+    const copy = block.cloneNode(true) as HTMLElement;
+    current.body.appendChild(copy);
+    if (!fit(current)) {
+      copy.remove();
+      current = newPage();
+      current.body.appendChild(copy);
+      if (!fit(current)) throw Error('STATEMENT_PRINT_FINAL_BLOCK_TOO_TALL');
+    }
+  }
+
+  // Prevent missing or duplicated ledger entries and empty physical pages.
+  const sourceEntryRows = groups.reduce((total, rows) => total + rows.length, 0);
+  const printedEntryRows = root.querySelectorAll('.employee-statement-transaction > tr').length;
+  if (sourceEntryRows !== printedEntryRows ||
+      root.querySelectorAll('.report-generic-page .report-table tfoot').length !== (source.tFoot ? 1 : 0)) {
+    throw Error('STATEMENT_PRINT_EMPLOYEE_ROW_MISMATCH');
+  }
+  for (const page of pages) {
+    if (!fit(page)) throw Error('STATEMENT_PRINT_EMPLOYEE_PAGE_OVERFLOW');
+    if (!page.body.textContent?.trim()) throw Error('STATEMENT_PRINT_EMPLOYEE_EMPTY_PAGE');
+  }
+  for (let i = 0; i < pages.length; i++) {
+    const label = doc.createElement('span');
+    label.textContent = 'صفحة ' + (i + 1) + ' من ' + pages.length;
+    pages[i].page.querySelector('.report-generic-footer')!.appendChild(label);
+  }
+  root.dataset.employeeStatementPaginated = 'true';
+  return pages.length;
+}

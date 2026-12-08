@@ -34,6 +34,7 @@ import { ItemSearchModal } from './pos/ItemSearchModal';
 import { QuickAddPartyModal } from './pos/QuickAddPartyModal';
 import { QuickAddItemModal } from './pos/QuickAddItemModal';
 import { ItemAutocompleteInput } from './pos/ItemAutocompleteInput';
+import { PosLineThumbnailGallery } from './pos/PosLineThumbnailGallery';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
 import { AutocompleteCombobox, ComboboxOption } from './common/AutocompleteCombobox';
 import { PosFavoritesSidebar } from './pos/PosFavoritesSidebar';
@@ -811,6 +812,13 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     return savedPosDraft.activeRowId || null;
   });
   const [activeLineForAttachments, setActiveLineForAttachments] = useState<PosTableLine | null>(null);
+  const [closedGalleryLineId, setClosedGalleryLineId] = useState<string | null>(null);
+  const galleryLine = tableLines.find(line => line.id === activeRowId);
+  const galleryImages = useMemo(
+    () => parseThumbnails(galleryLine?.imageThumbnail).filter((image): image is string => typeof image === 'string' && image.trim().length > 0),
+    [galleryLine?.imageThumbnail]
+  );
+  useEffect(() => { setClosedGalleryLineId(null); }, [activeRowId]);
 
   // 1. Cash Payment State (المبلغ، العملة، سعر الصرف، الصندوق)
   const [cashAmountInput, setCashAmountInput] = useState<string>(() => {
@@ -5494,7 +5502,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                   return (
                     <tr
                       key={`pos-line-${line.id || idx}-${idx}`}
-                      onClick={() => setActiveRowId(line.id)}
+                      onClick={() => { setActiveRowId(line.id); setClosedGalleryLineId(null); }}
                       className={`transition-colors ${
                         isActive ? 'bg-[#ebf4ff] font-semibold active-row' : 'hover:bg-slate-50'
                       }`}
@@ -6118,6 +6126,16 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
               <span>اضغط هنا لإضافة صنف جديد إلى جدول الفاتورة</span>
             </div>
           </div>
+
+          {/* Show a read-only gallery only while a line with thumbnail images is selected. */}
+          {galleryLine && galleryImages.length > 0 && closedGalleryLineId !== galleryLine.id && (
+            <PosLineThumbnailGallery
+              key={galleryLine.id}
+              itemName={galleryLine.itemName}
+              images={galleryImages}
+              onClose={() => setClosedGalleryLineId(galleryLine.id)}
+            />
+          )}
 
           {/* Table Summary Footer: عدد الأصناف - إجمالي القطع - الإجمالي - الخصم - الإضافي - الضريبة - المدفوع - المتبقي - سطر جديد */}
           {posLayoutConfig.showTableStatsFooter && (

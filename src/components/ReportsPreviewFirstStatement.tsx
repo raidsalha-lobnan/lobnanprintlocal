@@ -2,6 +2,7 @@ import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react
 import {createPortal} from 'react-dom';
 import {ChevronLeft,ChevronRight,ChevronsLeft,ChevronsRight,ZoomIn,ZoomOut,LoaderCircle} from 'lucide-react';
 import {paginatePartyStatementPrint} from '../utils/paginatePartyStatementPrint';
+import {paginateEmployeeStatementPrint} from '../utils/paginateEmployeeStatementPrint';
 import {paginateGenericA4Report} from '../utils/paginateGenericA4Report';
 import {waitForStatementPrintPhotos} from '../utils/statementPrintReadiness';
 
@@ -96,6 +97,8 @@ export const ReportsPreviewFirstStatement:React.FC<Props>=({reportKey,children,o
           let number=1;
           if(clone.querySelector('table.report-table[data-statement-opening-balance]')){
             number=await paginatePartyStatementPrint(clone);
+          }else if(clone.querySelector('table.report-table[data-employee-statement]')){
+            number=await paginateEmployeeStatementPrint(clone);
           }else{
             // Other accounting reports are split into explicit A4 HTML sheets
             // rather than rendering a PDF and re-displaying its pages.
