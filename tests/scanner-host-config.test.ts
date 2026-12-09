@@ -82,7 +82,7 @@ test('accepts production Vite scanner with a hashed main entry, not just barcode
     (await verifyScannerHost('https://new-scanner.example.com',mockFetch(mixed).fetcher)).reason,
     'SCANNER_HOST_ACCOUNTING_APP'
   );
-  const withoutScript=built.replace(/<script[^>]*><\\/script>/g,'');
+  const withoutScript=built.replaceAll('type="module"','type="text/plain"');
   assert.equal(
     (await verifyScannerHost('https://new-scanner.example.com',mockFetch(withoutScript).fetcher)).reason,
     'SCANNER_HOST_ACCOUNTING_APP'
