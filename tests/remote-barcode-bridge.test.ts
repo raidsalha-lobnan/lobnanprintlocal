@@ -19,8 +19,9 @@ test('phone scanner is a public Vite entry isolated from accounting and login',(
 test('cashier can pair phone by short-lived QR without sharing its auth token',()=>{
   const hub=source('src/components/pos/RemoteBarcodeHub.tsx');
   assert.match(hub,/QRCode\.toDataURL/);
-  assert.match(hub,/barcode-remote\.html#/);
-  assert.match(hub,/pair:session\.pairCode/);
+  assert.match(hub,/scannerPairLink\(scannerOrigin,session\.pairCode,publicSyncApiUrl\(\)\)/);
+  assert.match(hub,/findVerifiedScannerHost\(candidates\)/);
+  assert.match(hub,/scannerCheck==='verified'/);
   assert.match(hub,/getCurrentSessionToken\(\)/);
   assert.match(hub,/owner\/[']/);
   assert.match(hub,/MAX_SEEN/);

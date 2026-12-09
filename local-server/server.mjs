@@ -387,7 +387,19 @@ const srv=http.createServer(async(req,res)=>{
         const data=await parseBody(req,22000);
         const id=data?.sessionId;
         let result;
-        if(route==='start')result=remoteBarcodeRelay.start(user.id);
+        if(route==='start')result={
+          ...remoteBarcodeRelay.start(user.id),
+          // Account-authorized deployment origins are suggestions, never proof
+          // that the standalone camera page is installed there. Client probes
+          // each one before exposing any QR pairing capability.
+          scannerOrigins:[...allowedOrigins].filter(origin=>{
+            try{
+              const url=new URL(origin);
+              return url.protocol==='https:'&&url.origin===origin&&
+                !url.username&&!url.password&&url.pathname==='/';
+            }catch{return false;}
+          })
+        };
         else if(route==='refresh')result=remoteBarcodeRelay.refresh(user.id,id);
         else if(route==='close')result=remoteBarcodeRelay.close(user.id,id);
         else if(route==='revoke')result=remoteBarcodeRelay.revoke(user.id,id,data?.deviceId);

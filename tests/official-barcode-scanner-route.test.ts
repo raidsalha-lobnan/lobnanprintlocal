@@ -3,32 +3,50 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const source=(p:string)=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
-const OFFICIAL='https://lobnanprintlocal.vercel.app';
 
-test('phone pairing QR points to the single official Vercel domain',()=>{
+test('scanner QR resolves a verified HTTPS deployment instead of fixed links',()=>{
   const hub=source('src/components/pos/RemoteBarcodeHub.tsx');
-  assert.ok(hub.includes("const PUBLIC_APP='"+OFFICIAL+"'"));
-  assert.ok(hub.includes('const localAppOrigin=()=>PUBLIC_APP;'));
-  assert.ok(hub.includes("return localAppOrigin()+'/barcode-remote.html#'+fragment.toString();"));
-  assert.ok(!hub.includes('VITE_PUBLIC_SCANNER_ORIGIN'));
+  assert.ok(hub.includes('findVerifiedScannerHost(candidates)'));
+  assert.ok(hub.includes('scannerPairLink(scannerOrigin,session.pairCode,publicSyncApiUrl())'));
+  assert.ok(hub.includes('setScannerOrigin(verified.origin)'));
+  assert.ok(hub.includes("scannerCheck==='verified'"));
+  assert.ok(hub.includes('remote-scanner-origin'));
+  assert.ok(hub.includes('verifyAndSaveScannerOrigin()'));
+  assert.ok(hub.includes("setSuggestedOrigins(servers)"));
+  assert.ok(hub.includes('servers.length===1?servers:[]'));
+  assert.ok(!hub.includes("const PUBLIC_APP="));
+  assert.ok(!hub.includes("const localAppOrigin=()=>PUBLIC_APP;"));
 });
 
-test('Vercel serves the isolated scanner page instead of the accounting SPA',()=>{
-  const cfg=JSON.parse(source('vercel.json'));
-  const rewrites=cfg.rewrites;
-  const alias=rewrites.findIndex((r:{source:string})=>r.source==='/barcode-scanner');
-  const fallback=rewrites.findIndex((r:{source:string})=>r.source==='/(.*)');
-  assert.ok(alias>=0 && fallback>alias);
-  assert.equal(rewrites[alias].destination,'/barcode-remote.html');
-  assert.equal(rewrites[fallback].destination,'/index.html');
+test('scanner is built as its own page with CORS headers for HTTPS validation',()=>{
+  const vercel=JSON.parse(source('vercel.json'));
+  const alias=vercel.rewrites.findIndex((x:{source:string})=>x.source==='/barcode-scanner');
+  const fallback=vercel.rewrites.findIndex((x:{source:string})=>x.source==='/(.*)');
+  assert.ok(alias>=0 && alias<fallback);
+  assert.equal(vercel.rewrites[alias].destination,'/barcode-remote.html');
+  const headers=vercel.headers.find((x:{source:string})=>x.source==='/barcode-remote.html')?.headers;
+  assert.ok(headers?.some((x:{key:string,value:string})=>x.key==='Access-Control-Allow-Origin' && x.value==='*'));
   assert.match(source('barcode-remote.html'),/id="remote-barcode-root"/);
   assert.match(source('vite.config.ts'),/barcodeRemote:path.resolve\(__dirname,'barcode-remote.html'\)/);
 });
 
-test('QR token remains in fragment, never in a browser query or login URL',()=>{
-  const hub=source('src/components/pos/RemoteBarcodeHub.tsx');
+test('backend suggests only HTTPS CORS-authorized origins to authenticated cashiers',()=>{
+  const api=source('local-server/server.mjs');
+  assert.match(api,/scannerOrigins:\[\.\.\.allowedOrigins\]\.filter/);
+  assert.match(api,/BARCODE_OWNER_PERMISSION_DENIED/);
+  assert.match(api,/remoteBarcodeRelay\.start\(user.id\)/);
+});
+
+test('deployment checks are configurable and no longer pin one website',()=>{
+  const workflow=source('.github/workflows/official-scanner-deployment.yml');
+  assert.ok(workflow.includes('SCANNER_PRODUCTION_ORIGIN'));
+  assert.ok(workflow.includes('inputs.scanner_origin'));
+  assert.ok(!workflow.includes('lobnanprintlocal.vercel.app'));
+  assert.ok(workflow.includes('id="remote-barcode-root"'));
+});
+
+test('QR pairing token is in the fragment and wiped when the phone joins',()=>{
   const scanner=source('src/remoteBarcode/main.tsx');
-  assert.ok(hub.includes("'/barcode-remote.html#'"));
   assert.ok(scanner.includes("location.hash.replace(/^#/,''"));
   assert.ok(scanner.includes("history.replaceState(null,'',location.pathname+location.search)"));
 });
