@@ -35,7 +35,7 @@ The workflow publishes a **clearly labeled prerelease test APK** when it runs on
 `main`, without treating the test package as an approved production release.
 Its download URL is:
 
-`https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/download/scanner-android-test-v1.0.0/LobnanScanner-Android-TEST-1.0.0.apk`
+`https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/download/scanner-android-test-v1.0.1/LobnanScanner-Android-TEST-1.0.1.apk`
 
 The scanner web page checks that this test asset actually exists before
 showing an Android direct-download button. Do not use the test app for real
@@ -69,7 +69,7 @@ Android reject in-place installation over a previous version.
 Once the four secrets exist, run GitHub Actions
 **Android phone scanner APK → Run workflow** on `main` to create:
 
-`https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/download/scanner-android-v1.0.0/Lobnan-Barcode-Scanner-1.0.0.apk`
+`https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/download/scanner-android-v1.0.1/Lobnan-Barcode-Scanner-1.0.1.apk`
 
 **Do not link this URL to users until the signed release asset actually
 exists and its signing/sha256 checks have passed.** No signed release is
@@ -91,3 +91,19 @@ The app uses `allowBackup=false` and excludes app data from system/cloud
 backup because the local encrypted/account-scoped scanner token and pending
 barcode readings must remain on the handset. It never exposes PostgreSQL
 directly to the network.
+
+## Android 15 status-bar safety
+
+Version **1.0.1** reserves native safe-area insets for the notification/status bar,
+landscape cutouts, navigation bar and on-screen keyboard. The scanner toolbar
+and WebView are placed *inside* the unobscured area on Android 11+; Android
+7-10 use the platform's default decor fitting. This is compiled and checked
+by the Android APK GitHub Actions job, but should also be visually checked
+on a real Android 15 handset and a notched device.
+
+**Test app signing:** CI debug APKs are signed with ephemeral debug keys.
+Android may refuse to install v1.0.1 over v1.0.0; if that happens, first
+review or export any unsent scan readings, then uninstall the older test
+application and reinstall, and re-pair via QR. This test build is not an
+in-place update guarantee. The production version still requires a permanent
+private signing key.
