@@ -253,14 +253,71 @@ export async function paginatePartyStatementPrint(root: HTMLElement): Promise<nu
     finalBlocks.push(last);
   }
   finalBlocks.push(...after);
-  for(const block of finalBlocks){
-    p.body.appendChild(block);
-    if(!hasRoom(p)){
-      block.remove();
-      p=newPage();
-      p.body.appendChild(block);
-      if(!hasRoom(p))throw Error('STATEMENT_PRINT_FINAL_BLOCK_TOO_TALL');
+  // Treat the statement totals, amount in words, stamp and signature as one
+  // closing unit. Never ship the stamp alone to an otherwise empty A4 sheet.
+  const ending=doc.createElement('div');
+  ending.className='statement-closing-blocks';
+  ending.dataset.reportClosing='true';
+  for(const block of finalBlocks)ending.appendChild(block);
+  p.body.appendChild(ending);
+  if(!hasRoom(p)){
+    ending.remove();
+    const previous=p;
+    p=newPage();
+    // If this needs a new sheet, carry the final unsplit transaction with it
+    // so the last page contains real statement content as well as approval.
+    // Do not move an invoice fragment: its reference and totals must stay in order.
+    const bodies=Array.from(previous.table.tBodies).filter(x=>
+      x.classList.contains('statement-page-transaction'));
+    const last=bodies.at(-1);
+    const mayMove=Boolean(last&&bodies.length>1&&
+      !last!.hasAttribute('data-statement-invoice-part')&&
+      last!.querySelector('tr[data-statement-transaction]'));
+    if(mayMove&&last){
+      p.table.appendChild(last);
+      p.body.appendChild(ending);
+      if(!hasRoom(p)){
+        ending.remove();
+        previous.table.appendChild(last);
+      }else{
+        p.hasTransaction=true;
+      }
     }
+    if(!ending.parentElement){
+      p.body.appendChild(ending);
+      if(!hasRoom(p)){
+        ending.remove();
+        // Extremely tall custom conclusions still paginate block by block;
+        // never crop signatures or discard any final content.
+        for(const block of finalBlocks){
+          p.body.appendChild(block);
+          if(!hasRoom(p)){
+            block.remove();
+            if(p.body.children.length<=1)
+              throw Error('STATEMENT_PRINT_FINAL_BLOCK_TOO_TALL');
+            p=newPage();
+            p.body.appendChild(block);
+            if(!hasRoom(p))throw Error('STATEMENT_PRINT_FINAL_BLOCK_TOO_TALL');
+          }
+        }
+      }
+    }
+  }
+  // Recompute page-local ledger totals after moving the final transaction.
+  // This changes visual pagination only; transaction rows are never duplicated.
+  let carried=openingBalance;
+  for(const page of pages){
+    const rows=Array.from(page.table.querySelectorAll<HTMLTableRowElement>(
+      'tr[data-statement-transaction]'));
+    page.debit=rows.reduce((sum,row)=>sum+Number(row.dataset.statementDebit||0),0);
+    page.credit=rows.reduce((sum,row)=>sum+Number(row.dataset.statementCredit||0),0);
+    if(rows.length)carried=Number(rows.at(-1)!.dataset.statementBalance);
+    page.balance=carried;
+  }
+  const terminal=pages.at(-1);
+  if(terminal&&!terminal.table.querySelector('tr[data-statement-transaction]')&&
+     !terminal.table.querySelector('tr[data-statement-continuation]')){
+    terminal.body.querySelector('.statement-page-table-wrap')?.remove();
   }
   const fixed=(n:number)=>Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
   for(let i=0;i<pages.length;i++){
