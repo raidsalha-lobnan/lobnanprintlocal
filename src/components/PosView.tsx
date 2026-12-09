@@ -19,6 +19,7 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import { MobilePosView } from './pos/MobilePosView';
 import { InventoryItem, PaymentMethod, Invoice, InvoiceItem, Party } from '../types';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
+import { RemoteBarcodeHub } from './pos/RemoteBarcodeHub';
 import { CalculatorModal } from './pos/CalculatorModal';
 import { PriceEditModal } from './pos/PriceEditModal';
 import { CustomerLedgerModal } from './pos/CustomerLedgerModal';
@@ -5229,6 +5230,33 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                 <Camera className={`w-5 h-5 ${isInlineCameraOpen ? 'text-emerald-300 animate-pulse' : 'text-blue-600'}`} />
                 {isInlineCameraOpen && <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping mr-1" />}
               </button>
+              <RemoteBarcodeHub
+                enabled={hasPermission('add') && operation==='sale' &&
+                  !isPostingCloudInvoice && !heldBusy && !posSaveUiInFlightRef.current &&
+                  !isDailyInvoicesOpen && !newInvoiceConfirmation && !leaveTargetTab &&
+                  !selectedInvoiceForPrint && !isItemSearchOpen &&
+                  !editingPosInvoiceId && !currentEditingInvoiceIdRef.current}
+                onScan={(code) => {
+                  const barcode=code.trim();
+                  if(!barcode||!hasPermission('add')||operation!=='sale'||
+                     isPostingCloudInvoice||posSaveUiInFlightRef.current||heldBusy||
+                     isDailyInvoicesOpen||newInvoiceConfirmation||leaveTargetTab||
+                     selectedInvoiceForPrint||isItemSearchOpen||editingPosInvoiceId||
+                     currentEditingInvoiceIdRef.current)
+                    return {ok:false,error:'الكاشير غير جاهز لاستقبال البنود.'};
+                  const item=inventory.find(i=>matchItemByBarcode(i,barcode));
+                  if(!item){
+                    setBarcodeNotFoundAlert(barcode);
+                    posSound.error();
+                    return {ok:false,error:'BARCODE_NOT_FOUND'};
+                  }
+                  // Reuse the same trusted add-to-current-sale path as the
+                  // USB scanner. The phone never modifies prices or posts.
+                  handleAddItemToTable(item);
+                  setBarcodeNotFoundAlert(null);
+                  return {ok:true,itemName:item.name};
+                }}
+              />
 
               {/* تجميع الكميات */}
               <label title="يجمع الإضافات القادمة للصنف نفسه فقط عند تطابق السعر والوحدة والمقاسات والتفاصيل. إلغاء الخيار ينشئ بندًا مستقلًا، ولا يغيّر السطور السابقة."
