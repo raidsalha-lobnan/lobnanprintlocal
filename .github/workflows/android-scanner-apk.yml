@@ -1,0 +1,108 @@
+name: Android phone scanner APK
+
+on:
+  pull_request:
+    paths:
+      - 'android-scanner/**'
+      - '.github/workflows/android-scanner-apk.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'android-scanner/**'
+      - '.github/workflows/android-scanner-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-apk:
+    name: Compile and verify test APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Compile APK with native camera and HTTPS WebView
+        working-directory: android-scanner
+        run: gradle --no-daemon --console plain :app:assembleDebug
+      - name: Verify debug APK format and signing
+        run: |
+          apk="android-scanner/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | head -n 12
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lobnan-scanner-android-test-apk
+          path: android-scanner/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+
+  publish-signed-release:
+    name: Publish signed official APK
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: verify-apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      KEYSTORE_B64: ${{ secrets.LOBNAN_ANDROID_KEYSTORE_BASE64 }}
+      STORE_PASSWORD: ${{ secrets.LOBNAN_ANDROID_STORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.LOBNAN_ANDROID_KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.LOBNAN_ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fail closed unless permanent signing secrets are configured
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Configure four Android signing secrets before publishing any APK."
+            exit 1
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Decode private keystore into ephemeral runner storage
+        run: |
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/lobnan-scanner-release.jks"
+          test -s "$RUNNER_TEMP/lobnan-scanner-release.jks"
+      - name: Build signed production APK
+        working-directory: android-scanner
+        env:
+          LOBNAN_ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/lobnan-scanner-release.jks
+          LOBNAN_ANDROID_STORE_PASSWORD: ${{ env.STORE_PASSWORD }}
+          LOBNAN_ANDROID_KEY_ALIAS: ${{ env.KEY_ALIAS }}
+          LOBNAN_ANDROID_KEY_PASSWORD: ${{ env.KEY_PASSWORD }}
+        run: gradle --no-daemon --console plain :app:assembleRelease
+      - name: Verify release signing and prepare download
+        run: |
+          set -eu
+          apk="android-scanner/app/build/outputs/apk/release/app-release.apk"
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
+          mkdir -p published
+          cp "$apk" published/Lobnan-Barcode-Scanner-1.0.0.apk
+          sha256sum published/Lobnan-Barcode-Scanner-1.0.0.apk > published/SHA256SUMS
+      - name: Publish direct APK on GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="scanner-android-v1.0.0"
+          gh release create "$tag" published/Lobnan-Barcode-Scanner-1.0.0.apk published/SHA256SUMS \
+            --title "Lobnan Barcode Scanner Android v1.0.0" \
+            --notes "Official signed barcode-only Android scanner. Android confirms installation. Pair this app once with the cashier QR; the WebView has separate local storage from Chrome." \
+            --target "$GITHUB_SHA"
