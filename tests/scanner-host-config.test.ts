@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   normalizeScannerOrigin,scannerOriginCandidates,scannerHostPage,
-  scannerPairLink,verifyScannerHost,findVerifiedScannerHost,scannerHostAuthorizedByServer
+  scannerPairLink,verifyScannerHost,findVerifiedScannerHost,scannerHostAuthorizedByServer,scannerAutoCandidates
 } from '../src/utils/scannerHostConfig';
 
 const goodHtml='<!doctype html><html><body><div id="remote-barcode-root"></div><script type="module" src="/assets/barcodeRemote-Ab12c.js"></script></body></html>';
@@ -98,4 +98,37 @@ test('server origin authorization blocks an unapproved host even if HTML is vali
   assert.equal(scannerHostAuthorizedByServer('http://new.example.com',[
     'https://new.example.com'
   ]),false);
+});
+
+
+test('desktop discovers the published origin from approved API domains without requiring manual entry',()=>{
+  const approved=['https://published.example.com','https://preview.example.com'];
+  assert.deepEqual(scannerAutoCandidates({
+    saved:'',current:'',configured:'',serverOrigins:approved
+  }),approved);
+  assert.deepEqual(scannerAutoCandidates({
+    saved:'',current:'',configured:'https://old-build.example.com',
+    serverPreferred:'https://preview.example.com',
+    serverOrigins:approved
+  }),['https://preview.example.com','https://published.example.com']);
+  assert.deepEqual(scannerAutoCandidates({
+    saved:'https://published.example.com',
+    current:'',
+    configured:'https://preview.example.com',
+    serverPreferred:'https://preview.example.com',
+    serverOrigins:approved
+  }),['https://published.example.com','https://preview.example.com']);
+});
+
+test('API-provided allowlist cannot redirect Windows to a deployment not approved by the server',()=>{
+  assert.deepEqual(scannerAutoCandidates({
+    current:'',saved:'https://unapproved.example.org',
+    configured:'https://configured.example.org',
+    serverPreferred:'https://unapproved.example.org',
+    serverOrigins:['https://approved.example.net']
+  }),['https://approved.example.net']);
+  assert.deepEqual(scannerAutoCandidates({
+    current:'',saved:'',
+    configured:'https://build-default.example.org'
+  }),['https://build-default.example.org']);
 });

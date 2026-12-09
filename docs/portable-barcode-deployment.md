@@ -14,10 +14,12 @@ cashier and mobile scanner without a code edit.
 3. An optional build configuration `VITE_PUBLIC_SCANNER_ORIGIN` may supply a
    trusted origin for the Windows `file://` client or a kiosk installation.
 4. The authenticated API's `/api/v1/barcode-bridge/owner/start` response
-   suggests `scannerOrigins` from `SYNC_ALLOWED_ORIGINS`. The browser
-   auto-selects from these only when there is a single candidate; otherwise
-   the cashier must choose. The list is not treated as proof that the scanner
-   page is installed.
+   suggests `scannerOrigins` from `SYNC_ALLOWED_ORIGINS`, plus a
+   `scannerPreferredOrigin` from `SYNC_PUBLIC_SCANNER_ORIGIN` if explicitly
+   configured, or the first approved HTTPS origin by default. The Windows
+   client automatically tries the published approved sites in priority order,
+   without asking users to type a URL. Every candidate is verified before
+   QR pairing; an origin merely being allowlisted is not sufficient.
 5. Every candidate must pass an anonymous CORS GET to
    `/barcode-remote.html?scanner-check=1`. The response must be HTTP 200
    text/html and contain the actual Vite scanner entrypoint and
@@ -54,15 +56,21 @@ If the Windows client was already installed, a new scanner site can be verified
 from its cashier UI without rebuilding that Windows binary, provided the
 already configured API remains reachable and its CORS rules permit that site.
 For automatic discovery from API-authorized origins, deploy the API update
-which adds the optional `scannerOrigins` field.
+which adds optional `scannerOrigins` and `scannerPreferredOrigin`. Until
+then, the Windows release gets its deployment-time starter URL from
+`SCANNER_PRODUCTION_ORIGIN` (the installer build variable). This is not a
+runtime source-code constant.
 
 ## Failure handling
 - `SCANNER_HOST_ACCOUNTING_APP`: site returns the normal accounting
   `index.html` instead of the scanner; publish the missing static page.
 - `SCANNER_HOST_FETCH_UNAVAILABLE`: check HTTPS, connectivity and CORS
   header on the public scanner HTML. Do not publish a QR without verification.
-- Multiple API-approved sites: manually choose the intended project. Do not
-  silently send a phone to an alternative production/staging domain.
+- Multiple API-approved sites: the approved primary site is tried first,
+  followed by other explicitly allowlisted sites if the primary scanner page
+  is not serving correctly. Configure `SYNC_PUBLIC_SCANNER_ORIGIN` on the API
+  to select a different primary domain. The cashier always displays the
+  verified QR destination and permits an operator override.
 - A verified page can still have an offline backend; phone join and a
   real barcode scan require a separately operating, authorized API relay.
 

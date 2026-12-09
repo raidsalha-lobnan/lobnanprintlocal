@@ -61,6 +61,10 @@ jobs:
           VITE_SYNC_LOGIN_MODE: 'users'
           VITE_SYNC_BACKEND: 'local-postgres'
           VITE_PUBLIC_SYNC_API_URL: 'https://lobnan-api.shares.zrok.io'
+          # This is a deploy-time default, NOT a hardcoded runtime host.
+          # Change SCANNER_PRODUCTION_ORIGIN to move to another approved site.
+          # Operators may also override/verify it inside the Windows app.
+          VITE_PUBLIC_SCANNER_ORIGIN: ${{ vars.SCANNER_PRODUCTION_ORIGIN || 'https://lobnanprintlocal.vercel.app' }}
       - name: Build matching Telegram report runtime and smoke-test real PDF output
         shell: pwsh
         run: |
