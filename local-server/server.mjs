@@ -296,10 +296,12 @@ const srv=http.createServer(async(req,res)=>{
         result={...joined,...trusted};
       }
       else if(path==='/api/v1/barcode-bridge/device/resume'){
+        // Several trusted phones can share the same store router/public IP.
         const ip=String(req.socket.remoteAddress||'unknown');
-        const now=Date.now(),state=barcodeResumeAttempts.get(ip);
-        if(!state||now-state.started>60000)barcodeResumeAttempts.set(ip,{started:now,count:1});
-        else if(++state.count>30)throw new InputError('BARCODE_RESUME_RATE_LIMIT',429);
+        const rateKey=ip+':'+String(body?.trustedDeviceId||'').slice(0,100);
+        const now=Date.now(),state=barcodeResumeAttempts.get(rateKey);
+        if(!state||now-state.started>60000)barcodeResumeAttempts.set(rateKey,{started:now,count:1});
+        else if(++state.count>20)throw new InputError('BARCODE_RESUME_RATE_LIMIT',429);
         if(barcodeResumeAttempts.size>5000)barcodeResumeAttempts.clear();
         const trusted=await trustedBarcodeDevices.authenticate(body?.trustedDeviceId,body?.trustedDeviceToken);
         result=remoteBarcodeRelay.attachTrusted(trusted.owner_id,trusted.device_id,trusted.label);
