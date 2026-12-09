@@ -26,6 +26,7 @@ import {InputError} from './sync-domain.mjs';
 import {stageSyncPart,commitSyncParts} from './chunked-sync-ingest.mjs';
 import {listHeldPosInvoices,storeHeldPosInvoice,deleteHeldPosInvoice} from './held-pos-invoices.mjs';
 import {UserAuth,stripUserSecrets} from './user-auth.mjs';
+import {RemoteBarcodeRelay} from './barcode-remote-relay.mjs';
 import {resolveAccess,filterSnapshot,filterEvents,authorizeCommand} from './access-policy.mjs';
 import {postAccountTransfer} from './account-transfer-posting.mjs';
 import {taxList,taxGet,taxSave} from './tax-print-archive.mjs';
@@ -150,6 +151,7 @@ const telegramPollingTimer=setInterval(()=>{
 },700);
 telegramPollingTimer.unref?.();
 const userAuth=new UserAuth(pool,WORKSPACE);
+const remoteBarcodeRelay=new RemoteBarcodeRelay();
 function loginBlocked(key){
   const now=Date.now();
   const state=authAttempts.get(key);
@@ -201,9 +203,19 @@ const srv=http.createServer(async(req,res)=>{
   // A single-use, expiring server-side OAuth state and verified email are required.
   // Cloudflare Access is bypassed ONLY for this exact callback route.
   const oauthCallbackPath='/api/v1/drive/oauth/callback';
-  const isOauthCallback=req.method==='GET' &&
-    new URL(req.url||'/','http://localhost').pathname===oauthCallbackPath;
-  if (verifyAccess && !isOauthCallback) {
+  const requestPath=new URL(req.url||'/','http://localhost').pathname;
+  const barcodeDeviceRoutes=new Set([
+    '/api/v1/barcode-bridge/device/join',
+    '/api/v1/barcode-bridge/device/scan',
+    '/api/v1/barcode-bridge/device/poll',
+    '/api/v1/barcode-bridge/device/signal',
+    '/api/v1/barcode-bridge/device/leave'
+  ]);
+  // Phone possession of an expiring pairing/device capability replaces
+  // Cloudflare staff login ONLY on these dedicated barcode-only endpoints.
+  const barcodeDeviceRequest=STRICT_AUTH&&req.method==='POST'&&barcodeDeviceRoutes.has(requestPath);
+  const isOauthCallback=req.method==='GET' && requestPath===oauthCallbackPath;
+  if (verifyAccess && !isOauthCallback && !barcodeDeviceRequest) {
     try { await verifyAccess(req.headers['cf-access-jwt-assertion']); }
     catch (error) { return json(res,403,{code:'CLOUDFLARE_ACCESS_REQUIRED'},cors); }
   }
@@ -266,6 +278,23 @@ const srv=http.createServer(async(req,res)=>{
       return json(res,200,{ok:true,workspace,authMode:STRICT_AUTH?'users':'legacy',
         features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true}},cors);
     const bearer=(req.headers.authorization||'').replace(/^Bearer /i,'');
+    if(barcodeDeviceRequest){
+      const body=await parseBody(req,22000);
+      const path=url.pathname;
+      let result;
+      if(path==='/api/v1/barcode-bridge/device/join')
+        result=remoteBarcodeRelay.join(body?.pairCode,body?.label,req.socket.remoteAddress);
+      else if(path==='/api/v1/barcode-bridge/device/scan')
+        result=remoteBarcodeRelay.scan(body||{});
+      else if(path==='/api/v1/barcode-bridge/device/poll')
+        result=remoteBarcodeRelay.deviceEvents(body?.sessionId,body?.deviceId,body?.deviceToken,body?.cursor);
+      else if(path==='/api/v1/barcode-bridge/device/signal')
+        result=remoteBarcodeRelay.deviceSignal(body?.sessionId,body?.deviceId,body?.deviceToken,body?.payload);
+      else if(path==='/api/v1/barcode-bridge/device/leave')
+        result=remoteBarcodeRelay.leave(body?.sessionId,body?.deviceId,body?.deviceToken);
+      else throw new InputError('BARCODE_DEVICE_ROUTE_UNKNOWN',404);
+      return json(res,200,result,cors);
+    }
     if(STRICT_AUTH && req.method==='POST' && url.pathname==='/api/v1/auth/login'){
       const payload=await parseBody(req,4096);
       const key=String(req.socket.remoteAddress||'unknown')+':'+String(payload?.identifier||'').toLocaleLowerCase();
@@ -349,6 +378,29 @@ const srv=http.createServer(async(req,res)=>{
     if(STRICT_AUTH&&!user)return json(res,401,{code:'LOGIN_REQUIRED'},cors);
     const access=STRICT_AUTH?await resolveAccess(pool,workspace,user,ADMIN_USER_ID):null;
     if(!STRICT_AUTH&&!safeEq(bearer,TOKEN))return json(res,401,{code:'UNAUTHORIZED'},cors);
+    if(url.pathname.startsWith('/api/v1/barcode-bridge/owner/')){
+      if(!STRICT_AUTH||!access?.can('view_pos')||!access?.can('add'))
+        throw new InputError('BARCODE_OWNER_PERMISSION_DENIED',403);
+      const route=url.pathname.slice('/api/v1/barcode-bridge/owner/'.length);
+      const sessionId=url.searchParams.get('sessionId');
+      if(req.method==='POST'){
+        const data=await parseBody(req,22000);
+        const id=data?.sessionId;
+        let result;
+        if(route==='start')result=remoteBarcodeRelay.start(user.id);
+        else if(route==='refresh')result=remoteBarcodeRelay.refresh(user.id,id);
+        else if(route==='close')result=remoteBarcodeRelay.close(user.id,id);
+        else if(route==='revoke')result=remoteBarcodeRelay.revoke(user.id,id,data?.deviceId);
+        else if(route==='ack')result=remoteBarcodeRelay.acknowledge(user.id,id,data);
+        else if(route==='signal')result=remoteBarcodeRelay.ownerSignal(user.id,id,data?.deviceId,data?.payload);
+        else throw new InputError('BARCODE_OWNER_ROUTE_UNKNOWN',404);
+        return json(res,200,result,cors);
+      }
+      if(req.method==='GET'&&route==='events')
+        return json(res,200,remoteBarcodeRelay.ownerEvents(
+          user.id,sessionId,url.searchParams.get('cursor')),cors);
+      throw new InputError('BARCODE_OWNER_ROUTE_UNKNOWN',404);
+    }
     // QR publication is authenticated and only touches a newly created PDF
     // in the separate plain-Drive invoices folder. Attachments and backups
     // remain private/encrypted; QR scans go straight to Google's single file.
