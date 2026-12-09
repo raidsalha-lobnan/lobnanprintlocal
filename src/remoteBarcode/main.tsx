@@ -3,12 +3,13 @@ import {createRoot} from 'react-dom/client';
 import {Html5Qrcode,Html5QrcodeSupportedFormats} from 'html5-qrcode';
 import {CameraBarcodeGate} from '../utils/barcodeScanPolicy';
 import {BarcodeCameraSession,stopBarcodeVideoStream} from '../utils/barcodeCameraLifecycle';
+import {scannerInstallPlatform,scannerInstallUrl,scannerAlreadyInstalled} from './installGuide';
 import {readPhoneTrust,savePhoneTrust,forgetPhoneTrust,readPendingScans,
   savePendingScans,canAutoSendScan,MAX_OFFLINE_SCANS,StoredScan,PhoneTrust} from './scannerPersistence';
 import './style.css';
 
 type JoinResponse=PhoneSession & {trustedDeviceId?:string;trustedDeviceToken?:string};
-type InstallPrompt=Event & {prompt:()=>Promise<void>};
+type InstallPrompt=Event & {prompt:()=>Promise<{outcome?:'accepted'|'dismissed'}|void>};
 type PhoneSession={
   sessionId:string;deviceId:string;deviceToken:string;expiresAt:number;ownerOnline:boolean
 };
@@ -72,6 +73,15 @@ function RemoteScanner(){
   const [queue,setQueue]=useState<StoredScan[]>(()=>readPendingScans(initialTrust?.trustedDeviceId||''));
   const queueRef=useRef<StoredScan[]>(queue);
   const [installPrompt,setInstallPrompt]=useState<InstallPrompt|null>(null);
+  const [installHelpOpen,setInstallHelpOpen]=useState(false);
+  const [installFeedback,setInstallFeedback]=useState('');
+  const [installed,setInstalled]=useState(()=>scannerAlreadyInstalled(
+    Boolean(window.matchMedia?.('(display-mode: standalone)').matches),
+    Boolean((navigator as Navigator & {standalone?:boolean}).standalone)
+  ));
+  const installPlatform=scannerInstallPlatform(navigator.userAgent,navigator.maxTouchPoints);
+  // Only the clean scanner URL is shared: never copy one-time QR pairing secrets.
+  const installLink=scannerInstallUrl(window.location.origin);
   const [name,setName]=useState(joinLabel);
   const [status,setStatus]=useState('جارٍ تجهيز اتصال الهاتف بالكاشير…');
   const [error,setError]=useState('');
@@ -417,14 +427,41 @@ function RemoteScanner(){
       event.preventDefault();
       setInstallPrompt(event as InstallPrompt);
     };
+    const onInstalled=()=>{
+      setInstalled(true);setInstallPrompt(null);setInstallHelpOpen(false);
+      setStatus('تم تثبيت ماسح الباركود. افتحه من الشاشة الرئيسية للهاتف.');
+    };
     window.addEventListener('beforeinstallprompt',onInstall);
-    return()=>window.removeEventListener('beforeinstallprompt',onInstall);
+    window.addEventListener('appinstalled',onInstalled);
+    return()=>{
+      window.removeEventListener('beforeinstallprompt',onInstall);
+      window.removeEventListener('appinstalled',onInstalled);
+    };
   },[]);
   const installApp=async()=>{
-    if(installPrompt){
-      try{await installPrompt.prompt();setInstallPrompt(null);}catch{}
-    }else{
-      setStatus('لتثبيت الماسح: من قائمة المتصفح اختر «إضافة إلى الشاشة الرئيسية» (وفي Safari: مشاركة ← إضافة إلى الشاشة الرئيسية).');
+    // Only Chromium may provide a native installation event. iOS and QR
+    // in-app browsers need clearly visible manual instructions instead.
+    if(installPrompt&&!installed){
+      try{
+        const result=await installPrompt.prompt();
+        setInstallPrompt(null);
+        if(result&&result.outcome==='accepted'){
+          setInstallHelpOpen(false);
+          setStatus('تم قبول تثبيت الماسح. افتحه من الشاشة الرئيسية بعد ظهوره.');
+        }else setInstallHelpOpen(true);
+      }catch{
+        setInstallPrompt(null);
+        setInstallHelpOpen(true);
+      }
+    }else setInstallHelpOpen(true);
+  };
+  const copyInstallLink=async()=>{
+    if(!installLink)return;
+    try{
+      await navigator.clipboard.writeText(installLink);
+      setInstallFeedback('تم نسخ رابط الماسح دون رمز QR. الصقه في Chrome أو Safari.');
+    }catch{
+      setInstallFeedback('لم يسمح المتصفح بالنسخ. حدد الرابط أدناه وانسخه يدويًا.');
     }
   };
   useEffect(()=>{
@@ -549,9 +586,51 @@ function RemoteScanner(){
       <h1>ماسح الباركود اللاسلكي</h1><p>مطبعة ومكتبة لبنان • ربط مباشر بكاشير الكمبيوتر</p>
     </div><span className={'remote-indicator '+(session&&(online||local)?'good':'bad')}>{session&&(online||local)?'● متصل':'● غير متصل'}</span></header>
     <div className="remote-install">
-      <button type="button" onClick={()=>void installApp()}>⬇ تثبيت الماسح على الهاتف</button>
+      <button type="button" aria-expanded={installHelpOpen}
+        onClick={()=>void installApp()}>{installed?'✓ الماسح مثبت':'⬇ تثبيت الماسح على الهاتف'}</button>
       <small>ثبّته مرة واحدة وافتحه من الشاشة الرئيسية؛ الاتصال يعود تلقائيًا عند توفر الكاشير.</small>
     </div>
+    {installHelpOpen&&<div className="remote-install-overlay" onMouseDown={event=>{
+      if(event.target===event.currentTarget)setInstallHelpOpen(false);
+    }}>
+      <section className="remote-install-dialog" role="dialog" aria-modal="true" aria-labelledby="scanner-install-title">
+        <div className="remote-install-head">
+          <h2 id="scanner-install-title">تثبيت ماسح الباركود</h2>
+          <button type="button" aria-label="إغلاق تعليمات التثبيت"
+            onClick={()=>setInstallHelpOpen(false)}>×</button>
+        </div>
+        {installed?<p className="remote-install-good">التطبيق يعمل من الشاشة الرئيسية بالفعل، ولا يحتاج إلى تثبيت آخر.</p>:<>
+          <p>لا تحتاج إلى تنزيل APK. ثبّت صفحة الماسح كأيقونة مستقلة من المتصفح.</p>
+          {installPlatform==='ios'?<ol>
+            <li>افتح رابط الماسح في <b>Safari</b> على iPhone.</li>
+            <li>اضغط زر <b>مشاركة</b>، ثم اختر <b>إضافة إلى الشاشة الرئيسية</b>.</li>
+            <li>اضغط <b>إضافة</b>، وافتح «ماسح لبنان» من الشاشة الرئيسية.</li>
+          </ol>:installPlatform==='android'?<ol>
+            <li>افتح الرابط في تطبيق <b>Google Chrome</b> الكامل، وليس نافذة QR السريعة أو متصفح تطبيق آخر.</li>
+            <li>اضغط قائمة <b>⋮</b> واختر <b>تثبيت التطبيق</b> أو <b>إضافة إلى الشاشة الرئيسية</b>.</li>
+            <li>أكد الإضافة، ثم افتح أيقونة الماسح الجديدة.</li>
+          </ol>:<ol>
+            <li>افتح الرابط في متصفح يدعم تثبيت تطبيقات الويب، مثل Chrome أو Edge.</li>
+            <li>من قائمة المتصفح اختر <b>تثبيت التطبيق</b> أو <b>إنشاء اختصار</b>.</li>
+          </ol>}
+          {installPrompt&&<button type="button" className="remote-install-native" onClick={()=>void installApp()}>
+            إظهار نافذة التثبيت الآن
+          </button>}
+          <p className="remote-install-notice">عند فتح QR داخل نافذة صغيرة، انسخ الرابط وافتحه بنفسك في المتصفح الكامل. لا تنسخ رابط QR الذي يحتوي على رمز الاقتران.</p>
+          <label htmlFor="scanner-install-url">رابط الماسح الآمن (دون بيانات الاقتران)</label>
+          <input id="scanner-install-url" readOnly dir="ltr" value={installLink}
+            onFocus={event=>event.currentTarget.select()}
+            onClick={event=>event.currentTarget.select()}/>
+          <div className="remote-install-actions">
+            <button type="button" onClick={()=>void copyInstallLink()}>نسخ رابط الماسح</button>
+            <a href={installLink} target="_blank" rel="noopener noreferrer">فتح في تبويب جديد</a>
+          </div>
+          {installFeedback&&<p className="remote-install-feedback" role="status">{installFeedback}</p>}
+          <p className="remote-install-notice">قد يحتاج التطبيق المثبت إلى الاقتران بـ QR مرة واحدة إذا فصل الهاتف مساحة تخزينه عن المتصفح. بعد ذلك يعود الاتصال تلقائيًا عند فتحه.</p>
+        </>}
+        <button type="button" className="remote-install-close" onClick={()=>setInstallHelpOpen(false)}>إغلاق</button>
+      </section>
+    </div>}
     {!session&&!trusted&&<section className="remote-panel remote-pair">
       <h2>ربط الهاتف بالكاشير</h2>
       <p>امسح QR من الكاشير مرة واحدة، ثم ثبّت الصفحة على الشاشة الرئيسية.</p>
