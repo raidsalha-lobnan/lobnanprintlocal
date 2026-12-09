@@ -59,7 +59,8 @@ export async function paginateEmployeeStatementPrint(root: HTMLElement): Promise
     const available = (297 - (pages.indexOf(target) === 0 ? 0 : 8) - 16) * mm;
     return target.body.getBoundingClientRect().height <= available + 0.35;
   };
-  const newPage = () => {
+  // A final-sheet totals/signatures section is not another ledger table.
+  const newPage = (withTransactionTable = true) => {
     const page = doc.createElement('section');
     page.className = 'report-generic-page' + (pages.length ? ' report-generic-follow' : ' report-generic-first');
     page.dir = 'rtl';
@@ -79,8 +80,9 @@ export async function paginateEmployeeStatementPrint(root: HTMLElement): Promise
     table.removeAttribute('data-employee-statement');
     table.appendChild(source.tHead!.cloneNode(true));
     table.appendChild(doc.createElement('tbody'));
+    if (!withTransactionTable) table.tHead?.remove();
     copyWrap.appendChild(table);
-    body.appendChild(copyWrap);
+    if (withTransactionTable || source.tFoot) body.appendChild(copyWrap);
     const record = {page, body, table, hasEntries: false};
     pages.push(record);
     return record;
@@ -125,14 +127,22 @@ export async function paginateEmployeeStatementPrint(root: HTMLElement): Promise
   };
   if (!appendEnding(current)) {
     const previous = current;
-    current = newPage();
+    current = newPage(false);
     const transactionBodies = Array.from(previous.table.tBodies).filter(body =>
       body.classList.contains('employee-statement-transaction'));
     const last = transactionBodies.at(-1);
     const moved = last && transactionBodies.length > 1 ? last : null;
-    if (moved) current.table.appendChild(moved);
+    if (moved) {
+      // A real transaction is moving: give this page its table header.
+      current.table.insertBefore(source.tHead!.cloneNode(true), current.table.firstChild);
+      if (!current.table.isConnected) current.body.prepend(current.table.parentElement!);
+      current.table.appendChild(moved);
+    }
     if (!appendEnding(current)) {
-      if (moved) previous.table.appendChild(moved);
+      if (moved) {
+        previous.table.appendChild(moved);
+        current.table.tHead?.remove();
+      }
       if (!appendEnding(current)) {
         // Unusually long report conclusions retain the older safe fallback.
         if (source.tFoot) {
@@ -140,7 +150,7 @@ export async function paginateEmployeeStatementPrint(root: HTMLElement): Promise
           current.table.appendChild(tail);
           if (!fit(current)) {
             tail.remove();
-            current = newPage();
+            current = newPage(false);
             current.table.appendChild(source.tFoot.cloneNode(true));
             if (!fit(current)) throw Error('STATEMENT_PRINT_FINAL_BLOCK_TOO_TALL');
           }
@@ -150,7 +160,7 @@ export async function paginateEmployeeStatementPrint(root: HTMLElement): Promise
           current.body.appendChild(copy);
           if (!fit(current)) {
             copy.remove();
-            current = newPage();
+            current = newPage(false);
             current.body.appendChild(copy);
             if (!fit(current)) throw Error('STATEMENT_PRINT_FINAL_BLOCK_TOO_TALL');
           }
@@ -160,10 +170,21 @@ export async function paginateEmployeeStatementPrint(root: HTMLElement): Promise
       current.hasEntries = Boolean(moved);
     }
   }
-  const lastPage = pages.at(-1);
-  if (lastPage && !lastPage.table.querySelector('tbody.employee-statement-transaction') &&
-      !lastPage.table.tFoot) {
-    lastPage.body.querySelector('.statement-page-table-wrap')?.remove();
+  // Ensure no printed sheet contains an orphan "date / description / balance"
+  // header. Pages with a standalone grand total retain only the total row,
+  // not a table heading that promises transactions which are not there.
+  for (let i = pages.length - 1; i >= 0; i--) {
+    const sheet = pages[i];
+    const hasRows = Array.from(sheet.table.tBodies).some(body => body.rows.length > 0);
+    if (!hasRows) {
+      sheet.table.tHead?.remove();
+      if (!sheet.table.tFoot) sheet.body.querySelector('.statement-page-table-wrap')?.remove();
+    }
+    if (i > 0 && !sheet.body.textContent?.trim() &&
+        !sheet.body.querySelector('img,svg,canvas')) {
+      sheet.page.remove();
+      pages.splice(i, 1);
+    }
   }
 
   // Prevent missing or duplicated ledger entries and empty physical pages.
