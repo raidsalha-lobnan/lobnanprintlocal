@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {builtStylesheetHrefs} from '../report-css-hrefs.mjs';
+import {builtStylesheetHrefs,reportBuildStylesheetHrefs} from '../report-css-hrefs.mjs';
 
 test('Vite stylesheet links are recognized regardless of rel/href order',()=>{
  const html=`<head>
@@ -26,4 +26,15 @@ test('report build ignores other link relations or misleading data attributes',(
 
 test('build rejects an entry page containing no CSS links',()=>{
  assert.deepEqual(builtStylesheetHrefs('<div>no Vite stylesheet</div>'),[]);
+});
+
+test('dynamically imported main CSS is included even without a corresponding HTML link',()=>{
+ const html='<link href="/fonts/accounting-fonts.css" rel="stylesheet">';
+ const hrefs=reportBuildStylesheetHrefs(html,[
+  'main-C3E1xC6c.css','main-BvmNrOHi.css','main-BvmNrOHi.css',
+  'modulepreload-polyfill.js','../escape.css','main.css.map'
+ ]);
+ assert.deepEqual(hrefs,[
+  '/fonts/accounting-fonts.css','/assets/main-C3E1xC6c.css','/assets/main-BvmNrOHi.css'
+ ]);
 });
