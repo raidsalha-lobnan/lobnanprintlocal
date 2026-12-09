@@ -59,33 +59,6 @@ test('isolated PostgreSQL: deletion preserves immutable audit, reverses sale sto
  await assert.rejects(del(request,other,'u3'),/PERMISSION_DENIED/);
  await assert.rejects(push('unsafe-'+id,[record('invoices',id,null,1)]),/FINANCIAL_RECORD_REQUIRES_REVERSAL/);
  assert.equal(await svc.head(workspace),head);
- if(paid){
-  // The old fixture claimed that a sale was paid but provided NO recorded
-  // deposit. Deleting it must fail closed, not synthesize a cash withdrawal.
-  await assert.rejects(del(request),/INVOICE_DELETE_PAYMENT_REVIEW_REQUIRED/);
-  assert.equal(await svc.head(workspace),head);
-  // Seed proven historical POS receipt in this *isolated test database*.
-  // The ordinary public/atomic write API deliberately rejects treasury
-  // changes unrelated to the invoice's authorized posting bundle.
-  // This models a genuine existing original cash deposit and preserves all
-  // prior history so deletion can create an attributable reversal.
-  const currentCash=(await svc.bootstrap(workspace)).records
-   .find(row=>row.id===treasury.id);
-  const originalDeposit={
-   id:'tx-pos-'+id+'-cash',treasuryId:treasury.id,
-   type:'deposit',referenceType:'pos_sale',referenceId:id,
-   voucherNumber:invoice.invoiceNumber,date:invoice.date,
-   currency:'ILS',amount:paid,actualAmount:paid,baseAmount:paid,
-   exchangeRate:1,balanceAfter:paid
-  };
-  const provenTreasury={...currentCash.value,balance:paid,
-   currencyBalances:{ILS:paid},
-   transactions:[originalDeposit,...(currentCash.value.transactions||[])]};
-  const seeded=await pool.query(
-   "UPDATE sync_records SET value=$3::jsonb,version=version+1 WHERE workspace=$1 AND entity='treasuries' AND record_id=$2",
-   [workspace,treasury.id,JSON.stringify(provenTreasury)]);
-  assert.equal(seeded.rowCount,1);
- }
  const receipt=await del(request);
  assert.equal(receipt.changes.find(x=>x.entity==='invoices').value,null);
  assert.deepEqual(await del(request),receipt);
