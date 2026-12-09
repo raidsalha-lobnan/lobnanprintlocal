@@ -14,7 +14,12 @@ test('clearing preview opts out of global modal sizing and measures paper inside
  assert.match(CLEARING_PREVIEW_CSS,/@page clearingA4\{size:A4 portrait/);
 });
 test('stamp remains inside the reserved signature section',()=>{
- assert.match(CLEARING_PRINT_CSS,/min-height:43mm/);
- assert.match(CLEARING_PRINT_CSS,/\.clr-sign \.clr-stamp\{position:absolute;top:5mm/);
+ const reserve=CLEARING_PRINT_CSS.match(/\\.clr-sign\\{[^}]*min-height:(\\d+)mm/);
+ const offset=CLEARING_PRINT_CSS.match(/\\.clr-sign \\.clr-stamp\\{position:absolute;top:(\\d+)mm/);
+ const stampHeight=CLEARING_PRINT_CSS.match(/\\.clr-sign \\.clr-stamp\\{[^}]*height:(\\d+)cm/);
+ assert.ok(reserve&&offset&&stampHeight,'signature region, stamp position and size must exist');
+ assert.ok(Number(reserve[1])>=43,'signature region must reserve sufficient paper height');
+ assert.ok(Number(offset[1])+Number(stampHeight[1])*10<=Number(reserve[1]),
+  'stamp must fit fully inside the reserved signature region');
  assert.doesNotMatch(CLEARING_PRINT_CSS,/\.clr-sign div\{/);
 });
