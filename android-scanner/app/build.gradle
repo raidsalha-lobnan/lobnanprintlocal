@@ -1,0 +1,45 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.lobnanprint.barcodescanner'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.lobnanprint.barcodescanner'
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+    }
+
+    // Distribution requires a durable, private signing identity, supplied
+    // through GitHub Actions secrets or the publisher's protected workstation.
+    signingConfigs {
+        production {
+            def path = System.getenv('LOBNAN_ANDROID_KEYSTORE_FILE')
+            if (path) {
+                storeFile file(path)
+                storePassword System.getenv('LOBNAN_ANDROID_STORE_PASSWORD')
+                keyAlias System.getenv('LOBNAN_ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('LOBNAN_ANDROID_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.production
+        }
+        debug {
+            applicationIdSuffix '.debug'
+            versionNameSuffix '-test'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
