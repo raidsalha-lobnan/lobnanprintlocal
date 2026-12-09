@@ -41,6 +41,34 @@ export function scannerHostAuthorizedByServer(
   }).includes(normalized);
 }
 
+/**
+ * Auto discovery works in both browser and Electron:
+ * - user-verified selection remains the first choice
+ * - web app uses its actual HTTPS origin
+ * - desktop asks the authenticated API for its designated public site
+ * - installer environment provides a fallback until the API is upgraded
+ *
+ * When an API provides an approved-origin list, never probe unapproved hosts.
+ * It is ordered so the published primary site precedes permitted alternates.
+ */
+export function scannerAutoCandidates({
+  saved='',current='',configured='',serverPreferred='',serverOrigins
+}:{
+  saved?:string;current?:string;configured?:string;
+  serverPreferred?:string;serverOrigins?:readonly string[];
+}):string[] {
+  const serverList=scannerOriginCandidates({serverOrigins:serverOrigins||[]});
+  const serverPrimary=normalizeScannerOrigin(serverPreferred)||serverList[0]||'';
+  const candidates=scannerOriginCandidates({
+    saved,current,
+    configured:serverPrimary,
+    serverOrigins:[configured,...serverList]
+  });
+  return Array.isArray(serverOrigins)
+    ?candidates.filter(origin=>serverList.includes(origin))
+    :candidates;
+}
+
 export function scannerHostPage(origin:string):string {
   const safe=normalizeScannerOrigin(origin);
   if(!safe)throw new Error('SCANNER_HOST_HTTPS_REQUIRED');

@@ -387,19 +387,27 @@ const srv=http.createServer(async(req,res)=>{
         const data=await parseBody(req,22000);
         const id=data?.sessionId;
         let result;
-        if(route==='start')result={
-          ...remoteBarcodeRelay.start(user.id),
-          // Account-authorized deployment origins are suggestions, never proof
-          // that the standalone camera page is installed there. Client probes
-          // each one before exposing any QR pairing capability.
-          scannerOrigins:[...allowedOrigins].filter(origin=>{
+        if(route==='start'){
+          // The API already knows the approved public deployments from its
+          // CORS configuration. The first approved site is the default unless
+          // an operator explicitly selects a different primary deployment.
+          // No Vercel hostname is embedded in the server or client code.
+          const scannerOrigins=[...allowedOrigins].filter(origin=>{
             try{
               const url=new URL(origin);
               return url.protocol==='https:'&&url.origin===origin&&
                 !url.username&&!url.password&&url.pathname==='/';
             }catch{return false;}
-          })
-        };
+          });
+          const requested=String(process.env.SYNC_PUBLIC_SCANNER_ORIGIN||'').trim();
+          const scannerPreferredOrigin=scannerOrigins.includes(requested)
+            ?requested:scannerOrigins[0]||'';
+          result={
+            ...remoteBarcodeRelay.start(user.id),
+            scannerOrigins,
+            scannerPreferredOrigin
+          };
+        }
         else if(route==='refresh')result=remoteBarcodeRelay.refresh(user.id,id);
         else if(route==='close')result=remoteBarcodeRelay.close(user.id,id);
         else if(route==='revoke')result=remoteBarcodeRelay.revoke(user.id,id,data?.deviceId);

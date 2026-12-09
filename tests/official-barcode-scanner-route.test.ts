@@ -13,7 +13,8 @@ test('scanner QR resolves a verified HTTPS deployment instead of fixed links',()
   assert.ok(hub.includes('remote-scanner-origin'));
   assert.ok(hub.includes('verifyAndSaveScannerOrigin()'));
   assert.ok(hub.includes("setSuggestedOrigins(servers)"));
-  assert.ok(hub.includes('servers.length===1?servers:[]'));
+  assert.ok(hub.includes('scannerAutoCandidates({'));
+  assert.ok(hub.includes("serverPreferred:data.scannerPreferredOrigin||''"));
   assert.ok(!hub.includes("const PUBLIC_APP="));
   assert.ok(!hub.includes("const localAppOrigin=()=>PUBLIC_APP;"));
 });
@@ -32,7 +33,8 @@ test('scanner is built as its own page with CORS headers for HTTPS validation',(
 
 test('backend suggests only HTTPS CORS-authorized origins to authenticated cashiers',()=>{
   const api=source('local-server/server.mjs');
-  assert.match(api,/scannerOrigins:\[\.\.\.allowedOrigins\]\.filter/);
+  assert.match(api,/const scannerOrigins=\[\.\.\.allowedOrigins\]\.filter/);
+  assert.match(api,/scannerPreferredOrigin/);
   assert.match(api,/BARCODE_OWNER_PERMISSION_DENIED/);
   assert.match(api,/remoteBarcodeRelay\.start\(user.id\)/);
 });
