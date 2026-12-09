@@ -86,3 +86,32 @@ test('closing bridge revokes all phones and deletes all pending codes',()=>{
   deny(()=>relay.deviceEvents(s.sessionId,d.deviceId,d.deviceToken),'BARCODE_SESSION_EXPIRED');
   deny(()=>relay.ownerEvents('cash-id',s.sessionId),'BARCODE_SESSION_EXPIRED');
 });
+
+test('trusted phone resumes safely after cashier restarts its temporary session',()=>{
+  const {relay}=fixture(),session=relay.start('cash-id');
+  const phone=relay.join(session.pairCode,'Phone A');
+  relay.markTrusted(phone.sessionId,phone.deviceId,phone.deviceToken,'trusted-phone-a');
+  assert.equal(relay.trustedDeviceFor('cash-id',phone.sessionId,phone.deviceId),'trusted-phone-a');
+  relay.leave(phone.sessionId,phone.deviceId,phone.deviceToken);
+  const resumed=relay.attachTrusted('cash-id','trusted-phone-a','Phone A');
+  assert.equal(resumed.sessionId,session.sessionId);
+  assert.notEqual(resumed.deviceToken,phone.deviceToken);
+  deny(()=>relay.deviceEvents(phone.sessionId,phone.deviceId,phone.deviceToken),'BARCODE_DEVICE_UNAUTHORIZED');
+  assert.equal(relay.ownerEvents('cash-id',session.sessionId).devices[0].trustedDeviceId,'trusted-phone-a');
+  relay.close('cash-id',session.sessionId);
+  deny(()=>relay.attachTrusted('cash-id','trusted-phone-a','Phone A'),'BARCODE_OWNER_OFFLINE');
+  const next=relay.start('cash-id');
+  const again=relay.attachTrusted('cash-id','trusted-phone-a','Phone A');
+  assert.equal(again.sessionId,next.sessionId);
+  relay.detachTrusted('cash-id','trusted-phone-a');
+  deny(()=>relay.scan({...again,scanId:'scan000000000001',code:'123'}),'BARCODE_DEVICE_UNAUTHORIZED');
+});
+
+test('repeated trusted resume cannot accumulate ghost devices',()=>{
+  const {relay}=fixture(),session=relay.start('cash-id');
+  const first=relay.attachTrusted('cash-id','trusted-phone-b','Phone B');
+  const second=relay.attachTrusted('cash-id','trusted-phone-b','Phone B');
+  assert.equal(relay.ownerEvents('cash-id',session.sessionId).devices.length,1);
+  deny(()=>relay.deviceEvents(first.sessionId,first.deviceId,first.deviceToken),'BARCODE_DEVICE_UNAUTHORIZED');
+  assert.ok(relay.deviceEvents(second.sessionId,second.deviceId,second.deviceToken));
+});
