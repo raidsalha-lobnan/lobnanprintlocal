@@ -242,7 +242,7 @@ function RemoteScanner(){
       if(payload.type==='offer'){
         peerRef.current?.close();
         const pc=new RTCPeerConnection({iceServers:[]});
-        peerRef.current=pc;pendingCandidatesRef.current=[];
+        peerRef.current=pc; // Retain early ICE candidates received before the offer.
         pc.onicecandidate=event=>{
           if(event.candidate)void signal({type:'candidate',candidate:JSON.stringify(event.candidate.toJSON())}).catch(()=>{});
         };
@@ -259,12 +259,15 @@ function RemoteScanner(){
         };
         pc.onconnectionstatechange=()=>{const active=pc.connectionState==='connected'&&dataRef.current?.readyState==='open';localRef.current=active;setLocal(active);};
         await pc.setRemoteDescription({type:'offer',sdp:payload.sdp});
+        for(const early of pendingCandidatesRef.current.splice(0))
+          await pc.addIceCandidate(early).catch(()=>{});
         const answer=await pc.createAnswer();
         await pc.setLocalDescription(answer);
         await signal({type:'answer',sdp:answer.sdp||''});
       }else if(payload.type==='candidate'&&payload.candidate){
-        const pc=peerRef.current;if(!pc)return;
         const candidate=JSON.parse(payload.candidate) as RTCIceCandidateInit;
+        const pc=peerRef.current;
+        if(!pc){pendingCandidatesRef.current.push(candidate);return;}
         if(pc.remoteDescription)await pc.addIceCandidate(candidate);
         else pendingCandidatesRef.current.push(candidate);
         if(pc.remoteDescription&&pendingCandidatesRef.current.length){
