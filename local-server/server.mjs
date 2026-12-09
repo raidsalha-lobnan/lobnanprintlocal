@@ -27,6 +27,7 @@ import {stageSyncPart,commitSyncParts} from './chunked-sync-ingest.mjs';
 import {listHeldPosInvoices,storeHeldPosInvoice,deleteHeldPosInvoice} from './held-pos-invoices.mjs';
 import {UserAuth,stripUserSecrets} from './user-auth.mjs';
 import {RemoteBarcodeRelay} from './barcode-remote-relay.mjs';
+import {TrustedBarcodeDevices} from './trusted-barcode-devices.mjs';
 import {resolveAccess,filterSnapshot,filterEvents,authorizeCommand} from './access-policy.mjs';
 import {postAccountTransfer} from './account-transfer-posting.mjs';
 import {taxList,taxGet,taxSave} from './tax-print-archive.mjs';
@@ -152,6 +153,9 @@ const telegramPollingTimer=setInterval(()=>{
 telegramPollingTimer.unref?.();
 const userAuth=new UserAuth(pool,WORKSPACE);
 const remoteBarcodeRelay=new RemoteBarcodeRelay();
+const trustedBarcodeDevices=new TrustedBarcodeDevices(pool,WORKSPACE);
+await trustedBarcodeDevices.prepare();
+const barcodeResumeAttempts=new Map();
 function loginBlocked(key){
   const now=Date.now();
   const state=authAttempts.get(key);
@@ -206,6 +210,8 @@ const srv=http.createServer(async(req,res)=>{
   const requestPath=new URL(req.url||'/','http://localhost').pathname;
   const barcodeDeviceRoutes=new Set([
     '/api/v1/barcode-bridge/device/join',
+    '/api/v1/barcode-bridge/device/resume',
+    '/api/v1/barcode-bridge/device/forget',
     '/api/v1/barcode-bridge/device/scan',
     '/api/v1/barcode-bridge/device/poll',
     '/api/v1/barcode-bridge/device/signal',
@@ -282,8 +288,28 @@ const srv=http.createServer(async(req,res)=>{
       const body=await parseBody(req,22000);
       const path=url.pathname;
       let result;
-      if(path==='/api/v1/barcode-bridge/device/join')
-        result=remoteBarcodeRelay.join(body?.pairCode,body?.label,req.socket.remoteAddress);
+      if(path==='/api/v1/barcode-bridge/device/join'){
+        const joined=remoteBarcodeRelay.join(body?.pairCode,body?.label,req.socket.remoteAddress);
+        const ownerId=remoteBarcodeRelay.session(joined.sessionId).ownerId;
+        const trusted=await trustedBarcodeDevices.enroll(ownerId,body?.label);
+        remoteBarcodeRelay.markTrusted(joined.sessionId,joined.deviceId,joined.deviceToken,trusted.trustedDeviceId);
+        result={...joined,...trusted};
+      }
+      else if(path==='/api/v1/barcode-bridge/device/resume'){
+        const ip=String(req.socket.remoteAddress||'unknown');
+        const now=Date.now(),state=barcodeResumeAttempts.get(ip);
+        if(!state||now-state.started>60000)barcodeResumeAttempts.set(ip,{started:now,count:1});
+        else if(++state.count>30)throw new InputError('BARCODE_RESUME_RATE_LIMIT',429);
+        if(barcodeResumeAttempts.size>5000)barcodeResumeAttempts.clear();
+        const trusted=await trustedBarcodeDevices.authenticate(body?.trustedDeviceId,body?.trustedDeviceToken);
+        result=remoteBarcodeRelay.attachTrusted(trusted.owner_id,trusted.device_id,trusted.label);
+        await trustedBarcodeDevices.touch(trusted.device_id);
+      }
+      else if(path==='/api/v1/barcode-bridge/device/forget'){
+        const trusted=await trustedBarcodeDevices.forgetSelf(body?.trustedDeviceId,body?.trustedDeviceToken);
+        remoteBarcodeRelay.detachTrusted(trusted.owner_id,trusted.device_id);
+        result={ok:true};
+      }
       else if(path==='/api/v1/barcode-bridge/device/scan')
         result=remoteBarcodeRelay.scan(body||{});
       else if(path==='/api/v1/barcode-bridge/device/poll')
@@ -410,12 +436,25 @@ const srv=http.createServer(async(req,res)=>{
         }
         else if(route==='refresh')result=remoteBarcodeRelay.refresh(user.id,id);
         else if(route==='close')result=remoteBarcodeRelay.close(user.id,id);
-        else if(route==='revoke')result=remoteBarcodeRelay.revoke(user.id,id,data?.deviceId);
+        else if(route==='revoke'){
+          const trustedDeviceId=remoteBarcodeRelay.trustedDeviceFor(user.id,id,data?.deviceId);
+          if(trustedDeviceId){
+            await trustedBarcodeDevices.forget(user.id,trustedDeviceId);
+            remoteBarcodeRelay.detachTrusted(user.id,trustedDeviceId);
+          }
+          result=remoteBarcodeRelay.revoke(user.id,id,data?.deviceId);
+        }
+        else if(route==='forget'){
+          result=await trustedBarcodeDevices.forget(user.id,data?.trustedDeviceId);
+          remoteBarcodeRelay.detachTrusted(user.id,data?.trustedDeviceId);
+        }
         else if(route==='ack')result=remoteBarcodeRelay.acknowledge(user.id,id,data);
         else if(route==='signal')result=remoteBarcodeRelay.ownerSignal(user.id,id,data?.deviceId,data?.payload);
         else throw new InputError('BARCODE_OWNER_ROUTE_UNKNOWN',404);
         return json(res,200,result,cors);
       }
+      if(req.method==='GET'&&route==='trusted')
+        return json(res,200,await trustedBarcodeDevices.list(user.id),cors);
       if(req.method==='GET'&&route==='events')
         return json(res,200,remoteBarcodeRelay.ownerEvents(
           user.id,sessionId,url.searchParams.get('cursor')),cors);
