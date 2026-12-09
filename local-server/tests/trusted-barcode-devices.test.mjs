@@ -10,7 +10,7 @@ function fixture(){
     if(sql.includes('count(*)::integer'))
       return {rows:[{total:[...records.values()].filter(x=>x.workspace===workspace&&x.owner_id===a).length}]};
     if(sql.startsWith('INSERT')){
-      records.set(b,{workspace,device_id:a,owner_id:b,label:c,token_sha256:d,createdAt:new Date(),lastSeen:new Date()});
+      records.set(a,{workspace,device_id:a,owner_id:b,label:c,token_sha256:d,createdAt:new Date(),lastSeen:new Date()});
       return {rows:[],rowCount:1};
     }
     if(sql.startsWith('SELECT device_id,owner_id,label')){
