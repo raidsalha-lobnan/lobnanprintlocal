@@ -4,6 +4,7 @@ import { InventoryItem } from '../types';
 import { posSound } from '../utils/audio';
 import { matchItemByBarcode } from '../utils/barcodeGenerator';
 import { BarcodeCameraSession, stopBarcodeVideoStream } from '../utils/barcodeCameraLifecycle';
+import { CameraBarcodeGate } from '../utils/barcodeScanPolicy';
 import {
   Camera,
   X,
@@ -72,6 +73,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const cameraSessionRef = useRef(new BarcodeCameraSession());
   const cameraStartPromiseRef = useRef<Promise<void>>(Promise.resolve());
   const cameraStopPromiseRef = useRef<Promise<void>>(Promise.resolve());
+  const cameraGateRef = useRef(new CameraBarcodeGate());
+  const resumeTimerRef = useRef<number | null>(null);
   const isOpenRef = useRef(isOpen);
   const closingRef = useRef(false);
   const selectedCameraIdRef = useRef(selectedCameraId);
@@ -105,6 +108,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   // Invalidate any unfinished getCameras()/start() before releasing the camera.
   const stopScanner = useCallback(async () => {
     cameraSessionRef.current.invalidate();
+    cameraGateRef.current.reset();
+    if (resumeTimerRef.current !== null) {
+      window.clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = null;
+    }
     const scanner = html5QrCodeRef.current;
     html5QrCodeRef.current = null;
     setIsScanning(false);
@@ -124,12 +132,32 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     onClose();
   }, [onClose, stopScanner]);
 
+  // Continuous scanning must resume decoding after a successful capture.
+  const resumeContinuousScan = useCallback(() => {
+    if (resumeTimerRef.current !== null) window.clearTimeout(resumeTimerRef.current);
+    resumeTimerRef.current = window.setTimeout(() => {
+      resumeTimerRef.current = null;
+      if (isOpenRef.current && !closingRef.current) {
+        try {
+          const scanner = html5QrCodeRef.current;
+          if (scanner && scanner.isScanning) {
+            scanner.resume();
+            setIsPaused(false);
+          }
+        } catch (err) {
+          console.warn('Barcode camera resume failed:', err);
+        }
+      }
+      isProcessingRef.current = false;
+    }, 350);
+  }, []);
+
   const processBarcode = useCallback((barcodeText: string) => {
     const cleanCode = barcodeText.trim();
     if (!cleanCode) return;
 
-    // Prevent re-entrant calls
-    if (isProcessingRef.current) return;
+    // Avoid repeated frames of a stationary barcode adding multiple lines.
+    if (isProcessingRef.current || !cameraGateRef.current.accept(cleanCode)) return;
     isProcessingRef.current = true;
 
     // IMMEDIATELY pause/stop the scanner to prevent repeated readings!
@@ -168,7 +196,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       if (autoClose) {
         handleClose(); // Hide immediately; stop physical camera tracks.
       } else {
-        isProcessingRef.current = false;
+        resumeContinuousScan();
       }
       return;
     }
@@ -197,7 +225,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       if (autoClose) {
         handleClose(); // Hide immediately; stop physical camera tracks.
       } else {
-        isProcessingRef.current = false;
+        resumeContinuousScan();
       }
     } else {
       if (soundEnabled) {
@@ -215,10 +243,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       if (autoClose) {
         handleClose(); // Hide immediately; stop physical camera tracks.
       } else {
-        isProcessingRef.current = false;
+        resumeContinuousScan();
       }
     }
-  }, [inventory, soundEnabled, mode, autoClose, onScanItem, onScanBarcode, onScanSuccess, handleClose]);
+  }, [inventory, soundEnabled, mode, autoClose, onScanItem, onScanBarcode, onScanSuccess, handleClose, resumeContinuousScan]);
   processBarcodeRef.current = processBarcode;
 
   // Start serially. A previous asynchronous start must finish releasing its
@@ -246,6 +274,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     setCameraError(null);
     setIsPaused(false);
     isProcessingRef.current = false;
+    if (!window.isSecureContext && window.location.protocol !== 'file:') {
+      setCameraError('الكاميرا تحتاج اتصال HTTPS آمنًا أو localhost. افتح النسخة الآمنة من البرنامج ثم حاول مجددًا.');
+      return;
+    }
 
     // Ensure DOM container element exists and is mounted
     let containerEl = document.getElementById(scannerContainerId);
@@ -299,10 +331,9 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             id: d.id,
             label: d.label || (d.id ? `كاميرا ${d.id.slice(0, 5)}` : `كاميرا ${index + 1}`)
           })));
-          if (!selectedCameraIdRef.current) {
-            selectedCameraIdRef.current = devices[devices.length - 1].id;
-            setSelectedCameraId(devices[devices.length - 1].id); // prefer rear camera
-          }
+          // Do not assume the last enumerated device is the rear camera.
+          // facingMode starts the best available camera first; reflect the
+          // actual device selected by the browser after startup.
         }
       } catch {
         // Continue with default facing mode
@@ -318,7 +349,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
 
       let started = false;
       const scanConfig = {
-        fps: 22,
+        fps: 15,
         disableFlip: false
       };
 
@@ -386,6 +417,13 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       if (!isCurrent()) { await releaseCreatedScanner(); return; }
       setIsScanning(true);
       setIsPaused(false);
+      try {
+        const actualCamera = qrScanner.getRunningTrackSettings()?.deviceId;
+        if (actualCamera) {
+          selectedCameraIdRef.current = actualCamera;
+          setSelectedCameraId(actualCamera);
+        }
+      } catch { /* Browser may hide camera IDs. */ }
 
       // Check if torch is supported
       try {
@@ -409,6 +447,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       setIsPaused(false);
       if (errMsg.includes('NotAllowedError') || errMsg.includes('Permission')) {
         setCameraError('لم يتم منح إذن الوصول للكاميرا. يرجى تفعيل إذن الكاميرا من إعدادات المتصفح.');
+      } else if (errMsg.includes('NotReadable') || errMsg.includes('TrackStart')) {
+        setCameraError('الكاميرا مستخدمة في تطبيق آخر. أغلق التطبيق الآخر أو اختر كاميرا مختلفة ثم أعد المحاولة.');
       } else if (errMsg.includes('NotFound') || errMsg.includes('device')) {
         setCameraError('لم يتم العثور على كاميرا متصلة بالجهاز. يمكنك استخدام ماسح الباركود اليدوي أو إدخال الكود أدناه.');
       } else {
@@ -712,8 +752,21 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                       <span className="text-slate-800">{lastScannedItem.item.name}</span>
                     </div>
                   </div>
-                  <div className="shrink-0 font-mono font-black text-emerald-700">
-                    +{lastScannedItem.item.sellingPrice.toFixed(2)} {currency}
+                  <div className="shrink-0 flex items-center gap-2">
+                    <span className="font-mono font-black text-emerald-700">
+                      +{lastScannedItem.item.sellingPrice.toFixed(2)} {currency}
+                    </span>
+                    {!autoClose && (
+                      <button type="button" disabled={isPaused}
+                        onClick={() => {
+                          cameraGateRef.current.reset();
+                          processBarcode(lastBarcodeRef.current);
+                        }}
+                        className="rounded-md bg-emerald-700 px-2 py-1 font-bold text-[11px] text-white hover:bg-emerald-800 disabled:opacity-50"
+                        title="إضافة قطعة أخرى من نفس الباركود دون انتظار إبعاده">
+                        +1 مرة أخرى
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

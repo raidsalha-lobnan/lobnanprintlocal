@@ -19,6 +19,8 @@ import {
 import { posSound } from '../../utils/audio';
 import { InventoryItem } from '../../types';
 import { matchItemByBarcode } from '../../utils/barcodeGenerator';
+import { CameraBarcodeGate } from '../../utils/barcodeScanPolicy';
+import { stopBarcodeVideoStream } from '../../utils/barcodeCameraLifecycle';
 
 interface PosInlineBarcodeScannerProps {
   isActive?: boolean;
@@ -64,8 +66,13 @@ export const PosInlineBarcodeScanner: React.FC<PosInlineBarcodeScannerProps> = (
   const cardRef = useRef<HTMLDivElement | null>(null);
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
-  const isCooldownRef = useRef<boolean>(false);
+  const cameraGateRef = useRef(new CameraBarcodeGate());
   const isMountedRef = useRef<boolean>(true);
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  const inventoryRef = useRef(inventory);
+  inventoryRef.current = inventory;
+  const queuedCameraRef = useRef<string | null>(null);
   const isStartingRef = useRef<boolean>(false);
   const containerId = 'pos-inline-camera-viewport';
 
@@ -84,57 +91,59 @@ export const PosInlineBarcodeScanner: React.FC<PosInlineBarcodeScannerProps> = (
     onDetectedRef.current = onDetected;
   });
 
+  // A stationary product must not be added every video frame. The code
+  // becomes eligible again after leaving the camera frame and coming back.
   const handleBarcodeDecoded = useCallback((rawCode: string) => {
-    if (isCooldownRef.current) return;
     const code = rawCode.trim();
-    if (!code) return;
-
-    isCooldownRef.current = true;
+    if (!cameraGateRef.current.accept(code)) return;
     setLastScannedCode(code);
 
-    const exists = inventory ? inventory.some(i => matchItemByBarcode(i, code)) : true;
+    const exists = inventoryRef.current
+      ? inventoryRef.current.some(item => matchItemByBarcode(item, code))
+      : true;
     setIsCodeNotFound(!exists);
 
-    if (exists) {
-      posSound.beep();
-    } else {
-      posSound.error();
-    }
+    if (exists) posSound.beep();
+    else posSound.error();
 
-    if (onScanRef.current) {
-      onScanRef.current(code);
-    } else if (onDetectedRef.current) {
-      onDetectedRef.current(code);
-    }
-
-    // 1.2 second cooldown between camera scans to prevent double scanning
-    setTimeout(() => {
-      isCooldownRef.current = false;
-    }, 1200);
-  }, [inventory]);
+    if (onScanRef.current) onScanRef.current(code);
+    else onDetectedRef.current?.(code);
+  }, []);
 
   const stopScannerInternal = useCallback(async () => {
+    cameraGateRef.current.reset();
     if (scannerRef.current) {
       const scanner = scannerRef.current;
       scannerRef.current = null;
+      const video = document.getElementById(containerId)?.querySelector('video');
+      const stream = video && typeof MediaStream !== 'undefined' &&
+        video.srcObject instanceof MediaStream ? video.srcObject : null;
       try {
-        if (scanner.isScanning) {
-          await scanner.stop();
-        }
-        await scanner.clear();
-      } catch (e) {
-        console.warn('Silent notice stopping inline camera:', e);
+        if (scanner.isScanning) await scanner.stop();
+      } catch (err) {
+        console.warn('Inline camera stop notice:', err);
+      } finally {
+        stopBarcodeVideoStream(stream);
+        if (video && video.srcObject === stream) video.srcObject = null;
+        try { await scanner.clear(); }
+        catch (err) { console.warn('Inline camera clear notice:', err); }
       }
     }
     if (isMountedRef.current) {
       setIsScanning(false);
       setTorchOn(false);
+      setTorchSupported(false);
     }
   }, []);
 
   const startScanner = useCallback(async (cameraIdToUse?: string) => {
-    if (!isMountedRef.current) return;
-    if (isStartingRef.current) return;
+    if (!isMountedRef.current || !isActiveRef.current) return;
+    if (isStartingRef.current) {
+      // Preserve a requested webcam switch while the OS permission prompt
+      // for the previous camera is still unresolved.
+      queuedCameraRef.current = cameraIdToUse || '__auto__';
+      return;
+    }
 
     isStartingRef.current = true;
     setIsInitializing(true);
@@ -143,7 +152,7 @@ export const PosInlineBarcodeScanner: React.FC<PosInlineBarcodeScannerProps> = (
     // 1. Clean up any existing scanner instance first
     await stopScannerInternal();
 
-    if (!isMountedRef.current) {
+    if (!isMountedRef.current || !isActiveRef.current) {
       isStartingRef.current = false;
       setIsInitializing(false);
       return;
@@ -171,6 +180,10 @@ export const PosInlineBarcodeScanner: React.FC<PosInlineBarcodeScannerProps> = (
     }
 
     try {
+      if (!window.isSecureContext && window.location.protocol !== 'file:') {
+        setCameraError('لا يمكن تشغيل الكاميرا في اتصال HTTP غير آمن. افتح البرنامج عبر HTTPS أو localhost.');
+        return;
+      }
       // Initialize Html5Qrcode with all standard barcode formats + native accelerated BarcodeDetector
       const html5QrCode = new Html5Qrcode(containerId, {
         formatsToSupport: [
@@ -193,17 +206,9 @@ export const PosInlineBarcodeScanner: React.FC<PosInlineBarcodeScannerProps> = (
       });
       scannerRef.current = html5QrCode;
 
-      // Ultra-fast and clear scanning configuration:
-      // Full frame decoder without box limits for instant scanning anywhere
-      const scanConfig = {
-        fps: 26,
-        disableFlip: false,
-        videoConstraints: {
-          focusMode: 'continuous',
-          width: { min: 640, ideal: 1280, max: 1920 },
-          height: { min: 480, ideal: 720, max: 1080 }
-        }
-      };
+      // videoConstraints would override cameraId / facingMode on some
+      // phones and laptop webcams. Full-frame decoding at 15 fps is smoother.
+      const scanConfig = { fps: 15, disableFlip: false };
 
       let started = false;
 
@@ -216,6 +221,10 @@ export const PosInlineBarcodeScanner: React.FC<PosInlineBarcodeScannerProps> = (
             handleBarcodeDecoded,
             () => {}
           );
+          if (!isActiveRef.current) {
+            await stopScannerInternal();
+            return;
+          }
           started = true;
         } catch (camErr) {
           console.warn('Selected cameraId failed, trying fallbacks...', camErr);
@@ -231,6 +240,10 @@ export const PosInlineBarcodeScanner: React.FC<PosInlineBarcodeScannerProps> = (
             handleBarcodeDecoded,
             () => {}
           );
+          if (!isActiveRef.current) {
+            await stopScannerInternal();
+            return;
+          }
           started = true;
         } catch (envErr) {
           console.warn('FacingMode environment failed, trying user camera...', envErr);
@@ -243,7 +256,11 @@ export const PosInlineBarcodeScanner: React.FC<PosInlineBarcodeScannerProps> = (
                 handleBarcodeDecoded,
                 () => {}
               );
-              started = true;
+              if (!isActiveRef.current) {
+            await stopScannerInternal();
+            return;
+          }
+          started = true;
             } catch (userErr) {
               console.warn('FacingMode user failed, trying camera devices list...', userErr);
               // Priority 4: Device enumeration fallback
@@ -255,7 +272,11 @@ export const PosInlineBarcodeScanner: React.FC<PosInlineBarcodeScannerProps> = (
                   handleBarcodeDecoded,
                   () => {}
                 );
-                started = true;
+                if (!isActiveRef.current) {
+            await stopScannerInternal();
+            return;
+          }
+          started = true;
               } else {
                 throw userErr || envErr || new Error('لم يتم العثور على أي كاميرا صالحة للاستخدام');
               }
@@ -264,7 +285,11 @@ export const PosInlineBarcodeScanner: React.FC<PosInlineBarcodeScannerProps> = (
         }
       }
 
-      if (started && isMountedRef.current) {
+      if (!isActiveRef.current || !isMountedRef.current) {
+        await stopScannerInternal();
+        return;
+      }
+      if (started && isMountedRef.current && isActiveRef.current) {
         setIsScanning(true);
         setCameraError(null);
 
@@ -307,10 +332,16 @@ export const PosInlineBarcodeScanner: React.FC<PosInlineBarcodeScannerProps> = (
         setCameraError(`تعذر تشغيل الكاميرا: ${errMsg.substring(0, 75)}`);
       }
     } finally {
-      if (isMountedRef.current) {
-        setIsInitializing(false);
-      }
+      if (isMountedRef.current) setIsInitializing(false);
       isStartingRef.current = false;
+      const queued = queuedCameraRef.current;
+      queuedCameraRef.current = null;
+      if (queued !== null && isMountedRef.current && isActiveRef.current) {
+        window.setTimeout(() => {
+          if (isMountedRef.current && isActiveRef.current)
+            void startScanner(queued === '__auto__' ? undefined : queued);
+        }, 0);
+      }
     }
   }, [handleBarcodeDecoded, stopScannerInternal]);
 
@@ -414,7 +445,7 @@ export const PosInlineBarcodeScanner: React.FC<PosInlineBarcodeScannerProps> = (
 
   useEffect(() => {
     isMountedRef.current = true;
-
+    isActiveRef.current = isActive;
     if (isActive) {
       // Immediate direct start
       const timer = setTimeout(() => {
@@ -428,6 +459,7 @@ export const PosInlineBarcodeScanner: React.FC<PosInlineBarcodeScannerProps> = (
         stopScannerInternal();
       };
     } else {
+      queuedCameraRef.current = null;
       stopScannerInternal();
     }
   }, [isActive, selectedCameraId, startScanner, stopScannerInternal]);
@@ -680,6 +712,17 @@ export const PosInlineBarcodeScanner: React.FC<PosInlineBarcodeScannerProps> = (
                   </div>
                   <span className="text-[10px] text-emerald-400 font-sans">ناجح</span>
                 </div>
+              )}
+              {!isCodeNotFound && (
+                <button type="button"
+                  onClick={() => {
+                    cameraGateRef.current.reset();
+                    handleBarcodeDecoded(lastScannedCode);
+                  }}
+                  className="mr-2 shrink-0 rounded-lg border border-emerald-400 bg-emerald-700 px-2 py-1 text-[11px] font-bold text-white hover:bg-emerald-600"
+                  title="إضافة قطعة أخرى من الصنف الذي تم قراءته">
+                  +1 مرة أخرى
+                </button>
               )}
             </div>
           )}

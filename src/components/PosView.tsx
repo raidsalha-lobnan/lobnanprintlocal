@@ -2547,7 +2547,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   }, [inventory, parties, employees, activeRowId, tableLines, handleAddItemToTable, getItemEffectivePrice]);
 
   // Unified barcode scanned handler (from hardware USB gun or camera)
-  const handleBarcodeScanned = useCallback((scannedCode: string) => {
+  const handleBarcodeScanned = useCallback((scannedCode: string, source: 'camera' | 'keyboard' = 'keyboard') => {
     const cleanCode = scannedCode.trim();
     if (!cleanCode) return;
     const item = inventory.find(i => matchItemByBarcode(i, cleanCode));
@@ -2567,7 +2567,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     } else {
       posSound.error();
       setBarcodeNotFoundAlert(cleanCode);
-      alert(`الصنف غير موجود\nالباركود: [${cleanCode}]`);
+      if (source !== 'camera') alert(`الصنف غير موجود\nالباركود: [${cleanCode}]`);
     }
   }, [inventory, handleAddItemToTable, isBarcodeHandMode, resetInactivityTimer]);
 
@@ -4327,7 +4327,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         isActive={isInlineCameraOpen}
         inventory={inventory}
         onScan={(code) => {
-          handleBarcodeScanned(code);
+          handleBarcodeScanned(code, 'camera');
         }}
         onClose={() => setIsInlineCameraOpen(false)}
         onOpenFullModal={() => {
@@ -5177,6 +5177,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
               <div className="relative w-[160px] max-w-full shrink-0">
                 <input
                   ref={barcodeInputRef}
+                  data-pos-barcode-input="true"
                   type="text"
                   value={quickBarcodeVal}
                   onChange={e => {
@@ -5184,15 +5185,20 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                     resetInactivityTimer();
                   }}
                   onKeyDown={e => {
-                    if (e.key === 'Enter' && quickBarcodeVal.trim()) {
+                    // A USB/Bluetooth gun may terminate with Enter or Tab.
+                    // Read the actual input value, not a potentially stale
+                    // React state snapshot after the scanner's final key.
+                    if (e.key === 'Enter' || e.key === 'Tab') {
+                      const scannedCode = e.currentTarget.value.trim();
+                      if (!scannedCode) return;
                       e.preventDefault();
-                      handleBarcodeScanned(quickBarcodeVal);
+                      handleBarcodeScanned(scannedCode, 'keyboard');
                       setQuickBarcodeVal('');
                     }
                   }}
                   placeholder="باركود..."
                   className="w-full pl-8 pr-2.5 py-1 text-[14px] bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-mono shadow-inner text-center font-bold h-[35px]"
-                  title="اكتب أو امسح الباركود ثم اضغط Enter"
+                  title="اكتب الباركود أو امسحه بقارئ USB/بلوتوث، ثم Enter أو Tab"
                 />
                 <button
                   type="button"
@@ -6915,15 +6921,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
           handleAddItemToTable(item);
         }}
         onScanBarcode={barcode => {
-          const item = (inventory || []).find(i => matchItemByBarcode(i, barcode));
-          if (item) {
-            setBarcodeNotFoundAlert(null);
-            handleAddItemToTable(item);
-          } else {
-            posSound.error();
-            setBarcodeNotFoundAlert(barcode);
-            alert(`الصنف غير موجود\nالباركود: [${barcode}]`);
-          }
+          // Camera-not-found errors remain in the camera UI; never open a
+          // blocking alert that steals webcam focus or barcode scanner input.
+          handleBarcodeScanned(barcode, 'camera');
         }}
       />
 
