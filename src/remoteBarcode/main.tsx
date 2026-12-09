@@ -7,6 +7,8 @@ import {readPhoneTrust,savePhoneTrust,forgetPhoneTrust,readPendingScans,
   savePendingScans,canAutoSendScan,MAX_OFFLINE_SCANS,StoredScan,PhoneTrust} from './scannerPersistence';
 import './style.css';
 
+type JoinResponse=PhoneSession & {trustedDeviceId?:string;trustedDeviceToken?:string};
+type InstallPrompt=Event & {prompt:()=>Promise<void>};
 type PhoneSession={
   sessionId:string;deviceId:string;deviceToken:string;expiresAt:number;ownerOnline:boolean
 };
@@ -69,7 +71,7 @@ function RemoteScanner(){
   const trustedRef=useRef<PhoneTrust|null>(initialTrust);
   const [queue,setQueue]=useState<StoredScan[]>(()=>readPendingScans(initialTrust?.trustedDeviceId||''));
   const queueRef=useRef<StoredScan[]>(queue);
-  const [installPrompt,setInstallPrompt]=useState<{prompt:()=>Promise<void>}|null>(null);
+  const [installPrompt,setInstallPrompt]=useState<InstallPrompt|null>(null);
   const [name,setName]=useState(joinLabel);
   const [status,setStatus]=useState('جارٍ تجهيز اتصال الهاتف بالكاشير…');
   const [error,setError]=useState('');
@@ -333,37 +335,96 @@ function RemoteScanner(){
   },[signal,markAck]);
 
   const join=useCallback(async()=>{
-    if(!api||!originalPair.pair){setError('رابط الربط غير مكتمل. امسح رمز QR من الكاشير مجددًا.');return;}
-    if(joining)return;
-    setJoining(true);setError('');
+    if(joiningRef.current||sessionRef.current)return;
+    const saved=trustedRef.current;
+    const pairing=!pairUsedRef.current&&Boolean(originalPair.pair);
+    const targetApi=pairing?originalPair.safeApi:saved?.api||'';
+    if(!targetApi||(!pairing&&!saved)){
+      if(!saved)setStatus('امسح رمز QR مرة واحدة من الكاشير لتوثيق الهاتف.');
+      return;
+    }
+    joiningRef.current=true;setJoining(true);
     try{
-      const joined=await deviceApi<PhoneSession>(api,'join',{
-        pairCode:originalPair.pair,label:name.trim().slice(0,48)||'هاتف ماسح'
-      });
+      const joined=pairing
+        ?await deviceApi<JoinResponse>(targetApi,'join',{
+           pairCode:originalPair.pair,label:name.trim().slice(0,48)||'هاتف ماسح'
+         })
+        :await deviceApi<PhoneSession>(targetApi,'resume',{
+           trustedDeviceId:saved!.trustedDeviceId,trustedDeviceToken:saved!.trustedDeviceToken
+         });
+      if(pairing){
+        pairUsedRef.current=true;
+        if(joined.trustedDeviceId&&joined.trustedDeviceToken){
+          const remembered:PhoneTrust={api:targetApi,
+            trustedDeviceId:joined.trustedDeviceId,trustedDeviceToken:joined.trustedDeviceToken};
+          if(savePhoneTrust(remembered)){
+            trustedRef.current=remembered;setTrusted(remembered);
+            const savedScans=readPendingScans(remembered.trustedDeviceId);
+            queueRef.current=savedScans;setQueue(savedScans);
+          }else{
+            setError('تعذّر حفظ الاقتران على الهاتف. اسمح بتخزين بيانات الموقع ثم أعد الربط.');
+          }
+        }else setError('يجب تحديث خادم المزامنة حتى يمكن حفظ اقتران الهاتف.');
+        try{localStorage.setItem('lobnan_remote_scanner_label',name.slice(0,48));}catch{}
+        // Never retain the short-lived QR secret in history or an installed app.
+        history.replaceState(null,'',location.pathname+location.search);
+      }
+      if(!mountedRef.current)return;
+      cursorRef.current=0;
+      peerRef.current?.close();peerRef.current=null;
+      dataRef.current=null;localRef.current=false;setLocal(false);
       sessionRef.current=joined;setSession(joined);
-      setOnline(joined.ownerOnline);
-      setStatus('تم ربط الهاتف. يمكنك بدء المسح بالكاميرا.');
-      try{localStorage.setItem('lobnan_remote_scanner_label',name.slice(0,48));}catch{}
-      // Prevent the one-time pairing secret from remaining in the address bar.
-      history.replaceState(null,'',location.pathname+location.search);
-    }catch(err){setError(formatError(err));setStatus('لم يتم الربط');}
-    finally{setJoining(false);}
-  },[api,name,joining]);
+      onlineRef.current=joined.ownerOnline;setOnline(joined.ownerOnline);
+      setStatus('الهاتف مقترن، وسيعاد الاتصال تلقائيًا عند فتح التطبيق.');
+      setError('');
+    }catch(err){
+      const code=String(err);
+      if(!pairing&&(code.includes('BARCODE_TRUST_REVOKED')||
+           code.includes('BARCODE_TRUST_INVALID'))){
+        forgetPhoneTrust();trustedRef.current=null;setTrusted(null);
+        setError(formatError(err));setStatus('يلزم الاقتران مرة أخرى باستخدام QR.');
+      }else if(pairing){
+        setError(formatError(err));setStatus('تعذر الاقتران؛ حاول مجددًا.');
+      }else{
+        setStatus('الكاشير غير متاح الآن؛ سيعاد الاتصال تلقائيًا عند توفره.');
+      }
+    }finally{joiningRef.current=false;setJoining(false);}
+  },[name]);
 
   useEffect(()=>{
+    const onInstall=(event:Event)=>{
+      event.preventDefault();
+      setInstallPrompt(event as InstallPrompt);
+    };
+    window.addEventListener('beforeinstallprompt',onInstall);
+    return()=>window.removeEventListener('beforeinstallprompt',onInstall);
+  },[]);
+  const installApp=async()=>{
+    if(installPrompt){
+      try{await installPrompt.prompt();setInstallPrompt(null);}catch{}
+    }else{
+      setStatus('لتثبيت الماسح: من قائمة المتصفح اختر «إضافة إلى الشاشة الرئيسية» (وفي Safari: مشاركة ← إضافة إلى الشاشة الرئيسية).');
+    }
+  };
+  useEffect(()=>{
     mountedRef.current=true;
+    const reconnect=()=>{if(!sessionRef.current)void join();else void flushQueue();};
     void join();
+    const interval=window.setInterval(reconnect,4500);
+    window.addEventListener('online',reconnect);
     return()=>{
       mountedRef.current=false;
+      window.clearInterval(interval);
+      window.removeEventListener('online',reconnect);
       void stopCamera();
       peerRef.current?.close();
-      for(const x of pendingRef.current.values())if(x.timer)clearTimeout(x.timer);
+      for(const p of pendingRef.current.values())if(p.timer)clearTimeout(p.timer);
       const current=sessionRef.current;
       if(current)void deviceApi(api,'leave',{
         sessionId:current.sessionId,deviceId:current.deviceId,deviceToken:current.deviceToken
       }).catch(()=>{});
     };
-  // Join only once; subsequent name edits are used on the next QR pairing.
+  // Runtime session/credential state lives in refs to avoid rejoining on rerenders.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[]);
 
@@ -375,7 +436,7 @@ function RemoteScanner(){
       try{
         const result=await post<{events:DeviceEvent[];ownerOnline:boolean;expiresAt:number}>('poll',{cursor:cursorRef.current});
         if(cancelled)return;
-        setOnline(result.ownerOnline);
+        onlineRef.current=result.ownerOnline;setOnline(result.ownerOnline);
         for(const event of result.events){
           if(event.kind==='ack'&&event.scanId)markAck(event.scanId,Boolean(event.ok),event.itemName);
           if(event.kind==='signal'&&event.payload)await receiveSignal(event.payload);
@@ -383,25 +444,69 @@ function RemoteScanner(){
         }
       }catch(err){
         if(cancelled)return;
-        setOnline(false);if(!localRef.current)setError(formatError(err));
+        onlineRef.current=false;setOnline(false);
+        if(String(err).includes('BARCODE_SESSION_EXPIRED')||
+           String(err).includes('BARCODE_DEVICE_UNAUTHORIZED')){
+          sessionRef.current=null;setSession(null);
+          peerRef.current?.close();dataRef.current=null;localRef.current=false;setLocal(false);
+          setStatus('انتهى الاتصال؛ سيعاد الاتصال تلقائيًا عند تشغيل الكاشير.');
+        }else if(!localRef.current){
+          setStatus('تعذر الاتصال بالخادم؛ يمكنك متابعة مسح الباركود وحفظه محليًا.');
+        }
       }
-      if(!cancelled)timer=window.setTimeout(poll,1000);
+      if(!cancelled)timer=window.setTimeout(poll,1200);
     };
     void poll();
-    void startCamera();
-    return()=>{cancelled=true;if(timer)clearTimeout(timer);void stopCamera();};
+    return()=>{cancelled=true;if(timer)clearTimeout(timer);};
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[session?.sessionId,post,markAck,receiveSignal,startCamera,stopCamera]);
+  },[session?.deviceId,post,markAck,receiveSignal]);
 
-  const closeSession=async()=>{
-    const current=sessionRef.current;
-    sessionRef.current=null;
-    setSession(null);setOnline(false);setLocal(false);localRef.current=false;
-    await stopCamera();peerRef.current?.close();dataRef.current=null;
-    if(current)await deviceApi(api,'leave',{
-      sessionId:current.sessionId,deviceId:current.deviceId,deviceToken:current.deviceToken
-    }).catch(()=>{});
-    setStatus('تم فصل الهاتف.');
+  // Camera remains useful without internet or an active cashier session.
+  useEffect(()=>{
+    if(!trusted&&!session)return;
+    void startCamera();
+    return()=>{void stopCamera();};
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[Boolean(trusted),Boolean(session),startCamera,stopCamera]);
+
+  useEffect(()=>{
+    if(session&&(online||local))void flushQueue();
+  },[session?.deviceId,online,local,flushQueue]);
+
+  const forgetThisPhone=async()=>{
+    if(queueRef.current.length){
+      setError('لديك قراءات معلقة. أرسلها أو احذفها من القائمة قبل إلغاء اقتران الهاتف.');
+      return;
+    }
+    if(!window.confirm('إلغاء ثقة هذا الهاتف نهائيًا؟ ستحتاج لمسح رمز QR جديد.'))return;
+    const saved=trustedRef.current;
+    if(!saved)return;
+    try{
+      await deviceApi(saved.api,'forget',{
+        trustedDeviceId:saved.trustedDeviceId,trustedDeviceToken:saved.trustedDeviceToken
+      });
+      sessionRef.current=null;setSession(null);
+      onlineRef.current=false;setOnline(false);setLocal(false);localRef.current=false;
+      peerRef.current?.close();dataRef.current=null;
+      forgetPhoneTrust();trustedRef.current=null;setTrusted(null);
+      await stopCamera();
+      setStatus('تم نسيان هذا الهاتف. امسح QR جديدًا للاقتران مرة أخرى.');
+    }catch(err){setError(formatError(err));}
+  };
+  const pendingNeedsReview=queue.filter(item=>{
+    const active=session;
+    return item.phase==='sent'
+      ? !active||item.sessionId!==active.sessionId||item.deviceId!==active.deviceId
+      : Date.now()-item.createdAt>30*60*1000;
+  });
+  const retryReviewedScans=()=>{
+    if(!window.confirm('ربما أضيفت بعض هذه القراءات سابقًا. هل تريد إعادة إرسالها إلى الفاتورة الحالية؟'))return;
+    const needs=new Set(pendingNeedsReview.map(item=>item.id));
+    const next=queueRef.current.map(item=>needs.has(item.id)?{
+      ...item,id:crypto.randomUUID(),createdAt:Date.now(),
+      phase:'queued' as const,sessionId:undefined,deviceId:undefined,attemptAt:undefined
+    }:item);
+    if(persistQueue(next))void flushQueue();
   };
   const toggleTorch=async()=>{
     const scanner=cameraRef.current;
