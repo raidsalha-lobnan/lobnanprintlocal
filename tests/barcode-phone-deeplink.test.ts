@@ -33,4 +33,7 @@ test('fallback HTML entry dynamically launches the phone UI and avoids login',()
   assert.match(boot,/ensureRemoteScannerRoot\(document\)/);
   assert.match(vite,/navigateFallbackDenylist:/);
   assert.match(vite,/barcode-remote/);
+  assert.match(html,/parsedHost\.origin === location\.origin/);
+  assert.match(html,/location\.protocol === 'https:'/);
+  assert.doesNotMatch(html,/urlStr\.replace\(\/https\?/);
 });
