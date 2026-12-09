@@ -27,12 +27,10 @@ async function ownerApi<T>(action:string,body?:object):Promise<T>{
   if(!response.ok)throw Error(payload?.code||'BARCODE_BRIDGE_HTTP_'+response.status);
   return payload as T;
 }
-const localAppOrigin=()=>{
-  const current=window.location.protocol==='https:'?window.location.origin:'';
-  const declared=String(import.meta.env.VITE_PUBLIC_SCANNER_ORIGIN||'').replace(/\/+$/,'');
-  const choice=declared.startsWith('https://')?declared:current||PUBLIC_APP;
-  return choice;
-};
+// QR links must always open the canonical production website. Electron
+// runs on file:// and browser installs can use other origins; neither should
+// silently redirect the paired phone to another Vercel project.
+const localAppOrigin=()=>PUBLIC_APP;
 function userError(err:unknown):string{
   const message=err instanceof Error?err.message:String(err);
   if(message.includes('LOGIN_REQUIRED')||message.includes('يرجى تسجيل'))return 'تحتاج جلسة دخول نشطة لربط الهاتف.';
