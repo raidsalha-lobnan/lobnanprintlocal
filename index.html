@@ -146,7 +146,8 @@
   </head>
   <body class="bg-slate-50 text-slate-800 antialiased selection:bg-indigo-500 selection:text-white">
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <!-- Bootstrap QR deep-links before accounting login, including SPA/PWA fallbacks. -->
+    <script type="module" src="/src/entry.ts"></script>
   </body>
 </html>
 

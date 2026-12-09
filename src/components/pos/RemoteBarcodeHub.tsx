@@ -431,6 +431,9 @@ export function RemoteBarcodeHub({onScan,enabled=true}:{
               {qr&&scannerCheck==='verified'?<img src={qr} alt="رمز QR لربط كاميرا الهاتف بالكاشير" className="w-[205px] h-[205px] border border-slate-200 rounded-lg" />:
                 <p className="text-sm text-amber-900 font-bold text-center">لن يظهر QR حتى يتم التحقق من صفحة الماسح على الرابط المحدد.</p>}
               <p className="text-xs text-center text-slate-600">يمكن ربط حتى 8 هواتف. الرمز مؤقت ولا يمنح أي صلاحية للحسابات.</p>
+              {scannerOrigin&&<p className="text-[11px] text-center text-blue-900 break-all" dir="ltr">
+                {scannerOrigin+'/barcode-remote.html'}
+              </p>}
               <div className="flex flex-wrap justify-center gap-2">
                 <button type="button" disabled={!scannerOrigin||scannerCheck==='checking'} onClick={()=>void refresh()}
                   className="rounded-lg bg-blue-50 border border-blue-300 px-2 py-1.5 text-blue-800 font-bold text-xs flex items-center gap-1 disabled:opacity-50"><RefreshCw className="w-4 h-4"/> تجديد رمز الربط</button>
