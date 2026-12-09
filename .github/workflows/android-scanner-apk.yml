@@ -48,6 +48,38 @@ jobs:
           path: android-scanner/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
 
+  publish-test-apk:
+    name: Publish clearly labeled Android test APK
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: verify-apk
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lobnan-scanner-android-test-apk
+          path: apk
+      - name: Publish test only, with separate debug package identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="scanner-android-test-v1.0.0"
+          test -s apk/app-debug.apk
+          mkdir -p published
+          cp apk/app-debug.apk published/LobnanScanner-Android-TEST-1.0.0.apk
+          sha256sum published/*.apk > published/TEST-SHA256SUMS
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Existing test release unchanged: $tag"
+          else
+            gh release create "$tag" published/*.apk published/TEST-SHA256SUMS \
+              --prerelease \
+              --title "Lobnan Scanner Android TEST 1.0.0 (not production)" \
+              --notes "EXPERIMENTAL ONLY. This is a debug-signed isolated barcode scanner wrapper for testing camera and pairing; do not use for real sales, billing or production. It has a distinct Android test package ID and cannot be updated in place to the eventual privately signed production app." \
+              --target "$GITHUB_SHA"
+          fi
+
   publish-signed-release:
     name: Publish signed official APK
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
