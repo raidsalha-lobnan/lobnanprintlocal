@@ -52,6 +52,10 @@ jobs:
         run: |
           npm run build
           test -s dist/barcode-remote.html
+          test -s dist/scanner.webmanifest
+          test -s dist/sw.js
+          grep -q 'scanner.webmanifest' dist/barcode-remote.html
+          grep -q 'barcode-remote.html' dist/sw.js
           grep -q 'src="/assets/' dist/barcode-remote.html || grep -q 'src="./assets/' dist/barcode-remote.html
           test -s dist/index.html
           grep -q 'name="lobnan-scanner-fallback" content="entry-v1"' dist/index.html
