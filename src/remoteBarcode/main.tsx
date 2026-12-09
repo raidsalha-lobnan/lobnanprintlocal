@@ -345,7 +345,7 @@ function RemoteScanner(){
     }
     joiningRef.current=true;setJoining(true);
     try{
-      const joined=pairing
+      const joined:JoinResponse=pairing
         ?await deviceApi<JoinResponse>(targetApi,'join',{
            pairCode:originalPair.pair,label:name.trim().slice(0,48)||'هاتف ماسح'
          })
