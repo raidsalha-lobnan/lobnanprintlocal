@@ -356,6 +356,10 @@ function RemoteScanner(){
     const saved=trustedRef.current;
     const pairing=!pairUsedRef.current&&Boolean(originalPair.pair);
     const targetApi=pairing?originalPair.safeApi:saved?.api||'';
+    if(pairing&&saved&&queueRef.current.length){
+      setError('توجد قراءات معلقة من الاقتران السابق. أرسلها أو احذفها قبل استبدال الهاتف الموثوق.');
+      return;
+    }
     if(!targetApi||(!pairing&&!saved)){
       if(!saved)setStatus('امسح رمز QR مرة واحدة من الكاشير لتوثيق الهاتف.');
       return;
