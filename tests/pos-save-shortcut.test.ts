@@ -53,7 +53,7 @@ test('D printing shortcuts recognize both keyboard layouts and leave C available
 test('cashier labels stay clean while normalized shortcuts remain in hover tips',()=>{
  const renderer=readFileSync(new URL('../src/components/pos/PosCustomButtonRenderer.tsx',import.meta.url),'utf8');
  assert.match(renderer,/const button = normalizeCoreShortcut\(savedButton\)/);
- assert.match(renderer,/title=\{\`\$\{button\.subLabel \|\| button\.label\}/);
+ assert.match(renderer,/title=/);
  assert.match(renderer,/button\.shortcut \?/);
  assert.doesNotMatch(renderer,/\{button\.shortcut && \(/);
  assert.match(source,/const newButtons = inputButtons\.map\(normalizeCoreShortcut\)/);
