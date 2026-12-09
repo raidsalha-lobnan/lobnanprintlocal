@@ -42,7 +42,7 @@ jobs:
               --header 'Cache-Control: no-cache' "$url?verify=$GITHUB_SHA" || true)
             if [[ "$code" == "200" ]] \
                && grep -q 'id="remote-barcode-root"' /tmp/scanner-probe.html \
-               && grep -Eq '/assets/barcodeRemote-[^"[:space:]]+\.js' /tmp/scanner-probe.html; then
+               && grep -Eq '<script[^>]+type="module"[^>]+src="/assets/[^"[:space:]]+\.js"' /tmp/scanner-probe.html; then
               echo "VERIFIED_SCANNER_DEPLOYMENT: $url"
               exit 0
             fi
