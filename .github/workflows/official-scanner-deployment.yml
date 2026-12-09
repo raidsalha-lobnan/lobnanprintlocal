@@ -1,0 +1,42 @@
+name: Verify official barcode scanner deployment
+on:
+  push:
+    branches: [main]
+    paths:
+      - "barcode-remote.html"
+      - "vercel.json"
+      - "src/components/pos/RemoteBarcodeHub.tsx"
+      - "src/remoteBarcode/**"
+      - ".github/workflows/official-scanner-deployment.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  official-scanner-route:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Verify ONLY official Vercel site serves standalone scanner
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="https://lobnanprintlocal.vercel.app/barcode-remote.html"
+          for attempt in $(seq 1 20); do
+            code=$(curl --location --silent --show-error --max-time 12 \
+              --output /tmp/official-scanner.html --write-out '%{http_code}' \
+              --header 'Cache-Control: no-cache' "$url?verify=$GITHUB_SHA" || true)
+            if [[ "$code" == "200" ]] \
+               && grep -q 'id="remote-barcode-root"' /tmp/official-scanner.html \
+               && grep -q '/assets/barcodeRemote-' /tmp/official-scanner.html; then
+              echo "OFFICIAL_BARCODE_SCANNER_DEPLOYED: $url"
+              exit 0
+            fi
+            if [[ "$code" == "200" ]] && grep -q 'id="root"' /tmp/official-scanner.html; then
+              echo "Attempt $attempt: official site still returns ACCOUNTING_APP instead of barcode scanner"
+            else
+              echo "Attempt $attempt: scanner is not yet deployed to official site (HTTP $code)"
+            fi
+            if [[ "$attempt" -lt 20 ]]; then sleep 10; fi
+          done
+          echo "::error::Official Vercel domain does not serve dist/barcode-remote.html. Verify project owns lobnanprintlocal.vercel.app, GitHub repo, main production branch, and redeploy."
+          exit 1
