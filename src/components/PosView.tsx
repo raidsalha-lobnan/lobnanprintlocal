@@ -132,6 +132,7 @@ import { SubCustomerField } from './pos/SubCustomerField';
 import { peekMasterResult, consumeMasterResult } from '../utils/masterFormNavigation';
 import { cleanSubCustomerName, registeredSubCustomer, isInvoiceOnlySubCustomer } from '../utils/subCustomerIdentity';
 import { PosInlineBarcodeScanner } from './pos/PosInlineBarcodeScanner';
+import { canAggregatePosQuantity } from '../utils/posQuantityAggregation';
 import { CustomerSpecialPricesModal } from './pos/CustomerSpecialPricesModal';
 import { PosDailyInvoicesSidebar } from './pos/PosDailyInvoicesSidebar';
 import { LineAttachmentsModal } from './pos/LineAttachmentsModal';
@@ -2411,44 +2412,39 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
     const isDimensionItem = !isReturnOperation&&isSquareMeterUnit(item.unit, item.unitCalculationType);
 
-    if (aggregateDuplicateItems||isReturnOperation) {
-      const existingLine = tableLines.find(
-        // Item names and even barcodes may be reused; only the immutable inventory ID identifies a line.
-        l => l.inventoryItemId === item.id
+    // Only combine catalogue selections if they truly describe the same
+    // sale line. A reused inventory ID must not overwrite changed dimensions,
+    // price, discount, design attachments or handwritten specification.
+    if (aggregateDuplicateItems || isReturnOperation) {
+      const existingLine = tableLines.find(line =>
+        canAggregatePosQuantity(line, item, {
+          price, hasDimensions: isDimensionItem, taxEnabled
+        })
       );
-
       if (existingLine) {
-        if (existingLine.hasDimensions) {
-          const newCount = (existingLine.count || 1) + 1;
+        // Calculate against the actual latest state, not a captured quantity.
+        // Two rapid barcode scans must each increment exactly once.
+        setTableLines(prev => prev.map(line => {
+          if (line.id !== existingLine.id) return line;
+          if (line.hasDimensions) {
+            const newCount = (Number(line.count) || 1) + 1;
+            const calc = calculateLineValues(
+              true, line.length, line.width, newCount,
+              line.quantity, line.unitPrice, line.discount,
+              taxEnabled && taxRate > 0 ? undefined : line.tax
+            );
+            return { ...line, count: newCount, quantity: calc.quantity,
+              tax: calc.tax, total: calc.total };
+          }
+          const newQty = (Number(line.quantity) || 0) + 1;
           const calc = calculateLineValues(
-            true,
-            existingLine.length,
-            existingLine.width,
-            newCount,
-            existingLine.quantity,
-            existingLine.unitPrice,
-            existingLine.discount,
-            (taxEnabled && taxRate > 0) ? undefined : existingLine.tax
+            false, line.length, line.width, line.count,
+            newQty, line.unitPrice, line.discount,
+            taxEnabled && taxRate > 0 ? undefined : line.tax
           );
-          setTableLines(prev =>
-            prev.map(l => (l.id === existingLine.id ? { ...l, count: newCount, quantity: calc.quantity, total: calc.total } : l))
-          );
-        } else {
-          const newQty = existingLine.quantity + 1;
-          const calc = calculateLineValues(
-            false,
-            existingLine.length,
-            existingLine.width,
-            existingLine.count,
-            newQty,
-            existingLine.unitPrice,
-            existingLine.discount,
-            (taxEnabled && taxRate > 0) ? undefined : existingLine.tax
-          );
-          setTableLines(prev =>
-            prev.map(l => (l.id === existingLine.id ? { ...l, quantity: calc.quantity, total: calc.total } : l))
-          );
-        }
+          return { ...line, quantity: calc.quantity,
+            tax: calc.tax, total: calc.total };
+        }));
         setActiveRowId(existingLine.id);
         return;
       }
@@ -5229,7 +5225,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
               </button>
 
               {/* تجميع الكميات */}
-              <label className="pos-advanced-config flex items-center gap-1.5 cursor-pointer shrink-0 text-xs text-slate-700 font-bold bg-white hover:bg-slate-50 px-1.5 py-0.5 rounded-lg border border-slate-300 select-none shadow-2xs transition-colors whitespace-nowrap">
+              <label title="يجمع الإضافات القادمة للصنف نفسه فقط عند تطابق السعر والوحدة والمقاسات والتفاصيل. إلغاء الخيار ينشئ بندًا مستقلًا، ولا يغيّر السطور السابقة."
+                className="pos-advanced-config flex items-center gap-1.5 cursor-pointer shrink-0 text-xs text-slate-700 font-bold bg-white hover:bg-slate-50 px-1.5 py-0.5 rounded-lg border border-slate-300 select-none shadow-2xs transition-colors whitespace-nowrap">
                 <input
                   type="checkbox"
                   checked={aggregateDuplicateItems}
