@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import {normalizeMiniVoucher,miniPaymentChanges,commitMiniVoucher} from '../telegram-mini-vouchers.mjs';
 import {TELEGRAM_REPORT_COMMANDS,telegramMainInlineMenu,telegramReportsInlineMenu,telegramPersistentMainMenuKeyboard} from '../telegram-bot-menu.mjs';
 const body={type:'receipt',date:'2026-11-30',partyId:'customer-1',amount:100,discount:10,method:'cash'};
-test('native command menu has exact four choices, main menu expands report list, no reply keyboard',()=>{
- assert.deepEqual(TELEGRAM_REPORT_COMMANDS.map(x=>x.command),['menu','invoice','voucher','reports','drive']);
+test('native Telegram command menu includes dashboard and alerts without a reply keyboard',()=>{
+ assert.deepEqual(TELEGRAM_REPORT_COMMANDS.map(x=>x.command),
+  ['menu','invoice','voucher','reports','dashboard','alerts','drive']);
  const main=telegramMainInlineMenu().inline_keyboard.flat();
  assert.match(main[0].web_app.url,/\/telegram-pos$/);
  assert.match(main[1].web_app.url,/\/telegram-pos\?mode=voucher$/);

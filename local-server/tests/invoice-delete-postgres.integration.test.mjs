@@ -28,7 +28,8 @@ test('isolated PostgreSQL: deletion preserves immutable audit, reverses sale sto
  const other=await resolveAccess(pool,workspace,{id:'u3',status:'active',roleId:'delete-role',companyId:'c1',allowedBranchIds:['b2']});
  for(const [id,paid] of [['credit-sale',0],['paid-sale',20],['mixed-sale',8]]){
  const before=(await svc.bootstrap(workspace)).records;
- const item=before.find(x=>x.id==='paper'),debtor=before.find(x=>x.id==='p');
+ const item=before.find(x=>x.id==='paper'),debtor=before.find(x=>x.id==='p'),
+  cash=before.find(x=>x.id===treasury.id);
  const invoice={id,invoiceNumber:'TEMP-'+id,customerId:'p',counterpartyType:'customer',counterpartyId:'p',companyId:'c1',branchId:'b1',warehouse:'main',date:'2026-12-03',totalAmount:20,baseTotalAmount:20,paidAmount:paid,basePaidAmount:paid,remainingAmount:20-paid,exchangeRate:1,currency:'ILS',paymentMethod:paid?'cash':'credit',cashTreasuryCode:'CASH-1101',cashPaidAmount:paid,cashBaseAmount:paid,subtotal:20,discountTotal:0,taxAmount:0,additionalCharges:0,isAccountingPosted:true,items:[{itemId:'paper',quantity:2,unitPrice:10,total:20,discount:0,category:'print_raw'}]};
  const posted=await push('post-'+id,[
   record('invoices',id,invoice),
@@ -36,7 +37,18 @@ test('isolated PostgreSQL: deletion preserves immutable audit, reverses sale sto
   record('journalEntries','cost-'+id,{id:'cost-'+id,referenceType:'cogs',referenceId:id,branchId:'b1',lines:[{accountCode:'5101',debit:8,credit:0},{accountCode:'1301',debit:0,credit:8}]}),
   record('stockMovements','move-'+id,{id:'move-'+id,sourceInvoiceId:id,referenceType:'pos_invoice',referenceNumber:'TEMP-'+id,date:invoice.date,warehouse:'main',itemId:'paper',itemCode:'PRI-0099',itemName:'Paper',category:'print_raw',type:'out_sale',quantity:2,unitPrice:4,totalValue:8,balanceBefore:10,balanceAfter:8}),
   ...(paid===20?[]:[record('parties','p',{...debtor.value,balance:debtor.value.balance+20-paid},debtor.version)]),
-  record('inventory','paper',{...item.value,stockQuantity:8,warehouseStocks:{main:8},warehouseStock:{wh:8}},item.version)
+  record('inventory','paper',{...item.value,stockQuantity:8,warehouseStocks:{main:8},warehouseStock:{wh:8}},item.version),
+  // Deleting a paid sale requires exact original treasury evidence. Posting
+  // invoice totals without a real deposit must never allow a cash reversal.
+  ...(paid?[record('treasuries',treasury.id,{
+   ...cash.value,balance:paid,currencyBalances:{ILS:paid},transactions:[{
+    id:'tx-pos-'+id+'-cash',treasuryId:treasury.id,
+    type:'deposit',referenceType:'pos_sale',referenceId:id,
+    voucherNumber:invoice.invoiceNumber,date:invoice.date,
+    currency:'ILS',amount:paid,actualAmount:paid,baseAmount:paid,
+    exchangeRate:1,balanceAfter:paid
+   },...(cash.value.transactions||[])]
+  },cash.version)]:[])
  ],{atomicInvoiceId:id});
  const request={commandId:'delete-'+id,invoiceId:id,expectedVersion:1,confirmed:true,...(id==='credit-sale'?{recoverLegacy:true}:{})};
  if(id==='credit-sale'){

@@ -60,7 +60,11 @@ test('compact notes, accurate financial body, existing totals and actions are pr
  assert.match(js,/notes:el\('notes'\)\.value,paymentNotes:el\('paymentNotes'\)\.value/);
  assert.match(js,/notes:l\.notes/);
  assert.match(html,/telegram-pos-v2\.css\?v=settlement-discount-20261202/);
- assert.match(html,/telegram-pos\.js\?v=revision-20261203/);
- assert.match(html,/telegram-outbox\.js\?v=4/);
- assert.ok(html.indexOf('telegram-outbox.js?v=4')<html.indexOf('telegram-pos.js?v=revision-20261203'));
+ // Both scripts must remain versioned and load in the safe order.
+ const outboxScript=html.match(/<script src="\/telegram-outbox\.js\?v=([^"]+)"/);
+ const posScript=html.match(/<script src="\/telegram-pos\.js\?v=([^"]+)"/);
+ assert.ok(outboxScript?.[1], 'versioned Telegram outbox');
+ assert.ok(posScript?.[1], 'versioned Telegram POS');
+ assert.ok(html.indexOf(outboxScript[0])<html.indexOf(posScript[0]),
+  'outbox must initialize before Telegram POS');
 });

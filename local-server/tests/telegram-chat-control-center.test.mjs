@@ -87,7 +87,12 @@ test('native chat callbacks edit current message, never enqueue dashboard in acc
    calls.push({sql,args});
    if(sql.includes('SELECT last_update_id')&&sql.includes('FOR UPDATE'))
     return {rows:[{last_update_id:lastId}]};
-   if(sql.includes('UPDATE sync_telegram_bot_offsets SET last_update_id'))lastId=args[2];
+   if(sql.includes('UPDATE sync_telegram_bot_offsets SET last_update_id')){
+    lastId=args[2];return {rows:[],rowCount:1};
+   }
+   // The transactional client must read the same authorized fixture records
+   // as the main pool; otherwise a valid invoice silently disappears.
+   if(/^\s*SELECT\b/i.test(sql))return db.query(sql,args);
    return {rows:[],rowCount:1};
   },release(){}
  };
