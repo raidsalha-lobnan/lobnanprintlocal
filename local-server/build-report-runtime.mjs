@@ -3,11 +3,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
+import {builtStylesheetHrefs} from './report-css-hrefs.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const dist=path.join(root,'dist');
 const runtime=process.env.LOBNAN_REPORT_RUNTIME_DIR||path.join(import.meta.dirname,'node_modules','.lobnan-report-runtime');
 const index=await fs.readFile(path.join(dist,'index.html'),'utf8');
-const hrefs=[...index.matchAll(/<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*>/gi)].map(m=>m[1]);
+const hrefs=builtStylesheetHrefs(index);
 if(!hrefs.length)throw Error('APPLICATION_CSS_NOT_FOUND_BUILD_VITE_FIRST');
 const mime={'.woff2':'font/woff2','.woff':'font/woff','.ttf':'font/ttf','.otf':'font/otf','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml'};
 let css='';
