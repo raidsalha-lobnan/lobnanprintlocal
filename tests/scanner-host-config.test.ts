@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   normalizeScannerOrigin,scannerOriginCandidates,scannerHostPage,
-  scannerPairLink,verifyScannerHost,findVerifiedScannerHost
+  scannerPairLink,verifyScannerHost,findVerifiedScannerHost,scannerHostAuthorizedByServer
 } from '../src/utils/scannerHostConfig';
 
 const goodHtml='<!doctype html><html><body><div id="remote-barcode-root"></div><script type="module" src="/assets/barcodeRemote-Ab12c.js"></script></body></html>';
@@ -84,4 +84,18 @@ test('only an HTTPS backend origin and strong temporary pair can enter QR fragme
   assert.equal(scannerHostPage('https://future-site.example'),parsed.origin+parsed.pathname);
   assert.throws(()=>scannerPairLink('https://example.org','short','https://backend.example'),/SCANNER_PAIR_INVALID/);
   assert.throws(()=>scannerPairLink('https://example.org',secret,'http://backend.example'),/SCANNER_API_HTTPS_REQUIRED/);
+});
+
+test('server origin authorization blocks an unapproved host even if HTML is valid',()=>{
+  assert.equal(scannerHostAuthorizedByServer('https://new.example.com',undefined),true);
+  assert.equal(scannerHostAuthorizedByServer('https://new.example.com',[]),false);
+  assert.equal(scannerHostAuthorizedByServer('https://new.example.com',[
+    'https://new.example.com','https://other.example.com'
+  ]),true);
+  assert.equal(scannerHostAuthorizedByServer('https://not-allowed.example.com',[
+    'https://new.example.com'
+  ]),false);
+  assert.equal(scannerHostAuthorizedByServer('http://new.example.com',[
+    'https://new.example.com'
+  ]),false);
 });

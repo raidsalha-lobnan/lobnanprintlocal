@@ -26,6 +26,21 @@ export function scannerOriginCandidates({
   return [...new Set(candidates.map(normalizeScannerOrigin)
     .filter((value):value is string=>Boolean(value)))].slice(0,12);
 }
+/**
+ * Older API servers may omit the optional authorized origins list.
+ * Newer servers can positively confirm that a verified scanner frontend is
+ * permitted to send browser requests to the synchronization API.
+ */
+export function scannerHostAuthorizedByServer(
+  origin:string,allowedOrigins:readonly string[]|undefined
+):boolean {
+  if(!Array.isArray(allowedOrigins))return true; // backward-compatible API
+  const normalized=normalizeScannerOrigin(origin);
+  return Boolean(normalized)&&scannerOriginCandidates({
+    serverOrigins:allowedOrigins
+  }).includes(normalized);
+}
+
 export function scannerHostPage(origin:string):string {
   const safe=normalizeScannerOrigin(origin);
   if(!safe)throw new Error('SCANNER_HOST_HTTPS_REQUIRED');

@@ -4,7 +4,7 @@ import QRCode from 'qrcode';
 import {QrCode,Smartphone,Wifi,Globe,Link2,RefreshCw,X,Copy,Power,ShieldCheck} from 'lucide-react';
 import {authHeaders,getCurrentSessionToken,publicSyncApiUrl,secureLoginEnabled} from '../../services/secureAuth';
 import {fetchWithSyncDeadline} from '../../sync-next/requestDeadline';
-import {findVerifiedScannerHost,normalizeScannerOrigin,scannerOriginCandidates,
+import {findVerifiedScannerHost,scannerHostAuthorizedByServer,scannerOriginCandidates,
   scannerPairLink,SCANNER_ORIGIN_SETTING,verifyScannerHost} from '../../utils/scannerHostConfig';
 
 type ServerEvent={seq:number;kind:'joined'|'left'|'scan'|'signal';deviceId:string;scanId?:string;code?:string;payload?:RTCSignal;name?:string};
@@ -121,6 +121,11 @@ export function RemoteBarcodeHub({onScan,enabled=true}:{
     if(!result.valid){
       setScannerCheck('failed');
       setScannerCheckMessage(scannerOriginError(result.reason));
+      return;
+    }
+    if(!scannerHostAuthorizedByServer(result.origin,sessionRef.current?.scannerOrigins)){
+      setScannerCheck('failed');
+      setScannerCheckMessage('صفحة الماسح موجودة، لكن نطاقها غير مسموح به في إعدادات خادم المزامنة. أضف العنوان إلى SYNC_ALLOWED_ORIGINS ثم أعد تشغيل الخادم.');
       return;
     }
     try{localStorage.setItem(SCANNER_ORIGIN_SETTING,result.origin);}catch{}
@@ -241,13 +246,15 @@ export function RemoteBarcodeHub({onScan,enabled=true}:{
       const verified=await findVerifiedScannerHost(candidates);
       if(sessionRef.current?.sessionId!==data.sessionId||
          generation!==siteVerificationGenerationRef.current)return;
-      if(verified.valid){
+      if(verified.valid&&scannerHostAuthorizedByServer(verified.origin,data.scannerOrigins)){
         setScannerOrigin(verified.origin);setScannerOriginInput(verified.origin);
         setScannerCheck('verified');
         setScannerCheckMessage('صفحة الماسح متاحة وجاهزة على العنوان المحدد.');
       }else{
         setScannerCheck('failed');
-        setScannerCheckMessage(scannerOriginError(verified.reason));
+        setScannerCheckMessage(verified.valid
+          ?'هذا الموقع ليس ضمن نطاقات SYNC_ALLOWED_ORIGINS المسموح بها على الخادم.'
+          :scannerOriginError(verified.reason));
       }
     }catch(err){setError(userError(err));setScannerCheck('failed');}
     finally{setStarting(false);}
@@ -271,10 +278,12 @@ export function RemoteBarcodeHub({onScan,enabled=true}:{
     setScannerCheck('checking');
     const checked=await verifyScannerHost(scannerOrigin);
     if(generation!==siteVerificationGenerationRef.current)return;
-    if(!checked.valid){
+    if(!checked.valid||!scannerHostAuthorizedByServer(checked.origin,sessionRef.current?.scannerOrigins)){
       setScannerOrigin('');
       setScannerCheck('failed');
-      setScannerCheckMessage(scannerOriginError(checked.reason));
+      setScannerCheckMessage(checked.valid
+        ?'نطاق الماسح غير مسموح به في خادم المزامنة.'
+        :scannerOriginError(checked.reason));
       return;
     }
     setScannerCheck('verified');
