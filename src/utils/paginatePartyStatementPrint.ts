@@ -69,7 +69,7 @@ export async function paginatePartyStatementPrint(root: HTMLElement): Promise<nu
   const sourceClass=originalParent.className;
   root.replaceChildren();
   root.classList.add('statement-paged-print');
-  type Page={page:HTMLElement;body:HTMLElement;table:HTMLTableElement;
+  type Page={page:HTMLElement;body:HTMLElement;table:HTMLTableElement;wrap:HTMLElement;
     debit:number;credit:number;balance:number;hasTransaction:boolean};
   const pages:Page[]=[];
   const mm=96/25.4;
@@ -77,7 +77,9 @@ export async function paginatePartyStatementPrint(root: HTMLElement): Promise<nu
     const maxHeight=(297-(pages.indexOf(p)===0?0:8)-16)*mm;
     return p.body.getBoundingClientRect().height<=maxHeight+0.5;
   };
-  const newPage=()=>{
+  // Closing-only sheets must not inherit a table heading when no ledger
+  // movement or invoice continuation is printed underneath it.
+  const newPage=(withTransactionTable=true)=>{
     const page=doc.createElement('section');
     page.className='statement-printed-page'+(pages.length===0?' statement-first-page':' statement-follow-page');
     page.setAttribute('dir','rtl');
@@ -97,8 +99,8 @@ export async function paginatePartyStatementPrint(root: HTMLElement): Promise<nu
     copy.appendChild(table.tHead!.cloneNode(true));
     copy.appendChild(doc.createElement('tbody'));
     wrap.appendChild(copy);
-    body.appendChild(wrap);
-    const p:Page={page,body,table:copy,debit:0,credit:0,
+    if(withTransactionTable)body.appendChild(wrap);
+    const p:Page={page,body,table:copy,wrap,debit:0,credit:0,
       balance:pages.length===0?openingBalance:pages.at(-1)!.balance,
       hasTransaction:false};
     pages.push(p);
@@ -263,7 +265,7 @@ export async function paginatePartyStatementPrint(root: HTMLElement): Promise<nu
   if(!hasRoom(p)){
     ending.remove();
     const previous=p;
-    p=newPage();
+    p=newPage(false);
     // If this needs a new sheet, carry the final unsplit transaction with it
     // so the last page contains real statement content as well as approval.
     // Do not move an invoice fragment: its reference and totals must stay in order.
@@ -274,11 +276,13 @@ export async function paginatePartyStatementPrint(root: HTMLElement): Promise<nu
       !last!.hasAttribute('data-statement-invoice-part')&&
       last!.querySelector('tr[data-statement-transaction]'));
     if(mayMove&&last){
+      p.body.appendChild(p.wrap);
       p.table.appendChild(last);
       p.body.appendChild(ending);
       if(!hasRoom(p)){
         ending.remove();
         previous.table.appendChild(last);
+        p.wrap.remove();
       }else{
         p.hasTransaction=true;
       }
@@ -295,7 +299,7 @@ export async function paginatePartyStatementPrint(root: HTMLElement): Promise<nu
             block.remove();
             if(p.body.children.length<=1)
               throw Error('STATEMENT_PRINT_FINAL_BLOCK_TOO_TALL');
-            p=newPage();
+            p=newPage(false);
             p.body.appendChild(block);
             if(!hasRoom(p))throw Error('STATEMENT_PRINT_FINAL_BLOCK_TOO_TALL');
           }
@@ -314,10 +318,19 @@ export async function paginatePartyStatementPrint(root: HTMLElement): Promise<nu
     if(rows.length)carried=Number(rows.at(-1)!.dataset.statementBalance);
     page.balance=carried;
   }
-  const terminal=pages.at(-1);
-  if(terminal&&!terminal.table.querySelector('tr[data-statement-transaction]')&&
-     !terminal.table.querySelector('tr[data-statement-continuation]')){
-    terminal.body.querySelector('.statement-page-table-wrap')?.remove();
+  // Strip phantom table headers on any sheet without a real table body row.
+  // An amount summary and a stamp are closing content, not a ledger table;
+  // they must never cause a repeated "م / التاريخ / البيان / مدين..." heading.
+  for(let i=pages.length-1;i>=0;i--){
+    const sheet=pages[i];
+    const hasTableRows=Array.from(sheet.table.tBodies).some(body=>body.rows.length>0);
+    if(!hasTableRows)sheet.wrap.remove();
+    // An entirely empty trailing sheet must not consume a PDF page number.
+    if(i>0&&!sheet.body.textContent?.trim()&&
+       !sheet.body.querySelector('img,svg,canvas')){
+      sheet.page.remove();
+      pages.splice(i,1);
+    }
   }
   const fixed=(n:number)=>Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
   for(let i=0;i<pages.length;i++){

@@ -63,7 +63,10 @@ const specs=[
  {name:'no-first-item-room',intro:245,n:4,prefix:true},
  {name:'invoice-fits-whole',intro:50,n:4},
  {name:'long-invoice-42',intro:20,n:42},
- {name:'receipt-not-split',intro:15,n:0,type:'receipt'}
+ {name:'receipt-not-split',intro:15,n:0,type:'receipt'},
+ // A nearly full page followed by totals and stamp should not repeat the
+ // financial table heading on the separate closing sheet.
+ {name:'closing-only-no-phantom-header',intro:247,n:0,type:'receipt'}
 ];
 try{
  for(const spec of specs){
@@ -92,7 +95,10 @@ try{
     'continued:p.querySelectorAll("tr[data-statement-continuation]").length,',
     'financial:p.querySelectorAll("[data-statement-invoice-financial]").length,notes:p.querySelectorAll("[data-statement-invoice-note]").length,',
     'debitFooter:p.querySelector(".statement-page-footer").textContent,',
-    'contentHeight:p.querySelector(".statement-printed-content").getBoundingClientRect().height,',
+    'tableHeader:p.querySelectorAll(".statement-page-table-wrap > table.report-table > thead").length,',
+   'tableBodyRows:p.querySelectorAll(".statement-page-table-wrap > table.report-table > tbody tr").length,',
+   'closing:p.querySelectorAll("[data-report-closing=true]").length,',
+   'contentHeight:p.querySelector(".statement-printed-content").getBoundingClientRect().height,',
     'maxHeight:(297-(p.classList.contains("statement-first-page")?0:8)-16)*96/25.4}));',
     'const out=document.createElement("pre");out.id="METRICS";out.textContent=JSON.stringify({count,details,',
     'noLostRows:JSON.stringify(itemIds)===JSON.stringify(original),',
@@ -115,6 +121,11 @@ try{
   if(m.error)throw Error(spec.name+' '+m.error);
   if(!m.noLostRows||!m.allGroupsOnce)throw Error(spec.name+' DUPLICATE_OR_MISSING_ROWS');
   if(m.details.some(x=>x.contentHeight>x.maxHeight+1))throw Error(spec.name+' OVERFLOW');
+  if(m.details.some(x=>x.tableHeader>0&&x.tableBodyRows===0))
+    throw Error(spec.name+' PHANTOM_TABLE_HEADER_ON_EMPTY_PAGE');
+  if(spec.name==='closing-only-no-phantom-header' &&
+      !(m.count>=2&&m.details.at(-1)?.closing===1&&m.details.at(-1)?.tableHeader===0))
+    throw Error('CLOSING_PAGE_HAS_ORPHAN_HEADING');
   if(spec.type!=='receipt'&&m.totalFinancial!==1)throw Error(spec.name+' TOTALS_DUPLICATED');
   if(['part-at-page-end','supplier-invoice-part'].includes(spec.name)&&!(m.details[0]?.items.length>=1&&m.count>1&&m.details[0]?.notes===1&&m.details.slice(1).every(x=>x.notes===0)))
     throw Error('MISSING_FIRST_PAGE_ITEM');

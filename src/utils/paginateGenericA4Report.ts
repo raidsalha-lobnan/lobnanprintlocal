@@ -213,6 +213,36 @@ export async function paginateGenericA4Report(root:HTMLElement):Promise<number>{
      }
    }
  }
+ // Final visual cleanup shared by all non-ledger A4 reports. Report table
+ // headings belong to pages with detail rows, never to blank trailing pages.
+ for(let i=pages.length-1;i>0;i--){
+   const sheet=pages[i];
+   const tables=Array.from(sheet.body.querySelectorAll<HTMLTableElement>('table.report-table'));
+   for(const table of tables){
+     const hasRows=Array.from(table.tBodies).some(body=>body.rows.length>0);
+     if(hasRows)continue;
+     if(table.tFoot?.rows.length){
+       // Grand-total-only page: retain its numeric row without a false heading.
+       table.tHead?.remove();
+       continue;
+     }
+     const pageBlock=Array.from(sheet.body.children).find(el=>el===table||el.contains(table));
+     const onlyTableContent=pageBlock&&pageBlock.querySelectorAll('table').length===1&&
+       (pageBlock.textContent||'').trim()===(table.textContent||'').trim()&&
+       !pageBlock.querySelector('img,svg,canvas');
+     if(pageBlock&&onlyTableContent){
+       pageBlock.remove();
+     }else{
+       // A mixed content block may contain useful notes/signatures:
+       // remove the empty table itself, never its enclosing report content.
+       table.remove();
+     }
+   }
+   if(!sheet.body.textContent?.trim()&&!sheet.body.querySelector('img,svg,canvas')){
+     sheet.page.remove();
+     pages.splice(i,1);
+   }
+ }
  const approvedFooterNote=root.dataset.reportFooterNote?.trim()||'';
  for(let i=0;i<pages.length;i++){
    const physical=pages[i];
