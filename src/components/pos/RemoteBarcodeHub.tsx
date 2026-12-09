@@ -45,6 +45,17 @@ function scannerOriginError(code:string):string {
 function savedScannerOrigin():string {
   try{return localStorage.getItem(SCANNER_ORIGIN_SETTING)||'';}catch{return '';}
 }
+
+/** Desktop `file://` has no web origin: start with the installer build's
+ * configurable deployment URL, while allowing a saved operator override.
+ * Both sources still require live HTTPS scanner-page verification. */
+function initialScannerOrigin():string {
+  const configured=String(import.meta.env.VITE_PUBLIC_SCANNER_ORIGIN||'');
+  const current=window.location.protocol==='https:'?window.location.origin:'';
+  return scannerOriginCandidates({
+    saved:savedScannerOrigin(),current,configured
+  })[0]||'';
+}
 function userError(err:unknown):string{
   const message=err instanceof Error?err.message:String(err);
   if(message.includes('LOGIN_REQUIRED')||message.includes('يرجى تسجيل'))return 'تحتاج جلسة دخول نشطة لربط الهاتف.';
@@ -68,7 +79,7 @@ export function RemoteBarcodeHub({onScan,enabled=true}:{
   const [serverOnline,setServerOnline]=useState(false);
   const [lastScan,setLastScan]=useState('');
   const [scannerOrigin,setScannerOrigin]=useState('');
-  const [scannerOriginInput,setScannerOriginInput]=useState(savedScannerOrigin);
+  const [scannerOriginInput,setScannerOriginInput]=useState(initialScannerOrigin);
   const [scannerCheck,setScannerCheck]=useState<'idle'|'checking'|'verified'|'failed'>('idle');
   const [scannerCheckMessage,setScannerCheckMessage]=useState('');
   const [suggestedOrigins,setSuggestedOrigins]=useState<string[]>([]);
