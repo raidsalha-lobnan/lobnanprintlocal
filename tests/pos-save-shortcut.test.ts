@@ -50,9 +50,11 @@ test('D printing shortcuts recognize both keyboard layouts and leave C available
  assert.match(defaults,/pay_cash_and_print:'Alt\+D'/);
 });
 
-test('visible cashier labels normalize old stored shortcuts before rendering',()=>{
+test('cashier labels stay clean while normalized shortcuts remain in hover tips',()=>{
  const renderer=readFileSync(new URL('../src/components/pos/PosCustomButtonRenderer.tsx',import.meta.url),'utf8');
  assert.match(renderer,/const button = normalizeCoreShortcut\(savedButton\)/);
- assert.match(renderer,/button\.shortcut\.replace/);
+ assert.match(renderer,/title=/);
+ assert.match(renderer,/button\.shortcut \?/);
+ assert.doesNotMatch(renderer,/\{button\.shortcut && \(/);
  assert.match(source,/const newButtons = inputButtons\.map\(normalizeCoreShortcut\)/);
 });
