@@ -10,3 +10,11 @@ export function builtStylesheetHrefs(html){
   .map(tag=>tag.match(/\shref\s*=\s*(['"])([^'"]+)\1/i)?.[2])
   .filter(Boolean);
 }
+
+/** Vite can dynamically import the main app from entry.ts, so its compiled
+ * CSS appears in dist/assets but not necessarily in dist/index.html. */
+export function reportBuildStylesheetHrefs(html,assetFiles=[]){
+ const bundled=assetFiles.filter(name=>/^[A-Za-z0-9_.-]+\.css$/.test(name))
+  .map(name=>'/assets/'+name);
+ return [...new Set([...builtStylesheetHrefs(html),...bundled])];
+}
