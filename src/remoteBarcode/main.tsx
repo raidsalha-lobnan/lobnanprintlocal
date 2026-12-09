@@ -527,16 +527,27 @@ function RemoteScanner(){
     <header className="remote-top"><div>
       <h1>ماسح الباركود اللاسلكي</h1><p>مطبعة ومكتبة لبنان • ربط مباشر بكاشير الكمبيوتر</p>
     </div><span className={'remote-indicator '+(session&&(online||local)?'good':'bad')}>{session&&(online||local)?'● متصل':'● غير متصل'}</span></header>
-    {!session&&<section className="remote-panel remote-pair">
+    <div className="remote-install">
+      <button type="button" onClick={()=>void installApp()}>⬇ تثبيت الماسح على الهاتف</button>
+      <small>ثبّته مرة واحدة وافتحه من الشاشة الرئيسية؛ الاتصال يعود تلقائيًا عند توفر الكاشير.</small>
+    </div>
+    {!session&&!trusted&&<section className="remote-panel remote-pair">
       <h2>ربط الهاتف بالكاشير</h2>
-      <p>امسح رمز QR الموجود على شاشة الكمبيوتر. لا يلزم تثبيت أي تطبيق.</p>
+      <p>امسح QR من الكاشير مرة واحدة، ثم ثبّت الصفحة على الشاشة الرئيسية.</p>
       <label>اسم الهاتف <input value={name} onChange={e=>setName(e.target.value)} maxLength={48} placeholder="هاتف الموظف"/></label>
       <button onClick={()=>void join()} disabled={joining||!originalPair.pair}>{joining?'جارٍ الربط…':'إعادة محاولة الربط'}</button>
     </section>}
-    {session&&<>
+    {!session&&trusted&&<section className="remote-panel remote-pair">
+      <h2>الهاتف محفوظ لدى الكاشير</h2>
+      <p>يمكنك مسح الباركود دون إنترنت؛ ستبقى القراءات في هذا الهاتف حتى عودة الاتصال.</p>
+      <button type="button" onClick={()=>void join()} disabled={joining}>{joining?'جارٍ المحاولة…':'إعادة الاتصال الآن'}</button>
+    </section>}
+    {(session||trusted)&&<>
       <div className="remote-modes">
-        <span>{local?'📶 متصل مباشرة بالشبكة المحلية':'🌐 عبر الخادم الآمن — يعمل من شبكات مختلفة'}</span>
-        <button type="button" className="remote-link" onClick={()=>void closeSession()}>فصل هذا الهاتف</button>
+        <span>{local?'📶 متصل بالشبكة المحلية':
+          session&&online?'🌐 متصل عبر الخادم الآمن':
+          '📴 وضع عدم الاتصال — القراءات محفوظة في الهاتف'}</span>
+        <button type="button" className="remote-link" onClick={()=>void forgetThisPhone()}>إلغاء اقتران هذا الهاتف</button>
       </div>
       <section className="remote-camera">
         <div id="remote-camera-viewport" className="remote-video"/>
@@ -556,6 +567,17 @@ function RemoteScanner(){
         {lastCode&&<p>آخر رمز: <bdi dir="ltr">{lastCode}</bdi></p>}
         {lastItem&&<p>آخر صنف: {lastItem}</p>}
         <p>عدد الإضافات التي أكدها الكاشير: <strong>{count}</strong></p>
+        <p>القراءات المحفوظة بانتظار التأكيد: <strong>{queue.length}</strong></p>
+        {queue.length>0&&<div className="remote-queue-actions">
+          <span>لن تُضاف القراءات إلى الفاتورة حتى يؤكدها الكاشير.</span>
+          {pendingNeedsReview.length>0&&<button type="button" onClick={retryReviewedScans}>
+            مراجعة وإعادة إرسال {pendingNeedsReview.length} قراءة
+          </button>}
+          <button type="button" onClick={()=>{
+            if(window.confirm('حذف جميع القراءات المعلقة من الهاتف دون إضافتها إلى فاتورة الكاشير؟'))
+              persistQueue([]);
+          }}>حذف القراءات المعلقة</button>
+        </div>}
         {lastCode&&<button type="button" className="remote-repeat" onClick={()=>sendCode(lastCode,true)}>+1 قطعة أخرى من آخر صنف</button>}
       </section>
       <form className="remote-manual" onSubmit={onManual}>
@@ -563,11 +585,11 @@ function RemoteScanner(){
         <div><input id="manual-barcode" value={manual} onChange={e=>setManual(e.target.value)}
           onKeyDown={e=>{if(e.key==='Tab'&&manual.trim()){e.preventDefault();sendCode(manual,true);setManual('');}}}
           autoComplete="off" placeholder="اكتب أو امسح الكود هنا"/>
-          <button type="submit" disabled={!online&&!local}>إرسال</button></div>
+          <button type="submit">{session&&(online||local)?'إرسال':'حفظ دون اتصال'}</button></div>
       </form>
     </>}
     {error&&<div className="remote-error" role="alert">{error}</div>}
-    <footer>الهاتف يرسل أكواد المنتجات فقط. اعتماد الفاتورة والأسعار والصلاحيات يبقى من شاشة الكاشير.</footer>
+    <footer>يُحفظ الباركود فقط على الهاتف حتى تأكيد الكاشير. لا تُنشأ فواتير أو مدفوعات عند انقطاع الاتصال. الكاميرا لا تستمر بالعمل عندما يكون التطبيق مغلقًا.</footer>
   </main>;
 }
 createRoot(document.getElementById('remote-barcode-root')!).render(<RemoteScanner/>);
