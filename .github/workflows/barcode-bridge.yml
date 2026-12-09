@@ -12,6 +12,10 @@ on:
       - 'local-server/server.mjs'
       - 'local-server/tests/barcode-remote-relay.test.mjs'
       - 'tests/remote-barcode-bridge.test.ts'
+      - 'tests/official-barcode-scanner-route.test.ts'
+      - 'tests/scanner-host-config.test.ts'
+      - 'src/utils/scannerHostConfig.ts'
+      - 'vercel.json'
       - 'vite.config.ts'
       - '.github/workflows/barcode-bridge.yml'
 permissions:
@@ -32,7 +36,7 @@ jobs:
           node --check local-server/barcode-remote-relay.mjs
           node --check local-server/server.mjs
           node --test local-server/tests/barcode-remote-relay.test.mjs
-          node --import tsx --test tests/remote-barcode-bridge.test.ts
+          node --import tsx --test tests/remote-barcode-bridge.test.ts tests/official-barcode-scanner-route.test.ts tests/scanner-host-config.test.ts
       - name: Check TypeScript
         run: npm run lint
       - name: Build cashier and standalone phone scanner
