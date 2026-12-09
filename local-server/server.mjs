@@ -440,9 +440,9 @@ const srv=http.createServer(async(req,res)=>{
           const trustedDeviceId=remoteBarcodeRelay.trustedDeviceFor(user.id,id,data?.deviceId);
           if(trustedDeviceId){
             await trustedBarcodeDevices.forget(user.id,trustedDeviceId);
-            remoteBarcodeRelay.detachTrusted(user.id,trustedDeviceId);
           }
           result=remoteBarcodeRelay.revoke(user.id,id,data?.deviceId);
+          if(trustedDeviceId)remoteBarcodeRelay.detachTrusted(user.id,trustedDeviceId);
         }
         else if(route==='forget'){
           result=await trustedBarcodeDevices.forget(user.id,data?.trustedDeviceId);
