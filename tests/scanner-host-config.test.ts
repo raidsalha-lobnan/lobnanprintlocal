@@ -62,6 +62,33 @@ test('the probe refuses SPA fallback, missing page, wrong content type and redir
   assert.equal((await verifyScannerHost('https://cashier.example.com',redirect)).reason,
     'SCANNER_HOST_REDIRECTED');
 });
+test('accepts production Vite scanner with a hashed main entry, not just barcodeRemote',async()=>{
+  const built='<!doctype html><html><head>'+
+    '<script type="module" crossorigin src="/assets/modulepreload-polyfill-B5Qt9EMX.js"></script>'+
+    '<script type="module" crossorigin src="/assets/barcodeCameraLifecycle-KSi3TuNS.js"></script>'+
+    '<script type="module" crossorigin src="/assets/main-Cmm8OM9l.js"></script>'+
+    '</head><body><div id="remote-barcode-root"></div></body></html>';
+  assert.deepEqual(
+    await verifyScannerHost('https://new-scanner.example.com',mockFetch(built).fetcher),
+    {valid:true,origin:'https://new-scanner.example.com',reason:'SCANNER_HOST_VERIFIED'}
+  );
+  const login= built.replace('id="remote-barcode-root"','id="root"');
+  assert.equal(
+    (await verifyScannerHost('https://new-scanner.example.com',mockFetch(login).fetcher)).reason,
+    'SCANNER_HOST_ACCOUNTING_APP'
+  );
+  const mixed=built.replace('</body>','<div id="root"></div></body>');
+  assert.equal(
+    (await verifyScannerHost('https://new-scanner.example.com',mockFetch(mixed).fetcher)).reason,
+    'SCANNER_HOST_ACCOUNTING_APP'
+  );
+  const withoutScript=built.replace(/<script[^>]*><\\/script>/g,'');
+  assert.equal(
+    (await verifyScannerHost('https://new-scanner.example.com',mockFetch(withoutScript).fetcher)).reason,
+    'SCANNER_HOST_ACCOUNTING_APP'
+  );
+});
+
 test('scanner-aware SPA fallback boots the phone scanner instead of showing accounting login',async()=>{
   const bundledShell='<!doctype html><html><head>'+
    '<meta name="lobnan-scanner-fallback" content="entry-v1" />'+
