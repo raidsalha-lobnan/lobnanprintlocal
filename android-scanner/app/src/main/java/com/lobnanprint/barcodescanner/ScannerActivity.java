@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -25,6 +26,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -84,17 +87,50 @@ public final class ScannerActivity extends Activity {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        layout.setBackgroundColor(Color.WHITE);
+        // Android 15 + targetSdk 35 displays content behind the status bar,
+        // navigation bar and display cutout by default. Give the native toolbar
+        // and embedded WebView a real safe content area, not a fullscreen overlay.
+        // Use the same explicit inset policy on Android 11-14 for consistency.
+        // Older Android versions retain their default decor-fitting behavior.
+        layout.setBackgroundColor(Color.rgb(16,47,88));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            getWindow().setDecorFitsSystemWindows(false);
+            WindowInsetsController controller=getWindow().getInsetsController();
+            if (controller!=null) {
+                controller.setSystemBarsAppearance(0,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            }
+            layout.setOnApplyWindowInsetsListener((view,insets)->{
+                Insets safe=insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                Insets keyboard=insets.getInsets(WindowInsets.Type.ime());
+                // Honor both gesture/3-button navigation and an open keyboard.
+                // Insets are recalculated for rotation, screen cutouts and IME changes.
+                int bottom=Math.max(safe.bottom,keyboard.bottom);
+                view.setPadding(safe.left,safe.top,safe.right,bottom);
+                // Keep WebView's IME viewport adjustment available. The WebView
+                // sits inside this safe region, so its overlap insets are zero.
+                return insets;
+            });
+        } else {
+            // Status/nav bars already exclude the Activity content on API 24-29.
+            View decor=getWindow().getDecorView();
+            decor.setSystemUiVisibility(decor.getSystemUiVisibility() &
+                ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
 
         LinearLayout toolbar = new LinearLayout(this);
-        toolbar.setPadding(6, 4, 6, 4);
+        toolbar.setMinimumHeight(dp(50));
+        toolbar.setPadding(dp(8), dp(5), dp(8), dp(5));
         toolbar.setBackgroundColor(Color.rgb(16,47,88));
         toolbar.setGravity(android.view.Gravity.CENTER_VERTICAL);
 
         TextView title = new TextView(this);
         title.setText("ماسح لبنان");
         title.setTextColor(Color.WHITE);
-        title.setTextSize(16);
+        title.setTextSize(15);
+        title.setSingleLine(true);
         title.setPadding(12,0,12,0);
         toolbar.addView(title,new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT,1f));
 
@@ -112,6 +148,7 @@ public final class ScannerActivity extends Activity {
         layout.addView(toolbar,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
 
         browser = new WebView(this);
+        browser.setBackgroundColor(Color.WHITE);
         WebSettings settings = browser.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -148,15 +185,24 @@ public final class ScannerActivity extends Activity {
         });
         layout.addView(browser,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f));
         setContentView(layout);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) layout.requestApplyInsets();
         browser.loadUrl(home);
         handleSharedUrl(getIntent());
+    }
+
+    private int dp(float value) {
+        return (int)(value * getResources().getDisplayMetrics().density + 0.5f);
     }
 
     private Button toolbarButton(String text) {
         Button button=new Button(this);
         button.setText(text);
-        button.setTextSize(11);
+        button.setTextSize(12);
         button.setAllCaps(false);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(dp(40));
+        button.setPadding(dp(7),0,dp(7),0);
         return button;
     }
 
