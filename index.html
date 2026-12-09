@@ -24,9 +24,19 @@
         if (nativeFetch) {
           window.fetch = function(input, init) {
             var urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
-            if (urlStr && (urlStr.includes('vercel.app') || urlStr.includes('netlify.app'))) {
-              var rewritten = urlStr.replace(/https?:\/\/[^\/]+/, '');
-              return nativeFetch.call(window, rewritten, init);
+            // Legacy same-origin normalization only. Never rewrite a
+            // configured external HTTPS scanner URL to a file:// path or to
+            // a different Vercel account's current site.
+            if (urlStr && /^https?:\/\//i.test(urlStr) &&
+                (location.protocol === 'https:' || location.protocol === 'http:')) {
+              var parsedHost = null;
+              try { parsedHost = new URL(urlStr); } catch (ignored) {}
+              if (parsedHost && parsedHost.origin === location.origin &&
+                  (parsedHost.hostname.endsWith('.vercel.app') ||
+                   parsedHost.hostname.endsWith('.netlify.app'))) {
+                return nativeFetch.call(window,
+                  parsedHost.pathname + parsedHost.search, init);
+              }
             }
             return nativeFetch.apply(window, arguments);
           };
@@ -146,7 +156,8 @@
   </head>
   <body class="bg-slate-50 text-slate-800 antialiased selection:bg-indigo-500 selection:text-white">
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <!-- Bootstrap QR deep-links before accounting login, including SPA/PWA fallbacks. -->
+    <script type="module" src="/src/entry.ts"></script>
   </body>
 </html>
 

@@ -639,9 +639,16 @@ export default defineConfig(() => {
           skipWaiting: false,
           clientsClaim: false,
           globPatterns: ['**/*.{js,mjs,css,html,ico,png,jpg,jpeg,webp,svg,woff,woff2,ttf,otf,wasm,webmanifest}'],
-          globIgnores: ['**/telegram-pos*','**/api/**','**/master_drive_database_snapshot*'],
+          // The phone scanner document must come from the current HTTPS site,
+          // not an old cached accounting SPA or stale PWA navigation response.
+          globIgnores: ['**/telegram-pos*','**/barcode-remote.html','**/api/**','**/master_drive_database_snapshot*'],
           navigateFallback: 'index.html',
-          navigateFallbackDenylist: [/^\/api(?:\/|$)/, /^\/telegram-pos(?:[/.?]|$)/, /\/[^/?]+\.[^/?]+$/],
+          navigateFallbackDenylist: [
+            /^\/api(?:\/|$)/,
+            /^\/telegram-pos(?:[/.?]|$)/,
+            /^\/barcode-(?:remote\.html|scanner)(?:[/?]|$)/,
+            /\/[^/?]+\.[^/?]+$/
+          ],
           maximumFileSizeToCacheInBytes: 15 * 1024 * 1024, // 15MB
         },
         devOptions: {
