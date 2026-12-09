@@ -11,6 +11,8 @@ test('a phone QR routed to the accounting shell still launches the scanner',()=>
   assert.equal(isRemoteBarcodeLaunch('/barcode-scanner',hash),true);
   assert.equal(isRemoteBarcodeLaunch('/',hash),true);
   assert.equal(isRemoteBarcodeLaunch('/index.html',hash),true);
+  assert.equal(isRemoteBarcodeLaunch('/', '#api=https://relay.example.net&pair='+pair),true);
+  assert.equal(isRemoteBarcodeLaunch('/', '#api=https%3a%2f%2frelay.example.net&pair='+pair),true);
 });
 test('normal accounting routes and arbitrary hash do not trigger scanner',()=>{
   for(const route of ['/','/index.html','/pos','/settings']){

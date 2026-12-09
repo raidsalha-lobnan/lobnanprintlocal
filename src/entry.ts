@@ -9,9 +9,17 @@
 export function isRemoteBarcodeLaunch(pathname:string,hash:string):boolean {
   const route=pathname==='/barcode-remote.html'||pathname==='/barcode-scanner';
   if(route)return true;
-  const hasPair=/^#[^#]*\bpair=[A-Za-z0-9_-]{24,110}(?:&|$)/.test(hash);
-  const hasApi=/(?:^#|&)api=https%3A%2F%2F/i.test(hash);
-  return hasPair&&hasApi&&(pathname==='/'||pathname==='/index.html');
+  const fragment=new URLSearchParams(hash.startsWith('#')?hash.slice(1):hash);
+  const pair=fragment.get('pair')||'';
+  const api=fragment.get('api')||'';
+  if(!/^[A-Za-z0-9_-]{24,110}$/.test(pair))return false;
+  let validApi=false;
+  try{
+    const url=new URL(api);
+    validApi=url.protocol==='https:'&&!url.username&&!url.password&&
+      !url.search&&!url.hash&&url.pathname==='/';
+  }catch{}
+  return validApi&&(pathname==='/'||pathname==='/index.html');
 }
 export function ensureRemoteScannerRoot(doc:Document):void {
   const accountingRoot=doc.getElementById('root');
