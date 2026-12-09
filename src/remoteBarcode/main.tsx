@@ -392,8 +392,8 @@ function RemoteScanner(){
       dataRef.current=null;localRef.current=false;setLocal(false);
       sessionRef.current=joined;setSession(joined);
       onlineRef.current=joined.ownerOnline;setOnline(joined.ownerOnline);
-      setStatus('الهاتف مقترن، وسيعاد الاتصال تلقائيًا عند فتح التطبيق.');
-      setError('');
+      setStatus(trustedRef.current?'الهاتف مقترن، وسيعاد الاتصال تلقائيًا عند فتح التطبيق.':'الماسح متصل مؤقتًا؛ حدّث الخادم لاستخدام الاقتران الدائم.');
+      if(trustedRef.current)setError('');
     }catch(err){
       const code=String(err);
       if(!pairing&&(code.includes('BARCODE_TRUST_REVOKED')||
@@ -587,9 +587,18 @@ function RemoteScanner(){
         <p>القراءات المحفوظة بانتظار التأكيد: <strong>{queue.length}</strong></p>
         {queue.length>0&&<div className="remote-queue-actions">
           <span>لن تُضاف القراءات إلى الفاتورة حتى يؤكدها الكاشير.</span>
-          {pendingNeedsReview.length>0&&<button type="button" onClick={retryReviewedScans}>
-            مراجعة وإعادة إرسال {pendingNeedsReview.length} قراءة
-          </button>}
+          {pendingNeedsReview.length>0&&<>
+            <p>هذه القراءات تحتاج تأكيدًا قبل إرسالها إلى فاتورة أخرى، فقد تكون وصلت سابقًا:</p>
+            <ul className="remote-pending-list">
+              {pendingNeedsReview.slice(0,12).map(item=><li key={item.id}>
+                <bdi dir="ltr">{item.code}</bdi>
+                <small> · {new Date(item.createdAt).toLocaleTimeString('ar')}</small>
+              </li>)}
+            </ul>
+            <button type="button" onClick={retryReviewedScans}>
+              تأكيد إعادة إرسال {pendingNeedsReview.length} قراءة
+            </button>
+          </>}
           <button type="button" onClick={()=>{
             if(window.confirm('حذف جميع القراءات المعلقة من الهاتف دون إضافتها إلى فاتورة الكاشير؟'))
               persistQueue([]);
