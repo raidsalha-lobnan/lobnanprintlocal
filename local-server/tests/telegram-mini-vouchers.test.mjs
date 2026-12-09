@@ -9,7 +9,12 @@ test('native Telegram command menu includes dashboard and alerts without a reply
  const main=telegramMainInlineMenu().inline_keyboard.flat();
  assert.match(main[0].web_app.url,/\/telegram-pos$/);
  assert.match(main[1].web_app.url,/\/telegram-pos\?mode=voucher$/);
- for(const b of telegramReportsInlineMenu().inline_keyboard.flat().filter(b=>b.callback_data!=='menu_main'))assert.ok(main.some(x=>x.callback_data===b.callback_data));
+ const reports=telegramReportsInlineMenu().inline_keyboard.flat()
+  .filter(b=>b.callback_data!=='menu_main');
+ assert.ok(main.some(b=>b.callback_data==='menu_reports'));
+ assert.ok(reports.some(b=>b.callback_data==='menu_customer_statement'));
+ assert.ok(reports.every(b=>b.callback_data&&!b.web_app&&!b.url),
+  'report actions stay native Telegram callbacks, never public web links');
  assert.deepEqual(telegramPersistentMainMenuKeyboard(),{remove_keyboard:true});
 });
 test('voucher amounts, discount, date and treasury route are validated server side',()=>{

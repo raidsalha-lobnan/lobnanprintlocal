@@ -96,7 +96,11 @@ test('bot has Mini App entry and quick-message opener but not public financial p
  assert.equal(menu.inline_keyboard.flat().filter(b=>b.web_app).length,2);
  assert.equal(menu.inline_keyboard[0][0].web_app.url,'https://lobnanprintlocal.vercel.app/telegram-pos');
  assert.match(menu.inline_keyboard[1][0].web_app.url,/mode=voucher/);
- assert.ok(menu.inline_keyboard.flat().some(b=>b.callback_data==='menu_customer_statement'));
+ assert.ok(menu.inline_keyboard.flat().some(b=>b.callback_data==='menu_reports'));
+ // Report choices live in the authorized reports submenu, not directly in
+ // the main menu; this avoids clutter and doesn't bypass report permissions.
+ assert.ok(telegramReportsInlineMenu().inline_keyboard.flat()
+  .some(b=>b.callback_data==='menu_customer_statement'));
  assert.deepEqual(telegramPersistentMainMenuKeyboard(),{remove_keyboard:true});
  assert.deepEqual(TELEGRAM_REPORT_COMMANDS.map(c=>c.command),
   ['menu','invoice','voucher','reports','dashboard','alerts','drive']);
