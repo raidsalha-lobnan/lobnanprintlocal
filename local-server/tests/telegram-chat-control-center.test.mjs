@@ -41,7 +41,7 @@ test('dashboard and alerts are plain Telegram messages with buttons and no exter
  assert.ok(telegramChatDashboardButtons('week').inline_keyboard.flat()
   .some(b=>b.callback_data==='chat_dashboard_week'));
 });
-function fakeAuthorizedPool(){
+function fakeAuthorizedPool(invoiceDate='2026-12-08'){
  const calls=[];
  const pool={query:async(sql,args=[])=>{
   calls.push({sql,args});
@@ -50,7 +50,7 @@ function fakeAuthorizedPool(){
     id:'linked-account',status:'active',roleId:'role-admin',allowedBranchIds:['*']}}]};
   if(sql.includes("entity='roles'"))return {rows:[{value:{code:'SYS_ADMIN',permissions:{}}}]};
   if(sql.includes("entity='invoices'"))return {rows:[{
-   record_id:'sale1',value:{isAccountingPosted:true,date:'2026-12-08',
+   record_id:'sale1',value:{isAccountingPosted:true,date:invoiceDate,
     totalAmount:150,currency:'ILS',cashPaidAmount:150,bankPaidAmount:0,remainingAmount:0}
   }]};
   if(sql.includes("entity='inventory'"))return {rows:[]};
@@ -79,7 +79,15 @@ test('unlinked Telegram user cannot see a dashboard or any financial values',asy
  assert.equal(queries,1);
 });
 test('native chat callbacks edit current message, never enqueue dashboard in accounting inbox',async()=>{
- const {pool:db,calls}=fakeAuthorizedPool();
+ // The callback uses the real current time, unlike the separate fixed-date
+ // unit case. Seed a current Cairo-day sale so the metric is meaningful
+ // regardless of the date the CI suite is run.
+ const parts=new Intl.DateTimeFormat('en-US',{
+  timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit'
+ }).formatToParts(new Date());
+ const value=kind=>parts.find(p=>p.type===kind).value;
+ const today=[value('year'),value('month'),value('day')].join('-');
+ const {pool:db,calls}=fakeAuthorizedPool(today);
  const requests=[];
  let lastId=0;
  const transactional={
@@ -87,7 +95,12 @@ test('native chat callbacks edit current message, never enqueue dashboard in acc
    calls.push({sql,args});
    if(sql.includes('SELECT last_update_id')&&sql.includes('FOR UPDATE'))
     return {rows:[{last_update_id:lastId}]};
-   if(sql.includes('UPDATE sync_telegram_bot_offsets SET last_update_id'))lastId=args[2];
+   if(sql.includes('UPDATE sync_telegram_bot_offsets SET last_update_id')){
+    lastId=args[2];return {rows:[],rowCount:1};
+   }
+   // The transactional client must read the same authorized fixture records
+   // as the main pool; otherwise a valid invoice silently disappears.
+   if(/^\s*SELECT\b/i.test(sql))return db.query(sql,args);
    return {rows:[],rowCount:1};
   },release(){}
  };
