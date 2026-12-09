@@ -183,8 +183,25 @@ function RemoteScanner(){
 
   const sendCode=useCallback((raw:string,force=false)=>{
     const code=raw.trim();
-    if(!trustedRef.current||!code||code.length>128||/[\\x00-\\x1f\\x7f]/.test(code))return;
+    if(!code||code.length>128||/[\x00-\x1f\x7f]/.test(code))return;
     if(!force&&!gateRef.current.accept(code))return;
+    // Older private API servers may not yet support durable phone trust.
+    // Keep their live QR scan path working until the server is upgraded.
+    if(!trustedRef.current){
+      const current=sessionRef.current;
+      if(!current||(!onlineRef.current&&!localRef.current)){
+        setError('المسح دون اتصال يحتاج تحديث خادم المزامنة ثم الاقتران مرة أخرى.');
+        return;
+      }
+      const scanId=crypto.randomUUID();
+      pendingRef.current.set(scanId,{code});setLastCode(code);
+      void deviceApi(api,'scan',{
+        sessionId:current.sessionId,deviceId:current.deviceId,
+        deviceToken:current.deviceToken,scanId,code
+      }).then(()=>setStatus('أُرسلت القراءة إلى الكاشير؛ بانتظار التأكيد…'))
+        .catch(err=>{pendingRef.current.delete(scanId);setError(formatError(err));});
+      return;
+    }
     if(queueRef.current.length>=MAX_OFFLINE_SCANS){
       setError('وصلت القراءات المحفوظة إلى الحد الأقصى. أعد الاتصال أو راجع القائمة أولًا.');
       return;
@@ -201,7 +218,7 @@ function RemoteScanner(){
     }else{
       setStatus('تم حفظ الباركود دون اتصال؛ سيرسل تلقائيًا عند عودة الكاشير.');
     }
-  },[flushQueue,persistQueue]);
+  },[api,flushQueue,persistQueue]);
   sendRef.current=sendCode;
 
   const stopCamera=useCallback(async()=>{
