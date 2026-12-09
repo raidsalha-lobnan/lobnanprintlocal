@@ -1,0 +1,297 @@
+package com.lobnanprint.barcodescanner;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.view.View;
+import android.view.ViewGroup;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+
+/**
+ * Barcode-only HTTPS shell. Login, inventory, accounts and scan processing
+ * remain on the audited browser/PWA and authenticated local sync service.
+ */
+public final class ScannerActivity extends Activity {
+    private static final String DEFAULT_SCANNER =
+        "https://lobnanprintlocal.vercel.app/barcode-remote.html";
+    private static final int CAMERA_REQUEST = 2109;
+    private WebView browser;
+    private PermissionRequest pendingCameraRequest;
+    private SharedPreferences preferences;
+    private String approvedOrigin;
+
+    private static String acceptableScannerUrl(String text) {
+        try {
+            Uri u = Uri.parse(text.trim());
+            String scheme = u.getScheme();
+            String host = u.getHost();
+            if (!"https".equalsIgnoreCase(scheme) || host == null ||
+                host.isEmpty() || u.getUserInfo() != null ||
+                (u.getPort() != -1 && u.getPort() != 443)) return null;
+            String path = u.getPath();
+            if (!"/barcode-remote.html".equals(path) &&
+                !"/barcode-scanner".equals(path)) return null;
+            if (host.contains(" ") || host.contains("/") || host.startsWith("."))return null;
+            return u.toString();
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String pageOrigin(String url) {
+        Uri u = Uri.parse(url);
+        return "https://" + u.getHost().toLowerCase();
+    }
+
+    private static String withoutPairingCode(String url) {
+        Uri u = Uri.parse(url);
+        return u.buildUpon().fragment(null).query(null).build().toString();
+    }
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().setStatusBarColor(Color.rgb(16,47,88));
+        getWindow().setNavigationBarColor(Color.rgb(16,47,88));
+        preferences = getSharedPreferences("scanner_config", MODE_PRIVATE);
+        String saved = acceptableScannerUrl(preferences.getString("scanner_home", DEFAULT_SCANNER));
+        String home = saved == null ? DEFAULT_SCANNER : withoutPairingCode(saved);
+        approvedOrigin = pageOrigin(home);
+
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        layout.setBackgroundColor(Color.WHITE);
+
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setPadding(6, 4, 6, 4);
+        toolbar.setBackgroundColor(Color.rgb(16,47,88));
+        toolbar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+        TextView title = new TextView(this);
+        title.setText("ماسح لبنان");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(16);
+        title.setPadding(12,0,12,0);
+        toolbar.addView(title,new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT,1f));
+
+        Button change = toolbarButton("الرابط");
+        change.setOnClickListener(v -> showUrlChooser());
+        toolbar.addView(change);
+
+        Button paste = toolbarButton("لصق QR");
+        paste.setOnClickListener(v -> pastePairingLink());
+        toolbar.addView(paste);
+
+        Button reload = toolbarButton("تحديث");
+        reload.setOnClickListener(v -> browser.reload());
+        toolbar.addView(reload);
+        layout.addView(toolbar,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        browser = new WebView(this);
+        WebSettings settings = browser.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        if(Build.VERSION.SDK_INT >= 26) settings.setSafeBrowsingEnabled(true);
+        settings.setUserAgentString(settings.getUserAgentString() + " LobnanScannerAndroid/1.0");
+        WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags &
+            android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0);
+        browser.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if(!request.isForMainFrame())return false;
+                String url=request.getUrl().toString();
+                String valid=acceptableScannerUrl(url);
+                if(valid!=null&&pageOrigin(valid).equals(approvedOrigin))return false;
+                try {
+                    Intent external = new Intent(Intent.ACTION_VIEW,request.getUrl());
+                    external.addCategory(Intent.CATEGORY_BROWSABLE);
+                    startActivity(external);
+                } catch(ActivityNotFoundException ignored) {}
+                return true;
+            }
+        });
+        browser.setWebChromeClient(new WebChromeClient() {
+            @Override public void onPermissionRequest(PermissionRequest permission) {
+                runOnUiThread(() -> grantCameraIfAllowed(permission));
+            }
+            @Override public void onPermissionRequestCanceled(PermissionRequest permission) {
+                if(pendingCameraRequest == permission)pendingCameraRequest=null;
+            }
+        });
+        layout.addView(browser,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f));
+        setContentView(layout);
+        browser.loadUrl(home);
+        handleSharedUrl(getIntent());
+    }
+
+    private Button toolbarButton(String text) {
+        Button button=new Button(this);
+        button.setText(text);
+        button.setTextSize(11);
+        button.setAllCaps(false);
+        return button;
+    }
+
+    private void grantCameraIfAllowed(PermissionRequest request) {
+        if(request==null)return;
+        if(!approvedOrigin.equals(pageOrigin(request.getOrigin().toString()))){
+            request.deny();
+            return;
+        }
+        boolean wantsCamera=false;
+        for(String resource:request.getResources()){
+            if(PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource))wantsCamera=true;
+            else {request.deny();return;}
+        }
+        if(!wantsCamera){request.deny();return;}
+        if(Build.VERSION.SDK_INT>=23&&checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
+            pendingCameraRequest=request;
+            requestPermissions(new String[]{Manifest.permission.CAMERA},CAMERA_REQUEST);
+            return;
+        }
+        request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+    }
+
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] grants) {
+        super.onRequestPermissionsResult(code,permissions,grants);
+        if(code!=CAMERA_REQUEST || pendingCameraRequest==null)return;
+        PermissionRequest request=pendingCameraRequest;
+        pendingCameraRequest=null;
+        if(grants.length>0 && grants[0]==PackageManager.PERMISSION_GRANTED)
+            request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+        else request.deny();
+    }
+
+    private void pastePairingLink() {
+        ClipboardManager clipboard=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        ClipData clip=clipboard==null?null:clipboard.getPrimaryClip();
+        String pasted=clip!=null&&clip.getItemCount()>0?
+            String.valueOf(clip.getItemAt(0).coerceToText(this)):"";
+        requestScannerUrl(pasted);
+    }
+
+    private void showUrlChooser() {
+        EditText text=new EditText(this);
+        text.setSingleLine(true);
+        text.setText(preferences.getString("scanner_home",DEFAULT_SCANNER));
+        new AlertDialog.Builder(this).setTitle("عنوان صفحة الماسح")
+            .setMessage("يمكن استخدام نطاق جديد بعد فحص صفحة الماسح والتأكيد. استخدم رابط QR لإعادة الاقتران.")
+            .setView(text).setPositiveButton("تحقق وافتح",
+                (dialog,button)->requestScannerUrl(text.getText().toString()))
+            .setNegativeButton("إلغاء",null).show();
+    }
+
+    private void requestScannerUrl(String text) {
+        String valid=acceptableScannerUrl(text);
+        if(valid==null){
+            new AlertDialog.Builder(this).setMessage("يجب إدخال رابط HTTPS مباشر لصفحة barcode-remote.html أو barcode-scanner.")
+                .setPositiveButton("حسنًا",null).show();
+            return;
+        }
+        String destinationOrigin=pageOrigin(valid);
+        if(destinationOrigin.equals(approvedOrigin)) {
+            browser.loadUrl(valid);
+            return;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("تغيير موقع الماسح")
+            .setMessage("هل تريد اعتماد هذا النطاق الجديد بعد التحقق من هوية صفحة الماسح؟\n"+destinationOrigin)
+            .setPositiveButton("تحقق",(dialog,which)->verifyScannerPage(valid))
+            .setNegativeButton("إلغاء",null)
+            .show();
+    }
+
+    private void verifyScannerPage(String requested) {
+        // Verify HTML over HTTPS without sending the one-time QR pairing fragment.
+        String probe=withoutPairingCode(requested);
+        new Thread(()->{
+            boolean verified=false;
+            HttpURLConnection connection=null;
+            try {
+                connection=(HttpURLConnection)new URL(probe).openConnection();
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(8000);
+                connection.setReadTimeout(8000);
+                connection.setRequestProperty("Accept","text/html");
+                if(connection.getResponseCode()==200 &&
+                   String.valueOf(connection.getContentType()).contains("text/html")) {
+                    BufferedReader reader=new BufferedReader(new InputStreamReader(connection.getInputStream()));
+                    StringBuilder page=new StringBuilder();
+                    String line;
+                    while((line=reader.readLine())!=null&&page.length()<80000)page.append(line);
+                    verified=page.toString().contains("id=\"remote-barcode-root\"") &&
+                        page.toString().contains("/assets/");
+                }
+            } catch(Exception ignored) { }
+            finally{if(connection!=null)connection.disconnect();}
+            final boolean accepted=verified;
+            runOnUiThread(()->{
+                if(isFinishing()||isDestroyed())return;
+                if(accepted){
+                    approvedOrigin=pageOrigin(requested);
+                    preferences.edit().putString("scanner_home",withoutPairingCode(requested)).apply();
+                    browser.loadUrl(requested);
+                } else {
+                    new AlertDialog.Builder(this).setTitle("فشل التحقق")
+                        .setMessage("هذا الرابط لا يعرض صفحة ماسح معتمدة. لم نغيّر العنوان الحالي.")
+                        .setPositiveButton("حسنًا",null).show();
+                }
+            });
+        }).start();
+    }
+
+    private void handleSharedUrl(Intent intent) {
+        if(intent==null)return;
+        if(Intent.ACTION_SEND.equals(intent.getAction())&&
+           "text/plain".equals(intent.getType())){
+            String shared=intent.getStringExtra(Intent.EXTRA_TEXT);
+            if(shared!=null)requestScannerUrl(shared.trim());
+        }
+    }
+
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleSharedUrl(intent);
+    }
+
+    @Override protected void onPause(){super.onPause();if(browser!=null)browser.onPause();}
+    @Override protected void onResume(){super.onResume();if(browser!=null)browser.onResume();}
+    @Override public void onBackPressed(){
+        if(browser!=null&&browser.canGoBack())browser.goBack();
+        else super.onBackPressed();
+    }
+    @Override protected void onDestroy(){
+        if(pendingCameraRequest!=null){pendingCameraRequest.deny();pendingCameraRequest=null;}
+        if(browser!=null){browser.destroy();browser=null;}
+        super.onDestroy();
+    }
+}
