@@ -44,6 +44,11 @@ const readPair=()=>{
   return {pair,safeApi};
 };
 const originalPair=readPair();
+// Official production APK is NOT published until private release signing is configured.
+// This verified GitHub prerelease is a separate debug/test Android package.
+const ANDROID_TEST_APK_NAME='LobnanScanner-Android-TEST-1.0.0.apk';
+const ANDROID_TEST_APK_URL='https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/download/scanner-android-test-v1.0.0/'+ANDROID_TEST_APK_NAME;
+const ANDROID_TEST_RELEASE_API='https://api.github.com/repos/raidsalha-lobnan/lobnanprintlocal/releases/tags/scanner-android-test-v1.0.0';
 const initialTrust=readPhoneTrust();
 const bridgeHeaders=(api:string):HeadersInit=>({
   'Content-Type':'application/json',
@@ -73,10 +78,12 @@ function RemoteScanner(){
   const [queue,setQueue]=useState<StoredScan[]>(()=>readPendingScans(initialTrust?.trustedDeviceId||''));
   const queueRef=useRef<StoredScan[]>(queue);
   const [installPrompt,setInstallPrompt]=useState<InstallPrompt|null>(null);
+  const [androidTestApkUrl,setAndroidTestApkUrl]=useState('');
   const [installHelpOpen,setInstallHelpOpen]=useState(false);
   const [installFeedback,setInstallFeedback]=useState('');
   const [installed,setInstalled]=useState(()=>scannerAlreadyInstalled(
-    Boolean(window.matchMedia?.('(display-mode: standalone)').matches),
+    Boolean(window.matchMedia?.('(display-mode: standalone)').matches)||
+      navigator.userAgent.includes('LobnanScannerAndroid/'),
     Boolean((navigator as Navigator & {standalone?:boolean}).standalone)
   ));
   const installPlatform=scannerInstallPlatform(navigator.userAgent,navigator.maxTouchPoints);
@@ -423,6 +430,21 @@ function RemoteScanner(){
   },[name]);
 
   useEffect(()=>{
+    if(installPlatform!=='android'||installed)return;
+    const abort=new AbortController();
+    fetch(ANDROID_TEST_RELEASE_API,{signal:abort.signal,headers:{'Accept':'application/vnd.github+json'}})
+      .then(response=>response.ok?response.json():null)
+      .then((release:{prerelease?:boolean;assets?:Array<{name:string;browser_download_url:string;size:number}>}|null)=>{
+        if(!release?.prerelease||abort.signal.aborted)return;
+        const apk=release.assets?.find(asset=>
+          asset.name===ANDROID_TEST_APK_NAME&&asset.browser_download_url===ANDROID_TEST_APK_URL&&
+          asset.size>10000);
+        if(apk)setAndroidTestApkUrl(apk.browser_download_url);
+      }).catch(()=>{/* No APK link until a real downloadable asset is verified. */});
+    return()=>abort.abort();
+  },[installPlatform,installed]);
+
+  useEffect(()=>{
     const onInstall=(event:Event)=>{
       event.preventDefault();
       setInstallPrompt(event as InstallPrompt);
@@ -439,6 +461,12 @@ function RemoteScanner(){
     };
   },[]);
   const installApp=async()=>{
+    // A real APK download is used only after GitHub confirms a published test
+    // asset. The browser/Android OS still requires consent to install it.
+    if(installPlatform==='android'&&androidTestApkUrl&&!installed){
+      window.location.assign(androidTestApkUrl);
+      return;
+    }
     // Only Chromium may provide a native installation event. iOS and QR
     // in-app browsers need clearly visible manual instructions instead.
     if(installPrompt&&!installed){
@@ -587,8 +615,12 @@ function RemoteScanner(){
     </div><span className={'remote-indicator '+(session&&(online||local)?'good':'bad')}>{session&&(online||local)?'● متصل':'● غير متصل'}</span></header>
     <div className="remote-install">
       <button type="button" aria-expanded={installHelpOpen}
-        onClick={()=>void installApp()}>{installed?'✓ الماسح مثبت':'⬇ تثبيت الماسح على الهاتف'}</button>
-      <small>ثبّته مرة واحدة وافتحه من الشاشة الرئيسية؛ الاتصال يعود تلقائيًا عند توفر الكاشير.</small>
+        onClick={()=>void installApp()}>{installed?'✓ الماسح مثبت':
+          androidTestApkUrl?'⬇ تحميل تطبيق Android التجريبي (APK)':
+          '⬇ تثبيت الماسح على الهاتف'}</button>
+      <small>{androidTestApkUrl?
+        'نسخة اختبار فقط، ليست للإنتاج. الضغط يبدأ تنزيل APK مباشرة، ويؤكد Android التثبيت.':
+        'ثبّته مرة واحدة وافتحه من الشاشة الرئيسية؛ الاتصال يعود تلقائيًا عند توفر الكاشير.'}</small>
     </div>
     {installHelpOpen&&<div className="remote-install-overlay" onMouseDown={event=>{
       if(event.target===event.currentTarget)setInstallHelpOpen(false);

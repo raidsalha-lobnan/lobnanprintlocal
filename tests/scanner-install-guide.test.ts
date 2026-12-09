@@ -49,3 +49,15 @@ test('install button has a visible manual fallback and keeps the original PWA ma
   assert.equal(manifest.start_url,'/barcode-remote.html');
   assert.equal(manifest.display,'standalone');
 });
+
+test('Android downloads an actual verified APK asset, not a modal or missing release',()=>{
+  const app=source('src/remoteBarcode/main.tsx');
+  assert.match(app,/androidTestApkUrl&&\!installed/);
+  assert.match(app,/window\.location\.assign\(androidTestApkUrl\)/);
+  assert.match(app,/ANDROID_TEST_RELEASE_API/);
+  assert.match(app,/release\.assets\?\.find/);
+  assert.match(app,/asset\.browser_download_url===ANDROID_TEST_APK_URL/);
+  assert.match(app,/release\?\.prerelease/);
+  assert.match(app,/نسخة اختبار فقط/);
+  assert.match(app,/LobnanScannerAndroid\//);
+});
