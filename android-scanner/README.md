@@ -31,6 +31,15 @@ The phone's operating system still asks the user to confirm installation.
 ## Secure build
 
 Run `gradle :app:assembleDebug` in `android-scanner/` for CI/test only.
+The workflow publishes a **clearly labeled prerelease test APK** when it runs on
+`main`, without treating the test package as an approved production release.
+Its download URL is:
+
+`https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/download/scanner-android-test-v1.0.0/LobnanScanner-Android-TEST-1.0.0.apk`
+
+The scanner web page checks that this test asset actually exists before
+showing an Android direct-download button. Do not use the test app for real
+sales or financial operations.
 Debug APKs must never be treated as production releases: the debug signing
 key changes between runners, preventing safe in-place app updates.
 
