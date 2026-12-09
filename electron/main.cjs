@@ -138,7 +138,7 @@ function registerIpc(){
    x:bounds.x+Math.max(0,Math.floor((bounds.width-width)/2)),
    y:bounds.y+Math.max(0,Math.floor((bounds.height-height)/2)),
    width,height,
-   show:false,frame:!fullScreen,fullscreen:fullScreen,
+   show:false,frame:false,fullscreen:fullScreen,
    autoHideMenuBar:true,backgroundColor:'#081326',
    title:'شاشة الزبون - مطبعة ومكتبة لبنان',
    webPreferences:{
@@ -177,6 +177,12 @@ function registerIpc(){
  ipcMain.handle('lobnan:customer-display-close',event=>{
   trusted(event);closeCustomerDisplay();return true;
  });
+ // The frameless customer-only renderer can request closing its own window;
+ // do not grant it the main window's privileged IPC or other controls.
+ ipcMain.on('lobnan:customer-display-request-close',event=>{
+  const win=customerDisplayWindow;
+  if(win&&!win.isDestroyed()&&event.sender===win.webContents)closeCustomerDisplay();
+ });
  // This IPC takes only presentation data; never persist or alter accounts.
  ipcMain.handle('lobnan:customer-display-update',(event,snapshot)=>{
   trusted(event);
@@ -188,6 +194,7 @@ function registerIpc(){
   const sanitized={
    type:'lobnan-customer-display-snapshot',active:snapshot.active===true,
    amount:money(snapshot.amount),
+   itemCount:money(snapshot.itemCount),pieceCount:money(snapshot.pieceCount),
    currency:typeof snapshot.currency==='string'?snapshot.currency.slice(0,12):'',
    items:snapshot.items.slice(0,60).map(line=>({
     name:typeof line?.name==='string'?line.name.slice(0,140):'',

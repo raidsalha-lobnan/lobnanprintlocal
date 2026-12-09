@@ -53,6 +53,10 @@ test('the customer page contains no account actions, customer info, or external 
  assert.ok(page.includes('font-size:clamp(18px,2.55vw,35px)'));
  assert.ok(page.includes('padding:7px 20px'));
  assert.ok(page.includes('min-height:0;line-height:1.18'));
+ assert.ok(page.includes('id="item-count"'));
+ assert.ok(page.includes('id="piece-count"'));
+ assert.ok(page.includes('id="close-screen"'));
+ assert.ok(page.includes('if(desktop?.close)desktop.close();else window.close()'));
  assert.ok(page.includes('.summary{flex:0 0 auto;padding:9px'));
  assert.ok(!page.includes('min-height:29vh'));
  assert.ok(!page.includes('min-height:24vh'));
@@ -78,4 +82,7 @@ test('the Windows controller enumerates native displays and allows closing on us
  assert.ok(preload.includes('listCustomerDisplays'));
  assert.ok(preload.includes('openCustomerDisplay'));
  assert.ok(preload.includes('closeCustomerDisplay'));
+ assert.ok(main.includes('show:false,frame:false,fullscreen:fullScreen'));
+ assert.ok(main.includes("ipcMain.on('lobnan:customer-display-request-close'"));
+ assert.ok(source('../electron/customer-display-preload.cjs').includes("close:()=>ipcRenderer.send('lobnan:customer-display-request-close')"));
 });

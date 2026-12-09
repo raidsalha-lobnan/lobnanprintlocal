@@ -7,5 +7,6 @@ contextBridge.exposeInMainWorld('customerDisplayBridge',{
     if(typeof handler!=='function')throw Error('INVALID_CUSTOMER_DISPLAY_LISTENER');
     ipcRenderer.on('lobnan:customer-display-snapshot',(_event,data)=>handler(data));
   },
-  ready:()=>ipcRenderer.send('lobnan:customer-display-ready')
+  ready:()=>ipcRenderer.send('lobnan:customer-display-ready'),
+  close:()=>ipcRenderer.send('lobnan:customer-display-request-close')
 });

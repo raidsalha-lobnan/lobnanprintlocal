@@ -11,6 +11,8 @@ test('customer display shows only sold items, amounts, and currency',()=>{
  assert.deepEqual(data,{
   type:'lobnan-customer-display-snapshot',
   active:true,
+  itemCount:2,
+  pieceCount:2361,
   items:[
    {name:'طباعة ورق A4',quantity:2310,price:.25,total:577.5},
    {name:'شفافات',quantity:51,price:2,total:102}
@@ -23,6 +25,19 @@ test('no purchases or previous invoice content leak when POS is not a sale',()=>
  const data=customerDisplaySnapshot([{id:'purchase',itemName:'مشتريات خاصة',quantity:10,unitPrice:2,total:20}],20,'₪',false);
  assert.deepEqual(data.items,[]);
  assert.equal(data.amount,0);
+ assert.equal(data.itemCount,0);
+ assert.equal(data.pieceCount,0);
+});
+
+test('piece counter uses physical count for dimension goods instead of square meters',()=>{
+ const data=customerDisplaySnapshot([
+  {id:'dim',itemName:'لوحات',quantity:30,hasDimensions:true,count:3,unitPrice:8,total:240},
+  {id:'unit',itemName:'أقلام',quantity:2,unitPrice:1,total:2},
+  {id:'blank',itemName:'',quantity:100,unitPrice:0,total:0}
+ ],242,'₪',true);
+ assert.equal(data.itemCount,2);
+ assert.equal(data.pieceCount,5);
+ assert.equal(data.items[0].quantity,30);
 });
 
 test('large totals scale down within a fixed box while short totals are larger',()=>{

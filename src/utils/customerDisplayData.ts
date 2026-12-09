@@ -4,6 +4,8 @@ export interface CustomerDisplayLine {
   quantity: number;
   unitPrice: number;
   total: number;
+  count?: number;
+  hasDimensions?: boolean;
 }
 export interface CustomerDisplaySnapshot {
   type: 'lobnan-customer-display-snapshot';
@@ -11,6 +13,8 @@ export interface CustomerDisplaySnapshot {
   amount: number;
   currency: string;
   active: boolean;
+  itemCount: number;
+  pieceCount: number;
 }
 const finite = (n:unknown) => typeof n==='number' && Number.isFinite(n) ? n : 0;
 const money = (n:unknown) => Math.round(finite(n)*100)/100;
@@ -20,16 +24,20 @@ const money = (n:unknown) => Math.round(finite(n)*100)/100;
 export function customerDisplaySnapshot(
   lines: readonly CustomerDisplayLine[], amount:number, currency:string, active:boolean
 ):CustomerDisplaySnapshot {
+  const soldLines=active?lines.filter(line=>line.itemName.trim()&&finite(line.quantity)>0):[];
   return {
     type:'lobnan-customer-display-snapshot',
     active,
-    items: active ? lines.filter(line=>line.itemName.trim()&&finite(line.quantity)>0)
-      .slice(0,60).map(line=>({
+    itemCount:soldLines.length,
+    // Dimension-based goods have area as quantity; count physical pieces, not square meters.
+    pieceCount:Math.round(soldLines.reduce((sum,line)=>sum+Math.max(0,
+      finite(line.hasDimensions?(line.count??line.quantity):line.quantity)),0)*1000)/1000,
+    items: soldLines.slice(0,60).map(line=>({
         name:line.itemName.trim().slice(0,140),
         quantity:Math.max(0,finite(line.quantity)),
         price:money(line.unitPrice),
         total:money(line.total)
-      })) : [],
+      })),
     amount:active?money(amount):0,
     currency:typeof currency==='string'?currency.slice(0,12):''
   };
