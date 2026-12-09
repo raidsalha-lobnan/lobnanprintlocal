@@ -166,6 +166,53 @@ export async function paginateGenericA4Report(root:HTMLElement):Promise<number>{
  while(pages.length>1&&pages.at(-1)!.body.children.length===0){
    pages.pop()!.page.remove();
  }
+ // All ordinary reports: prevent a final page containing only the stamp or
+ // signatures by relocating a complete trailing summary or final table row,
+ // only when it fits without changing the order or value of transactions.
+ if(pages.length>1){
+   const last=pages.at(-1)!;
+   const previous=pages.at(-2)!;
+   const blocks=Array.from(last.body.children);
+   const signatureOnly=blocks.length===1 &&
+     Boolean(last.body.querySelector('[data-report-signatures]')) &&
+     !last.body.querySelector('table');
+   if(signatureOnly){
+     const limit=(297-8-16)*mm;
+     const fitsLast=()=>last.body.getBoundingClientRect().height<=limit+.35;
+     const preceding=previous.body.lastElementChild as HTMLElement|null;
+     if(preceding&&previous.body.children.length>1&&
+        !preceding.querySelector('table')&&
+        !preceding.hasAttribute('data-report-signatures')){
+       last.body.prepend(preceding);
+       if(!fitsLast())previous.body.appendChild(preceding);
+     }
+     if(last.body.children.length===1){
+       const tables=Array.from(previous.body.querySelectorAll<HTMLTableElement>(
+         'table.report-table'));
+       const table=tables.at(-1);
+       const tableBody=table?.querySelector<HTMLTableSectionElement>('tbody.report-generic-rows');
+       if(table&&tableBody&&tableBody.rows.length>1&&!table.tFoot){
+         const moved=tableBody.rows[tableBody.rows.length-1];
+         const copy=table.cloneNode(false) as HTMLTableElement;
+         for(const child of Array.from(table.children)){
+           if(child.tagName==='COLGROUP'||child.tagName==='THEAD')copy.appendChild(child.cloneNode(true));
+         }
+         const body=doc.createElement('tbody');
+         body.className='report-generic-rows';
+         body.appendChild(moved);
+         copy.appendChild(body);
+         const wrapper=doc.createElement('div');
+         wrapper.className='statement-page-table-wrap';
+         wrapper.appendChild(copy);
+         last.body.prepend(wrapper);
+         if(!fitsLast()){
+           tableBody.appendChild(moved);
+           wrapper.remove();
+         }
+       }
+     }
+   }
+ }
  const approvedFooterNote=root.dataset.reportFooterNote?.trim()||'';
  for(let i=0;i<pages.length;i++){
    const physical=pages[i];

@@ -297,7 +297,7 @@ export const AccountStatementModal: React.FC = () => {
       ? currentParty?.name : undefined;
     const filename=accountStatementPdfFilename({
       primaryName,secondaryName,fromDate,toDate,
-      kind:statementMode==='employee'?'employee':'party',showItemDetails,showImages:statementMode==='party'&&showImageThumbnailsInStatement
+      kind:statementMode==='employee'?'employee':'party',showItemDetails,showImages:showImageThumbnailsInStatement
     });
     pdfInFlight.current=true;
     setServerPdfDownloading(true);
@@ -596,6 +596,17 @@ export const AccountStatementModal: React.FC = () => {
                     />
                     <span>التفاصيل</span>
                   </label>
+                  <button type="button" aria-pressed={showImageThumbnailsInStatement}
+                    onClick={() => setShowImageThumbnailsInStatement(prev => !prev)}
+                    className={`px-2 py-0.5 rounded text-xs font-bold cursor-pointer flex items-center gap-1 border ${
+                      showImageThumbnailsInStatement
+                        ? 'bg-purple-600 text-white border-purple-700'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                    title={showImageThumbnailsInStatement ? 'إخفاء صور بنود فواتير الموظف' : 'إظهار صور بنود فواتير الموظف'}>
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    <span>{showImageThumbnailsInStatement ? 'إخفاء صور الأصناف' : 'إظهار صور الأصناف'}</span>
+                  </button>
 
                   <div className="text-[10px] text-slate-500 font-bold bg-slate-100 border border-slate-200 rounded px-2 py-0.5">
                     عدد الحركات: <strong className="font-mono text-slate-900">{displayedEmployeeRows.length}</strong>
@@ -723,6 +734,8 @@ export const AccountStatementModal: React.FC = () => {
               toDate={toDate}
               filterType={filterType}
               showItemDetails={showItemDetails}
+              showImageThumbnailsInStatement={showImageThumbnailsInStatement}
+              setPreviewModalImage={setPreviewModalImage}
             />
           )}
 

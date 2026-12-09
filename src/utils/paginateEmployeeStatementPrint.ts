@@ -108,25 +108,62 @@ export async function paginateEmployeeStatementPrint(root: HTMLElement): Promise
     }
     current.hasEntries = true;
   }
-  if (source.tFoot) {
-    const tail = source.tFoot.cloneNode(true) as HTMLTableSectionElement;
-    current.table.appendChild(tail);
-    if (!fit(current)) {
-      tail.remove();
-      current = newPage();
-      current.table.appendChild(source.tFoot.cloneNode(true));
-      if (!fit(current)) throw Error('STATEMENT_PRINT_FINAL_BLOCK_TOO_TALL');
+  // Keep the final totals and approval/stamp sections together. A trailing
+  // signature must never be the only content on a separate employee page.
+  const ending = doc.createElement('div');
+  ending.className = 'employee-statement-closing';
+  ending.dataset.reportClosing = 'true';
+  for (const block of closing) ending.appendChild(block.cloneNode(true));
+  const appendEnding = (target: typeof pages[number]) => {
+    const footer = source.tFoot?.cloneNode(true) as HTMLTableSectionElement|undefined;
+    if (footer) target.table.appendChild(footer);
+    target.body.appendChild(ending);
+    if (fit(target)) return true;
+    ending.remove();
+    footer?.remove();
+    return false;
+  };
+  if (!appendEnding(current)) {
+    const previous = current;
+    current = newPage();
+    const transactionBodies = Array.from(previous.table.tBodies).filter(body =>
+      body.classList.contains('employee-statement-transaction'));
+    const last = transactionBodies.at(-1);
+    const moved = last && transactionBodies.length > 1 ? last : null;
+    if (moved) current.table.appendChild(moved);
+    if (!appendEnding(current)) {
+      if (moved) previous.table.appendChild(moved);
+      if (!appendEnding(current)) {
+        // Unusually long report conclusions retain the older safe fallback.
+        if (source.tFoot) {
+          const tail = source.tFoot.cloneNode(true) as HTMLTableSectionElement;
+          current.table.appendChild(tail);
+          if (!fit(current)) {
+            tail.remove();
+            current = newPage();
+            current.table.appendChild(source.tFoot.cloneNode(true));
+            if (!fit(current)) throw Error('STATEMENT_PRINT_FINAL_BLOCK_TOO_TALL');
+          }
+        }
+        for (const block of closing) {
+          const copy = block.cloneNode(true) as HTMLElement;
+          current.body.appendChild(copy);
+          if (!fit(current)) {
+            copy.remove();
+            current = newPage();
+            current.body.appendChild(copy);
+            if (!fit(current)) throw Error('STATEMENT_PRINT_FINAL_BLOCK_TOO_TALL');
+          }
+        }
+      }
+    } else {
+      current.hasEntries = Boolean(moved);
     }
   }
-  for (const block of closing) {
-    const copy = block.cloneNode(true) as HTMLElement;
-    current.body.appendChild(copy);
-    if (!fit(current)) {
-      copy.remove();
-      current = newPage();
-      current.body.appendChild(copy);
-      if (!fit(current)) throw Error('STATEMENT_PRINT_FINAL_BLOCK_TOO_TALL');
-    }
+  const lastPage = pages.at(-1);
+  if (lastPage && !lastPage.table.querySelector('tbody.employee-statement-transaction') &&
+      !lastPage.table.tFoot) {
+    lastPage.body.querySelector('.statement-page-table-wrap')?.remove();
   }
 
   // Prevent missing or duplicated ledger entries and empty physical pages.

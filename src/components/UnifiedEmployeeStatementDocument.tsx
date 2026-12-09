@@ -7,6 +7,8 @@ import { formatDateDisplay } from '../utils/dateUtils';
 import { displayDimension, hasVisibleInvoiceDimensions } from '../utils/invoiceDimensions';
 import { tafqeet } from '../utils/tafqeet';
 import { StatementClosingTotalLine } from './common/StatementClosingTotalLine';
+import { statementPhotoSources } from '../utils/statementPhotoSources';
+import { StatementPrintPhoto } from './StatementPrintPhoto';
 import type { EmployeeStatementResult } from '../utils/statementGenerator';
 import type { BusinessSettings } from '../types';
 
@@ -16,6 +18,8 @@ interface Props {
   fromDate: string;
   toDate: string;
   showItemDetails?: boolean;
+  showImageThumbnailsInStatement?: boolean;
+  setPreviewModalImage?: (value: {url:string;name:string}) => void;
   filterType?: 'all' | 'debit' | 'credit';
 }
 
@@ -27,7 +31,8 @@ interface Props {
  */
 export const UnifiedEmployeeStatementDocument: React.FC<Props> = ({
   statement, settings, fromDate, toDate,
-  showItemDetails = true, filterType = 'all'
+  showItemDetails = true, showImageThumbnailsInStatement = false,
+  setPreviewModalImage, filterType = 'all'
 }) => {
   const displayRows = statement.rows.filter(row => {
     if (filterType === 'credit') return row.entitlement > 0;
@@ -113,11 +118,12 @@ export const UnifiedEmployeeStatementDocument: React.FC<Props> = ({
                       <td className="text-left font-bold text-rose-800 border-l border-slate-300 whitespace-nowrap">{paid ? number(paid) : '—'}</td>
                       <td className="text-left font-black bg-slate-50 whitespace-nowrap">{number(row.runningBalance)}</td>
                     </tr>
-                    {showItemDetails && !!row.items?.length && (
+                    {!!row.items?.length && (showItemDetails || (showImageThumbnailsInStatement && statementPhotoSources(row.items).length > 0)) && (
                       <tr className="bg-white print:bg-white print-allow-break">
                         <td colSpan={6} className="p-0 border-b border-slate-300 print-allow-break report-subtable-cell">
                           <div className="w-full bg-white print:border-none print:block">
-                            <table className="w-full text-right report-sub-table border-collapse">
+                            {showItemDetails && (
+                             <table className="w-full text-right report-sub-table border-collapse">
                               <thead>
                                 <tr className="bg-slate-100 text-slate-800 font-bold border-b border-slate-300">
                                   <th className="text-center w-8 border-l border-slate-200">م</th>
@@ -147,7 +153,8 @@ export const UnifiedEmployeeStatementDocument: React.FC<Props> = ({
                                 ))}
                               </tbody>
                             </table>
-                            {row.type === 'invoice' && (
+                            )}
+                             {showItemDetails && row.type === 'invoice' && (
                               <div className="invoice-financial-strip grid grid-cols-6 items-center gap-x-1 border-t border-slate-300 bg-white px-1 py-1 font-bold text-slate-900" dir="rtl">
                                 {([
                                   ['قبل الخصم', row.subtotal ?? row.items.reduce((total,item)=>total+item.total,0)],
@@ -173,7 +180,25 @@ export const UnifiedEmployeeStatementDocument: React.FC<Props> = ({
                                 )}
                               </div>
                             )}
-                          </div>
+                          
+                             {showImageThumbnailsInStatement && row.items && statementPhotoSources(row.items).length > 0 && (
+                               <div data-statement-invoice-photos className="bg-white p-2 border-t border-slate-200">
+                                 <div className="grid grid-cols-7 gap-2.5 w-full print:grid-cols-7">
+                                   {statementPhotoSources(row.items).map((photo, idx) => (
+                                     <div key={idx} className="flex flex-col items-center bg-white border border-slate-200 rounded-lg p-1.5 w-full">
+                                       <div className="relative w-full aspect-square rounded-md overflow-hidden border border-slate-200 bg-slate-50 flex items-center justify-center p-0.5">
+                                         <span className="absolute top-0.5 right-0.5 bg-slate-900/80 text-white text-[8px] font-mono font-black px-1 rounded-xs z-10">#{photo.itemSeq}</span>
+                                         <StatementPrintPhoto thumbnail={photo.preview} original={photo.original}
+                                           alt={photo.itemName}
+                                           onClick={src => setPreviewModalImage?.({url:src,name:photo.itemName})}
+                                           className="max-w-full max-h-full object-contain print:transform-none" />
+                                       </div>
+                                     </div>
+                                   ))}
+                                 </div>
+                               </div>
+                             )}
+</div>
                         </td>
                       </tr>
                     )}
