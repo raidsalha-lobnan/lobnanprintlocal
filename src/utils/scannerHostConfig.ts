@@ -113,8 +113,14 @@ export async function verifyScannerHost(
     if(!type.toLowerCase().includes('text/html'))
       return {valid:false,origin,reason:'SCANNER_HOST_NOT_HTML'};
     const html=(await response.text()).slice(0,120000);
-    const scannerRoot=html.includes('id="remote-barcode-root"');
-    const scannerApp=/barcodeRemote-[^"' ]+\.js|src=["']\/src\/remoteBarcode\/main\.tsx["']/.test(html);
+    const scannerRoot=html.includes('id="remote-barcode-root"')&&
+      !html.includes('id="root"');
+    // Vite/Rollup can name this entry main-<hash>.js even when the HTML
+    // input is barcode-remote.html. Verify a real module script within the
+    // dedicated scanner document, not a particular generated filename.
+    const scannerApp=
+      /<script\b(?=[^>]*\btype=["']module["'])(?=[^>]*\bsrc=["'](?:\/|\.\/)assets\/[^"'\s]+\.js["'])[^>]*>/i.test(html)||
+      /<script\b(?=[^>]*\btype=["']module["'])(?=[^>]*\bsrc=["']\/src\/remoteBarcode\/main\.tsx["'])[^>]*>/i.test(html);
     if(scannerRoot&&scannerApp)
       return {valid:true,origin,reason:'SCANNER_HOST_VERIFIED'};
 
