@@ -9,6 +9,10 @@ on:
       - 'src/components/pos/RemoteBarcodeHub.tsx'
       - 'src/components/PosView.tsx'
       - 'local-server/barcode-remote-relay.mjs'
+      - 'local-server/trusted-barcode-devices.mjs'
+      - 'local-server/tests/trusted-barcode-devices.test.mjs'
+      - 'tests/scanner-persistence.test.ts'
+      - 'public/scanner.webmanifest'
       - 'local-server/server.mjs'
       - 'local-server/tests/barcode-remote-relay.test.mjs'
       - 'tests/remote-barcode-bridge.test.ts'
@@ -40,7 +44,7 @@ jobs:
         run: |
           node --check local-server/barcode-remote-relay.mjs
           node --check local-server/server.mjs
-          node --test local-server/tests/barcode-remote-relay.test.mjs
+          node --test local-server/tests/barcode-remote-relay.test.mjs local-server/tests/trusted-barcode-devices.test.mjs
           node --import tsx --test tests/remote-barcode-bridge.test.ts tests/official-barcode-scanner-route.test.ts tests/scanner-host-config.test.ts tests/barcode-phone-deeplink.test.ts tests/desktop-scanner-origin.test.ts
       - name: Check TypeScript
         run: npm run lint
@@ -48,6 +52,10 @@ jobs:
         run: |
           npm run build
           test -s dist/barcode-remote.html
+          test -s dist/scanner.webmanifest
+          test -s dist/sw.js
+          grep -q 'scanner.webmanifest' dist/barcode-remote.html
+          grep -q 'barcode-remote.html' dist/sw.js
           grep -q 'src="/assets/' dist/barcode-remote.html || grep -q 'src="./assets/' dist/barcode-remote.html
           test -s dist/index.html
           grep -q 'name="lobnan-scanner-fallback" content="entry-v1"' dist/index.html

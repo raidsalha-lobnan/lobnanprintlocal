@@ -99,6 +99,45 @@ export class RemoteBarcodeRelay {
     this.queue(s,{kind:'joined',deviceId,name:d.name});
     return {sessionId:s.id,deviceId,deviceToken,expiresAt:s.expires,ownerOnline:true};
   }
+  // A trusted phone has a durable PostgreSQL capability, but every resumed
+  // transport still gets a fresh short-lived, barcode-only session token.
+  markTrusted(sessionId,deviceId,deviceToken,trustedDeviceId){
+    const {d}=this.device(sessionId,deviceId,deviceToken);
+    d.trustedDeviceId=trustedDeviceId;
+  }
+  trustedDeviceFor(ownerId,sessionId,deviceId){
+    const s=this.owner(sessionId,ownerId);
+    return s.devices.get(deviceId)?.trustedDeviceId||null;
+  }
+  attachTrusted(ownerId,trustedDeviceId,label){
+    this.cleanup();
+    const s=[...this.sessions.values()].find(item=>item.ownerId===ownerId&&this.ownerOnline(item));
+    if(!s)throw denied('BARCODE_OWNER_OFFLINE',409);
+    for(const [id,device] of s.devices){
+      if(device.trustedDeviceId===trustedDeviceId){
+        s.devices.delete(id);
+        this.queue(s,{kind:'left',deviceId:id});
+      }
+    }
+    if(s.devices.size>=MAX_DEVICES)throw denied('BARCODE_DEVICE_LIMIT',429);
+    const now=this.now(),deviceId=this.random(16),deviceToken=this.random(32);
+    const d={id:deviceId,name:cleanName(label),hash:secretHash(deviceToken),
+      trustedDeviceId,seen:now,lastAccepted:0,scanIds:new Set(),
+      scanTimestamps:[],events:[],nextSeq:0};
+    s.devices.set(deviceId,d);
+    this.queue(s,{kind:'joined',deviceId,name:d.name});
+    return {sessionId:s.id,deviceId,deviceToken,expiresAt:s.expires,ownerOnline:true};
+  }
+  detachTrusted(ownerId,trustedDeviceId){
+    for(const s of this.sessions.values()){
+      if(s.ownerId!==ownerId)continue;
+      for(const [id,d] of s.devices){
+        if(d.trustedDeviceId!==trustedDeviceId)continue;
+        s.devices.delete(id);
+        this.queue(s,{kind:'left',deviceId:id});
+      }
+    }
+  }
   scan({sessionId,deviceId,deviceToken,scanId,code}){
     const {s,d}=this.device(sessionId,deviceId,deviceToken);
     if(!this.ownerOnline(s))throw denied('BARCODE_OWNER_OFFLINE',409);
@@ -124,7 +163,7 @@ export class RemoteBarcodeRelay {
     return {
       events:s.events.filter(e=>e.seq>n).slice(0,80),
       devices:[...s.devices.values()].map(d=>({
-        id:d.id,name:d.name,lastSeen:d.seen
+        id:d.id,name:d.name,lastSeen:d.seen,trustedDeviceId:d.trustedDeviceId||null
       })),
       cursor:s.nextSeq,expiresAt:s.expires
     };

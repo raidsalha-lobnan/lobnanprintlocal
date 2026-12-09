@@ -9,7 +9,9 @@ import {findVerifiedScannerHost,scannerHostAuthorizedByServer,scannerAutoCandida
 
 type ServerEvent={seq:number;kind:'joined'|'left'|'scan'|'signal';deviceId:string;scanId?:string;code?:string;payload?:RTCSignal;name?:string};
 type RTCSignal={type:'offer'|'answer'|'candidate';sdp?:string;candidate?:string};
-type Device={id:string;name:string;lastSeen:number};
+type Device={id:string;name:string;lastSeen:number;trustedDeviceId?:string|null};
+type TrustedDevice={id:string;name:string;createdAt:string;lastSeen:string};
+const AUTO_SCANNER_KEY='lobnan_phone_scanner_auto_start_v1';
 type BridgeSession={sessionId:string;pairCode:string;pairExpires:number;expiresAt:number;scannerOrigins?:string[];scannerPreferredOrigin?:string};
 type ScanResult={ok:boolean;itemName?:string;error?:string};
 type Peer={pc:RTCPeerConnection;channel:RTCDataChannel;pending:RTCIceCandidateInit[]};
@@ -74,6 +76,7 @@ export function RemoteBarcodeHub({onScan,enabled=true}:{
   const [session,setSession]=useState<BridgeSession|null>(null);
   const [qr,setQr]=useState('');
   const [devices,setDevices]=useState<Device[]>([]);
+  const [trustedDevices,setTrustedDevices]=useState<TrustedDevice[]>([]);
   const [connected,setConnected]=useState<Record<string,boolean>>({});
   const [error,setError]=useState('');
   const [serverOnline,setServerOnline]=useState(false);
@@ -106,6 +109,14 @@ export function RemoteBarcodeHub({onScan,enabled=true}:{
       .catch(()=>{if(alive)setQr('');});
     return ()=>{alive=false;};
   },[link]);
+
+  const refreshTrusted=useCallback(async()=>{
+    if(!secureLoginEnabled()||!getCurrentSessionToken())return;
+    try{
+      const response=await ownerApi<{devices:TrustedDevice[]}>('trusted');
+      setTrustedDevices(response.devices);
+    }catch{/* Older API versions may not support trusted phones yet. */}
+  },[]);
 
   const closePeers=useCallback(()=>{
     for(const peer of peersRef.current.values()){
@@ -238,6 +249,7 @@ export function RemoteBarcodeHub({onScan,enabled=true}:{
       const data=await ownerApi<BridgeSession>('start',{});
       sessionRef.current=data;setSession(data);
       setDevices([]);setServerOnline(true);
+      try{localStorage.setItem(AUTO_SCANNER_KEY,'1');}catch{}
       seenRef.current.clear();cursorRef.current=0;
 
       // Browser: current HTTPS deployment. Windows: ask the authenticated
@@ -276,6 +288,7 @@ export function RemoteBarcodeHub({onScan,enabled=true}:{
   const stop=useCallback(async()=>{
     const previous=sessionRef.current;
     stoppedRef.current=true;
+    try{localStorage.setItem(AUTO_SCANNER_KEY,'0');}catch{}
     sessionRef.current=null;
     setSession(null);setDevices([]);setServerOnline(false);setQr('');
     siteVerificationGenerationRef.current++;
@@ -326,7 +339,10 @@ export function RemoteBarcodeHub({onScan,enabled=true}:{
         setServerOnline(true);setError('');
         setDevices(data.devices);
         for(const event of data.events){
-          if(event.kind==='joined')void establishPeer(event.deviceId);
+          if(event.kind==='joined'){
+            void establishPeer(event.deviceId);
+            void refreshTrusted();
+          }
           if(event.kind==='signal'&&event.payload)
             await applySignal(event.deviceId,event.payload);
           if(event.kind==='scan'&&event.code&&event.scanId)
@@ -364,15 +380,30 @@ export function RemoteBarcodeHub({onScan,enabled=true}:{
     }
   },[closePeers]);
 
+  useEffect(()=>{
+    if(!enabled)return;
+    const reconnect=()=>{
+      try{
+        if(localStorage.getItem(AUTO_SCANNER_KEY)==='1'&&!sessionRef.current&&
+          !starting&&secureLoginEnabled()&&getCurrentSessionToken())void start();
+      }catch{}
+    };
+    reconnect();
+    const timer=window.setInterval(reconnect,5000);
+    return()=>window.clearInterval(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[enabled,starting,start]);
+
   const show=()=>{
     setOpen(true);
+    void refreshTrusted();
     if(!sessionRef.current)void start();
   };
   const canPair=secureLoginEnabled()&&Boolean(getCurrentSessionToken());
   return <>
     <button type="button" onClick={show}
       data-pos-remote-barcode-trigger
-      title="ربط كاميرا الهاتف بالكاشير عبر رمز QR دون تثبيت برنامج"
+      title="ماسح الهاتف: اقتران لمرة واحدة وإعادة اتصال تلقائية"
       className={'shrink-0 flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-bold shadow-sm '+
         (session?'bg-emerald-700 text-white border-emerald-800':'bg-white text-[#1f4a7c] border-[#9bb1cb] hover:bg-blue-50')}>
       <Smartphone className="w-4 h-4"/>
@@ -433,7 +464,7 @@ export function RemoteBarcodeHub({onScan,enabled=true}:{
             </p>
           </section>
           {!session&&<div className="text-sm text-slate-600 space-y-2">
-            افتح كاميرا الهاتف وامسح رمز الربط. ستفتح صفحة الماسح في المتصفح، دون تثبيت تطبيق.
+            امسح رمز الربط مرة واحدة ثم ثبّت صفحة الماسح على الشاشة الرئيسية. ستستعيد الهواتف الموثوقة اتصالها تلقائيًا.
             <button type="button" disabled={!canPair||starting} onClick={()=>void start()}
               className="block w-full rounded-lg bg-blue-700 text-white font-black p-2 disabled:opacity-50">
               {starting?'جارٍ إنشاء جلسة الربط…':'إنشاء رمز ربط آمن'}
@@ -472,8 +503,10 @@ export function RemoteBarcodeHub({onScan,enabled=true}:{
                     <span className="text-blue-700 flex items-center gap-0.5"><Globe className="w-3 h-3"/> عبر الخادم</span>}
                 </span>
                 <button type="button" className="text-xs text-rose-700 font-bold border rounded px-2 py-1"
-                  onClick={()=>void sendOwner('revoke',{deviceId:device.id}).then(()=>setDevices(a=>a.filter(d=>d.id!==device.id))).catch(err=>setError(userError(err)))}>
-                  فصل الهاتف
+                  onClick={()=>void sendOwner('revoke',{deviceId:device.id})
+                    .then(()=>{setDevices(a=>a.filter(d=>d.id!==device.id));void refreshTrusted();})
+                    .catch(err=>setError(userError(err)))}>
+                  إلغاء اقتران الهاتف
                 </button>
               </div>)}
             </div>
@@ -481,6 +514,26 @@ export function RemoteBarcodeHub({onScan,enabled=true}:{
             <button type="button" onClick={()=>void stop()}
               className="w-full rounded-lg bg-rose-700 text-white p-2 font-black flex items-center justify-center gap-1"><Power className="w-4 h-4"/> إيقاف الربط وفصل جميع الهواتف</button>
           </>}
+          {canPair&&<section className="rounded-lg border border-slate-200 p-2 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="font-black text-sm">الهواتف الموثوقة المحفوظة ({trustedDevices.length})</h4>
+              <button type="button" className="text-xs font-bold text-blue-700"
+                onClick={()=>void refreshTrusted()}>تحديث القائمة</button>
+            </div>
+            <p className="text-xs text-slate-600">تبقى ثقة الهاتف محفوظة بعد إغلاق الكاشير وإعادة تشغيل الخادم. الإضافة إلى الفاتورة لا تتم إلا أثناء جلسة كاشير نشطة.</p>
+            {trustedDevices.length===0&&<p className="text-xs text-slate-500">لا توجد هواتف محفوظة بعد.</p>}
+            {trustedDevices.map(device=><div key={device.id}
+              className="flex justify-between items-center gap-2 rounded border border-slate-200 p-2">
+              <span className="text-xs font-bold">{device.name}</span>
+              <button type="button" className="text-xs text-rose-700 font-bold"
+                onClick={()=>{
+                  if(!window.confirm('إلغاء ثقة هذا الهاتف ومنع اتصاله دون QR جديد؟'))return;
+                  void ownerApi('forget',{trustedDeviceId:device.id})
+                    .then(()=>void refreshTrusted())
+                    .catch(err=>setError(userError(err)));
+                }}>نسيان الجهاز</button>
+            </div>)}
+          </section>}
           {error&&<p role="alert" className="text-xs bg-rose-50 text-rose-900 border border-rose-200 rounded p-2">{error}</p>}
           {!canPair&&<p className="text-xs text-amber-800">هذه الوظيفة تحتاج تسجيل الدخول في خادم المزامنة الآمن.</p>}
         </div>

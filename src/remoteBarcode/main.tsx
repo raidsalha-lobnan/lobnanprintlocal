@@ -3,8 +3,12 @@ import {createRoot} from 'react-dom/client';
 import {Html5Qrcode,Html5QrcodeSupportedFormats} from 'html5-qrcode';
 import {CameraBarcodeGate} from '../utils/barcodeScanPolicy';
 import {BarcodeCameraSession,stopBarcodeVideoStream} from '../utils/barcodeCameraLifecycle';
+import {readPhoneTrust,savePhoneTrust,forgetPhoneTrust,readPendingScans,
+  savePendingScans,canAutoSendScan,MAX_OFFLINE_SCANS,StoredScan,PhoneTrust} from './scannerPersistence';
 import './style.css';
 
+type JoinResponse=PhoneSession & {trustedDeviceId?:string;trustedDeviceToken?:string};
+type InstallPrompt=Event & {prompt:()=>Promise<void>};
 type PhoneSession={
   sessionId:string;deviceId:string;deviceToken:string;expiresAt:number;ownerOnline:boolean
 };
@@ -20,7 +24,11 @@ const formatError=(value:unknown):string=>{
     BARCODE_DEVICE_UNAUTHORIZED:'تم فصل هذا الهاتف من الكاشير.',
     BARCODE_SCAN_RATE_LIMIT:'القراءة سريعة جدًا؛ أعد المحاولة بعد لحظة.',
     BARCODE_DEVICE_LIMIT:'وصل الكاشير إلى الحد الأقصى من الهواتف.',
-    BARCODE_PAIR_RATE_LIMIT:'محاولات ربط كثيرة؛ أعد المحاولة بعد دقيقة.'
+    BARCODE_PAIR_RATE_LIMIT:'محاولات ربط كثيرة؛ أعد المحاولة بعد دقيقة.',
+    BARCODE_TRUST_REVOKED:'ألغى الكاشير ثقة هذا الهاتف؛ يرجى الاقتران برمز QR جديد.',
+    BARCODE_TRUST_INVALID:'اعتماد هذا الهاتف غير صالح؛ أعد الاقتران.',
+    BARCODE_TRUST_LIMIT:'بلغت الأجهزة الموثوقة الحد الأقصى. احذف جهازًا قديمًا من الكاشير.',
+    BARCODE_RESUME_RATE_LIMIT:'محاولات إعادة الاتصال كثيرة؛ ستتم المحاولة تلقائيًا.'
   };
   return errors[message]||'تعذر الاتصال: '+message;
 };
@@ -35,6 +43,7 @@ const readPair=()=>{
   return {pair,safeApi};
 };
 const originalPair=readPair();
+const initialTrust=readPhoneTrust();
 const bridgeHeaders=(api:string):HeadersInit=>({
   'Content-Type':'application/json',
   ...(new URL(api).hostname.endsWith('.shares.zrok.io')?{'skip_zrok_interstitial':'1'}:{})
@@ -58,6 +67,11 @@ const joinLabel=()=>{
 };
 function RemoteScanner(){
   const [session,setSession]=useState<PhoneSession|null>(null);
+  const [trusted,setTrusted]=useState<PhoneTrust|null>(initialTrust);
+  const trustedRef=useRef<PhoneTrust|null>(initialTrust);
+  const [queue,setQueue]=useState<StoredScan[]>(()=>readPendingScans(initialTrust?.trustedDeviceId||''));
+  const queueRef=useRef<StoredScan[]>(queue);
+  const [installPrompt,setInstallPrompt]=useState<InstallPrompt|null>(null);
   const [name,setName]=useState(joinLabel);
   const [status,setStatus]=useState('جارٍ تجهيز اتصال الهاتف بالكاشير…');
   const [error,setError]=useState('');
@@ -75,6 +89,10 @@ function RemoteScanner(){
   const [local,setLocal]=useState(false);
   const localRef=useRef(false);
   const [joining,setJoining]=useState(false);
+  const joiningRef=useRef(false);
+  const pairUsedRef=useRef(false);
+  const onlineRef=useRef(false);
+  const flushingRef=useRef(false);
   const sessionRef=useRef<PhoneSession|null>(null);
   const cameraRef=useRef<Html5Qrcode|null>(null);
   const cameraSessionRef=useRef(new BarcodeCameraSession());
@@ -88,7 +106,13 @@ function RemoteScanner(){
   const pendingRef=useRef(new Map<string,{code:string;timer?:number}>());
   const mountedRef=useRef(true);
   const sendRef=useRef<(code:string,force?:boolean)=>void>(()=>{});
-  const api=originalPair.safeApi;
+  const api=originalPair.safeApi||trusted?.api||'';
+  const persistQueue=useCallback((items:StoredScan[]):boolean=>{
+    const id=trustedRef.current?.trustedDeviceId||'';
+    if(!savePendingScans(id,items))return false;
+    queueRef.current=items;setQueue(items);
+    return true;
+  },[]);
   const post=useCallback(async<T,>(action:string,data:object):Promise<T>=>{
     const session=sessionRef.current;
     if(!session)throw Error('BARCODE_SESSION_EXPIRED');
@@ -100,52 +124,101 @@ function RemoteScanner(){
 
   const markAck=useCallback((scanId:string,ok:boolean,itemName='')=>{
     const pending=pendingRef.current.get(scanId);
-    if(!pending)return;
-    if(pending.timer)window.clearTimeout(pending.timer);
+    if(pending?.timer)window.clearTimeout(pending.timer);
     pendingRef.current.delete(scanId);
+    const stored=queueRef.current.find(item=>item.id===scanId);
+    if(!pending&&!stored)return;
+    if(stored)persistQueue(queueRef.current.filter(item=>item.id!==scanId));
     if(ok){
       setCount(n=>n+1);
-      setLastItem(itemName||pending.code);
+      setLastItem(itemName||stored?.code||pending?.code||'');
       setStatus('تمت إضافة الصنف إلى فاتورة الكمبيوتر ✓');
       setError('');
       try{navigator.vibrate?.(35);}catch{}
     }else{
-      setError('لم يتم اعتماد الباركود في الكاشير. تحقق من وجود الصنف وأن شاشة الفاتورة جاهزة.');
+      setError('لم يعتمد الكاشير هذه القراءة. راجع الصنف والفاتورة قبل إعادة مسحه.');
       setStatus('لم تُضف القطعة إلى الفاتورة');
     }
-  },[]);
+  },[persistQueue]);
 
-  const deliverCloud=useCallback(async(id:string,code:string)=>{
-    if(!pendingRef.current.has(id))return;
+  const flushQueue=useCallback(async()=>{
+    if(flushingRef.current||!sessionRef.current||
+       (!onlineRef.current&&!localRef.current))return;
+    flushingRef.current=true;
     try{
-      await post<{accepted:boolean;duplicate?:boolean}>('scan',{scanId:id,code});
-      setStatus('أُرسلت القراءة إلى الكاشير، بانتظار التأكيد…');
-    }catch(err){
-      if(!pendingRef.current.has(id))return;
-      setError(formatError(err));
-      pendingRef.current.delete(id);
-    }
-  },[post]);
+      for(const item of [...queueRef.current]){
+        const active=sessionRef.current;
+        if(!active||(!onlineRef.current&&!localRef.current))break;
+        if(!canAutoSendScan(item,active.sessionId,active.deviceId))continue;
+        const next={...item,phase:'sent' as const,sessionId:active.sessionId,
+          deviceId:active.deviceId,attemptAt:Date.now()};
+        if(!persistQueue(queueRef.current.map(v=>v.id===item.id?next:v))){
+          setError('تعذر حفظ قائمة القراءات على الهاتف. تحقق من مساحة التخزين.');
+          break;
+        }
+        try{
+          await deviceApi<{accepted:boolean}>(api,'scan',{
+            sessionId:active.sessionId,deviceId:active.deviceId,
+            deviceToken:active.deviceToken,scanId:item.id,code:item.code
+          });
+          setStatus('تم إرسال القراءة؛ بانتظار تأكيد الكاشير…');
+        }catch(err){
+          const direct=dataRef.current;
+          if(direct?.readyState==='open'){
+            try{direct.send(JSON.stringify({type:'scan',scanId:item.id,code:item.code}));}
+            catch{setError(formatError(err));break;}
+          }else{
+            if(String(err).includes('BARCODE_SESSION_EXPIRED')||
+               String(err).includes('BARCODE_DEVICE_UNAUTHORIZED')){
+              sessionRef.current=null;setSession(null);setOnline(false);onlineRef.current=false;
+              setStatus('انتهت الجلسة؛ ستتم إعادة الاتصال تلقائيًا.');
+            }
+            break; // Preserve the same scanId; never assume an HTTP timeout means rejection.
+          }
+        }
+        await new Promise(resolve=>setTimeout(resolve,160));
+      }
+    }finally{flushingRef.current=false;}
+  },[api,persistQueue]);
 
   const sendCode=useCallback((raw:string,force=false)=>{
     const code=raw.trim();
-    if(!sessionRef.current||!code||code.length>128||(!online&&!localRef.current)||Date.now()>sessionRef.current.expiresAt)return;
+    if(!code||code.length>128||/[\x00-\x1f\x7f]/.test(code))return;
     if(!force&&!gateRef.current.accept(code))return;
-    setError('');setLastCode(code);
-    const scanId=crypto.randomUUID();
-    pendingRef.current.set(scanId,{code});
-    const direct=dataRef.current;
-    if(direct?.readyState==='open'){
-      try{
-        direct.send(JSON.stringify({type:'scan',scanId,code}));
-        setStatus('تُرسل القراءة مباشرة إلى الكاشير عبر الشبكة المحلية…');
-        const timer=window.setTimeout(()=>void deliverCloud(scanId,code),1200);
-        pendingRef.current.set(scanId,{code,timer});
+    // Older private API servers may not yet support durable phone trust.
+    // Keep their live QR scan path working until the server is upgraded.
+    if(!trustedRef.current){
+      const current=sessionRef.current;
+      if(!current||(!onlineRef.current&&!localRef.current)){
+        setError('المسح دون اتصال يحتاج تحديث خادم المزامنة ثم الاقتران مرة أخرى.');
         return;
-      }catch{}
+      }
+      const scanId=crypto.randomUUID();
+      pendingRef.current.set(scanId,{code});setLastCode(code);
+      void deviceApi(api,'scan',{
+        sessionId:current.sessionId,deviceId:current.deviceId,
+        deviceToken:current.deviceToken,scanId,code
+      }).then(()=>setStatus('أُرسلت القراءة إلى الكاشير؛ بانتظار التأكيد…'))
+        .catch(err=>{pendingRef.current.delete(scanId);setError(formatError(err));});
+      return;
     }
-    void deliverCloud(scanId,code);
-  },[deliverCloud,online]);
+    if(queueRef.current.length>=MAX_OFFLINE_SCANS){
+      setError('وصلت القراءات المحفوظة إلى الحد الأقصى. أعد الاتصال أو راجع القائمة أولًا.');
+      return;
+    }
+    const item:StoredScan={id:crypto.randomUUID(),code,createdAt:Date.now(),phase:'queued'};
+    if(!persistQueue([...queueRef.current,item])){
+      setError('تعذر حفظ الباركود محليًا؛ لن نرسله دون حفظه لتجنّب فقدان القراءة.');
+      return;
+    }
+    setLastCode(code);setError('');
+    if(sessionRef.current&&(onlineRef.current||localRef.current)){
+      setStatus('تم حفظ القراءة، ويجري إرسالها إلى الكاشير…');
+      void flushQueue();
+    }else{
+      setStatus('تم حفظ الباركود دون اتصال؛ سيرسل تلقائيًا عند عودة الكاشير.');
+    }
+  },[api,flushQueue,persistQueue]);
   sendRef.current=sendCode;
 
   const stopCamera=useCallback(async()=>{
@@ -175,11 +248,11 @@ function RemoteScanner(){
     const start=(async()=>{
       await previous.catch(()=>{});
       await stopPromiseRef.current.catch(()=>{});
-      if(!cameraSessionRef.current.isCurrent(generation)||!sessionRef.current)return;
+      if(!cameraSessionRef.current.isCurrent(generation)||(!sessionRef.current&&!trustedRef.current))return;
       await stopCamera();
       // stopCamera invalidates old generations; own this new acquisition.
       const current=cameraSessionRef.current.begin();
-      const valid=()=>cameraSessionRef.current.isCurrent(current)&&mountedRef.current&&!!sessionRef.current;
+      const valid=()=>cameraSessionRef.current.isCurrent(current)&&mountedRef.current&&!!(sessionRef.current||trustedRef.current);
       if(!valid())return;
       if(!window.isSecureContext){
         setCameraError('الكاميرا تحتاج صفحة HTTPS آمنة. افتح الرابط من رمز QR على الكاشير.');
@@ -279,37 +352,100 @@ function RemoteScanner(){
   },[signal,markAck]);
 
   const join=useCallback(async()=>{
-    if(!api||!originalPair.pair){setError('رابط الربط غير مكتمل. امسح رمز QR من الكاشير مجددًا.');return;}
-    if(joining)return;
-    setJoining(true);setError('');
+    if(joiningRef.current||sessionRef.current)return;
+    const saved=trustedRef.current;
+    const pairing=!pairUsedRef.current&&Boolean(originalPair.pair);
+    const targetApi=pairing?originalPair.safeApi:saved?.api||'';
+    if(pairing&&saved&&queueRef.current.length){
+      setError('توجد قراءات معلقة من الاقتران السابق. أرسلها أو احذفها قبل استبدال الهاتف الموثوق.');
+      return;
+    }
+    if(!targetApi||(!pairing&&!saved)){
+      if(!saved)setStatus('امسح رمز QR مرة واحدة من الكاشير لتوثيق الهاتف.');
+      return;
+    }
+    joiningRef.current=true;setJoining(true);
     try{
-      const joined=await deviceApi<PhoneSession>(api,'join',{
-        pairCode:originalPair.pair,label:name.trim().slice(0,48)||'هاتف ماسح'
-      });
+      const joined:JoinResponse=pairing
+        ?await deviceApi<JoinResponse>(targetApi,'join',{
+           pairCode:originalPair.pair,label:name.trim().slice(0,48)||'هاتف ماسح'
+         })
+        :await deviceApi<PhoneSession>(targetApi,'resume',{
+           trustedDeviceId:saved!.trustedDeviceId,trustedDeviceToken:saved!.trustedDeviceToken
+         });
+      if(pairing){
+        pairUsedRef.current=true;
+        if(joined.trustedDeviceId&&joined.trustedDeviceToken){
+          const remembered:PhoneTrust={api:targetApi,
+            trustedDeviceId:joined.trustedDeviceId,trustedDeviceToken:joined.trustedDeviceToken};
+          if(savePhoneTrust(remembered)){
+            trustedRef.current=remembered;setTrusted(remembered);
+            const savedScans=readPendingScans(remembered.trustedDeviceId);
+            queueRef.current=savedScans;setQueue(savedScans);
+          }else{
+            setError('تعذّر حفظ الاقتران على الهاتف. اسمح بتخزين بيانات الموقع ثم أعد الربط.');
+          }
+        }else setError('يجب تحديث خادم المزامنة حتى يمكن حفظ اقتران الهاتف.');
+        try{localStorage.setItem('lobnan_remote_scanner_label',name.slice(0,48));}catch{}
+        // Never retain the short-lived QR secret in history or an installed app.
+        history.replaceState(null,'',location.pathname+location.search);
+      }
+      if(!mountedRef.current)return;
+      cursorRef.current=0;
+      peerRef.current?.close();peerRef.current=null;
+      dataRef.current=null;localRef.current=false;setLocal(false);
       sessionRef.current=joined;setSession(joined);
-      setOnline(joined.ownerOnline);
-      setStatus('تم ربط الهاتف. يمكنك بدء المسح بالكاميرا.');
-      try{localStorage.setItem('lobnan_remote_scanner_label',name.slice(0,48));}catch{}
-      // Prevent the one-time pairing secret from remaining in the address bar.
-      history.replaceState(null,'',location.pathname+location.search);
-    }catch(err){setError(formatError(err));setStatus('لم يتم الربط');}
-    finally{setJoining(false);}
-  },[api,name,joining]);
+      onlineRef.current=joined.ownerOnline;setOnline(joined.ownerOnline);
+      setStatus(trustedRef.current?'الهاتف مقترن، وسيعاد الاتصال تلقائيًا عند فتح التطبيق.':'الماسح متصل مؤقتًا؛ حدّث الخادم لاستخدام الاقتران الدائم.');
+      if(trustedRef.current)setError('');
+    }catch(err){
+      const code=String(err);
+      if(!pairing&&(code.includes('BARCODE_TRUST_REVOKED')||
+           code.includes('BARCODE_TRUST_INVALID'))){
+        forgetPhoneTrust();trustedRef.current=null;setTrusted(null);
+        setError(formatError(err));setStatus('يلزم الاقتران مرة أخرى باستخدام QR.');
+      }else if(pairing){
+        setError(formatError(err));setStatus('تعذر الاقتران؛ حاول مجددًا.');
+      }else{
+        setStatus('الكاشير غير متاح الآن؛ سيعاد الاتصال تلقائيًا عند توفره.');
+      }
+    }finally{joiningRef.current=false;setJoining(false);}
+  },[name]);
 
   useEffect(()=>{
+    const onInstall=(event:Event)=>{
+      event.preventDefault();
+      setInstallPrompt(event as InstallPrompt);
+    };
+    window.addEventListener('beforeinstallprompt',onInstall);
+    return()=>window.removeEventListener('beforeinstallprompt',onInstall);
+  },[]);
+  const installApp=async()=>{
+    if(installPrompt){
+      try{await installPrompt.prompt();setInstallPrompt(null);}catch{}
+    }else{
+      setStatus('لتثبيت الماسح: من قائمة المتصفح اختر «إضافة إلى الشاشة الرئيسية» (وفي Safari: مشاركة ← إضافة إلى الشاشة الرئيسية).');
+    }
+  };
+  useEffect(()=>{
     mountedRef.current=true;
+    const reconnect=()=>{if(!sessionRef.current)void join();else void flushQueue();};
     void join();
+    const interval=window.setInterval(reconnect,4500);
+    window.addEventListener('online',reconnect);
     return()=>{
       mountedRef.current=false;
+      window.clearInterval(interval);
+      window.removeEventListener('online',reconnect);
       void stopCamera();
       peerRef.current?.close();
-      for(const x of pendingRef.current.values())if(x.timer)clearTimeout(x.timer);
+      for(const p of pendingRef.current.values())if(p.timer)clearTimeout(p.timer);
       const current=sessionRef.current;
       if(current)void deviceApi(api,'leave',{
         sessionId:current.sessionId,deviceId:current.deviceId,deviceToken:current.deviceToken
       }).catch(()=>{});
     };
-  // Join only once; subsequent name edits are used on the next QR pairing.
+  // Runtime session/credential state lives in refs to avoid rejoining on rerenders.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[]);
 
@@ -321,7 +457,7 @@ function RemoteScanner(){
       try{
         const result=await post<{events:DeviceEvent[];ownerOnline:boolean;expiresAt:number}>('poll',{cursor:cursorRef.current});
         if(cancelled)return;
-        setOnline(result.ownerOnline);
+        onlineRef.current=result.ownerOnline;setOnline(result.ownerOnline);
         for(const event of result.events){
           if(event.kind==='ack'&&event.scanId)markAck(event.scanId,Boolean(event.ok),event.itemName);
           if(event.kind==='signal'&&event.payload)await receiveSignal(event.payload);
@@ -329,25 +465,69 @@ function RemoteScanner(){
         }
       }catch(err){
         if(cancelled)return;
-        setOnline(false);if(!localRef.current)setError(formatError(err));
+        onlineRef.current=false;setOnline(false);
+        if(String(err).includes('BARCODE_SESSION_EXPIRED')||
+           String(err).includes('BARCODE_DEVICE_UNAUTHORIZED')){
+          sessionRef.current=null;setSession(null);
+          peerRef.current?.close();dataRef.current=null;localRef.current=false;setLocal(false);
+          setStatus('انتهى الاتصال؛ سيعاد الاتصال تلقائيًا عند تشغيل الكاشير.');
+        }else if(!localRef.current){
+          setStatus('تعذر الاتصال بالخادم؛ يمكنك متابعة مسح الباركود وحفظه محليًا.');
+        }
       }
-      if(!cancelled)timer=window.setTimeout(poll,1000);
+      if(!cancelled)timer=window.setTimeout(poll,1200);
     };
     void poll();
-    void startCamera();
-    return()=>{cancelled=true;if(timer)clearTimeout(timer);void stopCamera();};
+    return()=>{cancelled=true;if(timer)clearTimeout(timer);};
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[session?.sessionId,post,markAck,receiveSignal,startCamera,stopCamera]);
+  },[session?.deviceId,post,markAck,receiveSignal]);
 
-  const closeSession=async()=>{
-    const current=sessionRef.current;
-    sessionRef.current=null;
-    setSession(null);setOnline(false);setLocal(false);localRef.current=false;
-    await stopCamera();peerRef.current?.close();dataRef.current=null;
-    if(current)await deviceApi(api,'leave',{
-      sessionId:current.sessionId,deviceId:current.deviceId,deviceToken:current.deviceToken
-    }).catch(()=>{});
-    setStatus('تم فصل الهاتف.');
+  // Camera remains useful without internet or an active cashier session.
+  useEffect(()=>{
+    if(!trusted&&!session)return;
+    void startCamera();
+    return()=>{void stopCamera();};
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[Boolean(trusted),Boolean(session),startCamera,stopCamera]);
+
+  useEffect(()=>{
+    if(session&&(online||local))void flushQueue();
+  },[session?.deviceId,online,local,flushQueue]);
+
+  const forgetThisPhone=async()=>{
+    if(queueRef.current.length){
+      setError('لديك قراءات معلقة. أرسلها أو احذفها من القائمة قبل إلغاء اقتران الهاتف.');
+      return;
+    }
+    if(!window.confirm('إلغاء ثقة هذا الهاتف نهائيًا؟ ستحتاج لمسح رمز QR جديد.'))return;
+    const saved=trustedRef.current;
+    if(!saved)return;
+    try{
+      await deviceApi(saved.api,'forget',{
+        trustedDeviceId:saved.trustedDeviceId,trustedDeviceToken:saved.trustedDeviceToken
+      });
+      sessionRef.current=null;setSession(null);
+      onlineRef.current=false;setOnline(false);setLocal(false);localRef.current=false;
+      peerRef.current?.close();dataRef.current=null;
+      forgetPhoneTrust();trustedRef.current=null;setTrusted(null);
+      await stopCamera();
+      setStatus('تم نسيان هذا الهاتف. امسح QR جديدًا للاقتران مرة أخرى.');
+    }catch(err){setError(formatError(err));}
+  };
+  const pendingNeedsReview=queue.filter(item=>{
+    const active=session;
+    return item.phase==='sent'
+      ? !active||item.sessionId!==active.sessionId||item.deviceId!==active.deviceId
+      : Date.now()-item.createdAt>30*60*1000;
+  });
+  const retryReviewedScans=()=>{
+    if(!window.confirm('ربما أضيفت بعض هذه القراءات سابقًا. هل تريد إعادة إرسالها إلى الفاتورة الحالية؟'))return;
+    const needs=new Set(pendingNeedsReview.map(item=>item.id));
+    const next=queueRef.current.map(item=>needs.has(item.id)?{
+      ...item,id:crypto.randomUUID(),createdAt:Date.now(),
+      phase:'queued' as const,sessionId:undefined,deviceId:undefined,attemptAt:undefined
+    }:item);
+    if(persistQueue(next))void flushQueue();
   };
   const toggleTorch=async()=>{
     const scanner=cameraRef.current;
@@ -368,16 +548,27 @@ function RemoteScanner(){
     <header className="remote-top"><div>
       <h1>ماسح الباركود اللاسلكي</h1><p>مطبعة ومكتبة لبنان • ربط مباشر بكاشير الكمبيوتر</p>
     </div><span className={'remote-indicator '+(session&&(online||local)?'good':'bad')}>{session&&(online||local)?'● متصل':'● غير متصل'}</span></header>
-    {!session&&<section className="remote-panel remote-pair">
+    <div className="remote-install">
+      <button type="button" onClick={()=>void installApp()}>⬇ تثبيت الماسح على الهاتف</button>
+      <small>ثبّته مرة واحدة وافتحه من الشاشة الرئيسية؛ الاتصال يعود تلقائيًا عند توفر الكاشير.</small>
+    </div>
+    {!session&&!trusted&&<section className="remote-panel remote-pair">
       <h2>ربط الهاتف بالكاشير</h2>
-      <p>امسح رمز QR الموجود على شاشة الكمبيوتر. لا يلزم تثبيت أي تطبيق.</p>
+      <p>امسح QR من الكاشير مرة واحدة، ثم ثبّت الصفحة على الشاشة الرئيسية.</p>
       <label>اسم الهاتف <input value={name} onChange={e=>setName(e.target.value)} maxLength={48} placeholder="هاتف الموظف"/></label>
       <button onClick={()=>void join()} disabled={joining||!originalPair.pair}>{joining?'جارٍ الربط…':'إعادة محاولة الربط'}</button>
     </section>}
-    {session&&<>
+    {!session&&trusted&&<section className="remote-panel remote-pair">
+      <h2>الهاتف محفوظ لدى الكاشير</h2>
+      <p>يمكنك مسح الباركود دون إنترنت؛ ستبقى القراءات في هذا الهاتف حتى عودة الاتصال.</p>
+      <button type="button" onClick={()=>void join()} disabled={joining}>{joining?'جارٍ المحاولة…':'إعادة الاتصال الآن'}</button>
+    </section>}
+    {(session||trusted)&&<>
       <div className="remote-modes">
-        <span>{local?'📶 متصل مباشرة بالشبكة المحلية':'🌐 عبر الخادم الآمن — يعمل من شبكات مختلفة'}</span>
-        <button type="button" className="remote-link" onClick={()=>void closeSession()}>فصل هذا الهاتف</button>
+        <span>{local?'📶 متصل بالشبكة المحلية':
+          session&&online?'🌐 متصل عبر الخادم الآمن':
+          '📴 وضع عدم الاتصال — القراءات محفوظة في الهاتف'}</span>
+        <button type="button" className="remote-link" onClick={()=>void forgetThisPhone()}>إلغاء اقتران هذا الهاتف</button>
       </div>
       <section className="remote-camera">
         <div id="remote-camera-viewport" className="remote-video"/>
@@ -397,6 +588,26 @@ function RemoteScanner(){
         {lastCode&&<p>آخر رمز: <bdi dir="ltr">{lastCode}</bdi></p>}
         {lastItem&&<p>آخر صنف: {lastItem}</p>}
         <p>عدد الإضافات التي أكدها الكاشير: <strong>{count}</strong></p>
+        <p>القراءات المحفوظة بانتظار التأكيد: <strong>{queue.length}</strong></p>
+        {queue.length>0&&<div className="remote-queue-actions">
+          <span>لن تُضاف القراءات إلى الفاتورة حتى يؤكدها الكاشير.</span>
+          {pendingNeedsReview.length>0&&<>
+            <p>هذه القراءات تحتاج تأكيدًا قبل إرسالها إلى فاتورة أخرى، فقد تكون وصلت سابقًا:</p>
+            <ul className="remote-pending-list">
+              {pendingNeedsReview.slice(0,12).map(item=><li key={item.id}>
+                <bdi dir="ltr">{item.code}</bdi>
+                <small> · {new Date(item.createdAt).toLocaleTimeString('ar')}</small>
+              </li>)}
+            </ul>
+            <button type="button" onClick={retryReviewedScans}>
+              تأكيد إعادة إرسال {pendingNeedsReview.length} قراءة
+            </button>
+          </>}
+          <button type="button" onClick={()=>{
+            if(window.confirm('حذف جميع القراءات المعلقة من الهاتف دون إضافتها إلى فاتورة الكاشير؟'))
+              persistQueue([]);
+          }}>حذف القراءات المعلقة</button>
+        </div>}
         {lastCode&&<button type="button" className="remote-repeat" onClick={()=>sendCode(lastCode,true)}>+1 قطعة أخرى من آخر صنف</button>}
       </section>
       <form className="remote-manual" onSubmit={onManual}>
@@ -404,11 +615,11 @@ function RemoteScanner(){
         <div><input id="manual-barcode" value={manual} onChange={e=>setManual(e.target.value)}
           onKeyDown={e=>{if(e.key==='Tab'&&manual.trim()){e.preventDefault();sendCode(manual,true);setManual('');}}}
           autoComplete="off" placeholder="اكتب أو امسح الكود هنا"/>
-          <button type="submit" disabled={!online&&!local}>إرسال</button></div>
+          <button type="submit">{session&&(online||local)?'إرسال':'حفظ دون اتصال'}</button></div>
       </form>
     </>}
     {error&&<div className="remote-error" role="alert">{error}</div>}
-    <footer>الهاتف يرسل أكواد المنتجات فقط. اعتماد الفاتورة والأسعار والصلاحيات يبقى من شاشة الكاشير.</footer>
+    <footer>يُحفظ الباركود فقط على الهاتف حتى تأكيد الكاشير. لا تُنشأ فواتير أو مدفوعات عند انقطاع الاتصال. الكاميرا لا تستمر بالعمل عندما يكون التطبيق مغلقًا.</footer>
   </main>;
 }
 createRoot(document.getElementById('remote-barcode-root')!).render(<RemoteScanner/>);

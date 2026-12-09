@@ -1,0 +1,16 @@
+{
+  "id": "/barcode-remote.html",
+  "name": "ماسح الباركود - مطبعة ومكتبة لبنان",
+  "short_name": "ماسح لبنان",
+  "description": "مسح باركود المنتجات بالكاميرا مع اقتران موثوق وإعادة اتصال تلقائية",
+  "start_url": "/barcode-remote.html",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f2747",
+  "theme_color": "#0f2747",
+  "icons": [
+    {"src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/pwa-512x512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}
