@@ -115,9 +115,22 @@ export async function verifyScannerHost(
     const html=(await response.text()).slice(0,120000);
     const scannerRoot=html.includes('id="remote-barcode-root"');
     const scannerApp=/barcodeRemote-[^"' ]+\.js|src=["']\/src\/remoteBarcode\/main\.tsx["']/.test(html);
-    if(!scannerRoot||!scannerApp)
-      return {valid:false,origin,reason:'SCANNER_HOST_ACCOUNTING_APP'};
-    return {valid:true,origin,reason:'SCANNER_HOST_VERIFIED'};
+    if(scannerRoot&&scannerApp)
+      return {valid:true,origin,reason:'SCANNER_HOST_VERIFIED'};
+
+    // Some frontend hosts rewrite a missing standalone HTML entry to their
+    // accounting SPA shell. The bootstrap in src/entry.ts intentionally
+    // selects the isolated scanner BEFORE the accounting login when this
+    // exact pathname is requested. Accept ONLY a shell stamped by that
+    // scanner-aware build and containing a real module entry bundle; never
+    // accept an unmarked legacy accounting login page as a QR destination.
+    const safeFallback=html.includes('name="lobnan-scanner-fallback" content="entry-v1"')&&
+      html.includes('id="root"')&&
+      /<script\b(?=[^>]*\btype=["']module["'])(?=[^>]*\bsrc=["'](?:\/|\.\/)assets\/[^"'\s]+\.js["'])[^>]*>/i.test(html);
+    if(safeFallback)
+      return {valid:true,origin,reason:'SCANNER_HOST_FALLBACK_VERIFIED'};
+
+    return {valid:false,origin,reason:'SCANNER_HOST_ACCOUNTING_APP'};
   }catch {
     return {valid:false,origin,reason:'SCANNER_HOST_FETCH_UNAVAILABLE'};
   }

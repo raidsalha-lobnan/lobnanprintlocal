@@ -27,6 +27,7 @@ test('fallback HTML entry dynamically launches the phone UI and avoids login',()
   const source=(path:string)=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
   const html=source('index.html'),boot=source('src/entry.ts'),vite=source('vite.config.ts');
   assert.match(html,/src="\/src\/entry\.ts"/);
+  assert.match(html,/name="lobnan-scanner-fallback" content="entry-v1"/);
   assert.doesNotMatch(html,/src="\/src\/main\.tsx"/);
   assert.match(boot,/import\('\.\/remoteBarcode\/main'\)/);
   assert.match(boot,/import\('\.\/main'\)/);

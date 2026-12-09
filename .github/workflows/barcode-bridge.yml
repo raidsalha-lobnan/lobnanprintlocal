@@ -49,5 +49,8 @@ jobs:
           npm run build
           test -s dist/barcode-remote.html
           grep -q 'src="/assets/' dist/barcode-remote.html || grep -q 'src="./assets/' dist/barcode-remote.html
+          test -s dist/index.html
+          grep -q 'name="lobnan-scanner-fallback" content="entry-v1"' dist/index.html
+          grep -q 'src="/assets/' dist/index.html || grep -q 'src="./assets/' dist/index.html
         env:
           VITE_SYNC_BACKEND: local-postgres

@@ -62,6 +62,31 @@ test('the probe refuses SPA fallback, missing page, wrong content type and redir
   assert.equal((await verifyScannerHost('https://cashier.example.com',redirect)).reason,
     'SCANNER_HOST_REDIRECTED');
 });
+test('scanner-aware SPA fallback boots the phone scanner instead of showing accounting login',async()=>{
+  const bundledShell='<!doctype html><html><head>'+
+   '<meta name="lobnan-scanner-fallback" content="entry-v1" />'+
+   '<script type="module" crossorigin src="/assets/index-Ab12c.js"></script>'+
+   '</head><body><div id="root"></div></body></html>';
+  assert.deepEqual(
+    await verifyScannerHost('https://cashier.example.com',mockFetch(bundledShell).fetcher),
+    {valid:true,origin:'https://cashier.example.com',reason:'SCANNER_HOST_FALLBACK_VERIFIED'}
+  );
+  assert.equal(
+    (await verifyScannerHost('https://cashier.example.com',
+      mockFetch(bundledShell.replace('name="lobnan-scanner-fallback"','name="obsolete-login"')).fetcher)).reason,
+    'SCANNER_HOST_ACCOUNTING_APP'
+  );
+  assert.equal(
+    (await verifyScannerHost('https://cashier.example.com',
+      mockFetch(bundledShell.replace('/assets/index-Ab12c.js','/login.js')).fetcher)).reason,
+    'SCANNER_HOST_ACCOUNTING_APP'
+  );
+  assert.equal(
+    (await verifyScannerHost('https://cashier.example.com',
+      mockFetch('<meta name="lobnan-scanner-fallback" content="entry-v1"><div id="root"></div>').fetcher)).reason,
+    'SCANNER_HOST_ACCOUNTING_APP'
+  );
+});
 test('selects first actually verified host and requires verified HTTP response',async()=>{
   const bad=mockFetch('<div id="root"></div>');
   const result=await findVerifiedScannerHost(['https://one.example','https://two.example'],(
