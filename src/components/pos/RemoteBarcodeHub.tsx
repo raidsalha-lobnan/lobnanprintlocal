@@ -203,6 +203,7 @@ export function RemoteBarcodeHub({onScan,enabled=true}:{
     let timer:number|undefined;
     const poll=async()=>{
       if(closed||!sessionRef.current)return;
+      let nextDelay=900;
       try{
         const cursor=cursorRef.current;
         const data=await ownerApi<{
@@ -225,13 +226,14 @@ export function RemoteBarcodeHub({onScan,enabled=true}:{
         }
       }catch(err){
         if(closed)return;
+        nextDelay=2400;
         setServerOnline(false);
         setError(userError(err));
         if(String(err).includes('SESSION_EXPIRED')){
           closePeers();sessionRef.current=null;setSession(null);return;
         }
       }
-      if(!closed)timer=window.setTimeout(poll,serverOnline?900:2400);
+      if(!closed)timer=window.setTimeout(poll,nextDelay);
     };
     void poll();
     return()=>{closed=true;if(timer)window.clearTimeout(timer);};
