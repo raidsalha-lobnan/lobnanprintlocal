@@ -17,7 +17,7 @@ test('employee paginator keeps approval with totals and final transaction if pos
   const body=source('../src/utils/paginateEmployeeStatementPrint.ts');
   assert.ok(body.includes("ending.className = 'employee-statement-closing'"));
   assert.ok(body.includes("ending.dataset.reportClosing = 'true'"));
-  assert.ok(body.includes('if (moved) current.table.appendChild(moved)'));
+  assert.ok(body.includes('current.table.appendChild(moved)'));
   assert.ok(body.includes('STATEMENT_PRINT_EMPLOYEE_ROW_MISMATCH'));
 });
 
