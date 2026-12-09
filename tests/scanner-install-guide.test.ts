@@ -50,14 +50,14 @@ test('install button has a visible manual fallback and keeps the original PWA ma
   assert.equal(manifest.display,'standalone');
 });
 
-test('Android downloads an actual verified APK asset, not a modal or missing release',()=>{
+test('Android download button uses a direct release APK anchor, not an API fetch or instructions',()=>{
   const app=source('src/remoteBarcode/main.tsx');
-  assert.match(app,/androidTestApkUrl&&\!installed/);
-  assert.match(app,/window\.location\.assign\(androidTestApkUrl\)/);
-  assert.match(app,/ANDROID_TEST_RELEASE_API/);
-  assert.match(app,/release\.assets\?\.find/);
-  assert.match(app,/asset\.browser_download_url===ANDROID_TEST_APK_URL/);
-  assert.match(app,/release\?\.prerelease/);
+  assert.match(app,/androidTestApkUrl=installPlatform==='android'/);
+  assert.match(app,/className="remote-apk-download" href=\{androidTestApkUrl\}/);
+  assert.match(app,/LobnanScanner-Android-TEST-1\.0\.0\.apk/);
+  assert.match(app,/scanner-android-test-v1\.0\.0/);
+  assert.doesNotMatch(app,/ANDROID_TEST_RELEASE_API/);
+  assert.doesNotMatch(app,/window\.location\.assign\(androidTestApkUrl\)/);
   assert.match(app,/نسخة اختبار فقط/);
   assert.match(app,/LobnanScannerAndroid\//);
 });

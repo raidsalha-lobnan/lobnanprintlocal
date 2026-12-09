@@ -29,3 +29,5 @@
 .remote-install-native{display:block;width:100%;background:#0c7957;margin:10px 0}
 .remote-install-close{display:block;width:100%;background:#e5edf6;color:#234360;margin-top:12px}
 @media(max-width:450px){.remote-install-dialog{padding:12px;font-size:13px}.remote-install-head h2{font-size:17px}.remote-install-actions{flex-direction:column}}
+
+.remote-install .remote-apk-download{display:inline-flex;align-items:center;justify-content:center;flex:none;cursor:pointer;border:0;border-radius:8px;background:#0f7c56;color:white;padding:10px 13px;font:inherit;font-size:12px;font-weight:800;text-decoration:none;text-align:center;min-height:38px}
