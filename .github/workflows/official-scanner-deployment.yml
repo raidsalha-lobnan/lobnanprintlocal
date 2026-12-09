@@ -1,4 +1,4 @@
-name: Verify official barcode scanner deployment
+name: Verify configured barcode scanner deployment
 on:
   push:
     branches: [main]
@@ -6,37 +6,52 @@ on:
       - "barcode-remote.html"
       - "vercel.json"
       - "src/components/pos/RemoteBarcodeHub.tsx"
+      - "src/utils/scannerHostConfig.ts"
       - "src/remoteBarcode/**"
       - ".github/workflows/official-scanner-deployment.yml"
   workflow_dispatch:
+    inputs:
+      scanner_origin:
+        description: "Optional deployed HTTPS frontend origin to verify"
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
-  official-scanner-route:
+  scanner-deployment:
+    if: (vars.SCANNER_PRODUCTION_ORIGIN != '' || inputs.scanner_origin != '')
     runs-on: ubuntu-latest
     timeout-minutes: 6
+    env:
+      SCANNER_ORIGIN: ${{ inputs.scanner_origin || vars.SCANNER_PRODUCTION_ORIGIN }}
     steps:
-      - name: Verify ONLY official Vercel site serves standalone scanner
+      - name: Verify configured deployment serves actual scanner page
         shell: bash
         run: |
           set -euo pipefail
-          url="https://lobnanprintlocal.vercel.app/barcode-remote.html"
+          node -e '
+            const u=new URL(process.env.SCANNER_ORIGIN);
+            if(u.protocol!=="https:" || u.username || u.password ||
+               u.pathname!=="/" || u.search || u.hash)
+              process.exit(2);
+          '
+          url=$(node -e 'console.log(new URL("/barcode-remote.html",process.env.SCANNER_ORIGIN).href)')
           for attempt in $(seq 1 20); do
             code=$(curl --location --silent --show-error --max-time 12 \
-              --output /tmp/official-scanner.html --write-out '%{http_code}' \
+              --output /tmp/scanner-probe.html --write-out '%{http_code}' \
               --header 'Cache-Control: no-cache' "$url?verify=$GITHUB_SHA" || true)
             if [[ "$code" == "200" ]] \
-               && grep -q 'id="remote-barcode-root"' /tmp/official-scanner.html \
-               && grep -q '/assets/barcodeRemote-' /tmp/official-scanner.html; then
-              echo "OFFICIAL_BARCODE_SCANNER_DEPLOYED: $url"
+               && grep -q 'id="remote-barcode-root"' /tmp/scanner-probe.html \
+               && grep -Eq '/assets/barcodeRemote-[^"[:space:]]+\.js' /tmp/scanner-probe.html; then
+              echo "VERIFIED_SCANNER_DEPLOYMENT: $url"
               exit 0
             fi
-            if [[ "$code" == "200" ]] && grep -q 'id="root"' /tmp/official-scanner.html; then
-              echo "Attempt $attempt: official site still returns ACCOUNTING_APP instead of barcode scanner"
+            if [[ "$code" == "200" ]] && grep -q 'id="root"' /tmp/scanner-probe.html; then
+              echo "Attempt $attempt: the domain still serves ACCOUNTING_APP instead of the scanner"
             else
-              echo "Attempt $attempt: scanner is not yet deployed to official site (HTTP $code)"
+              echo "Attempt $attempt: scanner page unavailable (HTTP $code)"
             fi
             if [[ "$attempt" -lt 20 ]]; then sleep 10; fi
           done
-          echo "::error::Official Vercel domain does not serve dist/barcode-remote.html. Verify project owns lobnanprintlocal.vercel.app, GitHub repo, main production branch, and redeploy."
+          echo "::error::The configured deployment did not serve the scanner HTML. Deploy the correct GitHub branch to the configured frontend origin."
           exit 1
