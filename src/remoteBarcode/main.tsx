@@ -643,13 +643,13 @@ function RemoteScanner(){
     <div className="remote-install">
       {androidTestApkUrl?
         <a className="remote-apk-download" href={androidTestApkUrl}>
-          تحميل ماسح الأيهم 1.0.4 لأندرويد
+          تحميل ماسح الأيهم 1.0.5 لأندرويد
         </a>:
         <button type="button" aria-expanded={installHelpOpen} onClick={()=>void installApp()}>
           {installed?'✓ الماسح مثبت':'⬇ تثبيت الماسح على الهاتف'}
         </button>}
       <small>{androidTestApkUrl?
-        'نسخة اختبار 1.0.4 مستقلة تُثبّت بجانب التطبيق السابق. بعد التثبيت اختر «مسح رمز الكاشير» لربط الهاتف.':
+        'نسخة اختبار 1.0.5 مستقلة تُثبّت بجانب التطبيق السابق. بعد التثبيت اختر «مسح رمز الكاشير» لربط الهاتف.':
         'ثبّته مرة واحدة وافتحه من الشاشة الرئيسية؛ الاتصال يعود تلقائيًا عند توفر الكاشير.'}</small>
     </div>
     {installHelpOpen&&<div className="remote-install-overlay" onMouseDown={event=>{

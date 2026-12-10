@@ -6,7 +6,7 @@
   "redirects": [
     {
       "source": "/downloads/ayham-scanner.apk",
-      "destination": "https://raw.githubusercontent.com/raidsalha-lobnan/lobnanprintlocal/1402bfe4b343f61a291b5a9052f14e63d0f2287f/Ayham-Scanner-1.0.4-standalone.apk",
+      "destination": "https://raw.githubusercontent.com/raidsalha-lobnan/lobnanprintlocal/scanner-download-105/Ayham-Scanner-1.0.5-standalone.apk",
       "permanent": false
     }
   ],

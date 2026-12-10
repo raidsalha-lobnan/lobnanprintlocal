@@ -110,12 +110,6 @@ public final class ScannerActivity extends Activity {
         layout.setBackgroundColor(Color.rgb(16,47,88));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             getWindow().setDecorFitsSystemWindows(false);
-            WindowInsetsController controller=getWindow().getInsetsController();
-            if (controller!=null) {
-                controller.setSystemBarsAppearance(0,
-                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
-                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
-            }
             layout.setOnApplyWindowInsetsListener((view,insets)->{
                 Insets safe=insets.getInsetsIgnoringVisibility(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -284,7 +278,15 @@ public final class ScannerActivity extends Activity {
         });
         layout.addView(browser,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f));
         setContentView(layout);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) layout.requestApplyInsets();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController controller=getWindow().getInsetsController();
+            if (controller!=null) {
+                controller.setSystemBarsAppearance(0,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            }
+            layout.requestApplyInsets();
+        }
         String lastMode=preferences.getString("mobile_view_mode","scanner");
         String initial="accounting".equals(lastMode)?approvedOrigin+ACCOUNTING_PATH:home;
         browser.loadUrl(initial);

@@ -71,10 +71,43 @@ jobs:
           path: android-scanner/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
 
+  launch-apk:
+    needs: verify-apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 35]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lobnan-scanner-android-test-apk
+          path: apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          script: |
+            adb install apk/app-debug.apk
+            adb logcat -c
+            adb shell am start -W -n com.lobnanprint.barcodescanner.standalone105/com.lobnanprint.barcodescanner.ScannerActivity
+            sleep 8
+            adb logcat -b crash -d
+            adb shell pidof com.lobnanprint.barcodescanner.standalone105
+            adb shell uiautomator dump /sdcard/window.xml
+            adb shell cat /sdcard/window.xml | grep -q 'مسح رمز الكاشير'
+
   publish-test-apk:
     name: Publish clearly labeled Android test APK
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: verify-apk
+    needs: [verify-apk, launch-apk]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
