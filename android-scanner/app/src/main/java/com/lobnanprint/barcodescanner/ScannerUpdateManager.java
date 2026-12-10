@@ -50,7 +50,7 @@ final class ScannerUpdateManager {
     private static final String GITHUB_REPO="raidsalha-lobnan/lobnanprintlocal";
     private static final String RELEASE_API=
         "https://api.github.com/repos/"+GITHUB_REPO+"/releases?per_page=40";
-    private static final int REQUEST_INSTALL_SOURCE=7034;
+    static final int REQUEST_INSTALL_SOURCE=7034;
     private static final int MAX_LIST_BYTES=700000;
     private static final int MAX_SUM_BYTES=5000;
     private static final long MAX_APK_BYTES=120L*1024*1024;
@@ -222,7 +222,7 @@ final class ScannerUpdateManager {
 
     private static String checksumFor(String lines,String fileName){
         String[] rows=lines.split("\\r?\\n");
-        Pattern checksum=Pattern.compile("^([a-fA-F0-9]{64})\\s+\\*?"+
+        Pattern checksum=Pattern.compile("^([a-fA-F0-9]{64})\\s+\\*?(?:published/)?"+
             Pattern.quote(fileName)+"\\s*$");
         for(String row:rows){
             Matcher match=checksum.matcher(row.trim());
