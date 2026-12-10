@@ -24,10 +24,6 @@
       "destination": "/barcode-remote.html"
     },
     {
-      "source": "/customer-display-window.html",
-      "destination": "/customer-display.html"
-    },
-    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
