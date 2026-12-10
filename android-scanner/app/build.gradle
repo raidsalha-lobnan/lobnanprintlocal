@@ -34,7 +34,7 @@ android {
             signingConfig signingConfigs.production
         }
         debug {
-            applicationIdSuffix '.debug'
+            applicationIdSuffix '.standalone104'
             versionNameSuffix '-test'
         }
     }
