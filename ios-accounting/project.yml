@@ -18,7 +18,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lobnanprint.accounting.mobile
-        PRODUCT_NAME: "لبنان المحاسبي"
+        PRODUCT_NAME: LobnanAccountingMobile
+        INFOPLIST_KEY_CFBundleDisplayName: "لبنان المحاسبي"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_NSCameraUsageDescription: "تُستخدم كاميرا الهاتف لقراءة الباركود داخل فاتورة الكاشير أو الماسح المقترن."
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "تُستخدم الصور عندما يختار المستخدم مستندًا أو صورة لأمر طباعة."
