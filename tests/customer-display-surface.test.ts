@@ -79,9 +79,31 @@ test('the customer page contains no account actions, customer info, or external 
  assert.ok(page.includes('id="piece-count"'));
  assert.ok(page.includes('id="close-screen"'));
  assert.ok(page.includes('if(desktop?.close)desktop.close();else window.close()'));
- assert.ok(page.includes('.summary{flex:0 0 auto;padding:9px'));
+ assert.ok(page.includes('.summary{flex:0 0 auto;height:clamp(112px,17vh,174px);padding:9px'));
  assert.ok(!page.includes('min-height:29vh'));
  assert.ok(!page.includes('min-height:24vh'));
+});
+
+test('external customer summary keeps the currency beside a dynamically fitted number on one row',()=>{
+ const page=source('../public/customer-display.html');
+ const section=page.slice(page.indexOf('<section class="summary"'),page.indexOf('</section>',page.indexOf('<section class="summary"')));
+ assert.match(section,/<div class="label">المجموع النهائي<\/div>/);
+ assert.match(section,/<div id="summary-value" class="summary-value" dir="ltr"><span id="currency" class="currency"><\/span><span id="total" class="amount">0\.00<\/span><\/div>/);
+ assert.ok(!section.includes('style="text-align:left"'),'do not stack amount and currency in two divs');
+ assert.ok(page.includes('.summary-value{display:flex;direction:ltr;align-items:center;justify-content:flex-start'));
+ assert.ok(page.includes('.summary .amount{font-family:Tahoma,Arial,sans-serif;font-size:1em'));
+ assert.ok(page.includes('.summary .currency{font-size:.4em'));
+ assert.ok(page.includes('.summary .currency:empty{display:none}'));
+ assert.ok(page.includes('flex-wrap:nowrap;gap:12px'));
+ assert.ok(page.includes('white-space:nowrap;overflow-wrap:normal'));
+ assert.ok(page.includes('function fitSummaryTotal()'));
+ assert.ok(page.includes('const usedWidth=amountBounds.width+(hasCurrency?currencyBounds.width+gap:0)'));
+ assert.ok(page.includes('usedWidth<=width&&usedHeight<=height'));
+ assert.ok(page.includes('new ResizeObserver(requestSummaryFit).observe(summary)'));
+ assert.ok(page.includes("window.addEventListener('resize',requestSummaryFit)"));
+ assert.ok(page.includes('currency.textContent=String(data.currency||\'\').slice(0,12);'));
+ assert.ok(!page.includes('flex-wrap:wrap}.summary .amount'),
+  'small screens must never wrap the total onto a second line');
 });
 
 test('the Windows child preload grants no accounting, auth, storage, or printer capability',()=>{
