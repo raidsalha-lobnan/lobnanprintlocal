@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {getMiniControlCenter} from '../telegram-mini-control-center.mjs';
 import {TelegramHub} from '../telegram-hub.mjs';
+import {TelegramMiniPos} from '../telegram-mini-pos.mjs';
 
 const now=new Date('2026-12-08T16:00:00Z');
 
@@ -92,4 +93,40 @@ test('Telegram getUpdates starts without waiting for slow Bot API menu maintenan
   assert.equal(startedGetUpdates,true,'Bot API setup must not gate long polling');
   assert.equal(await polling,0);
  }finally{releaseMenu?.();}
+});
+
+test('Telegram cashier and voucher bootstrap starts three independent queries without leaking restricted parties',async()=>{
+ const calls=[],pending=[];
+ const datasets={
+  company:{rows:[
+   {entity:'settings',record_id:'global',value:{vatRate:16}},
+   {entity:'parties',record_id:'allowed',value:{name:'Visible customer',type:'customer',code:'CUST-1'}},
+   {entity:'parties',record_id:'hidden',value:{name:'Private customer',type:'customer',code:'CUST-2'}},
+   {entity:'warehouses',record_id:'main',value:{name:'Main'}},
+   {entity:'treasuries',record_id:'tre1',value:{name:'Cash',status:'active'}}
+  ]},
+  financial:{rows:[{entity:'accounts',record_id:'exp1',value:{name:'Expenses',type:'expense',code:'5001'}}]},
+  drafts:{rows:[{draft_id:'draft1',status:'draft',body:{},invoice_id:null,updated_at:'2026-12-08'}]}
+ };
+ const pool={query:(sql,args)=>{
+  calls.push({sql,args});
+  const result=sql.includes('sync_telegram_pos_drafts')?datasets.drafts:
+   sql.includes("'accounts','employees'")?datasets.financial:datasets.company;
+  return new Promise(resolve=>pending.push(()=>resolve(result)));
+ }};
+ const pos=new TelegramMiniPos(pool,'lobnan_main',{});
+ pos.session=async()=>({telegramUserId:'42',user:{id:'u1',name:'Tester'},
+  access:{can:()=>true,canRead:(_kind,_value,id)=>id!=='hidden'}});
+ const job=pos.bootstrap('verified-init-data');
+ await Promise.resolve();
+ try{
+  assert.equal(calls.length,3,'bootstrap SQL must not serialize three independent read round trips');
+  assert.ok(calls.every(q=>q.args[0]==='lobnan_main'));
+  assert.ok(calls.some(q=>q.args[1]==='42'),'draft query remains Telegram identity-scoped');
+ }finally{for(const release of pending)release();}
+ const result=await job;
+ assert.deepEqual(result.parties.map(p=>p.name),['Visible customer']);
+ assert.equal(result.vatRate,16);
+ assert.equal(result.drafts.length,1);
+ assert.equal(result.expenseAccounts.length,1);
 });
