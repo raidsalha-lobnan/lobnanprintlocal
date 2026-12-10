@@ -1,7 +1,6 @@
-# Lobnan Barcode Scanner – Android APK
+# Lobnan Accounting + Barcode Scanner – Android APK
 
-This is a native Android **barcode-only** WebView shell for the standalone
-`/barcode-remote.html` scanner. It is **not** the accounting application.
+Version **1.0.3** adds **two modes in one Android APK**: `المحاسبة الكاملة` opens the same authenticated React accounting UI as Windows, and `ماسح الهاتف` retains the independent barcode-only scanner. The POS page already includes a camera scanner for adding items to the current invoice. This app still does not embed a second accounting database or Windows Electron's local native services.
 
 ## Why it exists
 
@@ -35,7 +34,7 @@ The workflow publishes a **clearly labeled prerelease test APK** when it runs on
 `main`, without treating the test package as an approved production release.
 Its download URL is:
 
-`https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/download/scanner-android-test-v1.0.2/LobnanScanner-Android-TEST-1.0.2.apk`
+`https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/download/scanner-android-test-v1.0.3/LobnanScanner-Android-TEST-1.0.3.apk`
 
 The scanner web page checks that this test asset actually exists before
 showing an Android direct-download button. Do not use the test app for real
