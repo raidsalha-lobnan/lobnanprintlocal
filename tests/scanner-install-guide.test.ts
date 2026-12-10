@@ -50,14 +50,21 @@ test('install button has a visible manual fallback and keeps the original PWA ma
   assert.equal(manifest.display,'standalone');
 });
 
-test('Android download button uses a direct release APK anchor, not an API fetch or instructions',()=>{
+test('Android download button uses a direct standalone APK anchor, not an API fetch or instructions',()=>{
   const app=source('src/remoteBarcode/main.tsx');
   assert.match(app,/androidTestApkUrl=installPlatform==='android'/);
   assert.match(app,/className="remote-apk-download" href=\{androidTestApkUrl\}/);
   const version=source('android-scanner/app/build.gradle').match(/versionName '([^']+)'/)?.[1];
   assert.ok(version);
-  assert.ok(app.includes(`LobnanScanner-Android-TEST-${version}.apk`));
-  assert.ok(app.includes(`scanner-android-test-v${version}/`));
+  const route='/downloads/ayham-scanner.apk';
+  assert.ok(app.includes(`ANDROID_TEST_APK_URL='${route}'`));
+  const config=JSON.parse(source('vercel.json'));
+  const redirect=config.redirects.find((entry:{source:string})=>entry.source===route);
+  assert.equal(redirect?.permanent,false);
+  const target=new URL(redirect.destination);
+  assert.equal(target.origin,'https://raw.githubusercontent.com');
+  assert.ok(target.pathname.startsWith('/raidsalha-lobnan/lobnanprintlocal/'));
+  assert.ok(target.pathname.endsWith(`/Ayham-Scanner-${version}-standalone.apk`));
   assert.doesNotMatch(app,/ANDROID_TEST_RELEASE_API/);
   assert.doesNotMatch(app,/window\.location\.assign\(androidTestApkUrl\)/);
   assert.ok(app.includes(`نسخة اختبار ${version}`));

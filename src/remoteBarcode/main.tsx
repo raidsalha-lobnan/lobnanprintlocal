@@ -45,9 +45,7 @@ const readPair=()=>{
 };
 const originalPair=readPair();
 // Official production APK is NOT published until private release signing is configured.
-// This verified GitHub prerelease is a separate debug/test Android package.
-const ANDROID_TEST_APK_NAME='LobnanScanner-Android-TEST-1.0.4.apk';
-const ANDROID_TEST_APK_URL='https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/download/scanner-android-test-v1.0.4/'+ANDROID_TEST_APK_NAME;
+const ANDROID_TEST_APK_URL='/downloads/ayham-scanner.apk';
 const initialTrust=readPhoneTrust();
 const bridgeHeaders=(api:string):HeadersInit=>({
   'Content-Type':'application/json',
@@ -129,7 +127,6 @@ function RemoteScanner(){
     Boolean((navigator as Navigator & {standalone?:boolean}).standalone)
   ));
   const installPlatform=scannerInstallPlatform(navigator.userAgent,navigator.maxTouchPoints);
-  // This exact prerelease file is now published and was verified in GitHub.
   // No runtime GitHub API request, which can fail on a weak mobile network.
   const androidTestApkUrl=installPlatform==='android'&&!installed?ANDROID_TEST_APK_URL:'';
   // Only the clean scanner URL is shared: never copy one-time QR pairing secrets.
@@ -646,13 +643,13 @@ function RemoteScanner(){
     <div className="remote-install">
       {androidTestApkUrl?
         <a className="remote-apk-download" href={androidTestApkUrl}>
-          ⬇ تحميل لبنان المحاسبي والماسح (Android TEST)
+          تحميل ماسح الأيهم 1.0.4 لأندرويد
         </a>:
         <button type="button" aria-expanded={installHelpOpen} onClick={()=>void installApp()}>
           {installed?'✓ الماسح مثبت':'⬇ تثبيت الماسح على الهاتف'}
         </button>}
       <small>{androidTestApkUrl?
-        'نسخة اختبار 1.0.4 تشمل المحاسبة كاملة عبر الموقع والماسح في تطبيق واحد؛ ليست معتمدة للإنتاج. راجع القراءات المعلقة قبل تغيير النسخة.':
+        'نسخة اختبار 1.0.4 مستقلة تُثبّت بجانب التطبيق السابق. بعد التثبيت اختر «مسح رمز الكاشير» لربط الهاتف.':
         'ثبّته مرة واحدة وافتحه من الشاشة الرئيسية؛ الاتصال يعود تلقائيًا عند توفر الكاشير.'}</small>
     </div>
     {installHelpOpen&&<div className="remote-install-overlay" onMouseDown={event=>{
