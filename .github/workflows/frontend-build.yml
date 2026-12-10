@@ -7,6 +7,10 @@ on:
       - 'src/**'
       - 'public/telegram-*.js'
       - 'public/telegram-pos.html'
+      - 'public/customer-display.html'
+      - 'vercel.json'
+      - 'tests/browser-customer-display-routing.test.ts'
+      - 'scripts/verify-browser-customer-display-route.mjs'
       - 'local-server/**'
       - 'tests/telegram-outbox.test.mjs'
       - 'package.json'
@@ -44,5 +48,7 @@ jobs:
         run: npm run build
         env:
           VITE_SYNC_BACKEND: local-postgres
+      - name: Verify isolated browser customer page is a real route, not the accounting app
+        run: node scripts/verify-browser-customer-display-route.mjs
       - name: Build shared Telegram report runtime from the same frontend
         run: node local-server/build-report-runtime.mjs
