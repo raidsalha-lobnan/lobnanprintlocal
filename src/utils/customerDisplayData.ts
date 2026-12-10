@@ -97,6 +97,33 @@ export function cashierLedTextSize(
   const factor=Math.min(usableWidth/measured.width,usableHeight/measured.height);
   return Math.max(14,Math.min(104,Math.floor(100*factor)));
 }
+/** Find the largest size that fits a measured amount inside a fixed price panel.
+ * The caller measures the real DOM glyph box at each trial size. We do not
+ * resize the black panel, ellipsize digits, or impose a fixed 30/90px font.
+ */
+export function fitPosPriceFontSize(
+  availableWidth:number,
+  availableHeight:number,
+  measureAtSize:(fontSize:number)=>{width:number;height:number}
+):number {
+  if (!Number.isFinite(availableWidth) || !Number.isFinite(availableHeight) ||
+      availableWidth<=0 || availableHeight<=0) return 0;
+  let low=0;
+  let high=Math.max(1,availableHeight*2);
+  for (let i=0;i<22;i++) {
+    const size=(low+high)/2;
+    const measured=measureAtSize(size);
+    if (Number.isFinite(measured.width) && Number.isFinite(measured.height) &&
+        measured.width<=availableWidth && measured.height<=availableHeight) {
+      low=size;
+    } else {
+      high=size;
+    }
+  }
+  // Round downward, never up: the last pixel must not be cut off.
+  return Math.floor(low*10)/10;
+}
+
 export function formatCustomerAmount(value:number):string {
   return money(value).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 }

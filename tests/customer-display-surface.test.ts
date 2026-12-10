@@ -30,6 +30,23 @@ test('cashier LED keeps its original saved position but never becomes draggable'
  assert.ok(pos.includes('<CustomerDisplayControl'));
 });
 
+test('integrated cashier price box displays only auto-fitted digits with no title or currency',()=>{
+ const panel=source('../src/components/pos/PosCustomerPricePanel.tsx');
+ const blackBox=panel.slice(panel.indexOf('data-testid="pos-price-box"'),
+   panel.indexOf('data-testid="customer-display-under-price"'));
+ assert.ok(blackBox.includes('data-testid="pos-price-total"'));
+ assert.ok(!blackBox.includes('إجمالي الفاتورة'));
+ assert.ok(!blackBox.includes('{currencyLabel}'));
+ assert.ok(!blackBox.includes('truncate'));
+ assert.ok(!blackBox.includes('text-[clamp('));
+ assert.ok(panel.includes('fitPosPriceFontSize(width,height'));
+ assert.ok(panel.includes('new ResizeObserver(fit)'));
+ assert.ok(panel.includes('getBoundingClientRect()'));
+ assert.ok(panel.includes('className="relative min-h-[90px]'));
+ assert.ok(panel.includes('currency={currencyLabel}'),
+  'currency must remain available to the separate customer screen');
+});
+
 test('customer screen settings are temporary, overlay the POS, and close after activation',()=>{
  const control=source('../src/components/pos/CustomerDisplayControl.tsx');
  assert.ok(control.includes('createPortal('));
