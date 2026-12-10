@@ -57,6 +57,8 @@ export const CustomerDisplayControl:React.FC<{
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const popup=useRef<Window|null>(null);
+  const handshakeTimer=useRef<number|null>(null);
+  const messageHandler=useRef<((event:MessageEvent)=>void)|null>(null);
   const channel=useRef<BroadcastChannel|null>(null);
   const session=useRef('customer-display-'+crypto.randomUUID());
   const latest=useRef<CustomerDisplaySnapshot>(customerDisplaySnapshot([],0,currency,false));
@@ -138,7 +140,10 @@ export const CustomerDisplayControl:React.FC<{
       return;
     }
     // Browser pop-up must be opened synchronously in the activation click.
-    const url=new URL('/customer-display.html',window.location.origin);
+    // Resolve the isolated page relative to the ACTIVE origin, never to a
+    // hard-coded deployment URL. The dotted alias also bypasses old SPA SWs.
+    const url=new URL(navigator.onLine===false?'/customer-display.html':
+      '/customer-display-window.html',window.location.origin);
     url.searchParams.set('session',session.current);
     const w=requested?.width||target.width||1050;
     const h=requested?.height||target.height||720;
@@ -152,22 +157,69 @@ export const CustomerDisplayControl:React.FC<{
     const child=window.open(url.toString(),'lobnan-customer-'+session.current,features);
     if(!child){setError('المتصفح منع فتح الشاشة؛ اسمح بالنوافذ المنبثقة لهذا الموقع.');return;}
     popup.current=child;
-    if(!channel.current){
+    setBusy(true);setConfigOpen(false);
+    const stopHandshake=()=>{
+      if(handshakeTimer.current!==null){
+        window.clearTimeout(handshakeTimer.current);handshakeTimer.current=null;
+      }
+    };
+    const failClosed=()=>{
+      if(popup.current!==child)return;
+      stopHandshake();
+      popup.current=null;setBusy(false);setOpened(false);
+      setError('تعذّر فتح صفحة شاشة الزبون المستقلة. تحقق من تحديث المتصفح ونشر الصفحة؛ لم تُفتح نسخة ثانية من البرنامج.');
+      setConfigOpen(true);
+      try{child.close()}catch{}
+    };
+    const onReady=()=>{
+      if(popup.current!==child)return;
+      stopHandshake();setBusy(false);setOpened(true);
+      transmit();child.blur();window.focus();
+      window.dispatchEvent(new Event('pos:return-keyboard-focus'));
+    };
+    const onClosed=()=>{
+      if(popup.current!==child)return;
+      stopHandshake();popup.current=null;setBusy(false);setOpened(false);
+      window.dispatchEvent(new Event('pos:return-keyboard-focus'));
+    };
+    // Prevent accidentally showing the full accounting app in a popup if
+    // hosting rewrites or an outdated service worker served index.html.
+    child.addEventListener('load',()=>{
+      try{
+        if(child.location.protocol==='about:')return;
+        if(child.location.origin!==window.location.origin ||
+          !child.document.body?.hasAttribute('data-lobnan-customer-display'))
+          failClosed();
+      }catch{failClosed();}
+    });
+    if(!channel.current&&typeof BroadcastChannel!=='undefined'){
       channel.current=new BroadcastChannel(session.current);
-      channel.current.onmessage=event=>{
-        if(event.data?.type==='ready')transmit();
-        if(event.data?.type==='closed'){
-          setOpened(false);
-          window.dispatchEvent(new Event('pos:return-keyboard-focus'));
-        }
-      };
     }
-    setOpened(true);setConfigOpen(false);
-    transmit();child.blur();window.focus();
-    window.dispatchEvent(new Event('pos:return-keyboard-focus'));
+    if(channel.current)channel.current.onmessage=event=>{
+      if(event.data?.session!==session.current)return;
+      if(event.data?.type==='ready')onReady();
+      if(event.data?.type==='closed')onClosed();
+    };
+    if(messageHandler.current)window.removeEventListener('message',messageHandler.current);
+    const handler=(event:MessageEvent)=>{
+      if(event.source!==child||event.origin!==window.location.origin||
+        event.data?.session!==session.current)return;
+      if(event.data?.type==='ready')onReady();
+      if(event.data?.type==='closed')onClosed();
+    };
+    messageHandler.current=handler;window.addEventListener('message',handler);
+    handshakeTimer.current=window.setTimeout(failClosed,12000);
   };
 
   const close=useCallback(()=>{
+    if(handshakeTimer.current!==null){
+      window.clearTimeout(handshakeTimer.current);handshakeTimer.current=null;
+    }
+    if(messageHandler.current){
+      window.removeEventListener('message',messageHandler.current);
+      messageHandler.current=null;
+    }
+    setBusy(false);
     if(desktop)void desktop.closeCustomerDisplay().catch(()=>{});
     else{
       channel.current?.postMessage({type:'close'});
@@ -187,6 +239,8 @@ export const CustomerDisplayControl:React.FC<{
 
   useEffect(()=>{
     return()=>{
+      if(handshakeTimer.current!==null)window.clearTimeout(handshakeTimer.current);
+      if(messageHandler.current)window.removeEventListener('message',messageHandler.current);
       if(desktop)void desktop.closeCustomerDisplay().catch(()=>{});
       else if(popup.current&&!popup.current.closed)popup.current.close();
       channel.current?.close();channel.current=null;
