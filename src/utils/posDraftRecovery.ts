@@ -40,7 +40,7 @@ export function isRestorableCashierDraft(candidate: unknown, ownerId: string): b
   if (!ownerId || !candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return false;
   const draft = candidate as Record<string, unknown>;
   if (draft.ownerId !== ownerId || !Array.isArray(draft.tableLines) || draft.tableLines.length === 0) return false;
-  if (draft.editingInvoiceId) return false; // Official invoice edits must be reopened from history.
+  if (draft.editingInvoiceId || draft.revisionTarget) return false; // Official edits must be reopened from history.
   return draft.tableLines.every((line: unknown) => {
     if (!line || typeof line !== 'object' || Array.isArray(line)) return false;
     const item = line as Record<string, unknown>;
