@@ -40,6 +40,8 @@ import java.net.URL;
  * remain on the audited browser/PWA and authenticated local sync service.
  */
 public final class ScannerActivity extends Activity {
+    private static final String ACCOUNTING_PATH = "/";
+    private static final String SCANNER_PATH = "/barcode-remote.html";
     private static final String DEFAULT_SCANNER =
         "https://lobnanprintlocal.vercel.app/barcode-remote.html";
     private static final int CAMERA_REQUEST = 2109;
@@ -47,6 +49,8 @@ public final class ScannerActivity extends Activity {
     private PermissionRequest pendingCameraRequest;
     private SharedPreferences preferences;
     private String approvedOrigin;
+    private Button accountingModeButton;
+    private Button scannerModeButton;
     private ScannerUpdateManager updater;
     private ScannerUpdateManager.Update availableUpdate;
     private TextView appUpdateStatus;
@@ -133,7 +137,7 @@ public final class ScannerActivity extends Activity {
         toolbar.setGravity(android.view.Gravity.CENTER_VERTICAL);
 
         TextView title = new TextView(this);
-        title.setText("ماسح لبنان");
+        title.setText("لبنان - المحاسبة والماسح");
         title.setTextColor(Color.WHITE);
         title.setTextSize(15);
         title.setSingleLine(true);
@@ -152,6 +156,23 @@ public final class ScannerActivity extends Activity {
         reload.setOnClickListener(v -> browser.reload());
         toolbar.addView(reload);
         layout.addView(toolbar,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Both modes load the exact same accounting website. The POS page
+        // already includes an inline camera scanner that adds items directly
+        // to the current invoice. The separate scanner can still pair to
+        // another cashier via its trusted-device barcode-only relay.
+        LinearLayout modeBar=new LinearLayout(this);
+        modeBar.setOrientation(LinearLayout.HORIZONTAL);
+        modeBar.setPadding(dp(7),dp(5),dp(7),dp(5));
+        modeBar.setBackgroundColor(Color.rgb(235,243,252));
+        accountingModeButton=toolbarButton("المحاسبة الكاملة");
+        scannerModeButton=toolbarButton("ماسح الهاتف");
+        modeBar.addView(accountingModeButton,new LinearLayout.LayoutParams(0,dp(46),1f));
+        modeBar.addView(scannerModeButton,new LinearLayout.LayoutParams(0,dp(46),1f));
+        accountingModeButton.setOnClickListener(v->openAppMode("accounting"));
+        scannerModeButton.setOnClickListener(v->openAppMode("scanner"));
+        layout.addView(modeBar,new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // APK updates are separate from the WebView page refresh action.
         // Keep a visible, user-controlled check/install flow inside the app.
@@ -215,8 +236,10 @@ public final class ScannerActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if(!request.isForMainFrame())return false;
                 String url=request.getUrl().toString();
-                String valid=acceptableScannerUrl(url);
-                if(valid!=null&&pageOrigin(valid).equals(approvedOrigin))return false;
+                // Account dashboards, reports, cashier and barcode scanner
+                // are all first-party paths. External domains remain outside
+                // the WebView, and no untrusted URL receives a JS bridge.
+                if(isApprovedAppUrl(url))return false;
                 try {
                     Intent external = new Intent(Intent.ACTION_VIEW,request.getUrl());
                     external.addCategory(Intent.CATEGORY_BROWSABLE);
@@ -236,10 +259,30 @@ public final class ScannerActivity extends Activity {
         layout.addView(browser,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f));
         setContentView(layout);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) layout.requestApplyInsets();
-        browser.loadUrl(home);
+        String lastMode=preferences.getString("mobile_view_mode","scanner");
+        String initial="accounting".equals(lastMode)?approvedOrigin+ACCOUNTING_PATH:home;
+        browser.loadUrl(initial);
         lastUpdateCheckMs=System.currentTimeMillis();
         updater.check(false);
         handleSharedUrl(getIntent());
+    }
+
+    private void openAppMode(String mode) {
+        String path="accounting".equals(mode)?ACCOUNTING_PATH:SCANNER_PATH;
+        if(browser==null)return;
+        preferences.edit().putString("mobile_view_mode",
+            "accounting".equals(mode)?"accounting":"scanner").apply();
+        browser.loadUrl(approvedOrigin+path);
+    }
+
+    private boolean isApprovedAppUrl(String url) {
+        try {
+            Uri parsed=Uri.parse(url);
+            return "https".equalsIgnoreCase(parsed.getScheme()) &&
+                parsed.getUserInfo()==null &&
+                (parsed.getPort()==-1||parsed.getPort()==443) &&
+                pageOrigin(url).equals(approvedOrigin);
+        }catch(Exception ignored){return false;}
     }
 
     private int dp(float value) {
@@ -316,6 +359,7 @@ public final class ScannerActivity extends Activity {
         }
         String destinationOrigin=pageOrigin(valid);
         if(destinationOrigin.equals(approvedOrigin)) {
+            preferences.edit().putString("mobile_view_mode","scanner").apply();
             browser.loadUrl(valid);
             return;
         }
@@ -356,6 +400,7 @@ public final class ScannerActivity extends Activity {
                 if(accepted){
                     approvedOrigin=pageOrigin(requested);
                     preferences.edit().putString("scanner_home",withoutPairingCode(requested)).apply();
+                    preferences.edit().putString("mobile_view_mode","scanner").apply();
                     browser.loadUrl(requested);
                 } else {
                     new AlertDialog.Builder(this).setTitle("فشل التحقق")
