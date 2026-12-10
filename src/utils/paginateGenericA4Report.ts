@@ -166,6 +166,83 @@ export async function paginateGenericA4Report(root:HTMLElement):Promise<number>{
  while(pages.length>1&&pages.at(-1)!.body.children.length===0){
    pages.pop()!.page.remove();
  }
+ // All ordinary reports: prevent a final page containing only the stamp or
+ // signatures by relocating a complete trailing summary or final table row,
+ // only when it fits without changing the order or value of transactions.
+ if(pages.length>1){
+   const last=pages.at(-1)!;
+   const previous=pages.at(-2)!;
+   const blocks=Array.from(last.body.children);
+   const signatureOnly=blocks.length===1 &&
+     Boolean(last.body.querySelector('[data-report-signatures]')) &&
+     !last.body.querySelector('table');
+   if(signatureOnly){
+     const limit=(297-8-16)*mm;
+     const fitsLast=()=>last.body.getBoundingClientRect().height<=limit+.35;
+     const preceding=previous.body.lastElementChild as HTMLElement|null;
+     if(preceding&&previous.body.children.length>1&&
+        !preceding.querySelector('table')&&
+        !preceding.hasAttribute('data-report-signatures')){
+       last.body.prepend(preceding);
+       if(!fitsLast())previous.body.appendChild(preceding);
+     }
+     if(last.body.children.length===1){
+       const tables=Array.from(previous.body.querySelectorAll<HTMLTableElement>(
+         'table.report-table'));
+       const table=tables.at(-1);
+       const tableBody=table?.querySelector<HTMLTableSectionElement>('tbody.report-generic-rows');
+       if(table&&tableBody&&tableBody.rows.length>1&&!table.tFoot){
+         const moved=tableBody.rows[tableBody.rows.length-1];
+         const copy=table.cloneNode(false) as HTMLTableElement;
+         for(const child of Array.from(table.children)){
+           if(child.tagName==='COLGROUP'||child.tagName==='THEAD')copy.appendChild(child.cloneNode(true));
+         }
+         const body=doc.createElement('tbody');
+         body.className='report-generic-rows';
+         body.appendChild(moved);
+         copy.appendChild(body);
+         const wrapper=doc.createElement('div');
+         wrapper.className='statement-page-table-wrap';
+         wrapper.appendChild(copy);
+         last.body.prepend(wrapper);
+         if(!fitsLast()){
+           tableBody.appendChild(moved);
+           wrapper.remove();
+         }
+       }
+     }
+   }
+ }
+ // Final visual cleanup shared by all non-ledger A4 reports. Report table
+ // headings belong to pages with detail rows, never to blank trailing pages.
+ for(let i=pages.length-1;i>0;i--){
+   const sheet=pages[i];
+   const tables=Array.from(sheet.body.querySelectorAll<HTMLTableElement>('table.report-table'));
+   for(const table of tables){
+     const hasRows=Array.from(table.tBodies).some(body=>body.rows.length>0);
+     if(hasRows)continue;
+     if(table.tFoot?.rows.length){
+       // Grand-total-only page: retain its numeric row without a false heading.
+       table.tHead?.remove();
+       continue;
+     }
+     const pageBlock=Array.from(sheet.body.children).find(el=>el===table||el.contains(table));
+     const onlyTableContent=pageBlock&&pageBlock.querySelectorAll('table').length===1&&
+       (pageBlock.textContent||'').trim()===(table.textContent||'').trim()&&
+       !pageBlock.querySelector('img,svg,canvas');
+     if(pageBlock&&onlyTableContent){
+       pageBlock.remove();
+     }else{
+       // A mixed content block may contain useful notes/signatures:
+       // remove the empty table itself, never its enclosing report content.
+       table.remove();
+     }
+   }
+   if(!sheet.body.textContent?.trim()&&!sheet.body.querySelector('img,svg,canvas')){
+     sheet.page.remove();
+     pages.splice(i,1);
+   }
+ }
  const approvedFooterNote=root.dataset.reportFooterNote?.trim()||'';
  for(let i=0;i<pages.length;i++){
    const physical=pages[i];

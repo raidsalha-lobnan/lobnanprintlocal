@@ -400,7 +400,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       filename=accountStatementPdfFilename({primaryName:supplierStatementData.party.name,secondaryName:selectedSubSuppObj?.name,fromDate,toDate,showItemDetails:showStatementItemDetails,showImages:showStatementImageThumbnails});
     }else if(activeReport==='employee_statement'){
       const employee=employees.find(e=>e.id===selectedEmpId);
-      if(employee)filename=accountStatementPdfFilename({primaryName:employee.name,fromDate,toDate,kind:'employee',showItemDetails:showStatementItemDetails,showImages:false});
+      if(employee)filename=accountStatementPdfFilename({primaryName:employee.name,fromDate,toDate,kind:'employee',showItemDetails:showStatementItemDetails,showImages:showStatementImageThumbnails});
     }
     serverPdfInFlight.current=true;
     setServerPdfDownloading(true);
@@ -1459,6 +1459,27 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
                   </button>
                 </div>
               )}
+              {activeReport === 'employee_statement' && (
+                <div className="reports-statement-options grid grid-cols-2 gap-1 w-full">
+                  <button type="button" aria-pressed={showStatementItemDetails}
+                    onClick={() => setShowStatementItemDetails(prev => !prev)}
+                    className={`px-2 py-1 rounded-lg font-bold text-[10.5px] flex items-center gap-1 border ${
+                      showStatementItemDetails ? 'bg-blue-600 text-white border-blue-700'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}>
+                    <span>{showStatementItemDetails ? 'إخفاء البنود والتفاصيل' : 'إظهار البنود والتفاصيل'}</span>
+                  </button>
+                  <button type="button" aria-pressed={showStatementImageThumbnails}
+                    onClick={() => setShowStatementImageThumbnails(prev => !prev)}
+                    className={`px-2 py-1 rounded-lg font-bold text-[10.5px] flex items-center gap-1 border ${
+                      showStatementImageThumbnails ? 'bg-purple-600 text-white border-purple-700'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}>
+                    <ImageIcon className="w-3 h-3" />
+                    <span>{showStatementImageThumbnails ? 'إخفاء صور الأصناف' : 'إظهار صور الأصناف'}</span>
+                  </button>
+                </div>
+              )}
             </div>
           </section>
           </div>
@@ -1873,6 +1894,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
               fromDate={fromDate}
               toDate={toDate}
               showItemDetails={showStatementItemDetails}
+              showImageThumbnailsInStatement={showStatementImageThumbnails}
+              setPreviewModalImage={setPreviewModalImage}
             />
           ) : (
             <div className="text-center text-slate-500 p-8">اختر موظفًا لعرض كشف حسابه التفصيلي.</div>

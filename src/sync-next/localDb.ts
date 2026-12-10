@@ -12,6 +12,7 @@ import {planExactReceiptReplay} from './safeQueueRecovery';
 import {canIndependentSaleBypassKey,isNewAtomicPosSale} from './atomicRecoveryPolicy';
 import {hydrateFromPinnedSqlite,mirrorCompletedTransaction} from './desktopSqliteMirror';
 import {durableWriteTransaction} from './durableWriteTransaction';
+import {classifyAuditCommandProof, type AuditCommandProof} from './auditReceiptProof';
 
 const DB_VERSION = 3;
 const RECORDS = 'records';
@@ -375,6 +376,32 @@ export class LocalSyncDb {
     }catch(error){try{tx.abort();}catch{}await done.catch(()=>{});throw error;}
   }
 
+  /** Re-send exactly the same financially protected revision after upgrading
+   * a server that previously rejected employee/supplier settlement changes.
+   * Never rebase, renumber, recreate, or change any invoice/treasury amounts. */
+  async retryRejectedCounterpartySettlementRevision(commandId:string){
+    const db=await this.getDb();
+    const tx=durableWriteTransaction(db,[RECORDS,OUTBOX]);
+    const done=completed(tx);
+    try{
+      const outbox=tx.objectStore(OUTBOX);
+      const cmd=await request(outbox.get(commandId)) as SyncCommand|undefined;
+      const change=cmd?.changes[0];
+      if(!cmd?.invoiceRevision||cmd.status!=='rejected'||cmd.changes.length!==1||
+         !cmd.actorId||cmd.actorId!==getCurrentSessionActorId()||
+         change?.entity!=='invoices'||!change.value||
+         !/(NON_CUSTOMER_INVOICE_PAYMENT_REQUIRES_COUNTERPARTY_SETTLEMENT|ATOMIC_POS_GENERAL_LEDGER_ACCOUNT_MISSING_OR_DUPLICATED)/.test(String(cmd.error||'')))
+        throw new Error('لا يمكن استعادة هذا الأمر: يجب أن يكون تصحيح فاتورة مرحّلة مرفوضًا بسبب خلل تم إصلاحه وأن يخص المستخدم الحالي.');
+      const row=await request(tx.objectStore(RECORDS).get(recordKey('invoices',change.id))) as StoredRecord|undefined;
+      if(!row?.value||row.version!==change.expectedVersion||row.value.isAccountingPosted!==true||
+         row.value.id!==change.id||row.value.invoiceNumber!==change.value.invoiceNumber)
+        throw new Error('تغيرت النسخة المركزية أو هوية الفاتورة. لا يجوز إعادة المحاولة قبل مطابقة PostgreSQL.');
+      outbox.put({...cmd,status:'pending',retryAt:0,attempts:0,error:undefined});
+      await done;
+      this.changed(true,cmd.changes);
+    }catch(error){try{tx.abort();}catch{}await done.catch(()=>{});throw error;}
+  }
+
   async resolveReviewedRevision(commandId: string, reviewedVersion: number, useLocal: boolean) {
     const db = await this.getDb();
     const tx = durableWriteTransaction(db,[RECORDS, OUTBOX, RECEIPTS]);
@@ -403,6 +430,38 @@ export class LocalSyncDb {
       await done.catch(() => {});
       throw error;
     }
+  }
+
+  /** Read-only, exact per-command audit proof. A local history entry with
+   * status=success only proves that IndexedDB accepted its enqueue request.
+   * Require a durable acknowledged receipt covering this SAME entity/id.
+   * Never mark old entries green from a zero queue or matching document name.
+   */
+  async inspectAuditProofs(
+    entries: readonly {commandId: string; entity: string; documentId: string}[]
+  ): Promise<Record<string, AuditCommandProof>> {
+    const result: Record<string, AuditCommandProof> = {};
+    const valid = entries.filter(entry => entry.commandId && entry.entity && entry.documentId);
+    if (!valid.length) return result;
+    const db = await this.getDb();
+    const tx = db.transaction([OUTBOX, RECEIPTS], 'readonly');
+    const pending = tx.objectStore(OUTBOX);
+    const receipts = tx.objectStore(RECEIPTS);
+    // Start all IndexedDB requests before awaiting: avoid closing an idle tx.
+    const rows = await Promise.all(valid.map(async entry => {
+      const [receipt, cmd] = await Promise.all([
+        request(receipts.get(entry.commandId)) as Promise<{
+          requestChanges?: {entity:string;id:string}[];
+          changes?: {entity:string;id:string;version:number}[];
+        } | undefined>,
+        request(pending.get(entry.commandId)) as Promise<SyncCommand | undefined>
+      ]);
+      return {entry,receipt,cmd};
+    }));
+    for (const {entry,receipt,cmd} of rows) {
+      result[entry.commandId] = classifyAuditCommandProof(entry, receipt, cmd);
+    }
+    return result;
   }
 
   async pending(): Promise<SyncCommand[]> {

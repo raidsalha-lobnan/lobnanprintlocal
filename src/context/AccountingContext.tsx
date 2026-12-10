@@ -447,6 +447,7 @@ interface AccountingContextType {
       counterpartyType?: 'customer' | 'supplier' | 'employee';
       counterpartyId?: string;
       paymentNotes?: string;
+      revisionSettlementEvidence?: Invoice['revisionSettlementEvidence'];
     }
   ) => Promise<{ success: boolean; invoice?: Invoice; error?: string; isOffline?: boolean; isBusy?: boolean; warning?: string }>;
   addPosInvoice: (invoiceData: any) => Invoice;
@@ -2290,7 +2291,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
       const commandId = await repo.commit(operations);
       syncAuditService.logEvent({
-        direction: 'push', entity, op, status: 'success',
+        direction: 'push', entity, op, status: 'pending',
+        commandId,
         documentId: operations[0]?.id,
         details: `محفوظ محلياً فقط وبانتظار تأكيد السحابة؛ العملية ${commandId}`
       });
@@ -5617,6 +5619,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       counterpartyType?: 'customer' | 'supplier' | 'employee';
       counterpartyId?: string;
       paymentNotes?: string;
+      revisionSettlementEvidence?: Invoice['revisionSettlementEvidence'];
       // postPosSaleOnline already awaits its single durable enqueue receipt.
       skipInvoiceAutoEnqueue?: boolean;
     }
@@ -6405,7 +6408,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           statusHistory:original.statusHistory,
           postedAt:original.postedAt,
           createdAt:original.createdAt,
-          updatedAt:original.updatedAt
+          updatedAt:original.updatedAt,
+          // Correction evidence is tied to this edit only, never re-used from
+          // an older revision or inferred from the historical payment note.
+          revisionSettlementEvidence:extraOptions.revisionSettlementEvidence
         } as Invoice;
         await repo.getLocalDb().enqueue([{
           entity: 'invoices', id: original.id, value: proposed as unknown as JsonObject

@@ -1,8 +1,9 @@
 'use strict';
-const {app,BrowserWindow,Menu,shell,ipcMain,dialog}=require('electron');
+const {app,BrowserWindow,Menu,shell,ipcMain,dialog,screen}=require('electron');
 const fs=require('node:fs');
 const {nativePdfOptions,assertPdf}=require('../local-server/pdf-render-policy.cjs');
 const path=require('node:path');
+const {pathToFileURL}=require('node:url');
 const os=require('node:os');
 const {randomUUID}=require('node:crypto');
 const {spawn}=require('node:child_process');
@@ -34,6 +35,23 @@ function driveReconnectStatus(){
  }catch{return 'NOT_STARTED';}
 }
 let mainWindow=null,storage=null,nativeDb=null,startupError=null,desktopUpdater=null;
+let customerDisplayWindow=null;
+let customerDisplayTarget=null;
+function availableCustomerDisplays(){
+ const primaryId=screen.getPrimaryDisplay().id;
+ return screen.getAllDisplays().map((d,index)=>({
+  id:d.id===primaryId?'primary':'display-'+d.id,
+  label:(d.id===primaryId?'الشاشة الرئيسية':'الشاشة '+(index+1))+' ('+d.bounds.width+'×'+d.bounds.height+')',
+  primary:d.id===primaryId
+ }));
+}
+function closeCustomerDisplay(){
+ const previous=customerDisplayWindow;
+ customerDisplayWindow=null;
+ customerDisplayTarget=null;
+ if(previous&&!previous.isDestroyed())previous.close();
+}
+
 let startupWindow=null, startupFinished=false;
 let updateHandoffActive=false;
 let updateHandoffQuitting=false;
@@ -89,6 +107,111 @@ const reportPrintWindows=new Map();
 function registerIpc(){
  registerCustomerDisplayIpc({ipcMain,trusted,getMainWindow:()=>mainWindow});
  let generatingReportPdf=false;
+ ipcMain.handle('lobnan:customer-display-list',event=>{
+  trusted(event);
+  return availableCustomerDisplays();
+ });
+ ipcMain.handle('lobnan:customer-display-open',async(event,targetId,windowSize=null)=>{
+  trusted(event);
+  if(typeof targetId!=='string'||!/^primary$|^display-\d+$/.test(targetId))throw Error('CUSTOMER_DISPLAY_INVALID_TARGET');
+  const choices=availableCustomerDisplays();
+  if(!choices.some(c=>c.id===targetId))throw Error('CUSTOMER_DISPLAY_TARGET_DISCONNECTED');
+  const display=targetId==='primary'?screen.getPrimaryDisplay():
+   screen.getAllDisplays().find(d=>'display-'+d.id===targetId);
+  if(!display)throw Error('CUSTOMER_DISPLAY_TARGET_UNAVAILABLE');
+  closeCustomerDisplay();
+  const isSecondary=display.id!==screen.getPrimaryDisplay().id;
+  const bounds=display.bounds;
+  // Auto mode fills the second screen. Presets/custom choose a window size
+  // ON the selected display; never change the Windows monitor resolution.
+  const configured=windowSize!==null && windowSize!==undefined;
+  if(configured&&(
+   typeof windowSize!=='object'||Array.isArray(windowSize)||
+   !Number.isSafeInteger(windowSize.width)||!Number.isSafeInteger(windowSize.height)||
+   windowSize.width<640||windowSize.width>3840||
+   windowSize.height<360||windowSize.height>2160
+  ))throw Error('CUSTOMER_DISPLAY_WINDOW_SIZE_INVALID');
+  const width=configured?Math.min(bounds.width,windowSize.width):
+   (isSecondary?bounds.width:Math.min(940,bounds.width));
+  const height=configured?Math.min(bounds.height,windowSize.height):
+   (isSecondary?bounds.height:Math.min(700,bounds.height));
+  const fullScreen=!configured&&isSecondary;
+  const win=new BrowserWindow({
+   x:bounds.x+Math.max(0,Math.floor((bounds.width-width)/2)),
+   y:bounds.y+Math.max(0,Math.floor((bounds.height-height)/2)),
+   width,height,
+   show:false,frame:false,fullscreen:fullScreen,
+   autoHideMenuBar:true,backgroundColor:'#081326',
+   title:'شاشة الزبون - مطبعة ومكتبة لبنان',
+   webPreferences:{
+    preload:path.join(__dirname,'customer-display-preload.cjs'),
+    nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true
+   }
+  });
+  customerDisplayWindow=win;
+  customerDisplayTarget=targetId;
+  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  win.webContents.on('will-navigate',(e,url)=>{
+   const expected=pathToFileURL(path.join(__dirname,'../dist/customer-display.html')).href;
+   if(url.split(/[?#]/)[0]!==expected)e.preventDefault();
+  });
+  win.once('closed',()=>{
+   if(customerDisplayWindow===win){
+    customerDisplayWindow=null;
+    customerDisplayTarget=null;
+    if(mainWindow&&!mainWindow.isDestroyed())
+      mainWindow.webContents.send('lobnan:customer-display-status',{open:false});
+   }
+  });
+  try{
+   await win.loadFile(path.join(__dirname,'../dist/customer-display.html'),{
+    query:{session:'customer-display-'+randomUUID()}
+   });
+   if(win.isDestroyed())return {opened:false,displayId:targetId};
+   win.showInactive();
+   if(mainWindow&&!mainWindow.isDestroyed())mainWindow.focus();
+   return {opened:true,displayId:targetId};
+  }catch(error){
+   closeCustomerDisplay();
+   throw Error('CUSTOMER_DISPLAY_HTML_NOT_AVAILABLE: '+String(error));
+  }
+ });
+ ipcMain.handle('lobnan:customer-display-close',event=>{
+  trusted(event);closeCustomerDisplay();return true;
+ });
+ // The frameless customer-only renderer can request closing its own window;
+ // do not grant it the main window's privileged IPC or other controls.
+ ipcMain.on('lobnan:customer-display-request-close',event=>{
+  const win=customerDisplayWindow;
+  if(win&&!win.isDestroyed()&&event.sender===win.webContents)closeCustomerDisplay();
+ });
+ // This IPC takes only presentation data; never persist or alter accounts.
+ ipcMain.handle('lobnan:customer-display-update',(event,snapshot)=>{
+  trusted(event);
+  const win=customerDisplayWindow;
+  if(!win||win.isDestroyed()||win.webContents.isDestroyed())return false;
+  if(snapshot?.type!=='lobnan-customer-display-snapshot'||!Array.isArray(snapshot?.items))
+    throw Error('CUSTOMER_DISPLAY_INVALID_DATA');
+  const money=n=>typeof n==='number'&&Number.isFinite(n)?Math.max(0,Math.min(1e12,n)):0;
+  const sanitized={
+   type:'lobnan-customer-display-snapshot',active:snapshot.active===true,
+   amount:money(snapshot.amount),
+   itemCount:money(snapshot.itemCount),pieceCount:money(snapshot.pieceCount),
+   currency:typeof snapshot.currency==='string'?snapshot.currency.slice(0,12):'',
+   items:snapshot.items.slice(0,60).map(line=>({
+    name:typeof line?.name==='string'?line.name.slice(0,140):'',
+    quantity:money(line?.quantity),price:money(line?.price),total:money(line?.total)
+   }))
+  };
+  win.webContents.send('lobnan:customer-display-snapshot',sanitized);
+  return true;
+ });
+ ipcMain.on('lobnan:customer-display-ready',event=>{
+  if(customerDisplayWindow && !customerDisplayWindow.isDestroyed() &&
+     event.sender===customerDisplayWindow.webContents &&
+     mainWindow && !mainWindow.isDestroyed())
+    mainWindow.webContents.send('lobnan:customer-display-status',{open:true,displayId:customerDisplayTarget});
+ });
  // OS-encrypted per-device Google grant. No server refresh token is copied.
  const ownerDriveGrant=new OwnerGoogleDesktopGrant({
   clientId:GOOGLE_DESKTOP_PUBLIC_CLIENT_ID,
@@ -558,7 +681,7 @@ function createWindow(){
   event.preventDefault();
   if(/^https:\/\//i.test(url))void shell.openExternal(url);
  });
- mainWindow.on('closed',()=>{mainWindow=null;});
+ mainWindow.on('closed',()=>{closeCustomerDisplay();mainWindow=null;});
 }
 app.whenReady().then(async()=>{
  if(!ownsSingleInstance){app.quit();return;}

@@ -581,6 +581,14 @@ export default defineConfig(() => {
     server: {
       hmr: false,
     },
+    // Build the phone's no-login scanner as a second, isolated HTTPS page.
+    // Its bundle never imports cash register state, authentication or ledgers.
+    build:{
+      rollupOptions:{input:{
+        main:path.resolve(__dirname,'index.html'),
+        barcodeRemote:path.resolve(__dirname,'barcode-remote.html')
+      }}
+    },
     plugins: [
       react({ jsxRuntime: 'automatic' }), 
       tailwindcss(),
@@ -631,9 +639,16 @@ export default defineConfig(() => {
           skipWaiting: false,
           clientsClaim: false,
           globPatterns: ['**/*.{js,mjs,css,html,ico,png,jpg,jpeg,webp,svg,woff,woff2,ttf,otf,wasm,webmanifest}'],
+          // Precache the independent phone scanner for offline camera use.
+          // Its own URL is excluded from the accounting SPA navigation fallback.
           globIgnores: ['**/telegram-pos*','**/api/**','**/master_drive_database_snapshot*'],
           navigateFallback: 'index.html',
-          navigateFallbackDenylist: [/^\/api(?:\/|$)/, /^\/telegram-pos(?:[/.?]|$)/, /\/[^/?]+\.[^/?]+$/],
+          navigateFallbackDenylist: [
+            /^\/api(?:\/|$)/,
+            /^\/telegram-pos(?:[/.?]|$)/,
+            /^\/barcode-(?:remote\.html|scanner)(?:[/?]|$)/,
+            /\/[^/?]+\.[^/?]+$/
+          ],
           maximumFileSizeToCacheInBytes: 15 * 1024 * 1024, // 15MB
         },
         devOptions: {

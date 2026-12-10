@@ -1,0 +1,206 @@
+name: Android phone scanner APK
+
+on:
+  pull_request:
+    paths:
+      - 'android-scanner/**'
+      - '.github/workflows/android-scanner-apk.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'android-scanner/**'
+      - '.github/workflows/android-scanner-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-apk:
+    name: Compile and verify test APK
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Verify safe status-bar, cutout and keyboard layout
+        run: |
+          source="android-scanner/app/src/main/java/com/lobnanprint/barcodescanner/ScannerActivity.java"
+          grep -Fq 'setDecorFitsSystemWindows(false)' "$source"
+          grep -Fq 'WindowInsets.Type.systemBars()' "$source"
+          grep -Fq 'WindowInsets.Type.displayCutout()' "$source"
+          grep -Fq 'WindowInsets.Type.ime()' "$source"
+          grep -Fq 'layout.requestApplyInsets()' "$source"
+          ! grep -Fq 'SYSTEM_UI_FLAG_FULLSCREEN' "$source"
+      - name: Compile APK with native camera and HTTPS WebView
+        working-directory: android-scanner
+        run: gradle --no-daemon --console plain :app:assembleDebug
+      - name: Test official release version recognition and upgrade ordering
+        working-directory: android-scanner
+        run: gradle --no-daemon --console plain :app:testDebugUnitTest
+      - name: Verify Android update safety contract
+        run: |
+          code="android-scanner/app/src/main/java/com/lobnanprint/barcodescanner/ScannerUpdateManager.java"
+          manifest="android-scanner/app/src/main/AndroidManifest.xml"
+          grep -Fq 'scanner-android-v' android-scanner/app/src/main/java/com/lobnanprint/barcodescanner/ScannerVersion.java
+          grep -Fq 'SHA-256' "$code"
+          grep -Fq 'checkUpdateIdentity' "$code"
+          grep -Fq 'canRequestPackageInstalls()' "$code"
+          grep -Fq 'REQUEST_INSTALL_PACKAGES' "$manifest"
+          grep -Fq 'FileProvider' "$manifest"
+          ! grep -Fq 'UPDATE_PACKAGES_WITHOUT_USER_ACTION' "$manifest"
+      - name: Verify debug APK format and signing
+        run: |
+          apk="android-scanner/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | head -n 12
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lobnan-scanner-android-test-apk
+          path: android-scanner/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+
+  launch-apk:
+    needs: verify-apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 35]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lobnan-scanner-android-test-apk
+          path: apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          script: |
+            adb install apk/app-debug.apk
+            adb logcat -c
+            adb shell am start -W -n com.lobnanprint.barcodescanner.standalone105/com.lobnanprint.barcodescanner.ScannerActivity
+            sleep 8
+            adb logcat -b crash -d
+            adb shell pidof com.lobnanprint.barcodescanner.standalone105
+            adb shell uiautomator dump /sdcard/window.xml
+            adb shell cat /sdcard/window.xml | grep -q 'مسح رمز الكاشير'
+
+  publish-test-apk:
+    name: Publish clearly labeled Android test APK
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [verify-apk, launch-apk]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lobnan-scanner-android-test-apk
+          path: apk
+      - name: Publish test only, with separate debug package identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          version=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" android-scanner/app/build.gradle | head -n 1)
+          test -n "$version"
+          tag="scanner-android-test-v$version"
+          test -s apk/app-debug.apk
+          mkdir -p published
+          cp apk/app-debug.apk "published/LobnanScanner-Android-TEST-$version.apk"
+          ( cd published && sha256sum "LobnanScanner-Android-TEST-$version.apk" > TEST-SHA256SUMS )
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Existing test release unchanged: $tag"
+          else
+            gh release create "$tag" published/*.apk published/TEST-SHA256SUMS \
+              --prerelease \
+              --title "Lobnan Scanner Android TEST $version (not production)" \
+              --notes "EXPERIMENTAL ONLY. This is a debug-signed isolated barcode scanner wrapper for testing camera and pairing; do not use for real sales, billing or production. It has a distinct Android test package ID and cannot be updated in place to the eventual privately signed production app." \
+              --target "$GITHUB_SHA"
+          fi
+
+  publish-signed-release:
+    name: Publish signed official APK
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: verify-apk
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      KEYSTORE_B64: ${{ secrets.LOBNAN_ANDROID_KEYSTORE_BASE64 }}
+      STORE_PASSWORD: ${{ secrets.LOBNAN_ANDROID_STORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.LOBNAN_ANDROID_KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.LOBNAN_ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fail closed unless permanent signing secrets are configured
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Configure four Android signing secrets before publishing any APK."
+            exit 1
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Decode private keystore into ephemeral runner storage
+        run: |
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/lobnan-scanner-release.jks"
+          test -s "$RUNNER_TEMP/lobnan-scanner-release.jks"
+      - name: Build signed production APK
+        working-directory: android-scanner
+        env:
+          LOBNAN_ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/lobnan-scanner-release.jks
+          LOBNAN_ANDROID_STORE_PASSWORD: ${{ env.STORE_PASSWORD }}
+          LOBNAN_ANDROID_KEY_ALIAS: ${{ env.KEY_ALIAS }}
+          LOBNAN_ANDROID_KEY_PASSWORD: ${{ env.KEY_PASSWORD }}
+        run: gradle --no-daemon --console plain :app:assembleRelease
+      - name: Verify release signing and prepare download
+        run: |
+          set -eu
+          version=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" android-scanner/app/build.gradle | head -n 1)
+          test -n "$version"
+          apk="android-scanner/app/build/outputs/apk/release/app-release.apk"
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
+          mkdir -p published
+          cp "$apk" "published/Lobnan-Barcode-Scanner-$version.apk"
+          ( cd published && sha256sum "Lobnan-Barcode-Scanner-$version.apk" > SHA256SUMS )
+      - name: Publish direct APK on GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" android-scanner/app/build.gradle | head -n 1)
+          tag="scanner-android-v$version"
+          gh release create "$tag" "published/Lobnan-Barcode-Scanner-$version.apk" published/SHA256SUMS \
+            --title "Lobnan Barcode Scanner Android v$version" \
+            --notes "Official signed barcode-only Android scanner. Android confirms installation. Pair this app once with the cashier QR; the WebView has separate local storage from Chrome." \
+            --target "$GITHUB_SHA"

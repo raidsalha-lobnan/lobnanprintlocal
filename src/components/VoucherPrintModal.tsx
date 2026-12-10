@@ -286,7 +286,7 @@ export const VoucherPrintModal: React.FC = () => {
               <div className="receipt-a5-hand-stamp">
                 <span className="receipt-a5-hand-stamp-label">الختم والتوقيع</span>
                 {settings.stampUrl&&
-                  <div className="receipt-a5-stamp-ink"><OfficialStamp size="3.5cm"/></div>}
+                  <div className="receipt-a5-stamp-ink"><OfficialStamp size="4cm"/></div>}
                 {settings.signatureUrl&&
                   <img src={settings.signatureUrl} alt="التوقيع المعتمد" className="receipt-a5-stamp-signature"/>}
               </div>

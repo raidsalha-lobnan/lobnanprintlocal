@@ -7,8 +7,11 @@ const isBank=type=>type!=='cash_box';
 /** Reverse only the exact treasury legs created by the original server POS
  * transaction. No new receipt/voucher is fabricated and other money is untouched. */
 export function buildVerifiedInvoiceDeletionPayments({invoice,paymentDeltas,treasuryRows,vouchers=[],commandId,now}){
+ // Tender deltas are keyed by the EXACT treasury CASH-#### account, not by
+ // general-ledger 1101/1102. Never collapse all bank wallets into GL 1102
+ // or authorize withdrawal from a different wallet with the same GL code.
  const expected=new Map(Object.entries(paymentDeltas||{}).map(([k,v])=>[k,-v]));
- if([...expected].some(([k,v])=>!['1101','1102'].includes(k)||!Number.isSafeInteger(v)||v<=0)||
+ if([...expected].some(([k,v])=>!/^CASH-\d{4,}$/.test(k)||!Number.isSafeInteger(v)||v<=0)||
     [...expected.values()].reduce((s,n)=>s+n,0)!==invoiceAmounts(invoice).paid)fail('PAYMENT_LEDGER_MISMATCH');
  const matched=new Map(),changes=[],voucherIds=[];
  for(const row of treasuryRows){
@@ -18,9 +21,9 @@ export function buildVerifiedInvoiceDeletionPayments({invoice,paymentDeltas,trea
    (!tx.referenceId&&[invoice.invoiceNumber,invoice.tempInvoiceNumber,'TEMP-'+invoice.id].filter(Boolean).includes(tx.voucherNumber)));
   if(!linked.length)continue;
   if(linked.length!==1)fail('AMBIGUOUS_TREASURY_HISTORY');
-  const tx=linked[0],kind=isBank(t.type)?'bank':'cash',ledger=kind==='cash'?'1101':'1102';
+  const tx=linked[0],kind=isBank(t.type)?'bank':'cash';
   const code=kind==='cash'?(invoice.cashTreasuryCode||'CASH-1101'):(invoice.bankTreasuryCode||invoice.treasuryAccountCode);
-  if(matched.has(ledger)||!expected.has(ledger)||t.status!=='active'||t.accountCode!==code||
+  if(matched.has(code)||!expected.has(code)||t.status!=='active'||t.accountCode!==code||
     !/^CASH-\d{4,}$/.test(code||'')|| (kind==='cash')!==(code==='CASH-1101')||
     tx.referenceId!==invoice.id||tx.type!=='deposit'||tx.treasuryId!==row.id)
    fail('TREASURY_SOURCE_NOT_PROVEN');
@@ -29,7 +32,7 @@ export function buildVerifiedInvoiceDeletionPayments({invoice,paymentDeltas,trea
   if(!standard&&!mini)fail('TREASURY_SOURCE_NOT_PROVEN');
   const base=minor(tx.baseAmount),actual=minor(tx.actualAmount??tx.amount),currency=tx.currency;
   const rate=Number(tx.exchangeRate),storedBase=minor(t.balance);
-  if(base!==expected.get(ledger)||actual<=0||!Number.isFinite(rate)||rate<=0||
+  if(base!==expected.get(code)||actual<=0||!Number.isFinite(rate)||rate<=0||
     !/^[A-Z]{3}$/.test(currency||'')||Math.abs(Math.round(actual*rate)-base)>1||
     (currency==='ILS'&&(actual!==base||rate!==1)))
    fail('TREASURY_AMOUNT_OR_RATE_MISMATCH');
@@ -51,7 +54,7 @@ export function buildVerifiedInvoiceDeletionPayments({invoice,paymentDeltas,trea
    originalTransactionId:tx.id,paymentMethod:invoice.paymentMethod};
   changes.push({entity:'treasuries',id:row.id,expectedVersion:Number(row.version),value:{...t,balance:money(storedBase-base),
    currencyBalances:balances,transactions:[reversal,...t.transactions]}});
-  matched.set(ledger,base);
+  matched.set(code,base);
  }
  if(matched.size!==expected.size||voucherIds.length!==vouchers.length)fail('ORIGINAL_TREASURY_PAYMENT_NOT_FOUND');
  return {changes,voucherIds};

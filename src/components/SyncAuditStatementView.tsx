@@ -3,7 +3,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAccounting } from '../context/AccountingContext';
 import {LegacyInvoiceAuditPanel} from './LegacyInvoiceAuditPanel';
 import {OperationalHealthPanel} from './OperationalHealthPanel';
-import { syncAuditService, SyncAuditItem, SyncConnectionIssue, ENTITY_ARABIC_NAMES } from '../services/syncAuditService';
+import { syncAuditService, auditCommandId, effectiveAuditProof, type AuditProof, SyncAuditItem, SyncConnectionIssue, ENTITY_ARABIC_NAMES } from '../services/syncAuditService';
 
 // Inlined self-contained reconciliation helpers to eliminate external module resolution issues in remote CI/CD builds
 export type ComparisonStatus = 'NOT_CHECKED' | 'MATCH' | 'DIFFERENT';
@@ -169,6 +169,12 @@ export const SyncAuditStatementView: React.FC = () => {
   const [serverPingMs, setServerPingMs] = useState<number | null>(null);
   const [connectionState, setConnectionState] = useState<'connected' | 'disconnected' | 'checking'>('checking');
   const [auditLogs, setAuditLogs] = useState<SyncAuditItem[]>([]);
+  const [auditProofs, setAuditProofs] = useState<Record<string, AuditProof>>({});
+  const [auditProofsReady, setAuditProofsReady] = useState(false);
+  const [verifiedHistorical, setVerifiedHistorical] = useState<Record<string,number>>({});
+  const [showReviewedHistory, setShowReviewedHistory] = useState(false);
+  const [historicalReviewBusy, setHistoricalReviewBusy] = useState(false);
+  const lastHistoricalCheck = React.useRef<{signature:string;at:number}>({signature:'',at:0});
   const [connectionIssues, setConnectionIssues] = useState<SyncConnectionIssue[]>([]);
   const [actionFeedback, setActionFeedback] = useState<{ success: boolean; message: string } | null>(null);
   const [hasDriveToken, setHasDriveToken] = useState<boolean>(false);
@@ -239,10 +245,31 @@ export const SyncAuditStatementView: React.FC = () => {
   };
 
   // Load audit logs and errors from local and الخادم الرئيسي
-  const loadLocalLogs = useCallback(() => {
-    setAuditLogs(syncAuditService.getAuditLogs());
+  const loadLocalLogs = useCallback(async () => {
+    const logs = syncAuditService.getAuditLogs();
+    setAuditLogs(logs);
     setConnectionIssues(syncAuditService.getConnectionIssues());
-  }, []);
+    if (!unifiedRepository) {
+      setAuditProofs({});
+      setAuditProofsReady(false);
+      return;
+    }
+    // Read-only exact receipt checks. No server writes, queue changes, or
+    // bulk re-download. Old entries without a command UUID remain unverified.
+    try {
+      const commands = logs.flatMap(log => {
+        const commandId = auditCommandId(log);
+        return log.direction === 'push' && commandId && log.documentId
+          ? [{commandId, entity:log.entity, documentId:log.documentId}]
+          : [];
+      });
+      setAuditProofs(await unifiedRepository.getLocalDb().inspectAuditProofs(commands));
+      setAuditProofsReady(true);
+    } catch {
+      setAuditProofs({});
+      setAuditProofsReady(false);
+    }
+  }, [unifiedRepository]);
 
   // The canonical PostgreSQL coordinator records acknowledgements locally.
   // Refresh the audit view without opening a second cloud subscription.
@@ -251,6 +278,59 @@ export const SyncAuditStatementView: React.FC = () => {
     const refresh = setInterval(loadLocalLogs, 5000);
     return () => clearInterval(refresh);
   }, [loadLocalLogs]);
+
+  /** A disappeared historical command cannot be replayed: its original
+   * payload is no longer in the durable outbox. Instead compare just the
+   * referenced record with authenticated PostgreSQL and archive this audit
+   * ROW in the view if and only if the current canonical states match.
+   * Keep the original browser audit entry untouched and searchable.
+   */
+  const reviewHistoricalLogs = useCallback(async (force = false) => {
+    if (!auditProofsReady || !unifiedRepository || historicalReviewBusy) return;
+    const eligible = auditLogs.filter(item =>
+      item.direction === 'push' && item.op === 'upsert' &&
+      !!auditCommandId(item) && !!item.documentId &&
+      effectiveAuditProof(item,auditProofs) === 'unverified'
+    ).slice(0,50);
+    if(!eligible.length) return;
+    const signature = eligible.map(item =>
+      item.id+':'+item.entity+':'+item.documentId+':'+auditCommandId(item)).join('|');
+    if(!force && lastHistoricalCheck.current.signature===signature &&
+       Date.now()-lastHistoricalCheck.current.at<120000)return;
+    lastHistoricalCheck.current={signature,at:Date.now()};
+    setHistoricalReviewBusy(true);
+    try {
+      const keys=[...new Map(eligible.map(item => [
+        item.entity+'\u001f'+item.documentId!,
+        {entity:item.entity as import('../sync-next/types').EntityName,id:item.documentId!}
+      ] as const)).values()];
+      const matches=await unifiedRepository.verifyHistoricalAuditStates(keys);
+      const matched=new Map(matches.map(row=>[row.entity+'\u001f'+row.id,row.version]));
+      setVerifiedHistorical(previous=>{
+        const next={...previous};
+        for(const item of eligible){
+          const version=matched.get(item.entity+'\u001f'+item.documentId);
+          if(version)next[item.id]=version;
+          else delete next[item.id];
+        }
+        return next;
+      });
+      if(force) {
+        setActionFeedback({
+          success:true,
+          message:'تمت مقارنة '+eligible.length+' حركة تاريخية مع PostgreSQL للقراءة فقط؛ '+eligible.filter(item=>matched.has(item.entity+'\u001f'+item.documentId)).length+' متطابقة ومؤرشفة في العرض. البقية تحتاج مراجعة ولا تُعاد تلقائيًا.'
+        });
+      }
+    } catch(error) {
+      if(force)setActionFeedback({success:false,message:'تعذّرت مراجعة السجلات القديمة عبر PostgreSQL؛ لم نؤرشف أو نُرسل شيئًا. '+String(error)});
+    } finally {
+      setHistoricalReviewBusy(false);
+    }
+  },[auditProofsReady,unifiedRepository,historicalReviewBusy,auditLogs,auditProofs]);
+
+  useEffect(()=>{
+    if(auditProofsReady && auditLogs.length)void reviewHistoricalLogs(false);
+  },[auditProofsReady,auditLogs,reviewHistoricalLogs]);
 
   // Fetch live server status and latency
   const checkServerHealth = useCallback(async () => {
@@ -417,9 +497,18 @@ export const SyncAuditStatementView: React.FC = () => {
       accounts, treasuries, employees, journalEntries, expenses, stockMovements,
       warehouseOperations, dailyEntrySheets]);
 
+  // A verified historical record has its own archive status; it must not
+  // look like a queued transaction or silently disappear from the audit trail.
+  const verifiedHistoricalCount = useMemo(() =>
+    auditLogs.filter(log => !!verifiedHistorical[log.id] &&
+      effectiveAuditProof(log,auditProofs)==='unverified').length,
+    [auditLogs,verifiedHistorical,auditProofs]);
+
   // Filtered audit logs
   const filteredLogs = useMemo(() => {
     return auditLogs.filter(log => {
+      if (!showReviewedHistory && !!verifiedHistorical[log.id] &&
+          effectiveAuditProof(log,auditProofs)==='unverified') return false;
       if (activeFilterTab === 'pushed' && log.direction !== 'push') return false;
       if (activeFilterTab === 'pulled' && log.direction !== 'pull') return false;
       if (activeFilterTab === 'issues') return false;
@@ -435,7 +524,7 @@ export const SyncAuditStatementView: React.FC = () => {
       }
       return true;
     });
-  }, [auditLogs, activeFilterTab, searchTerm]);
+  }, [auditLogs, activeFilterTab, searchTerm, showReviewedHistory, verifiedHistorical, auditProofs]);
 
   // Startup source is recorded by boot.ts before it contacts PostgreSQL.
   const bootSource = (() => {
@@ -516,8 +605,8 @@ export const SyncAuditStatementView: React.FC = () => {
               </strong>
             )}
           </span>
-          <span className="inline-flex items-center gap-1 whitespace-nowrap" title="عدد حركات الإرسال الناجحة في سجل هذا المتصفح">
-            <span className="text-slate-500">إرسال:</span><strong className="text-emerald-700">{auditLogs.filter(l => l.direction === 'push' && l.status === 'success').length}</strong>
+          <span className="inline-flex items-center gap-1 whitespace-nowrap" title="عدد أوامر الإرسال ذات إيصال اعتماد مطابق في قاعدة المزامنة المحلية، وليس عدد الحفظ المحلي">
+            <span className="text-slate-500">إرسال معتمد:</span><strong className="text-emerald-700">{auditLogs.filter(l => effectiveAuditProof(l, auditProofs) === 'confirmed').length}</strong>
           </span>
           <span className="inline-flex items-center gap-1 whitespace-nowrap" title="عدد حركات الاستقبال الناجحة في سجل هذا المتصفح">
             <span className="text-slate-500">استقبال:</span><strong className="text-blue-700">{auditLogs.filter(l => l.direction === 'pull' && l.status === 'success').length}</strong>
@@ -684,7 +773,7 @@ export const SyncAuditStatementView: React.FC = () => {
                   : 'bg-white text-slate-600 hover:bg-slate-200 border border-slate-300'
               }`}
             >
-              حركات هذا الجهاز المسجلة ({auditLogs.length})
+              حركات هذا الجهاز النشطة ({auditLogs.length-verifiedHistoricalCount})
             </button>
 
             <button
@@ -695,7 +784,7 @@ export const SyncAuditStatementView: React.FC = () => {
                   : 'bg-white text-slate-600 hover:bg-slate-200 border border-slate-300'
               }`}
             >
-              ما تم إرساله ({auditLogs.filter(l => l.direction === 'push').length})
+              حركات الإرسال ({auditLogs.filter(l => l.direction === 'push' && !verifiedHistorical[l.id]).length})
             </button>
 
             <button
@@ -723,7 +812,20 @@ export const SyncAuditStatementView: React.FC = () => {
             </button>
           </div>
 
-          <div className="flex items-center gap-2 w-full md:w-auto">
+          <div className="flex items-center gap-2 w-full md:w-auto flex-wrap">
+            <button type="button"
+              disabled={historicalReviewBusy || !auditProofsReady}
+              onClick={() => void reviewHistoricalLogs(true)}
+              className="px-2 py-1 rounded-md text-xs font-bold border border-sky-300 text-sky-800 bg-sky-50 hover:bg-sky-100 disabled:opacity-50"
+              title="فحص السجلات القديمة فرديًا عبر PostgreSQL دون حذف أو إعادة ترحيل">
+              {historicalReviewBusy ? 'جارِ فحص السجلات...' : 'مراجعة الحركات القديمة'}
+            </button>
+            <button type="button"
+              onClick={() => setShowReviewedHistory(value=>!value)}
+              className="px-2 py-1 rounded-md text-xs font-bold border border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+              title="عرض السجلات التاريخية التي ثبت تطابق حالتها الحالية مع PostgreSQL، دون إثبات اعتماد أمرها القديم منفردًا">
+              {showReviewedHistory ? 'إخفاء الأرشيف' : 'عرض الأرشيف'} ({verifiedHistoricalCount})
+            </button>
             <div className="relative flex-1 md:w-60">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5" />
               <input
@@ -837,16 +939,31 @@ export const SyncAuditStatementView: React.FC = () => {
                         {item.documentNumber || item.documentId || '—'}
                       </td>
                       <td className="p-2.5">
-                        {item.status === 'success' ? (
-                          <span className="font-bold text-amber-700 text-[10px]">مسجل محليًا — لا يثبت اعتماد الخادم</span>
-                        ) : item.status === 'pending' ? (
-                          <span className="font-bold text-amber-700 text-[10px]">بانتظار التأكيد</span>
+                        {effectiveAuditProof(item, auditProofs) === 'confirmed' ? (
+                          <span className="font-bold text-emerald-700 text-[10px]" title="إيصال اعتماد محفوظ للمعرّف نفسه ويطابق الكيان والسجل">
+                            معتمد من PostgreSQL — إيصال مطابق
+                          </span>
+                        ) : !!verifiedHistorical[item.id] && effectiveAuditProof(item,auditProofs)==='unverified' ? (
+                          <span className="font-medium text-sky-800 text-[10px]"
+                            title="إصدار السجل الحالي مطابق لإصدار PostgreSQL ومحتواه، لكن إيصال الأمر التاريخي نفسه غير موجود">
+                            مؤرشف — السجل الحالي مطابق للخادم (v{verifiedHistorical[item.id]})
+                          </span>
+                        ) : effectiveAuditProof(item, auditProofs) === 'rejected' ? (
+                          <span className="font-bold text-rose-700 text-[10px]">مرفوض / متعارض — راجع الطابور</span>
+                        ) : effectiveAuditProof(item, auditProofs) === 'queued' ? (
+                          <span className="font-bold text-amber-700 text-[10px]">في الطابور — لم يُعتمد بعد</span>
                         ) : (
-                          <span className="font-bold text-rose-700 text-[10px]">فشل / يحتاج مراجعة</span>
+                          <span className="font-medium text-slate-600 text-[10px]">
+                            حدث محلي سابق — لا يوجد إيصال اعتماد مطابق
+                          </span>
                         )}
                       </td>
                       <td className="p-2.5 text-slate-600 text-[11px]">
-                        {item.details}
+                        {effectiveAuditProof(item, auditProofs) === 'confirmed'
+                          ? 'ثبت اعتماد الأمر نفسه في PostgreSQL، وحُفظ إيصال مطابق في قاعدة المزامنة.'
+                          : !!verifiedHistorical[item.id] && effectiveAuditProof(item,auditProofs)==='unverified'
+                            ? 'تمت مطابقة حالة هذا السجل الحالية مع PostgreSQL؛ احتُفظ بالحدث القديم في الأرشيف ولا يمكن إعادة إرساله دون وجود أمره الأصلي.'
+                            : item.details}
                       </td>
                     </tr>
                   ))}

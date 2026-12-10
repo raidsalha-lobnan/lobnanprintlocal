@@ -17,8 +17,10 @@ test('administration has no obsolete snapshot, SQL dialect or zeroing screen con
   }
   assert.doesNotMatch(settings,/DatabaseZeroingSettings|reset_db|activeTab === 'units'/);
   assert.doesNotMatch(sql,/master_server_host_url|\/api\/sync\/status|syncToServer\(|generateSqlBackup|dbType|downloadSqlBackup|MySQL|SQLite|LocalStorage/);
-  assert.match(sql,/\/api\/v1\/health/);
-  assert.match(sql,/workspace !== 'lobnan_main'/);
+  const health=src('services/syncHealthCheck.ts');
+  assert.match(sql,/checkSyncHealth\(\)/);
+  assert.match(health,/baseUrl\+'\/api\/v1\/health'/);
+  assert.match(health,/reply\.workspace==='lobnan_main'/);
   assert.match(sql,/await forceSyncNow\(\)/);
   assert.match(sql,/openConflictModal/);
   assert.equal(present('components/LocalDatabaseModal.tsx'),false);

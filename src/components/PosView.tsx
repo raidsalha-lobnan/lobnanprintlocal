@@ -19,6 +19,7 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import { MobilePosView } from './pos/MobilePosView';
 import { InventoryItem, PaymentMethod, Invoice, InvoiceItem, Party } from '../types';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
+import { RemoteBarcodeHub } from './pos/RemoteBarcodeHub';
 import { CalculatorModal } from './pos/CalculatorModal';
 import { PriceEditModal } from './pos/PriceEditModal';
 import { CustomerLedgerModal } from './pos/CustomerLedgerModal';
@@ -36,6 +37,9 @@ import { QuickAddItemModal } from './pos/QuickAddItemModal';
 import { ItemAutocompleteInput } from './pos/ItemAutocompleteInput';
 import { PosLineThumbnailGallery } from './pos/PosLineThumbnailGallery';
 import { PosCustomerPricePanel } from './pos/PosCustomerPricePanel';
+import {chooseCashierReturnField,cashierReturnAllowed} from '../utils/cashierFocusReturn';
+import { CustomerDisplayControl } from './pos/CustomerDisplayControl';
+import {formatCustomerAmount,cashierLedTextSize,cashierLedGeometry} from '../utils/customerDisplayData';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
 import { AutocompleteCombobox, ComboboxOption } from './common/AutocompleteCombobox';
 import { PosFavoritesSidebar } from './pos/PosFavoritesSidebar';
@@ -130,6 +134,7 @@ import { SubCustomerField } from './pos/SubCustomerField';
 import { peekMasterResult, consumeMasterResult } from '../utils/masterFormNavigation';
 import { cleanSubCustomerName, registeredSubCustomer, isInvoiceOnlySubCustomer } from '../utils/subCustomerIdentity';
 import { PosInlineBarcodeScanner } from './pos/PosInlineBarcodeScanner';
+import { canAggregatePosQuantity } from '../utils/posQuantityAggregation';
 import { CustomerSpecialPricesModal } from './pos/CustomerSpecialPricesModal';
 import { PosDailyInvoicesSidebar } from './pos/PosDailyInvoicesSidebar';
 import { LineAttachmentsModal } from './pos/LineAttachmentsModal';
@@ -194,125 +199,66 @@ const getNextSequentialInvoiceNumber = (allInvoices: Invoice[]): string => {
   return String(candidateNum);
 };
 
-const DraggableDigitalDisplay = ({ amount }: { amount: number }) => {
-  const [position] = useState(() => {
-    const saved = localStorage.getItem('pos_digital_display_state');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch(e) {}
-    }
-    return { x: 8, y: 8, w: 226, h: 113 };
+const DraggableDigitalDisplay = ({ amount,embedded=false }: {amount:number;embedded?:boolean}) => {
+  // The reference panel has a persistent physical size (not text-sized).
+  // Preserve saved cashier-relative x/y and w/h from the original display.
+  // Neither a short 0.00 nor a long invoice total may resize the black panel.
+  const [geometry] = useState(() => {
+    let saved:unknown=null;
+    try {saved=JSON.parse(localStorage.getItem('pos_digital_display_state')||'null');}
+    catch { /* first use / damaged old preference */ }
+    return cashierLedGeometry(saved,window.innerWidth,window.innerHeight);
   });
-
-  const displayRef = useRef<HTMLDivElement>(null);
-  const isDragging = useRef(false);
-  const dragStart = useRef({ x: 0, y: 0, initialX: 0, initialY: 0 });
-
-  useEffect(() => {
-    if (displayRef.current) {
-      displayRef.current.style.left = `${position.x}px`;
-      displayRef.current.style.top = `${position.y}px`;
-      displayRef.current.style.width = `${position.w}px`;
-      displayRef.current.style.height = `${position.h}px`;
-    }
-  }, []);
-
-  const saveState = () => {
-    if (!displayRef.current) return;
-    const newState = {
-      x: displayRef.current.offsetLeft,
-      y: displayRef.current.offsetTop,
-      w: displayRef.current.offsetWidth,
-      h: displayRef.current.offsetHeight,
+  const containerRef=useRef<HTMLDivElement|null>(null);
+  const [embeddedFrame,setEmbeddedFrame]=useState({width:220,height:110});
+  React.useLayoutEffect(()=>{
+    if(!embedded || !containerRef.current)return;
+    const element=containerRef.current;
+    const update=()=>{
+      const rect=element.getBoundingClientRect();
+      if(rect.width>30&&rect.height>30)
+        setEmbeddedFrame(prev=>prev.width===rect.width&&prev.height===rect.height
+          ?prev:{width:rect.width,height:rect.height});
     };
-    localStorage.setItem('pos_digital_display_state', JSON.stringify(newState));
-  };
-
-  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const isResizeZone = e.clientY > rect.bottom - 20 && (e.clientX < rect.left + 20 || e.clientX > rect.right - 20);
-    
-    if (isResizeZone) {
-       const handleResizeEnd = () => {
-          saveState();
-          window.removeEventListener('mouseup', handleResizeEnd);
-       };
-       window.addEventListener('mouseup', handleResizeEnd);
-       return;
-    }
-
-    isDragging.current = true;
-    dragStart.current = {
-      x: e.clientX,
-      y: e.clientY,
-      initialX: displayRef.current?.offsetLeft || 0,
-      initialY: displayRef.current?.offsetTop || 0
-    };
-    
-    if (displayRef.current) {
-      displayRef.current.style.cursor = 'grabbing';
-      displayRef.current.style.opacity = '0.9';
-    }
-
-    const handleMouseMove = (ev: MouseEvent) => {
-      if (!isDragging.current || !displayRef.current) return;
-      ev.preventDefault();
-      const dx = ev.clientX - dragStart.current.x;
-      const dy = ev.clientY - dragStart.current.y;
-      
-      const newX = Math.max(0, dragStart.current.initialX + dx);
-      const newY = Math.max(0, dragStart.current.initialY + dy);
-      
-      displayRef.current.style.left = `${newX}px`;
-      displayRef.current.style.top = `${newY}px`;
-    };
-
-    const handleMouseUp = () => {
-      isDragging.current = false;
-      if (displayRef.current) {
-        displayRef.current.style.cursor = 'grab';
-        displayRef.current.style.opacity = '1';
-      }
-      saveState();
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-    };
-
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
-  };
-
+    update();
+    const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(update);
+    observer?.observe(element);
+    return()=>observer?.disconnect();
+  },[embedded]);
+  const frame=embedded?embeddedFrame:geometry;
+  const formatted=formatCustomerAmount(amount);
+  const ledFontFamily='"Arial Narrow", "Roboto Condensed", Arial, sans-serif';
+  const [fontSize,setFontSize]=useState(()=>
+    cashierLedTextSize(amount,frame.width,frame.height));
+  React.useLayoutEffect(()=>{
+    // Measure the actual rendered font at 100px instead of guessing widths
+    // from character counts. The black panel itself never changes size.
+    const context=document.createElement('canvas').getContext('2d');
+    if(!context)return;
+    context.font='900 100px '+ledFontFamily;
+    const metrics=context.measureText(formatted);
+    const inkHeight=metrics.actualBoundingBoxAscent+metrics.actualBoundingBoxDescent;
+    setFontSize(cashierLedTextSize(amount,frame.width,frame.height,{
+      width:metrics.width,
+      height:inkHeight>0?inkHeight:78
+    }));
+  },[formatted,amount,frame.width,frame.height]);
   return (
-    <div 
-      ref={displayRef}
-      onMouseDown={handleMouseDown}
-      className="absolute bg-black border-2 border-slate-700 rounded-lg flex items-center justify-center shadow-[0_0_15px_rgba(239,68,68,0.4)] z-[60] px-2 cursor-grab select-none"
-      style={{ 
-        resize: 'both',
-        overflow: 'hidden',
-        minWidth: '100px',
-        minHeight: '50px'
-      }}
-    >
-      <div className="w-full h-full flex items-center justify-center pointer-events-none">
-        <svg viewBox="0 0 100 40" className="w-full h-full drop-shadow-[0_0_8px_rgba(239,68,68,0.8)]">
-          <text 
-            x="50" 
-            y="28" 
-            textAnchor="middle" 
-            className="fill-red-500 font-black font-mono tabular-nums tracking-tighter"
-            style={{ fontSize: (Number(amount) || 0).toFixed(2).length > 7 ? '22px' : '28px' }}
-          >
-            {(Number(amount) || 0).toFixed(2)}
-          </text>
-        </svg>
-      </div>
-      
-      {/* Icon to indicate dragging capability */}
-      <div className="absolute top-1 left-1 opacity-40 pointer-events-none text-slate-500">
-        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M9 19l3 3 3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg>
-      </div>
+    <div ref={containerRef} role="status" aria-label={'المجموع '+formatted} data-testid="pos-fixed-led-total"
+      className={(embedded?'relative h-full w-full min-h-[100px] ':'absolute z-[60] ')+
+        "print:hidden pointer-events-none select-none flex items-center justify-center overflow-hidden rounded-lg border-2 border-slate-700 bg-black px-1 shadow-[0_0_15px_rgba(239,68,68,0.4)]"}
+      style={embedded?{boxSizing:'border-box'}:{
+        left:geometry.x,top:geometry.y,
+        width:geometry.width,height:geometry.height,
+        boxSizing:'border-box'
+      }} dir="ltr">
+      <span className="block w-full text-center font-black tabular-nums tracking-tighter whitespace-nowrap text-red-500"
+        style={{
+          fontFamily:ledFontFamily,
+          fontSize,
+          lineHeight:1.05,
+          textShadow:'0 0 8px rgba(239,68,68,0.75)'
+        }}>{formatted}</span>
     </div>
   );
 };
@@ -1077,6 +1023,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   // A user click or keyboard entry in the log owns focus until an explicit editor action.
   const requestEditorFocus=()=>{sidebarInteractionRef.current=false;setDailyFocusRequest(value=>value+1);};
   const lastCashierFieldRef=useRef<HTMLElement|null>(null);
+  const focusReturnPendingRef=useRef(false);
   useEffect(()=>{
     const remember=(event:FocusEvent)=>{
       const field=event.target;
@@ -1092,7 +1039,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const closed = wasDailyInvoicesOpenRef.current && !isDailyInvoicesOpen;
     wasDailyInvoicesOpenRef.current = isDailyInvoicesOpen;
     const loaded = handledDailyFocusRef.current !== dailyFocusRequest;
-    if (selectedInvoiceForPrint || leaveTargetTab || newInvoiceConfirmation || document.querySelector('[aria-modal="true"], [data-receipt-voucher-modal="true"], .account-transfer-overlay')) return;
+    if (cashierOverlayOpen || selectedInvoiceForPrint || leaveTargetTab || newInvoiceConfirmation ||
+      activeHeaderSubModal || isPostingCloudInvoice ||
+      document.querySelector('[aria-modal="true"], [data-receipt-voucher-modal="true"], .account-transfer-overlay')) return;
+    if (!document.hasFocus()) { focusReturnPendingRef.current=true; return; }
     handledDailyFocusRef.current = dailyFocusRequest;
     if (!closed && !loaded) return;
     if (!closed && sidebarInteractionRef.current) return;
@@ -1108,13 +1058,25 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const rowFields = rowId ? ['item','notes','quantity','dim-quantity','price'].map(key =>
       document.getElementById(key+'-input-'+rowId)) : [];
     const firstEntry = root.querySelector<HTMLElement>('input[id^="item-input-"]:not([disabled]):not([readonly])');
-    const candidates = isBarcodeHandMode && !loaded
-      ? [barcodeInputRef.current,...rowFields,firstEntry,customerInputRef.current]
-      : [...rowFields,firstEntry,barcodeInputRef.current,customerInputRef.current];
-    const target = candidates.find(canFocus);
-    if (target) {
+    // When leaving a dialog, return to the previous mounted cashier input.
+    // Barcode-hand mode takes precedence; invoice replacement falls back to
+    // the current row if the prior input was removed after Save/Cancel.
+    const target=chooseCashierReturnField(root,{
+      barcodeHandMode:isBarcodeHandMode,barcode:barcodeInputRef.current,
+      previous:lastCashierFieldRef.current,rowFields,firstItem:firstEntry,
+      customer:customerInputRef.current
+    });
+    if (target && canFocus(target)) {
       target.dispatchEvent(new Event('pos:close-item-suggestions'));
       target.focus({preventScroll:true});
+      focusReturnPendingRef.current=false;
+      // The native keyboard owner may be lost after print/dialog close on
+      // Electron. This bridge only succeeds for our foreground main window.
+      const native=(window as unknown as {electronAPI?:{
+        isElectron?:boolean;restoreKeyboardFocus?:()=>Promise<boolean>
+      }}).electronAPI;
+      if(native?.isElectron&&native.restoreKeyboardFocus)
+        void native.restoreKeyboardFocus().catch(()=>{});
     }
   }, [isDailyInvoicesOpen,dailyFocusRequest,activeRowId,tableLines,isBarcodeHandMode,selectedInvoiceForPrint,leaveTargetTab,newInvoiceConfirmation]);
 
@@ -2216,21 +2178,74 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     isQuickAddOpen || isDraftQueueOpen || isItemSearchOpen || isCameraScannerOpen || isInlineCameraOpen || isHeldInvoicesOpen ||
     isInvoicesReviewOpen || isPriceEditOpen || isCustomerLedgerOpen || isSpecialPricesModalOpen || isAddPartyModalOpen ||
     isButtonCustomizerOpen || isLayoutDesignerOpen || isDeletedInvoicesOpen || isAuditLogModalOpen ||
-    isCalculatorOpen || isRequisitionOpen || isFavoritesOpen || activeLineForAttachments);
+    isCalculatorOpen || isRequisitionOpen || isFavoritesOpen || activeLineForAttachments ||
+    activeHeaderSubModal || isAddPartyModalOpen);
   const overlayWasOpenRef=useRef(false);
   React.useLayoutEffect(()=>{
     const closed=overlayWasOpenRef.current&&!cashierOverlayOpen;
     overlayWasOpenRef.current=cashierOverlayOpen;
-    if(!closed)return;
+    if(cashierOverlayOpen){
+      focusReturnPendingRef.current=true;
+      return;
+    }
+    if(!closed&&!focusReturnPendingRef.current)return;
+    // Some modals unmount before their async Save finishes. Wait until the
+    // write settles, and never focus an input behind another visible dialog.
+    if(isPostingCloudInvoice||posSaveUiInFlightRef.current||heldBusy)return;
     const frame=requestAnimationFrame(()=>{
-      if(document.querySelector('[aria-modal="true"], [data-receipt-voucher-modal="true"], .account-transfer-overlay'))return;
+      const modalVisible=Boolean(document.querySelector(
+        '[aria-modal="true"], [data-receipt-voucher-modal="true"], .account-transfer-overlay'
+      ));
+      if(!cashierReturnAllowed({
+        foreground:document.hasFocus(),modalOpen:modalVisible,
+        posting:isPostingCloudInvoice||posSaveUiInFlightRef.current||heldBusy
+      }))return;
       const active=document.activeElement;
-      if(sidebarInteractionRef.current|| (active instanceof HTMLElement&&active.closest('[data-pos-daily-invoices]')))return;
-      if(active instanceof HTMLElement&&cashierEntryRef.current?.contains(active)&&active.matches('input:not([disabled]),textarea:not([disabled])'))return;
+      if(active instanceof HTMLElement&&cashierEntryRef.current?.contains(active)&&
+         active.matches('input:not([disabled]):not([readonly]),textarea:not([disabled]):not([readonly])')){
+        focusReturnPendingRef.current=false;
+        return;
+      }
+      sidebarInteractionRef.current=false;
       setDailyFocusRequest(value=>value+1);
     });
     return()=>cancelAnimationFrame(frame);
-  },[cashierOverlayOpen]);
+  },[cashierOverlayOpen,isPostingCloudInvoice,heldBusy]);
+
+  // A native PDF/print window can temporarily own Windows keyboard focus.
+  // Resume only after the actual cashier window is foreground again. The
+  // customer-display controller also signals this after opening or closing
+  // its second-screen view, without requesting a new accounting operation.
+  useEffect(()=>{
+    const resume=()=>{
+      if(!focusReturnPendingRef.current || cashierOverlayOpen || activeHeaderSubModal ||
+         isPostingCloudInvoice || posSaveUiInFlightRef.current || heldBusy)return;
+      requestAnimationFrame(()=>{
+        if(!cashierReturnAllowed({
+          foreground:document.hasFocus(),
+          modalOpen:Boolean(document.querySelector(
+            '[aria-modal="true"], [data-receipt-voucher-modal="true"], .account-transfer-overlay'
+          )),
+          posting:isPostingCloudInvoice||posSaveUiInFlightRef.current||heldBusy
+        }))return;
+        const focused=document.activeElement;
+        if(focused instanceof HTMLElement&&cashierEntryRef.current?.contains(focused)&&
+           focused.matches('input:not([disabled]):not([readonly]),textarea:not([disabled]):not([readonly])')){
+          focusReturnPendingRef.current=false;
+          return;
+        }
+        sidebarInteractionRef.current=false;
+        setDailyFocusRequest(value=>value+1);
+      });
+    };
+    const explicit=()=>{focusReturnPendingRef.current=true;resume();};
+    window.addEventListener('focus',resume);
+    window.addEventListener('pos:return-keyboard-focus',explicit);
+    return()=>{
+      window.removeEventListener('focus',resume);
+      window.removeEventListener('pos:return-keyboard-focus',explicit);
+    };
+  },[cashierOverlayOpen,activeHeaderSubModal,isPostingCloudInvoice,heldBusy]);
 
   // 10-second Inactivity timer: automatically returns focus to barcode input when in Barcode Hand Mode
   const resetInactivityTimer = useCallback(() => {
@@ -2399,44 +2414,39 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
     const isDimensionItem = !isReturnOperation&&isSquareMeterUnit(item.unit, item.unitCalculationType);
 
-    if (aggregateDuplicateItems||isReturnOperation) {
-      const existingLine = tableLines.find(
-        // Item names and even barcodes may be reused; only the immutable inventory ID identifies a line.
-        l => l.inventoryItemId === item.id
+    // Only combine catalogue selections if they truly describe the same
+    // sale line. A reused inventory ID must not overwrite changed dimensions,
+    // price, discount, design attachments or handwritten specification.
+    if (aggregateDuplicateItems || isReturnOperation) {
+      const existingLine = tableLines.find(line =>
+        canAggregatePosQuantity(line, item, {
+          price, hasDimensions: isDimensionItem, taxEnabled
+        })
       );
-
       if (existingLine) {
-        if (existingLine.hasDimensions) {
-          const newCount = (existingLine.count || 1) + 1;
+        // Calculate against the actual latest state, not a captured quantity.
+        // Two rapid barcode scans must each increment exactly once.
+        setTableLines(prev => prev.map(line => {
+          if (line.id !== existingLine.id) return line;
+          if (line.hasDimensions) {
+            const newCount = (Number(line.count) || 1) + 1;
+            const calc = calculateLineValues(
+              true, line.length, line.width, newCount,
+              line.quantity, line.unitPrice, line.discount,
+              taxEnabled && taxRate > 0 ? undefined : line.tax
+            );
+            return { ...line, count: newCount, quantity: calc.quantity,
+              tax: calc.tax, total: calc.total };
+          }
+          const newQty = (Number(line.quantity) || 0) + 1;
           const calc = calculateLineValues(
-            true,
-            existingLine.length,
-            existingLine.width,
-            newCount,
-            existingLine.quantity,
-            existingLine.unitPrice,
-            existingLine.discount,
-            (taxEnabled && taxRate > 0) ? undefined : existingLine.tax
+            false, line.length, line.width, line.count,
+            newQty, line.unitPrice, line.discount,
+            taxEnabled && taxRate > 0 ? undefined : line.tax
           );
-          setTableLines(prev =>
-            prev.map(l => (l.id === existingLine.id ? { ...l, count: newCount, quantity: calc.quantity, total: calc.total } : l))
-          );
-        } else {
-          const newQty = existingLine.quantity + 1;
-          const calc = calculateLineValues(
-            false,
-            existingLine.length,
-            existingLine.width,
-            existingLine.count,
-            newQty,
-            existingLine.unitPrice,
-            existingLine.discount,
-            (taxEnabled && taxRate > 0) ? undefined : existingLine.tax
-          );
-          setTableLines(prev =>
-            prev.map(l => (l.id === existingLine.id ? { ...l, quantity: calc.quantity, total: calc.total } : l))
-          );
-        }
+          return { ...line, quantity: calc.quantity,
+            tax: calc.tax, total: calc.total };
+        }));
         setActiveRowId(existingLine.id);
         return;
       }
@@ -2539,7 +2549,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   }, [inventory, parties, employees, activeRowId, tableLines, handleAddItemToTable, getItemEffectivePrice]);
 
   // Unified barcode scanned handler (from hardware USB gun or camera)
-  const handleBarcodeScanned = useCallback((scannedCode: string) => {
+  const handleBarcodeScanned = useCallback((scannedCode: string, source: 'camera' | 'keyboard' = 'keyboard') => {
     const cleanCode = scannedCode.trim();
     if (!cleanCode) return;
     const item = inventory.find(i => matchItemByBarcode(i, cleanCode));
@@ -2559,7 +2569,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     } else {
       posSound.error();
       setBarcodeNotFoundAlert(cleanCode);
-      alert(`الصنف غير موجود\nالباركود: [${cleanCode}]`);
+      if (source !== 'camera') alert(`الصنف غير موجود\nالباركود: [${cleanCode}]`);
     }
   }, [inventory, handleAddItemToTable, isBarcodeHandMode, resetInactivityTimer]);
 
@@ -2897,6 +2907,56 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       return;
     }
 
+    // A previously posted bank/cash receipt is a real accounting event.
+    // Reducing or reallocating it requires an explicit operator explanation;
+    // never turn a paid invoice into credit by silently withdrawing money.
+    let revisionSettlementEvidence: {
+      kind: 'operator_verified_correction'; reason: string; confirmedAt: string
+    } | undefined;
+    const originalForSettlement = intendedEditingInvoiceId
+      ? invoices.find(inv => inv.id === intendedEditingInvoiceId)
+      : undefined;
+    if (originalForSettlement) {
+      const oldRate = Number(originalForSettlement.exchangeRate || 1);
+      const oldPaid = Number(originalForSettlement.basePaidAmount ??
+        Number(originalForSettlement.paidAmount || 0) * oldRate);
+      const oldCash = Number(originalForSettlement.cashBaseAmount ??
+        Number(originalForSettlement.cashPaidAmount || 0) *
+          Number(originalForSettlement.cashExchangeRate || oldRate));
+      const oldBank = Number(originalForSettlement.bankBaseAmount ??
+        Number(originalForSettlement.bankPaidAmount || 0) *
+          Number(originalForSettlement.bankExchangeRate || oldRate));
+      const bankAccountChanged = oldBank > 0.005 && bBase > 0.005 &&
+        !!originalForSettlement.bankTreasuryCode &&
+        originalForSettlement.bankTreasuryCode !==
+          (forcedPayment?.method === 'card' || forcedPayment?.method === 'bank_transfer'
+            ? forcedPayment.treasuryCode : bankTreasuryCode);
+      const reversesPriorReceipt = oldPaid > tPaidBase + 0.005 ||
+        oldCash > cBase + 0.005 || oldBank > bBase + 0.005 ||
+        bankAccountChanged;
+      if (reversesPriorReceipt) {
+        // Electron does not support native window.prompt. The existing
+        // payment-notes field is the signed explanation for this correction.
+        const explanation = paymentNotes.trim();
+        if (explanation.length < 12 ||
+            explanation === String(originalForSettlement.paymentNotes || '').trim()) {
+          alert('لتصحيح قبض سابق، أضف سببًا جديدًا واضحًا في خانة ملاحظات السداد/البنك (12 حرفًا على الأقل)، ثم احفظ مرة أخرى.');
+          return;
+        }
+        if (!window.confirm(
+          'هذا التصحيح سيعكس قبضًا ماليًا سابقًا أو ينقله إلى خزينة أخرى.\n' +
+          'أكد فقط إذا كان رد المال/نقله قد حدث فعلًا أو كان القيد السابق خاطئًا ويمكن إثبات ذلك.\n' +
+          'سيُحتفظ بسبب التصحيح ومعلومات العملية في سجل الفاتورة.\n\n' +
+          'سبب التصحيح: ' + explanation
+        )) return;
+        revisionSettlementEvidence = {
+          kind: 'operator_verified_correction',
+          reason: explanation,
+          confirmedAt: new Date().toISOString()
+        };
+      }
+    }
+
     posSaveUiInFlightRef.current = true;
     setIsPostingCloudInvoice(true);
     try {
@@ -2962,6 +3022,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         bankTreasuryCode: forcedPayment && (forcedPayment.method === 'card' || forcedPayment.method === 'bank_transfer') ? forcedPayment.treasuryCode : bankTreasuryCode,
         // Empty string is an intentional clearing of the previous receipt note.
         paymentNotes,
+        revisionSettlementEvidence,
         workflowStatus: invoiceWorkflowStatus
       }
     );
@@ -3933,12 +3994,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     }finally{allowLocalHoldForLeaveRef.current=false;setNewInvoiceBusy(false);}
   };
   const restoreCashierAfterDialog=()=>{
+    // Run after React unmounts the dialog, not while its buttons still own
+    // focus. The shared overlay lifecycle will choose the valid POS field.
+    focusReturnPendingRef.current=true;
+    sidebarInteractionRef.current=false;
     setDailyFocusRequest(value=>value+1);
-    requestAnimationFrame(()=>{
-      const field=lastCashierFieldRef.current;
-      if(!document.querySelector('[aria-modal="true"]') && field?.isConnected && cashierEntryRef.current?.contains(field) &&
-        field.getClientRects().length && !field.matches(':disabled,[readonly]') && !field.closest('[inert]'))field.focus({preventScroll:true});
-    });
   };
   const cancelNewInvoice = () => {
     if(newInvoiceBusy)return;
@@ -4269,7 +4329,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         isActive={isInlineCameraOpen}
         inventory={inventory}
         onScan={(code) => {
-          handleBarcodeScanned(code);
+          handleBarcodeScanned(code, 'camera');
         }}
         onClose={() => setIsInlineCameraOpen(false)}
         onOpenFullModal={() => {
@@ -4280,7 +4340,12 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       
       {!posLayoutConfig.showCustomerHeader&&<div className="absolute top-1 left-1 z-20"><CashierOperationButton mode={operation} onCycle={()=>void cycleCashierOperation()} disabled={isPostingCloudInvoice||heldBusy}/>{isReturnOperation&&<select aria-label="الفاتورة الأصلية" className="max-w-[230px] shrink-0 rounded border bg-white p-1" value={returnSourceId} onChange={e=>selectReturnSource(e.target.value)}><option value="">اختر الفاتورة الأصلية</option>{returnSources.map(r=><option key={r.id} value={r.id}>{r.invoiceNumber} — {'customerName' in r?r.customerName:r.supplierName}</option>)}</select>}</div>}
       {/* شاشة رقمية للإجمالي */}
-      {/* Price display is integrated in the invoice header instead of floating over inputs. */}
+      {!posLayoutConfig.showCustomerHeader && <DraggableDigitalDisplay amount={calculatedTotalAmount} />}
+      {!posLayoutConfig.showCustomerHeader && (
+        <div className="absolute top-1 right-2 z-[75] rounded bg-white/90 p-1 shadow-sm">
+          <CustomerDisplayControl lines={activeTableLines} amount={calculatedTotalAmount} currency={activeCurrency.symbol} enabled={operation==='sale'}/>
+        </div>
+      )}
 
       {/* تنبيه: الصنف غير موجود */}
       {barcodeNotFoundAlert && (
@@ -4646,7 +4711,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
               </button>
             </div>
           )}
-          <div className="flex flex-col xl:flex-row gap-2 items-stretch w-full min-w-0">`n          <div className="flex-1 min-w-0">`n          {/* Main Top Header System Strip (أعلى شاشة الكاشير): الفرع | المستخدم | رقم الفاتورة | التاريخ | حالة الفاتورة */}
+          <div data-testid="cashier-header-split" className="flex w-full min-w-0 items-stretch gap-1" dir="rtl">
+            <div data-testid="cashier-header-fields" className="flex min-w-0 flex-1 flex-col">
+          {/* Main Top Header System Strip (أعلى شاشة الكاشير): الفرع | المستخدم | رقم الفاتورة | التاريخ | حالة الفاتورة */}
           <div className="bg-white/90 border border-slate-300 rounded-lg p-1 mb-1 shadow-2xs w-full min-w-0">
             <div className="flex flex-nowrap items-center justify-start gap-1 text-xs w-full min-w-0 overflow-x-auto pb-0.5">
               
@@ -5061,6 +5128,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
               </button>
             )}
           </div>
+          <div className="mr-auto shrink-0" data-testid="customer-display-below-toolbar">
+            <CustomerDisplayControl lines={activeTableLines} amount={calculatedTotalAmount} currency={activeCurrency.symbol} enabled={operation==='sale'}/>
+          </div>
         </div>
 
         {/* Sub-tools Toolbar Row: ملاحظات الفاتورة | خدمة التوصيل | يد الباركود | سطر الباركود | كاميرا الباركود | تجميع الكميات | آخر سعر | الأسعار الخاصة */}
@@ -5109,6 +5179,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
               <div className="relative w-[160px] max-w-full shrink-0">
                 <input
                   ref={barcodeInputRef}
+                  data-pos-barcode-input="true"
                   type="text"
                   value={quickBarcodeVal}
                   onChange={e => {
@@ -5116,15 +5187,20 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                     resetInactivityTimer();
                   }}
                   onKeyDown={e => {
-                    if (e.key === 'Enter' && quickBarcodeVal.trim()) {
+                    // A USB/Bluetooth gun may terminate with Enter or Tab.
+                    // Read the actual input value, not a potentially stale
+                    // React state snapshot after the scanner's final key.
+                    if (e.key === 'Enter' || e.key === 'Tab') {
+                      const scannedCode = e.currentTarget.value.trim();
+                      if (!scannedCode) return;
                       e.preventDefault();
-                      handleBarcodeScanned(quickBarcodeVal);
+                      handleBarcodeScanned(scannedCode, 'keyboard');
                       setQuickBarcodeVal('');
                     }
                   }}
                   placeholder="باركود..."
                   className="w-full pl-8 pr-2.5 py-1 text-[14px] bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-mono shadow-inner text-center font-bold h-[35px]"
-                  title="اكتب أو امسح الباركود ثم اضغط Enter"
+                  title="اكتب الباركود أو امسحه بقارئ USB/بلوتوث، ثم Enter أو Tab"
                 />
                 <button
                   type="button"
@@ -5155,9 +5231,37 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                 <Camera className={`w-5 h-5 ${isInlineCameraOpen ? 'text-emerald-300 animate-pulse' : 'text-blue-600'}`} />
                 {isInlineCameraOpen && <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping mr-1" />}
               </button>
+              <RemoteBarcodeHub
+                enabled={hasPermission('add') && operation==='sale' &&
+                  !isPostingCloudInvoice && !heldBusy && !posSaveUiInFlightRef.current &&
+                  !isDailyInvoicesOpen && !newInvoiceConfirmation && !leaveTargetTab &&
+                  !selectedInvoiceForPrint && !isItemSearchOpen &&
+                  !editingPosInvoiceId && !currentEditingInvoiceIdRef.current}
+                onScan={(code) => {
+                  const barcode=code.trim();
+                  if(!barcode||!hasPermission('add')||operation!=='sale'||
+                     isPostingCloudInvoice||posSaveUiInFlightRef.current||heldBusy||
+                     isDailyInvoicesOpen||newInvoiceConfirmation||leaveTargetTab||
+                     selectedInvoiceForPrint||isItemSearchOpen||editingPosInvoiceId||
+                     currentEditingInvoiceIdRef.current)
+                    return {ok:false,error:'الكاشير غير جاهز لاستقبال البنود.'};
+                  const item=inventory.find(i=>matchItemByBarcode(i,barcode));
+                  if(!item){
+                    setBarcodeNotFoundAlert(barcode);
+                    posSound.error();
+                    return {ok:false,error:'BARCODE_NOT_FOUND'};
+                  }
+                  // Reuse the same trusted add-to-current-sale path as the
+                  // USB scanner. The phone never modifies prices or posts.
+                  handleAddItemToTable(item);
+                  setBarcodeNotFoundAlert(null);
+                  return {ok:true,itemName:item.name};
+                }}
+              />
 
               {/* تجميع الكميات */}
-              <label className="pos-advanced-config flex items-center gap-1.5 cursor-pointer shrink-0 text-xs text-slate-700 font-bold bg-white hover:bg-slate-50 px-1.5 py-0.5 rounded-lg border border-slate-300 select-none shadow-2xs transition-colors whitespace-nowrap">
+              <label title="يجمع الإضافات القادمة للصنف نفسه فقط عند تطابق السعر والوحدة والمقاسات والتفاصيل. إلغاء الخيار ينشئ بندًا مستقلًا، ولا يغيّر السطور السابقة."
+                className="pos-advanced-config flex items-center gap-1.5 cursor-pointer shrink-0 text-xs text-slate-700 font-bold bg-white hover:bg-slate-50 px-1.5 py-0.5 rounded-lg border border-slate-300 select-none shadow-2xs transition-colors whitespace-nowrap">
                 <input
                   type="checkbox"
                   checked={aggregateDuplicateItems}
@@ -5220,11 +5324,15 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
             )}
           </div>
         )}
-          </div>
-          <aside className="w-full xl:w-[260px] 2xl:w-[300px] shrink-0 self-stretch min-h-[138px]">
-            <PosCustomerPricePanel amount={calculatedTotalAmount} currency={selectedCurrencyCode}
+            </div>
+            <div data-testid="pos-header-total-fill" className="w-[clamp(150px,17vw,280px)] shrink-0 self-stretch min-h-[110px]">
+                            {operation==='sale' ? (
+                <PosCustomerPricePanel amount={calculatedTotalAmount} currency={selectedCurrencyCode}
               brandName={settings.businessName || 'مطبعة ومكتبة لبنان'} lines={tableLines} />
-          </aside>
+              ) : (
+                <DraggableDigitalDisplay embedded amount={calculatedTotalAmount} />
+              )}
+            </div>
           </div>
       </div>
       )}
@@ -6847,15 +6955,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
           handleAddItemToTable(item);
         }}
         onScanBarcode={barcode => {
-          const item = (inventory || []).find(i => matchItemByBarcode(i, barcode));
-          if (item) {
-            setBarcodeNotFoundAlert(null);
-            handleAddItemToTable(item);
-          } else {
-            posSound.error();
-            setBarcodeNotFoundAlert(barcode);
-            alert(`الصنف غير موجود\nالباركود: [${barcode}]`);
-          }
+          // Camera-not-found errors remain in the camera UI; never open a
+          // blocking alert that steals webcam focus or barcode scanner input.
+          handleBarcodeScanned(barcode, 'camera');
         }}
       />
 

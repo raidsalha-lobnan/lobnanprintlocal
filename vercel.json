@@ -3,6 +3,13 @@
   "framework": "vite",
   "buildCommand": "npm run prepare:tax-font && vite build",
   "outputDirectory": "dist",
+  "redirects": [
+    {
+      "source": "/downloads/ayham-scanner.apk",
+      "destination": "https://raw.githubusercontent.com/raidsalha-lobnan/lobnanprintlocal/scanner-download-105/Ayham-Scanner-1.0.5-standalone.apk",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/(.*)",
@@ -13,11 +20,32 @@
       "destination": "/telegram-pos.html"
     },
     {
+      "source": "/barcode-scanner",
+      "destination": "/barcode-remote.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
   ],
   "headers": [
+    {
+      "source": "/barcode-remote.html",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        },
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        },
+        {
+          "key": "Access-Control-Allow-Origin",
+          "value": "*"
+        }
+      ]
+    },
     {
       "source": "/assets/(.*)",
       "headers": [

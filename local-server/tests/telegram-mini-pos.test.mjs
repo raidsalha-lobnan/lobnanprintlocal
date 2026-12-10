@@ -91,12 +91,19 @@ test('pairing code is random, short-lived and stored only as SHA-256 hash',async
 });
 test('bot has Mini App entry and quick-message opener but not public financial privileges',()=>{
  const menu=telegramMainInlineMenu();
- assert.deepEqual(menu.inline_keyboard.slice(0,2).map(r=>r[0].text),['فاتورة مبيعات - مشتريات - مصروفات','سند قبض - صرف']);
+ assert.match(menu.inline_keyboard[0][0].text,/فواتير.*مبيعات.*مشتريات/);
+ assert.match(menu.inline_keyboard[1][0].text,/سند قبض.*صرف/);
+ assert.equal(menu.inline_keyboard.flat().filter(b=>b.web_app).length,2);
  assert.equal(menu.inline_keyboard[0][0].web_app.url,'https://lobnanprintlocal.vercel.app/telegram-pos');
  assert.match(menu.inline_keyboard[1][0].web_app.url,/mode=voucher/);
- assert.ok(menu.inline_keyboard.flat().some(b=>b.callback_data==='menu_customer_statement'));
+ assert.ok(menu.inline_keyboard.flat().some(b=>b.callback_data==='menu_reports'));
+ // Report choices live in the authorized reports submenu, not directly in
+ // the main menu; this avoids clutter and doesn't bypass report permissions.
+ assert.ok(telegramReportsInlineMenu().inline_keyboard.flat()
+  .some(b=>b.callback_data==='menu_customer_statement'));
  assert.deepEqual(telegramPersistentMainMenuKeyboard(),{remove_keyboard:true});
- assert.equal(TELEGRAM_REPORT_COMMANDS.length,5);
+ assert.deepEqual(TELEGRAM_REPORT_COMMANDS.map(c=>c.command),
+  ['menu','invoice','voucher','reports','dashboard','alerts','drive']);
  assert.ok(isTelegramReportsMessage('/reports'));
  assert.ok(isTelegramVoucherMessage('/voucher'));
  assert.ok(telegramReportsInlineMenu().inline_keyboard.flat().some(b=>b.callback_data==='menu_customer_statement'));

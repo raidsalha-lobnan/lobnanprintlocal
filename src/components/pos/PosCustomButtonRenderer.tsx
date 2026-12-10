@@ -246,15 +246,6 @@ export const PosCustomButtonRenderer: React.FC<PosCustomButtonRendererProps> = (
           isTopToolbar ? (button.colorScheme === 'emerald' ? 'w-3.5 h-3.5 text-emerald-700' : 'w-3.5 h-3.5 text-blue-600') : 'w-4 h-4'
         )}
         <span>{button.label}</span>
-        {button.shortcut && (
-          <span className={`text-[9px] font-mono px-1 py-0.2 rounded font-black tracking-tight flex items-center justify-center ${
-            isTopToolbar
-              ? (button.colorScheme === 'emerald' ? 'bg-emerald-200/70 text-emerald-900 border border-emerald-300' : 'bg-slate-100 text-slate-700 border border-slate-200')
-              : 'hidden lg:flex opacity-90 bg-black/20 text-white'
-          }`}>
-            {button.shortcut.replace(/Enter/ig, '↵')}
-          </span>
-        )}
       </button>
     </div>
   );

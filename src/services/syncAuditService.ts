@@ -17,6 +17,8 @@ export interface SyncAuditItem {
   documentNumber?: string;
   details: string;
   seq?: number;
+  /** Exact immutable local outbox command, not a mutable invoice/stock record id. */
+  commandId?: string;
 }
 
 export interface SyncConnectionIssue {
@@ -35,6 +37,28 @@ export interface SyncConnectionIssue {
 const STORAGE_KEY_AUDIT = 'lobnan_accounting_sync_audit_logs_v1';
 const STORAGE_KEY_ISSUES = 'lobnan_accounting_sync_connection_issues_v1';
 const MAX_LOG_COUNT = 300;
+
+const SYNC_COMMAND_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+
+/** Older audit entries include the command UUID after the Arabic word "العملية".
+ * Do not mistake document IDs for command IDs or infer server approval from
+ * a local event's historical "success" label. */
+export function auditCommandId(item: SyncAuditItem): string | null {
+  if (item.commandId && SYNC_COMMAND_UUID.test(item.commandId)) return item.commandId;
+  const match = String(item.details || '').match(/العملية\s*[:：-]?\s*([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?=\s|$|[،؛])/i);
+  return match && SYNC_COMMAND_UUID.test(match[1]) ? match[1] : null;
+}
+
+export type AuditProof = 'confirmed' | 'queued' | 'rejected' | 'unverified';
+
+export function effectiveAuditProof(
+  item: SyncAuditItem,
+  verified: Readonly<Record<string, AuditProof>>
+): AuditProof {
+  const id = auditCommandId(item);
+  // Read-only receipt evidence is the ONLY source of a green confirmation.
+  return item.direction === 'push' && id ? verified[id] || 'unverified' : 'unverified';
+}
 
 export const ENTITY_ARABIC_NAMES: Record<string, string> = {
   invoices: 'فواتير المبيعات',
@@ -221,48 +245,15 @@ export const syncAuditService = {
     } catch {}
   },
 
-  // Mark pending logs as success once document is confirmed on server
-  markDocumentAsSynced: (documentId: string) => {
-    try {
-      if (!documentId) return;
-      const existing = syncAuditService.getAuditLogs();
-      let updated = false;
-      const newLogs = existing.map(item => {
-        if (item.documentId === documentId && item.status === 'pending') {
-          updated = true;
-          return {
-            ...item,
-            status: 'success' as const,
-            details: 'تمت المزامنة بنجاح واستقرار الحركة في قاعدة بيانات السيرفر والقاعدة السحابية 🟢'
-          };
-        }
-        return item;
-      });
-      if (updated) {
-        localStorage.setItem(STORAGE_KEY_AUDIT, JSON.stringify(newLogs));
-      }
-    } catch {}
+  // Legacy call sites have no authenticated command receipt. This method
+  // cannot attest a server commit from a mutable document ID alone.
+  markDocumentAsSynced: (_documentId: string) => {
+    // Intentional no-op: document ID alone is not an authoritative ACK.
+    // SyncAuditStatementView independently reads a matching durable receipt.
   },
 
   // Mark all pending logs as success when full sync confirms 0 pending items
   resolveAllPendingLogs: () => {
-    try {
-      const existing = syncAuditService.getAuditLogs();
-      let updated = false;
-      const newLogs = existing.map(item => {
-        if (item.status === 'pending') {
-          updated = true;
-          return {
-            ...item,
-            status: 'success' as const,
-            details: 'تمت المزامنة والمطابقة بنجاح مع السيرفر الرئيسي والقاعدة السحابية 🟢'
-          };
-        }
-        return item;
-      });
-      if (updated) {
-        localStorage.setItem(STORAGE_KEY_AUDIT, JSON.stringify(newLogs));
-      }
-    } catch {}
+    // Intentional no-op: an empty outbox is not a receipt of every prior write.
   }
 };

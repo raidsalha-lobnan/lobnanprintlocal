@@ -13,7 +13,7 @@ export function taxTwoUpLayout(imageWidth:number,imageHeight:number,pageWidth=29
  return {original:{x:slot+x,y,width,height},copy:{x,y,width,height}};
 }
 /** Maximum dimension of the stamp in template coordinates, at actual A5 size. */
-export const TAX_STAMP_MM=38;
+export const TAX_STAMP_MM=40;
 export function taxStampTemplateSize(){
  const {original}=taxTwoUpLayout(TEMPLATE_WIDTH,TEMPLATE_HEIGHT);
  return TAX_STAMP_MM*TEMPLATE_WIDTH/original.width;

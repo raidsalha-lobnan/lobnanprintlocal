@@ -40,7 +40,7 @@ const message=(id,text,chatType='private')=>({
  }
 });
 
-test('private /start removes old reply keyboard and expands cashier, vouchers and reports',async()=>{
+test('private /start removes old reply keyboard and shows chat-native menu; only forms open Mini App',async()=>{
  const f=makeMockHub();
  await f.hub.ingest(message(1,'/start'),'100','100:dummy');
  assert.ok(f.queries.some(x=>x.sql.includes('INSERT INTO sync_telegram_subscribers')&&x.args[1]==='123'));
@@ -51,9 +51,12 @@ test('private /start removes old reply keyboard and expands cashier, vouchers an
  assert.deepEqual(f.replies[0].reply_markup,{remove_keyboard:true});
  assert.equal(f.replies[1].parse_mode,'HTML');
  assert.match(f.replies[1].text,/القائمة الرئيسية/);
- assert.equal(f.replies[1].reply_markup.inline_keyboard.length,7);
+ assert.equal(f.replies[1].reply_markup.inline_keyboard.length,4);
  assert.match(f.replies[1].reply_markup.inline_keyboard[0][0].web_app.url,/telegram-pos$/);
- assert.ok(f.replies[1].reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='menu_customer_statement'));
+ assert.ok(f.replies[1].reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='menu_reports'));
+ assert.ok(f.replies[1].reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='chat_dashboard_today'));
+ assert.ok(f.replies[1].reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='chat_alerts'));
+ assert.equal(f.replies[1].reply_markup.inline_keyboard.flat().filter(b=>b.web_app).length,2);
 });
 
 test('bot /menu and one-tap Arabic reply button reopen menu without adding to accounting queue',async()=>{
@@ -61,7 +64,7 @@ test('bot /menu and one-tap Arabic reply button reopen menu without adding to ac
  await f.hub.ingest(message(5,'/menu'),'100','100:dummy');
  await f.hub.ingest(message(6,'📋 القائمة الرئيسية'),'100','100:dummy');
  assert.equal(f.replies.length,4);
- assert.equal(f.replies.filter(r=>r.reply_markup.inline_keyboard?.length===7).length,2);
+ assert.equal(f.replies.filter(r=>r.reply_markup.inline_keyboard?.length===4).length,2);
  assert.equal(f.queries.some(x=>x.sql.includes('INSERT INTO sync_telegram_inbox')),false);
 });
 
@@ -72,9 +75,11 @@ test('callback menu_main is answered and served on server even when report brows
   message:{message_id:13,chat:{id:123,type:'private'}},from:{first_name:'User'}
  }},'100','100:dummy');
  assert.equal(f.queries.some(x=>x.sql.includes('INSERT INTO sync_telegram_inbox')),false);
- assert.equal(f.replies.length,3);
+ assert.equal(f.replies.length,2);
  assert.equal(f.replies[0].callback_query_id,'callback-7');
- assert.equal(f.replies[2].reply_markup.inline_keyboard.length,7);
+ assert.equal(f.replies[1].chat_id,'123');
+ assert.equal(f.replies[1].message_id,13);
+ assert.equal(f.replies[1].reply_markup.inline_keyboard.length,4);
 });
 
 test('bot report commands and Telegram menu button are set once per token',async()=>{
@@ -84,8 +89,8 @@ test('bot report commands and Telegram menu button are set once per token',async
  assert.equal(f.replies.length,2);
  // The same mocked fetch is used for all Bot API methods.
  const commands=f.replies[0].commands;
- assert.deepEqual(commands.map(x=>x.command),['menu','invoice','voucher','reports','drive']);
- assert.deepEqual(f.replies[1].menu_button,{type:'web_app',text:'المنيو',web_app:{url:'https://lobnanprintlocal.vercel.app/telegram-pos?mode=menu'}});
+ assert.deepEqual(commands.map(x=>x.command),['menu','invoice','voucher','reports','dashboard','alerts','drive']);
+ assert.deepEqual(f.replies[1].menu_button,{type:'commands'});
 });
 
 test('stopping disables only the requesting chat and cancels its pending broadcasts',async()=>{
@@ -135,7 +140,7 @@ test('reports shortcut opens only the report selection and vouchers opens the or
  assert.equal(f.queries.some(x=>x.sql.includes('INSERT INTO sync_telegram_inbox')),false);
 });
 
-test('launcher falls back to commands before the new page is deployed',async()=>{
+test('Telegram menu always opens native chat commands even when Mini App is available',async()=>{
  const f=makeMockHub(),original=f.hub.fetch;
  f.hub.fetch=async(url,options)=>url.includes('lobnanprintlocal.vercel.app')?{ok:true,text:async()=>'<html>old cashier</html>'}:original(url,options);
  await f.hub.configureTelegramMenu('100:dummy');assert.deepEqual(f.replies[1].menu_button,{type:'commands'});

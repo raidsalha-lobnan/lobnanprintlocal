@@ -1,0 +1,92 @@
+name: Unified mobile accounting (Android and iOS)
+
+on:
+  pull_request:
+    paths:
+      - 'ios-accounting/**'
+      - 'android-scanner/**'
+      - '.github/workflows/mobile-accounting.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ios-accounting/**'
+      - 'android-scanner/**'
+      - '.github/workflows/mobile-accounting.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android accounting + scanner APK smoke test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Assert accounting and camera routes share one trusted origin
+        run: |
+          src="android-scanner/app/src/main/java/com/lobnanprint/barcodescanner/ScannerActivity.java"
+          grep -q 'المحاسبة الكاملة' "$src"
+          grep -q 'ماسح الهاتف' "$src"
+          grep -Fq 'isApprovedAppUrl(url)' "$src"
+          grep -Fq 'pageOrigin(url).equals(approvedOrigin)' "$src"
+          grep -Fq 'grantCameraIfAllowed' "$src"
+      - name: Build and test Android scanner/accounting shell
+        working-directory: android-scanner
+        run: gradle --no-daemon --console plain :app:assembleDebug :app:testDebugUnitTest
+      - name: Verify Android APK signature and package
+        run: |
+          apk="android-scanner/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -q 'com.lobnanprint.barcodescanner.debug'
+
+  ios:
+    name: Compile unsigned iPhone/iPad accounting shell
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate Xcode project (no developer certificates stored in repo)
+        run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          cd ios-accounting
+          xcodegen generate --spec project.yml
+      - name: Build iOS Simulator app without Apple signing
+        working-directory: ios-accounting
+        run: |
+          xcodebuild -project LobnanAccountingMobile.xcodeproj \
+            -scheme LobnanAccountingMobile \
+            -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Confirm simulator app compiled
+        run: |
+          test -d "ios-accounting/build/Build/Products/Debug-iphonesimulator/LobnanAccountingMobile.app"
+
+  mobile-source-contract:
+    name: Shared accounting and barcode source paths
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          test -f src/App.tsx
+          test -f src/components/PosView.tsx
+          test -f src/components/pos/PosInlineBarcodeScanner.tsx
+          test -f barcode-remote.html
+          test -f ios-accounting/Sources/LobnanAccountingMobileApp.swift
+          grep -Fq 'openAccounting()' ios-accounting/Sources/LobnanAccountingMobileApp.swift
+          grep -Fq 'openScanner()' ios-accounting/Sources/LobnanAccountingMobileApp.swift
+          grep -Fq 'https://' ios-accounting/Sources/LobnanAccountingMobileApp.swift

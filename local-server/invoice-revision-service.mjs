@@ -331,7 +331,12 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
   // attributable correction: no silent bank withdrawal just because a box
   // was changed from "paid" to "credit" in the editor.
   const decreasesPostedReceipt=Object.values(plan.paymentDeltas||{}).some(v=>v<0);
-  if(decreasesPostedReceipt){
+  // For confirmed deletion, the exact original treasury deposit is proved
+  // and reversed by buildVerifiedInvoiceDeletionPayments below. A delete has
+  // no editable proposed form, so the edit-only operator evidence check
+  // would otherwise reject all legitimate paid invoice deletions.
+  // All ordinary paid-amount reductions still require settlement evidence.
+  if(decreasesPostedReceipt&&!deleteConfirmed){
    const evidence=proposed.revisionSettlementEvidence;
    const validReason=typeof evidence?.reason==='string'&&
     evidence.reason.trim().length>=12&&evidence.reason.length<=1000;

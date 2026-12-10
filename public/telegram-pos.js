@@ -31,6 +31,12 @@ const msg=(text,kind='')=>{
   if(name!=='cashier')void stopBarcodeCamera();
  for(const id of ['notTelegram','pairPanel','sessionExpired','cashier','success','voucherPanel','launcherPanel'])
   el(id).classList.toggle('hidden',name!==id);
+ // Stay in the same Telegram webview. The native Back button returns to the
+ // embedded management center instead of closing the Mini App.
+ const canReturn=['cashier','success','voucherPanel'].includes(name);
+ el('miniHomeButton')?.classList.toggle('hidden',!canReturn);
+ if(canReturn)telegram?.BackButton?.show?.();
+ else telegram?.BackButton?.hide?.();
 };
 const api=async(path,payload={},timeout)=>{
  if(!initData)throw Error('TELEGRAM_MINI_AUTH_REQUIRED');
@@ -1070,7 +1076,7 @@ el('saveButton').addEventListener('click',()=>draft(true));
  el('savePdfButton').addEventListener('click',()=>draft(true,true));
  el('invoiceDate').addEventListener('input',syncInvoiceDate);el('invoiceDate').addEventListener('change',syncInvoiceDate);
 el('newButton').addEventListener('click',startNew);
-el('closeButton').addEventListener('click',()=>telegram?.close?.());
+el('closeButton').addEventListener('click',()=>miniGoHome());
 // Voucher mode shares the exact existing signed Telegram session and pairing.
 let vData=null,vKind='receipt',vMethod='cash',vPartyType='customer',vPartyId='',vId='',vBusy=false,vPending=null;
 const vfields=['vReceipt','vPayment','vClearing','vDate','vPartyType','vParty','vSub','vAmount','vDiscount','vCash','vBank','vTreasury','vReference','vNote'];
@@ -1178,7 +1184,7 @@ el('vPartyType').onchange=()=>vSetPartyType(el('vPartyType').value);
 el('vParty').onfocus=vSearch;el('vParty').oninput=()=>{vPartyId='';vSubOptions();vSearch();vSummary();};
 for(const id of ['vAmount','vDiscount'])el(id).oninput=vSummary;
 el('vSave').onclick=vSave;el('vNew').onclick=()=>{if(vBusy)return;el('vSave').textContent='اعتماد السند';openVoucher(vData);};
-el('vClose').onclick=()=>telegram?.close?.();
+el('vClose').onclick=()=>miniGoHome();
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.vparty'))el('vMatches').classList.add('hidden');});
 let cId='',cPending=null,cBusy=false;
 const cFields=['cSourceType','cSourceQuery','cSource','cSourceSub','cTargetType','cTargetQuery','cTarget','cTargetSub','cSide','cSwap','cAmount','cDate','cReason','cNotes'];
@@ -1246,7 +1252,7 @@ async function cSave(){
  finally{cBusy=false;el('cSave').disabled=false;}
 }
 el('vClearing').onclick=()=>{if(!vBusy&&(!vPending||!el('vNew').classList.contains('hidden')))openClearing();};
-el('cSave').onclick=cSave;el('cNew').onclick=openClearing;el('cClose').onclick=()=>{if(!cBusy)telegram?.close?.();};
+el('cSave').onclick=cSave;el('cNew').onclick=openClearing;el('cClose').onclick=()=>{if(!cBusy)miniGoHome();};
 async function sendRevisionPdf(){
  if(!revisionReceipt||el('invoicePdf').disabled)return;el('invoicePdf').disabled=true;
  try{const r=await api('revision/pdf',revisionReceipt,150000);if(!r.ok)throw Error('PDF_NOT_CONFIRMED');msg('تم إرسال PDF المستند المعدل إلى تلجرام.','success');}catch(e){msg('التعديل معتمد، لكن إرسال PDF لم يتأكد: '+e.message,'error');}finally{el('invoicePdf').disabled=false;}
@@ -1254,6 +1260,132 @@ async function sendRevisionPdf(){
 el('invoicePdf').onclick=()=>revisionReceipt?sendRevisionPdf():sendConfirmedPdf(state.draftId,el('invoicePdf'));
 el('voucherPdf').onclick=()=>sendConfirmedPdf(vId,el('voucherPdf'));
 el('clearingPdf').onclick=()=>sendConfirmedPdf(cId,el('clearingPdf'));
+// Telegram management stays in the SAME Mini App window. Financial values
+// come only from a newly authenticated PostgreSQL read. No cached totals.
+let miniDashboardVersion=0;
+let miniCurrentMode='';
+let miniHubView='overview';
+let miniDashboardLastRead=0;
+
+function miniHubRow(label,value='',note=''){
+ const row=document.createElement('div');row.className='mini-hub-row';
+ const name=document.createElement('strong');name.textContent=label;
+ const right=document.createElement('span');right.textContent=String(value);
+ row.append(name,right);
+ if(note){const extra=document.createElement('small');extra.textContent=note;row.append(extra);}
+ return row;
+}
+function miniHubStat(label,value){
+ const row=document.createElement('div');row.className='mini-hub-stat';
+ const number=document.createElement('strong');number.textContent=String(value);
+ const caption=document.createElement('span');caption.textContent=label;
+ row.append(number,caption);return row;
+}
+const moneyDisplay=value=>Number(value||0).toLocaleString('en-US',{
+ minimumFractionDigits:2,maximumFractionDigits:2
+});
+function miniRenderCenter(data){
+ const count=data?.sales?.invoiceCount;
+ const stocks=data?.stock?.lowStockCount;
+ const numbers=el('miniDashboardNumbers');
+ numbers.replaceChildren(
+  miniHubStat('حالة القراءة','PostgreSQL ✓'),
+  miniHubStat('فواتير بيع معتمدة',count??'غير مخوّل'),
+  miniHubStat('أصناف منخفضة المخزون',stocks??'غير مخوّل'),
+  miniHubStat('مسودات تلجرام',data?.notices?.drafts??0)
+ );
+ const warnings=el('miniDashboardTopAlerts');
+ warnings.replaceChildren();
+ for(const alert of data?.alerts||[]){
+  const item=document.createElement('div');item.className='mini-hub-warning';
+  item.textContent=alert.label+' ('+alert.count+')';warnings.append(item);
+ }
+ if(!(data?.alerts||[]).length)warnings.append(miniHubRow('لا توجد تنبيهات ضمن الفحوصات المتاحة','✓'));
+ const sales=el('miniDashboardSales');sales.replaceChildren();
+ if(!data.permissions?.sales)sales.append(miniHubRow('لا توجد صلاحية لعرض المبيعات'));
+ else if(!data.sales?.currencies?.length)sales.append(miniHubRow('لا توجد فواتير معتمدة في هذه الفترة'));
+ else for(const group of data.sales.currencies){
+  sales.append(miniHubRow(group.currency+' — '+group.invoices+' فاتورة',moneyDisplay(group.total)+' '+group.currency,
+   group.cash===null?'تفاصيل النقد والبنك غير مكتملة لهذه المجموعة':
+   'نقدي '+moneyDisplay(group.cash)+' | بنكي '+moneyDisplay(group.bank)+' | متبقٍ '+moneyDisplay(group.remaining)));
+ }
+ const inventory=el('miniDashboardStock');inventory.replaceChildren();
+ if(!data.permissions?.inventory)inventory.append(miniHubRow('لا توجد صلاحية لعرض المخزون'));
+ else if(!data.stock?.items?.length)inventory.append(miniHubRow('لا توجد أصناف وصلت حد التنبيه'));
+ else{
+  for(const item of data.stock.items){
+   inventory.append(miniHubRow(item.name,Number(item.available).toLocaleString('en-US'),
+    'حد التنبيه: '+item.minimum+(item.code?' | '+item.code:'')));
+  }
+  if(data.stock.lowStockCount>data.stock.items.length)
+   inventory.append(miniHubRow('أصناف أخرى',data.stock.lowStockCount-data.stock.items.length));
+ }
+ const alerts=el('miniDashboardAlertRows');alerts.replaceChildren();
+ alerts.append(miniHubRow('PostgreSQL','تمت قراءة البيانات الآن'),
+  miniHubRow('مسودات تلجرام غير معتمدة',data.notices.drafts),
+  miniHubRow('إشعارات تلجرام بانتظار التسليم',data.notices.deliveryPending),
+  miniHubRow('طلبات تقارير لم تكتمل خلال 7 أيام',data.notices.failedReports),
+  miniHubRow('أصناف منخفضة المخزون',data.stock?.lowStockCount??'غير مخوّل'));
+ el('miniDashboardVerifiedAt').textContent='آخر قراءة مباشرة: '+
+  new Date(data.asOf).toLocaleString('ar-EG',{dateStyle:'short',timeStyle:'short'})+
+  ' — حسب صلاحية المستخدم، ولا تشمل الحركات المحفوظة محليًا فقط.';
+}
+async function miniRefreshCenter(){
+ if(el('launcherPanel').classList.contains('hidden'))return;
+ const req=++miniDashboardVersion;
+ el('miniDashboardState').textContent='جارٍ التحقق من الخادم وقراءة البيانات المعتمدة…';
+ try{
+  const data=await api('control-center',{period:el('miniDashboardPeriod').value},12000);
+  if(req!==miniDashboardVersion)return;
+  if(!data?.ok||data.source!=='PostgreSQL')throw Error('TELEGRAM_DASHBOARD_RESPONSE_UNVERIFIED');
+  miniDashboardLastRead=Date.now();
+  miniRenderCenter(data);
+  el('miniDashboardState').textContent='بيانات مباشرة ومؤكدة القراءة من PostgreSQL • '+data.range.label;
+ }catch(error){
+  if(req!==miniDashboardVersion)return;
+  // Critical: don't leave stale financial totals on screen after a lost link.
+  for(const id of ['miniDashboardNumbers','miniDashboardTopAlerts','miniDashboardSales',
+    'miniDashboardStock','miniDashboardAlertRows'])el(id).replaceChildren();
+  el('miniDashboardVerifiedAt').textContent='';
+  el('miniDashboardState').textContent='تعذّر جلب بيانات حديثة. لا تظهر أرقام قديمة على أنها معتمدة. ('+
+   String(error.message||error).slice(0,75)+')';
+ }
+}
+function miniOpenHub(section='overview'){
+ miniHubView=['overview','reports','alerts'].includes(section)?section:'overview';
+ show('launcherPanel');
+ el('miniDashboardOverview').classList.toggle('hidden',miniHubView!=='overview');
+ el('miniDashboardReports').classList.toggle('hidden',miniHubView!=='reports');
+ el('miniDashboardAlerts').classList.toggle('hidden',miniHubView!=='alerts');
+ msg('مركز إدارة لبنان داخل تلجرام — لا حاجة لفتح نافذة جديدة.','success');
+ if(Date.now()-miniDashboardLastRead>30000)void miniRefreshCenter();
+}
+function miniGoHome(){
+ if(state.busy||vBusy||cBusy||queueRunning){
+  msg('توجد عملية قيد التنفيذ. أكمل حفظها أو إلغاءها قبل الرجوع.','error');return;
+ }
+ // Hiding the form does not clear its invoice items or voucher fields.
+ miniOpenHub('overview');
+}
+el('miniHomeButton').onclick=miniGoHome;
+telegram?.BackButton?.onClick?.(miniGoHome);
+el('miniDashboardRefresh').onclick=()=>void miniRefreshCenter();
+el('miniDashboardPeriod').onchange=()=>void miniRefreshCenter();
+el('miniSendReportOptions').onclick=async()=>{
+ const button=el('miniSendReportOptions');button.disabled=true;
+ try{
+  const result=await api('menu/navigate',{action:'reports'});
+  if(!result?.ok)throw Error('REPORT_MENU_NOT_DELIVERED');
+  msg('أُرسلت خيارات الكشوف التفصيلية إلى محادثتك. ستبقى شاشة تلجرام هذه مفتوحة.','success');
+ }catch(error){msg('تعذر إرسال القائمة: '+String(error.message||error),'error');}
+ finally{button.disabled=false;}
+};
+// Refresh only while the management panel is visible; all reads are on demand
+// or when resumed, never a perpetual background scheduler.
+document.addEventListener('visibilitychange',()=>{
+ if(!document.hidden && !el('launcherPanel').classList.contains('hidden') &&
+   Date.now()-miniDashboardLastRead>30000)void miniRefreshCenter();
+});
 let launchBusy=false;
 for(const button of el('launcherPanel').querySelectorAll('[data-launch]'))button.onclick=async()=>{
  if(launchBusy)return;
@@ -1261,16 +1393,31 @@ for(const button of el('launcherPanel').querySelectorAll('[data-launch]'))button
  for(const b of el('launcherPanel').querySelectorAll('button'))b.disabled=true;
  try{
   const action=button.dataset.launch;
-  if(action==='invoice'||action==='voucher'){
+  if(['main','reports','alerts'].includes(action)){
+   miniOpenHub(action==='main'?'overview':action);
+  }else if(action==='invoice'||action==='voucher'){
+   if(action==='voucher'&&miniCurrentMode==='invoice'&&state.lines.length&&!state.saved){
+    msg('هناك فاتورة غير محفوظة. احفظها كمسودة قبل الانتقال إلى السندات.','error');
+    return;
+   }
+   if(action==='invoice'&&miniCurrentMode==='voucher'&&
+     (vPending||Number(el('vAmount').value)>0||Number(el('cAmount').value)>0)){
+    msg('هناك سند غير مكتمل. أكمله أو ألغِه قبل الانتقال إلى الفواتير.','error');
+    return;
+   }
    voucherMode=action==='voucher';
    document.body.classList.toggle('voucher-mode',voucherMode);
-   msg('جارٍ فتح الشاشة...');
    telegram?.expand?.();
-   await bootstrap();
-  }else{
-   const result=await api('menu/navigate',{action});
-   if(result?.ok!==true)throw Error('TELEGRAM_MENU_NOT_CONFIRMED');
-   telegram?.close?.();
+   if(miniCurrentMode===action){
+    if(action==='invoice'&&state.saved)el('newButton').click();
+    else show(action==='invoice'?'cashier':'voucherPanel');
+    msg('تم الرجوع إلى الشاشة نفسها دون فقدان الإدخال.','success');
+   }else{
+    msg('جارٍ فتح الشاشة داخل تلجرام...');
+    await bootstrap();
+    if(!el(action==='invoice'?'cashier':'voucherPanel').classList.contains('hidden'))
+     miniCurrentMode=action;
+   }
   }
  }catch(error){msg('تعذر فتح القائمة: '+String(error.message||error),'error');}
  finally{launchBusy=false;for(const b of el('launcherPanel').querySelectorAll('button'))b.disabled=false;}
@@ -1279,7 +1426,11 @@ if(!initData){
  show('notTelegram');msg('يجب فتح الكاشير من داخل بوت تلجرام.','error');
 }else{
  telegram?.ready?.();
- if(launchMode==='menu'){show('launcherPanel');msg('اختر العملية');}
- else{telegram?.expand?.();void bootstrap();}
+ telegram?.expand?.();
+ if(launchMode==='menu')miniOpenHub('overview');
+ else void bootstrap().then(()=>{
+  if(!el('cashier').classList.contains('hidden'))miniCurrentMode='invoice';
+  if(!el('voucherPanel').classList.contains('hidden'))miniCurrentMode='voucher';
+ });
 }
 })();

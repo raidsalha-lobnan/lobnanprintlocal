@@ -14,9 +14,9 @@ const css=fs.readFileSync(path.join(assetPath,cssFile),'utf8');
 const chrome='C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 if(!fs.existsSync(chrome))throw new Error('ISOLATED_CHROME_UNAVAILABLE');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'lobnan-footer-test-'));
-const stamp='<div class="official-stamp" style="width:3.2cm;height:3.2cm;border:3px solid rgba(12,53,120,.65);border-radius:50%;background:rgba(12,53,120,.05)"></div>';
-const salesStamp=stamp.replaceAll('3.2cm','3.5cm');
-const reportStamp='<div class="report-stamp-column"><span class="report-stamp-label">الختم</span><div class="report-stamp-art" style="min-height:3.8cm;display:flex;align-items:center;justify-content:center">'+stamp+'</div></div>';
+const stamp='<div class="official-stamp" style="width:4cm;height:4cm;border:3px solid rgba(12,53,120,.65);border-radius:50%;background:rgba(12,53,120,.05)"></div>';
+const salesStamp=stamp;
+const reportStamp='<div class="report-stamp-column"><span class="report-stamp-label">الختم</span><div class="report-stamp-art" style="min-height:4cm;display:flex;align-items:center;justify-content:center">'+stamp+'</div></div>';
 const reportSign='<div data-report-signatures class="invoice-signatures-with-center" style="display:grid;grid-template-columns:1fr 1fr;align-items:center"><div>توقيع المستلم</div>'+reportStamp+'</div>';
 const fixtures=[
  {name:'sales-A4',html:'<div id="paper" class="sales-invoice-page"><div style="height:36mm">ترويسة الفاتورة</div><table class="sales-invoice-items" style="height:44mm"><tbody><tr><td>الصنف</td></tr></tbody></table><div class="sales-invoice-payment-area" style="height:22mm">الإجمالي والمدفوع</div><div id="footer" class="sales-invoice-signature sales-signatures-with-center"><div class="sales-invoice-signature-receiver">توقيع المستلم</div><div class="sales-signature-center">QR</div><div class="sales-invoice-stamp"><span id="stampword">الختم والتوقيع</span><div id="stamp" class="sales-invoice-stamp-image">'+salesStamp+'</div></div></div><div class="sales-invoice-page-number">صفحة 1 من 1</div></div>'},
@@ -38,7 +38,7 @@ try{
     'const stampLayer=document.querySelector("#stamp")||document.querySelector(".report-stamp-art");',
     'const x={paperHeight:p.height,paperBottom:p.bottom,footerBottom:f.bottom,',
     'footerGap:p.bottom-f.bottom,stampOverlap:s&&t?Math.min(s.bottom,t.bottom)-Math.max(s.top,t.top):null,',
-    'labelHeight:t?.height||0,stampHeight:s?.height||0,',
+    'labelHeight:t?.height||0,stampHeight:s?.height||0,stampWidth:s?.width||0,',
     'centerErrorX:s&&t?Math.abs((s.left+s.width/2)-(t.left+t.width/2)):null,',
     'centerErrorY:s&&t?Math.abs((s.top+s.height/2)-(t.top+t.height/2)):null,',
     'labelZ:stampLabel?Number(getComputedStyle(stampLabel).zIndex):null,',
@@ -61,14 +61,24 @@ try{
   if(!result)throw new Error(fixture.name+' CHROME_DID_NOT_RENDER: status='+run.status+' stderr='+run.stderr.slice(0,300)+' dom_tail='+run.stdout.slice(-1300));
   const measurements=JSON.parse(result[1].replaceAll('&quot;','"'));
   console.log('INVOICE_BOTTOM_CHROME '+fixture.name+' '+JSON.stringify(measurements));
-  if(measurements.footerGap<0||measurements.footerGap>140)
-   throw new Error(fixture.name+' FOOTER_NOT_AT_BOTTOM');
+  // Sales A4 intentionally keeps only actual item rows (no blank fillers or
+  // stretching). Its footer may sit above a blank lower paper region.
+  if(measurements.footerGap<0||
+     (fixture.name!=='sales-A4' && measurements.footerGap>140))
+   throw new Error(fixture.name+' FOOTER_OUTSIDE_PAGE: '+JSON.stringify(measurements));
   // The seal must cover the CENTER of the word, not only touch its top
   // or sit above a separate caption. Check both axes on the actual circle.
   if(!(measurements.labelHeight>0 && measurements.stampHeight>0 &&
        measurements.stampOverlap>=measurements.labelHeight*.90 &&
        measurements.centerErrorX<1 && measurements.centerErrorY<1))
    throw new Error(fixture.name+' STAMP_NOT_CENTERED_ON_WORD: '+
+     JSON.stringify(measurements));
+  // Chromium lays 1 CSS cm out as 96/2.54 px. On custom A5 the
+  // template zoom is 70%, so the seal is compensated to 5.7142857cm.
+  const expectedPx=4*96/2.54;
+  if(!(Math.abs(measurements.stampWidth-expectedPx)<1 &&
+       Math.abs(measurements.stampHeight-expectedPx)<1))
+   throw new Error(fixture.name+' STAMP_NOT_PHYSICAL_4CM: '+
      JSON.stringify(measurements));
   // The word must be VISIBLE above the stamp image, not hidden behind
   // its white background or displayed as a caption under the circle.

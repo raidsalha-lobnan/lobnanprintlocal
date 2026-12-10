@@ -504,14 +504,21 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
   }, [inventory, searchBarcodeQuery]);
 
   // Direct Add Item via Barcode or Search
-  const handleDirectAdd = (targetItem?: InventoryItem) => {
-    const itemToAdd = targetItem || matchedItem || inventory.find(i => matchItemByBarcode(i, searchBarcodeQuery.trim()) || i.code === searchBarcodeQuery.trim());
+  const handleDirectAdd = (targetItem?: InventoryItem, scannedBarcode?: string) => {
+    const code = (scannedBarcode ?? searchBarcodeQuery).trim();
+    // Resolve the exact decoded barcode before stale autocomplete results.
+    const itemToAdd = targetItem ||
+      (scannedBarcode ? inventory.find(i => matchItemByBarcode(i, code) || i.code === code) : matchedItem) ||
+      inventory.find(i => matchItemByBarcode(i, code) || i.code === code);
     const qty = Math.max(0.01, parseFloat(essentialQty) || 1);
 
     if (itemToAdd) {
       if(isReturnOperation&&!returnAvailability?.available.some(r=>r.itemId===itemToAdd.id&&r.remaining>0)){alert('اختر صنفًا من الفاتورة الأصلية.');return;}
       const preferredPrice = getOperationPrice(itemToAdd).price;
-      const price = isReturnOperation?preferredPrice:essentialPrice ? parseFloat(essentialPrice) || preferredPrice : preferredPrice;
+      // Avoid reusing a manual price from a previous item during fast scans.
+      const allowManualPrice = !scannedBarcode || matchedItem?.id === itemToAdd.id;
+      const price = isReturnOperation ? preferredPrice
+        : allowManualPrice && essentialPrice ? parseFloat(essentialPrice) || preferredPrice : preferredPrice;
       const requiresDimensions = !isReturnOperation&&isSquareMeterUnit(itemToAdd.unit, itemToAdd.unitCalculationType);
 
       setCart(prev => {
@@ -1714,13 +1721,17 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
               <div className="relative">
                 <input
                   ref={barcodeInputRef}
+                  data-pos-barcode-input="true"
                   type="text"
                   value={searchBarcodeQuery}
                   onChange={e => setSearchBarcodeQuery(e.target.value)}
                   onKeyDown={e => {
-                    if (e.key === 'Enter') {
+                    const code = e.currentTarget.value.trim();
+                    const isExactBarcode = Boolean(code) && inventory.some(i =>
+                      matchItemByBarcode(i, code) || i.code === code);
+                    if (e.key === 'Enter' || (e.key === 'Tab' && isExactBarcode)) {
                       e.preventDefault();
-                      handleDirectAdd();
+                      handleDirectAdd(undefined, isExactBarcode ? code : undefined);
                     }
                   }}
                   placeholder="اسم أو باركود..."
@@ -2834,12 +2845,12 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
           setIsCameraModalOpen(false);
           const found = inventory.find(i => matchItemByBarcode(i, scannedCode) || i.code === scannedCode);
           if (found) {
-            handleDirectAdd(found);
+            handleDirectAdd(found, scannedCode);
           }
         }}
         onScanItem={(scannedItem) => {
           setIsCameraModalOpen(false);
-          handleDirectAdd(scannedItem);
+          handleDirectAdd(scannedItem, scannedItem.barcode || scannedItem.code || scannedItem.id);
         }}
       />
     </div>

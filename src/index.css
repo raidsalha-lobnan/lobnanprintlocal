@@ -537,12 +537,12 @@ textarea::selection {
   .official-stamp,
   .stamp-cm,
   [data-stamp-cm="true"] {
-    width: 3.5cm !important;
-    height: 3.5cm !important;
-    min-width: 3.5cm !important;
-    min-height: 3.5cm !important;
-    max-width: 3.5cm !important;
-    max-height: 3.5cm !important;
+    width: 4cm !important;
+    height: 4cm !important;
+    min-width: 4cm !important;
+    min-height: 4cm !important;
+    max-width: 4cm !important;
+    max-height: 4cm !important;
     border-radius: 50% !important;
     mix-blend-mode: normal !important;
     filter: none !important;
@@ -558,10 +558,10 @@ textarea::selection {
   .official-stamp img,
   .stamp-cm img,
   [data-stamp-cm="true"] img {
-    width: 3.5cm !important;
-    height: 3.5cm !important;
-    max-width: 3.5cm !important;
-    max-height: 3.5cm !important;
+    width: 4cm !important;
+    height: 4cm !important;
+    max-width: 4cm !important;
+    max-height: 4cm !important;
     object-fit: contain !important;
     border-radius: 50% !important;
     mix-blend-mode: normal !important;
@@ -2662,8 +2662,8 @@ div.a4-notes-box {
     border: 0 !important;
   }
   .receipt-a5-copy .receipt-a5-signature-grid {
-    min-height: 34mm !important;
-    height: 34mm !important;
+    min-height: 42mm !important;
+    height: 42mm !important;
     font-size: 13px !important;
   }
   .receipt-a5-copy .receipt-a5-signature-label {
@@ -2671,7 +2671,7 @@ div.a4-notes-box {
     font-size: 13px !important;
   }
   .receipt-a5-copy .receipt-a5-hand-stamp {
-    height: 34mm !important;
+    height: 42mm !important;
   }
   .receipt-a5-copy .receipt-a5-hand-stamp-label {
     top: 10mm !important;
@@ -3205,10 +3205,14 @@ div.a4-notes-box {
 .invoice-a5-template .invoice-print-table td{overflow-wrap:anywhere;}
 .invoice-a5-template .invoice-empty-z {right:6%;width:94%;}
 .invoice-a5-template .invoice-a5-signatures > div {margin-top:12px!important;padding-top:12px!important;}
+/* A5 custom template is zoomed to 70%. Compensate so the actual printed
+   stamp remains exactly 40 mm in both the preview and the printed PDF. */
 .invoice-a5-template .official-stamp,
 .invoice-a5-template .official-stamp img {
-  width:3.5cm!important;height:3.5cm!important;min-width:3.5cm!important;min-height:3.5cm!important;
-  max-width:3.5cm!important;max-height:3.5cm!important;filter:none!important;
+  width:5.7142857cm!important;height:5.7142857cm!important;
+  min-width:5.7142857cm!important;min-height:5.7142857cm!important;
+  max-width:5.7142857cm!important;max-height:5.7142857cm!important;
+  filter:none!important;
   mix-blend-mode:normal!important;opacity:1!important;
 }
 @media print {
@@ -3512,7 +3516,7 @@ div.a4-notes-box {
 }
 .sales-invoice-page .sales-invoice-stamp {
   position: relative;
-  min-height: 3.9cm;
+  min-height: 4cm;
   justify-content: center;
   gap: 0;
   isolation: isolate;
@@ -4210,9 +4214,20 @@ div.a4-notes-box {
 .invoice-preview-a4 .invoice-a4-sheet.invoice-a4-part > .invoice-a4-end > * + * {
   margin-top: 0 !important;
 }
+/* Sales invoice template only: actual item rows retain their natural height.
+   Never distribute unused page height into real rows or append blank rows. */
 .sales-invoice-page .sales-invoice-items {
-  flex: 1 1 auto;
+  flex: 0 0 auto;
+  height: auto;
   min-height: 0;
+  align-self: stretch;
+}
+.sales-invoice-page .sales-invoice-items tbody tr {
+  height: auto;
+}
+.sales-invoice-page .sales-invoice-items tbody td {
+  height: auto;
+  vertical-align: middle;
 }
 .sales-invoice-page .sales-invoice-payment-area {
   flex: none;
@@ -4254,4 +4269,66 @@ div.a4-notes-box {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
+}
+
+/* Financial statements - a single white full-width note row between
+   the shaded document header and any item table (screen, print, PDF). */
+.report-table tbody > tr.statement-detail-line,
+.report-table tbody > tr.statement-detail-line > td {
+  background: #ffffff !important;
+  color: #20334f !important;
+  -webkit-text-fill-color: #20334f !important;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+.report-table tbody > tr.statement-detail-line > td {
+  border-top: 1px solid #9db3ca !important;
+  border-bottom: 1px solid #9db3ca !important;
+  border-left: 1px solid #9db3ca !important;
+  border-right: 1px solid #9db3ca !important;
+  padding: 3px 6px !important;
+  vertical-align: middle !important;
+}
+.report-table .statement-single-line-details {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 15px;
+  line-height: 1.25;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  direction: rtl;
+  font-family: inherit;
+  font-weight: 500;
+}
+.report-table .statement-single-line-text {
+  display: inline-block;
+  width: max-content;
+  max-width: none;
+  vertical-align: middle;
+  direction: rtl;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.25;
+  transform-origin: right center;
+}
+.report-table tbody > tr.statement-receipt-discount-row,
+.report-table tbody > tr.statement-receipt-discount-row > td {
+  background: var(--report-heading-bg) !important;
+  color: var(--report-heading-ink) !important;
+  border-color: #9db3ca !important;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+  break-inside: avoid !important;
+}
+
+/* Give single-line Arabic marks a little vertical breathing room, without
+   allowing the note to wrap or widen the statement table. */
+.report-table .statement-single-line-details {
+  min-height: 20px;
+  padding-block: 2px;
+  box-sizing: border-box;
 }

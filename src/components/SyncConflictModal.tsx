@@ -254,6 +254,23 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
     }
   };
 
+  const handleRetryCounterpartySettlement = async (commandId: string) => {
+    if (!unifiedRepository || !window.confirm(
+      'ستتم إعادة إرسال أمر التصحيح المالي الأصلي بنفس معرّفه ومبالغه، دون إعادة إنشاء الفاتورة أو تغيير رقمها.\n' +
+      'تأكد من تحديث السيرفر وإغلاق أي فاتورة قديمة مفتوحة على جهاز آخر. هل تتابع؟'
+    )) return;
+    setIsLoading(true);
+    setFeedback(null);
+    try {
+      await unifiedRepository.getLocalDb().retryRejectedCounterpartySettlementRevision(commandId);
+      unifiedRepository.requestSync();
+      setFeedback('أُعيد طلب التصحيح الأصلي إلى طابور المزامنة دون تكرار الفاتورة. الاعتماد النهائي ينتظر تأكيد PostgreSQL.');
+      await loadData();
+    } catch (error) {
+      setFeedback('بقي الأمر محفوظًا ولم يُعد إرساله: ' + String(error));
+    } finally { setIsLoading(false); }
+  };
+
   const handleAutoRenumberInvoice = async (commandId: string) => {
     if (!unifiedRepository) return;
     setIsLoading(true);
@@ -568,6 +585,18 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
                               <span>معاينة</span>
                             </button>
 
+                            {cmd.invoiceRevision && cmd.status === 'rejected' &&
+                              /(NON_CUSTOMER_INVOICE_PAYMENT_REQUIRES_COUNTERPARTY_SETTLEMENT|ATOMIC_POS_GENERAL_LEDGER_ACCOUNT_MISSING_OR_DUPLICATED)/.test(String(cmd.error || '')) && (
+                              <button
+                                type="button"
+                                onClick={() => handleRetryCounterpartySettlement(cmd.id)}
+                                disabled={isLoading}
+                                className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-600 text-xs text-white font-bold disabled:opacity-50"
+                                title="إعادة إرسال أمر التصحيح الأصلي بعد تحديث السيرفر، دون إنشاء فاتورة جديدة"
+                              >
+                                إعادة إرسال التصحيح المحاسبي الأصلي
+                              </button>
+                            )}
                             {classifyQueueSafety(cmd).allowRetry && (
                               <button
                                 onClick={() => handleRetry(cmd.id)}
