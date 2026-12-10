@@ -76,6 +76,15 @@ export async function flushActiveDraft(key:string):Promise<void>{
  while(pending.has(key))await pending.get(key);
  if(failures.has(key))throw failures.get(key);
 }
+/** Wait for the write that was already queued at the start of the operation.
+ * Unlike flushActiveDraft(), this cannot starve if an open cashier keeps
+ * adding new autosave checkpoints to the same key.
+ */
+export async function flushActiveDraftSnapshot(key:string):Promise<void>{
+ const checkpoint=pending.get(key);
+ if(checkpoint)await checkpoint;
+ if(failures.has(key))throw failures.get(key);
+}
 export function activeDraftNeedsAttention(key?:string){
  return key?pending.has(key)||failures.has(key):pending.size>0||failures.size>0;
 }
