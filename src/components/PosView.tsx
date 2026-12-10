@@ -4312,7 +4312,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                     const candidate = draftRestoreCandidate;
                     const latest = activeDraftStorage.getItem(candidate.key);
                     if (latest !== candidate.raw) throw new Error('RECOVERY_DRAFT_CHANGED');
-                    const incoming = JSON.parse(latest);
+                    const incoming = JSON.parse(latest || '');
                     if (!isRestorableCashierDraft(incoming, ownerId) ||
                         incoming.editingInvoiceId ||
                         (incoming.draftId && incoming.draftId === draftIdRef.current)) {
