@@ -13,7 +13,7 @@ import { DateInput } from '../components/common/DateInput';
 import { posDraftStorageKey } from '../utils/posDraftStorageKey';
 import {POS_LEAVE_INTENT_EVENT,type PosLeaveIntentDetail} from '../utils/posLeaveNavigation';
 import {PosLeaveDialog} from './pos/PosLeaveDialog';
-import { findRecoverableCashierDrafts, discardRecoverableCashierDraft } from '../utils/posDraftRecovery';
+import { findRecoverableCashierDrafts, discardRecoverableCashierDraft, isRestorableCashierDraft } from '../utils/posDraftRecovery';
 import { useAccounting } from '../context/AccountingContext';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { MobilePosView } from './pos/MobilePosView';
@@ -474,6 +474,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   // remain in localStorage. Offer read-only discovery, never auto-replay them.
   const [recoverableDrafts, setRecoverableDrafts] = useState(() =>
     findRecoverableCashierDrafts(activeDraftStorage, ownerId, POS_FULL_DRAFT_KEY, draftIdRef.current));
+  const [draftRestoreCandidate, setDraftRestoreCandidate] = useState<(typeof recoverableDrafts)[number] | null>(null);
+  const [draftRestoreBusy, setDraftRestoreBusy] = useState(false);
   const [leaveTargetTab,setLeaveTargetTab] = useState<string|null>(null);
   const [leaveBusy,setLeaveBusy] = useState(false);
   const leaveApprovedRef = useRef(false);
@@ -2174,7 +2176,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   }, [effectivePricingCustomerId, effectivePricingCustomerObj, applyCustomerPricingToLines, tableLines.length, editingPosInvoiceId]);
 
   // All cashier overlays share the same focus and scanner lifecycle.
-  const cashierOverlayOpen=Boolean(selectedInvoiceForPrint || leaveTargetTab || newInvoiceConfirmation || partyDialog ||
+  const cashierOverlayOpen=Boolean(selectedInvoiceForPrint || leaveTargetTab || newInvoiceConfirmation || draftRestoreCandidate || partyDialog ||
     isQuickAddOpen || isDraftQueueOpen || isItemSearchOpen || isCameraScannerOpen || isInlineCameraOpen || isHeldInvoicesOpen ||
     isInvoicesReviewOpen || isPriceEditOpen || isCustomerLedgerOpen || isSpecialPricesModalOpen || isAddPartyModalOpen ||
     isButtonCustomizerOpen || isLayoutDesignerOpen || isDeletedInvoicesOpen || isAuditLogModalOpen ||
@@ -4259,29 +4261,12 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
             <div key={candidate.key} className="inline-flex items-center gap-1">
             <button type="button"
               className="rounded border border-amber-600 bg-white px-2 py-1 font-bold hover:bg-amber-100"
-              onClick={async () => {
-                if (posSaveUiInFlightRef.current) {
+              onClick={() => {
+                if (posSaveUiInFlightRef.current || heldOperationRef.current) {
                   alert('انتظر اكتمال الحفظ المحلي الحالي أولاً.');
                   return;
                 }
-                if (!window.confirm('استعادة المسودة: ' + candidate.itemPreview +
-                  '؟ قد تكون المسودة مفتوحة في تبويب آخر. راجع سجل الفواتير قبل إعادة حفظها لتجنب التكرار.')) return;
-                try {
-                  const active = activeDraftStorage.getItem(POS_FULL_DRAFT_KEY);
-                  if (active && active !== candidate.raw) {
-                    const previous = JSON.parse(active);
-                    if (previous?.tableLines?.some((line: PosTableLine) =>
-                      !!line.itemName?.trim()) || previous?.invoiceNotes?.trim()) {
-                      activeDraftStorage.setItem(
-                        'pos_active_full_draft:' + ownerId + ':backup-' + crypto.randomUUID(), active);
-                    }
-                  }
-                  activeDraftStorage.setItem(POS_FULL_DRAFT_KEY, candidate.raw);
-                  await flushActiveDraft(POS_FULL_DRAFT_KEY);
-                  window.location.reload();
-                } catch {
-                  alert('تعذرت استعادة المسودة. لم نغيّر الفاتورة المعتمدة؛ لا تمسح بيانات المتصفح.');
-                }
+                setDraftRestoreCandidate(candidate);
               }}>
               استعادة: {candidate.itemPreview} ({new Date(candidate.timestamp || Date.now()).toLocaleDateString('ar-EG')})
             </button>
@@ -4305,6 +4290,66 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
               }}>حذف المسودة</button>
             </div>
           ))}
+        </div>
+      )}
+      {draftRestoreCandidate && (
+        <div className="fixed inset-0 z-[660] flex items-center justify-center bg-slate-950/60 p-3 print:hidden" dir="rtl">
+          <div role="dialog" aria-modal="true" aria-labelledby="pos-draft-restore-title"
+            className="w-full max-w-lg rounded-xl border border-amber-300 bg-white p-5 text-slate-900 shadow-2xl">
+            <h2 id="pos-draft-restore-title" className="mb-2 text-lg font-extrabold">استعادة مسودة الكاشير</h2>
+            <p className="mb-3 text-sm">هل تريد فتح المسودة: <strong>{draftRestoreCandidate.itemPreview}</strong>؟</p>
+            <p className="mb-4 text-sm text-amber-900">سيتم الاحتفاظ بنسخة من مدخلات الشاشة الحالية قبل الاستبدال. تأكد أن هذه المسودة ليست مفتوحة في تبويب آخر ولم يتم اعتمادها بالفعل، لتجنب إنشاء فاتورة مكررة.</p>
+            <div className="flex gap-2">
+              <button type="button" disabled={draftRestoreBusy} className="flex-1 rounded-lg bg-emerald-700 px-3 py-2 font-bold text-white disabled:opacity-50"
+                onClick={async () => {
+                  if (draftRestoreBusy) return;
+                  if (posSaveUiInFlightRef.current || heldOperationRef.current) {
+                    alert('انتظر اكتمال الحفظ الحالي قبل الاستعادة.');
+                    return;
+                  }
+                  setDraftRestoreBusy(true);
+                  try {
+                    const candidate = draftRestoreCandidate;
+                    const latest = activeDraftStorage.getItem(candidate.key);
+                    if (latest !== candidate.raw) throw new Error('RECOVERY_DRAFT_CHANGED');
+                    const incoming = JSON.parse(latest);
+                    if (!isRestorableCashierDraft(incoming, ownerId) ||
+                        incoming.editingInvoiceId ||
+                        (incoming.draftId && incoming.draftId === draftIdRef.current)) {
+                      throw new Error('RECOVERY_DRAFT_INVALID');
+                    }
+                    // Finish any earlier queued write before replacing the active checkpoint.
+                    await flushActiveDraft(POS_FULL_DRAFT_KEY);
+                    const active = activeDraftStorage.getItem(POS_FULL_DRAFT_KEY);
+                    if (active && active !== latest) {
+                      const previous = JSON.parse(active);
+                      if (previous?.tableLines?.some((line: PosTableLine) => !!line.itemName?.trim()) ||
+                          previous?.invoiceNotes?.trim()) {
+                        const backupKey = 'pos_active_full_draft:' + ownerId + ':backup-' + crypto.randomUUID();
+                        activeDraftStorage.setItem(backupKey, active);
+                        await flushActiveDraft(backupKey);
+                      }
+                    }
+                    // A confirmed local checkpoint is required before reloading React state.
+                    activeDraftStorage.setItem(POS_FULL_DRAFT_KEY, candidate.raw);
+                    await flushActiveDraft(POS_FULL_DRAFT_KEY);
+                    if (activeDraftStorage.getItem(POS_FULL_DRAFT_KEY) !== candidate.raw) {
+                      throw new Error('RECOVERY_CHECKPOINT_MISMATCH');
+                    }
+                    window.location.reload();
+                  } catch (error) {
+                    console.error('Cashier draft restore failed', error);
+                    alert('تعذّرت استعادة المسودة. قد تكون تغيرت أو لا تطابق بيانات الكاشير. لم تُحذف المسودة الأصلية. لا تمسح بيانات المتصفح.');
+                    setRecoverableDrafts(findRecoverableCashierDrafts(activeDraftStorage, ownerId, POS_FULL_DRAFT_KEY, draftIdRef.current));
+                    setDraftRestoreBusy(false);
+                    setDraftRestoreCandidate(null);
+                  }
+                }}>تأكيد الاستعادة</button>
+              <button type="button" disabled={draftRestoreBusy} className="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-bold disabled:opacity-50"
+                onClick={() => setDraftRestoreCandidate(null)}>إلغاء</button>
+            </div>
+            {draftRestoreBusy && <p role="status" className="mt-2 text-center text-sm">جاري تأكيد حفظ المسودة ثم فتحها…</p>}
+          </div>
         </div>
       )}
       {draftStorageFailed && <div role="alert">تعذّر حفظ المسودة على الجهاز. أبقِ الشاشة مفتوحة حتى يكتمل حفظ الفاتورة.</div>}
