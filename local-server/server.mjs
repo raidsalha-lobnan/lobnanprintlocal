@@ -140,6 +140,9 @@ const telegramReportGateway=new TelegramReportGateway(pool,WORKSPACE);
 const telegramServerReportWorker=new TelegramServerReportWorker(pool,WORKSPACE,telegramReportGateway,ADMIN_USER_ID,driveStorage);
 // New interactive report requests use the centrally authorised PostgreSQL report worker.
 telegramHub.serverReportQueue=true;
+// Committed inbox commands can start immediately; the periodic poll remains a
+// recovery path if the worker was busy or the process restarted mid-request.
+telegramHub.onServerReportQueued=()=>telegramServerReportWorker.pollOnce();
 const telegramServerReportTimer=setInterval(()=>{
  void telegramServerReportWorker.pollOnce().catch(e=>console.error('server reports',e.message));
 },900);
