@@ -228,17 +228,26 @@ export class TelegramMiniPos {
  }
  async bootstrap(initData){
   const auth=await this.session(initData);
-  const rows=await this.pool.query(
-   "SELECT entity,record_id,value FROM sync_records WHERE workspace=$1 AND entity IN ('settings','parties','treasuries','warehouses')",
-   [this.workspace]);
+  // These authenticated read-only bootstrap datasets are independent.
+  // Fetch together to open Telegram cashier/voucher screens with fewer
+  // sequential PostgreSQL round trips; preserve all per-record access checks.
+  const [rows,financialRows,draftRows]=await Promise.all([
+   this.pool.query(
+    "SELECT entity,record_id,value FROM sync_records WHERE workspace=$1 AND entity IN ('settings','parties','treasuries','warehouses')",
+    [this.workspace]),
+   this.pool.query(
+    "SELECT entity,record_id,value FROM sync_records WHERE workspace=$1 AND entity IN ('accounts','employees')",
+    [this.workspace]),
+   this.pool.query(
+    "SELECT draft_id,status,body,invoice_id,updated_at FROM sync_telegram_pos_drafts WHERE workspace=$1 AND telegram_user_id=$2 ORDER BY updated_at DESC LIMIT 8",
+    [this.workspace,auth.telegramUserId])
+  ]);
   const suppliers=rows.rows.filter(r=>r.entity==='parties'&&
     r.value&&['supplier','both'].includes(r.value.type)&&
     auth.access.canRead('parties',r.value,r.record_id))
    .map(r=>({id:r.record_id,name:r.value.name,code:r.value.code,
      phone:r.value.phone||'',balance:r.value.balance||0})).sort((a,b)=>Number(b.id==='pt-cash-supplier')-Number(a.id==='pt-cash-supplier')||String(a.code||'').localeCompare(String(b.code||''),'en',{numeric:true}));
-  const financialRows=await this.pool.query(
-   "SELECT entity,record_id,value FROM sync_records WHERE workspace=$1 AND entity IN ('accounts','employees')",
-   [this.workspace]);
+
   const expenseAccounts=financialRows.rows.filter(r=>r.entity==='accounts'&&r.value&&
     r.value.type==='expense'&&String(r.value.code||'').startsWith('5')&&
     auth.access.canRead('accounts',r.value,r.record_id))
@@ -266,9 +275,7 @@ export class TelegramMiniPos {
     r.value&&r.value._deleted!==true&&auth.access.canRead('warehouses',r.value,r.record_id))
    .map(r=>({id:r.record_id,name:r.value.name||'الرئيسي'}));
   const settings=rows.rows.find(r=>r.entity==='settings'&&['global','workspace-settings'].includes(r.record_id))?.value||{};
-  const draftRows=await this.pool.query(
-   "SELECT draft_id,status,body,invoice_id,updated_at FROM sync_telegram_pos_drafts WHERE workspace=$1 AND telegram_user_id=$2 ORDER BY updated_at DESC LIMIT 8",
-   [this.workspace,auth.telegramUserId]);
+
   return {ok:true,linked:true,linkExpires:false,appUserId:auth.user.id,telegramUserId:auth.telegramUserId,displayName:auth.user.name||auth.name,
    parties,subCustomers,suppliers,employees,expenseAccounts,treasuries,warehouses,
    revisionKinds:miniRevisionCapabilities(auth.access),
