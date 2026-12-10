@@ -1,6 +1,8 @@
 package com.lobnanprint.barcodescanner;
 
 import android.Manifest;
+import com.google.zxing.integration.android.IntentIntegrator;
+import com.google.zxing.integration.android.IntentResult;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
@@ -115,7 +117,7 @@ public final class ScannerActivity extends Activity {
                     WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
             }
             layout.setOnApplyWindowInsetsListener((view,insets)->{
-                Insets safe=insets.getInsets(
+                Insets safe=insets.getInsetsIgnoringVisibility(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 Insets keyboard=insets.getInsets(WindowInsets.Type.ime());
                 // Honor both gesture/3-button navigation and an open keyboard.
@@ -151,9 +153,14 @@ public final class ScannerActivity extends Activity {
         change.setOnClickListener(v -> showUrlChooser());
         toolbar.addView(change);
 
-        Button paste = toolbarButton("لصق QR");
-        paste.setOnClickListener(v -> pastePairingLink());
-        toolbar.addView(paste);
+        Button scan = toolbarButton("مسح رمز الكاشير");
+        scan.setOnClickListener(v -> new IntentIntegrator(this)
+            .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+            .setPrompt("وجّه الكاميرا نحو رمز الربط الظاهر على الكاشير")
+            .setOrientationLocked(false)
+            .setBeepEnabled(false)
+            .initiateScan());
+        toolbar.addView(scan);
 
         Button reload = toolbarButton("تحديث");
         reload.setOnClickListener(v -> browser.reload());
@@ -366,6 +373,7 @@ public final class ScannerActivity extends Activity {
             .setMessage("يمكن استخدام نطاق جديد بعد فحص صفحة الماسح والتأكيد. استخدم رابط QR لإعادة الاقتران.")
             .setView(text).setPositiveButton("تحقق وافتح",
                 (dialog,button)->requestScannerUrl(text.getText().toString()))
+            .setNeutralButton("لصق رابط الربط",(dialog,button)->pastePairingLink())
             .setNegativeButton("إلغاء",null).show();
     }
 
@@ -379,7 +387,10 @@ public final class ScannerActivity extends Activity {
         String destinationOrigin=pageOrigin(valid);
         if(destinationOrigin.equals(approvedOrigin)) {
             preferences.edit().putString("mobile_view_mode","scanner").apply();
-            browser.loadUrl(valid);
+            // A fragment-only navigation would keep the previous pairing session in memory.
+            Uri target=Uri.parse(valid);
+            browser.loadUrl(target.getEncodedFragment()==null ? valid :
+                target.buildUpon().appendQueryParameter("launch",java.util.UUID.randomUUID().toString()).build().toString());
             return;
         }
         new AlertDialog.Builder(this)
@@ -458,6 +469,24 @@ public final class ScannerActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
+        IntentResult scan=IntentIntegrator.parseActivityResult(requestCode,resultCode,data);
+        if(scan!=null){
+            String raw=scan.getContents();
+            if(raw==null)return;
+            String url=acceptableScannerUrl(raw);
+            String fragment=url==null ? null : Uri.parse(url).getEncodedFragment();
+            if(fragment!=null){
+                Uri parameters=Uri.parse("https://scanner.invalid/?"+fragment);
+                String pair=parameters.getQueryParameter("pair");
+                String api=parameters.getQueryParameter("api");
+                if(pair!=null&&!pair.isEmpty()&&api!=null&&api.startsWith("https://")){
+                    requestScannerUrl(url);
+                    return;
+                }
+            }
+            Toast.makeText(this,"امسح رمز ربط الهاتف من شاشة الكاشير.",Toast.LENGTH_LONG).show();
+            return;
+        }
         if(requestCode==FILE_PICKER_REQUEST){
             ValueCallback<Uri[]> callback=filePickerCallback;
             filePickerCallback=null;
