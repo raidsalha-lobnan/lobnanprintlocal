@@ -46,8 +46,8 @@ const readPair=()=>{
 const originalPair=readPair();
 // Official production APK is NOT published until private release signing is configured.
 // This verified GitHub prerelease is a separate debug/test Android package.
-const ANDROID_TEST_APK_NAME='LobnanScanner-Android-TEST-1.0.1.apk';
-const ANDROID_TEST_APK_URL='https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/download/scanner-android-test-v1.0.1/'+ANDROID_TEST_APK_NAME;
+const ANDROID_TEST_APK_NAME='LobnanScanner-Android-TEST-1.0.2.apk';
+const ANDROID_TEST_APK_URL='https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/download/scanner-android-test-v1.0.2/'+ANDROID_TEST_APK_NAME;
 const initialTrust=readPhoneTrust();
 const bridgeHeaders=(api:string):HeadersInit=>({
   'Content-Type':'application/json',
@@ -602,7 +602,7 @@ function RemoteScanner(){
           {installed?'✓ الماسح مثبت':'⬇ تثبيت الماسح على الهاتف'}
         </button>}
       <small>{androidTestApkUrl?
-        'نسخة اختبار 1.0.1، ليست للاستخدام مع فواتير حقيقية. إذا كانت 1.0.0 مثبتة، راجع القراءات المعلقة قبل حذفها وإعادة اقتران الهاتف.':
+        'نسخة اختبار 1.0.2 تتضمن زر فحص تحديث التطبيق، لكنها ليست نسخة إنتاج رسمية. تأكد من إرسال القراءات المعلقة قبل تغيير نسخة الاختبار.':
         'ثبّته مرة واحدة وافتحه من الشاشة الرئيسية؛ الاتصال يعود تلقائيًا عند توفر الكاشير.'}</small>
     </div>
     {installHelpOpen&&<div className="remote-install-overlay" onMouseDown={event=>{
