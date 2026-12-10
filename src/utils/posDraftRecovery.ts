@@ -8,6 +8,21 @@ export interface RecoverableCashierDraft {
   draftId: string;
   itemPreview: string;
 }
+/** Keep discovery and restoration aligned with the cashier's startup rehydration.
+ * A visible recovery candidate must have a complete, owner-scoped editable form.
+ */
+export function isRestorableCashierDraft(candidate: unknown, ownerId: string): boolean {
+  if (!ownerId || !candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return false;
+  const draft = candidate as Record<string, unknown>;
+  if (draft.ownerId !== ownerId || !Array.isArray(draft.tableLines) || draft.tableLines.length === 0) return false;
+  if (draft.editingInvoiceId && !draft.editingSignature) return false;
+  return draft.tableLines.every((line: unknown) => {
+    if (!line || typeof line !== 'object' || Array.isArray(line)) return false;
+    const item = line as Record<string, unknown>;
+    return typeof item.id === 'string' && typeof item.itemName === 'string';
+  });
+}
+
 export function findRecoverableCashierDrafts(
   storage: Pick<Storage, 'length' | 'key' | 'getItem'>,
   ownerId: string,
@@ -25,9 +40,8 @@ export function findRecoverableCashierDrafts(
       if (!raw) continue;
       let candidate: any;
       try { candidate = JSON.parse(raw); } catch { continue; }
-      if (!candidate || candidate.ownerId !== ownerId ||
-          (activeDraftId && candidate.draftId === activeDraftId) ||
-          !Array.isArray(candidate.tableLines)) continue;
+      if (!isRestorableCashierDraft(candidate, ownerId) ||
+          (activeDraftId && candidate.draftId === activeDraftId)) continue;
       const names = candidate.tableLines
         .filter((line: any) => line && typeof line.itemName === 'string' &&
           line.itemName.trim())
