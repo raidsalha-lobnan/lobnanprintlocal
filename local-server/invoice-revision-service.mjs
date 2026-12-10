@@ -10,6 +10,8 @@ import {isPhysical,isDelivery,minor,invoiceAmounts} from './invoice-revision-led
 import {validateProposedInvoice} from './invoice-revision-arithmetic.mjs';
 import {proveInvoiceOnlyPartyBalance} from './invoice-party-balance.mjs';
 import {buildVerifiedInvoiceDeletionPayments} from './invoice-deletion-payments.mjs';
+import {validateInvoiceCounterparty} from './invoice-counterparty.mjs';
+import {normalizeInvoicePaymentStatus} from './invoice-revision-tender-routing.mjs';
 
 /**
  * Authenticated server-side invoice correction. There are no client-provided
@@ -83,6 +85,16 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
   if(invoice.id!==request.invoiceId||proposed.id!==invoice.id||
      proposed.invoiceNumber!==invoice.invoiceNumber)
    throw new InputError('INVOICE_REVISION_IDENTITY_IMMUTABLE',422);
+  // A client may preserve the old 'credit' badge even after changing the
+  // actual receipt to paid-by-wallet. The server derives the authoritative
+  // status from amounts and tender allocation, not this stale UI flag.
+  const tenderChanged=!deleteConfirmed&&[
+   'paidAmount','basePaidAmount','cashPaidAmount','bankPaidAmount',
+   'cashBaseAmount','bankBaseAmount','paymentMethod',
+   'cashTreasuryCode','bankTreasuryCode','treasuryAccountCode'
+  ].some(field=>JSON.stringify(invoice[field]??null)!==JSON.stringify(proposed[field]??null));
+  if(tenderChanged&&invoice.workflowStatus!=='quotation')
+   proposed=normalizeInvoicePaymentStatus(proposed);
   // Crossing the quotation/sale boundary is not a descriptive amendment.
   // Require a separate verified posting/reversal workflow, never hide a posted sale.
   if((invoice.workflowStatus==='quotation')!==(proposed.workflowStatus==='quotation'))
@@ -298,11 +310,37 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
    ((inv.employeeId&&inv.employeeId===inv.customerId)||
     /^emp-/.test(inv.customerId||'')?'employee':'customer');
   const originalType=counterpartyType(invoice),nextType=counterpartyType(proposed);
-  // Employee and supplier settlement requires the dedicated counterparty
-  // payment workflow. Never generate a customer receipt against account 1201.
-  if(!deleteConfirmed&&(originalType!=='customer'||nextType!=='customer')&&
-      Object.keys(plan.paymentDeltas||{}).length>0)
-   throw new InputError('NON_CUSTOMER_INVOICE_PAYMENT_REQUIRES_COUNTERPARTY_SETTLEMENT',409);
+  // A posted sale may be corrected from/to a customer, supplier or employee.
+  // Never infer the new legal counterparty from a display name: verify its
+  // immutable identity against the authoritative PostgreSQL directory.
+  // Existing historical identities are established by the verified ledger;
+  // they are not rewritten or fabricated by this check.
+  const originalCounterpartyId=invoice.counterpartyId||invoice.customerId;
+  const proposedCounterpartyId=proposed.counterpartyId||proposed.customerId;
+  if(!deleteConfirmed&&
+     (originalType!==nextType||originalCounterpartyId!==proposedCounterpartyId)){
+    await validateInvoiceCounterparty(client,workspace,{
+     ...proposed,counterpartyType:nextType
+    });
+  }
+  // Payment deltas for all three types are accepted ONLY after verifying the
+  // original sales ledger and the actual source/target treasury records. The
+  // correction builder posts an explicit counterparty transfer (when required)
+  // and an independent receipt/reversal, never a second sales invoice.
+  // Reversing an already-posted cash/bank receipt must be a deliberate,
+  // attributable correction: no silent bank withdrawal just because a box
+  // was changed from "paid" to "credit" in the editor.
+  const decreasesPostedReceipt=Object.values(plan.paymentDeltas||{}).some(v=>v<0);
+  if(decreasesPostedReceipt){
+   const evidence=proposed.revisionSettlementEvidence;
+   const validReason=typeof evidence?.reason==='string'&&
+    evidence.reason.trim().length>=12&&evidence.reason.length<=1000;
+   const validDate=typeof evidence?.confirmedAt==='string'&&
+    /^\d{4}-\d{2}-\d{2}T/.test(evidence.confirmedAt)&&
+    Number.isFinite(Date.parse(evidence.confirmedAt));
+   if(evidence?.kind!=='operator_verified_correction'||!validReason||!validDate)
+    throw new InputError('INVOICE_REVISION_SETTLEMENT_REVERSAL_REQUIRES_EVIDENCE',422);
+  }
   // Employee receivables are computed by the employee subledger. Never
   // create fictitious employee rows inside 'parties'.
   if(!legacyRecovery){

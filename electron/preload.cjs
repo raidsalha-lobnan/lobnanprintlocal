@@ -20,6 +20,17 @@ contextBridge.exposeInMainWorld('electronAPI',{
   return ()=>ipcRenderer.removeListener('lobnan:window-state',listener);
  },
  openDisplaySettings:()=>ipcRenderer.invoke('lobnan:display-menu'),
+ listCustomerDisplays:()=>ipcRenderer.invoke('lobnan:customer-display-list'),
+ getCustomerDisplayStatus:()=>ipcRenderer.invoke('lobnan:customer-display-status'),
+ openCustomerDisplay:options=>ipcRenderer.invoke('lobnan:customer-display-open',options),
+ updateCustomerDisplay:values=>ipcRenderer.invoke('lobnan:customer-display-update',values),
+ closeCustomerDisplay:()=>ipcRenderer.invoke('lobnan:customer-display-close'),
+ onCustomerDisplayState:(handler)=>{
+  if(typeof handler!=='function')throw Error('CUSTOMER_DISPLAY_INVALID_LISTENER');
+  const listener=(_event,status)=>handler(status);
+  ipcRenderer.on('lobnan:customer-display-state',listener);
+  return ()=>ipcRenderer.removeListener('lobnan:customer-display-state',listener);
+ },
  driveReconnectCapability:()=>ipcRenderer.invoke('lobnan:drive-reconnect-capability'),
  startDriveReconnect:(token,email)=>ipcRenderer.invoke('lobnan:drive-reconnect-start',token,email),
  googleOwnerDriveCapability:()=>ipcRenderer.invoke('lobnan:google-owner-direct-capability'),

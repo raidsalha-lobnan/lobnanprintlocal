@@ -11,6 +11,7 @@ const {createDesktopUpdateService}=require('./update-manager.cjs');
 const {downloadDifferential}=require('./differential-update.cjs');
 const {OwnerGoogleDesktopGrant}=require('./google-drive-owner-native.cjs');
 const GOOGLE_DESKTOP_PUBLIC_CLIENT_ID=require('./owner-google-public-client.cjs');
+const {registerCustomerDisplayIpc}=require('./customer-display.cjs');
 
 const API_ORIGIN='https://lobnan-api.shares.zrok.io';
 const MAX_API_BYTES=48*1024*1024;
@@ -86,6 +87,7 @@ function trusted(event){
 const {savePdfToDownloads}=require('./pdf-download.cjs');
 const reportPrintWindows=new Map();
 function registerIpc(){
+ registerCustomerDisplayIpc({ipcMain,trusted,getMainWindow:()=>mainWindow});
  let generatingReportPdf=false;
  // OS-encrypted per-device Google grant. No server refresh token is copied.
  const ownerDriveGrant=new OwnerGoogleDesktopGrant({

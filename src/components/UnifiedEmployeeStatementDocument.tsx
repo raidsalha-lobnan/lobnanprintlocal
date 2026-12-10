@@ -64,7 +64,7 @@ export const UnifiedEmployeeStatementDocument: React.FC<Props> = ({
         </div>
 
         <div className="border border-slate-400 rounded-md overflow-x-auto shadow-2xs min-h-0 bg-white print:block print:overflow-visible print:border-none print:shadow-none">
-          <table className="w-full text-right report-table border-collapse">
+          <table data-employee-statement="true" className="w-full text-right report-table border-collapse">
             <thead>
               <tr className="bg-slate-800 text-white font-bold border-b border-slate-900 print:bg-slate-200 print:text-slate-900">
                 <th className="w-8 min-w-8 text-center border-l border-slate-600 print:border-slate-400">م</th>

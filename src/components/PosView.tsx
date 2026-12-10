@@ -34,6 +34,8 @@ import { ItemSearchModal } from './pos/ItemSearchModal';
 import { QuickAddPartyModal } from './pos/QuickAddPartyModal';
 import { QuickAddItemModal } from './pos/QuickAddItemModal';
 import { ItemAutocompleteInput } from './pos/ItemAutocompleteInput';
+import { PosLineThumbnailGallery } from './pos/PosLineThumbnailGallery';
+import { PosCustomerPricePanel } from './pos/PosCustomerPricePanel';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
 import { AutocompleteCombobox, ComboboxOption } from './common/AutocompleteCombobox';
 import { PosFavoritesSidebar } from './pos/PosFavoritesSidebar';
@@ -811,6 +813,13 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     return savedPosDraft.activeRowId || null;
   });
   const [activeLineForAttachments, setActiveLineForAttachments] = useState<PosTableLine | null>(null);
+  const [closedGalleryLineId, setClosedGalleryLineId] = useState<string | null>(null);
+  const galleryLine = tableLines.find(line => line.id === activeRowId);
+  const galleryImages = useMemo(
+    () => parseThumbnails(galleryLine?.imageThumbnail).filter((image): image is string => typeof image === 'string' && image.trim().length > 0),
+    [galleryLine?.imageThumbnail]
+  );
+  useEffect(() => { setClosedGalleryLineId(null); }, [activeRowId]);
 
   // 1. Cash Payment State (المبلغ، العملة، سعر الصرف، الصندوق)
   const [cashAmountInput, setCashAmountInput] = useState<string>(() => {
@@ -4271,7 +4280,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       
       {!posLayoutConfig.showCustomerHeader&&<div className="absolute top-1 left-1 z-20"><CashierOperationButton mode={operation} onCycle={()=>void cycleCashierOperation()} disabled={isPostingCloudInvoice||heldBusy}/>{isReturnOperation&&<select aria-label="الفاتورة الأصلية" className="max-w-[230px] shrink-0 rounded border bg-white p-1" value={returnSourceId} onChange={e=>selectReturnSource(e.target.value)}><option value="">اختر الفاتورة الأصلية</option>{returnSources.map(r=><option key={r.id} value={r.id}>{r.invoiceNumber} — {'customerName' in r?r.customerName:r.supplierName}</option>)}</select>}</div>}
       {/* شاشة رقمية للإجمالي */}
-      <DraggableDigitalDisplay amount={calculatedTotalAmount} />
+      {/* Price display is integrated in the invoice header instead of floating over inputs. */}
 
       {/* تنبيه: الصنف غير موجود */}
       {barcodeNotFoundAlert && (
@@ -4637,7 +4646,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
               </button>
             </div>
           )}
-          {/* Main Top Header System Strip (أعلى شاشة الكاشير): الفرع | المستخدم | رقم الفاتورة | التاريخ | حالة الفاتورة */}
+          <div className="flex flex-col xl:flex-row gap-2 items-stretch w-full min-w-0">`n          <div className="flex-1 min-w-0">`n          {/* Main Top Header System Strip (أعلى شاشة الكاشير): الفرع | المستخدم | رقم الفاتورة | التاريخ | حالة الفاتورة */}
           <div className="bg-white/90 border border-slate-300 rounded-lg p-1 mb-1 shadow-2xs w-full min-w-0">
             <div className="flex flex-nowrap items-center justify-start gap-1 text-xs w-full min-w-0 overflow-x-auto pb-0.5">
               
@@ -5211,6 +5220,12 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
             )}
           </div>
         )}
+          </div>
+          <aside className="w-full xl:w-[260px] 2xl:w-[300px] shrink-0 self-stretch min-h-[138px]">
+            <PosCustomerPricePanel amount={calculatedTotalAmount} currency={selectedCurrencyCode}
+              brandName={settings.businessName || 'مطبعة ومكتبة لبنان'} lines={tableLines} />
+          </aside>
+          </div>
       </div>
       )}
 
@@ -5494,7 +5509,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                   return (
                     <tr
                       key={`pos-line-${line.id || idx}-${idx}`}
-                      onClick={() => setActiveRowId(line.id)}
+                      onClick={() => { setActiveRowId(line.id); setClosedGalleryLineId(null); }}
                       className={`transition-colors ${
                         isActive ? 'bg-[#ebf4ff] font-semibold active-row' : 'hover:bg-slate-50'
                       }`}
@@ -6118,6 +6133,16 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
               <span>اضغط هنا لإضافة صنف جديد إلى جدول الفاتورة</span>
             </div>
           </div>
+
+          {/* Show a read-only gallery only while a line with thumbnail images is selected. */}
+          {galleryLine && galleryImages.length > 0 && closedGalleryLineId !== galleryLine.id && (
+            <PosLineThumbnailGallery
+              key={galleryLine.id}
+              itemName={galleryLine.itemName}
+              images={galleryImages}
+              onClose={() => setClosedGalleryLineId(galleryLine.id)}
+            />
+          )}
 
           {/* Table Summary Footer: عدد الأصناف - إجمالي القطع - الإجمالي - الخصم - الإضافي - الضريبة - المدفوع - المتبقي - سطر جديد */}
           {posLayoutConfig.showTableStatsFooter && (
