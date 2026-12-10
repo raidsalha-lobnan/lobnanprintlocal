@@ -47,7 +47,7 @@ test('same-origin blank popup boots using injected session, acknowledges pings a
   postMessage(message){channelMessages.push(message)}
   close(){}
  }
- const env={window:screen,document,BroadcastChannel:Channel,
+ const env={window:screen,location:screen.location,document,BroadcastChannel:Channel,
   ResizeObserver:class{observe(){}},requestAnimationFrame(){return 1},
   getComputedStyle:screen.getComputedStyle,URLSearchParams,Number,String,Date,
   Math,parseFloat,console};
