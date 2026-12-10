@@ -36,6 +36,10 @@ export interface SyncTransport {
   /** Read-only PostgreSQL identity/version audit (NOT a full bootstrap). */
   fetchRecordManifest?():Promise<{records:RecordVersion[];cursor:ServerCursor}>;
   fetchRecordsById?(keys:readonly RecordVersion[]):Promise<StoredRecord[]>;
+  /** Small version-gated read of the one canonical workspace settings record. */
+  fetchCurrentWorkspaceSettings?(known:{id:string;version:number}|null):Promise<{
+    id:string|null;version:number;unchanged?:true;record?:StoredRecord|null
+  }>;
   checkSettingsReceipts?(proofs:SettingsReceiptProof[]):Promise<VerifiedSettingsReceipt[]>;
   checkAtomicPosReceipts?(proofs:SettingsReceiptProof[]):Promise<Array<{commandId:string;changes:AppliedChange[]}>>;
   /** True only when the authenticated SQL server advertises the tested rebase. */
@@ -75,6 +79,14 @@ export class SyncCoordinator {
   private lastManifestCheckAt=0;
   private manifestUnavailableUntil=0;
   private readonly manifestIntervalMs=5*60*1000;
+  // The 2.5-second SQL event head handles normal updates. This independent
+  // cheap settings-version watchdog repairs a missed event without fetching
+  // invoices, private credentials, or multi-megabyte print images each time.
+  private lastSettingsCheckAt=0;
+  private settingsUnavailableUntil=0;
+  private readonly settingsIntervalMs=15_000;
+  private seenSettings:{id:string;version:number}|null=null;
+  private seenSettingsActor:string|null=null;
 
   private timer: ReturnType<typeof setInterval> | null = null;
   private unsubscribe: (() => void) | null = null;
@@ -113,6 +125,7 @@ export class SyncCoordinator {
   // Network recovery should flush only *pending transport failures* promptly.
   // Never turn a rejected accounting/permission command back into a write.
   private onlineHandler = () => {
+    this.lastSettingsCheckAt=0;
     void this.releaseTransportBackoffAfterReconnect().then(
       () => this.requestSync(),
       error => this.report({lastError:String(error)})
@@ -133,6 +146,7 @@ export class SyncCoordinator {
       // A tab returning after absence may have missed a local record even when
       // the SQL event head has not changed. Re-audit IDs, not invoice payloads.
       if(Date.now()-this.lastManifestCheckAt>60_000)this.lastManifestCheckAt=0;
+      this.lastSettingsCheckAt=0;
       this.requestSync();
     }
   };
@@ -356,6 +370,7 @@ export class SyncCoordinator {
         await this.reconcileConflicts();
         await this.pushPending();
         await this.pullAllPages();
+        await this.reconcileCanonicalWorkspaceSettings();
         await this.reconcileMissingAuthoritativeRecords();
       }
 
@@ -742,6 +757,53 @@ export class SyncCoordinator {
         block(cmd,keys);
         continue;
       }
+    }
+  }
+
+  /**
+   * Reconfirm shared branding, PDF header, business identity and preferences
+   * from PostgreSQL independently of an old/missed local event cursor.
+   * This is read-only on the server and leaves the outbox and cursor intact.
+   */
+  private async reconcileCanonicalWorkspaceSettings():Promise<void>{
+    if(!this.remote.fetchCurrentWorkspaceSettings)return;
+    const now=Date.now();
+    if(now<this.settingsUnavailableUntil||
+       now-this.lastSettingsCheckAt<this.settingsIntervalMs)return;
+    this.lastSettingsCheckAt=now;
+    try{
+      // A different staff login must get a freshly permission-filtered view.
+      const actor=secureLoginEnabled()?getCurrentSessionActorId():null;
+      if(actor!==this.seenSettingsActor){
+        this.seenSettings=null;
+        this.seenSettingsActor=actor;
+      }
+      let current=await this.remote.fetchCurrentWorkspaceSettings(this.seenSettings);
+      if(current.unchanged && current.id){
+        // Do not trust only an in-memory revision after a local IndexedDB loss.
+        const missing=await this.local.missingServerVersions([{
+          entity:'settings',id:current.id,version:current.version
+        }]);
+        if(missing.length){
+          current=await this.remote.fetchCurrentWorkspaceSettings(null);
+        }
+      }
+      if(current.record){
+        if(current.record.entity!=='settings'||
+           !['global','workspace-settings'].includes(current.record.id)||
+           current.record.version!==current.version)
+          throw new Error('UNTRUSTED_SETTINGS_SNAPSHOT');
+        await this.local.adoptAuthoritativeRecords([current.record]);
+      }
+      if(current.id && Number.isSafeInteger(current.version)&&current.version>0)
+        this.seenSettings={id:current.id,version:current.version};
+      else this.seenSettings=null;
+    }catch(error){
+      // Old backend (404), offline device or a missing permission must never
+      // block POS writes or trigger an unsafe full financial snapshot.
+      if(/LOCAL_SYNC_HTTP_404/.test(String(error)))
+        this.settingsUnavailableUntil=Date.now()+15*60_000;
+      console.warn('WORKSPACE_SETTINGS_REFRESH_RETRY_WITHOUT_DATA_LOSS',error);
     }
   }
 

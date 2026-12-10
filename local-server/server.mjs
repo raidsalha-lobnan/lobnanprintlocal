@@ -34,6 +34,7 @@ import {taxList,taxGet,taxSave} from './tax-print-archive.mjs';
 import {stripPrivateFields} from './legacy-snapshot.mjs';
 import {classifyApprovedCatalogError} from './approved-settings-guard.mjs';
 import {settingsVisibleToUser} from './workspace-settings-public.mjs';
+import {currentWorkspaceSettings} from './workspace-settings-current.mjs';
 import {findVerifiedSettingsReceipts} from './settings-field-patch.mjs';
 import {findVerifiedAtomicPosReceipts} from './atomic-pos-receipts.mjs';
 import {createAccessVerifier} from './access-verifier.mjs';
@@ -791,6 +792,20 @@ const srv=http.createServer(async(req,res)=>{
     }
     if(req.method==='GET' && url.pathname==='/api/v1/head')
       return json(res,200,{sequence:await service.head(workspace),posTenderCurrencyVersion:1,productionCostPostingVersion:1},cors);
+    if(req.method==='GET' && url.pathname==='/api/v1/settings/current'){
+      // Never deliver private settings or letterhead assets anonymously.
+      // A version match returns only metadata, avoiding a full image payload.
+      if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
+      const knownId=String(url.searchParams.get('knownId')||'');
+      const knownVersion=Number(url.searchParams.get('knownVersion')||0);
+      if(knownId&&!['global','workspace-settings'].includes(knownId))
+        throw new InputError('INVALID_SETTINGS_RECORD_ID',400);
+      if(!Number.isSafeInteger(knownVersion)||knownVersion<0)
+        throw new InputError('INVALID_SETTINGS_VERSION',400);
+      const current=await currentWorkspaceSettings(pool,workspace,access,
+        {id:knownId,version:knownVersion});
+      return json(res,200,current,cors);
+    }
     if(req.method==='GET' && url.pathname==='/api/v1/bootstrap'){
       const snapshot=await service.bootstrap(workspace);
       return json(res,200,STRICT_AUTH?safeSnapshot(filterSnapshot(snapshot,access),access):snapshot,cors);
