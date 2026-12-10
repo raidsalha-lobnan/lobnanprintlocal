@@ -1,0 +1,35 @@
+name: LobnanAccountingMobile
+options:
+  bundleIdPrefix: com.lobnanprint
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  LobnanAccountingMobile:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lobnanprint.accounting.mobile
+        PRODUCT_NAME: "لبنان المحاسبي"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSCameraUsageDescription: "تُستخدم كاميرا الهاتف لقراءة الباركود داخل فاتورة الكاشير أو الماسح المقترن."
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "تُستخدم الصور عندما يختار المستخدم مستندًا أو صورة لأمر طباعة."
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UIUserInterfaceStyle: Light
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+schemes:
+  LobnanAccountingMobile:
+    build:
+      targets:
+        LobnanAccountingMobile: all
