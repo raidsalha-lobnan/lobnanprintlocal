@@ -2,6 +2,7 @@ import React, {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Monitor,MonitorOff,RefreshCw,X} from 'lucide-react';
 import {customerDisplaySnapshot,type CustomerDisplayLine,type CustomerDisplaySnapshot} from '../../utils/customerDisplayData';
+import browserCustomerDisplayHtml from './customer-display-browser.html?raw';
 
 type DisplayTarget={id:string;label:string;left?:number;top?:number;width?:number;height?:number};
 type DisplayWindowSize={width:number;height:number}|null;
@@ -140,12 +141,10 @@ export const CustomerDisplayControl:React.FC<{
       finally{setBusy(false);}
       return;
     }
-    // Browser pop-up must be opened synchronously in the activation click.
-    // Resolve the isolated page relative to the ACTIVE origin, never to a
-    // hard-coded deployment URL. The dotted alias also bypasses old SPA SWs.
-    const url=new URL(navigator.onLine===false?'/customer-display.html':
-      '/customer-display-window.html',window.location.origin);
-    url.searchParams.set('session',session.current);
+    // Open a brand-new same-origin about:blank popup during the user click.
+    // Render only our trusted, bundled customer HTML into that popup.
+    // There is NO navigation through old PWA service workers, Vercel SPA
+    // rewrites, cached index.html, or a hard-coded deployment hostname.
     const w=requested?.width||target.width||1050;
     const h=requested?.height||target.height||720;
     const left=target.left===undefined?undefined:
@@ -155,7 +154,7 @@ export const CustomerDisplayControl:React.FC<{
     const features='popup=yes,width='+w+',height='+h+
       (left===undefined?'':',left='+left)+
       (top===undefined?'':',top='+top);
-    const child=window.open(url.toString(),'lobnan-customer-'+session.current,features);
+    const child=window.open('','_blank',features);
     if(!child){setError('المتصفح منع فتح الشاشة؛ اسمح بالنوافذ المنبثقة لهذا الموقع.');return;}
     popup.current=child;
     setBusy(true);setConfigOpen(false);
@@ -169,8 +168,10 @@ export const CustomerDisplayControl:React.FC<{
     };
     const isCustomerOnlyPage=()=>{
       try{
-        return child.location.origin===window.location.origin &&
-          child.document.body?.getAttribute('data-lobnan-customer-display')==='1' &&
+        // Reading the child document is itself same-origin protected by
+        // the browser; about:blank has an inherited origin and may report
+        // a URL origin of "null", so don't compare child.location.origin.
+        return child.document.body?.getAttribute('data-lobnan-customer-display')==='1' &&
           !!child.document.getElementById('rows') &&
           !!child.document.getElementById('total');
       }catch{return false;}
@@ -181,13 +182,15 @@ export const CustomerDisplayControl:React.FC<{
         messageHandler.current=null;
       }
     };
-    const failClosed=(reason:'route'|'connection'='connection')=>{
+    const failClosed=(reason:'route'|'connection'|'render'='connection')=>{
       if(popup.current!==child)return;
       stopHandshake();detachWindowMessages();
       popup.current=null;setBusy(false);setOpened(false);
-      setError(reason==='route'
-        ?'الرابط أعاد واجهة البرنامج بدل شاشة الزبون. تأكد من نشر صفحة العرض المستقلة وتحديث المتصفح.'
-        :'لم تتصل شاشة الزبون بالكاشير. تحقق من إعدادات النوافذ المنبثقة ثم أعد المحاولة.');
+      setError(reason==='render'
+        ?'تعذّر إنشاء شاشة الزبون داخل نافذة المتصفح. تحقق من سماح المتصفح بفتح النوافذ المنبثقة.'
+        :reason==='route'
+          ?'تم تغيير صفحة نافذة الزبون إلى صفحة غير مخصصة للعرض؛ أُغلقت حفاظًا على خصوصية البرنامج.'
+          :'لم تتصل شاشة الزبون بالكاشير. تحقق من إعدادات النوافذ المنبثقة ثم أعد المحاولة.');
       setConfigOpen(true);
       try{child.close()}catch{}
     };
@@ -237,7 +240,18 @@ export const CustomerDisplayControl:React.FC<{
     // background tabs, and popup navigation. Only a verified customer
     // page may acknowledge the connection.
     handshakeProbe.current=window.setInterval(probe,600);
-    probe();
+    // Session data is set before parsing the bundled page, and deleted by
+    // that page immediately after initialization. No source HTML is fetched.
+    try{
+      (child as Window&{__lobnanCustomerDisplaySession?:string})
+        .__lobnanCustomerDisplaySession=session.current;
+      child.document.open();
+      child.document.write(browserCustomerDisplayHtml);
+      child.document.close();
+      probe();
+    }catch{
+      failClosed('render');
+    }
   };
 
   const close=useCallback(()=>{
