@@ -14,6 +14,7 @@ import { DesktopStatusBar } from './components/DesktopStatusBar';
 import { HomeScreenView } from './components/HomeScreenView';
 import { DashboardView } from './components/DashboardView';
 import { PosView } from './components/PosView';
+import { POS_DRAFT_REHYDRATE_EVENT } from './utils/posDraftRecovery';
 import { MASTER_OPEN_EVENT, MASTER_DONE_EVENT, peekMasterFormRequest } from './utils/masterFormNavigation';
 import { PrintOrdersView } from './components/PrintOrdersView';
 import { NewPrintOrderView } from './components/NewPrintOrderView';
@@ -76,6 +77,15 @@ const MainLayout: React.FC = () => {
     selectedReturnForPrint,
     selectedSalesReturnForPrint,
   } = useAccounting();
+
+  // Explicitly reopen the cashier editor after a confirmed draft restore.
+  // Avoid full-window reloads and keep the account/session and repository mounted.
+  const [posDraftRestoreRevision, setPosDraftRestoreRevision] = React.useState(0);
+  React.useEffect(() => {
+    const rehydrate = () => setPosDraftRestoreRevision(value => value + 1);
+    window.addEventListener(POS_DRAFT_REHYDRATE_EVENT, rehydrate);
+    return () => window.removeEventListener(POS_DRAFT_REHYDRATE_EVENT, rehydrate);
+  }, []);
 
   // Telegram's admin link contains NO login or OAuth credentials. The app
   // navigates only after its ordinary login and admin role checks succeed.
@@ -587,7 +597,7 @@ const MainLayout: React.FC = () => {
       case 'dashboard':
         return <DashboardView />;
       case 'pos':
-        return <PosView />;
+        return <PosView key={posDraftRestoreRevision} />;
       case 'print_orders':
         return <PrintOrdersView />;
       case 'new_print_order':

@@ -1,3 +1,28 @@
+/** Ask the app shell to remount POS after the recovered form is durably staged.
+ * This avoids a window reload, which can stall or be blocked in desktop mode.
+ */
+export const POS_DRAFT_REHYDRATE_EVENT = 'lobnan-pos-draft-rehydrate';
+
+/** A stalled IndexedDB transaction must not trap the cashier in a disabled dialog.
+ * Timeout never implies a successful write; the original source draft is preserved.
+ */
+export async function waitForCashierDraftCheckpoint(
+  checkpoint: Promise<void>,
+  timeoutMs = 12000
+): Promise<void> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      checkpoint,
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('CASHIER_DRAFT_CHECKPOINT_TIMEOUT')), timeoutMs);
+      })
+    ]);
+  } finally {
+    if (timeout !== undefined) clearTimeout(timeout);
+  }
+}
+
 /** Read-only discovery of cashier drafts stranded under an older tab slot.
  * Never auto-replay a financial sale or silently take another open tab's form.
  */
@@ -15,7 +40,7 @@ export function isRestorableCashierDraft(candidate: unknown, ownerId: string): b
   if (!ownerId || !candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return false;
   const draft = candidate as Record<string, unknown>;
   if (draft.ownerId !== ownerId || !Array.isArray(draft.tableLines) || draft.tableLines.length === 0) return false;
-  if (draft.editingInvoiceId) return false; // Official invoice edits must be reopened from history.
+  if (draft.editingInvoiceId || draft.revisionTarget) return false; // Official edits must be reopened from history.
   return draft.tableLines.every((line: unknown) => {
     if (!line || typeof line !== 'object' || Array.isArray(line)) return false;
     const item = line as Record<string, unknown>;

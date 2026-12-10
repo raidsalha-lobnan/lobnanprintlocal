@@ -6,14 +6,14 @@ import {calculateCashierPurchase,cashierPurchasePrice,cashierReturnQuote,cashier
 import {CashierOperationButton} from './pos/CashierOperationButton';
 import {nextCashierOperation,CASHIER_OPERATION_META,type CashierOperation} from '../utils/cashierOperationMode';
 import {PosQuotationsSidebar} from './pos/PosQuotationsSidebar';
-import {activeDraftStorage,flushActiveDraft,activeDraftFailed} from '../services/localActiveDrafts';
+import {activeDraftStorage,flushActiveDraft,flushActiveDraftSnapshot,activeDraftFailed} from '../services/localActiveDrafts';
 import {readLocalHeldCache,checkpointLocalHeld,reconcileLocalHeld,confirmLocalHeld,removeLocalHeld,isHeldTransportUnavailable} from '../services/localHeldCache';
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'; // Trigger Sync
 import { DateInput } from '../components/common/DateInput';
 import { posDraftStorageKey } from '../utils/posDraftStorageKey';
 import {POS_LEAVE_INTENT_EVENT,type PosLeaveIntentDetail} from '../utils/posLeaveNavigation';
 import {PosLeaveDialog} from './pos/PosLeaveDialog';
-import { findRecoverableCashierDrafts, discardRecoverableCashierDraft, isRestorableCashierDraft } from '../utils/posDraftRecovery';
+import { findRecoverableCashierDrafts, discardRecoverableCashierDraft, isRestorableCashierDraft, waitForCashierDraftCheckpoint, POS_DRAFT_REHYDRATE_EVENT } from '../utils/posDraftRecovery';
 import { useAccounting } from '../context/AccountingContext';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { MobilePosView } from './pos/MobilePosView';
@@ -476,6 +476,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     findRecoverableCashierDrafts(activeDraftStorage, ownerId, POS_FULL_DRAFT_KEY, draftIdRef.current));
   const [draftRestoreCandidate, setDraftRestoreCandidate] = useState<(typeof recoverableDrafts)[number] | null>(null);
   const [draftRestoreBusy, setDraftRestoreBusy] = useState(false);
+  const [draftRestoreError, setDraftRestoreError] = useState('');
+  const draftRestoreInFlightRef = useRef(false);
   const [leaveTargetTab,setLeaveTargetTab] = useState<string|null>(null);
   const [leaveBusy,setLeaveBusy] = useState(false);
   const leaveApprovedRef = useRef(false);
@@ -912,6 +914,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   const [invoiceWorkflowStatus, setInvoiceWorkflowStatus] = useState<PosInvoiceWorkflowStatus>(savedPosDraft.workflowStatus || 'new');
 
   React.useLayoutEffect(() => {
+    // Do not let an old form autosave overwrite a recovery being staged.
+    if (draftRestoreInFlightRef.current) return;
     try {
       const draft: PosFullDraftData = {
         draftId:draftIdRef.current, ownerId,operation,returnSourceId,revisionTarget,
@@ -4266,6 +4270,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                   alert('انتظر اكتمال الحفظ المحلي الحالي أولاً.');
                   return;
                 }
+                setDraftRestoreError('');
                 setDraftRestoreCandidate(candidate);
               }}>
               استعادة: {candidate.itemPreview} ({new Date(candidate.timestamp || Date.now()).toLocaleDateString('ar-EG')})
@@ -4302,53 +4307,67 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
             <div className="flex gap-2">
               <button type="button" disabled={draftRestoreBusy} className="flex-1 rounded-lg bg-emerald-700 px-3 py-2 font-bold text-white disabled:opacity-50"
                 onClick={async () => {
-                  if (draftRestoreBusy) return;
-                  if (posSaveUiInFlightRef.current || heldOperationRef.current) {
-                    alert('انتظر اكتمال الحفظ الحالي قبل الاستعادة.');
+                  if (draftRestoreBusy || draftRestoreInFlightRef.current) return;
+                  if (posSaveUiInFlightRef.current || heldOperationRef.current ||
+                      currentEditingInvoiceIdRef.current || editingPosInvoiceId || revisionTarget) {
+                    setDraftRestoreError('أكمل حفظ الفاتورة الحالية أو أغلق تعديل الفاتورة المعتمدة أولاً.');
                     return;
                   }
+                  draftRestoreInFlightRef.current = true;
                   setDraftRestoreBusy(true);
+                  setDraftRestoreError('');
+                  const deadline = Date.now() + 12000;
+                  const checkpoint = (key: string) => waitForCashierDraftCheckpoint(
+                    flushActiveDraftSnapshot(key), Math.max(1, deadline - Date.now())
+                  );
                   try {
                     const candidate = draftRestoreCandidate;
                     const latest = activeDraftStorage.getItem(candidate.key);
-                    if (latest !== candidate.raw) throw new Error('RECOVERY_DRAFT_CHANGED');
-                    const incoming = JSON.parse(latest || '');
+                    if (!latest || latest !== candidate.raw) throw new Error('RECOVERY_DRAFT_CHANGED');
+                    const incoming = JSON.parse(latest);
                     if (!isRestorableCashierDraft(incoming, ownerId) ||
-                        incoming.editingInvoiceId ||
                         (incoming.draftId && incoming.draftId === draftIdRef.current)) {
                       throw new Error('RECOVERY_DRAFT_INVALID');
                     }
-                    // Finish any earlier queued write before replacing the active checkpoint.
-                    await flushActiveDraft(POS_FULL_DRAFT_KEY);
+                    // Snapshot flush cannot be starved by new autosaves from another tab.
+                    await checkpoint(POS_FULL_DRAFT_KEY);
                     const active = activeDraftStorage.getItem(POS_FULL_DRAFT_KEY);
                     if (active && active !== latest) {
-                      const previous = JSON.parse(active);
-                      if (previous?.tableLines?.some((line: PosTableLine) => !!line.itemName?.trim()) ||
-                          previous?.invoiceNotes?.trim()) {
-                        const backupKey = 'pos_active_full_draft:' + ownerId + ':backup-' + crypto.randomUUID();
-                        activeDraftStorage.setItem(backupKey, active);
-                        await flushActiveDraft(backupKey);
-                      }
+                      // Never overwrite any current editor state without its own durable backup.
+                      const backupKey = 'pos_active_full_draft:' + ownerId + ':backup-' + crypto.randomUUID();
+                      activeDraftStorage.setItem(backupKey, active);
+                      await checkpoint(backupKey);
                     }
-                    // A confirmed local checkpoint is required before reloading React state.
-                    activeDraftStorage.setItem(POS_FULL_DRAFT_KEY, candidate.raw);
-                    await flushActiveDraft(POS_FULL_DRAFT_KEY);
-                    if (activeDraftStorage.getItem(POS_FULL_DRAFT_KEY) !== candidate.raw) {
+                    // Other tabs can edit a draft while a backup is pending.
+                    if (activeDraftStorage.getItem(candidate.key) !== latest ||
+                        activeDraftStorage.getItem(POS_FULL_DRAFT_KEY) !== active) {
+                      throw new Error('RECOVERY_SOURCE_CHANGED');
+                    }
+                    activeDraftStorage.setItem(POS_FULL_DRAFT_KEY, latest);
+                    await checkpoint(POS_FULL_DRAFT_KEY);
+                    if (activeDraftStorage.getItem(POS_FULL_DRAFT_KEY) !== latest) {
                       throw new Error('RECOVERY_CHECKPOINT_MISMATCH');
                     }
-                    window.location.reload();
+                    // Re-create the form directly from the confirmed local checkpoint.
+                    // A full Electron window reload is not required and may stall.
+                    window.dispatchEvent(new Event(POS_DRAFT_REHYDRATE_EVENT));
                   } catch (error) {
                     console.error('Cashier draft restore failed', error);
-                    alert('تعذّرت استعادة المسودة. قد تكون تغيرت أو لا تطابق بيانات الكاشير. لم تُحذف المسودة الأصلية. لا تمسح بيانات المتصفح.');
+                    const timedOut = error instanceof Error && error.message === 'CASHIER_DRAFT_CHECKPOINT_TIMEOUT';
+                    setDraftRestoreError(timedOut
+                      ? 'انتهت مهلة تأكيد التخزين المحلي دون استجابة. لم نعتبر الاستعادة ناجحة. احتفظنا بنسخة المسودة الأصلية؛ يمكنك الإلغاء أو المحاولة مجدداً.'
+                      : 'تعذّرت الاستعادة أو تغيرت بيانات المسودة أثناء العملية. لم نحذف المسودة الأصلية. لا تمسح بيانات البرنامج.');
                     setRecoverableDrafts(findRecoverableCashierDrafts(activeDraftStorage, ownerId, POS_FULL_DRAFT_KEY, draftIdRef.current));
+                  } finally {
+                    draftRestoreInFlightRef.current = false;
                     setDraftRestoreBusy(false);
-                    setDraftRestoreCandidate(null);
                   }
                 }}>تأكيد الاستعادة</button>
               <button type="button" disabled={draftRestoreBusy} className="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-bold disabled:opacity-50"
-                onClick={() => setDraftRestoreCandidate(null)}>إلغاء</button>
+                onClick={() => { setDraftRestoreError(''); setDraftRestoreCandidate(null); }}>إلغاء</button>
             </div>
-            {draftRestoreBusy && <p role="status" className="mt-2 text-center text-sm">جاري تأكيد حفظ المسودة ثم فتحها…</p>}
+            {draftRestoreBusy && <p role="status" className="mt-2 text-center text-sm">جاري التحقق من حفظ المسودة…</p>}
+            {!!draftRestoreError && <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm font-bold text-red-800">{draftRestoreError}</p>}
           </div>
         </div>
       )}

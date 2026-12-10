@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {findRecoverableCashierDrafts,discardRecoverableCashierDraft,isRestorableCashierDraft} from '../src/utils/posDraftRecovery';
+import {findRecoverableCashierDrafts,discardRecoverableCashierDraft,isRestorableCashierDraft,waitForCashierDraftCheckpoint,POS_DRAFT_REHYDRATE_EVENT} from '../src/utils/posDraftRecovery';
 
 function storage(rows: Record<string, string>): Pick<Storage,'length'|'key'|'getItem'> {
   const keys = Object.keys(rows);
@@ -33,6 +33,7 @@ test('recovery candidates must be valid cashier forms before being offered', () 
   assert.equal(isRestorableCashierDraft({ownerId:'worker-2',tableLines:[{id:'a',itemName:'طباعة'}]},'worker-1'),false);
   assert.equal(isRestorableCashierDraft({ownerId:'worker-1',tableLines:[{itemName:'طباعة'}]},'worker-1'),false);
   assert.equal(isRestorableCashierDraft({ownerId:'worker-1',tableLines:[]},'worker-1'),false);
+  assert.equal(isRestorableCashierDraft({ownerId:'worker-1',revisionTarget:{id:'posted'},tableLines:[{id:'a',itemName:'X'}]},'worker-1'),false);
   const rows={'pos_active_full_draft:worker-1:bad':JSON.stringify({ownerId:'worker-1',draftId:'bad',tableLines:[{itemName:'incomplete'}]})};
   assert.deepEqual(findRecoverableCashierDrafts(storage(rows),'worker-1','pos_active_full_draft:worker-1:current'),[]);
 });
@@ -43,11 +44,40 @@ test('recovery never uses an old edit or pending invoice as an automatic cloud w
     source.indexOf('{draftStorageFailed &&'));
   assert.match(recovery,/role="dialog"/);
   assert.match(recovery,/setDraftRestoreCandidate\(candidate\)/);
-  assert.match(recovery,/flushActiveDraft\(POS_FULL_DRAFT_KEY\)/);
+  assert.match(recovery,/flushActiveDraftSnapshot\(key\)/);
+  assert.match(recovery,/waitForCashierDraftCheckpoint/);
   assert.match(recovery,/RECOVERY_CHECKPOINT_MISMATCH/);
   assert.doesNotMatch(recovery,/window\.confirm\('استعادة المسودة/);
-  assert.match(recovery,/activeDraftStorage\.setItem\(POS_FULL_DRAFT_KEY, candidate\.raw\)/);
+  assert.match(recovery,/activeDraftStorage\.setItem\(POS_FULL_DRAFT_KEY, latest\)/);
+  assert.match(recovery,/window\.dispatchEvent\(new Event\(POS_DRAFT_REHYDRATE_EVENT\)\)/);
+  assert.doesNotMatch(recovery,/window\.location\.reload\(\)/);
   assert.doesNotMatch(recovery,/postPosSaleOnline|repo\.commit|enqueueAtomicInvoicePosting/);
+});
+
+test('a blocked draft checkpoint reports a timeout instead of trapping both restore buttons',async()=>{
+  await assert.rejects(
+    waitForCashierDraftCheckpoint(new Promise<void>(()=>{}),5),
+    /CASHIER_DRAFT_CHECKPOINT_TIMEOUT/
+  );
+  await waitForCashierDraftCheckpoint(Promise.resolve(),20);
+  await assert.rejects(
+    waitForCashierDraftCheckpoint(Promise.reject(Error('DB_REJECTED')),20),
+    /DB_REJECTED/
+  );
+});
+
+test('restoration reopens the cashier editor without reloading Windows or posting an invoice',()=>{
+  const app = readFileSync(new URL('../src/App.tsx',import.meta.url),'utf8');
+  const pos = readFileSync(new URL('../src/components/PosView.tsx',import.meta.url),'utf8');
+  const recovery = pos.slice(pos.indexOf('{recoverableDrafts.length > 0'),
+    pos.indexOf('{draftStorageFailed &&'));
+  assert.ok(POS_DRAFT_REHYDRATE_EVENT.length>0);
+  assert.match(app,/window\.addEventListener\(POS_DRAFT_REHYDRATE_EVENT, rehydrate\)/);
+  assert.match(app,/<PosView key=\{posDraftRestoreRevision\} \/>/);
+  assert.match(pos,/if \(draftRestoreInFlightRef\.current\) return;/);
+  assert.match(recovery,/setDraftRestoreError\(timedOut/);
+  assert.match(recovery,/finally \{/);
+  assert.doesNotMatch(recovery,/postPosSaleOnline|enqueueAtomicInvoicePosting|window\.location\.reload\(\)/);
 });
 
 test('starting a new invoice cannot abandon the active form during a local save', () => {
