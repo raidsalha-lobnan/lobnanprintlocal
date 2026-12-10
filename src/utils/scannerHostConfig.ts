@@ -86,7 +86,7 @@ export function scannerPairLink(origin:string,pair:string,api:string):string {
 }
 
 export type ScannerHostCheck={valid:boolean;reason:string;origin:string};
-/** 
+/**
  * Probe is public and carries NO session token, barcode data, or credentials.
  * Cross-origin hosts must allow GET of barcode-remote.html with CORS:*.
  * Protects users from Vercel SPA rewrites that return index.html instead.

@@ -10,7 +10,12 @@ test('cashier LED keeps its original saved position but never becomes draggable'
  assert.ok(pos.includes('data-testid="cashier-header-split"'));
  assert.ok(pos.includes('data-testid="cashier-header-fields"'));
  assert.ok(pos.includes('data-testid="pos-header-total-fill"'));
- assert.ok(pos.includes('data-testid="customer-display-below-toolbar"'));
+ const panel=source('../src/components/pos/PosCustomerPricePanel.tsx');
+ assert.ok(pos.includes('<PosCustomerPricePanel amount={calculatedTotalAmount}'));
+ assert.ok(panel.includes('data-testid="customer-display-under-price"'));
+ assert.ok(panel.includes('<CustomerDisplayControl'));
+ assert.ok(!panel.includes('openCustomerDisplay?:(options:'),
+  'the price panel must not use a legacy Electron bridge');
  assert.ok(pos.includes('<DraggableDigitalDisplay embedded amount={calculatedTotalAmount} />'));
  assert.ok(pos.includes('!posLayoutConfig.showCustomerHeader && <DraggableDigitalDisplay amount={calculatedTotalAmount} />'));
  assert.ok(pos.includes('new ResizeObserver(update)'));

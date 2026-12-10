@@ -180,7 +180,7 @@ export const UnifiedEmployeeStatementDocument: React.FC<Props> = ({
                                 )}
                               </div>
                             )}
-                          
+
                              {showImageThumbnailsInStatement && row.items && statementPhotoSources(row.items).length > 0 && (
                                <div data-statement-invoice-photos className="bg-white p-2 border-t border-slate-200">
                                  <div className="grid grid-cols-7 gap-2.5 w-full print:grid-cols-7">

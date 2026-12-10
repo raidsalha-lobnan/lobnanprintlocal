@@ -28,19 +28,26 @@ test('customer display resolutions include native, common and custom formats',()
  assert.deepEqual(getCustomerDisplayWindowSize('custom',200,100),{width:640,height:360});
  assert.deepEqual(getCustomerDisplayWindowSize('custom',9999,9999),{width:3840,height:2160});
 });
-test('cashier total fills separate header space without overlapping fields',()=>{
+test('cashier price fills its header space with a single current customer-screen controller',()=>{
  const pos=read('../src/components/PosView.tsx');
+ const panel=read('../src/components/pos/PosCustomerPricePanel.tsx');
  assert.match(pos,/data-testid="cashier-header-split"/);
  assert.match(pos,/data-testid="cashier-header-fields"/);
  assert.match(pos,/data-testid="pos-header-total-fill"/);
- assert.match(pos,/data-testid="customer-display-below-toolbar"/);
+ assert.match(pos,/<PosCustomerPricePanel amount=\{calculatedTotalAmount\}/);
  assert.match(pos,/<DraggableDigitalDisplay embedded amount=\{calculatedTotalAmount\}/);
  assert.match(pos,/!posLayoutConfig\.showCustomerHeader && <DraggableDigitalDisplay/);
  assert.ok(pos.indexOf('data-testid="cashier-header-split"')<
-  pos.indexOf('data-testid="customer-display-below-toolbar"'));
- assert.ok(pos.indexOf('data-testid="customer-display-below-toolbar"')<
   pos.indexOf('data-testid="pos-header-total-fill"'));
+ assert.ok(!pos.includes('data-testid="customer-display-below-toolbar"'),
+  'avoid mounting two independent customer-screen controllers');
+ assert.ok(panel.includes('data-testid="customer-display-under-price"'));
+ assert.ok(panel.includes('<CustomerDisplayControl'));
+ assert.ok(panel.includes("from './CustomerDisplayControl'"));
+ assert.ok(!panel.includes('nativeBridge'));
+ assert.ok(!panel.includes('window.open('));
 });
+
 test('desktop display size is constrained to physical display bounds',()=>{
  const code=read('../electron/main.cjs');
  assert.match(code,/customer-display-open',async\(event,targetId,windowSize=null\)/);

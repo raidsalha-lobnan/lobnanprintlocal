@@ -36,6 +36,7 @@ import { QuickAddPartyModal } from './pos/QuickAddPartyModal';
 import { QuickAddItemModal } from './pos/QuickAddItemModal';
 import { ItemAutocompleteInput } from './pos/ItemAutocompleteInput';
 import { PosLineThumbnailGallery } from './pos/PosLineThumbnailGallery';
+import { PosCustomerPricePanel } from './pos/PosCustomerPricePanel';
 import {chooseCashierReturnField,cashierReturnAllowed} from '../utils/cashierFocusReturn';
 import { CustomerDisplayControl } from './pos/CustomerDisplayControl';
 import {formatCustomerAmount,cashierLedTextSize,cashierLedGeometry} from '../utils/customerDisplayData';
@@ -5127,9 +5128,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
               </button>
             )}
           </div>
-          <div className="mr-auto shrink-0" data-testid="customer-display-below-toolbar">
-            <CustomerDisplayControl lines={activeTableLines} amount={calculatedTotalAmount} currency={activeCurrency.symbol} enabled={operation==='sale'}/>
-          </div>
+
         </div>
 
         {/* Sub-tools Toolbar Row: ملاحظات الفاتورة | خدمة التوصيل | يد الباركود | سطر الباركود | كاميرا الباركود | تجميع الكميات | آخر سعر | الأسعار الخاصة */}
@@ -5325,7 +5324,12 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         )}
             </div>
             <div data-testid="pos-header-total-fill" className="w-[clamp(150px,17vw,280px)] shrink-0 self-stretch min-h-[110px]">
-              <DraggableDigitalDisplay embedded amount={calculatedTotalAmount} />
+              {operation==='sale' ? (
+                <PosCustomerPricePanel amount={calculatedTotalAmount}
+                  currency={activeCurrency.symbol} lines={activeTableLines} enabled />
+              ) : (
+                <DraggableDigitalDisplay embedded amount={calculatedTotalAmount} />
+              )}
             </div>
           </div>
       </div>
