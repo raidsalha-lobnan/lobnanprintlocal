@@ -1342,7 +1342,12 @@ export class LocalSyncDb {
         if(protectedIds.has(row.key))continue;
         const previous=await request(store.get(row.key)) as StoredRecord|undefined;
         if(previous && (previous.version>row.version||
-          (previous.version===row.version&&previous.value!==null)))continue;
+          (previous.version===row.version&&previous.value!==null&&
+           (row.entity!=='settings'||
+            JSON.stringify(previous.value)===JSON.stringify(row.value)))))continue;
+        // A user switch can change permission-filtered settings at the SAME
+        // PostgreSQL version. Replace the sanitized view without affecting
+        // financial records or any queued local settings edit.
         store.put(row);
         applied.push(row);
       }

@@ -51,8 +51,13 @@ export function applyWorkspaceSettings(
     stampUrl: typeof values.stampUrl === 'string' ? values.stampUrl : '',
     signatureUrl: typeof values.signatureUrl === 'string' ? values.signatureUrl : '',
   };
-  // Preserve a device-local SQL connector and auth/session configuration.
-  return {...previous,...values,...images} as BusinessSettings;
+  // Preserve device-local SQL connector data, but NEVER retain a prior
+  // administrator's Telegram configuration when the server now returns a
+  // non-admin, sanitized settings snapshot for another signed-in user.
+  const merged={...previous,...values,...images} as BusinessSettings;
+  if(!Object.prototype.hasOwnProperty.call(values,'telegramConfig'))
+    delete merged.telegramConfig;
+  return merged;
 }
 
 export function mergeWorkspaceSettingsDraft(
