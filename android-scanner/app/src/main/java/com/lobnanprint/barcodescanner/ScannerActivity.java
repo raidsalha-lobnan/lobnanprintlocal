@@ -23,6 +23,7 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.Toast;
 import android.widget.TextView;
 import android.view.View;
 import android.view.ViewGroup;
@@ -46,6 +47,11 @@ public final class ScannerActivity extends Activity {
     private PermissionRequest pendingCameraRequest;
     private SharedPreferences preferences;
     private String approvedOrigin;
+    private ScannerUpdateManager updater;
+    private ScannerUpdateManager.Update availableUpdate;
+    private TextView appUpdateStatus;
+    private Button appUpdateAction;
+    private long lastUpdateCheckMs;
 
     private static String acceptableScannerUrl(String text) {
         try {
@@ -147,6 +153,50 @@ public final class ScannerActivity extends Activity {
         toolbar.addView(reload);
         layout.addView(toolbar,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // APK updates are separate from the WebView page refresh action.
+        // Keep a visible, user-controlled check/install flow inside the app.
+        LinearLayout updateBar=new LinearLayout(this);
+        updateBar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        updateBar.setPadding(dp(10),dp(3),dp(10),dp(3));
+        updateBar.setBackgroundColor(Color.rgb(231,241,251));
+        appUpdateStatus=new TextView(this);
+        appUpdateStatus.setText("تحديث التطبيق: البحث عن إصدار رسمي…");
+        appUpdateStatus.setTextColor(Color.rgb(24,57,85));
+        appUpdateStatus.setTextSize(11);
+        updateBar.addView(appUpdateStatus,new LinearLayout.LayoutParams(
+            0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
+
+        appUpdateAction=toolbarButton("فحص التحديث");
+        appUpdateAction.setOnClickListener(v->{
+            if(availableUpdate!=null){
+                final ScannerUpdateManager.Update pending=availableUpdate;
+                new AlertDialog.Builder(this)
+                    .setTitle("تحديث ماسح لبنان إلى "+pending.version)
+                    .setMessage("سيتم تنزيل التحديث والتحقق من توقيعه داخل التطبيق، ثم يطلب Android موافقتك على التثبيت. تأكد من وصول جميع قراءات الباركود المعلقة إلى الكاشير قبل المتابعة.")
+                    .setPositiveButton("تحميل وتثبيت",(dialog,which)->
+                        updater.downloadAndInstall(pending))
+                    .setNegativeButton("إلغاء",null).show();
+            }else updater.check(true);
+        });
+        updateBar.addView(appUpdateAction);
+        layout.addView(updateBar,new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        updater=new ScannerUpdateManager(this,new ScannerUpdateManager.Listener(){
+            @Override public void available(ScannerUpdateManager.Update update){
+                availableUpdate=update;
+                appUpdateStatus.setText("تحديث جديد متاح: "+update.version);
+                appUpdateAction.setText("تحديث الآن");
+            }
+            @Override public void status(String message){
+                appUpdateStatus.setText(message);
+            }
+            @Override public void error(String message){
+                appUpdateStatus.setText(message);
+                Toast.makeText(ScannerActivity.this,message,Toast.LENGTH_LONG).show();
+            }
+        });
+
         browser = new WebView(this);
         browser.setBackgroundColor(Color.WHITE);
         WebSettings settings = browser.getSettings();
@@ -187,6 +237,8 @@ public final class ScannerActivity extends Activity {
         setContentView(layout);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) layout.requestApplyInsets();
         browser.loadUrl(home);
+        lastUpdateCheckMs=System.currentTimeMillis();
+        updater.check(false);
         handleSharedUrl(getIntent());
     }
 
@@ -330,7 +382,21 @@ public final class ScannerActivity extends Activity {
     }
 
     @Override protected void onPause(){super.onPause();if(browser!=null)browser.onPause();}
-    @Override protected void onResume(){super.onResume();if(browser!=null)browser.onResume();}
+    @Override protected void onResume(){
+        super.onResume();
+        if(browser!=null)browser.onResume();
+        // Automatically check on open, then no more often than every four hours.
+        if(updater!=null&&System.currentTimeMillis()-lastUpdateCheckMs>4L*60*60*1000){
+            lastUpdateCheckMs=System.currentTimeMillis();
+            updater.check(false);
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==ScannerUpdateManager.REQUEST_INSTALL_SOURCE&&updater!=null)
+            updater.afterInstallPermission();
+    }
     @Override public void onBackPressed(){
         if(browser!=null&&browser.canGoBack())browser.goBack();
         else super.onBackPressed();
