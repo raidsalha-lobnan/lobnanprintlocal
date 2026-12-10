@@ -105,8 +105,10 @@ final class ScannerUpdateManager {
                 activity.runOnUiThread(()->{
                     if(activity.isFinishing()||activity.isDestroyed())return;
                     if(available!=null)listener.available(available);
-                    else if(manual)listener.status(
-                        "لا يوجد تحديث رسمي موقّع أحدث من النسخة الحالية. نسخ TEST التجريبية لا تدعم التحديث المستمر بعد.");
+                    else if(current.endsWith("-test"))listener.status(
+                        "هذه نسخة اختبار. التحديث المباشر سيعمل بعد اعتماد إصدار Android موقّع بمفتاح ثابت.");
+                    else listener.status(
+                        "التطبيق محدث؛ لا يوجد إصدار رسمي أحدث متاح الآن.");
                 });
             }catch(Exception ex){
                 if(manual)notifyError("تعذر فحص التحديثات. تحقق من الإنترنت وأعد المحاولة.");
