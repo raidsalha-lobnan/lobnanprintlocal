@@ -591,6 +591,24 @@ export default defineConfig(() => {
     },
     plugins: [
       react({ jsxRuntime: 'automatic' }), 
+      {
+        name: 'standalone-browser-customer-display',
+        configureServer(server) {
+          server.middlewares.use((req, _res, next) => {
+            if (req.url?.split('?')[0] === '/customer-display-window.html')
+              req.url = '/customer-display.html' + (req.url?.includes('?') ? '?' + req.url.split('?').slice(1).join('?') : '');
+            next();
+          });
+        },
+        configurePreviewServer(server) {
+          server.middlewares.use((req, _res, next) => {
+            if (req.url?.split('?')[0] === '/customer-display-window.html')
+              req.url = '/customer-display.html' + (req.url?.includes('?') ? '?' + req.url.split('?').slice(1).join('?') : '');
+            next();
+          });
+        }
+      },
+
       tailwindcss(),
       ...(localMode ? [] : [syncHubPlugin()]), // disable legacy file-store sync endpoints in PG mode
       VitePWA({
@@ -644,6 +662,8 @@ export default defineConfig(() => {
           globIgnores: ['**/telegram-pos*','**/api/**','**/master_drive_database_snapshot*'],
           navigateFallback: 'index.html',
           navigateFallbackDenylist: [
+            // Customer display is a standalone HTML page, never the POS SPA.
+            /^\/customer-display(?:-window)?\.html(?:\/|$)/,
             /^\/api(?:\/|$)/,
             /^\/telegram-pos(?:[/.?]|$)/,
             /^\/barcode-(?:remote\.html|scanner)(?:[/?]|$)/,

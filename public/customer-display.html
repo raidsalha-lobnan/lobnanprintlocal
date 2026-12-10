@@ -40,7 +40,7 @@
     @media(max-height:480px){.summary{height:clamp(76px,19vh,100px)}}
   </style>
 </head>
-<body>
+<body data-lobnan-customer-display="1">
  <main>
   <header><div class="brand-group"><div class="brand">مطبعة ومكتبة لبنان</div><div class="counters"><span class="counter">البنود: <strong id="item-count">0</strong></span><span class="counter">القطع: <strong id="piece-count">0</strong></span></div></div><div class="status-group"><div id="connection" class="status">بانتظار شاشة الكاشير…</div><button id="close-screen" class="close-screen" type="button" title="إغلاق شاشة الزبون" aria-label="إغلاق شاشة الزبون">×</button></div></header>
   <section class="items" aria-label="الأصناف المبيعة">
@@ -142,17 +142,28 @@
   if(desktop?.onSnapshot){
     desktop.onSnapshot(render);
     desktop.ready();
-  }else if(safeSession && typeof BroadcastChannel!=='undefined'){
-    const ch=new BroadcastChannel(safeSession);
-    ch.onmessage=event=>{
-      if(event.data?.type==='close'){ch.close();window.close();return}
-      if(event.data?.session===safeSession)render(event.data.payload);
+  }else if(safeSession){
+    // The stand-alone customer page accepts only snapshots from its own
+    // same-origin cashier session; it has no accounting or login code.
+    const ch=typeof BroadcastChannel!=='undefined'?new BroadcastChannel(safeSession):null;
+    const closePage=()=>{ch?.close();window.close();};
+    if(ch)ch.onmessage=event=>{
+      if(event.data?.session!==safeSession)return;
+      if(event.data.type==='close'){closePage();return;}
+      render(event.data.payload);
     };
     window.addEventListener('message',event=>{
-      if(event.origin===location.origin && event.data?.session===safeSession)render(event.data.payload);
+      if(event.source!==window.opener||event.origin!==location.origin||event.data?.session!==safeSession)return;
+      if(event.data.type==='close'){closePage();return;}
+      render(event.data.payload);
     });
-    ch.postMessage({type:'ready'});
-    window.addEventListener('beforeunload',()=>{ch.postMessage({type:'closed'});ch.close()});
+    ch?.postMessage({type:'ready',session:safeSession});
+    try{window.opener?.postMessage({type:'ready',session:safeSession},location.origin)}catch{}
+    window.addEventListener('beforeunload',()=>{
+      ch?.postMessage({type:'closed',session:safeSession});
+      try{window.opener?.postMessage({type:'closed',session:safeSession},location.origin)}catch{}
+      ch?.close();
+    });
   }
   window.setInterval(()=>{
     if(lastReceived && Date.now()-lastReceived>6500){

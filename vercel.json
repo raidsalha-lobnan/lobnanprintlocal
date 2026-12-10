@@ -24,11 +24,22 @@
       "destination": "/barcode-remote.html"
     },
     {
+      "source": "/customer-display-window.html",
+      "destination": "/customer-display.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
   ],
   "headers": [
+    {
+      "source": "/customer-display-window.html",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store, max-age=0" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
+    },
     {
       "source": "/barcode-remote.html",
       "headers": [
