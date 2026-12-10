@@ -272,6 +272,31 @@ export class LocalHttpSyncTransport implements SyncTransport {
       throw new Error('INVALID_AUTHORITATIVE_INVOICE_REPLY');
     return data.record;
   }
+  /** Small conditional workspace-identity check: no repeated images unless the SQL version changed. */
+  async fetchCurrentWorkspaceSettings(known:{id:string;version:number}|null):Promise<{
+    id:string|null;version:number;unchanged?:true;record?:StoredRecord|null
+  }>{
+    const params=new URLSearchParams({workspace:this.workspaceId});
+    if(known){params.set('knownId',known.id);params.set('knownVersion',String(known.version));}
+    const data=await this.request<{
+      id:string|null;version:number;unchanged?:true;record?:StoredRecord|null
+    }>('settings/current?'+params.toString());
+    if(data?.id===null && data.version===0 && !data.record)return data;
+    if(!data || !['global','workspace-settings'].includes(String(data.id))||
+       !Number.isSafeInteger(data.version)||data.version<1)
+      throw new Error('INVALID_CURRENT_SETTINGS_REPLY');
+    if(data.unchanged===true){
+      if(!known || known.id!==data.id || known.version!==data.version || data.record)
+        throw new Error('INVALID_SETTINGS_UNCHANGED_MARKER');
+    }else{
+      const row=data.record;
+      if(!row || row.entity!=='settings'||row.id!==data.id ||
+         row.version!==data.version || row.key!==('settings\u001f'+data.id) ||
+         !row.value||typeof row.value!=='object'||Array.isArray(row.value))
+        throw new Error('INVALID_CURRENT_SETTINGS_RECORD');
+    }
+    return data;
+  }
   async fetchAuthoritativeBootstrap():Promise<{records:StoredRecord[];cursor:ServerCursor}> {
     return this.request(`bootstrap?workspace=${encodeURIComponent(this.workspaceId)}`);
   }
