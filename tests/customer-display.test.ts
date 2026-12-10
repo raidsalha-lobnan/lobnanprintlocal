@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {customerDisplaySnapshot,totalDigitsSize,formatCustomerAmount,cashierLedTextSize,cashierLedGeometry} from '../src/utils/customerDisplayData';
+import {customerDisplaySnapshot,totalDigitsSize,formatCustomerAmount,cashierLedTextSize,cashierLedGeometry,fitPosPriceFontSize} from '../src/utils/customerDisplayData';
 
 test('customer display shows only sold items, amounts, and currency',()=>{
  const data=customerDisplaySnapshot([
@@ -112,4 +112,25 @@ test('short 0.00 fills most of the panel while larger totals get an appropriate 
  assert.ok(middle>=50,'679.50 must not be needlessly small');
  assert.ok(zero>middle);
  assert.ok(middle>long);
+});
+
+test('cashier price uses the maximum font size fitting the actual number and panel',()=>{
+ const measure=(characters:number)=>(size:number)=>({width:characters*0.58*size,height:0.98*size});
+ const short=fitPosPriceFontSize(184,76,measure(4)); // 0.00
+ const long=fitPosPriceFontSize(184,76,measure(16)); // 1,234,567,890.00
+ assert.ok(short>long);
+ assert.ok(short>=75, 'short total should nearly fill the panel height');
+ assert.ok(long>0);
+ for(const [size,chars] of [[short,4],[long,16]] as const){
+  const bounds=measure(chars)(size);
+  assert.ok(bounds.width<=184 && bounds.height<=76,'all digits remain visible');
+  const larger=measure(chars)(size+0.11);
+  assert.ok(larger.width>184 || larger.height>76,'the next pixel fraction must not fit');
+ }
+ const narrow=fitPosPriceFontSize(110,76,measure(16));
+ assert.ok(narrow<long,'resizing the cashier panel must shrink the digits');
+ const wide=fitPosPriceFontSize(260,76,measure(16));
+ assert.ok(wide>long,'more available space must enlarge the digits');
+ assert.equal(fitPosPriceFontSize(0,76,measure(4)),0);
+ assert.equal(fitPosPriceFontSize(184,0,measure(4)),0);
 });
