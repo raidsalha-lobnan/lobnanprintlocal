@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {findRecoverableCashierDrafts,discardRecoverableCashierDraft} from '../src/utils/posDraftRecovery';
+import {findRecoverableCashierDrafts,discardRecoverableCashierDraft,isRestorableCashierDraft} from '../src/utils/posDraftRecovery';
 
 function storage(rows: Record<string, string>): Pick<Storage,'length'|'key'|'getItem'> {
   const keys = Object.keys(rows);
@@ -28,11 +28,24 @@ test('cashier can discover an unsent draft when reopening with a fresh tab slot'
   assert.equal(recovered[0].itemPreview,'طباعة بنر');
 });
 
+test('recovery candidates must be valid cashier forms before being offered', () => {
+  assert.equal(isRestorableCashierDraft({ownerId:'worker-1',tableLines:[{id:'a',itemName:'طباعة'}]},'worker-1'),true);
+  assert.equal(isRestorableCashierDraft({ownerId:'worker-2',tableLines:[{id:'a',itemName:'طباعة'}]},'worker-1'),false);
+  assert.equal(isRestorableCashierDraft({ownerId:'worker-1',tableLines:[{itemName:'طباعة'}]},'worker-1'),false);
+  assert.equal(isRestorableCashierDraft({ownerId:'worker-1',tableLines:[]},'worker-1'),false);
+  const rows={'pos_active_full_draft:worker-1:bad':JSON.stringify({ownerId:'worker-1',draftId:'bad',tableLines:[{itemName:'incomplete'}]})};
+  assert.deepEqual(findRecoverableCashierDrafts(storage(rows),'worker-1','pos_active_full_draft:worker-1:current'),[]);
+});
+
 test('recovery never uses an old edit or pending invoice as an automatic cloud write', () => {
   const source = readFileSync(new URL('../src/components/PosView.tsx',import.meta.url),'utf8');
   const recovery = source.slice(source.indexOf('{recoverableDrafts.length > 0'),
     source.indexOf('{draftStorageFailed &&'));
-  assert.match(recovery,/window\.confirm/);
+  assert.match(recovery,/role="dialog"/);
+  assert.match(recovery,/setDraftRestoreCandidate\(candidate\)/);
+  assert.match(recovery,/flushActiveDraft\(POS_FULL_DRAFT_KEY\)/);
+  assert.match(recovery,/RECOVERY_CHECKPOINT_MISMATCH/);
+  assert.doesNotMatch(recovery,/window\.confirm\('استعادة المسودة/);
   assert.match(recovery,/activeDraftStorage\.setItem\(POS_FULL_DRAFT_KEY, candidate\.raw\)/);
   assert.doesNotMatch(recovery,/postPosSaleOnline|repo\.commit|enqueueAtomicInvoicePosting/);
 });
