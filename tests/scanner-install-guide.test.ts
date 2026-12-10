@@ -54,10 +54,12 @@ test('Android download button uses a direct release APK anchor, not an API fetch
   const app=source('src/remoteBarcode/main.tsx');
   assert.match(app,/androidTestApkUrl=installPlatform==='android'/);
   assert.match(app,/className="remote-apk-download" href=\{androidTestApkUrl\}/);
-  assert.match(app,/LobnanScanner-Android-TEST-1\.0\.3\.apk/);
-  assert.match(app,/scanner-android-test-v1\.0\.3/);
+  const version=source('android-scanner/app/build.gradle').match(/versionName '([^']+)'/)?.[1];
+  assert.ok(version);
+  assert.ok(app.includes(`LobnanScanner-Android-TEST-${version}.apk`));
+  assert.ok(app.includes(`scanner-android-test-v${version}/`));
   assert.doesNotMatch(app,/ANDROID_TEST_RELEASE_API/);
   assert.doesNotMatch(app,/window\.location\.assign\(androidTestApkUrl\)/);
-  assert.match(app,/نسخة اختبار 1.0.3/);
+  assert.ok(app.includes(`نسخة اختبار ${version}`));
   assert.match(app,/LobnanScannerAndroid\//);
 });
