@@ -42,17 +42,21 @@ async function settingsAndRecords(pool,workspace,access){
   await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
   const r=await client.query('SELECT entity,record_id,value FROM sync_records WHERE workspace=$1 AND entity=ANY($2::text[])',[workspace,entities]);
   const snapshot=Object.fromEntries(entities.filter(k=>k!=='settings').map(k=>[k,[]]));
-  let settings={};
+  // Prefer the canonical workspace settings record regardless of PostgreSQL row order.
+  // Telegram reports must read the same current identity as the application.
+  const settingRows=new Map(r.rows.filter(row=>row.entity==='settings'&&
+    ['global','workspace-settings'].includes(row.record_id)&&
+    row.value&&typeof row.value==='object'&&!Array.isArray(row.value))
+    .map(row=>[row.record_id,row.value]));
+  const activeSettings=settingRows.get('global')||settingRows.get('workspace-settings');
+  const settings=activeSettings?settingsVisibleToUser(activeSettings,access):{};
   for(const record of r.rows){
    const {entity,record_id:id,value}=record;
    // sync_records retains JSON null tombstones for deleted print orders and
    // inventory. They are audit history, not live accounting entities. Never
    // pass them into the official ReportsView component as null array elements.
    if(value===null||typeof value!=='object'||Array.isArray(value))continue;
-   if(entity==='settings'){
-    if(['global','workspace-settings'].includes(id))settings=settingsVisibleToUser(value,access);
-    continue;
-   }
+   if(entity==='settings')continue;
    if(access.canRead(entity,value,id))snapshot[entity].push(value);
   }
   snapshot.settings=settings;
