@@ -5128,9 +5128,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
               </button>
             )}
           </div>
-          <div className="mr-auto shrink-0" data-testid="customer-display-below-toolbar">
-            <CustomerDisplayControl lines={activeTableLines} amount={calculatedTotalAmount} currency={activeCurrency.symbol} enabled={operation==='sale'}/>
-          </div>
+
         </div>
 
         {/* Sub-tools Toolbar Row: ملاحظات الفاتورة | خدمة التوصيل | يد الباركود | سطر الباركود | كاميرا الباركود | تجميع الكميات | آخر سعر | الأسعار الخاصة */}
@@ -5326,9 +5324,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         )}
             </div>
             <div data-testid="pos-header-total-fill" className="w-[clamp(150px,17vw,280px)] shrink-0 self-stretch min-h-[110px]">
-                            {operation==='sale' ? (
-                <PosCustomerPricePanel amount={calculatedTotalAmount} currency={selectedCurrencyCode}
-              brandName={settings.businessName || 'مطبعة ومكتبة لبنان'} lines={tableLines} />
+              {operation==='sale' ? (
+                <PosCustomerPricePanel amount={calculatedTotalAmount}
+                  currency={activeCurrency.symbol} lines={activeTableLines} enabled />
               ) : (
                 <DraggableDigitalDisplay embedded amount={calculatedTotalAmount} />
               )}
