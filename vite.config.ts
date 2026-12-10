@@ -591,23 +591,6 @@ export default defineConfig(() => {
     },
     plugins: [
       react({ jsxRuntime: 'automatic' }), 
-      {
-        name: 'standalone-browser-customer-display',
-        configureServer(server) {
-          server.middlewares.use((req, _res, next) => {
-            if (req.url?.split('?')[0] === '/customer-display-window.html')
-              req.url = '/customer-display.html' + (req.url?.includes('?') ? '?' + req.url.split('?').slice(1).join('?') : '');
-            next();
-          });
-        },
-        configurePreviewServer(server) {
-          server.middlewares.use((req, _res, next) => {
-            if (req.url?.split('?')[0] === '/customer-display-window.html')
-              req.url = '/customer-display.html' + (req.url?.includes('?') ? '?' + req.url.split('?').slice(1).join('?') : '');
-            next();
-          });
-        }
-      },
 
       tailwindcss(),
       ...(localMode ? [] : [syncHubPlugin()]), // disable legacy file-store sync endpoints in PG mode
@@ -659,7 +642,7 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,mjs,css,html,ico,png,jpg,jpeg,webp,svg,woff,woff2,ttf,otf,wasm,webmanifest}'],
           // Precache the independent phone scanner for offline camera use.
           // Its own URL is excluded from the accounting SPA navigation fallback.
-          globIgnores: ['**/telegram-pos*','**/api/**','**/master_drive_database_snapshot*'],
+          globIgnores: ['**/telegram-pos*','**/api/**','**/customer-display-window.html','**/master_drive_database_snapshot*'],
           navigateFallback: 'index.html',
           navigateFallbackDenylist: [
             // Customer display is a standalone HTML page, never the POS SPA.

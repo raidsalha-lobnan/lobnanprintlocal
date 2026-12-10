@@ -58,6 +58,7 @@ export const CustomerDisplayControl:React.FC<{
   const [error,setError]=useState('');
   const popup=useRef<Window|null>(null);
   const handshakeTimer=useRef<number|null>(null);
+  const handshakeProbe=useRef<number|null>(null);
   const messageHandler=useRef<((event:MessageEvent)=>void)|null>(null);
   const channel=useRef<BroadcastChannel|null>(null);
   const session=useRef('customer-display-'+crypto.randomUUID());
@@ -162,35 +163,58 @@ export const CustomerDisplayControl:React.FC<{
       if(handshakeTimer.current!==null){
         window.clearTimeout(handshakeTimer.current);handshakeTimer.current=null;
       }
+      if(handshakeProbe.current!==null){
+        window.clearInterval(handshakeProbe.current);handshakeProbe.current=null;
+      }
     };
-    const failClosed=()=>{
+    const isCustomerOnlyPage=()=>{
+      try{
+        return child.location.origin===window.location.origin &&
+          child.document.body?.getAttribute('data-lobnan-customer-display')==='1' &&
+          !!child.document.getElementById('rows') &&
+          !!child.document.getElementById('total');
+      }catch{return false;}
+    };
+    const detachWindowMessages=()=>{
+      if(messageHandler.current){
+        window.removeEventListener('message',messageHandler.current);
+        messageHandler.current=null;
+      }
+    };
+    const failClosed=(reason:'route'|'connection'='connection')=>{
       if(popup.current!==child)return;
-      stopHandshake();
+      stopHandshake();detachWindowMessages();
       popup.current=null;setBusy(false);setOpened(false);
-      setError('تعذّر فتح صفحة شاشة الزبون المستقلة. تحقق من تحديث المتصفح ونشر الصفحة؛ لم تُفتح نسخة ثانية من البرنامج.');
+      setError(reason==='route'
+        ?'الرابط أعاد واجهة البرنامج بدل شاشة الزبون. تأكد من نشر صفحة العرض المستقلة وتحديث المتصفح.'
+        :'لم تتصل شاشة الزبون بالكاشير. تحقق من إعدادات النوافذ المنبثقة ثم أعد المحاولة.');
       setConfigOpen(true);
       try{child.close()}catch{}
     };
     const onReady=()=>{
-      if(popup.current!==child)return;
+      if(popup.current!==child||!isCustomerOnlyPage())return;
       stopHandshake();setBusy(false);setOpened(true);
       transmit();child.blur();window.focus();
       window.dispatchEvent(new Event('pos:return-keyboard-focus'));
     };
     const onClosed=()=>{
       if(popup.current!==child)return;
-      stopHandshake();popup.current=null;setBusy(false);setOpened(false);
+      stopHandshake();detachWindowMessages();
+      popup.current=null;setBusy(false);setOpened(false);
       window.dispatchEvent(new Event('pos:return-keyboard-focus'));
     };
-    // Prevent accidentally showing the full accounting app in a popup if
-    // hosting rewrites or an outdated service worker served index.html.
+    const probe=()=>{
+      if(popup.current!==child||child.closed)return;
+      try{child.postMessage({type:'ping',session:session.current},window.location.origin)}catch{}
+    };
+    // Opening an about:blank popup can raise an early load event. Ignore it;
+    // the actual loaded page must identify itself before we accept messages.
     child.addEventListener('load',()=>{
       try{
         if(child.location.protocol==='about:')return;
-        if(child.location.origin!==window.location.origin ||
-          !child.document.body?.hasAttribute('data-lobnan-customer-display'))
-          failClosed();
-      }catch{failClosed();}
+        if(!isCustomerOnlyPage()){failClosed('route');return;}
+        probe();
+      }catch{failClosed('route');}
     });
     if(!channel.current&&typeof BroadcastChannel!=='undefined'){
       channel.current=new BroadcastChannel(session.current);
@@ -208,12 +232,20 @@ export const CustomerDisplayControl:React.FC<{
       if(event.data?.type==='closed')onClosed();
     };
     messageHandler.current=handler;window.addEventListener('message',handler);
-    handshakeTimer.current=window.setTimeout(failClosed,12000);
+    handshakeTimer.current=window.setTimeout(()=>failClosed('connection'),12000);
+    // Recover from a lost one-shot ready message on slow browsers,
+    // background tabs, and popup navigation. Only a verified customer
+    // page may acknowledge the connection.
+    handshakeProbe.current=window.setInterval(probe,600);
+    probe();
   };
 
   const close=useCallback(()=>{
     if(handshakeTimer.current!==null){
       window.clearTimeout(handshakeTimer.current);handshakeTimer.current=null;
+    }
+    if(handshakeProbe.current!==null){
+      window.clearInterval(handshakeProbe.current);handshakeProbe.current=null;
     }
     if(messageHandler.current){
       window.removeEventListener('message',messageHandler.current);
@@ -240,6 +272,7 @@ export const CustomerDisplayControl:React.FC<{
   useEffect(()=>{
     return()=>{
       if(handshakeTimer.current!==null)window.clearTimeout(handshakeTimer.current);
+      if(handshakeProbe.current!==null)window.clearInterval(handshakeProbe.current);
       if(messageHandler.current)window.removeEventListener('message',messageHandler.current);
       if(desktop)void desktop.closeCustomerDisplay().catch(()=>{});
       else if(popup.current&&!popup.current.closed)popup.current.close();

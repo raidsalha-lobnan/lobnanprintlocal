@@ -143,22 +143,31 @@
     desktop.onSnapshot(render);
     desktop.ready();
   }else if(safeSession){
-    // The stand-alone customer page accepts only snapshots from its own
-    // same-origin cashier session; it has no accounting or login code.
+    // No login, accounting or server API permissions are present here.
+    // A random per-window session and exact same-origin checks bind the
+    // customer-only screen to the cashier window that opened it.
     const ch=typeof BroadcastChannel!=='undefined'?new BroadcastChannel(safeSession):null;
     const closePage=()=>{ch?.close();window.close();};
+    const ready=(replyTo=null)=>{
+      const message={type:'ready',session:safeSession};
+      ch?.postMessage(message);
+      try{window.opener?.postMessage(message,location.origin)}catch{}
+      try{replyTo?.postMessage(message,location.origin)}catch{}
+    };
     if(ch)ch.onmessage=event=>{
       if(event.data?.session!==safeSession)return;
+      if(event.data.type==='ping'){ready();return;}
       if(event.data.type==='close'){closePage();return;}
       render(event.data.payload);
     };
     window.addEventListener('message',event=>{
-      if(event.source!==window.opener||event.origin!==location.origin||event.data?.session!==safeSession)return;
+      if(event.origin!==location.origin||event.data?.session!==safeSession||
+        (window.opener&&event.source!==window.opener))return;
+      if(event.data.type==='ping'){ready(event.source);return;}
       if(event.data.type==='close'){closePage();return;}
       render(event.data.payload);
     });
-    ch?.postMessage({type:'ready',session:safeSession});
-    try{window.opener?.postMessage({type:'ready',session:safeSession},location.origin)}catch{}
+    ready();
     window.addEventListener('beforeunload',()=>{
       ch?.postMessage({type:'closed',session:safeSession});
       try{window.opener?.postMessage({type:'closed',session:safeSession},location.origin)}catch{}
