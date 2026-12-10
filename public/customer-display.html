@@ -28,12 +28,16 @@
     .item .subtotal{color:#e6fbff;font-weight:900}
     .empty{height:100%;min-height:180px;display:grid;place-content:center;text-align:center;gap:15px;font-size:clamp(25px,3.6vw,48px);color:#a5b9d6}
     .empty small{font-size:clamp(14px,1.65vw,22px)}
-    .summary{flex:0 0 auto;padding:9px clamp(20px,3vw,38px);background:linear-gradient(135deg,#0e6d59,#075047);border:2px solid #42d4ac;border-radius:18px;display:flex;align-items:center;justify-content:space-between;gap:12px;box-shadow:0 0 30px #119e8760}
-    .summary .label{font-size:clamp(25px,3.2vw,46px);font-weight:900;white-space:nowrap}
-    .summary .amount{font-family:Tahoma,Arial,sans-serif;font-size:clamp(45px,7vw,128px);font-weight:900;line-height:1.1;letter-spacing:-.035em;font-variant-numeric:tabular-nums;text-align:left;overflow-wrap:anywhere}
-    .summary .currency{font-size:clamp(20px,3vw,43px);font-weight:700;white-space:nowrap}
+    .summary{flex:0 0 auto;height:clamp(112px,17vh,174px);padding:9px clamp(20px,3vw,38px);background:linear-gradient(135deg,#0e6d59,#075047);border:2px solid #42d4ac;border-radius:18px;display:flex;align-items:center;justify-content:space-between;flex-wrap:nowrap;gap:12px;min-width:0;overflow:hidden;box-shadow:0 0 30px #119e8760}
+    .summary .label{font-size:clamp(25px,3.2vw,46px);font-weight:900;line-height:1.15;white-space:nowrap;flex:0 0 auto}
+    /* Currency and the complete number stay on ONE horizontal line, alongside the right-hand label. */
+    .summary-value{display:flex;direction:ltr;align-items:center;justify-content:flex-start;gap:clamp(4px,.7vw,10px);flex:1 1 auto;min-width:0;min-height:0;align-self:stretch;white-space:nowrap;overflow:hidden;font-size:1px;font-weight:900;line-height:1}
+    .summary .amount{font-family:Tahoma,Arial,sans-serif;font-size:1em;font-weight:900;line-height:1;letter-spacing:-.035em;font-variant-numeric:tabular-nums;text-align:left;white-space:nowrap;overflow-wrap:normal;flex:0 0 auto}
+    .summary .currency{font-size:.4em;font-weight:800;line-height:1;white-space:nowrap;flex:0 0 auto}
+    .summary .currency:empty{display:none}
     footer{font-size:clamp(12px,1.4vw,18px);color:#9aafca;text-align:center}
-    @media(max-width:750px){.head,.item{grid-template-columns:minmax(110px,1fr) 14% 20% 22%;gap:4px;padding:6px 10px}.head{padding-top:8px;padding-bottom:8px}.summary{padding:8px 14px;flex-wrap:wrap}.summary .amount{font-size:clamp(40px,8vw,78px)}}
+    @media(max-width:750px){.head,.item{grid-template-columns:minmax(110px,1fr) 14% 20% 22%;gap:4px;padding:6px 10px}.head{padding-top:8px;padding-bottom:8px}.summary{height:clamp(88px,17vh,125px);padding:8px 14px;gap:6px}.summary .label{font-size:clamp(16px,4.1vw,32px)}}
+    @media(max-height:480px){.summary{height:clamp(76px,19vh,100px)}}
   </style>
 </head>
 <body>
@@ -45,7 +49,7 @@
   </section>
   <section class="summary" aria-live="polite">
     <div class="label">المجموع النهائي</div>
-    <div style="text-align:left"><div id="total" class="amount">0.00</div><div id="currency" class="currency"></div></div>
+    <div id="summary-value" class="summary-value" dir="ltr"><span id="currency" class="currency"></span><span id="total" class="amount">0.00</span></div>
   </section>
   <footer>شاشة عرض للزبون فقط — تُحدّث مباشرة من الكاشير</footer>
  </main>
@@ -55,6 +59,37 @@
   const rows=document.getElementById('rows');
   const total=document.getElementById('total');
   const currency=document.getElementById('currency');
+  const summary=document.querySelector('.summary');
+  const summaryValue=document.getElementById('summary-value');
+  let fitQueued=false;
+  function fitSummaryTotal(){
+    const summaryStyle=getComputedStyle(summary);
+    const width=summaryValue.clientWidth-2;
+    const height=summary.clientHeight-(parseFloat(summaryStyle.paddingTop)||0)-
+      (parseFloat(summaryStyle.paddingBottom)||0)-4;
+    if(width<=0||height<=0)return;
+    const gap=parseFloat(getComputedStyle(summaryValue).columnGap)||0;
+    const hasCurrency=!!currency.textContent.trim();
+    let low=0,high=Math.max(1,height*2);
+    for(let i=0;i<22;i++){
+      const size=(low+high)/2;
+      summaryValue.style.fontSize=size+'px';
+      const amountBounds=total.getBoundingClientRect();
+      const currencyBounds=currency.getBoundingClientRect();
+      const usedWidth=amountBounds.width+(hasCurrency?currencyBounds.width+gap:0);
+      const usedHeight=Math.max(amountBounds.height,hasCurrency?currencyBounds.height:0);
+      if(usedWidth<=width&&usedHeight<=height)low=size;else high=size;
+    }
+    summaryValue.style.fontSize=Math.max(.1,Math.floor(low*10)/10)+'px';
+  }
+  function requestSummaryFit(){
+    if(fitQueued)return;
+    fitQueued=true;
+    requestAnimationFrame(()=>{fitQueued=false;fitSummaryTotal();});
+  }
+  if(typeof ResizeObserver!=='undefined')new ResizeObserver(requestSummaryFit).observe(summary);
+  window.addEventListener('resize',requestSummaryFit);
+  if(document.fonts)void document.fonts.ready.then(requestSummaryFit).catch(()=>{});
   const connection=document.getElementById('connection');
   const itemCount=document.getElementById('item-count');
   const pieceCount=document.getElementById('piece-count');
@@ -71,6 +106,7 @@
     box.append(heading,hint);rows.appendChild(box);
     total.textContent='0.00';currency.textContent='';
     itemCount.textContent='0';pieceCount.textContent='0';
+    requestSummaryFit();
   };
   function render(data){
     if(!data||data.type!=='lobnan-customer-display-snapshot'||!Array.isArray(data.items))return;
@@ -95,8 +131,10 @@
       rows.replaceChildren(frag);
       total.textContent=format(data.amount);
       currency.textContent=String(data.currency||'').slice(0,12);
+      requestSummaryFit();
     }
   }
+  requestSummaryFit();
   const desktop=window.customerDisplayBridge;
   document.getElementById('close-screen').addEventListener('click',()=>{
     if(desktop?.close)desktop.close();else window.close();
