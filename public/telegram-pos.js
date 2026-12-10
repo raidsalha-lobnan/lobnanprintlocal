@@ -4,7 +4,11 @@
 'use strict';
 const telegram=window.Telegram?.WebApp;
 const initData=telegram?.initData||'';
-const launchMode=new URLSearchParams(location.search).get('mode');
+// Direct Telegram shortcuts always select the matching entry form. Keep the
+// old /telegram-pos URL as an invoice shortcut for existing chat messages;
+// only an explicit mode=menu opens the separate management launcher.
+const requestedMode=new URLSearchParams(location.search).get('mode');
+const launchMode=['invoice','voucher','menu'].includes(requestedMode)?requestedMode:'invoice';
 let voucherMode=launchMode==='voucher';
 if(voucherMode)document.body.classList.add('voucher-mode');
 const API='https://lobnan-api.shares.zrok.io/api/v1/telegram/mini/';
@@ -1428,9 +1432,12 @@ if(!initData){
  telegram?.ready?.();
  telegram?.expand?.();
  if(launchMode==='menu')miniOpenHub('overview');
- else void bootstrap().then(()=>{
+ else{
+  msg(launchMode==='voucher'?'جارٍ فتح شاشة إدخال السند مباشرة…':'جارٍ فتح شاشة الكاشير مباشرة…');
+  void bootstrap().then(()=>{
   if(!el('cashier').classList.contains('hidden'))miniCurrentMode='invoice';
   if(!el('voucherPanel').classList.contains('hidden'))miniCurrentMode='voucher';
- });
+  });
+ }
 }
 })();
