@@ -45,6 +45,20 @@ jobs:
       - name: Compile APK with native camera and HTTPS WebView
         working-directory: android-scanner
         run: gradle --no-daemon --console plain :app:assembleDebug
+      - name: Test official release version recognition and upgrade ordering
+        working-directory: android-scanner
+        run: gradle --no-daemon --console plain :app:testDebugUnitTest
+      - name: Verify Android update safety contract
+        run: |
+          code="android-scanner/app/src/main/java/com/lobnanprint/barcodescanner/ScannerUpdateManager.java"
+          manifest="android-scanner/app/src/main/AndroidManifest.xml"
+          grep -Fq 'scanner-android-v' android-scanner/app/src/main/java/com/lobnanprint/barcodescanner/ScannerVersion.java
+          grep -Fq 'SHA-256' "$code"
+          grep -Fq 'checkUpdateIdentity' "$code"
+          grep -Fq 'canRequestPackageInstalls()' "$code"
+          grep -Fq 'REQUEST_INSTALL_PACKAGES' "$manifest"
+          grep -Fq 'FileProvider' "$manifest"
+          ! grep -Fq 'UPDATE_PACKAGES_WITHOUT_USER_ACTION' "$manifest"
       - name: Verify debug APK format and signing
         run: |
           apk="android-scanner/app/build/outputs/apk/debug/app-debug.apk"
@@ -75,17 +89,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          tag="scanner-android-test-v1.0.1"
+          version=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" android-scanner/app/build.gradle | head -n 1)
+          test -n "$version"
+          tag="scanner-android-test-v$version"
           test -s apk/app-debug.apk
           mkdir -p published
-          cp apk/app-debug.apk published/LobnanScanner-Android-TEST-1.0.1.apk
-          sha256sum published/*.apk > published/TEST-SHA256SUMS
+          cp apk/app-debug.apk "published/LobnanScanner-Android-TEST-$version.apk"
+          ( cd published && sha256sum "LobnanScanner-Android-TEST-$version.apk" > TEST-SHA256SUMS )
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Existing test release unchanged: $tag"
           else
             gh release create "$tag" published/*.apk published/TEST-SHA256SUMS \
               --prerelease \
-              --title "Lobnan Scanner Android TEST 1.0.1 (not production)" \
+              --title "Lobnan Scanner Android TEST $version (not production)" \
               --notes "EXPERIMENTAL ONLY. This is a debug-signed isolated barcode scanner wrapper for testing camera and pairing; do not use for real sales, billing or production. It has a distinct Android test package ID and cannot be updated in place to the eventual privately signed production app." \
               --target "$GITHUB_SHA"
           fi
@@ -137,18 +153,21 @@ jobs:
       - name: Verify release signing and prepare download
         run: |
           set -eu
+          version=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" android-scanner/app/build.gradle | head -n 1)
+          test -n "$version"
           apk="android-scanner/app/build/outputs/apk/release/app-release.apk"
           test -s "$apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
           mkdir -p published
-          cp "$apk" published/Lobnan-Barcode-Scanner-1.0.1.apk
-          sha256sum published/Lobnan-Barcode-Scanner-1.0.1.apk > published/SHA256SUMS
+          cp "$apk" "published/Lobnan-Barcode-Scanner-$version.apk"
+          ( cd published && sha256sum "Lobnan-Barcode-Scanner-$version.apk" > SHA256SUMS )
       - name: Publish direct APK on GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="scanner-android-v1.0.1"
-          gh release create "$tag" published/Lobnan-Barcode-Scanner-1.0.1.apk published/SHA256SUMS \
-            --title "Lobnan Barcode Scanner Android v1.0.1" \
+          version=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" android-scanner/app/build.gradle | head -n 1)
+          tag="scanner-android-v$version"
+          gh release create "$tag" "published/Lobnan-Barcode-Scanner-$version.apk" published/SHA256SUMS \
+            --title "Lobnan Barcode Scanner Android v$version" \
             --notes "Official signed barcode-only Android scanner. Android confirms installation. Pair this app once with the cashier QR; the WebView has separate local storage from Chrome." \
             --target "$GITHUB_SHA"
