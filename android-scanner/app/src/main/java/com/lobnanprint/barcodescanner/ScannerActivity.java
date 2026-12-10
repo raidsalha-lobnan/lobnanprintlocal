@@ -20,6 +20,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.ValueCallback;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -45,8 +46,10 @@ public final class ScannerActivity extends Activity {
     private static final String DEFAULT_SCANNER =
         "https://lobnanprintlocal.vercel.app/barcode-remote.html";
     private static final int CAMERA_REQUEST = 2109;
+    private static final int FILE_PICKER_REQUEST = 7035;
     private WebView browser;
     private PermissionRequest pendingCameraRequest;
+    private ValueCallback<Uri[]> filePickerCallback;
     private SharedPreferences preferences;
     private String approvedOrigin;
     private Button accountingModeButton;
@@ -255,6 +258,22 @@ public final class ScannerActivity extends Activity {
             @Override public void onPermissionRequestCanceled(PermissionRequest permission) {
                 if(pendingCameraRequest == permission)pendingCameraRequest=null;
             }
+            @Override public boolean onShowFileChooser(WebView view,
+                    ValueCallback<Uri[]> callback,FileChooserParams params) {
+                // User-selected files only. No general storage permission,
+                // no app-private file access and no native database export.
+                if(filePickerCallback!=null)filePickerCallback.onReceiveValue(null);
+                filePickerCallback=callback;
+                try {
+                    Intent picker=params.createIntent();
+                    picker.addCategory(Intent.CATEGORY_OPENABLE);
+                    startActivityForResult(picker,FILE_PICKER_REQUEST);
+                } catch(Exception ex) {
+                    filePickerCallback=null;
+                    callback.onReceiveValue(null);
+                }
+                return true;
+            }
         });
         layout.addView(browser,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f));
         setContentView(layout);
@@ -439,6 +458,13 @@ public final class ScannerActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==FILE_PICKER_REQUEST){
+            ValueCallback<Uri[]> callback=filePickerCallback;
+            filePickerCallback=null;
+            if(callback!=null)callback.onReceiveValue(
+                WebChromeClient.FileChooserParams.parseResult(resultCode,data));
+            return;
+        }
         if(requestCode==ScannerUpdateManager.REQUEST_INSTALL_SOURCE&&updater!=null)
             updater.afterInstallPermission();
     }
@@ -447,6 +473,10 @@ public final class ScannerActivity extends Activity {
         else super.onBackPressed();
     }
     @Override protected void onDestroy(){
+        if(filePickerCallback!=null){
+            filePickerCallback.onReceiveValue(null);
+            filePickerCallback=null;
+        }
         if(pendingCameraRequest!=null){pendingCameraRequest.deny();pendingCameraRequest=null;}
         if(browser!=null){browser.destroy();browser=null;}
         super.onDestroy();
