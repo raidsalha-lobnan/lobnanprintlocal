@@ -70,7 +70,51 @@ const joinLabel=()=>{
   try{const name=localStorage.getItem('lobnan_remote_scanner_label');if(name)return name.slice(0,48);}catch{}
   return 'هاتف الماسح';
 };
+// Vite gives each production scanner entry a content hash. Checking the small
+// HTML entry leaves unchanged asset bundles in the browser's HTTP cache.
+function scannerBundle(doc:Document){
+  if(!doc.getElementById('remote-barcode-root'))return '';
+  const src=doc.querySelector<HTMLScriptElement>('script[type="module"][src]')?.getAttribute('src');
+  if(!src)return '';
+  const url=new URL(src,new URL('/barcode-remote.html',location.origin));
+  return url.origin===location.origin&&url.pathname.includes('/assets/')?url.pathname:'';
+}
+
+function useScannerUpdate(){
+  const [available,setAvailable]=useState(false);
+  useEffect(()=>{
+    const running=scannerBundle(document);
+    if(!running)return;
+    let stopped=false,checking=false;
+    const controller=new AbortController();
+    const check=async()=>{
+      if(stopped||checking||document.visibilityState!=='visible'||!navigator.onLine)return;
+      checking=true;
+      try{
+        const response=await fetch('/barcode-remote.html?scanner-check=1',{
+          cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal
+        });
+        if(!response.ok)return;
+        const next=scannerBundle(new DOMParser().parseFromString(await response.text(),'text/html'));
+        if(!stopped&&next)setAvailable(next!==running);
+      }catch{/* Offline operation can continue with the loaded scanner. */}
+      finally{checking=false;}
+    };
+    void check();
+    const timer=window.setInterval(check,5*60*1000);
+    document.addEventListener('visibilitychange',check);
+    window.addEventListener('online',check);
+    return ()=>{
+      stopped=true;controller.abort();window.clearInterval(timer);
+      document.removeEventListener('visibilitychange',check);
+      window.removeEventListener('online',check);
+    };
+  },[]);
+  return available;
+}
+
 function RemoteScanner(){
+  const scannerUpdate=useScannerUpdate();
   const [session,setSession]=useState<PhoneSession|null>(null);
   const [trusted,setTrusted]=useState<PhoneTrust|null>(initialTrust);
   const trustedRef=useRef<PhoneTrust|null>(initialTrust);
@@ -593,6 +637,12 @@ function RemoteScanner(){
     <header className="remote-top"><div>
       <h1>ماسح الباركود اللاسلكي</h1><p>مطبعة ومكتبة لبنان • ربط مباشر بكاشير الكمبيوتر</p>
     </div><span className={'remote-indicator '+(session&&(online||local)?'good':'bad')}>{session&&(online||local)?'● متصل':'● غير متصل'}</span></header>
+    {scannerUpdate&&<section className="remote-install" role="status">
+      <strong>يتوفر تحديث لواجهة الماسح</strong>
+      <button type="button" disabled={joining||scanning||queue.length>0||Boolean(manual.trim())||pendingRef.current.size>0}
+        onClick={()=>{if(!pendingRef.current.size)window.location.reload();}}>تحديث الآن</button>
+      {(scanning||queue.length>0||pendingRef.current.size>0)&&<small>أوقف المسح وانتظر تأكيد القراءات لإكمال التحديث.</small>}
+    </section>}
     <div className="remote-install">
       {androidTestApkUrl?
         <a className="remote-apk-download" href={androidTestApkUrl}>
