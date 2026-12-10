@@ -29,7 +29,7 @@ jobs:
       - name: TypeScript safety check
         run: npm run lint
       - name: Verify latest shared cashier, quotation and A4 report behavior before packaging
-        run: node --import tsx --test tests/sales-invoice-pagination.test.ts tests/quotation-separation.test.ts tests/statement-compact-preview.test.ts tests/pos-save-shortcut.test.ts tests/pos-daily-log-focus.test.ts tests/desktop-keyboard-recovery.test.ts tests/telegram-quick-vouchers.test.ts tests/pos-draft-orphan-recovery.test.ts tests/local-active-drafts.test.ts
+        run: node --import tsx --test tests/sales-invoice-pagination.test.ts tests/quotation-separation.test.ts tests/statement-compact-preview.test.ts tests/pos-save-shortcut.test.ts tests/pos-daily-log-focus.test.ts tests/desktop-keyboard-recovery.test.ts tests/telegram-quick-vouchers.test.ts tests/pos-draft-orphan-recovery.test.ts tests/local-active-drafts.test.ts tests/customer-display.test.ts tests/customer-display-surface.test.ts tests/pos-header-customer-screen-layout.test.ts
       - name: Verify publisher Google Web OAuth secret import stays DPAPI protected
         shell: pwsh
         run: |
