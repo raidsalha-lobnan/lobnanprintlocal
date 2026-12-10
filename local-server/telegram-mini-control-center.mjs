@@ -93,23 +93,28 @@ export async function getMiniControlCenter({pool,workspace,auth,period='today',n
   inventory:auth.access.can('view_inventory'),
   accounting:auth.access.can('view_accounting')
  };
- const salesRows=permissions.sales?await pool.query(
-  "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='invoices' AND value->>'date'>=$2 AND value->>'date'<=$3 ORDER BY record_id LIMIT 25001",
-  [workspace,range.from,range.to]):{rows:[]};
+ // These five reads are independent, read-only and access-scoped. Starting
+ // them together removes round-trip latency from each Telegram screen load,
+ // without caching financial totals or widening the caller's permissions.
+ const [salesRows,inventoryRows,ownDrafts,pending,reports]=await Promise.all([
+  permissions.sales?pool.query(
+   "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='invoices' AND value->>'date'>=$2 AND value->>'date'<=$3 ORDER BY record_id LIMIT 25001",
+   [workspace,range.from,range.to]):Promise.resolve({rows:[]}),
+  permissions.inventory?pool.query(
+   "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='inventory' ORDER BY record_id LIMIT 25001",
+   [workspace]):Promise.resolve({rows:[]}),
+  pool.query(
+   "SELECT count(*)::integer AS count FROM sync_telegram_pos_drafts WHERE workspace=$1 AND telegram_user_id=$2 AND app_user_id=$3 AND status='draft'",
+   [workspace,auth.telegramUserId,auth.user.id]),
+  pool.query(
+   'SELECT count(*)::integer AS count FROM sync_telegram_recipients WHERE workspace=$1 AND chat_id=$2 AND delivered_at IS NULL',
+   [workspace,auth.telegramUserId]),
+  pool.query(
+   "SELECT count(*)::integer AS count FROM sync_telegram_inbox WHERE workspace=$1 AND payload->>'telegramUserId'=$2 AND failed_at IS NOT NULL AND received_at>=now()-interval '7 days'",
+   [workspace,auth.telegramUserId])
+ ]);
  if(salesRows.rows.length>25000)throw new Error('TELEGRAM_DASHBOARD_INVOICE_SET_TOO_LARGE');
- const inventoryRows=permissions.inventory?await pool.query(
-  "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='inventory' ORDER BY record_id LIMIT 25001",
-  [workspace]):{rows:[]};
  if(inventoryRows.rows.length>25000)throw new Error('TELEGRAM_DASHBOARD_INVENTORY_SET_TOO_LARGE');
- const ownDrafts=await pool.query(
-  "SELECT count(*)::integer AS count FROM sync_telegram_pos_drafts WHERE workspace=$1 AND telegram_user_id=$2 AND app_user_id=$3 AND status='draft'",
-  [workspace,auth.telegramUserId,auth.user.id]);
- const pending=await pool.query(
-  'SELECT count(*)::integer AS count FROM sync_telegram_recipients WHERE workspace=$1 AND chat_id=$2 AND delivered_at IS NULL',
-  [workspace,auth.telegramUserId]);
- const reports=await pool.query(
-  "SELECT count(*)::integer AS count FROM sync_telegram_inbox WHERE workspace=$1 AND payload->>'telegramUserId'=$2 AND failed_at IS NOT NULL AND received_at>=now()-interval '7 days'",
-  [workspace,auth.telegramUserId]);
  const lowStock=permissions.inventory?miniLowStockItems(inventoryRows.rows,auth.access.canRead):[];
  const metrics={
   lowStockCount:lowStock.length,

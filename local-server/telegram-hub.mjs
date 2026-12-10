@@ -14,6 +14,8 @@ export class TelegramHub {
   this.driveStatusProvider=driveStatusProvider;this.adminUserId=adminUserId;
   this.polling=false;this.nextPoll=0;
   this.serverReportQueue=false;
+  // Optional post-commit wake-up for the server-side report worker.
+  this.onServerReportQueued=null;
   this.inboxWaiters=new Set();
   this.botMenuConfiguredToken=null;
   this.botMenuAttemptedToken=null;
@@ -71,6 +73,9 @@ export class TelegramHub {
  async configureTelegramMenu(token){
   if(this.botMenuAttemptedToken===token&&Date.now()<this.botMenuNextCheck)return;
   this.botMenuAttemptedToken=token;
+  // Do not start duplicate Bot API setup requests if getUpdates returns
+  // before the previous Telegram registration call has completed.
+  this.botMenuNextCheck=Date.now()+30_000;
   try{
    await this.callBotApi(token,'setMyCommands',{
     commands:TELEGRAM_REPORT_COMMANDS,scope:{type:'default'}
@@ -187,8 +192,20 @@ export class TelegramHub {
    await client.query('COMMIT');
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e}
   finally{client.release()}
-  // Notify a connected report operator immediately after the PostgreSQL commit.
-  if(queued)for(const wake of this.inboxWaiters)wake();
+  // Wake the report worker as soon as the inbox transaction COMMITTED.
+  // Fire-and-forget only the scheduling signal: processing remains guarded
+  // by PostgreSQL leases and its existing periodic 900ms fallback.
+  if(queued){
+   for(const wake of this.inboxWaiters)wake();
+   if(this.serverReportQueue&&typeof this.onServerReportQueued==='function'){
+    try{
+     Promise.resolve(this.onServerReportQueued()).catch(error=>
+      console.warn('telegram report wake failed',String(error?.message||error).slice(0,90)));
+    }catch(error){
+     console.warn('telegram report wake failed',String(error?.message||error).slice(0,90));
+    }
+   }
+  }
   if(action==='menu'){
    if(callback?.id){
     try{
@@ -264,8 +281,10 @@ export class TelegramHub {
    if(!/^\d+$/.test(botId))return 0;
    // Set Telegram's actual bottom-left Menu button and slash-command list.
    // Registration is cached and menu rendering never waits on an open browser.
-   try{await this.configureTelegramMenu(token);}
-   catch(error){console.warn('telegram bot menu setup retry scheduled',error.message);}
+   // Telegram command/menu registration is maintenance. Let getUpdates
+   // long-poll start immediately, rather than waiting for two Bot API calls.
+   void this.configureTelegramMenu(token).catch(error=>
+    console.warn('telegram bot menu setup retry scheduled',String(error?.message||error).slice(0,90)));
    const saved=await this.pool.query(
     'SELECT last_update_id FROM sync_telegram_bot_offsets WHERE workspace=$1 AND bot_id=$2',
     [this.workspace,botId]);
