@@ -35,7 +35,7 @@ The workflow publishes a **clearly labeled prerelease test APK** when it runs on
 `main`, without treating the test package as an approved production release.
 Its download URL is:
 
-`https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/download/scanner-android-test-v1.0.1/LobnanScanner-Android-TEST-1.0.1.apk`
+`https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/download/scanner-android-test-v1.0.2/LobnanScanner-Android-TEST-1.0.2.apk`
 
 The scanner web page checks that this test asset actually exists before
 showing an Android direct-download button. Do not use the test app for real
@@ -69,7 +69,7 @@ Android reject in-place installation over a previous version.
 Once the four secrets exist, run GitHub Actions
 **Android phone scanner APK → Run workflow** on `main` to create:
 
-`https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/download/scanner-android-v1.0.1/Lobnan-Barcode-Scanner-1.0.1.apk`
+`https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/download/scanner-android-v1.0.2/Lobnan-Barcode-Scanner-1.0.2.apk`
 
 **Do not link this URL to users until the signed release asset actually
 exists and its signing/sha256 checks have passed.** No signed release is
@@ -107,3 +107,39 @@ review or export any unsent scan readings, then uninstall the older test
 application and reinstall, and re-pair via QR. This test build is not an
 in-place update guarantee. The production version still requires a permanent
 private signing key.
+
+## تحديث APK مباشرة من داخل التطبيق (ابتداءً من 1.0.2)
+
+تطبيق Android يفحص الإصدارات الرسمية الموقّعة عند فتحه، ومرّة أخرى
+بعد مرور أربع ساعات من التشغيل، مع زر **فحص التحديث** في الشاشة نفسها.
+عند توفر إصدار أحدث يظهر زر **تحديث الآن**. الضغط عليه يبدأ تنزيل
+ملف APK داخل مساحة التطبيق الآمنة، ويتحقق من:
+
+1. أن الإصدار منشور على مستودع GitHub الرسمي فقط تحت وسم
+   `scanner-android-vMAJOR.MINOR.PATCH` وليس إصدار Windows أو TEST.
+2. أن الملف وقيمة SHA-256 المنشورة متطابقان.
+3. أن اسم حزمة APK هو نفسه تطبيق الماسح المثبت، وأن versionCode أعلى.
+4. أن توقيع APK يطابق توقيع التطبيق المثبت.
+
+بعدها يفتح مثبت Android ليؤكد المستخدم التحديث. هذه عملية تثبيت
+بموافقة Android، **وليست تحديثًا صامتًا دون إذن**.
+
+**شرط أساسي:** يجب إعداد مفتاح توقيع إصدار ثابت والاحتفاظ به، وتزويد
+GitHub Actions بأسرار `LOBNAN_ANDROID_KEYSTORE_BASE64`,
+`LOBNAN_ANDROID_STORE_PASSWORD`, `LOBNAN_ANDROID_KEY_ALIAS`,
+`LOBNAN_ANDROID_KEY_PASSWORD` عبر إعدادات Secrets. لا ترسل هذه
+الأسرار في المحادثة أو في مستودع GitHub العام. بعد الإعداد، شغّل
+workflow `Android phone scanner APK` يدويًا لإنشاء أول إصدار رسمي
+موقّع. الإصدارات الرسمية اللاحقة تستخدم المفتاح **نفسه** مع زيادة
+`versionCode` و`versionName`.
+
+**الترحيل لمرة واحدة:** إصدارات TEST 1.0.0 و1.0.1 و1.0.2 تستخدم
+مفاتيح اختبار متغيرة، وقد لا يمكن ترقيتها مباشرة إلى الإصدار الرسمي؛
+وهذا سبب عدم ظهور زر تحديث رسمي فيها. راجع أي قراءات معلقة قبل
+إزالة إصدار TEST، ثم اقترن من جديد في أول إصدار رسمي فقط. من تلك
+اللحظة تعمل ترقيات الإصدار الرسمي مباشرة من داخل التطبيق طالما
+استُخدم المفتاح نفسه.
+
+هذا المسار معد للتوزيع المباشر خارج Google Play. إذا تغيرت سياسة
+التوزيع إلى Google Play، يجب استبدال آلية APK الداخلية بآلية تحديث
+Play المعتمدة ومراجعة قيود `REQUEST_INSTALL_PACKAGES`.
