@@ -80,3 +80,19 @@ test('admin general settings save awaits durable outbox and prevents stale full 
   assert.match(ui,/onChangeCapture=\{\(\) => setGeneralDirty\(true\)\}/);
   assert.doesNotMatch(ui,/updateSettings\(\{\s*\.\.\.settings,/);
 });
+
+test('switching from administrator to cashier removes privileged Telegram settings without losing device SQL config',()=>{
+  const adminSettings={...local,telegramConfig:{enabled:true,defaultChatId:'123',botToken:'OLD_DEVICE_TOKEN'}} as BusinessSettings;
+  const cashierView=applyWorkspaceSettings(adminSettings,{
+    id:'global',businessName:'Central current business',headerImageUrl:'new-header'
+  });
+  assert.equal(cashierView.telegramConfig,undefined);
+  assert.equal(cashierView.headerImageUrl,'new-header');
+  assert.equal(cashierView.businessName,'Central current business');
+  assert.equal(cashierView.sqlServerConfig?.serverUrl,local.sqlServerConfig?.serverUrl);
+  const adminView=applyWorkspaceSettings(cashierView,{
+    id:'global',telegramConfig:{enabled:true,defaultChatId:'456'}
+  });
+  assert.equal(adminView.telegramConfig?.defaultChatId,'456');
+  assert.equal(adminView.telegramConfig?.botToken,undefined);
+});
