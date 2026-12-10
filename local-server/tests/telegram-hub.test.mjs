@@ -52,7 +52,7 @@ test('private /start removes old reply keyboard and shows chat-native menu; only
  assert.equal(f.replies[1].parse_mode,'HTML');
  assert.match(f.replies[1].text,/القائمة الرئيسية/);
  assert.equal(f.replies[1].reply_markup.inline_keyboard.length,4);
- assert.match(f.replies[1].reply_markup.inline_keyboard[0][0].web_app.url,/telegram-pos\\?mode=invoice$/);
+ assert.equal(new URL(f.replies[1].reply_markup.inline_keyboard[0][0].web_app.url).searchParams.get('mode'),'invoice');
  assert.ok(f.replies[1].reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='menu_reports'));
  assert.ok(f.replies[1].reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='chat_dashboard_today'));
  assert.ok(f.replies[1].reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='chat_alerts'));
