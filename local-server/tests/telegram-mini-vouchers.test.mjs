@@ -7,7 +7,7 @@ test('native Telegram command menu includes dashboard and alerts without a reply
  assert.deepEqual(TELEGRAM_REPORT_COMMANDS.map(x=>x.command),
   ['menu','invoice','voucher','reports','dashboard','alerts','drive']);
  const main=telegramMainInlineMenu().inline_keyboard.flat();
- assert.match(main[0].web_app.url,/\/telegram-pos$/);
+ assert.equal(new URL(main[0].web_app.url).searchParams.get('mode'),'invoice');
  assert.match(main[1].web_app.url,/\/telegram-pos\?mode=voucher$/);
  const reports=telegramReportsInlineMenu().inline_keyboard.flat()
   .filter(b=>b.callback_data!=='menu_main');

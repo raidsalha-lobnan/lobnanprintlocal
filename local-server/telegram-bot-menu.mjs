@@ -1,4 +1,7 @@
 export const TELEGRAM_MINI_POS_URL='https://lobnanprintlocal.vercel.app/telegram-pos';
+// Entry shortcuts must select the form explicitly; the management Mini App
+// remains a separate opt-in destination and never intercepts accounting entry.
+export const TELEGRAM_INVOICE_URL=TELEGRAM_MINI_POS_URL+'?mode=invoice';
 export const TELEGRAM_MAIN_MENU_LABEL = '📋 القائمة الرئيسية';
 export const TELEGRAM_PROGRAM_URL='https://lobnanprintlocal.vercel.app/?telegram=home';
 export const TELEGRAM_LAUNCHER_URL=TELEGRAM_MINI_POS_URL+'?mode=menu';
@@ -20,7 +23,7 @@ export function telegramMainInlineMenu(){
  return {inline_keyboard:[
   // Only data-entry forms need a Telegram Mini App. All main choices and
   // informational screens are native Telegram inline buttons in this chat.
-  [{text:'🧾 فواتير المبيعات والمشتريات',web_app:{url:TELEGRAM_MINI_POS_URL}}],
+  [{text:'🧾 فواتير المبيعات والمشتريات',web_app:{url:TELEGRAM_INVOICE_URL}}],
   [{text:'💳 سند قبض أو صرف',web_app:{url:TELEGRAM_VOUCHERS_URL}}],
   [{text:'📊 لوحة المتابعة',callback_data:'chat_dashboard_today'},
    {text:'🔔 التنبيهات',callback_data:'chat_alerts'}],
@@ -99,7 +102,7 @@ export function isTelegramQuickInvoiceMessage(value){
 export function telegramQuickInvoiceUrl(value){
  const text=String(value||'').trim();
  const normalized=/^(?:بيع|فاتورة)\s+/u.test(text)?text:'';
- return TELEGRAM_MINI_POS_URL+(normalized?'?quick='+encodeURIComponent(normalized.slice(0,180)):'');
+ return TELEGRAM_INVOICE_URL+(normalized?'&quick='+encodeURIComponent(normalized.slice(0,180)):'');
 }
 export function isTelegramMainMenuCallback(callback){
   return String(callback||'')==='menu_main';

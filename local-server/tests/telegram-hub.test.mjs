@@ -52,7 +52,7 @@ test('private /start removes old reply keyboard and shows chat-native menu; only
  assert.equal(f.replies[1].parse_mode,'HTML');
  assert.match(f.replies[1].text,/القائمة الرئيسية/);
  assert.equal(f.replies[1].reply_markup.inline_keyboard.length,4);
- assert.match(f.replies[1].reply_markup.inline_keyboard[0][0].web_app.url,/telegram-pos$/);
+ assert.equal(new URL(f.replies[1].reply_markup.inline_keyboard[0][0].web_app.url).searchParams.get('mode'),'invoice');
  assert.ok(f.replies[1].reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='menu_reports'));
  assert.ok(f.replies[1].reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='chat_dashboard_today'));
  assert.ok(f.replies[1].reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='chat_alerts'));
@@ -144,4 +144,17 @@ test('Telegram menu always opens native chat commands even when Mini App is avai
  const f=makeMockHub(),original=f.hub.fetch;
  f.hub.fetch=async(url,options)=>url.includes('lobnanprintlocal.vercel.app')?{ok:true,text:async()=>'<html>old cashier</html>'}:original(url,options);
  await f.hub.configureTelegramMenu('100:dummy');assert.deepEqual(f.replies[1].menu_button,{type:'commands'});
+});
+
+test('slash invoice and voucher open the correct Telegram Mini App entry form directly',async()=>{
+ const f=makeMockHub();
+ await f.hub.ingest(message(41,'/invoice'),'100','100:dummy');
+ await f.hub.ingest(message(42,'/voucher'),'100','100:dummy');
+ assert.equal(f.replies.length,2);
+ const invoiceUrl=f.replies[0].reply_markup.inline_keyboard[0][0].web_app.url;
+ const voucherUrl=f.replies[1].reply_markup.inline_keyboard[0][0].web_app.url;
+ assert.equal(new URL(invoiceUrl).searchParams.get('mode'),'invoice');
+ assert.equal(new URL(voucherUrl).searchParams.get('mode'),'voucher');
+ assert.equal(new URL(invoiceUrl).pathname,new URL(voucherUrl).pathname);
+ assert.equal(f.queries.some(q=>q.sql.includes('INSERT INTO sync_telegram_inbox')),false);
 });

@@ -94,7 +94,7 @@ test('bot has Mini App entry and quick-message opener but not public financial p
  assert.match(menu.inline_keyboard[0][0].text,/فواتير.*مبيعات.*مشتريات/);
  assert.match(menu.inline_keyboard[1][0].text,/سند قبض.*صرف/);
  assert.equal(menu.inline_keyboard.flat().filter(b=>b.web_app).length,2);
- assert.equal(menu.inline_keyboard[0][0].web_app.url,'https://lobnanprintlocal.vercel.app/telegram-pos');
+ assert.equal(menu.inline_keyboard[0][0].web_app.url,'https://lobnanprintlocal.vercel.app/telegram-pos?mode=invoice');
  assert.match(menu.inline_keyboard[1][0].web_app.url,/mode=voucher/);
  assert.ok(menu.inline_keyboard.flat().some(b=>b.callback_data==='menu_reports'));
  // Report choices live in the authorized reports submenu, not directly in
@@ -110,5 +110,6 @@ test('bot has Mini App entry and quick-message opener but not public financial p
  assert.equal(isTelegramQuickInvoiceMessage('/invoice'),true);
  assert.equal(isTelegramQuickInvoiceMessage('➕ فاتورة جديدة'),true);
  assert.equal(isTelegramQuickInvoiceMessage('بيع مقوى A4 عدد 2 سعر 5 نقدي'),true);
- assert.match(telegramQuickInvoiceUrl('بيع مقوى A4 عدد 2 سعر 5 نقدي'),/\?quick=/);
+ assert.equal(new URL(telegramQuickInvoiceUrl('بيع مقوى A4 عدد 2 سعر 5 نقدي')).searchParams.get('mode'),'invoice');
+ assert.equal(new URL(telegramQuickInvoiceUrl('بيع مقوى A4 عدد 2 سعر 5 نقدي')).searchParams.get('quick'),'بيع مقوى A4 عدد 2 سعر 5 نقدي');
 });
