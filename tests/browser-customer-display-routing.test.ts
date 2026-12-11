@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const read=(path:string)=>readFileSync(new URL(path,import.meta.url),'utf8');
+const fromTemplate=()=>{
+ const module=read('../src/components/pos/customer-display-browser-template.ts');
+ const tag='String.raw'+String.fromCharCode(96);
+ const start=module.indexOf(tag);
+ assert.ok(start>=0,'trusted customer display template missing');
+ return module.slice(start+tag.length,module.lastIndexOf(String.fromCharCode(96)+';'));
+};
 
 test('browser customer display is a physical static HTML asset, never a Vercel rewrite into POS',()=>{
  const conf=JSON.parse(read('../vercel.json'));
@@ -27,22 +34,33 @@ test('PWA never redirects or precaches live browser customer screen as the accou
  assert.ok(!vite.includes("name: 'standalone-browser-customer-display'"));
 });
 
-test('browser popup opens on active origin and uses a verified recoverable session handshake',()=>{
+test('browser customer popup renders trusted bundled document without any HTTP navigation',()=>{
  const control=read('../src/components/pos/CustomerDisplayControl.tsx');
- const page=read('../public/customer-display-window.html');
- assert.match(control,/new URL\(navigator\.onLine===false\?'\/customer-display\.html':/);
- assert.match(control,/\s*'\/customer-display-window\.html',window\.location\.origin\)/);
+ const bundled=fromTemplate();
+ const canonical=read('../public/customer-display-window.html');
+ assert.match(control,/import \{browserCustomerDisplayHtml\} from '\.\/customer-display-browser-template'/);
+ assert.match(control,/window\.open\('','_blank',features\)/);
+ assert.match(control,/child\.document\.open\(\)/);
+ assert.match(control,/child\.document\.write\(browserCustomerDisplayHtml\)/);
+ assert.match(control,/child\.document\.close\(\)/);
+ assert.match(control,/__lobnanCustomerDisplaySession=session\.current/);
+ assert.ok(!control.includes('window.open(url.toString()'),
+   'popup must never request a navigation via stale PWA service workers');
+ assert.ok(!control.includes("new URL(navigator.onLine"),
+   'both online/offline displays must use bundled markup');
  assert.match(control,/child\.document\.body\?\.getAttribute\('data-lobnan-customer-display'\)==='1'/);
- assert.match(control,/child\.document\.getElementById\('rows'\)/);
- assert.match(control,/child\.postMessage\(\{type:'ping',session:session\.current\},window\.location\.origin\)/);
  assert.match(control,/handshakeProbe\.current=window\.setInterval\(probe,600\)/);
- assert.match(control,/handshakeTimer\.current=window\.setTimeout\(\(\)=>failClosed\('connection'\),12000\)/);
- assert.ok(!control.includes('lobnanprintlocal.vercel.app'));
- assert.ok(page.includes('data-lobnan-customer-display="1"'));
- assert.match(page,/if\(event\.data\.type==='ping'\)\{ready\(event\.source\);return;\}/);
- assert.ok(page.includes("window.opener?.postMessage(message,location.origin)"));
- assert.ok(!page.includes('<div id="root"'));
- assert.ok(!page.includes('<script src='));
- assert.ok(!page.includes('localStorage'));
- assert.ok(!page.includes('fetch('));
+ assert.match(bundled,/const session=window\.__lobnanCustomerDisplaySession\|\|/);
+ assert.match(bundled,/const parentOrigin=\(\(\)=>\{/);
+ assert.match(bundled,/if\(event\.data\.type==='ping'\)\{ready\(event\.source\);return;\}/);
+ assert.match(bundled,/window\.opener\?\.postMessage\(message,parentOrigin\)/);
+ assert.ok(bundled.includes('data-lobnan-customer-display="1"'));
+ assert.ok(bundled.includes('id="rows"')&&bundled.includes('id="total"'));
+ assert.ok(!bundled.includes('<div id="root"'));
+ assert.ok(!bundled.includes('fetch('));
+ assert.ok(!bundled.includes('localStorage'));
+ assert.ok(!bundled.includes('<script src='));
+ const openDesign=(s:string)=>s.slice(0,s.indexOf(' <script>'));
+ assert.equal(openDesign(bundled),openDesign(canonical),
+   'bundled popup must preserve the exact design and layout of external customer screen');
 });
