@@ -2,6 +2,8 @@ import { resizeAndCompressImage } from '../utils/imageCompress';
 import {preparePrintLetterhead} from '../utils/printQualityAssets';
 import React, { useState } from 'react';
 import { useAccounting } from '../context/AccountingContext';
+import {HOME_SHORTCUTS,ALL_HOME_SHORTCUT_IDS,DEFAULT_HOME_SHORTCUT_IDS,resolveHomeShortcutIds,toggleHomeShortcut,moveHomeShortcut} from '../utils/homeShortcutCatalog';
+import {HOME_SHORTCUT_ICONS} from './homeShortcutIcons';
 import { CurrencySettings } from './settings/CurrencySettings';
 import { OfflineSqlSettings } from './settings/OfflineSqlSettings';
 import { TelegramSettings } from './settings/TelegramSettings';
@@ -65,6 +67,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
     syncCoordinatorState,
   } = useAccounting();
   const [isSyncingToCloud, setIsSyncingToCloud] = useState(false);
+  const selectedHomeShortcutIds=resolveHomeShortcutIds(settings.homeShortcuts);
   const [syncFeedback, setSyncFeedback] = useState<{message:string;success:boolean}|null>(null);
 
   const totalDatabaseRecords = React.useMemo(() => {
@@ -737,112 +740,65 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
 
       {/* Tab: Units of Measure & Calculation */}
 
-      {/* Tab: Home Screen Shortcuts Customization */}
-      {activeTab === 'shortcuts' && (
-        <div className="bg-white rounded-lg border border-slate-200 shadow-xs p-3 space-y-2 text-xs">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+      {/* The same catalogue, ordering and settings field are used by HomeScreenView. */}
+      {activeTab==='shortcuts'&&(
+        <div className="bg-white rounded-lg border border-slate-200 shadow-xs p-3 space-y-3 text-xs" dir="rtl">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <div>
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <SlidersHorizontal className="w-4 h-4 text-blue-600" />
-                <span>اختصارات الشاشة الرئيسية للمنشأة</span>
+                <SlidersHorizontal className="w-4 h-4 text-blue-600"/>
+                اختصارات الشاشة الرئيسية للمنشأة
               </h3>
-              <p className="text-[10px] text-slate-400 font-light mt-0.5">
-                حدد الأزرار الظاهرة في الشاشة الرئيسية. التغيير مشترك بين أجهزة المنشأة.
+              <p className="text-[11px] text-slate-500 mt-1">
+                اختر الاختصارات ورتبها بالأسهم. التغيير مشترك بين أجهزة المنشأة، وتُطبق صلاحيات كل مستخدم تلقائيًا.
               </p>
             </div>
-
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const all = [
-                    'pos', 'customer_statement', 'supplier_statement', 'new_print_order',
-                    'new_invoice', 'purchases', 'receipt_voucher', 'payment_voucher',
-                    'treasury_transfer', 'inventory', 'dashboard_info', 'accounting',
-                    'employees', 'reports'
-                  ];
-                  updateSettings({
-        homeShortcuts: all });
-                }}
-                className="px-2.5 py-1 text-blue-600 hover:bg-blue-50 rounded-md font-bold transition"
-              >
+              <button type="button" className="text-blue-700 hover:underline font-bold"
+                onClick={()=>updateSettings({homeShortcuts:[...ALL_HOME_SHORTCUT_IDS]})}>
                 تحديد الكل
               </button>
               <span className="text-slate-300">|</span>
-              <button
-                type="button"
-                onClick={() => {
-                  updateSettings({
-        homeShortcuts: [
-                      'pos', 'customer_statement', 'supplier_statement', 'new_invoice',
-                      'new_print_order', 'payment_voucher', 'receipt_voucher', 'purchases',
-                      'inventory', 'treasury_transfer', 'dashboard_info', 'reports'
-                    ]
-                  });
-                }}
-                className="px-2.5 py-1 text-slate-600 hover:bg-slate-100 rounded-md font-bold transition"
-              >
-                استعادة الافتراضي
+              <button type="button" className="text-slate-600 hover:underline font-bold"
+                onClick={()=>updateSettings({homeShortcuts:[...DEFAULT_HOME_SHORTCUT_IDS]})}>
+                الافتراضي ({DEFAULT_HOME_SHORTCUT_IDS.length})
               </button>
+              <span className="text-slate-500">المفعل: {selectedHomeShortcutIds.length}</span>
             </div>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
             {[
-              { id: 'pos', label: 'كاشير المبيعات (POS)', desc: 'إنشاء فواتير المبيعات السريعة', icon: ShoppingCart },
-              { id: 'customer_statement', label: 'كشف حساب عميل', desc: 'كشف حساب تفصيلي ومديونيات العملاء', icon: Users },
-              { id: 'supplier_statement', label: 'كشف حساب مورد', desc: 'متابعة حسابات وفواتير الموردين', icon: Truck },
-              { id: 'new_print_order', label: 'أمر تشغيل ورشة طباعة', desc: 'إصدار أمر تشغيل ومواصفات الورق', icon: Printer },
-              { id: 'new_invoice', label: 'فواتير المبيعات', desc: 'استعراض وإدارة فواتير المبيعات', icon: FileText },
-              { id: 'purchases', label: 'فاتورة مشتريات خامات', desc: 'توريد الورق والخامات للمخزن', icon: Truck },
-              { id: 'receipt_voucher', label: 'سند قبض نقدية / بنك', desc: 'تحصيل الإيرادات وأموال العملاء', icon: Wallet },
-              { id: 'payment_voucher', label: 'سند صرف لمورد أو مصروف', desc: 'سداد الموردين والمصروفات النقدية', icon: Wallet },
-              { id: 'treasury_transfer', label: 'تحويل بين الخزنات', desc: 'مناقلة مالية بين الصناديق والبنوك', icon: Wallet },
-              { id: 'inventory', label: 'المخزون والورق', desc: 'فحص كميات الأصناف وحدود الأمان', icon: Boxes },
-              { id: 'dashboard_info', label: 'لوحة المعلومات والأرصدة', desc: 'متابعة الأرصدة والمبيعات والسيولة', icon: LayoutDashboard },
-              { id: 'accounting', label: 'دفتر اليومية والقيود', desc: 'مراجعة القيود المحاسبية المزدوجة', icon: FileText },
-              { id: 'employees', label: 'رواتب وسلف الموظفين', desc: 'مسير الرواتب وسلف العاملين', icon: Users },
-              { id: 'reports', label: 'الأرباح والتقارير والضريبة', desc: 'ميزان المراجعة وقائمة الدخل والضريبة', icon: LayoutDashboard }
-            ].map(item => {
-              const currentShortcuts = settings.homeShortcuts || [
-                'pos', 'customer_statement', 'supplier_statement', 'new_invoice',
-                'new_print_order', 'payment_voucher', 'receipt_voucher', 'purchases',
-                'inventory', 'treasury_transfer', 'dashboard_info', 'reports'
-              ];
-              const isChecked = currentShortcuts.includes(item.id);
-              const ItemIcon = item.icon;
-
+              ...selectedHomeShortcutIds.map(id=>HOME_SHORTCUTS.find(s=>s.id===id)).filter((s):s is typeof HOME_SHORTCUTS[number]=>Boolean(s)),
+              ...HOME_SHORTCUTS.filter(s=>!selectedHomeShortcutIds.includes(s.id))
+            ].map(item=>{
+              const ItemIcon=HOME_SHORTCUT_ICONS[item.id];
+              const isChecked=selectedHomeShortcutIds.includes(item.id);
+              const pos=selectedHomeShortcutIds.indexOf(item.id);
               return (
-                <label
-                  key={item.id}
-                  className={`flex items-center gap-2 p-2 rounded-md border transition-all cursor-pointer ${
-                    isChecked
-                      ? 'bg-blue-50/60 border-blue-200 text-slate-900'
-                      : 'bg-white border-slate-200 text-slate-400 opacity-60 hover:opacity-80'
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={isChecked}
-                    onChange={() => {
-                      let updated: string[];
-                      if (isChecked) {
-                        updated = currentShortcuts.filter(x => x !== item.id);
-                      } else {
-                        updated = [...currentShortcuts, item.id];
-                      }
-                      updateSettings({
-        homeShortcuts: updated });
-                    }}
-                    className="w-4 h-4 rounded text-blue-600 border-slate-300 focus:ring-blue-500 mt-0.5 cursor-pointer"
-                  />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 font-bold text-xs">
-                      <ItemIcon className="w-3.5 h-3.5 text-blue-600" />
-                      <span>{item.label}</span>
+                <div key={item.id} className={`flex items-center justify-between gap-2 rounded-lg border p-2 ${
+                  isChecked?'bg-blue-50/60 border-blue-200 text-slate-900':'bg-white border-slate-200 text-slate-500'
+                }`}>
+                  <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                    <input type="checkbox" checked={isChecked} aria-label={`إظهار ${item.title}`}
+                      onChange={()=>updateSettings({homeShortcuts:toggleHomeShortcut(selectedHomeShortcutIds,item.id)})}
+                      className="w-4 h-4 shrink-0 rounded text-blue-600 border-slate-300 focus:ring-blue-500"/>
+                    <ItemIcon className="w-4 h-4 shrink-0 text-blue-600"/>
+                    <span className="min-w-0">
+                      <span className="block font-bold text-xs">{item.title}</span>
+                      <span className="block text-[10px] text-slate-500 truncate" title={item.description}>{item.description}</span>
+                    </span>
+                  </label>
+                  {isChecked&&(
+                    <div className="flex items-center shrink-0">
+                      <button type="button" aria-label={`نقل ${item.title} للأعلى`} disabled={pos===0}
+                        onClick={()=>updateSettings({homeShortcuts:moveHomeShortcut(selectedHomeShortcutIds,item.id,-1)})}
+                        className="p-1 rounded hover:bg-slate-200 disabled:opacity-25"><ChevronUp className="w-3.5 h-3.5"/></button>
+                      <button type="button" aria-label={`نقل ${item.title} للأسفل`} disabled={pos===selectedHomeShortcutIds.length-1}
+                        onClick={()=>updateSettings({homeShortcuts:moveHomeShortcut(selectedHomeShortcutIds,item.id,1)})}
+                        className="p-1 rounded hover:bg-slate-200 disabled:opacity-25"><ChevronDown className="w-3.5 h-3.5"/></button>
                     </div>
-                  </div>
-                </label>
+                  )}
+                </div>
               );
             })}
           </div>
