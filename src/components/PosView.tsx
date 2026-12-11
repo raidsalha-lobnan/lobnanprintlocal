@@ -4066,7 +4066,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   // Keyboard Shortcuts (Ctrl+S, Alt+D, F2, F9, F10 and custom button shortcuts)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!cashierEntryRef.current || selectedInvoiceForPrint || document.querySelector('[data-receipt-voucher-modal="true"], .account-transfer-overlay')) return;
+      if (!cashierEntryRef.current || selectedInvoiceForPrint || document.querySelector('[data-receipt-voucher-modal="true"], [data-payment-voucher-modal="true"], .account-transfer-overlay')) return;
       const isCashierSaveShortcut = matchKeyboardShortcut(e, 'Ctrl+S');
       if ((e.defaultPrevented && !isCashierSaveShortcut) || e.isComposing || e.keyCode === 229) return;
       const keyTarget = e.target instanceof HTMLElement ? e.target : null;
