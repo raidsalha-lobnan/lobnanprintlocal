@@ -24,13 +24,15 @@ interface PaymentVoucherModalProps {
   /** Customer-directory launch; the existing supplier shortcut still uses defaultSupplier. */
   defaultRecipient?: Party | null;
   defaultTargetType?: 'customer'|'supplier';
+  /** Display a warning when a POS sub-customer cannot be preselected safely. */
+  initialNotice?:string;
   defaultAmount?: number;
   onSwitchVoucherType?: () => void;
   quickTelegram?: boolean;
 }
 
 export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
- isOpen,onClose,voucherToEdit,defaultSupplier,defaultRecipient,defaultTargetType,defaultAmount,onSwitchVoucherType,quickTelegram=false
+ isOpen,onClose,voucherToEdit,defaultSupplier,defaultRecipient,defaultTargetType,initialNotice,defaultAmount,onSwitchVoucherType,quickTelegram=false
 })=>{
   const {
     parties,purchases,employees,expenses,treasuries,currencies,settings,vouchers,
@@ -66,7 +68,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
 
   useEffect(()=>{
     if(!isOpen)return;
-    setQuickError('');
+    setQuickError(initialNotice||'');
     setPurchaseId('');
     setSubPartyId('');
     if(voucherToEdit){
@@ -94,7 +96,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
       setTransferReference(voucherToEdit.transferReference||'');
       setPreviewVoucherNumber(displayVoucherNumber(voucherToEdit,vouchers));
     }else{
-      const desiredTarget=defaultRecipient?(defaultTargetType||'customer'):'supplier';
+      const desiredTarget=defaultTargetType||(defaultRecipient?'customer':'supplier');
       setPaymentTarget(desiredTarget);
       // Only preselect the exact requested recipient from the official directory.
       const proposed=defaultRecipient||defaultSupplier;
@@ -123,7 +125,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
       setPreviewVoucherNumber('تلقائي عند الحفظ');
     }
   // Initialize only on opening or on a different document, not on every sync event.
-  },[isOpen,voucherToEdit?.id,defaultSupplier?.id,defaultRecipient?.id,defaultTargetType,defaultAmount,quickTelegram]);
+  },[isOpen,voucherToEdit?.id,defaultSupplier?.id,defaultRecipient?.id,defaultTargetType,initialNotice,defaultAmount,quickTelegram]);
 
   const options=paymentVoucherRecipientOptions(paymentTarget,parties,employees,expenses);
   const selectedOption=options.find(item=>item.id===recipientId);

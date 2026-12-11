@@ -12,6 +12,7 @@ import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { DateInput } from '../components/common/DateInput';
 import { posDraftStorageKey } from '../utils/posDraftStorageKey';
 import {POS_LEAVE_INTENT_EVENT,type PosLeaveIntentDetail} from '../utils/posLeaveNavigation';
+import {QUERY_POS_VOUCHER_CUSTOMER_EVENT,type PosVoucherCustomerQuery} from '../utils/officialVoucherOverlay';
 import {PosLeaveDialog} from './pos/PosLeaveDialog';
 import { findRecoverableCashierDrafts, discardRecoverableCashierDraft, isRestorableCashierDraft, waitForCashierDraftCheckpoint, POS_DRAFT_REHYDRATE_EVENT } from '../utils/posDraftRecovery';
 import { useAccounting } from '../context/AccountingContext';
@@ -1609,6 +1610,23 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Selected customer object
   const currentCustomer = parties.find(p => p.id === selectedCustomerId);
+
+  // Read-only, synchronous snapshot for the top-bar voucher overlays.
+  // Neither the invoice editor nor its drafts are unmounted or saved here.
+  useEffect(()=>{
+    const provideSelectedCustomer=(event:Event)=>{
+      const request=(event as CustomEvent<PosVoucherCustomerQuery>).detail;
+      if(!request||request.ownerId!==ownerId||typeof request.respond!=='function')return;
+      request.respond({
+        ownerId,
+        targetType:posTargetType,
+        partyId:selectedCustomerId,
+        ...(posTargetType==='customer'&&subCustomerId?{subCustomerId}: {})
+      });
+    };
+    window.addEventListener(QUERY_POS_VOUCHER_CUSTOMER_EVENT,provideSelectedCustomer);
+    return ()=>window.removeEventListener(QUERY_POS_VOUCHER_CUSTOMER_EVENT,provideSelectedCustomer);
+  },[ownerId,posTargetType,selectedCustomerId,subCustomerId]);
 
   // Sync customer code and balance when customer selection changes
   useEffect(() => {
@@ -4048,7 +4066,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   // Keyboard Shortcuts (Ctrl+S, Alt+D, F2, F9, F10 and custom button shortcuts)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!cashierEntryRef.current || selectedInvoiceForPrint || document.querySelector('[data-receipt-voucher-modal="true"], .account-transfer-overlay')) return;
+      if (!cashierEntryRef.current || selectedInvoiceForPrint || document.querySelector('[data-receipt-voucher-modal="true"], [data-payment-voucher-modal="true"], .account-transfer-overlay')) return;
       const isCashierSaveShortcut = matchKeyboardShortcut(e, 'Ctrl+S');
       if ((e.defaultPrevented && !isCashierSaveShortcut) || e.isComposing || e.keyCode === 229) return;
       const keyTarget = e.target instanceof HTMLElement ? e.target : null;

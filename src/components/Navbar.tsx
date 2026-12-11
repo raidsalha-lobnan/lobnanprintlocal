@@ -60,6 +60,7 @@ import {
   Info
 } from 'lucide-react';
 import { CalculatorModal } from './pos/CalculatorModal';
+import {openOfficialVoucherOverlay} from '../utils/officialVoucherOverlay';
 import { AboutAppModal } from './AboutAppModal';
 import { Server, ServerOff, Monitor } from 'lucide-react';
 import {authHeaders,clearSession,getCurrentSessionToken,publicSyncApiUrl,secureLoginEnabled} from '../services/secureAuth';
@@ -985,7 +986,7 @@ export const Navbar: React.FC = () => {
           {/* Receipt Voucher Button - STRICTLY requires accounting and create_receipt permission */}
           {hasPermission('view_accounting') && hasPermission('create_receipt') && (
             <button
-              onClick={() => setActiveTab('receipt_vouchers')}
+              onClick={() => openOfficialVoucherOverlay('receipt')}
               className={`px-2 py-0.5 flex items-center gap-1 rounded-xs border font-bold text-[11px] shadow-2xs active:translate-y-px transition cursor-pointer ${
                 activeTab === 'receipt_vouchers'
                   ? 'bg-gradient-to-b from-blue-600 to-blue-700 text-white border-blue-800'
@@ -1001,7 +1002,7 @@ export const Navbar: React.FC = () => {
           {/* Payment Voucher Button - STRICTLY requires accounting and create_payment permission */}
           {hasPermission('view_accounting') && hasPermission('create_payment') && (
             <button
-              onClick={() => setActiveTab('payment_vouchers')}
+              onClick={() => openOfficialVoucherOverlay('payment')}
               className={`px-2 py-0.5 flex items-center gap-1 rounded-xs border font-bold text-[11px] shadow-2xs active:translate-y-px transition cursor-pointer ${
                 activeTab === 'payment_vouchers'
                   ? 'bg-gradient-to-b from-blue-600 to-blue-700 text-white border-blue-800'
