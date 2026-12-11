@@ -41,6 +41,7 @@ import { indexedSubCustomers, isInvoiceOnlySubCustomer, registeredSubCustomer, s
 import { CustomerSpecialPricesModal } from './pos/CustomerSpecialPricesModal';
 import { BalanceReconciliationModal } from './BalanceReconciliationModal';
 import { posSound } from '../utils/audio';
+import {openOfficialPartyFinance,type PartyFinanceKind} from '../utils/partyFinanceNavigation';
 import { calculatePartyTrueBalance } from '../utils/statementGenerator';
 import {
   customerPeriodRows, customerPeriodTotals, customerDateBounds,
@@ -65,9 +66,7 @@ export const PartiesView: React.FC = () => {
     savePartyProfile,
     deleteParty,
     setSelectedPartyForStatement,
-    createCounterpartyPaymentAtomic,
-    createReceiptVoucherAtomic,
-    treasuries,
+    hasPermission,
     settings,
     unifiedRepository,
     currentUser,
@@ -117,14 +116,6 @@ export const PartiesView: React.FC = () => {
   const [selectedSpecialItemId, setSelectedSpecialItemId] = useState<string>('');
   const [specialItemPriceInput, setSpecialItemPriceInput] = useState<string>('');
   const [specialPricesPartyForModal, setSpecialPricesPartyForModal] = useState<Party | null>(null);
-
-  // Voucher Modal State
-  const [voucherModalParty, setVoucherModalParty] = useState<Party | null>(null);
-  const [voucherType, setVoucherType] = useState<'receipt' | 'payment'>('receipt');
-  const [voucherAmount, setVoucherAmount] = useState<number>(0);
-  const [voucherMethod, setVoucherMethod] = useState<'cash' | 'bank_transfer'>('cash');
-  const [voucherTreasuryCode, setVoucherTreasuryCode] = useState<string>('CASH-1101');
-  const [voucherDesc, setVoucherDesc] = useState('');
 
   // Special price management helpers
   const handleAddSpecialPriceItem = () => {
@@ -380,35 +371,40 @@ export const PartiesView: React.FC = () => {
     }
   };
 
-  const handleSaveVoucher = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!voucherModalParty || voucherAmount <= 0) return;
-    const draft = {
-      date: new Date().toISOString().split('T')[0],
-      type: voucherType,
-      partyId: voucherModalParty.id,
-      partyName: voucherModalParty.name,
-      partyType: voucherModalParty.type==='supplier'?'supplier':'customer',
-      amount: voucherAmount,
-      paymentMethod: voucherMethod,
-      accountCode: voucherType === 'receipt' ? '1201' : '2101',
-      treasuryAccountCode:voucherMethod==='cash'?'CASH-1101':voucherTreasuryCode,
-      currency:'ILS',exchangeRate:1,
-      description: voucherDesc || (voucherType === 'receipt' ? 'سند قبض مالي من ' : 'سند صرف مالي إلى ')+voucherModalParty.name
-    } as const;
-    try {
-      if(voucherType==='receipt'){
-        await createReceiptVoucherAtomic({...draft,type:'receipt',paymentMethod:voucherMethod});
-      }else{
-        await createCounterpartyPaymentAtomic({...draft,type:'payment',paymentMethod:voucherMethod});
-      }
-      setVoucherModalParty(null);
-      setVoucherAmount(0);
-      setVoucherDesc('');
-      setToastMsg({type:'success',text:'تم اعتماد السند وحفظه في قاعدة البيانات.'});
-    }catch(cause){
-      setToastMsg({type:'error',text:cause instanceof Error?cause.message:'تعذر ترحيل السند.'});
+  // The customer directory only selects an existing official document route.
+  // No amount is posted, voucher number allocated, or balance mutated here.
+  const openCustomerFinance = (party:Party,kind:PartyFinanceKind,currentBalance:number)=>{
+    if(!currentUser?.id || !hasPermission('view_accounting') ||
+       (kind==='receipt'&&!hasPermission('create_receipt')) ||
+       (kind==='payment'&&!hasPermission('create_payment'))){
+      setToastMsg({type:'error',text:'ليست لديك صلاحية فتح السند المالي الرسمي.'});
+      return;
     }
+    if(isInvoiceOnlySubCustomer(party)){
+      setToastMsg({type:'error',text:'يجب تسجيل وترقيم الزبون الفرعي قبل إنشاء مستند مالي.'});
+      return;
+    }
+    const parent=party.isSubCustomer
+      ?parties.find(p=>p.id===subCustomerParentId(party)):party;
+    if(!parent || !(parent.type==='customer'||parent.type==='both')){
+      setToastMsg({type:'error',text:'تعذّر تحديد سجل العميل المعتمد.'});
+      return;
+    }
+    // Official customer disbursement accepts a main customer ID only.
+    if(kind==='payment'&&party.isSubCustomer){
+      setToastMsg({type:'error',text:'سند صرف الزبون الفرعي يحتاج حسابًا معتمدًا مستقلًا؛ لا يتم صرفه على حساب الزبون الرئيسي تلقائيًا.'});
+      return;
+    }
+    if(kind==='clearing'&&isCashCustomerParty(parent)){
+      setToastMsg({type:'error',text:'حساب العميل النقدي لا يقبل المقاصة؛ اختر عميل ذمم مسجلًا.'});
+      return;
+    }
+    openOfficialPartyFinance({
+      kind,ownerId:currentUser.id,partyId:parent.id,
+      ...(party.isSubCustomer?{subCustomerId:party.id}:{}),
+      suggestedAmount:kind==='receipt'&&Number.isFinite(currentBalance)&&currentBalance>0
+        ?Math.round(currentBalance*100)/100:0
+    });
   };
 
   // Currently selected item for special price picker
@@ -712,9 +708,21 @@ export const PartiesView: React.FC = () => {
                             className="px-2 py-1 rounded-md border border-emerald-300 bg-emerald-50 text-emerald-800 font-bold hover:bg-emerald-100"
                             title="تسجيل الزبون الفرعي في دليل العملاء والحصول على الرقم الحقيقي">تسجيل وترقيم</button>
                         )}
-                        <button type="button" disabled={isInvoiceOnlySubCustomer(party)} onClick={()=>{setVoucherModalParty({...party,balance:currentBalance});setVoucherType('receipt');setVoucherAmount(Math.abs(currentBalance));}}
-                          className="p-1.5 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-30 disabled:cursor-not-allowed rounded-md" title="سند قبض لهذا العميل في السجل المالي الرئيسي">
+                        <button type="button" disabled={isInvoiceOnlySubCustomer(party)||!hasPermission('view_accounting')||!hasPermission('create_receipt')}
+                          onClick={()=>openCustomerFinance(party,'receipt',currentBalance)}
+                          className="p-1.5 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-30 disabled:cursor-not-allowed rounded-md"
+                          title="فتح سند القبض الرسمي لهذا العميل">
                           <Receipt className="w-3.5 h-3.5" /></button>
+                        <button type="button" disabled={isInvoiceOnlySubCustomer(party)||party.isSubCustomer||!hasPermission('view_accounting')||!hasPermission('create_payment')}
+                          onClick={()=>openCustomerFinance(party,'payment',currentBalance)}
+                          className="p-1.5 text-rose-700 bg-rose-50 hover:bg-rose-100 disabled:opacity-30 disabled:cursor-not-allowed rounded-md"
+                          title="فتح سند الصرف الرسمي لهذا العميل">
+                          <Wallet className="w-3.5 h-3.5" /></button>
+                        <button type="button" disabled={isInvoiceOnlySubCustomer(party)||cash||!hasPermission('view_accounting')}
+                          onClick={()=>openCustomerFinance(party,'clearing',currentBalance)}
+                          className="p-1.5 text-violet-700 bg-violet-50 hover:bg-violet-100 disabled:opacity-30 disabled:cursor-not-allowed rounded-md"
+                          title="فتح سند المقاصة الرسمي لهذا العميل">
+                          <Scale className="w-3.5 h-3.5" /></button>
                         {!cash&&!isInvoiceOnlySubCustomer(party)&&<button type="button" onClick={()=>handleOpenEditModal(party)}
                           className="p-1.5 text-blue-700 hover:bg-blue-50 rounded-md" title="تعديل بيانات العميل">
                           <Edit2 className="w-3.5 h-3.5" /></button>}
@@ -1224,110 +1232,6 @@ export const PartiesView: React.FC = () => {
             }
           }}
         />
-      )}
-
-      {/* Modal: Voucher (سند قبض / سند صرف) */}
-      {voucherModalParty && (
-        <div className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3">
-          <div className="bg-white rounded-xl max-w-sm w-full p-4 shadow-xl border border-slate-200">
-            <h3 className="font-bold text-xs text-slate-900 mb-1 flex items-center gap-1.5">
-              <Receipt className="w-4 h-4 text-blue-600" />
-              <span>{voucherType === 'receipt' ? 'تحرير سند قبض مالي (استلام)' : 'تحرير سند صرف مالي (دفع)'}</span>
-            </h3>
-            <p className="text-[10px] text-slate-500 font-light mb-3">
-              الطرف: <strong className="text-slate-900">{voucherModalParty.name}</strong> • الرصيد الحالي: {Math.abs(voucherModalParty.balance).toLocaleString('ar-SA')} {settings.currency}
-            </p>
-
-            <form onSubmit={handleSaveVoucher} className="space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setVoucherType('receipt')}
-                  className={`py-1.5 rounded-md font-bold cursor-pointer transition-colors text-xs ${
-                    voucherType === 'receipt' ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-700'
-                  }`}
-                >
-                  سند قبض (استلام)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setVoucherType('payment')}
-                  className={`py-1.5 rounded-md font-bold cursor-pointer transition-colors text-xs ${
-                    voucherType === 'payment' ? 'bg-rose-600 text-white' : 'bg-slate-100 text-slate-700'
-                  }`}
-                >
-                  سند صرف (دفع)
-                </button>
-              </div>
-
-              <div>
-                <label className="block text-slate-700 font-semibold mb-1 text-[11px]">المبلغ المسدد ({settings.currency}):</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  required
-                  value={voucherAmount}
-                  onChange={e => setVoucherAmount(Number(e.target.value))}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-md p-1.5 font-bold font-mono text-slate-900 text-xs focus:bg-white focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1 text-[11px]">طريقة الدفع:</label>
-                  <select
-                    value={voucherMethod}
-                    onChange={e => {const method=e.target.value as 'cash'|'bank_transfer';setVoucherMethod(method);setVoucherTreasuryCode(method==='cash'?'CASH-1101':treasuries.find(t=>t.status==='active'&&t.accountCode!=='CASH-1101')?.accountCode||'');}}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-md p-1.5 text-xs focus:bg-white focus:ring-1 focus:ring-blue-500"
-                  >
-                    <option value="cash">نقداً من الصندوق</option>
-                    <option value="bank_transfer">تحويل بنكي</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1 text-[11px]">الصندوق / الخزينة:</label>
-                  <select
-                    value={voucherTreasuryCode}
-                    onChange={e => setVoucherTreasuryCode(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-md p-1.5 text-xs focus:bg-white focus:ring-1 focus:ring-blue-500"
-                  >
-                    {treasuries.filter(t=>t.status==='active'&&(
-                      voucherMethod==='cash'?t.accountCode==='CASH-1101':t.accountCode!=='CASH-1101'
-                    )).map(t=><option key={t.id} value={t.accountCode}>{t.accountCode} — {t.name}</option>)}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-slate-700 font-semibold mb-1 text-[11px]">البيان والشرح المحاسبي:</label>
-                <input
-                  type="text"
-                  value={voucherDesc}
-                  onChange={e => setVoucherDesc(e.target.value)}
-                  placeholder="دفعة على حساب العميل، سداد فاتورة، تصفية رصيد..."
-                  className="w-full bg-slate-50 border border-slate-200 rounded-md p-1.5 text-xs focus:bg-white focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
-
-              <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setVoucherModalParty(null)}
-                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md cursor-pointer text-xs font-semibold"
-                >
-                  إلغاء
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-md shadow-xs cursor-pointer text-xs"
-                >
-                  اعتماد السند وتحديث الرصيد
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
       )}
 
       {/* Balance Reconciliation Modal */}
