@@ -2,7 +2,7 @@ import React, {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Monitor,MonitorOff,RefreshCw,X} from 'lucide-react';
 import {customerDisplaySnapshot,type CustomerDisplayLine,type CustomerDisplaySnapshot} from '../../utils/customerDisplayData';
-import browserCustomerDisplayHtml from './customer-display-browser.html?raw';
+import {browserCustomerDisplayHtml} from './customer-display-browser-template';
 
 type DisplayTarget={id:string;label:string;left?:number;top?:number;width?:number;height?:number};
 type DisplayWindowSize={width:number;height:number}|null;
