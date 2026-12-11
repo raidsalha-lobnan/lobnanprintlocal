@@ -39,6 +39,9 @@ import { WarehouseOperationsView } from './components/WarehouseOperationsView';
 import { SalesReturnsView,SalesReturnPrintModal } from './components/SalesReturnsView';
 import { ReceiptVouchersView } from './components/ReceiptVouchersView';
 import { PaymentVouchersView } from './components/PaymentVouchersView';
+import {ReceiptVoucherModal} from './components/pos/ReceiptVoucherModal';
+import {PaymentVoucherModal} from './components/purchases/PaymentVoucherModal';
+import {OPEN_OFFICIAL_VOUCHER_OVERLAY_EVENT,isQuickOfficialVoucherKind,queryPosVoucherCustomer,type QuickOfficialVoucherKind} from './utils/officialVoucherOverlay';
 import { ChequesView } from './components/ChequesView';
 import { ExpensesView } from './components/ExpensesView';
 import { DebtClearingView } from './components/DebtClearingView';
@@ -110,6 +113,63 @@ const MainLayout: React.FC = () => {
       setPartyFinanceIntent(null);
   },[activeTab,partyFinanceIntent]);
   React.useEffect(()=>{setPartyFinanceIntent(null);},[currentUser?.id]);
+
+  // Top-bar vouchers are independent overlays over the CURRENT editor.
+  // Never change activeTab, unmount the POS form, or read a stale cashier draft.
+  const [officialVoucherOverlay,setOfficialVoucherOverlay]=React.useState<{
+    kind:QuickOfficialVoucherKind;
+    ownerId:string;
+    partyId?:string;
+    subCustomerId?:string;
+    initialNotice?:string;
+    customerMode?:boolean;
+  }|null>(null);
+  const voucherOriginFocus=React.useRef<HTMLElement|null>(null);
+  React.useEffect(()=>{
+    const open=(event:Event)=>{
+      const kind=(event as CustomEvent<{kind?:unknown}>).detail?.kind;
+      if(!isQuickOfficialVoucherKind(kind)||!currentUser?.id||
+         !hasPermission('view_accounting')||
+         !hasPermission(kind==='receipt'?'create_receipt':'create_payment'))return;
+      let partyId: string|undefined;
+      let subCustomerId: string|undefined;
+      let initialNotice: string|undefined;
+      let customerMode=false;
+      if(activeTab==='pos'){
+        const snapshot=queryPosVoucherCustomer(currentUser.id);
+        if(snapshot?.targetType==='customer'){
+          customerMode=true;
+          const main=parties.find(p=>p.id===snapshot.partyId&&!p.isSubCustomer&&
+            (p.type==='customer'||p.type==='both'));
+          if(main){
+            if(snapshot.subCustomerId){
+              const child=parties.find(p=>p.id===snapshot.subCustomerId&&p.isSubCustomer&&
+                subCustomerParentId(p)===main.id&&!p.id.startsWith('invoice-sub:'));
+              if(!child)initialNotice='العميل الفرعي غير مسجل رسميًا، لذلك لم نحدد طرفًا ماليًا تلقائيًا.';
+              else if(kind==='payment')initialNotice='لا يمكن صرف سند زبون فرعي على حساب الرئيسي تلقائيًا. اختر الحساب المعتمد صراحةً.';
+              else {partyId=main.id;subCustomerId=child.id;}
+            }else partyId=main.id;
+          }
+        }
+      }
+      voucherOriginFocus.current=document.activeElement instanceof HTMLElement?document.activeElement:null;
+      setOfficialVoucherOverlay({kind,ownerId:currentUser.id,partyId,subCustomerId,initialNotice,customerMode});
+    };
+    window.addEventListener(OPEN_OFFICIAL_VOUCHER_OVERLAY_EVENT,open);
+    return()=>window.removeEventListener(OPEN_OFFICIAL_VOUCHER_OVERLAY_EVENT,open);
+  },[activeTab,currentUser?.id,parties,hasPermission]);
+  React.useEffect(()=>{setOfficialVoucherOverlay(null);},[activeTab,currentUser?.id]);
+  const closeOfficialVoucherOverlay=()=>{
+    setOfficialVoucherOverlay(null);
+    const trigger=voucherOriginFocus.current;
+    voucherOriginFocus.current=null;
+    if(trigger?.isConnected)requestAnimationFrame(()=>trigger.focus({preventScroll:true}));
+  };
+  const safeOfficialVoucher=officialVoucherOverlay?.ownerId===currentUser?.id?officialVoucherOverlay:null;
+  const officialVoucherParty=parties.find(p=>p.id===safeOfficialVoucher?.partyId&&!p.isSubCustomer &&
+    (p.type==='customer'||p.type==='both'))||null;
+  const officialVoucherSub=parties.find(p=>p.id===safeOfficialVoucher?.subCustomerId&&p.isSubCustomer &&
+    subCustomerParentId(p)===officialVoucherParty?.id&&!p.id.startsWith('invoice-sub:'))||null;
 
   // Explicitly reopen the cashier editor after a confirmed draft restore.
   // Avoid full-window reloads and keep the account/session and repository mounted.
@@ -834,6 +894,21 @@ const MainLayout: React.FC = () => {
         <DesktopStatusBar />
       </div>
 
+      {/* Official financial voucher overlays stay ABOVE any existing screen.
+          They share the register's posting, numbering and print/PDF logic. */}
+      {safeOfficialVoucher?.kind==='receipt' && hasPermission('view_accounting') && hasPermission('create_receipt') && (
+        <ReceiptVoucherModal isOpen={true} onClose={closeOfficialVoucherOverlay}
+          defaultParty={officialVoucherParty}
+          defaultSubCustomerName={officialVoucherSub?.name||''}
+          defaultAmount={0}/>
+      )}
+      {safeOfficialVoucher?.kind==='payment' && hasPermission('view_accounting') && hasPermission('create_payment') && (
+        <PaymentVoucherModal isOpen={true} onClose={closeOfficialVoucherOverlay}
+          defaultRecipient={officialVoucherParty}
+          defaultTargetType={safeOfficialVoucher.customerMode?'customer':undefined}
+          defaultAmount={0}
+          initialNotice={safeOfficialVoucher.initialNotice}/>
+      )}
       {/* Print Overlays & Modals */}
       <InvoicePrintModal />
       <JobTicketModal />
