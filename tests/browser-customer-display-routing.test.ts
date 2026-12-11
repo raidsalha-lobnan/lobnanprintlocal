@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const read=(path:string)=>readFileSync(new URL(path,import.meta.url),'utf8');
+const fromTemplate=()=>{
+ const module=read('../src/components/pos/customer-display-browser-template.ts');
+ const tag='String.raw'+String.fromCharCode(96);
+ const start=module.indexOf(tag);
+ assert.ok(start>=0,'trusted customer display template missing');
+ return module.slice(start+tag.length,module.lastIndexOf(String.fromCharCode(96)+';'));
+};
 
 test('browser customer display is a physical static HTML asset, never a Vercel rewrite into POS',()=>{
  const conf=JSON.parse(read('../vercel.json'));
@@ -29,9 +36,9 @@ test('PWA never redirects or precaches live browser customer screen as the accou
 
 test('browser customer popup renders trusted bundled document without any HTTP navigation',()=>{
  const control=read('../src/components/pos/CustomerDisplayControl.tsx');
- const bundled=read('../src/components/pos/customer-display-browser.html');
+ const bundled=fromTemplate();
  const canonical=read('../public/customer-display-window.html');
- assert.match(control,/import browserCustomerDisplayHtml from '\.\/customer-display-browser\.html\?raw'/);
+ assert.match(control,/import \{browserCustomerDisplayHtml\} from '\.\/customer-display-browser-template'/);
  assert.match(control,/window\.open\('','_blank',features\)/);
  assert.match(control,/child\.document\.open\(\)/);
  assert.match(control,/child\.document\.write\(browserCustomerDisplayHtml\)/);
