@@ -21,13 +21,13 @@ const fmt=(n:number)=>n.toFixed(2);
 function readPending(key:string):Request|null{
  try{const value=JSON.parse(localStorage.getItem(key)||'null');return value?.requestId?value:null;}catch{return null;}
 }
-export function AccountTransferModal({onClose,onSaved,reverse,edit}:{key?:string;onClose:()=>void;onSaved:(r:DebtClearingRecord,action:ClearingSaveAction)=>void;reverse?:DebtClearingRecord;edit?:DebtClearingRecord}){
+export function AccountTransferModal({onClose,onSaved,reverse,edit,defaultSource}:{key?:string;onClose:()=>void;onSaved:(r:DebtClearingRecord,action:ClearingSaveAction)=>void;reverse?:DebtClearingRecord;edit?:DebtClearingRecord;defaultSource?:Endpoint}){
  const {parties,employees,settings,currentUser,unifiedRepository,vouchers,employeeAdvances,
   employeeDeductions,employeeIncentives,invoices,purchases,purchaseReturns,salesReturns,payrollSheets,
   journalEntries,debtClearings,printOrders,expenses}=useAccounting();
  const pendingKey='lobnan_account_transfer_pending_v2:'+String(currentUser?.id||'none');
  const [pending,setPending]=useState<Request|null>(()=>readPending(pendingKey));
- const [source,setSource]=useState<Endpoint>(()=>pending&&'source' in pending?pending.source:edit?{type:edit.sourceType||'customer',id:edit.sourceId||edit.customerId,subCustomerId:edit.sourceSubCustomerId}:{type:'customer',id:''});
+ const [source,setSource]=useState<Endpoint>(()=>pending&&'source' in pending?pending.source:edit?{type:edit.sourceType||'customer',id:edit.sourceId||edit.customerId,subCustomerId:edit.sourceSubCustomerId}:defaultSource||{type:'customer',id:''});
  const [target,setTarget]=useState<Endpoint>(()=>pending&&'target' in pending?pending.target:edit?{type:edit.targetType||'supplier',id:edit.targetId||edit.supplierId,subCustomerId:edit.targetSubCustomerId}:{type:'supplier',id:''});
  const [balanceSide,setBalanceSide]=useState<AccountTransferBalanceSide>(()=>pending&&'balanceSide' in pending?pending.balanceSide:edit?.balanceSide||'debit');
  const [amount,setAmount]=useState(()=>pending&&'amount' in pending?String(pending.amount):String(reverse?.expenseNativeAmount||edit?.expenseNativeAmount||reverse?.amount||edit?.amount||''));
@@ -177,6 +177,9 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit}:{key?:string
   <form ref={formRef} onSubmit={submit} role="dialog" aria-modal="true" aria-label="المقاصة والتحويل بين الحسابات" data-no-modal-expand className="account-transfer-form rounded-xl bg-white text-xs shadow-xl">
    <div className="transfer-header flex justify-between items-center"><h3 className="font-bold text-base">{edit?'تعديل سند '+edit.clearingNumber:reverse?'إلغاء سند مقاصة':'سند مقاصة وتحويل حسابات'}</h3><button type="button" onClick={onClose} disabled={busy}>إغلاق ✕</button></div>
    <div className="transfer-body">
+   {pending&&defaultSource&&'source' in pending&&
+     (pending.source.id!==defaultSource.id||pending.source.subCustomerId!==defaultSource.subCustomerId)&&
+     <p role="alert" className="transfer-notice rounded border border-rose-300 bg-rose-50">هناك مقاصة غير مكتملة لطرف مختلف محفوظة باسم هذا المستخدم. حفاظًا على القيد السابق ستُعرض المقاصة المعلقة أولاً، وليس العميل الذي طلبته. أكملها أو راجعها قبل فتح مقاصة جديدة.</p>}
    {edit&&!pending&&<p className="transfer-notice rounded border border-amber-300 bg-amber-50">سيعكس النظام السند السابق ويرحّل البديل في معاملة واحدة. معاينة الأرصدة الحالية قبل عكس السند.</p>}
    {pending&&<p className="transfer-notice rounded border border-amber-300 bg-amber-50">يوجد طلب محفوظ لم يتأكد اعتماده بعد. إعادة المحاولة تستخدم المعرف نفسه؛ لن تنشئ قيداً ثانياً.</p>}
    {!reverse&&!(pending&&'reversesId' in pending)&&<>
