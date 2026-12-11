@@ -151,7 +151,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
  };
  useEffect(()=>{
   if(isOpen)showVoucher(editingVoucher);
- },[isOpen,editingVoucher,defaultParty,defaultSubCustomerName,defaultAmount,settings.baseCurrencyCode]);
+ },[isOpen,editingVoucher?.id,defaultParty?.id,defaultSubCustomerName,defaultAmount,settings.baseCurrencyCode]);
 
  // Capture shortcuts only while this dialog is open, before page-level
  // shortcuts can save or reset an underlying invoice.
