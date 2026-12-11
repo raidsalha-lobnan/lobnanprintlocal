@@ -12,11 +12,15 @@ import {CLEARING_PRINT_CSS,CLEARING_PREVIEW_CSS,renderClearingBody} from '../uti
 import {Plus,Search,Printer,Edit2,Trash2,Eye,RefreshCw,X} from 'lucide-react';
 const money=(v:number)=>Number(v||0).toFixed(2);
 const name=(r:DebtClearingRecord,credit:boolean)=>(credit?r.customerName:r.supplierName)+((credit?r.creditSubCustomerName:r.debitSubCustomerName)?' / '+(credit?r.creditSubCustomerName:r.debitSubCustomerName):'');
-export const DebtClearingView:React.FC=()=>{
+export const DebtClearingView:React.FC<{
+ initialSourcePartyId?:string;
+ initialSourceSubCustomerId?:string;
+ onContextModalClose?:()=>void;
+}>=({initialSourcePartyId,initialSourceSubCustomerId,onContextModalClose})=>{
  const {debtClearings,settings,currentUser,unifiedRepository}=useAccounting();
  const [query,setQuery]=useState('');
  const [page,setPage]=useState(1);
- const [mode,setMode]=useState<'new'|'edit'|'delete'|null>(null);
+ const [mode,setMode]=useState<'new'|'edit'|'delete'|null>(initialSourcePartyId?'new':null);
  const [chosen,setChosen]=useState<DebtClearingRecord|undefined>();
  const [preview,setPreview]=useState<DebtClearingRecord|undefined>();
  const [register,setRegister]=useState(false);
@@ -102,7 +106,14 @@ export const DebtClearingView:React.FC=()=>{
     <button title="معاينة الطباعة" onClick={()=>setPreview(r)} className="text-blue-700"><Printer size={15}/></button>
    </div></td></tr>)}
   </tbody></table></div>
-  {mode&&<AccountTransferModal key={currentUser?.id||'none'} edit={mode==='edit'?chosen:undefined} reverse={mode==='delete'?chosen:undefined} onClose={()=>setMode(null)} onSaved={(r,action:ClearingSaveAction)=>{setMode(null);setNotice('تم اعتماد العملية محاسبياً');if(action!=='save'){outputRequest.current={id:r.id,action};setRegister(false);setPreview(r);}}}/>}
+  {mode&&<AccountTransferModal key={currentUser?.id||'none'}
+   defaultSource={mode==='new'&&initialSourcePartyId?{type:'customer',id:initialSourcePartyId,subCustomerId:initialSourceSubCustomerId}:undefined}
+   edit={mode==='edit'?chosen:undefined} reverse={mode==='delete'?chosen:undefined}
+   onClose={()=>{setMode(null);onContextModalClose?.();}}
+   onSaved={(r,action:ClearingSaveAction)=>{
+     setMode(null);onContextModalClose?.();setNotice('تم اعتماد العملية محاسبياً');
+     if(action!=='save'){outputRequest.current={id:r.id,action};setRegister(false);setPreview(r);}
+   }}/>}
   {(preview||register)&&<div className="clearing-print-modal fixed inset-0 z-[100] bg-slate-900/60">
    <div className="clearing-preview-dialog" role="dialog" aria-modal="true" aria-label={register?'معاينة سجل المقاصة':'معاينة سند المقاصة'} data-no-modal-expand>
    <div className="clearing-print-toolbar print:hidden bg-slate-900 text-white p-2 flex flex-wrap items-center gap-2">
