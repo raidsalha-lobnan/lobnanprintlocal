@@ -406,6 +406,7 @@ const MainLayout: React.FC = () => {
         case 'inventory':
         case 'warehouses':
         case 'purchases':
+        case 'purchases_new_invoice':
         case 'purchases_invoices':
         case 'purchases_suppliers':
         case 'purchases_returns':
@@ -415,6 +416,8 @@ const MainLayout: React.FC = () => {
         case 'debt_clearing':
         case 'treasuries':
           return hasPermission('view_accounting');
+        case 'treasuries_new_transfer':
+          return hasPermission('view_accounting') && hasPermission('transfer_funds');
         case 'receipt_vouchers':
           return hasPermission('view_accounting') && hasPermission('create_receipt');
         case 'payment_vouchers':
@@ -726,6 +729,8 @@ const MainLayout: React.FC = () => {
         return <PurchasesView initialTab="suppliers" />;
       case 'purchases_invoices':
         return <PurchasesView initialTab="invoices" />;
+      case 'purchases_new_invoice':
+        return <PurchasesView initialTab="invoices" openNewInvoiceOnMount />;
       case 'purchases_returns':
         return <PurchasesView initialTab="returns" />;
       case 'payment_vouchers':
@@ -778,6 +783,8 @@ const MainLayout: React.FC = () => {
         return <EmployeesView initialSubTab="payroll_sheets" />;
       case 'treasuries':
         return <TreasuriesView />;
+      case 'treasuries_new_transfer':
+        return <TreasuriesView openTransferOnMount />;
       case 'branches':
         return <BranchesManagementView />;
       case 'users_permissions':
