@@ -23,7 +23,10 @@ import {
   Truck
 } from 'lucide-react';
 
-export const PaymentVouchersView: React.FC = () => {
+export const PaymentVouchersView: React.FC<{
+  initialPartyId?:string;
+  onContextModalClose?:()=>void;
+}> = ({initialPartyId,onContextModalClose}) => {
   const {
     vouchers,expenses,payrollSheets,
     deletePaymentVoucher,
@@ -45,7 +48,13 @@ export const PaymentVouchersView: React.FC = () => {
   const [toDate, setToDate] = useState('');
 
   // Modal open
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isModalOpen, setIsModalOpen] = useState(Boolean(initialPartyId));
+  const contextualCustomer=parties.find(p=>p.id===initialPartyId&&!p.isSubCustomer&&
+    (p.type==='customer'||p.type==='both'))||null;
+  const closePaymentModal=()=>{
+    setIsModalOpen(false);
+    onContextModalClose?.();
+  };
 
   // Filtered vouchers
   const filteredVouchers = useMemo(() => {
@@ -314,7 +323,10 @@ export const PaymentVouchersView: React.FC = () => {
       {/* Modal for Creating Payment Voucher */}
       <PaymentVoucherModal
         isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
+        onClose={closePaymentModal}
+        defaultRecipient={contextualCustomer}
+        defaultTargetType={contextualCustomer?'customer':undefined}
+        defaultAmount={0}
       />
     </div>
   );
