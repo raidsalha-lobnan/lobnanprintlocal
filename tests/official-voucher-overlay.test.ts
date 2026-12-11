@@ -48,8 +48,9 @@ test('cashier customer identity is checked against a registered party and owner 
  assert.match(handler,/!p\.id\.startsWith\('invoice-sub:'\)/);
  assert.match(handler,/else if\(kind==='payment'\)initialNotice=/);
  assert.match(handler,/safeOfficialVoucher=officialVoucherOverlay\?\.ownerId===currentUser\?\.id/);
- assert.match(handler,/hasPermission\('create_receipt'\)/);
- assert.match(handler,/hasPermission\('create_payment'\)/);
+ assert.match(handler,/hasPermission\(kind==='receipt'\?'create_receipt':'create_payment'\)/);
+ assert.match(app,/safeOfficialVoucher\?\.kind==='receipt' && hasPermission\('view_accounting'\) && hasPermission\('create_receipt'\)/);
+ assert.match(app,/safeOfficialVoucher\?\.kind==='payment' && hasPermission\('view_accounting'\) && hasPermission\('create_payment'\)/);
  assert.doesNotMatch(handler,/createReceiptVoucherAtomic|createCounterpartyPaymentAtomic/);
 });
 
