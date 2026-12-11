@@ -55,11 +55,12 @@ import {calculateLinkedPurchaseReturn} from '../sync-next/linkedPurchaseReturn';
 
 interface PurchasesViewProps {
   initialTab?: 'suppliers' | 'invoices' | 'returns' | 'vouchers';
+  openNewInvoiceOnMount?:boolean;
   cashierCycle?:()=>void;
   cashierClose?:()=>void;
 }
 
-export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'suppliers',cashierCycle,cashierClose }) => {
+export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'suppliers',openNewInvoiceOnMount=false,cashierCycle,cashierClose }) => {
   const {
     purchases,
     purchaseReturns,
@@ -267,6 +268,16 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
     setTaxRate(settings.vatRate||0);
     setShowNewPurchaseModal(true);
   };
+
+  // A home shortcut opens the same official purchase editor immediately.
+  // Using its existing initializer preserves supplier, warehouse, currency
+  // and save/posting validation; it never creates a parallel document path.
+  const openedHomePurchase=React.useRef(false);
+  React.useEffect(()=>{
+    if(!openNewInvoiceOnMount||openedHomePurchase.current)return;
+    openedHomePurchase.current=true;
+    handleOpenNewPurchase();
+  },[openNewInvoiceOnMount]);
 
   const hasPurchaseDraft=postingRows.length>0||!!notes.trim()||
     !!supplierInvoiceNumber.trim()||!!purchasePaymentNotes.trim()||
