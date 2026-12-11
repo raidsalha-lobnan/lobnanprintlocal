@@ -67,9 +67,11 @@ test('one primary finance menu has separate cheque lifecycle and ledger-only deb
 });
 
 test('contextual actions preserve the same financial posting paths without a second register',()=>{
-  assert.match(customers,/setVoucherModalParty\(\{\.\.\.party,balance:currentBalance\}\)/);
-  assert.match(customers,/createReceiptVoucherAtomic\(/);
-  assert.match(customers,/createCounterpartyPaymentAtomic\(/);
+  assert.match(customers,/openOfficialPartyFinance\(\{/);
+  assert.match(customers,/openCustomerFinance\(party,'receipt',currentBalance\)/);
+  assert.match(customers,/openCustomerFinance\(party,'payment',currentBalance\)/);
+  assert.match(customers,/openCustomerFinance\(party,'clearing',currentBalance\)/);
+  assert.doesNotMatch(customers,/createReceiptVoucherAtomic\(|createCounterpartyPaymentAtomic\(/);
   assert.match(purchases,/onPay=\{supplier => handleOpenVoucherModal\(supplier\)\}/);
   assert.match(purchases,/handleOpenVoucherModal\(supp, remaining\)/);
   assert.match(purchases,/سندات صرف الموردين المرتبطة/);

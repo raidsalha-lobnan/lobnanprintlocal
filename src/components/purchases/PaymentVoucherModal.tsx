@@ -21,13 +21,16 @@ interface PaymentVoucherModalProps {
   onClose: () => void;
   voucherToEdit?: PaymentVoucher | null;
   defaultSupplier?: Party | null;
+  /** Customer-directory launch; the existing supplier shortcut still uses defaultSupplier. */
+  defaultRecipient?: Party | null;
+  defaultTargetType?: 'customer'|'supplier';
   defaultAmount?: number;
   onSwitchVoucherType?: () => void;
   quickTelegram?: boolean;
 }
 
 export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
- isOpen,onClose,voucherToEdit,defaultSupplier,defaultAmount,onSwitchVoucherType,quickTelegram=false
+ isOpen,onClose,voucherToEdit,defaultSupplier,defaultRecipient,defaultTargetType,defaultAmount,onSwitchVoucherType,quickTelegram=false
 })=>{
   const {
     parties,purchases,employees,expenses,treasuries,currencies,settings,vouchers,
@@ -91,21 +94,25 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
       setTransferReference(voucherToEdit.transferReference||'');
       setPreviewVoucherNumber(displayVoucherNumber(voucherToEdit,vouchers));
     }else{
-      setPaymentTarget('supplier');
-      // Do not silently select the first vendor in the user's directory.
-      const initial=defaultSupplier&&['supplier','both'].includes(defaultSupplier.type)?defaultSupplier:null;
+      const desiredTarget=defaultRecipient?(defaultTargetType||'customer'):'supplier';
+      setPaymentTarget(desiredTarget);
+      // Only preselect the exact requested recipient from the official directory.
+      const proposed=defaultRecipient||defaultSupplier;
+      const initial=proposed&&(
+        desiredTarget==='customer'?['customer','both'].includes(proposed.type):
+        ['supplier','both'].includes(proposed.type))?proposed:null;
       const initialParent=initial?.isSubCustomer?parties.find(p=>p.id===subCustomerParentId(initial)):undefined;
       setRecipientId(initialParent?.id||initial?.id||'');
-      setSubPartyId(initialParent?.id?initial?.id||'':'');
+      setSubPartyId(desiredTarget==='supplier'&&initialParent?.id?initial?.id||'':'');
       setVoucherDate(new Date().toISOString().slice(0,10));
       setAmount(defaultAmount!==undefined?defaultAmount:
-        initial&&initial.balance<0?Math.abs(initial.balance):0);
+        desiredTarget==='supplier'&&initial&&initial.balance<0?Math.abs(initial.balance):0);
       setDiscount(0);
-      setCurrencyCode(settings.baseCurrencyCode||'ILS');
+      setCurrencyCode(desiredTarget==='customer'?'ILS':settings.baseCurrencyCode||'ILS');
       setExchangeRate(1);
       setPaymentMethod(quickTelegram?'cash':'bank_transfer');
       setTreasuryCode(quickTelegram?MAIN_CASH_TREASURY_CODE:'');
-      setDescription(initial?'سداد دفعة للمورد '+initial.name:'');
+      setDescription(initial?(desiredTarget==='customer'?'صرف للعميل ':'سداد دفعة للمورد ')+initial.name:'');
       setPaymentNote('');
       setReceiptNumber('');
       setChequeNumber('');
@@ -116,7 +123,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
       setPreviewVoucherNumber('تلقائي عند الحفظ');
     }
   // Initialize only on opening or on a different document, not on every sync event.
-  },[isOpen,voucherToEdit?.id,defaultSupplier?.id,defaultAmount,quickTelegram]);
+  },[isOpen,voucherToEdit?.id,defaultSupplier?.id,defaultRecipient?.id,defaultTargetType,defaultAmount,quickTelegram]);
 
   const options=paymentVoucherRecipientOptions(paymentTarget,parties,employees,expenses);
   const selectedOption=options.find(item=>item.id===recipientId);

@@ -28,7 +28,12 @@ import {
 
 const receiptNumberDescending = (a:PaymentVoucher,b:PaymentVoucher)=>compareVoucherNumbers(b,a);
 
-export const ReceiptVouchersView: React.FC = () => {
+export const ReceiptVouchersView: React.FC<{
+  initialPartyId?:string;
+  initialSubCustomerId?:string;
+  initialAmount?:number;
+  onContextModalClose?:()=>void;
+}> = ({initialPartyId,initialSubCustomerId,initialAmount,onContextModalClose}) => {
   const {
     vouchers,expenses,payrollSheets,
     deletePaymentVoucher,
@@ -53,8 +58,15 @@ export const ReceiptVouchersView: React.FC = () => {
   const [reportError,setReportError] = useState('');
 
   // Modal open
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isModalOpen, setIsModalOpen] = useState(Boolean(initialPartyId));
   const [editingVoucher,setEditingVoucher] = useState<PaymentVoucher|null>(null);
+  const contextualParty=parties.find(p=>p.id===initialPartyId&&!p.isSubCustomer)||null;
+  const contextualSubName=parties.find(p=>p.id===initialSubCustomerId)?.name||'';
+  const closeReceiptModal=()=>{
+    setIsModalOpen(false);
+    setEditingVoucher(null);
+    onContextModalClose?.();
+  };
 
   // Filtered vouchers
   const filteredVouchers = useMemo(() => {
@@ -314,8 +326,11 @@ export const ReceiptVouchersView: React.FC = () => {
       {/* Modal for Creating Receipt Voucher */}
       <ReceiptVoucherModal
         isOpen={isModalOpen}
-        onClose={() => {setIsModalOpen(false);setEditingVoucher(null)}}
+        onClose={closeReceiptModal}
         editingVoucher={editingVoucher}
+        defaultParty={contextualParty}
+        defaultSubCustomerName={contextualSubName}
+        defaultAmount={initialAmount||0}
       />
     </div>
   );
