@@ -35,7 +35,7 @@ import {
   Printer
 } from 'lucide-react';
 
-export const TreasuriesView: React.FC = () => {
+export const TreasuriesView: React.FC<{openTransferOnMount?:boolean}> = ({openTransferOnMount=false}) => {
   const {
     treasuries,
     addTreasury,
@@ -293,6 +293,15 @@ export const TreasuriesView: React.FC = () => {
     setTransferDate(new Date().toISOString().split('T')[0]);
     setShowTransferModal(true);
   };
+
+  // Open the approved treasury transfer modal directly from Home without
+  // changing transfer posting, currency validation or ledger identity.
+  const openedHomeTransfer=React.useRef(false);
+  React.useEffect(()=>{
+    if(!openTransferOnMount||openedHomeTransfer.current)return;
+    openedHomeTransfer.current=true;
+    handleOpenTransfer();
+  },[openTransferOnMount]);
 
   const handleCurrencyChange = (currCode: string) => {
     setTransferCurrency(currCode);
