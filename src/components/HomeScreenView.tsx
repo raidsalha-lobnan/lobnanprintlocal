@@ -1,307 +1,66 @@
-import React, { useState } from 'react';
-import { MobileHomeScreen } from './MobileHomeScreen';
-import { useIsMobile } from '../hooks/useIsMobile';
-import { useAccounting } from '../context/AccountingContext';
-import {
-  ShoppingCart,
-  FileText,
-  Printer,
-  Boxes,
-  Truck,
-  Users,
-  Wallet,
-  Landmark,
-  TrendingUp,
-  BookOpenCheck,
-  BarChart3,
-  ArrowUpRight,
-  ArrowDownLeft,
-  ArrowLeftRight,
-  Sparkles,
-  SlidersHorizontal,
-  LayoutDashboard,
-  UserCheck,
-  ChevronLeft,
-  RotateCcw,
-  X
-} from 'lucide-react';
+import React, {useRef, useState} from 'react';
+import {MobileHomeScreen} from './MobileHomeScreen';
+import {useIsMobile} from '../hooks/useIsMobile';
+import {useAccounting} from '../context/AccountingContext';
+import {Wallet,Landmark,TrendingUp,Printer,Sparkles,SlidersHorizontal,
+  LayoutDashboard,ChevronLeft,X,ChevronUp,ChevronDown,GripVertical} from 'lucide-react';
+import {HOME_SHORTCUTS,ALL_HOME_SHORTCUT_IDS,DEFAULT_HOME_SHORTCUT_IDS,
+  resolveHomeShortcutIds,toggleHomeShortcut,moveHomeShortcut,placeHomeShortcutBefore,
+  mayOpenHomeShortcut,type HomeShortcutDefinition,type HomeShortcutId} from '../utils/homeShortcutCatalog';
+import {HOME_SHORTCUT_ICONS} from './homeShortcutIcons';
+import {openOfficialVoucherOverlay} from '../utils/officialVoucherOverlay';
 
-interface ShortcutDefinition {
-  id: string;
-  title: string;
-  code: string;
-  category: 'operations' | 'finance' | 'inventory' | 'reports';
-  icon: React.ElementType;
-  gradient: string;
-  bgLight: string;
-  textColor: string;
-  badge?: string;
-  onClick: (helpers: ShortcutHelpers) => void;
-}
+type ShortcutDefinition=HomeShortcutDefinition&{
+ icon:React.ElementType;
+ onClick:()=>void;
+ badge?:string;
+};
 
-interface ShortcutHelpers {
-  setActiveTab: (tab: string) => void;
-  openCustomerStatement: () => void;
-  openSupplierStatement: () => void;
-}
+export const HomeScreenView:React.FC=()=>{
+ const {setActiveTab,settings,updateSettings,stats,invoices,hasPermission}=useAccounting();
+ const [isCustomizeModalOpen,setIsCustomizeModalOpen]=useState(false);
+ const draggingShortcutId=useRef<HomeShortcutId|null>(null);
 
-export const HomeScreenView: React.FC = () => {
-  const {
-    setActiveTab,
-    settings,
-    updateSettings,
-    stats,
-    invoices,
-    hasPermission
-  } = useAccounting();
-
-  const [isCustomizeModalOpen, setIsCustomizeModalOpen] = useState(false);
-
-  const handleOpenCustomerStatement = () => {
-    setActiveTab('report_customer_statement');
-  };
-
-  const handleOpenSupplierStatement = () => {
-    setActiveTab('report_supplier_statement');
-  };
-
-  const helpers: ShortcutHelpers = {
-    setActiveTab,
-    openCustomerStatement: handleOpenCustomerStatement,
-    openSupplierStatement: handleOpenSupplierStatement
-  };
-
-  const allShortcuts: ShortcutDefinition[] = [
-    {
-      id: 'pos',
-      title: 'كاشير المبيعات',
-      code: 'POS',
-      category: 'operations',
-      icon: ShoppingCart,
-      gradient: 'from-emerald-500 to-teal-700',
-      bgLight: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-      textColor: 'text-emerald-700',
-      onClick: (h) => h.setActiveTab('pos')
-    },
-    {
-      id: 'new_invoice',
-      title: 'فواتير المبيعات',
-      code: 'INV',
-      category: 'operations',
-      icon: FileText,
-      gradient: 'from-teal-500 to-emerald-700',
-      bgLight: 'bg-teal-50 text-teal-700 border-teal-200',
-      textColor: 'text-teal-700',
-      onClick: (h) => h.setActiveTab('invoices')
-    },
-    {
-      id: 'new_print_order',
-      title: 'أمر تشغيل ورشة طباعة',
-      code: 'PRINT',
-      category: 'operations',
-      icon: Printer,
-      gradient: 'from-sky-500 to-blue-700',
-      bgLight: 'bg-sky-50 text-sky-700 border-sky-200',
-      textColor: 'text-sky-700',
-      badge: stats.pendingPrintJobs > 0 ? `${stats.pendingPrintJobs}` : undefined,
-      onClick: (h) => h.setActiveTab('new_print_order')
-    },
-    {
-      id: 'customer_statement',
-      title: 'كشف حساب عميل',
-      code: 'CUST',
-      category: 'finance',
-      icon: Users,
-      gradient: 'from-blue-500 to-indigo-700',
-      bgLight: 'bg-blue-50 text-blue-700 border-blue-200',
-      textColor: 'text-blue-700',
-      onClick: (h) => h.openCustomerStatement()
-    },
-    {
-      id: 'supplier_statement',
-      title: 'كشف حساب مورد',
-      code: 'SUPP',
-      category: 'finance',
-      icon: Truck,
-      gradient: 'from-purple-500 to-indigo-800',
-      bgLight: 'bg-purple-50 text-purple-700 border-purple-200',
-      textColor: 'text-purple-700',
-      onClick: (h) => h.openSupplierStatement()
-    },
-    {
-      id: 'purchases',
-      title: 'فاتورة مشتريات خامات',
-      code: 'BUY',
-      category: 'inventory',
-      icon: Truck,
-      gradient: 'from-amber-500 to-orange-700',
-      bgLight: 'bg-amber-50 text-amber-700 border-amber-200',
-      textColor: 'text-amber-700',
-      onClick: (h) => h.setActiveTab('purchases')
-    },
-    {
-      id: 'receipt_voucher',
-      title: 'سند قبض نقدية / بنك',
-      code: 'REC',
-      category: 'finance',
-      icon: ArrowDownLeft,
-      gradient: 'from-emerald-600 to-teal-800',
-      bgLight: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-      textColor: 'text-emerald-700',
-      onClick: (h) => h.setActiveTab('receipt_vouchers')
-    },
-    {
-      id: 'payment_voucher',
-      title: 'سند صرف مصروف / مورد',
-      code: 'PAY',
-      category: 'finance',
-      icon: ArrowUpRight,
-      gradient: 'from-rose-500 to-pink-700',
-      bgLight: 'bg-rose-50 text-rose-700 border-rose-200',
-      textColor: 'text-rose-700',
-      onClick: (h) => h.setActiveTab('treasuries')
-    },
-    {
-      id: 'sales_returns',
-      title: 'مرتجع فواتير المبيعات',
-      code: 'RET',
-      category: 'operations',
-      icon: RotateCcw,
-      gradient: 'from-rose-500 to-red-700',
-      bgLight: 'bg-red-50 text-red-700 border-red-200',
-      textColor: 'text-rose-700',
-      onClick: (h) => h.setActiveTab('sales_returns')
-    },
-    {
-      id: 'treasury_transfer',
-      title: 'تحويل بين الخزنات',
-      code: 'XFER',
-      category: 'finance',
-      icon: ArrowLeftRight,
-      gradient: 'from-violet-500 to-purple-700',
-      bgLight: 'bg-violet-50 text-violet-700 border-violet-200',
-      textColor: 'text-violet-700',
-      onClick: (h) => h.setActiveTab('treasuries')
-    },
-    {
-      id: 'inventory',
-      title: 'المخزون والمستودعات',
-      code: 'STOCK',
-      category: 'inventory',
-      icon: Boxes,
-      gradient: 'from-orange-500 to-amber-700',
-      bgLight: 'bg-orange-50 text-orange-700 border-orange-200',
-      textColor: 'text-orange-700',
-      badge: stats.lowStockCount > 0 ? `${stats.lowStockCount} نواقص` : undefined,
-      onClick: (h) => h.setActiveTab('inventory')
-    },
-    {
-      id: 'accounting',
-      title: 'دفتر اليومية والقيود',
-      code: 'ACC',
-      category: 'finance',
-      icon: BookOpenCheck,
-      gradient: 'from-cyan-600 to-blue-800',
-      bgLight: 'bg-cyan-50 text-cyan-700 border-cyan-200',
-      textColor: 'text-cyan-700',
-      onClick: (h) => h.setActiveTab('accounting')
-    },
-    {
-      id: 'employees',
-      title: 'رواتب وسلف الموظفين',
-      code: 'HR',
-      category: 'finance',
-      icon: UserCheck,
-      gradient: 'from-blue-600 to-indigo-800',
-      bgLight: 'bg-blue-50 text-blue-700 border-blue-200',
-      textColor: 'text-blue-700',
-      onClick: (h) => h.setActiveTab('employees')
-    },
-    {
-      id: 'reports',
-      title: 'التقارير والأرباح والضريبة',
-      code: 'REP',
-      category: 'reports',
-      icon: BarChart3,
-      gradient: 'from-emerald-600 to-teal-800',
-      bgLight: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-      textColor: 'text-emerald-700',
-      onClick: (h) => h.setActiveTab('reports')
-    },
-    {
-      id: 'dashboard_info',
-      title: 'لوحة المعلومات والأرصدة',
-      code: 'DASH',
-      category: 'reports',
-      icon: LayoutDashboard,
-      gradient: 'from-indigo-500 to-blue-700',
-      bgLight: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-      textColor: 'text-indigo-700',
-      onClick: (h) => h.setActiveTab('dashboard')
-    }
-  ];
-
-  // Active enabled shortcut IDs (from settings or fallback)
-  const enabledShortcutIds = settings.homeShortcuts && settings.homeShortcuts.length > 0
-    ? settings.homeShortcuts
-    : allShortcuts.map(s => s.id);
-
-  const checkShortcutPermission = (shortcutId: string): boolean => {
-    switch (shortcutId) {
-      case 'pos':
-        return hasPermission('view_pos');
-      case 'new_invoice':
-        return hasPermission('view_invoices');
-      case 'new_print_order':
-        return hasPermission('view_print_orders');
-      case 'customer_statement':
-      case 'supplier_statement':
-        return hasPermission('view_reports');
-      case 'purchases':
-        return hasPermission('view_inventory');
-      case 'receipt_voucher':
-        return hasPermission('view_accounting') && hasPermission('create_receipt');
-      case 'payment_voucher':
-        return hasPermission('view_accounting') && hasPermission('create_payment');
-      case 'inventory':
-        return hasPermission('view_inventory');
-      case 'treasury_transfer':
-        return hasPermission('transfer_funds');
-      case 'dashboard_info':
-        return hasPermission('view_dashboard');
-      case 'reports':
-        return hasPermission('view_reports');
-      case 'accounting':
-        return hasPermission('view_accounting');
-      case 'employees':
-        return hasPermission('view_settings');
-      default:
-        return true;
-    }
-  };
-
-  const displayedShortcuts = allShortcuts
-    .filter(s => enabledShortcutIds.includes(s.id))
-    .filter(s => checkShortcutPermission(s.id));
-
-  const handleToggleShortcut = (id: string) => {
-    const current = settings.homeShortcuts || allShortcuts.map(s => s.id);
-    let updated: string[];
-    if (current.includes(id)) {
-      updated = current.filter(x => x !== id);
-    } else {
-      updated = [...current, id];
-    }
-    updateSettings({ homeShortcuts: updated });
-  };
-
-  const handleSelectAllShortcuts = () => {
-    updateSettings({ homeShortcuts: allShortcuts.map(s => s.id) });
-  };
-
-  const handleResetShortcuts = () => {
-    updateSettings({ homeShortcuts: allShortcuts.slice(0, 12).map(s => s.id) });
-  };
+ const allShortcuts:ShortcutDefinition[]=HOME_SHORTCUTS.map(shortcut=>({
+  ...shortcut,
+  icon:HOME_SHORTCUT_ICONS[shortcut.id],
+  badge:shortcut.id==='new_print_order'&&stats.pendingPrintJobs>0
+    ?String(stats.pendingPrintJobs):undefined,
+  onClick:()=>{
+   // Vouchers use the same authoritative overlay as the navbar:
+   // never navigate away from a draft or create a second posting path.
+   if(shortcut.voucher){openOfficialVoucherOverlay(shortcut.voucher);return;}
+   if(shortcut.route)setActiveTab(shortcut.route);
+  }
+ }));
+ const enabledShortcutIds=resolveHomeShortcutIds(settings.homeShortcuts);
+ const byId=new Map<HomeShortcutId,ShortcutDefinition>(allShortcuts.map(s=>[s.id,s]));
+ const displayedShortcuts=enabledShortcutIds.map(id=>byId.get(id))
+  .filter((s):s is ShortcutDefinition=>Boolean(s)&&mayOpenHomeShortcut(s!,hasPermission));
+ const customizableShortcuts=[
+  ...enabledShortcutIds.map(id=>byId.get(id)).filter((s):s is ShortcutDefinition=>Boolean(s)),
+  ...allShortcuts.filter(s=>!enabledShortcutIds.includes(s.id))
+ ];
+ const canCustomize=hasPermission('view_settings');
+ const handleToggleShortcut=(id:HomeShortcutId)=>{
+  if(!canCustomize)return;
+  updateSettings({homeShortcuts:toggleHomeShortcut(enabledShortcutIds,id)});
+ };
+ const handleSelectAllShortcuts=()=>{
+  if(canCustomize)updateSettings({homeShortcuts:[...ALL_HOME_SHORTCUT_IDS]});
+ };
+ const handleResetShortcuts=()=>{
+  if(canCustomize)updateSettings({homeShortcuts:[...DEFAULT_HOME_SHORTCUT_IDS]});
+ };
+ const handleMoveShortcut=(id:HomeShortcutId,offset:-1|1)=>{
+  if(canCustomize)updateSettings({homeShortcuts:moveHomeShortcut(enabledShortcutIds,id,offset)});
+ };
+ const handleDropShortcut=(target:HomeShortcutId)=>{
+  const source=draggingShortcutId.current;
+  draggingShortcutId.current=null;
+  if(!source||!canCustomize)return;
+  updateSettings({homeShortcuts:placeHomeShortcutBefore(enabledShortcutIds,source,target)});
+ };
 
   const todayStr = new Date().toISOString().split('T')[0];
   const calculatedTodaySales = (invoices || [])
@@ -332,17 +91,17 @@ export const HomeScreenView: React.FC = () => {
 
           {/* Left: Buttons in the exact same single row */}
           <div className="flex items-center gap-2 shrink-0">
-            <button
+            {canCustomize && <button
               onClick={() => setIsCustomizeModalOpen(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-slate-200 hover:text-white text-xs font-bold border border-slate-600 shadow-sm transition-all cursor-pointer whitespace-nowrap active:scale-95"
-              title="تخصيص الاختصارات المعروضة في الشاشة الرئيسية"
+              title="تخصيص اختصارات المنشأة المشتركة وترتيبها"
             >
               <SlidersHorizontal className="w-3.5 h-3.5 text-blue-400" />
               <span>تخصيص الاختصارات</span>
               <span className="text-[10px] bg-blue-900/80 text-blue-200 px-1.5 py-0.2 rounded-full border border-blue-700/50 font-mono">
                 {displayedShortcuts.length}
               </span>
-            </button>
+            </button>}
 
             <button
               onClick={() => setActiveTab('dashboard')}
@@ -433,7 +192,9 @@ export const HomeScreenView: React.FC = () => {
               <button
                 key={shortcut.id}
                 type="button"
-                onClick={() => shortcut.onClick(helpers)}
+                title={shortcut.description}
+                aria-label={shortcut.title}
+                onClick={shortcut.onClick}
                 className="group relative bg-white hover:bg-slate-50/90 rounded-xl border border-slate-200/90 hover:border-blue-500/80 p-3 shadow-2xs hover:shadow-md transition-all duration-150 cursor-pointer flex items-center justify-between gap-2.5 active:scale-[0.98] text-right"
               >
                 {/* Right: Icon + Operation Title */}
@@ -450,6 +211,13 @@ export const HomeScreenView: React.FC = () => {
             );
           })}
         </div>
+        {displayedShortcuts.length===0&&(
+          <div className="text-center p-8 text-xs text-slate-600">
+            {enabledShortcutIds.length===0
+              ?'لم تُحدّد اختصارات للشاشة الرئيسية. يمكن لمسؤول الإعدادات استعادة الاختصارات الافتراضية.'
+              :'لا تتوفر اختصارات مناسبة لصلاحيات هذا المستخدم.'}
+          </div>
+        )}
       </div>
 
       {/* Customize Shortcuts Modal (نافذة تخصيص الاختصارات) */}
@@ -481,7 +249,7 @@ export const HomeScreenView: React.FC = () => {
                   onClick={handleSelectAllShortcuts}
                   className="text-blue-600 hover:text-blue-700 font-bold hover:underline cursor-pointer"
                 >
-                  تحديد الكل ({allShortcuts.length})
+                  تحديد الكل ({ALL_HOME_SHORTCUT_IDS.length})
                 </button>
                 <span className="text-slate-300">|</span>
                 <button
@@ -497,15 +265,22 @@ export const HomeScreenView: React.FC = () => {
             </div>
 
             {/* Modal Body / Checklist */}
+            <div className="px-3 pt-2 text-[11px] text-slate-500">رتّب الاختصارات المحددة بالسحب أو بأسهم الأعلى والأسفل؛ الترتيب مشترك بين الأجهزة.</div>
             <div className="p-3 overflow-y-auto space-y-1.5 flex-1 divide-y divide-slate-100">
-              {allShortcuts.map((shortcut) => {
+              {customizableShortcuts.map((shortcut) => {
                 const Icon = shortcut.icon;
                 const isChecked = enabledShortcutIds.includes(shortcut.id);
+                const selectedIndex=enabledShortcutIds.indexOf(shortcut.id);
 
                 return (
-                  <label
+                  <div
                     key={shortcut.id}
-                    className={`pt-1.5 first:pt-0 flex items-center justify-between gap-3 p-2 rounded-xl transition-all cursor-pointer ${
+                    draggable={isChecked}
+                    onDragStart={e=>{if(isChecked){draggingShortcutId.current=shortcut.id;e.dataTransfer.effectAllowed='move';}}}
+                    onDragOver={e=>{if(isChecked&&draggingShortcutId.current)e.preventDefault();}}
+                    onDrop={e=>{e.preventDefault();if(isChecked)handleDropShortcut(shortcut.id);}}
+                    onDragEnd={()=>{draggingShortcutId.current=null;}}
+                    className={`pt-1.5 first:pt-0 flex items-center justify-between gap-3 p-2 rounded-xl transition-all ${
                       isChecked ? 'bg-blue-50/50 hover:bg-blue-50' : 'hover:bg-slate-50 opacity-70'
                     }`}
                   >
@@ -520,14 +295,22 @@ export const HomeScreenView: React.FC = () => {
                       <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
                         {shortcut.code}
                       </span>
-                      <input
-                        type="checkbox"
-                        checked={isChecked}
-                        onChange={() => handleToggleShortcut(shortcut.id)}
+                      {isChecked&&<>
+                        <GripVertical size={14} className="text-slate-400 hidden sm:block" aria-hidden="true"/>
+                        <button type="button" aria-label={`نقل ${shortcut.title} للأعلى`}
+                          disabled={selectedIndex===0} onClick={()=>handleMoveShortcut(shortcut.id,-1)}
+                          className="p-1 rounded hover:bg-slate-200 disabled:opacity-25"><ChevronUp size={15}/></button>
+                        <button type="button" aria-label={`نقل ${shortcut.title} للأسفل`}
+                          disabled={selectedIndex===enabledShortcutIds.length-1} onClick={()=>handleMoveShortcut(shortcut.id,1)}
+                          className="p-1 rounded hover:bg-slate-200 disabled:opacity-25"><ChevronDown size={15}/></button>
+                      </>}
+                      <input aria-label={`إظهار ${shortcut.title}`}
+                        type="checkbox" checked={isChecked}
+                        onChange={()=>handleToggleShortcut(shortcut.id)}
                         className="w-4 h-4 rounded text-blue-600 border-slate-300 focus:ring-blue-500 cursor-pointer"
                       />
                     </div>
-                  </label>
+                  </div>
                 );
               })}
             </div>
