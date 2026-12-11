@@ -54,6 +54,8 @@ import { TransactionLifecycleModal } from './components/TransactionLifecycleModa
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginView } from './components/LoginView';
 import { TelegramVoucherEntry } from './components/TelegramVoucherEntry';
+import {PARTY_FINANCE_OPEN_EVENT, partyFinanceRoute, validPartyFinanceIntent, type PartyFinanceIntent} from './utils/partyFinanceNavigation';
+import {subCustomerParentId} from './utils/subCustomerIdentity';
 
 const MainLayout: React.FC = () => {
   const {
@@ -66,6 +68,7 @@ const MainLayout: React.FC = () => {
     setActiveTab,
     hasPermission,
     currentUser,
+    parties,
     selectedInvoiceForPrint,
     selectedInvoiceForLifecycle,
     selectedJobForPrint,
@@ -77,6 +80,36 @@ const MainLayout: React.FC = () => {
     selectedReturnForPrint,
     selectedSalesReturnForPrint,
   } = useAccounting();
+
+  // Customer list routes to the EXISTING financial registers. This event
+  // only carries an account-scoped party identifier; it never posts a voucher.
+  const [partyFinanceIntent,setPartyFinanceIntent]=React.useState<PartyFinanceIntent|null>(null);
+  React.useEffect(()=>{
+    const handleFinanceOpen=(event:Event)=>{
+      const value=(event as CustomEvent<unknown>).detail;
+      if(!validPartyFinanceIntent(value,currentUser?.id||''))return;
+      const main=parties.find(p=>p.id===value.partyId&&!p.isSubCustomer &&
+        (p.type==='customer'||p.type==='both'));
+      if(!main || !hasPermission('view_accounting') ||
+        (value.kind==='receipt'&&!hasPermission('create_receipt')) ||
+        (value.kind==='payment'&&!hasPermission('create_payment')) ||
+        (value.kind==='clearing'&&main.code==='CUST-0001'))return;
+      if(value.subCustomerId){
+        const child=parties.find(p=>p.id===value.subCustomerId&&p.isSubCustomer&&
+          subCustomerParentId(p)===main.id&&!p.id.startsWith('invoice-sub:'));
+        if(!child||value.kind==='payment')return;
+      }
+      setPartyFinanceIntent(value);
+      setActiveTab(partyFinanceRoute(value.kind));
+    };
+    window.addEventListener(PARTY_FINANCE_OPEN_EVENT,handleFinanceOpen);
+    return()=>window.removeEventListener(PARTY_FINANCE_OPEN_EVENT,handleFinanceOpen);
+  },[currentUser?.id,parties,hasPermission,setActiveTab]);
+  React.useEffect(()=>{
+    if(partyFinanceIntent && activeTab!==partyFinanceRoute(partyFinanceIntent.kind))
+      setPartyFinanceIntent(null);
+  },[activeTab,partyFinanceIntent]);
+  React.useEffect(()=>{setPartyFinanceIntent(null);},[currentUser?.id]);
 
   // Explicitly reopen the cashier editor after a confirmed draft restore.
   // Avoid full-window reloads and keep the account/session and repository mounted.
@@ -617,7 +650,11 @@ const MainLayout: React.FC = () => {
       case 'sales_returns':
         return <SalesReturnsView />;
       case 'receipt_vouchers':
-        return <ReceiptVouchersView />;
+        return <ReceiptVouchersView
+          initialPartyId={partyFinanceIntent?.kind==='receipt'?partyFinanceIntent.partyId:undefined}
+          initialSubCustomerId={partyFinanceIntent?.kind==='receipt'?partyFinanceIntent.subCustomerId:undefined}
+          initialAmount={partyFinanceIntent?.kind==='receipt'?partyFinanceIntent.suggestedAmount:undefined}
+          onContextModalClose={()=>setPartyFinanceIntent(null)}/>;
       case 'inventory':
         return <InventoryView />;
       case 'warehouses':
@@ -630,13 +667,18 @@ const MainLayout: React.FC = () => {
       case 'purchases_returns':
         return <PurchasesView initialTab="returns" />;
       case 'payment_vouchers':
-        return <PaymentVouchersView />;
+        return <PaymentVouchersView
+          initialPartyId={partyFinanceIntent?.kind==='payment'?partyFinanceIntent.partyId:undefined}
+          onContextModalClose={()=>setPartyFinanceIntent(null)}/>;
       case 'cheques':
         return <ChequesView />;
       case 'expenses':
         return <ExpensesView />;
       case 'debt_clearing':
-        return <DebtClearingView />;
+        return <DebtClearingView
+          initialSourcePartyId={partyFinanceIntent?.kind==='clearing'?partyFinanceIntent.partyId:undefined}
+          initialSourceSubCustomerId={partyFinanceIntent?.kind==='clearing'?partyFinanceIntent.subCustomerId:undefined}
+          onContextModalClose={()=>setPartyFinanceIntent(null)}/>;
       case 'audit_log':
         return <AuditLogView />;
       case 'sync_statement':
