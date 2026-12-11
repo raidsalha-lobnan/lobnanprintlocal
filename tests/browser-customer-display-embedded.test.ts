@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
-const markup=readFileSync(new URL('../src/components/pos/customer-display-browser.html',import.meta.url),'utf8');
+const module=readFileSync(new URL('../src/components/pos/customer-display-browser-template.ts',import.meta.url),'utf8');
+const rawTag='String.raw'+String.fromCharCode(96);
+const at=module.indexOf(rawTag);
+assert.ok(at>=0,'trusted bundled display template missing');
+const markup=module.slice(at+rawTag.length,module.lastIndexOf(String.fromCharCode(96)+';'));
 const source=markup.match(/<script>\s*([\s\S]*?)<\/script>/)?.[1];
 assert.ok(source,'bundled page must contain its own display-only runtime');
 const session='customer-display-00000000-0000-4000-8000-000000000000';
