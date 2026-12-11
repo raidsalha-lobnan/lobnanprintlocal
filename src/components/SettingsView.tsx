@@ -39,6 +39,7 @@ import {
   FileSpreadsheet,
   Database,
   Cloud,
+  ChevronUp,
   ChevronDown
 } from 'lucide-react';
 
