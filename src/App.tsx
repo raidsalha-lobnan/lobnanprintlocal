@@ -624,6 +624,8 @@ const MainLayout: React.FC = () => {
   }, [activeTab]);
 
   const renderContent = () => {
+    // Never carry an in-memory finance preselection across account changes.
+    const safeFinanceIntent=partyFinanceIntent?.ownerId===currentUser?.id?partyFinanceIntent:null;
     switch (activeTab) {
       case 'home':
         return <HomeScreenView />;
@@ -651,9 +653,9 @@ const MainLayout: React.FC = () => {
         return <SalesReturnsView />;
       case 'receipt_vouchers':
         return <ReceiptVouchersView
-          initialPartyId={partyFinanceIntent?.kind==='receipt'?partyFinanceIntent.partyId:undefined}
-          initialSubCustomerId={partyFinanceIntent?.kind==='receipt'?partyFinanceIntent.subCustomerId:undefined}
-          initialAmount={partyFinanceIntent?.kind==='receipt'?partyFinanceIntent.suggestedAmount:undefined}
+          initialPartyId={safeFinanceIntent?.kind==='receipt'?safeFinanceIntent.partyId:undefined}
+          initialSubCustomerId={safeFinanceIntent?.kind==='receipt'?safeFinanceIntent.subCustomerId:undefined}
+          initialAmount={safeFinanceIntent?.kind==='receipt'?safeFinanceIntent.suggestedAmount:undefined}
           onContextModalClose={()=>setPartyFinanceIntent(null)}/>;
       case 'inventory':
         return <InventoryView />;
@@ -668,7 +670,7 @@ const MainLayout: React.FC = () => {
         return <PurchasesView initialTab="returns" />;
       case 'payment_vouchers':
         return <PaymentVouchersView
-          initialPartyId={partyFinanceIntent?.kind==='payment'?partyFinanceIntent.partyId:undefined}
+          initialPartyId={safeFinanceIntent?.kind==='payment'?safeFinanceIntent.partyId:undefined}
           onContextModalClose={()=>setPartyFinanceIntent(null)}/>;
       case 'cheques':
         return <ChequesView />;
@@ -676,8 +678,8 @@ const MainLayout: React.FC = () => {
         return <ExpensesView />;
       case 'debt_clearing':
         return <DebtClearingView
-          initialSourcePartyId={partyFinanceIntent?.kind==='clearing'?partyFinanceIntent.partyId:undefined}
-          initialSourceSubCustomerId={partyFinanceIntent?.kind==='clearing'?partyFinanceIntent.subCustomerId:undefined}
+          initialSourcePartyId={safeFinanceIntent?.kind==='clearing'?safeFinanceIntent.partyId:undefined}
+          initialSourceSubCustomerId={safeFinanceIntent?.kind==='clearing'?safeFinanceIntent.subCustomerId:undefined}
           onContextModalClose={()=>setPartyFinanceIntent(null)}/>;
       case 'audit_log':
         return <AuditLogView />;
