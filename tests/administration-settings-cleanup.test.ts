@@ -20,7 +20,7 @@ test('administration has no obsolete snapshot, SQL dialect or zeroing screen con
   const health=src('services/syncHealthCheck.ts');
   assert.match(sql,/checkSyncHealth\(\)/);
   assert.match(health,/baseUrl\+'\/api\/v1\/health'/);
-  assert.match(health,/reply\.workspace===DEFAULT_WORKSPACE_ID/);
+  assert.match(health,/reply\.workspace==='lobnan_main'/);
   assert.match(sql,/await forceSyncNow\(\)/);
   assert.match(sql,/openConflictModal/);
   assert.equal(present('components/LocalDatabaseModal.tsx'),false);
