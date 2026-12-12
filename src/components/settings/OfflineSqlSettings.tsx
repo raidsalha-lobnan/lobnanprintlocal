@@ -51,7 +51,9 @@ export const OfflineSqlSettings: React.FC = () => {
     : 'لا توجد مزامنة ناجحة مؤكدة';
   const statusLabel: Record<ServerCheck, string> = {
     checking: 'جارٍ التحقق...',
-    healthy: 'الخادم المعتمد يستجيب',
+    healthy: 'الخادم وPostgreSQL يستجيبان للفحص الفعلي',
+    database_unreachable: 'الخادم يستجيب ولكن PostgreSQL لا يستجيب',
+    unverified: 'الخادم يستجيب؛ اتصال PostgreSQL لم يُتحقق منه',
     unreachable: 'تعذر الاتصال بالخادم الآن (لا يلغي نجاح مزامنة سابقة)',
     wrong_workspace: 'الخادم يخص مساحة عمل أخرى',
     gateway_response: 'بوابة الاتصال أعادت صفحة ويب؛ لم يُتحقق من PostgreSQL'
