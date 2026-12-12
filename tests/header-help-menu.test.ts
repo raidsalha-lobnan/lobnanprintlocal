@@ -11,7 +11,7 @@ const desktop=read('DesktopDownloadButton.tsx');
 test('Help is a classic second-row menu beside Settings, with only a compact mobile titlebar fallback',()=>{
  const title=navbar.split('Left (in RTL): Classic Windows Window Controls')[1]
   ?.split('Back Button')[0]||'';
- const nav=navbar.slice(navbar.indexOf('      <nav\\n'),navbar.indexOf('      </nav>')+12);
+ const nav=navbar.slice(navbar.indexOf('      <nav'),navbar.indexOf('      </nav>')+12);
  assert.match(title,/<div className="md:hidden"><HeaderHelpMenu \/><\/div>/);
  assert.doesNotMatch(title,/<DesktopDownloadButton|<PWAInstallButton|WEB_DISPLAY_SCALES|openDisplaySettings/);
  assert.match(title,/<DesktopStorageStatus \/>/);
