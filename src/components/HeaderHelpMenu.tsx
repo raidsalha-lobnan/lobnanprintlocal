@@ -81,9 +81,9 @@ export const HeaderHelpMenu:React.FC<HeaderHelpMenuProps>=({
      : `inline-flex h-5 shrink-0 items-center gap-1 rounded border px-2 text-[10px] font-bold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white ${
       open?'border-sky-300 bg-sky-700 text-white':'border-white/20 bg-white/15 text-white hover:bg-white/30'
      }`}>
-    <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true"/>
+    <HelpCircle className={placement==='menu-bar'?'h-3 w-3 shrink-0':'h-3.5 w-3.5 shrink-0'} aria-hidden="true"/>
     <span>مساعدة</span>
-    <ChevronDown className={`h-3 w-3 shrink-0 transition-transform ${open?'rotate-180':''}`} aria-hidden="true"/>
+    <ChevronDown className={`${placement==='menu-bar'?'h-2.5 w-2.5':'h-3 w-3'} shrink-0 transition-transform ${open?'rotate-180':''}`} aria-hidden="true"/>
    </button>
    {/* Keep children mounted even when closed so install prompt events are not lost. */}
    <div id={panelId} role="region" aria-label="قائمة مساعدة - إعدادات العرض والتثبيت"
