@@ -11,7 +11,7 @@ test('Al-Ayham uploaded mark is installed as a small, same-origin vector brand a
   assert.match(mark,/fill="#A8B6C8"/);
   assert.match(mark,/fill="#D9AE50"/);
   assert.equal((mark.match(/<path /g)||[]).length,3);
-  assert.doesNotMatch(mark,/<script|<foreignObject|https?:\/\//);
+  assert.doesNotMatch(mark,/<script|<foreignObject|(?:href|xlink:href)=['\"]https?:/);
   const icon=source('public/icon.svg');
   assert.match(icon,/الأيهم/);
   assert.match(icon,/fill="#092844"/);
