@@ -23,17 +23,18 @@ test('shared desktop and browser header has the supplied identity and two dark n
   const login=source('src/components/DesktopWindowControls.tsx');
   const index=source('index.html');
   assert.match(navbar,/data-testid="al-ayham-header-brand"/);
-  assert.match(navbar,/src="\/branding\/al-ayham-mark.svg"/);
+  assert.match(navbar,/src=\{\`\$\{import\.meta\.env\.BASE_URL\}branding\/al-ayham-mark\.svg\`\}/);
   assert.match(navbar,/>الأيهم<\/span>/);
   assert.match(navbar,/>Al-Ayham<\/span>/);
   assert.match(navbar,/bg-gradient-to-l from-\[#071f3b\] via-\[#0a3258\] to-\[#0d355b\]/);
   assert.match(navbar,/hidden md:flex min-h-\[31px\] bg-gradient-to-l/);
   assert.match(navbar,/pr-\[104px\]/);
+  assert.doesNotMatch(navbar,/src="\/branding\/al-ayham-mark.svg"/);
   assert.match(navbar,/md:h-\[59px\] md:w-\[96px\]/);
   assert.doesNotMatch(navbar,/>\s*P\s*<\/div>/);
-  assert.match(login,/src="\/branding\/al-ayham-mark.svg"/);
+  assert.match(login,/src=\{\`\$\{import\.meta\.env\.BASE_URL\}branding\/al-ayham-mark\.svg\`\}/);
   assert.match(index,/name="theme-color" content="#092844"/);
-  assert.match(index,/href="\/icon.svg\?v=al-ayham-1"/);
+  assert.match(index,/href="%BASE_URL%icon.svg\?v=al-ayham-1"/);
 });
 
 test('branding must not replace menu routes, official vouchers or accounting operations',()=>{
