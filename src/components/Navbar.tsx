@@ -703,23 +703,29 @@ export const Navbar: React.FC = () => {
   };
 
   return (
-    <header className="sticky top-0 z-50 bg-[#f0f2f5] text-slate-800 shadow-sm border-b border-slate-400 shrink-0 select-none overflow-visible font-sans">
+    <header className="relative sticky top-0 z-50 bg-[#f0f2f5] text-slate-800 shadow-sm border-b border-slate-400 shrink-0 select-none overflow-visible font-sans">
+      {/* Brand mark: exactly the same supplied Al-Ayham identity in the
+          application header, without covering any menu or title-bar controls. */}
+      <button type="button"
+        onClick={() => {
+          if (window.innerWidth < 768) setIsMobileNavOpen(true);
+          else setActiveTab('home');
+        }}
+        aria-label="الأيهم Al-Ayham — الرئيسية"
+        title="الأيهم Al-Ayham — الرئيسية"
+        data-testid="al-ayham-header-brand"
+        className="absolute right-0 top-0 z-[55] flex h-7 w-10 flex-col items-center justify-center border-l border-white/15 bg-[#092844] text-white hover:bg-[#15466e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-amber-300 md:h-[59px] md:w-[96px]">
+        <img src="/branding/al-ayham-mark.svg" alt="" aria-hidden="true"
+          className="h-6 w-9 object-contain md:h-[34px] md:w-[77px]" draggable={false}/>
+        <span className="hidden md:block text-[11px] leading-[11px] font-extrabold tracking-tight text-white">الأيهم</span>
+        <span className="hidden md:block text-[8px] leading-[9px] font-bold tracking-[.025em] text-[#E3BB6D]" dir="ltr">Al-Ayham</span>
+      </button>
       {/* ========================================================
           Tier 1: Classic Windows Desktop Title Bar (شريط عنوان النافذة)
           ======================================================== */}
-      <div className="h-7 bg-gradient-to-r from-[#0a246a] via-[#123985] to-[#2563eb] text-white px-2 flex items-center justify-between border-b border-[#0055ea] text-xs">
+      <div className="h-7 bg-gradient-to-l from-[#071f3b] via-[#0a3258] to-[#0d355b] text-white pl-2 pr-11 md:pr-[104px] flex items-center justify-between border-b border-[#315578] text-xs">
         {/* Right (in RTL): Application Form Icon & Window Title */}
         <div className="flex items-center gap-2 min-w-0">
-          <div 
-            onClick={() => {
-              if (window.innerWidth < 768) setIsMobileNavOpen(true);
-              else setActiveTab('home');
-            }}
-            className="w-5 h-5 bg-white/20 hover:bg-white/30 border border-white/40 rounded-xs flex items-center justify-center text-white font-black text-[11px] shrink-0 cursor-pointer shadow-xs transition"
-            title="القائمة الرئيسية"
-          >
-            P
-          </div>
           <div className="flex items-center gap-1.5 min-w-0">
             <span style={isNativeWindow()?windowDragStyle:undefined} className="font-extrabold text-white text-[11.5px] tracking-tight truncate select-none">
               {settings.appTitle || (settings.businessName ? `برنامج الأيهم المحاسبي - ${settings.businessName} - م.رائد صالحة` : 'برنامج الأيهم المحاسبي - مطبعة ومكتبة لبنان - م.رائد صالحة')}
@@ -844,7 +850,7 @@ export const Navbar: React.FC = () => {
           ======================================================== */}
       <nav
         ref={navRef}
-        className="hidden md:flex bg-[#f0f2f5] px-1.5 items-center border-b border-slate-300 relative overflow-visible z-50 text-xs text-slate-800"
+        className="hidden md:flex min-h-[31px] bg-gradient-to-l from-[#0a2e52] via-[#103d68] to-[#0a3156] pl-1.5 pr-[104px] items-center border-b border-[#365f81] relative overflow-visible z-50 text-xs text-white"
       >
         <div className="flex items-center gap-0.5 py-0.5 flex-wrap">
           {visibleMenuSections.map((section) => {
@@ -863,20 +869,20 @@ export const Navbar: React.FC = () => {
                   onClick={() => toggleDropdown(section.id)}
                   className={`flex items-center gap-1 px-2.5 py-1 rounded-xs text-[11.5px] font-bold transition select-none cursor-pointer border ${
                     isMenuOpen
-                      ? 'bg-blue-600 text-white border-blue-700 shadow-2xs'
+                      ? 'bg-[#236090] text-white border-[#5188b2] shadow-2xs'
                       : isParentActive
-                      ? 'bg-blue-100 text-blue-900 border-blue-300 shadow-2xs'
-                      : 'border-transparent text-slate-800 hover:bg-slate-200 hover:border-slate-300'
+                      ? 'bg-white/15 text-white border-[#7292ac]/50 shadow-2xs'
+                      : 'border-transparent text-slate-100 hover:bg-white/10 hover:border-white/20'
                   }`}
                   aria-expanded={isMenuOpen}
                 >
                   {SectionIcon && (
-                    <SectionIcon className={`w-3 h-3 ${isMenuOpen ? 'text-white' : isParentActive ? 'text-blue-700' : 'text-slate-600'}`} />
+                    <SectionIcon className={`w-3 h-3 ${isMenuOpen ? 'text-white' : isParentActive ? 'text-[#E3BB6D]' : 'text-slate-200'}`} />
                   )}
                   <span>{section.title}</span>
                   <ChevronDown
                     className={`w-2.5 h-2.5 transition-transform duration-150 ${
-                      isMenuOpen ? 'rotate-180 text-white' : 'text-slate-500'
+                      isMenuOpen ? 'rotate-180 text-white' : 'text-slate-200/70'
                     }`}
                   />
                 </button>
