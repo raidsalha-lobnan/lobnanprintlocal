@@ -1,6 +1,7 @@
 import './sync-next/installDesktopNetworkBridge';
 import {installDesktopKeyboardRecovery} from './utils/desktopKeyboardRecovery';
 import {installGlobalNumberWheelGuard} from './utils/numberWheelGuard';
+import {installAppCloseSafetyBridge} from './utils/appCloseSafety';
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
@@ -13,6 +14,7 @@ import {applyWebDisplayScale,readWebDisplayScale} from './utils/webDisplayScale'
 applyWebDisplayScale(readWebDisplayScale());
 installDesktopKeyboardRecovery();
 installGlobalNumberWheelGuard();
+installAppCloseSafetyBridge();
 
 // Register Service Worker for full Offline PWA capability in production builds
 if (location.protocol!=='file:' && 'serviceWorker' in navigator && import.meta.env.PROD) {
