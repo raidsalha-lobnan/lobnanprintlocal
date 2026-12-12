@@ -30,7 +30,7 @@ test('shared desktop and browser header has the supplied identity and two dark n
   assert.match(navbar,/hidden md:flex min-h-\[31px\] bg-gradient-to-l/);
   assert.match(navbar,/pr-\[120px\]/);
   assert.doesNotMatch(navbar,/src="\/branding\/al-ayham-mark.svg"/);
-  assert.match(navbar,/md:h-\[86px\] md:w-\[112px\]/);
+  assert.match(navbar,/md:h-\[90px\] md:w-\[112px\]/);
   assert.match(navbar,/className="ayham-brand-lockup absolute/);
   assert.doesNotMatch(navbar,/ayham-brand-lockup[^\n]+overflow-hidden/);
   const css=source('src/index.css');

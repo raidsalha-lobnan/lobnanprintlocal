@@ -55,6 +55,8 @@ import {
   Coins,
   Send,
   HelpCircle,
+  LogOut,
+  Copy,
   Info
 } from 'lucide-react';
 import { CalculatorModal } from './pos/CalculatorModal';
@@ -62,6 +64,7 @@ import {openOfficialVoucherOverlay} from '../utils/officialVoucherOverlay';
 import { AboutAppModal } from './AboutAppModal';
 import { Server, ServerOff } from 'lucide-react';
 import {authHeaders,clearSession,getCurrentSessionToken,publicSyncApiUrl,secureLoginEnabled} from '../services/secureAuth';
+import {publishAppCloseSyncState,inspectAppCloseSafety,describeAppCloseSafety} from '../utils/appCloseSafety';
 
 interface SubMenuItem {
   id: string;
@@ -92,13 +95,10 @@ export const Navbar: React.FC = () => {
     stats,
     exportDataJSON,
     resetAllData,
-    branches,
-    getActiveBranch,
     warehouses,
     warehouseOperations,
     users,
     currentUser,
-    getAllowedBranchesForUser,
     isOnline,
     isLocalOnlyMode,
     lastSyncTime,
@@ -169,11 +169,36 @@ export const Navbar: React.FC = () => {
     }
   };
 
+  // Native close preflight reads a version of this state and waits for all
+  // queued local draft checkpoints. Never equate a pending PostgreSQL outbox
+  // with a locally uncommitted operation.
+  useEffect(()=>{
+    publishAppCloseSyncState({
+      pendingSync:Math.max(pendingSyncCount,syncCoordinatorState.pending),
+      conflictSync:syncCoordinatorState.conflict,
+      archivedSync:syncCoordinatorState.archived||0,
+      hasUnsentChanges:hasUnsyncedChanges
+    });
+  },[pendingSyncCount,syncCoordinatorState.pending,syncCoordinatorState.conflict,
+    syncCoordinatorState.archived,hasUnsyncedChanges]);
+
+  const handleBrowserClose = async () => {
+    const snapshot=await inspectAppCloseSafety();
+    if(!snapshot.mayClose){
+      window.alert(describeAppCloseSafety(snapshot));
+      return;
+    }
+    if(!window.confirm(describeAppCloseSafety(snapshot)))return;
+    // Browsers only allow window.close() for script-opened windows. A regular
+    // browser tab must be closed by its own tab/window controls; never log out.
+    window.close();
+    window.setTimeout(()=>{
+      if(!window.closed)window.alert('سمح المتصفح بإبقاء التبويب مفتوحًا. يمكنك إغلاقه من زر × في المتصفح؛ بياناتك المحفوظة محليًا لن تُحذف.');
+    },200);
+  };
+
   const navRef = useRef<HTMLDivElement>(null);
   const closeTimeoutRef = useRef<any>(null);
-
-  const activeBranch = getActiveBranch() || branches[0];
-  const allowedBranches = getAllowedBranchesForUser(currentUser);
 
   // Close dropdown on click outside or escape key
   useEffect(() => {
@@ -228,6 +253,12 @@ export const Navbar: React.FC = () => {
           icon: LayoutDashboard,
           badge: 'الأرصدة والتحليلات',
           badgeColor: 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
+        },
+        {
+          id: 'action_logout',
+          label: 'تسجيل الخروج',
+          sublabel: 'إنهاء جلسة المستخدم مع إبقاء العمليات المحفوظة على الجهاز',
+          icon: LogOut
         }
       ]
     },
@@ -577,6 +608,11 @@ export const Navbar: React.FC = () => {
       clearTimeout(closeTimeoutRef.current);
       closeTimeoutRef.current = null;
     }
+    if (itemId === 'action_logout') {
+      setOpenDropdownId(null);
+      handleExitApp();
+      return;
+    }
     if (itemId === 'action_about') {
       setIsAboutOpen(true);
       setOpenDropdownId(null);
@@ -711,7 +747,7 @@ export const Navbar: React.FC = () => {
         aria-label="الأيهم Al-Ayham — الرئيسية"
         title="الأيهم Al-Ayham — الرئيسية"
         data-testid="al-ayham-header-brand"
-        className="ayham-brand-lockup absolute right-0 top-0 z-[55] flex h-7 w-10 flex-col items-center justify-center border-l border-white/15 bg-[#092844] text-white hover:bg-[#15466e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-amber-300 md:h-[86px] md:w-[112px] md:py-[4px]">
+        className="ayham-brand-lockup absolute right-0 top-0 z-[55] flex h-8 w-10 flex-col items-center justify-center border-l border-white/15 bg-[#092844] text-white hover:bg-[#15466e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-amber-300 md:h-[90px] md:w-[112px] md:py-[4px]">
         <img src={`${import.meta.env.BASE_URL}branding/al-ayham-mark.svg`} alt="" aria-hidden="true"
           className="ayham-brand-lockup__mark block h-6 w-9 shrink-0 object-contain" draggable={false}/>
         <span className="ayham-brand-lockup__arabic hidden md:block shrink-0 whitespace-nowrap font-extrabold tracking-tight text-white">الأيهم</span>
@@ -720,16 +756,14 @@ export const Navbar: React.FC = () => {
       {/* ========================================================
           Tier 1: Classic Windows Desktop Title Bar (شريط عنوان النافذة)
           ======================================================== */}
-      <div className="h-7 bg-gradient-to-l from-[#071f3b] via-[#0a3258] to-[#0d355b] text-white pl-2 pr-11 md:pr-[120px] flex items-center justify-between border-b border-[#315578] text-xs">
+      <div className="h-8 bg-gradient-to-l from-[#071f3b] via-[#0a3258] to-[#0d355b] text-white pl-2 pr-11 md:pr-[120px] flex items-center justify-between border-b border-[#315578] text-xs">
         {/* Right (in RTL): Application Form Icon & Window Title */}
         <div className="flex flex-1 items-center gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
             <span style={isNativeWindow()?windowDragStyle:undefined} className="font-extrabold text-white text-[12px] tracking-tight truncate select-none">
               {settings.appTitle || (settings.businessName ? `برنامج الأيهم المحاسبي - ${settings.businessName} - م.رائد صالحة` : 'برنامج الأيهم المحاسبي - مطبعة ومكتبة لبنان - م.رائد صالحة')}
             </span>
-            <span className="hidden min-[1780px]:inline max-w-[340px] truncate text-blue-200 text-[11px] border-r border-blue-400/40 pr-2 mr-1">
-              [الفرع: {activeBranch?.name}] | [المستخدم: {currentUser?.fullName} ({currentUser?.roleName})]
-            </span>
+
           </div>
         </div>
 
@@ -759,7 +793,7 @@ export const Navbar: React.FC = () => {
             type="button"
             onClick={goBack}
             disabled={!canGoBack}
-            className={`h-5 px-1.5 rounded-xs flex items-center gap-0.5 text-[10px] font-bold transition shrink-0 ${
+            className={`h-6 px-1.5 rounded-xs flex items-center gap-0.5 text-[10px] font-bold transition shrink-0 ${
               canGoBack
                 ? 'bg-white/15 hover:bg-white/30 text-white cursor-pointer'
                 : 'bg-white/5 text-white/40 cursor-not-allowed'
@@ -770,38 +804,27 @@ export const Navbar: React.FC = () => {
             <span className="hidden sm:inline">رجوع</span>
           </button>
 
-          {/* Minimize Button */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('home')}
-            className="w-6 h-5 bg-white/10 hover:bg-white/25 active:bg-blue-900 text-white rounded-xs flex items-center justify-center transition cursor-pointer"
-            title="الانتقال إلى الرئيسية"
-          >
-            <LayoutDashboard className="w-3.5 h-3.5" />
-          </button>
-
           {isNativeWindow() ? <>
-            <button type="button" onClick={handleExitApp}
-              className="h-5 px-1.5 rounded-xs text-[10px] font-bold bg-white/10 hover:bg-white/25 text-white shrink-0"
-              title="تسجيل الخروج دون إغلاق البرنامج">خروج</button>
             <DesktopWindowControls />
           </> : <>
           {/* Maximize / Restore Button */}
           <button
             type="button"
             onClick={toggleFullscreen}
-            className="w-6 h-5 bg-white/10 hover:bg-white/25 active:bg-blue-900 text-white rounded-xs flex items-center justify-center transition cursor-pointer"
+            className="w-7 h-6 bg-white/10 hover:bg-white/25 active:bg-blue-900 text-white rounded-xs flex items-center justify-center transition cursor-pointer"
             title={isFullscreen ? "استعادة الحجم الطبيعي" : "تكبير ملء الشاشة"}
           >
-            <Square className="w-2.5 h-2.5" />
+            {isFullscreen?<Copy className="w-3 h-3"/>:<Square className="w-3 h-3"/>}
           </button>
 
-          {/* Close Window / Logout Button */}
+          {/* Browser close never logs the user out. An ordinary browser tab
+              may refuse script-driven closing: show honest instructions. */}
           <button
             type="button"
-            onClick={handleExitApp}
-            className="w-8 h-5 bg-rose-600/80 hover:bg-rose-600 active:bg-rose-700 text-white rounded-xs flex items-center justify-center transition cursor-pointer"
-            title="إغلاق البرنامج / تسجيل الخروج"
+            onClick={()=>{void handleBrowserClose();}}
+            className="w-8 h-6 bg-rose-600/80 hover:bg-rose-600 active:bg-rose-700 text-white rounded-xs flex items-center justify-center transition cursor-pointer"
+            title="إغلاق البرنامج مع التأكد من حفظ العمل المحلي"
+            aria-label="إغلاق البرنامج"
           >
             <X className="w-3.5 h-3.5 font-bold" />
           </button>

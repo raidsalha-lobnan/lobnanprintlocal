@@ -34,6 +34,82 @@ function driveReconnectStatus(){
  }catch{return 'NOT_STARTED';}
 }
 let mainWindow=null,storage=null,nativeDb=null,startupError=null,desktopUpdater=null;
+let nativeCloseConfirmed=false;
+let nativeClosePromptOpen=false;
+
+/**
+ * Native close is always an app close, never a logout.
+ * Consult the renderer's durable IndexedDB/SQLite write guard before offering
+ * to exit. A pending PostgreSQL outbox is not an unsafe local write.
+ */
+async function confirmNativeAppClose(window){
+ if(nativeClosePromptOpen||!window||window.isDestroyed())return false;
+ nativeClosePromptOpen=true;
+ try{
+  let snapshot=null;
+  try{
+   snapshot=await Promise.race([
+    window.webContents.executeJavaScript(
+     'typeof window.__lobnanGetCloseSafetySnapshot==="function" ? window.__lobnanGetCloseSafetySnapshot() : null',
+     true
+    ),
+    new Promise((_,reject)=>setTimeout(()=>reject(Error('CLOSE_PREFLIGHT_TIMEOUT')),7000))
+   ]);
+  }catch(error){
+   console.warn('NATIVE_CLOSE_PREFLIGHT_UNAVAILABLE',String(error));
+   await dialog.showMessageBox(window,{
+    type:'warning',title:'تعذّر التحقق من الحفظ المحلي',
+    message:'لا يمكن التحقق من اكتمال حفظ العمليات المحلية الآن.',
+    detail:'لحماية الفواتير والمسودات، راجع حالة التخزين والحفظ ثم حاول إغلاق البرنامج مجددًا.',
+    buttons:['العودة للبرنامج'],defaultId:0,noLink:true
+   });
+   return false;
+  }
+  if(!snapshot){
+   // Login / early startup can have no accounting renderer yet, but the
+   // preflight bridge is installed before React on the normal app screen.
+   if(!window.webContents.isLoading()){
+    await dialog.showMessageBox(window,{
+     type:'warning',title:'التحقق من الحفظ',
+     message:'التحقق من عمليات الحفظ غير متاح على هذه الشاشة.',
+     detail:'أعد فتح الشاشة أو تحقق من سلامة تشغيل البرنامج قبل إغلاقه.',
+     buttons:['العودة للبرنامج'],defaultId:0,noLink:true
+    });return false;
+   }
+   return false;
+  }
+  if(snapshot.mayClose!==true){
+   await dialog.showMessageBox(window,{
+    type:'warning',title:'حفظ محلي غير مكتمل',
+    message:'يوجد حفظ لم يكتمل أو خطأ تخزين محلي؛ أُلغي الإغلاق لحماية البيانات.',
+    detail:'انتظر انتهاء الحفظ، أو عالج خطأ التخزين. العمليات التي لم تُحفَظ محليًا لا يمكن ضمان استعادتها.',
+    buttons:['العودة للعمل'],defaultId:0,noLink:true
+   });return false;
+  }
+  const pending=Math.max(0,Number(snapshot.pendingSync)||0);
+  const conflict=Math.max(0,Number(snapshot.conflictSync)||0);
+  const archived=Math.max(0,Number(snapshot.archivedSync)||0);
+  const outbox=pending+conflict+archived;
+  const detail=[
+   outbox||snapshot.hasUnsentChanges
+    ?'هناك عمليات محفوظة محليًا لم يؤكد السيرفر اعتمادها: '+pending+' معلقة، '+conflict+' متعارضة، '+archived+' للمراجعة.'
+    :'العمليات المحفوظة محليًا لا تُحذف بسبب الإغلاق.',
+   'ستظل العمليات المحفوظة في تخزين هذا الجهاز. عند فتح البرنامج مجددًا والاتصال بنفس الحساب والخادم ستُستأنف محاولة مزامنة العمليات المعلقة.',
+   'التعارضات أو العمليات المرفوضة قد تحتاج مراجعة يدوية.',
+   Number(snapshot.activeDrafts)>0?'المسودات المحفوظة محليًا: '+snapshot.activeDrafts+'.':'',
+   'احفظ أي مدخلات غير محفوظة في نماذج الفواتير أو السندات قبل المتابعة.'
+  ].filter(Boolean).join('\n');
+  const answer=await dialog.showMessageBox(window,{
+   type:'question',title:'تأكيد إغلاق البرنامج',message:'هل تريد إغلاق برنامج الأيهم المحاسبي؟',
+   detail,buttons:['إلغاء','إغلاق مع الاحتفاظ بالعمل المحلي'],defaultId:0,cancelId:0,noLink:true
+  });
+  if(answer.response!==1||window.isDestroyed())return false;
+  nativeCloseConfirmed=true;
+  window.close();
+  return true;
+ }finally{nativeClosePromptOpen=false;}
+}
+
 let customerDisplayWindow=null;
 let customerDisplayTarget=null;
 function availableCustomerDisplays(){
@@ -297,7 +373,6 @@ function registerIpc(){
   trusted(event);
   return {maximized:mainWindow.isMaximized()};
  });
- let closePromptOpen=false;
  ipcMain.handle('lobnan:window-control',async(event,action)=>{
   trusted(event);
   const window=mainWindow;
@@ -309,19 +384,9 @@ function registerIpc(){
     if(window.isMaximized())window.unmaximize();else window.maximize();
     return true;
    case 'close':
-    if(closePromptOpen)return false;
-    closePromptOpen=true;
-    try{
-     const answer=await dialog.showMessageBox(window,{
-      type:'question',title:'إغلاق البرنامج',message:'هل تريد إغلاق برنامج الأيهم المحاسبي؟',
-      detail:'احفظ أي فاتورة أو سند مفتوح قبل الإغلاق. العمليات المحفوظة محليًا تبقى على الجهاز.',
-      buttons:['إلغاء','إغلاق البرنامج'],defaultId:0,cancelId:0,noLink:true
-     });
-     if(answer.response!==1||window.isDestroyed())return false;
-     // Respect existing renderer beforeunload guards; never destroy or force-kill.
-     setImmediate(()=>{if(!window.isDestroyed())window.close();});
-     return true;
-    }finally{closePromptOpen=false;}
+    // The BrowserWindow close event runs the same guarded confirmation as
+    // Alt+F4 or the operating system's title-bar close button.
+    window.close();return true;
    default:throw Error('INVALID_WINDOW_ACTION');
   }
  });
@@ -614,6 +679,7 @@ function dismissStartupWindow(){
  if(w&&!w.isDestroyed())w.close();
 }
 function createWindow(){
+ nativeCloseConfirmed=false;
  const display=readDisplaySettings();
  const workArea=require('electron').screen.getPrimaryDisplay().workArea;
  mainWindow=new BrowserWindow({
@@ -639,7 +705,19 @@ function createWindow(){
  mainWindow.on('unmaximize',publishWindowState);
  mainWindow.webContents.on('did-finish-load',()=>mainWindow?.webContents.setZoomFactor(display.zoom));
  if(display.maximized)mainWindow.maximize();
- mainWindow.on('close',saveDisplaySettings);
+ mainWindow.on('close',event=>{
+  saveDisplaySettings();
+  if(updateHandoffActive||nativeCloseConfirmed||!startupFinished)return;
+  event.preventDefault();
+  void confirmNativeAppClose(mainWindow).catch(error=>{
+   console.error('NATIVE_CLOSE_GUARD_FAILED',String(error));
+   if(mainWindow&&!mainWindow.isDestroyed())dialog.showErrorBox('تعذّر إغلاق البرنامج بأمان','راجع حالة الحفظ المحلي ثم حاول مجددًا.');
+  });
+ });
+ mainWindow.webContents.on('will-prevent-unload',()=>{
+  // The renderer may still veto closing for an in-flight save or unsaved form.
+  nativeCloseConfirmed=false;
+ });
  const file=path.join(__dirname,'../dist/index.html');
  void mainWindow.loadFile(file).catch(error=>{
   console.error('DESKTOP_PAGE_LOAD_FAILED',String(error));

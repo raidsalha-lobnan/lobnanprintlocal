@@ -48,6 +48,9 @@ test('accounting user identity cannot fall back to the first saved user or to a 
   assert.match(ctx,/if\(secureLoginEnabled\(\)\)return getCurrentSessionActorId\(\)/);
   assert.match(ctx,/Refused UI user switch: account identity is bound to PostgreSQL login/);
   assert.doesNotMatch(navbar,/\b(?:setCurrentUser|switchUser)\b/);
-  assert.match(navbar,/currentUser\?\.fullName/);
+  const statusbar=readFileSync(new URL('../src/components/DesktopStatusBar.tsx',import.meta.url),'utf8');
+  assert.match(statusbar,/currentUser\?\.fullName/,'user identity is still shown in bottom status bar');
+  assert.doesNotMatch(navbar,/\[المستخدم:/,'duplicate user label removed from titlebar');
+  assert.match(navbar,/currentUser\?\.roleId/,'top-level administrative menu permissions remain scoped');
   assert.match(auth,/bindCurrentSessionProfile\(user\)/);
 });

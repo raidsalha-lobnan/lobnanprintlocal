@@ -85,6 +85,17 @@ export async function flushActiveDraftSnapshot(key:string):Promise<void>{
  if(checkpoint)await checkpoint;
  if(failures.has(key))throw failures.get(key);
 }
+/** Close preflight waits for every draft checkpoint queued before it began.
+ * Never remove draft keys or wait indefinitely for new autosaves.
+ * A write failure must prevent any assertion that the draft is safely stored.
+ */
+export async function flushAllActiveDraftSnapshots():Promise<void>{
+ const checkpoints=[...pending.values()];
+ const settled=await Promise.allSettled(checkpoints);
+ const error=settled.find((result):result is PromiseRejectedResult=>result.status==='rejected');
+ if(error)throw error.reason;
+ if(failures.size>0)throw Error('ACTIVE_DRAFT_PERSISTENCE_FAILED');
+}
 export function activeDraftNeedsAttention(key?:string){
  return key?pending.has(key)||failures.has(key):pending.size>0||failures.size>0;
 }
