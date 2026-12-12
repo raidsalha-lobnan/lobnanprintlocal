@@ -9,7 +9,6 @@ type UpdateStatus={
  version?:string|null;
  currentVersion?:string;
  percent?:number|null;
- installedVersion?:string|null;
  errorDetail?:string|null;
  downloadStage?:'preparing'|'connecting'|'waiting-data'|'transferring'|'verifying'|null;
  downloadMode?:'full'|'differential'|null;
