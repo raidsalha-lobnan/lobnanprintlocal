@@ -79,6 +79,48 @@ caption {
   font-size: 14px;
 }
 
+/* Al-Ayham header identity is an artwork lockup, not a form control.
+   Global minimum-font rules make nominal 12/9px Tailwind labels 14px with
+   1.45 line-height (20.3px each), overflowing the previous 74px brand box.
+   Explicitly size the mark and both names, keep them visible at every zoom,
+   and never alter the minimum font policy for accounting inputs/tables. */
+.ayham-brand-lockup {
+  box-sizing: border-box;
+  overflow: visible;
+  isolation: isolate;
+}
+@media screen and (min-width: 768px) {
+  .ayham-brand-lockup__mark {
+    display: block;
+    flex: 0 0 46px;
+    width: 98px;
+    height: 46px;
+    max-width: 98px;
+    max-height: 46px;
+    object-fit: contain;
+  }
+  .ayham-brand-lockup__arabic {
+    display: block;
+    flex: 0 0 15px;
+    height: 15px;
+    max-height: 15px;
+    font-size: 14px !important;
+    line-height: 15px !important;
+    white-space: nowrap;
+  }
+  .ayham-brand-lockup__english {
+    display: block;
+    flex: 0 0 13px;
+    height: 13px;
+    max-height: 13px;
+    font-size: 11px !important;
+    line-height: 13px !important;
+    white-space: nowrap;
+  }
+}
+/* Header box is 86px tall: artwork 46 + Arabic 15 + English 13 +
+   8px vertical padding = 82px, leaving a 4px safety margin. */
+
 /* ==========================================================
    Full Field Highlighting when Cursor/Focus is Placed
    تعليم الخانة بالكامل أينما يوضع المؤشر
