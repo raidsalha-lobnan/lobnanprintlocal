@@ -80,7 +80,7 @@ test('Al-Ayham branding and dashboard fit different screens without covering men
  const navbar=file('src/components/Navbar.tsx');
  const home=file('src/components/HomeScreenView.tsx');
  assert.match(navbar,/data-testid="al-ayham-header-brand"/);
- assert.match(navbar,/md:h-\[86px\] md:w-\[112px\]/);
+ assert.match(navbar,/md:h-\[90px\] md:w-\[112px\]/);
  assert.match(navbar,/md:pr-\[120px\]/);
  assert.match(navbar,/pr-\[120px\]/);
  assert.match(navbar,/ayham-brand-lockup__mark/);
@@ -88,7 +88,7 @@ test('Al-Ayham branding and dashboard fit different screens without covering men
  assert.match(navbar,/md:pr-\[120px\] py-1/);
  assert.match(navbar,/ayham-brand-lockup__arabic/);
  assert.match(navbar,/ayham-brand-lockup__english/);
- assert.match(navbar,/hidden min-\[1780px\]:inline/);
+ assert.doesNotMatch(navbar,/hidden min-\[1780px\]:inline/, 'branch and user are shown only in the bottom status bar');
  assert.match(navbar,/hidden min-\[1240px\]:flex/);
  assert.match(navbar,/visibleMenuSections\.map\(\(section\) =>/);
  assert.match(navbar,/<DesktopWindowControls \/>/);
