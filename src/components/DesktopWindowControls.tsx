@@ -43,7 +43,7 @@ export const DesktopWindowControls:React.FC=()=>{
 export const DesktopLoginTitleBar:React.FC=()=>{
  if(!isNativeWindow())return null;
  return <div dir="rtl" className="fixed top-0 inset-x-0 z-[100] h-7 flex items-center gap-2 px-2 text-white bg-[#092844]">
-  <img src="/branding/al-ayham-mark.svg" alt="" aria-hidden="true"
+  <img src={`${import.meta.env.BASE_URL}branding/al-ayham-mark.svg`} alt="" aria-hidden="true"
     className="h-6 w-9 shrink-0 object-contain" draggable={false}/>
   <span className="flex-1 min-w-0 truncate text-[11px] font-bold select-none self-stretch flex items-center" style={windowDragStyle}>برنامج الأيهم المحاسبي — مطبعة ومكتبة لبنان — م. رائد صالحة</span>
   <DesktopWindowControls/>
