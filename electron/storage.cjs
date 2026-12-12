@@ -158,6 +158,15 @@ class NativeStore{
  readAuth(key){this.validAuthKey(key);return this.authRead.get(key)?.encrypted_data||null;}
  writeAuth(key,value){this.validAuthKey(key);if(typeof value!=='string'||value.length>250000||! /^[a-zA-Z0-9+/=]+$/.test(value))throw Error('DESKTOP_INVALID_AUTH_DATA');this.authWrite.run(key,value);return true;}
  deleteAuth(key){this.validAuthKey(key);this.authDelete.run(key);return true;}
+ healthCheck(){
+  // Live read-only query on the existing pinned handle; no new DB file and no
+  // mutation. Application startup already performs PRAGMA quick_check.
+  const row=this.db.prepare('SELECT installation_id,schema_version FROM desktop_identity WHERE singleton=1').get();
+  if(!row||row.schema_version!==1||typeof row.installation_id!=='string')
+   throw Error('DESKTOP_SQLITE_HEALTH_INVALID');
+  this.db.prepare('SELECT COUNT(*) AS count FROM sqlite_master').get();
+  return true;
+ }
  close(){this.db.close();}
 }
 function openPinnedSQLite(root,identity,Driver){
