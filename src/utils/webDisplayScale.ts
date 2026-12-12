@@ -14,9 +14,13 @@ export function applyWebDisplayScale(percent:number):void{
  if(percent===100){
   root.removeAttribute('data-lobnan-web-display-scale');
   root.style.removeProperty('--lobnan-web-display-scale');
+  root.style.removeProperty('--lobnan-web-display-inverse-scale');
  }else{
   root.setAttribute('data-lobnan-web-display-scale','true');
   root.style.setProperty('--lobnan-web-display-scale',String(percent/100));
+  // CSS zoom changes the *rendered* height of 100vh; compensate only the
+  // application shell, not print documents, dialogs or document layouts.
+  root.style.setProperty('--lobnan-web-display-inverse-scale',String(100/percent));
  }
 }
 export function setWebDisplayScale(percent:number):void{

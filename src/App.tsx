@@ -806,7 +806,7 @@ const MainLayout: React.FC = () => {
   };
 
   return (
-    <div className={`flex flex-col h-screen max-h-screen w-full overflow-hidden bg-[#eef2f6] text-[#0f172a] font-sans selection:bg-blue-600 selection:text-white print:h-auto print:bg-white print:overflow-visible ${isPrintModalActive ? 'print-modal-is-active' : ''}`} dir="rtl">
+    <div className={`accounting-app-shell flex flex-col h-screen max-h-screen w-full overflow-hidden bg-[#eef2f6] text-[#0f172a] font-sans selection:bg-blue-600 selection:text-white print:h-auto print:bg-white print:overflow-visible ${isPrintModalActive ? 'print-modal-is-active' : ''}`} dir="rtl">
       {/* Top Header & Horizontal Menu Bar - ALWAYS hidden during print */}
       <div className="shrink-0 print:hidden z-30">
         <Navbar />
