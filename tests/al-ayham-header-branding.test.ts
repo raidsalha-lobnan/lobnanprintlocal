@@ -28,9 +28,9 @@ test('shared desktop and browser header has the supplied identity and two dark n
   assert.match(navbar,/>Al-Ayham<\/span>/);
   assert.match(navbar,/bg-gradient-to-l from-\[#071f3b\] via-\[#0a3258\] to-\[#0d355b\]/);
   assert.match(navbar,/hidden md:flex min-h-\[31px\] bg-gradient-to-l/);
-  assert.match(navbar,/pr-\[104px\]/);
+  assert.match(navbar,/pr-\[84px\]/);
   assert.doesNotMatch(navbar,/src="\/branding\/al-ayham-mark.svg"/);
-  assert.match(navbar,/md:h-\[59px\] md:w-\[96px\]/);
+  assert.match(navbar,/md:h-\[59px\] md:w-\[76px\]/);
   assert.doesNotMatch(navbar,/>\s*P\s*<\/div>/);
   assert.match(login,/src=\{\`\$\{import\.meta\.env\.BASE_URL\}branding\/al-ayham-mark\.svg\`\}/);
   assert.match(index,/name="theme-color" content="#092844"/);
