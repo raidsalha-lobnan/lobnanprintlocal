@@ -14,7 +14,8 @@ const path=require('node:path');
 const crypto=require('node:crypto');
 const {spawn}=require('node:child_process');
 const {
- RELEASES_API,officialAsset,approvedStagedRecord,compareVersions
+ RELEASES_API,RELEASE_MANIFEST_URL,officialReleaseFromManifest,
+ officialAsset,approvedStagedRecord,compareVersions
 }=require('./update-policy.cjs');
 
 const RECHECK_MS=5*60*1000;
@@ -57,6 +58,48 @@ async function fetchOfficialDownload(fetchImpl,url,options={}){
   }catch(error){await response.body?.cancel?.().catch(()=>{});throw error;}
  }
  throw Error('DESKTOP_UPDATE_REDIRECT_LIMIT');
+}
+// Unauthenticated api.github.com can return 403 on shared office/proxy IPs.
+// Fall back to a versioned, checksum-bearing asset hosted by GitHub Releases
+// itself. Never accept an unsigned installer, unknown repository or host.
+async function fetchOfficialRelease(fetchImpl){
+ let apiError;
+ try{
+  const response=await fetchImpl(RELEASES_API,{
+   headers:{Accept:'application/vnd.github+json',
+    'User-Agent':'LobnanPrint-Windows-Updater'},
+   signal:AbortSignal.timeout(30000),cache:'no-store'
+  });
+  if(!response.ok){
+   await response.body?.cancel?.().catch(()=>{});
+   throw Error('DESKTOP_UPDATE_RELEASE_QUERY_'+response.status);
+  }
+  return await response.json();
+ }catch(error){apiError=error;}
+ try{
+  const response=await fetchOfficialDownload(fetchImpl,RELEASE_MANIFEST_URL,{
+   headers:{Accept:'application/json',
+    'User-Agent':'LobnanPrint-Windows-Updater'},
+   signal:AbortSignal.timeout(30000),cache:'no-store'
+  });
+  if(!response.ok){
+   await response.body?.cancel?.().catch(()=>{});
+   throw Error('DESKTOP_UPDATE_OFFICIAL_MANIFEST_QUERY_'+response.status);
+  }
+  const contentLength=Number(response.headers?.get?.('content-length')||0);
+  if(contentLength>16384){
+   await response.body?.cancel?.().catch(()=>{});
+   throw Error('DESKTOP_UPDATE_OFFICIAL_MANIFEST_TOO_LARGE');
+  }
+  const manifest=await response.json();
+  const official=officialReleaseFromManifest(manifest);
+  if(!official)throw Error('DESKTOP_UPDATE_OFFICIAL_MANIFEST_INVALID');
+  return official;
+ }catch(error){
+  const primary=String(apiError?.message||apiError).slice(0,110);
+  const fallback=String(error?.message||error).slice(0,110);
+  throw Error(primary+'; OFFICIAL_RELEASE_FALLBACK_FAILED: '+fallback);
+ }
 }
 function atomicJSON(file,value){
  fs.mkdirSync(path.dirname(file),{recursive:true});
@@ -339,13 +382,7 @@ function createDesktopUpdateService({app,storage,getWindow,launchInstaller=start
     // A failed staged release must not prevent future releases from being
     // discovered. Keep the old file intact until a newer asset is verified.
     setStatus('checking',{percent:null,version:null,downloadMode:null,downloadStage:null,receivedBytes:0,totalBytes:null});
-    const res=await fetchImpl(RELEASES_API,{
-     headers:{Accept:'application/vnd.github+json',
-      'User-Agent':'LobnanPrint-Windows-Updater'},
-     signal:AbortSignal.timeout(30000),cache:'no-store'
-    });
-    if(!res.ok)throw Error('DESKTOP_UPDATE_RELEASE_QUERY_'+res.status);
-    const release=await res.json();
+    const release=await fetchOfficialRelease(fetchImpl);
     const asset=officialAsset(release,app.getVersion());
     if(staged&&(!asset||compareVersions(asset.version,staged.version)<=0)){
      failures=0;
@@ -433,4 +470,4 @@ function createDesktopUpdateService({app,storage,getWindow,launchInstaller=start
   _test:{cacheDir,metadataPath,attemptsPath,checkStaged}};
 }
 module.exports={createDesktopUpdateService,verifiedFile,powershellInstallCommand,
- startDetachedInstaller,fetchOfficialDownload};
+ startDetachedInstaller,fetchOfficialDownload,fetchOfficialRelease};

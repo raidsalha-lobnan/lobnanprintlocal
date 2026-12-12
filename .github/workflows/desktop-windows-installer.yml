@@ -111,6 +111,14 @@ jobs:
           $yaml = Get-Content $manifest -Raw
           $hash = [Convert]::ToBase64String([byte[]]([regex]::Matches((Get-FileHash $files[0].FullName -Algorithm SHA512).Hash, '..') | ForEach-Object { [Convert]::ToByte($_.Value,16) }))
           if (!$yaml.Contains($expected) -or !$yaml.Contains($hash)) { throw 'MANIFEST_INSTALLER_HASH_MISMATCH' }
+      - name: Prepare official SHA256 fallback index from verified installer
+        shell: pwsh
+        run: |
+          $version = "1.1.$env:GITHUB_RUN_NUMBER"
+          node scripts/create-desktop-update-manifest.cjs "dist-electron/LobnanPrint-Setup-$version.exe" $version 'dist-electron/desktop-update.json'
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path 'dist-electron/desktop-update.json')) {
+            throw 'DESKTOP_UPDATE_RELEASE_MANIFEST_FAILED'
+          }
       - name: Preserve build artifact
         uses: actions/upload-artifact@v4
         with:
@@ -119,6 +127,7 @@ jobs:
             dist-electron/LobnanPrint-Setup-*.exe
             dist-electron/LobnanPrint-Setup-*.exe.blockmap
             dist-electron/latest.yml
+            dist-electron/desktop-update.json
           if-no-files-found: error
       - name: Publish official download only after every successful check
         shell: pwsh
@@ -132,7 +141,7 @@ jobs:
             Write-Host 'An official release already exists. Leaving the immutable installer unchanged.'
             exit 0
           }
-          gh release create $tag $installer "$installer.blockmap" 'dist-electron/latest.yml' --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "مطبعة ومكتبة لبنان - Windows v$version" --notes "Verified Windows installer from revision $env:GITHUB_SHA, with differential blockmap and unchanged SQLite storage."
+          gh release create $tag $installer "$installer.blockmap" 'dist-electron/latest.yml' 'dist-electron/desktop-update.json' --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "مطبعة ومكتبة لبنان - Windows v$version" --notes "Verified Windows installer from revision $env:GITHUB_SHA, with differential blockmap and unchanged SQLite storage."
           if ($LASTEXITCODE -ne 0) { throw 'OFFICIAL_DESKTOP_RELEASE_FAILED' }
       - name: Record desktop release outcome on exact commit
         if: always()

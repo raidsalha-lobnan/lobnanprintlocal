@@ -5,8 +5,10 @@ const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
 const crypto=require('node:crypto');
-const {officialAsset,compareVersions,approvedStagedRecord}=require('../electron/update-policy.cjs');
-const {createDesktopUpdateService,verifiedFile,powershellInstallCommand,startDetachedInstaller}=
+const {officialAsset,compareVersions,approvedStagedRecord,RELEASES_API,RELEASE_MANIFEST_URL,
+ createOfficialManifest,officialReleaseFromManifest}=require('../electron/update-policy.cjs');
+const {createDesktopUpdateService,verifiedFile,powershellInstallCommand,startDetachedInstaller,
+ fetchOfficialRelease}=
  require('../electron/update-manager.cjs');
 
 function manifest(version='1.1.50',digest='a'.repeat(64)){
@@ -28,6 +30,76 @@ test('only newer, digest-verified official releases are eligible for silent inst
  assert.equal(officialAsset({...manifest(),assets:[{...manifest().assets[0],browser_download_url:'https://evil.example/installer.exe'}]},'1.1.17'),null);
  assert.equal(officialAsset({...manifest(),assets:[{...manifest().assets[0],size:5}]},'1.1.17'),null);
  assert.equal(approvedStagedRecord({version:'1.1.20',fileName:'../../bad.exe',size:21_000_000,digest:'b'.repeat(64)},'1.1.17'),null);
+});
+test('official fallback rejects forged repo, tag, digest, file name and size',()=>{
+ const valid=createOfficialManifest({version:'1.1.639',size:20_000_001,digest:'b'.repeat(64)});
+ const official=officialReleaseFromManifest(valid);
+ assert.equal(officialAsset(official,'1.1.638').version,'1.1.639');
+ assert.equal(officialAsset(official,'1.1.639'),null);
+ assert.equal(officialAsset(official,'1.1.640'),null);
+ assert.equal(officialReleaseFromManifest({...valid,repository:'attacker/other'}),null);
+ assert.equal(officialReleaseFromManifest({...valid,tag_name:'desktop-v1.1.640'}),null);
+ assert.equal(officialReleaseFromManifest({...valid,asset:{...valid.asset,name:'wrong.exe'}}),null);
+ assert.equal(officialReleaseFromManifest({...valid,asset:{...valid.asset,digest:'sha256:wrong'}}),null);
+ assert.equal(officialReleaseFromManifest({...valid,asset:{...valid.asset,size:5}}),null);
+ assert.equal(officialReleaseFromManifest({...valid,schema:2}),null);
+ assert.throws(()=>createOfficialManifest({version:'../../oops',size:20_000_001,digest:'b'.repeat(64)}));
+ assert.throws(()=>createOfficialManifest({version:'1.1.639',size:0,digest:'b'.repeat(64)}));
+});
+
+test('GitHub API 403 falls back only to the official pinned GitHub Release SHA256 index',async()=>{
+ const published=createOfficialManifest({version:'1.1.639',size:20_000_001,digest:'a'.repeat(64)});
+ const exact='https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/download/desktop-v1.1.639/desktop-update.json';
+ const seen=[];
+ const release=await fetchOfficialRelease(async(url,options)=>{
+  seen.push({url,options});
+  if(url===RELEASES_API)return {ok:false,status:403,body:null};
+  if(url===RELEASE_MANIFEST_URL)return {ok:false,status:302,
+   headers:{get:key=>key==='location'?exact:null},
+   body:{cancel:async()=>{}}};
+  if(url===exact)return {ok:true,status:200,url:exact,
+   headers:{get:key=>key==='content-length'?'200':null},
+   json:async()=>published};
+  throw Error('UNEXPECTED_FETCH '+url);
+ });
+ assert.equal(seen.length,3);
+ assert.equal(seen[1].options.redirect,'manual','never automatically follow untrusted redirects');
+ assert.equal(seen[0].url,RELEASES_API);
+ assert.equal(seen[1].url,RELEASE_MANIFEST_URL);
+ assert.equal(officialAsset(release,'1.1.638').digest,'a'.repeat(64));
+ assert.equal(officialAsset(release,'1.1.638').url,
+  'https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/download/desktop-v1.1.639/LobnanPrint-Setup-1.1.639.exe');
+});
+
+test('403 fallback refuses untrusted redirects or malformed release indexes instead of staging an installer',async()=>{
+ const invalid=createOfficialManifest({version:'1.1.639',size:20_000_001,digest:'b'.repeat(64)});
+ const badUrl=async(url)=>{
+  if(url===RELEASES_API)return {ok:false,status:403};
+  return {ok:false,status:302,headers:{get:()=> 'https://evil.example/fake.json'},
+   body:{cancel:async()=>{}}};
+ };
+ await assert.rejects(fetchOfficialRelease(badUrl),/DESKTOP_UPDATE_UNTRUSTED_DOWNLOAD_HOST/);
+ const malformed=async(url)=>{
+  if(url===RELEASES_API)return {ok:false,status:403};
+  return {ok:true,status:200,url:RELEASE_MANIFEST_URL,
+   headers:{get:()=>null},json:async()=>({...invalid,repository:'evil.example'})};
+ };
+ await assert.rejects(fetchOfficialRelease(malformed),/DESKTOP_UPDATE_OFFICIAL_MANIFEST_INVALID/);
+ const missing=async(url)=>{
+  if(url===RELEASES_API)return {ok:false,status:403};
+  return {ok:false,status:404,body:null};
+ };
+ await assert.rejects(fetchOfficialRelease(missing),/DESKTOP_UPDATE_OFFICIAL_MANIFEST_QUERY_404/);
+});
+
+test('Windows CI publishes the updater fallback only after verifying installer',()=>{
+ const workflow=fs.readFileSync(path.join(__dirname,'../.github/workflows/desktop-windows-installer.yml'),'utf8');
+ assert.ok(workflow.indexOf('Prepare official SHA256 fallback index from verified installer')>
+  workflow.indexOf('Validate installer before publication'));
+ assert.ok(workflow.indexOf('Prepare official SHA256 fallback index from verified installer')<
+  workflow.indexOf('Publish official download only after every successful check'));
+ assert.match(workflow,/scripts\/create-desktop-update-manifest\.cjs/);
+ assert.match(workflow,/gh release create \$tag \$installer [^\n]+desktop-update\.json/);
 });
 test('installer helper waits for exit, uses /S only, and never modifies an accounting database',()=>{
  const script=powershellInstallCommand({oldPid:5155,
