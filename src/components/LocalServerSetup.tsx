@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {URL_KEY,TOKEN_KEY,WORKSPACE_KEY} from '../sync-next/httpTransport';
+import {URL_KEY,TOKEN_KEY,WORKSPACE_KEY} from '../data/activeDataSource';
 
 export function LocalServerSetup(){
   const [url,setUrl]=useState(localStorage.getItem(URL_KEY)||'');
