@@ -9,7 +9,11 @@ test('display and installation actions live in one always-accessible Help dropdo
   const help=read('src/components/HeaderHelpMenu.tsx');
   const title=navbar.split('{/* Left (in RTL): Classic Windows Window Controls')[1]
     ?.split('{/* Back Button */}')[0]||'';
-  assert.match(title,/<HeaderHelpMenu \/>/);
+  const nav=navbar.split('Tier 2: Classic Desktop MenuStrip')[1]
+    ?.split('Tier 3: Classic Desktop ToolStrip')[0]||'';
+  assert.match(title,/<div className="md:hidden"><HeaderHelpMenu \/><\/div>/);
+  assert.match(nav,/<HeaderHelpMenu\s+placement="menu-bar"/);
+  assert.match(nav,/onToggle=\{\(\)=>toggleDropdown\('help_menu'\)\}/);
   assert.match(title,/<DesktopStorageStatus \/>/);
   assert.match(title,/<DesktopUpdateStatus \/>/);
   assert.doesNotMatch(navbar,/<DesktopDownloadButton \/>|<PWAInstallButton \/>/);

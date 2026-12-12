@@ -8,13 +8,23 @@ const navbar=read('Navbar.tsx');
 const pwa=read('PWAInstallButton.tsx');
 const desktop=read('DesktopDownloadButton.tsx');
 
-test('Help is the only visible title-bar entry for installation and display utilities',()=>{
+test('Help is a classic second-row menu beside Settings, with only a compact mobile titlebar fallback',()=>{
  const title=navbar.split('Left (in RTL): Classic Windows Window Controls')[1]
   ?.split('Back Button')[0]||'';
- assert.equal((title.match(/<HeaderHelpMenu \/>/g)||[]).length,1);
+ const nav=navbar.slice(navbar.indexOf('      <nav'),navbar.indexOf('      </nav>')+12);
+ assert.match(title,/<div className="md:hidden"><HeaderHelpMenu \/><\/div>/);
  assert.doesNotMatch(title,/<DesktopDownloadButton|<PWAInstallButton|WEB_DISPLAY_SCALES|openDisplaySettings/);
  assert.match(title,/<DesktopStorageStatus \/>/);
  assert.match(title,/<DesktopUpdateStatus \/>/);
+ assert.match(nav,/hidden md:flex min-h-\[31px\]/);
+ assert.match(nav,/visibleMenuSections\.map\(\(section\) =>/);
+ assert.match(nav,/<HeaderHelpMenu\s+placement="menu-bar"/);
+ assert.match(nav,/expanded=\{openDropdownId==='help_menu'\}/);
+ assert.match(nav,/onToggle=\{\(\)=>toggleDropdown\('help_menu'\)\}/);
+ assert.ok(nav.indexOf('visibleMenuSections.map')<nav.indexOf('placement="menu-bar"'),
+   'Help must follow Settings and other main menu buttons in one row');
+ assert.match(help,/placement==='menu-bar'/);
+ assert.match(help,/px-2 py-1 rounded-xs text-\[12px\]/);
  assert.match(help,/aria-label="مساعدة"/);
  assert.match(help,/data-testid="header-help-panel"/);
  assert.match(help,/title="مساعدة — إعدادات العرض وتثبيت البرنامج"/);
