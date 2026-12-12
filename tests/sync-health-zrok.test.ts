@@ -15,7 +15,7 @@ test('zrok health probe bypasses the HTML interstitial and accepts only the auth
       assert.equal(headers.get('Accept'),'application/json');
       assert.equal(headers.get('Authorization'),null);
       assert.equal(options?.cache,'no-store');
-      return json({ok:true,workspace:'lobnan_main'});
+      return json({ok:true,workspace:'lobnan_main',database:'connected'});
     }) as typeof fetch);
   assert.equal(status,'healthy');
 });
@@ -44,7 +44,19 @@ test('non-zrok HTTPS service does not receive a zrok-specific header',async()=>{
   const status=await checkSyncHealth('https://secure.example.com',
     (async(_url,options)=>{
       assert.equal(new Headers(options?.headers).has('skip_zrok_interstitial'),false);
-      return json({ok:true,workspace:'lobnan_main'});
+      return json({ok:true,workspace:'lobnan_main',database:'connected'});
     }) as typeof fetch);
   assert.equal(status,'healthy');
+});
+
+
+test('a legacy API health response without SQL proof is not green',async()=>{
+  const status=await checkSyncHealth('https://secure.example.com',
+    (async()=>json({ok:true,workspace:'lobnan_main'})) as typeof fetch);
+  assert.equal(status,'unverified');
+});
+test('an API replying while PostgreSQL is unavailable is shown separately',async()=>{
+  const status=await checkSyncHealth('https://secure.example.com',
+    (async()=>json({ok:true,workspace:'lobnan_main',database:'unreachable'})) as typeof fetch);
+  assert.equal(status,'database_unreachable');
 });

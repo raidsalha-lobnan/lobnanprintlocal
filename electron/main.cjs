@@ -550,6 +550,7 @@ function registerIpc(){
  });
  ipcMain.handle('lobnan:storage-info',event=>{
   trusted(event);
+  if(!nativeDb||!nativeDb.healthCheck())throw Error('DESKTOP_SQLITE_NOT_AVAILABLE');
   return {installed:true,pinned:true,persistent:true,root:storage.root,
    databasePath:storage.databaseFile};
  });
