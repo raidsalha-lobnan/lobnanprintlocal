@@ -714,23 +714,23 @@ export const Navbar: React.FC = () => {
         aria-label="الأيهم Al-Ayham — الرئيسية"
         title="الأيهم Al-Ayham — الرئيسية"
         data-testid="al-ayham-header-brand"
-        className="absolute right-0 top-0 z-[55] flex h-7 w-10 flex-col items-center justify-center border-l border-white/15 bg-[#092844] text-white hover:bg-[#15466e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-amber-300 md:h-[59px] md:w-[96px]">
+        className="absolute right-0 top-0 z-[55] flex h-7 w-10 flex-col items-center justify-center border-l border-white/15 bg-[#092844] text-white hover:bg-[#15466e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-amber-300 md:h-[59px] md:w-[76px]">
         <img src={`${import.meta.env.BASE_URL}branding/al-ayham-mark.svg`} alt="" aria-hidden="true"
-          className="h-6 w-9 object-contain md:h-[34px] md:w-[77px]" draggable={false}/>
-        <span className="hidden md:block text-[11px] leading-[11px] font-extrabold tracking-tight text-white">الأيهم</span>
+          className="h-6 w-9 object-contain md:h-[28px] md:w-[62px]" draggable={false}/>
+        <span className="hidden md:block text-[10px] leading-[11px] font-extrabold tracking-tight text-white">الأيهم</span>
         <span className="hidden md:block text-[8px] leading-[9px] font-bold tracking-[.025em] text-[#E3BB6D]" dir="ltr">Al-Ayham</span>
       </button>
       {/* ========================================================
           Tier 1: Classic Windows Desktop Title Bar (شريط عنوان النافذة)
           ======================================================== */}
-      <div className="h-7 bg-gradient-to-l from-[#071f3b] via-[#0a3258] to-[#0d355b] text-white pl-2 pr-11 md:pr-[104px] flex items-center justify-between border-b border-[#315578] text-xs">
+      <div className="h-7 bg-gradient-to-l from-[#071f3b] via-[#0a3258] to-[#0d355b] text-white pl-2 pr-11 md:pr-[84px] flex items-center justify-between border-b border-[#315578] text-xs">
         {/* Right (in RTL): Application Form Icon & Window Title */}
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex flex-1 items-center gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span style={isNativeWindow()?windowDragStyle:undefined} className="font-extrabold text-white text-[11.5px] tracking-tight truncate select-none">
+            <span style={isNativeWindow()?windowDragStyle:undefined} className="font-extrabold text-white text-[12px] tracking-tight truncate select-none">
               {settings.appTitle || (settings.businessName ? `برنامج الأيهم المحاسبي - ${settings.businessName} - م.رائد صالحة` : 'برنامج الأيهم المحاسبي - مطبعة ومكتبة لبنان - م.رائد صالحة')}
             </span>
-            <span className="hidden xl:inline text-blue-200 text-[10.5px] border-r border-blue-400/40 pr-2 mr-1">
+            <span className="hidden min-[1780px]:inline max-w-[340px] truncate text-blue-200 text-[11px] border-r border-blue-400/40 pr-2 mr-1">
               [الفرع: {activeBranch?.name}] | [المستخدم: {currentUser?.fullName} ({currentUser?.roleName})]
             </span>
           </div>
@@ -738,7 +738,7 @@ export const Navbar: React.FC = () => {
 
         {/* A truthful network indicator; not a guarantee the database is synchronized. */}
         <div
-          className="hidden lg:flex items-center gap-1.5 rounded-md border border-white/20 bg-black/20 px-2 py-0.5 text-[10.5px]"
+          className="hidden min-[1240px]:flex items-center gap-1.5 rounded-md border border-white/20 bg-black/20 px-2 py-0.5 text-[11px] whitespace-nowrap shrink-0"
           title={isOnline ? 'الشبكة متاحة، ويمكن فحص حالة المزامنة من أدوات البرنامج' : 'الاتصال بالشبكة غير متاح'}
         >
           {isOnline ? <Wifi className="h-3.5 w-3.5 text-emerald-300" /> : <WifiOff className="h-3.5 w-3.5 text-amber-300" />}
@@ -850,9 +850,9 @@ export const Navbar: React.FC = () => {
           ======================================================== */}
       <nav
         ref={navRef}
-        className="hidden md:flex min-h-[31px] bg-gradient-to-l from-[#0a2e52] via-[#103d68] to-[#0a3156] pl-1.5 pr-[104px] items-center border-b border-[#365f81] relative overflow-visible z-50 text-xs text-white"
+        className="hidden md:flex min-h-[31px] bg-gradient-to-l from-[#0a2e52] via-[#103d68] to-[#0a3156] pl-1.5 pr-[84px] items-center border-b border-[#365f81] relative overflow-visible z-50 text-xs text-white"
       >
-        <div className="flex items-center gap-0.5 py-0.5 flex-wrap">
+        <div className="flex items-center gap-0.5 py-0.5 flex-wrap min-w-0">
           {visibleMenuSections.map((section) => {
             const SectionIcon = section.icon;
             const isMenuOpen = openDropdownId === section.id;
@@ -867,7 +867,7 @@ export const Navbar: React.FC = () => {
                 {/* Menu Item Button */}
                 <button
                   onClick={() => toggleDropdown(section.id)}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-xs text-[11.5px] font-bold transition select-none cursor-pointer border ${
+                  className={`flex items-center gap-1 px-2 py-1 rounded-xs text-[12px] font-bold transition select-none cursor-pointer border ${
                     isMenuOpen
                       ? 'bg-[#236090] text-white border-[#5188b2] shadow-2xs'
                       : isParentActive
