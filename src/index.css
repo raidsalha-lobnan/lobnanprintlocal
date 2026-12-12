@@ -2919,9 +2919,15 @@ div.a4-notes-box {
 }
 
 
-/* User-selected web UI scale; never affects print/PDF or Electron's native zoom. */
+/* User-selected web UI scale; never affects print/PDF or Electron's native zoom.
+   CSS zoom shrinks 100vh visually, leaving a blank strip below the status bar.
+   Scale only the live application shell's height back to the physical viewport. */
 @media screen {
   html[data-lobnan-web-display-scale] { zoom: var(--lobnan-web-display-scale, 1); }
+  html[data-lobnan-web-display-scale] .accounting-app-shell {
+    height: calc(100dvh * var(--lobnan-web-display-inverse-scale, 1));
+    max-height: calc(100dvh * var(--lobnan-web-display-inverse-scale, 1));
+  }
 }
 @media print {
   html[data-lobnan-web-display-scale] { zoom: 1 !important; }
