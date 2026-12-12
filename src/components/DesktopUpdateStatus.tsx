@@ -80,9 +80,9 @@ export const DesktopUpdateStatus:React.FC=()=>{
       }
       if(view.action==='check'){
        if(phase==='error'){
-        window.alert('تعذر فحص تحديث Windows.\\n'+
-         'للتحميل اليدوي افتح قائمة «مساعدة» ثم «تثبيت تطبيق Windows».\\n'+
-         'الإصدار الحالي: '+(currentVersion||'—')+'\\n'+
+        window.alert('تعذر فحص تحديث Windows.\n'+
+         'للتحميل اليدوي افتح قائمة «مساعدة» ثم «تثبيت تطبيق Windows».\n'+
+         'الإصدار الحالي: '+(currentVersion||'—')+'\n'+
          'السبب التقني: '+(errorDetail||'تعذر الاتصال'));
        }
        const next=await api.checkDesktopUpdate?.();
