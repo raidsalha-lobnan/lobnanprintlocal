@@ -1,5 +1,4 @@
 import {authHeaders,publicSyncApiUrl} from './secureAuth';
-import {DEFAULT_WORKSPACE_ID} from '../data/activeDataSource';
 import {fetchWithSyncDeadline} from '../sync-next/requestDeadline';
 
 export type SyncHealthStatus =
@@ -32,7 +31,7 @@ export async function checkSyncHealth(
     if(!data||typeof data!=='object')return 'gateway_response';
     const reply=data as {ok?:unknown;workspace?:unknown};
     if(reply.ok!==true)return 'unreachable';
-    return reply.workspace===DEFAULT_WORKSPACE_ID?'healthy':'wrong_workspace';
+    return reply.workspace==='lobnan_main'?'healthy':'wrong_workspace';
   }catch{
     return 'unreachable';
   }
