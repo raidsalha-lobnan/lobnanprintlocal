@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAccounting } from '../context/AccountingContext';
 import {secureLoginEnabled} from '../services/secureAuth';
+import {checkSyncHealth,type SyncHealthStatus} from '../services/syncHealthCheck';
 import { 
   Building2, 
   User, 
@@ -35,11 +36,66 @@ export const DesktopStatusBar: React.FC = () => {
     lastSyncTime,
     isServerSyncing,
     pendingSyncCount,
+    syncCoordinatorState,
     setActiveTab
   } = useAccounting();
 
   const [currentTime, setCurrentTime] = useState<string>('');
   const [capsLockActive, setCapsLockActive] = useState<boolean>(false);
+  const [serverHealth,setServerHealth]=useState<SyncHealthStatus|'checking'>('checking');
+  const [lastServerCheckAt,setLastServerCheckAt]=useState<number|null>(null);
+
+  // Only a fresh, successful SQL probe may claim the server database is
+  // reachable. navigator.onLine merely reports connectivity, not SQL health.
+  useEffect(()=>{
+    let active=true;
+    let busy=false;
+    const refresh=async()=>{
+      if(busy||!active)return;
+      if(isLocalOnlyMode){setServerHealth('checking');setLastServerCheckAt(null);return;}
+      busy=true;
+      try{
+        const status=await checkSyncHealth();
+        if(active){setServerHealth(status);setLastServerCheckAt(Date.now());}
+      }catch{
+        if(active){setServerHealth('unreachable');setLastServerCheckAt(Date.now());}
+      }finally{busy=false;}
+    };
+    setServerHealth('checking');
+    setLastServerCheckAt(null);
+    void refresh();
+    const timer=window.setInterval(()=>{void refresh();},15000);
+    const onFocus=()=>{void refresh();};
+    window.addEventListener('online',onFocus);
+    window.addEventListener('focus',onFocus);
+    return()=>{active=false;window.clearInterval(timer);window.removeEventListener('online',onFocus);window.removeEventListener('focus',onFocus);};
+  },[isLocalOnlyMode]);
+
+  const waiting=Math.max(0,syncCoordinatorState.pending,pendingSyncCount);
+  const conflicts=Math.max(0,syncCoordinatorState.conflict);
+  const archived=Math.max(0,syncCoordinatorState.archived||0);
+  const lastConfirmed=syncCoordinatorState.lastSuccessAt;
+  const confirmedAt=lastConfirmed?new Date(lastConfirmed).toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'}):null;
+  const healthFresh=lastServerCheckAt!==null && Date.now()-lastServerCheckAt<45000;
+  const effectiveHealth=healthFresh?serverHealth:'checking';
+  const healthLabel:Record<SyncHealthStatus|'checking',string>={
+    checking:'فحص اتصال قاعدة السيرفر…',
+    healthy:'PostgreSQL: متصلة فعليًا',
+    database_unreachable:'PostgreSQL: لا تستجيب',
+    unverified:'PostgreSQL: غير متحقق منها',
+    unreachable:'خادم المزامنة: غير متاح',
+    wrong_workspace:'خادم غير مطابق',
+    gateway_response:'بوابة الربط: غير متحققة'
+  };
+  const healthExplanation:Record<SyncHealthStatus|'checking',string>={
+    checking:'لا توجد نتيجة فحص PostgreSQL حديثة. لا يُفترض الاتصال اعتمادًا على الإنترنت فقط.',
+    healthy:'فحص حقيقي للخادم وSELECT 1 من PostgreSQL نجح. لا يعني ذلك اعتماد جميع العمليات.',
+    database_unreachable:'تعمل واجهة الخادم ولكن استعلام PostgreSQL لم ينجح.',
+    unverified:'استجاب الخادم دون دليل على نجاح فحص PostgreSQL؛ قد يكون الخادم بإصدار قديم.',
+    unreachable:'لم يستجب خادم المزامنة. تستمر العمليات المحفوظة محليًا في انتظار الاتصال.',
+    wrong_workspace:'خادم الاتصال يشير إلى مساحة عمل مختلفة؛ لا ترسل إليه بيانات.',
+    gateway_response:'استجابت بوابة HTTP بصفحة غير صالحة بدل حالة خادم المزامنة.'
+  };
 
   useEffect(() => {
     const updateTime = () => {
@@ -189,37 +245,37 @@ export const DesktopStatusBar: React.FC = () => {
 
           )}
 
-        {/* Panel 4: Database & Cloud Sync Status */}
-        <div 
+        {/* Live SQL health, pending outbox and confirmed sync are independent. */}
+        <button type="button"
           onClick={() => setActiveTab('settings_database')}
           className="flex items-center gap-1 px-2 py-0.5 bg-white border border-slate-300 rounded-xs shadow-inner cursor-pointer hover:bg-emerald-50 transition shrink-0"
-          title={isLocalOnlyMode ? "وضع العمل المحلي الخالص (مُفعل 100% - محلي فقط)" : isOnline ? "قاعدة البيانات السحابية (Google Drive & Server Hub) متصلة ومزامنة فورية" : "النظام في وضع غير متصل (Offline)"}
-        >
+          title={isLocalOnlyMode?'الوضع المحلي مفعل؛ لا تُرسل العمليات إلى الخادم.':
+            (isOnline?'الشبكة متاحة. ':'الجهاز دون اتصال إنترنت. ')+healthExplanation[effectiveHealth]+
+            (lastConfirmed?' آخر مزامنة معتمدة: '+new Date(lastConfirmed).toLocaleString('ar-EG'):' لم تُسجل مزامنة معتمدة في هذه الجلسة.')+
+            ' معلقة: '+waiting+'، تعارضات: '+conflicts+'، مؤرشفة: '+archived}
+          aria-label="حالة اتصال PostgreSQL ومزامنة العمليات؛ افتح إعدادات الاتصال">
           {isLocalOnlyMode ? (
-            <div className="flex items-center gap-1 text-emerald-800 font-extrabold">
-              <HardDrive className="w-3 h-3 text-emerald-600 shrink-0" />
-              <span className="text-[11px]">🟢 وضع محلي خالص (100% Offline)</span>
-            </div>
-          ) : isOnline ? (
-            <div className="flex items-center gap-1 text-emerald-700">
-              <Database className="w-3 h-3 text-emerald-600 shrink-0" />
-              <span className="font-bold text-[11px]">مزامنة السيرفر وقاعدة البيانات: متصل</span>
-              {lastSyncTime && (
-                <span className="text-[10px] text-slate-500 font-mono hidden xl:inline">({lastSyncTime})</span>
-              )}
+            <div className="flex items-center gap-1 text-amber-800 font-bold">
+              <HardDrive className="w-3 h-3 shrink-0"/>
+              <span>وضع محلي دون مزامنة</span>
             </div>
           ) : (
-            <div className="flex items-center gap-1 text-amber-700">
-              <WifiOff className="w-3 h-3 text-amber-600 shrink-0" />
-              <span className="font-bold text-[11px]">محلي (Offline)</span>
-              {pendingSyncCount > 0 && (
-                <span className="bg-amber-100 text-amber-900 px-1 rounded text-[10px]">
-                  ({pendingSyncCount})
-                </span>
-              )}
+            <div className={'flex items-center gap-1 font-bold '+
+              (effectiveHealth==='healthy'?'text-emerald-700':
+               effectiveHealth==='checking'?'text-slate-600':'text-amber-800')}>
+              {effectiveHealth==='healthy'?<Database className="w-3 h-3 shrink-0"/>:
+                <AlertTriangle className="w-3 h-3 shrink-0"/>}
+              <span>{healthLabel[effectiveHealth]}</span>
             </div>
           )}
-        </div>
+          {syncCoordinatorState.running||isServerSyncing?(
+            <span className="text-blue-700 font-bold">جارٍ التزامن</span>
+          ):null}
+          {waiting>0&&<span className="rounded bg-amber-100 px-1 text-amber-900 font-bold">معلقة: {waiting}</span>}
+          {conflicts>0&&<span className="rounded bg-rose-100 px-1 text-rose-800 font-bold">تعارضات: {conflicts}</span>}
+          {archived>0&&<span className="rounded bg-orange-100 px-1 text-orange-900 font-bold">للمراجعة: {archived}</span>}
+          {confirmedAt&&<span className="hidden xl:inline text-slate-600" title="وقت آخر مزامنة مؤكدة، لا يمثل صحة الاتصال الحالي">آخر تأكيد: {confirmedAt}</span>}
+        </button>
 
         {/* Panel 5: Google Drive Automated Backup Status */}
         <div 
