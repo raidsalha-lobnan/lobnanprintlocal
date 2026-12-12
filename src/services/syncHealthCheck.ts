@@ -2,13 +2,15 @@ import {authHeaders,publicSyncApiUrl} from './secureAuth';
 import {fetchWithSyncDeadline} from '../sync-next/requestDeadline';
 
 export type SyncHealthStatus =
-  'healthy' | 'unreachable' | 'wrong_workspace' | 'gateway_response';
+  'healthy' | 'database_unreachable' | 'unverified' | 'unreachable' | 'wrong_workspace' | 'gateway_response';
 
 /**
  * A green status is an answer from the actual authorized Sync API, not merely
  * an HTTP 200 from the public zrok gateway. A zrok interstitial is an HTML
  * page that responds with 200; it is NOT a PostgreSQL outage or a successful
  * sync. The same bypass header used by authorized sync transport is required.
+ * Healthy means both the API and its database answered the server-side read-only
+ * SQL probe. Older API responses are never assumed to prove SQL connectivity.
  *
  * Read-only: no session token, records, journal writes or queue mutation.
  */
@@ -29,9 +31,12 @@ export async function checkSyncHealth(
       return 'gateway_response';
     const data:unknown=await response.json();
     if(!data||typeof data!=='object')return 'gateway_response';
-    const reply=data as {ok?:unknown;workspace?:unknown};
+    const reply=data as {ok?:unknown;workspace?:unknown;database?:unknown};
     if(reply.ok!==true)return 'unreachable';
-    return reply.workspace==='lobnan_main'?'healthy':'wrong_workspace';
+    if(reply.workspace!=='lobnan_main')return 'wrong_workspace';
+    if(reply.database==='connected')return 'healthy';
+    if(reply.database==='unreachable')return 'database_unreachable';
+    return 'unverified';
   }catch{
     return 'unreachable';
   }
