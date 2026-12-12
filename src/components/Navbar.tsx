@@ -1,10 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { PWAInstallButton } from './PWAInstallButton';
-import { DesktopDownloadButton } from './DesktopDownloadButton';
+import {HeaderHelpMenu} from './HeaderHelpMenu';
 import { DesktopStorageStatus } from './DesktopStorageStatus';
 import { DesktopUpdateStatus } from './DesktopUpdateStatus';
 import { DesktopWindowControls, isNativeWindow, windowDragStyle } from './DesktopWindowControls';
-import {WEB_DISPLAY_SCALES,readWebDisplayScale,setWebDisplayScale} from '../utils/webDisplayScale';
 import { MobileNavigationModal } from './MobileNavigationModal';
 import { useAccounting } from '../context/AccountingContext';
 import {
@@ -62,7 +60,7 @@ import {
 import { CalculatorModal } from './pos/CalculatorModal';
 import {openOfficialVoucherOverlay} from '../utils/officialVoucherOverlay';
 import { AboutAppModal } from './AboutAppModal';
-import { Server, ServerOff, Monitor } from 'lucide-react';
+import { Server, ServerOff } from 'lucide-react';
 import {authHeaders,clearSession,getCurrentSessionToken,publicSyncApiUrl,secureLoginEnabled} from '../services/secureAuth';
 
 interface SubMenuItem {
@@ -128,7 +126,6 @@ export const Navbar: React.FC = () => {
   const [isCalculatorOpen, setIsCalculatorOpen] = useState(false);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [webDisplayScale,setWebDisplayScaleState] = useState(readWebDisplayScale);
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -751,45 +748,11 @@ export const Navbar: React.FC = () => {
         </div>
         {/* Left (in RTL): Classic Windows Window Controls (─, ▢, ✕) */}
         <div className="flex items-center gap-1 shrink-0">
-          {/* Always-visible install choices; never hide them in the horizontally
-              clipped third toolbar. Native installs show verified SQLite. */}
-          <DesktopDownloadButton />
-          <PWAInstallButton />
+          {/* Keep operational storage/update indicators visible; move only
+              display settings and install actions into the Help dropdown. */}
           <DesktopStorageStatus />
           <DesktopUpdateStatus />
-          {Boolean((globalThis as unknown as {electronAPI?: {isElectron?: boolean; openDisplaySettings?: () => Promise<boolean>}}).electronAPI?.isElectron) && (
-            <button type="button"
-              title="إعدادات العرض — 100% الجديدة تساوي 80% من الحجم السابق"
-              aria-label="إعدادات العرض"
-              className="h-5 px-1.5 flex items-center gap-1 shrink-0 rounded-xs bg-white/15 hover:bg-white/30 text-white font-bold text-[10px]"
-              onClick={async () => {
-                const api = (globalThis as unknown as {electronAPI?: {openDisplaySettings?: () => Promise<boolean>}}).electronAPI;
-                try {
-                  if (!api?.openDisplaySettings) throw Error('DISPLAY_SETTINGS_UNAVAILABLE');
-                  await api.openDisplaySettings();
-                } catch {
-                  window.alert('تعذر فتح إعدادات العرض. تحقق من تثبيت أحدث إصدار Windows.');
-                }
-              }}>
-              <Monitor className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">إعدادات العرض</span>
-            </button>
-          )}
-          {!Boolean((globalThis as unknown as {electronAPI?: {isElectron?: boolean}}).electronAPI?.isElectron) && (
-            <label className="h-5 px-1 flex items-center gap-1 shrink-0 rounded-xs bg-white/15 text-white font-bold text-[10px]" title="إعدادات العرض — 100% الجديدة تساوي 80% من الحجم السابق">
-              <Monitor className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">إعدادات العرض</span>
-              <select aria-label="إعدادات العرض" className="h-5 max-w-[65px] text-slate-900 text-[10px] font-bold"
-                value={webDisplayScale} onChange={event=>{
-                  const percent=Number(event.target.value);
-                  if(!WEB_DISPLAY_SCALES.includes(percent))return;
-                  setWebDisplayScale(percent);
-                  setWebDisplayScaleState(percent);
-                }}>
-                {WEB_DISPLAY_SCALES.map(percent=><option key={percent} value={percent}>{percent}%</option>)}
-              </select>
-            </label>
-          )}
+          <HeaderHelpMenu />
           {/* Back Button */}
           <button
             type="button"

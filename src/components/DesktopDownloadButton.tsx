@@ -34,7 +34,7 @@ function validOfficialInstaller(release:Release|null):string|null{
  * A blocked GitHub API is never allowed to make this button disappear.
  * This installs a native Windows app; it is not the Chrome PWA shortcut.
  */
-export const DesktopDownloadButton:React.FC=()=>{
+export const DesktopDownloadButton:React.FC<{layout?:'toolbar'|'help-menu'}>=({layout='toolbar'})=>{
   const [download,setDownload]=useState(VERIFIED_FALLBACK_WINDOWS_INSTALLER);
   const isElectron=Boolean((globalThis as unknown as {
     electronAPI?:{isElectron?:boolean}
@@ -63,10 +63,17 @@ export const DesktopDownloadButton:React.FC=()=>{
     <a href={download} target="_blank" rel="noopener noreferrer"
       aria-label="تحميل وتثبيت تطبيق Windows بقاعدة SQLite محلية"
       title="تثبيت تطبيق Windows الحقيقي: قاعدة SQLite محلية ثابتة على قرص غير C متى توفر"
-      className="h-5 inline-flex shrink-0 items-center gap-1 rounded border border-emerald-300/70 bg-emerald-700 px-2 text-[10px] font-bold text-white hover:bg-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white">
+      className={layout==='help-menu'
+        ?'flex min-h-9 w-full items-center justify-start gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600'
+        :'h-5 inline-flex shrink-0 items-center gap-1 rounded border border-emerald-300/70 bg-emerald-700 px-2 text-[10px] font-bold text-white hover:bg-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white'}>
       <Download className="h-3 w-3 shrink-0"/>
-      <span className="hidden xl:inline">تثبيت تطبيق Windows (SQLite)</span>
-      <span className="xl:hidden">تثبيت Windows</span>
+      {layout==='help-menu'?
+        <span>تثبيت تطبيق Windows (SQLite)</span>:
+        <>
+          <span className="hidden xl:inline">تثبيت تطبيق Windows (SQLite)</span>
+          <span className="xl:hidden">تثبيت Windows</span>
+        </>
+      }
     </a>
   );
 };

@@ -4,15 +4,25 @@ import {readFileSync} from 'node:fs';
 
 const read=(path)=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 
-test('Windows native installer cannot be hidden by the clipped third toolbar',()=>{
+test('display and installation actions live in one always-accessible Help dropdown, not the clipped toolbar',()=>{
   const navbar=read('src/components/Navbar.tsx');
+  const help=read('src/components/HeaderHelpMenu.tsx');
   const title=navbar.split('{/* Left (in RTL): Classic Windows Window Controls')[1]
     ?.split('{/* Back Button */}')[0]||'';
-  assert.match(title,/<DesktopDownloadButton \/>/);
-  assert.match(title,/<PWAInstallButton \/>/);
+  assert.match(title,/<HeaderHelpMenu \/>/);
   assert.match(title,/<DesktopStorageStatus \/>/);
+  assert.match(title,/<DesktopUpdateStatus \/>/);
+  assert.doesNotMatch(navbar,/<DesktopDownloadButton \/>|<PWAInstallButton \/>/);
   const thirdToolbar=navbar.split('Tier 3: Classic Desktop ToolStrip')[1]||'';
-  assert.doesNotMatch(thirdToolbar,/<DesktopDownloadButton \/>/);
+  assert.doesNotMatch(thirdToolbar,/<HeaderHelpMenu \/>|<DesktopDownloadButton \/>/);
+  assert.match(help,/data-testid="header-help-menu"/);
+  assert.match(help,/aria-label="مساعدة"/);
+  assert.match(help,/aria-expanded=\{open\}/);
+  assert.match(help,/aria-controls=\{panelId\}/);
+  assert.match(help,/role="region"/);
+  assert.match(help,/aria-hidden=\{!open\}/);
+  assert.match(help,/<DesktopDownloadButton layout="help-menu"\/>/);
+  assert.match(help,/<PWAInstallButton layout="help-menu"\/>/);
 });
 
 test('verified native installer link exists even if GitHub API is unavailable',()=>{

@@ -12,7 +12,7 @@ interface BeforeInstallPromptEvent extends Event {
  * A missing beforeinstallprompt event shows installation instructions instead
  * of hiding the button and leaving the user without an explanation.
  */
-export const PWAInstallButton:React.FC=()=>{
+export const PWAInstallButton:React.FC<{layout?:'toolbar'|'help-menu'}>=({layout='toolbar'})=>{
   const [prompt,setPrompt]=useState<BeforeInstallPromptEvent|null>(null);
   const [installed,setInstalled]=useState(false);
   const [showGuide,setShowGuide]=useState(false);
@@ -57,10 +57,17 @@ export const PWAInstallButton:React.FC=()=>{
       <button type="button" onClick={()=>{void install();}}
         aria-label={ios?'إضافة البرنامج إلى الشاشة الرئيسية':'تثبيت برنامج المتصفح على هذا الجهاز'}
         title="تثبيت نسخة Chrome/Edge التي تستخدم IndexedDB، وليس تطبيق Windows SQLite"
-        className="h-5 inline-flex shrink-0 items-center gap-1 rounded border border-sky-200/70 bg-blue-700 px-2 text-[10px] font-bold text-white hover:bg-blue-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white">
+        className={layout==='help-menu'
+          ?'flex min-h-9 w-full items-center justify-start gap-2 rounded-md border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500'
+          :'h-5 inline-flex shrink-0 items-center gap-1 rounded border border-sky-200/70 bg-blue-700 px-2 text-[10px] font-bold text-white hover:bg-blue-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white'}>
         {ios?<MonitorSmartphone className="h-3 w-3"/>:<Download className="h-3 w-3"/>}
-        <span className="hidden xl:inline">{ios?'تثبيت على الآيفون':'تثبيت نسخة المتصفح (IndexedDB)'}</span>
-        <span className="xl:hidden">{ios?'تثبيت آيفون':'تثبيت المتصفح'}</span>
+        {layout==='help-menu'?
+          <span>{ios?'تثبيت على الآيفون':'تثبيت نسخة المتصفح (IndexedDB)'}</span>:
+          <>
+            <span className="hidden xl:inline">{ios?'تثبيت على الآيفون':'تثبيت نسخة المتصفح (IndexedDB)'}</span>
+            <span className="xl:hidden">{ios?'تثبيت آيفون':'تثبيت المتصفح'}</span>
+          </>
+        }
       </button>
       {showGuide&&(
         <div role="dialog" aria-modal="true"
@@ -83,7 +90,7 @@ export const PWAInstallButton:React.FC=()=>{
             </p>
             <p className="mt-3 rounded-md bg-slate-100 p-3 text-xs leading-6 text-slate-700">
               هذه نسخة المتصفح، وتستعمل IndexedDB. للحصول على قاعدة SQLite المحلية الثابتة،
-              استخدم زر «تثبيت تطبيق Windows (SQLite)» أعلى البرنامج.
+              اختر «تثبيت تطبيق Windows (SQLite)» من قائمة «مساعدة» أو من خيارات التثبيت في شاشة الدخول.
             </p>
             <button type="button" onClick={()=>setShowGuide(false)}
               className="mt-4 rounded bg-blue-700 px-4 py-1.5 text-xs font-bold text-white hover:bg-blue-600">فهمت</button>
