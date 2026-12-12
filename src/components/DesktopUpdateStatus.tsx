@@ -79,7 +79,11 @@ export const DesktopUpdateStatus:React.FC=()=>{
       return;
      }
      if(error){
-      window.alert('الإصدار الحالي: '+(currentVersion||'—')+'\nالإصدار المطلوب: '+(version||'—')+'\nسبب الخطأ: '+(errorDetail||'غير متاح')+'\nسيُعاد فحص التحديثات.');
+      window.alert('تعذر جلب معلومات تحديث Windows من GitHub.\n' +
+        'يمكنك تنزيل آخر إصدار رسمي من رابط «تنزيل يدوي» الظاهر بجانب حالة التحديث.\n' +
+        'الإصدار الحالي: '+(currentVersion||'—')+'\n' +
+        'السبب التقني: '+(errorDetail||'تعذر الاتصال')+'\n' +
+        'ستتم إعادة محاولة الفحص، ولن تتغير البيانات أو الفواتير.');
      }
      const next=await api.checkDesktopUpdate?.();
      if(next)setStatus(next);
@@ -97,6 +101,14 @@ export const DesktopUpdateStatus:React.FC=()=>{
     <ShieldCheck className="h-3 w-3"/>}
    {label}
   </button>
+  {phase==='error' && (
+   <a href="https://github.com/raidsalha-lobnan/lobnanprintlocal/releases/latest"
+     target="_blank" rel="noopener noreferrer"
+     title="تنزيل آخر إصدار رسمي من GitHub عند تعذر الاتصال بخادم التحديث"
+     className="text-[10px] font-bold text-amber-100 underline underline-offset-2 hover:text-white shrink-0">
+     تنزيل يدوي
+   </a>
+  )}
   </span>
  );
 };
