@@ -76,9 +76,9 @@ export const HomeScreenView:React.FC=()=>{
   }
 
   return (
-    <div className="w-full px-2 sm:px-3 flex flex-col gap-3 max-h-[calc(100vh-68px)] overflow-hidden select-none" dir="rtl">
+    <div className="ayham-home-responsive w-full h-full min-h-0 min-w-0 px-1 sm:px-2 flex flex-col gap-2.5 overflow-hidden select-none" dir="rtl">
       {/* 1. Top Single-Row Banner with Controls & Financial Metrics */}
-      <div className="bg-gradient-to-r from-[#0f172a] via-[#1e293b] to-[#0f172a] text-white rounded-xl p-3 sm:p-3.5 shadow-md border border-slate-700/80 relative shrink-0">
+      <div className="bg-gradient-to-r from-[#0f172a] via-[#1e293b] to-[#0f172a] text-white rounded-lg p-3 sm:p-3.5 shadow-sm border border-slate-700/80 relative shrink-0">
         {/* Row 1: Single Line Title + Quick Action Controls */}
         <div className="flex flex-row items-center justify-between gap-2">
           {/* Right: Clean single-line text without extra badge */}
@@ -116,7 +116,7 @@ export const HomeScreenView:React.FC=()=>{
         </div>
 
         {/* Row 2: 4 Clean Ticker Cards with Icons & Amounts in a Single Line */}
-        <div className="mt-2.5 pt-2.5 border-t border-slate-700/60 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+        <div className="mt-2.5 pt-2.5 border-t border-slate-700/60 grid grid-cols-1 min-[720px]:grid-cols-2 min-[1200px]:grid-cols-4 gap-2 text-[12px]">
           {/* 1. رصيد الصندوق */}
           <div className="bg-slate-800/80 hover:bg-slate-800 rounded-lg px-2.5 py-1.5 border border-slate-700/60 flex items-center justify-between gap-2 transition-colors">
             <div className="flex items-center gap-1.5 min-w-0 flex-wrap sm:flex-nowrap">
@@ -184,8 +184,8 @@ export const HomeScreenView:React.FC=()=>{
       </div>
 
       {/* 2. Grid of Action Buttons (رمز العملية + اسم العملية + اختصارها POS/INV/...) */}
-      <div className="flex-1 overflow-y-auto no-scrollbar pt-1">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4 gap-2.5">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar pt-1 pb-2">
+        <div className="grid grid-cols-2 min-[720px]:grid-cols-3 min-[1140px]:grid-cols-4 gap-2.5">
           {displayedShortcuts.map((shortcut) => {
             const Icon = shortcut.icon;
             return (
@@ -195,14 +195,14 @@ export const HomeScreenView:React.FC=()=>{
                 title={shortcut.description}
                 aria-label={shortcut.title}
                 onClick={shortcut.onClick}
-                className="group relative bg-white hover:bg-slate-50/90 rounded-xl border border-slate-200/90 hover:border-blue-500/80 p-3 shadow-2xs hover:shadow-md transition-all duration-150 cursor-pointer flex items-center justify-between gap-2.5 active:scale-[0.98] text-right"
+                className="group relative min-h-[56px] bg-white hover:bg-slate-50/90 rounded-lg border border-slate-200/90 hover:border-blue-500/80 px-3 py-2 shadow-2xs hover:shadow-sm transition-colors duration-150 cursor-pointer flex items-center justify-between gap-2.5 active:scale-[0.99] text-right"
               >
                 {/* Right: Icon + Operation Title */}
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className={`w-9 h-9 rounded-lg bg-gradient-to-br ${shortcut.gradient} flex items-center justify-center text-white shadow-2xs shrink-0 group-hover:scale-105 transition-transform`}>
                     <Icon className="w-4.5 h-4.5" />
                   </div>
-                  <span className="text-xs sm:text-[13px] font-bold text-slate-800 group-hover:text-blue-600 transition-colors truncate">
+                  <span className="text-[13px] min-[1200px]:text-[14px] leading-snug font-bold text-slate-800 group-hover:text-blue-600 transition-colors line-clamp-2">
                     {shortcut.title}
                   </span>
                 </div>
