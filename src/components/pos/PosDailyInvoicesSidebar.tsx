@@ -30,7 +30,8 @@ import {
   Maximize2,
   Minimize2,
   Table as TableIcon,
-  LayoutGrid
+  LayoutGrid,
+  Image as ImageIcon
 } from 'lucide-react';
 import { InvoiceStatusHistoryModal } from './InvoiceStatusHistoryModal';
 import { posSound } from '../../utils/audio';
@@ -40,11 +41,11 @@ import {
   getInvoiceWorkflowStatusMeta,
   getInvoicePaymentStatusMeta,
   computeInvoicePaymentStatus,
-  getInvoiceTreasuryDisplay,
   isInvoiceAccountingEligible
 } from '../../utils/invoiceStatusUtils';
 import { getAllStoredDraftsAsInvoices } from '../../utils/draftsHelper';
 import { formatInvoiceCustomerDisplay } from '../../utils/partyUtils';
+import {invoiceHasImages} from '../../utils/invoiceImageIndicator';
 
 export type DailyInvoiceFilterTab =
   | 'all'
@@ -78,18 +79,6 @@ interface PosDailyInvoicesSidebarProps {
   isExpanded?: boolean;
   onToggleExpand?: () => void;
 }
-
-const parseThumbnails = (val?: string): string[] => {
-  if (!val) return [];
-  const trimmed = val.trim();
-  if (trimmed.startsWith('[')) {
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (Array.isArray(parsed)) return parsed;
-    } catch {}
-  }
-  return [val];
-};
 
 export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = ({
   onSelectInvoiceToLoad,
@@ -641,39 +630,17 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
               <table className="w-full text-right text-xs border-collapse select-text">
                 <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700 font-bold border-b border-slate-300 shadow-2xs">
                   <tr>
-                    <th className="py-2 px-2 text-center whitespace-nowrap w-[75px]"># الفاتورة</th>
-                    <th className="py-2 px-2 whitespace-nowrap min-w-[130px]">العميل / البيان</th>
-                    <th className="py-2 px-2 text-center whitespace-nowrap w-[68px]">الإجمالي</th>
-                    <th className="py-2 px-2 text-center whitespace-nowrap w-[68px]">المدفوع</th>
-                    <th className="py-2 px-2 text-center whitespace-nowrap w-[68px]">الباقي</th>
-                    <th className="py-2 px-2 text-center whitespace-nowrap w-[60px]">الدفع</th>
-                    <th className="py-2 px-2 text-center whitespace-nowrap w-[95px]">الحالة</th>
-                    <th className="py-2 px-2 text-center whitespace-nowrap w-[85px]">إجراءات</th>
+                    <th className="py-0.5 px-2 text-center whitespace-nowrap w-[75px]"># الفاتورة</th>
+                    <th className="py-0.5 px-2 whitespace-nowrap min-w-[130px]">العميل / البيان</th>
+                    <th className="py-0.5 px-2 text-center whitespace-nowrap w-[68px]">الإجمالي</th>
+                    <th className="py-0.5 px-2 text-center whitespace-nowrap w-[68px]">المدفوع</th>
+                    <th className="py-0.5 px-2 text-center whitespace-nowrap w-[68px]">الباقي</th>
+                    <th className="py-0.5 px-2 text-center whitespace-nowrap w-[95px]">الحالة</th>
+                    <th className="py-0.5 px-2 text-center whitespace-nowrap w-[85px]">إجراءات</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {visibleFilteredInvoices.map((inv, idx) => {
-                    const pMeta = getInvoicePaymentStatusMeta(
-                      inv.paymentStatus ||
-                        computeInvoicePaymentStatus({
-                          paymentMethod: inv.paymentMethod,
-                          totalAmount: inv.totalAmount,
-                          paidAmount: inv.paidAmount,
-                          remainingAmount: inv.remainingAmount,
-                          cashPaidAmount: inv.cashPaidAmount,
-                          bankPaidAmount: inv.bankPaidAmount
-                        })
-                    );
-                    const methodStr =
-                      inv.paymentMethod === 'cash'
-                        ? 'نقدي'
-                        : inv.paymentMethod === 'bank_transfer'
-                        ? 'بنكي'
-                        : inv.paymentMethod === 'card'
-                        ? 'بطاقة'
-                        : inv.paymentMethod === 'credit'
-                        ? 'آجل'
-                        : 'متعدد';
                     const wMeta = getInvoiceWorkflowStatusMeta(inv.workflowStatus || 'new');
                     const hasRemaining = (inv.remainingAmount || 0) > 0.001;
 
@@ -682,12 +649,12 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
                         key={`sidebar-table-${inv.id || idx}-${idx}`}
                         data-daily-invoice-marker={inv.id===markedInvoiceId ? (inv.id===editingInvoiceId?"editing":"marked") : undefined}
                         aria-current={inv.id===markedInvoiceId?"true":undefined}
-                        className="hover:bg-blue-50/70 transition-colors group cursor-pointer odd:bg-white even:bg-slate-50/60"
+                        className="h-[30px] max-h-[30px] hover:bg-blue-50/70 transition-colors group cursor-pointer odd:bg-white even:bg-slate-50/60"
                         onClick={() => onSelectInvoiceToLoad(inv)}
                         title="انقر لتحميل الفاتورة مباشرة إلى شاشة الكاشير"
                       >
                         {/* # الفاتورة */}
-                        <td className="py-2 px-2 text-center whitespace-nowrap align-middle">
+                        <td className="py-0.5 px-2 text-center whitespace-nowrap align-middle">
                           <button
                             type="button"
                             onClick={(e) => {
@@ -695,57 +662,37 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
                               onSelectInvoiceToLoad(inv);
                             }}
                             className="font-mono font-black text-[11px] text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white rounded px-1.5 py-0.5 border border-blue-200 hover:border-blue-600 transition-colors inline-block shadow-2xs cursor-pointer"
-                            title="تحميل إلى شاشة الكاشير"
+                            title={`تحميل إلى شاشة الكاشير${inv.time ? ' — '+inv.time.slice(0,5) : ''}`}
                           >
                             {inv.invoiceNumber}
                           </button>
-                          {inv.id===markedInvoiceId&&<span className="daily-invoice-marker-label">{inv.id===editingInvoiceId?'مفتوحة':'آخر تحديد'}</span>}
-                          {inv.time && (
-                            <div className="text-[9px] text-slate-400 font-mono mt-0.5">
-                              {inv.time.slice(0, 5)}
-                            </div>
-                          )}
                         </td>
 
                         {/* العميل / البيان */}
-                        <td className="py-2 px-2 align-middle">
-                          <div className="font-bold text-slate-900 text-xs truncate max-w-[170px]" title={formatInvoiceCustomerDisplay(inv, parties)}>
-                            {formatInvoiceCustomerDisplay(inv, parties)}
+                        <td className="py-0.5 px-2 align-middle">
+                          <div className="flex h-7 min-w-0 items-center gap-1.5" title={[formatInvoiceCustomerDisplay(inv, parties), inv.notes, inv.paymentNotes].filter(Boolean).join(' - ')}>
+                            <span className="min-w-0 max-w-[170px] truncate font-bold text-slate-900 text-xs">
+                              {formatInvoiceCustomerDisplay(inv, parties)}
+                            </span>
+                            {invoiceHasImages(inv.items)&&(
+                              <ImageIcon size={13} strokeWidth={1.8} aria-label="الفاتورة تحتوي على صور" className="shrink-0 text-slate-400/70" />
+                            )}
                           </div>
-                          {(inv.notes || inv.paymentNotes) && (
-                            <div
-                              className="text-[10px] text-slate-500 truncate max-w-[170px]"
-                              title={[inv.notes, inv.paymentNotes].filter(Boolean).join(' - ')}
-                            >
-                              {[inv.notes, inv.paymentNotes].filter(Boolean).join(' - ')}
-                            </div>
-                          )}
-                          {inv.items && inv.items.some(it => it.imageThumbnail) && (
-                            <div className="flex items-center gap-1 mt-1">
-                              <span className="text-[9px] text-blue-700 bg-blue-50 border border-blue-200 px-1 py-0.5 rounded font-bold inline-flex items-center gap-0.5" title="الفاتورة تحتوي صور مرفقة">
-                                📷 صور ({inv.items.filter(it => it.imageThumbnail).length})
-                              </span>
-                              <div className="flex -space-x-1 rtl:space-x-reverse overflow-hidden">
-                                {inv.items.filter(it => it.imageThumbnail).flatMap(it => parseThumbnails(it.imageThumbnail)).slice(0, 3).map((img, iIdx) => (
-                                  <img key={iIdx} src={img} alt="" className="w-5 h-5 rounded object-cover border border-white ring-1 ring-slate-200 inline-block" />
-                                ))}
-                              </div>
-                            </div>
-                          )}
+
                         </td>
 
                         {/* الإجمالي */}
-                        <td className="py-2 px-2 text-center whitespace-nowrap font-mono font-bold text-slate-800 text-xs align-middle">
+                        <td className="py-0.5 px-2 text-center whitespace-nowrap font-mono font-bold text-slate-800 text-xs align-middle">
                           {(Number(inv.totalAmount) || 0).toFixed(2)}
                         </td>
 
                         {/* المدفوع */}
-                        <td className="py-2 px-2 text-center whitespace-nowrap font-mono font-semibold text-emerald-700 text-xs align-middle">
+                        <td className="py-0.5 px-2 text-center whitespace-nowrap font-mono font-semibold text-emerald-700 text-xs align-middle">
                           {(Number(inv.paidAmount) || 0).toFixed(2)}
                         </td>
 
                         {/* الباقي */}
-                        <td className="py-2 px-2 text-center whitespace-nowrap font-mono align-middle">
+                        <td className="py-0.5 px-2 text-center whitespace-nowrap font-mono align-middle">
                           {hasRemaining ? (
                             <span className="font-black text-rose-700 bg-rose-50 border border-rose-200 px-1 py-0.5 rounded text-xs inline-block">
                               {(Number(inv.remainingAmount) || 0).toFixed(2)}
@@ -755,24 +702,9 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
                           )}
                         </td>
 
-                        {/* طريقة الدفع والسيولة */}
-                        <td className="py-2 px-2 text-center whitespace-nowrap align-middle">
-                          {(() => {
-                            const tInfo = getInvoiceTreasuryDisplay(inv, treasuries);
-                            return (
-                              <span
-                                className={`text-[10px] font-black px-1.5 py-0.5 rounded border ${pMeta.bgColor} ${pMeta.color} ${pMeta.borderColor} inline-block leading-none max-w-[125px] truncate`}
-                                title={`${methodStr} - ${tInfo.label}`}
-                              >
-                                {tInfo.label}
-                              </span>
-                            );
-                          })()}
-                        </td>
-
                         {/* الحالة */}
                         <td
-                          className="py-2 px-2 text-center whitespace-nowrap align-middle"
+                          className="py-0.5 px-2 text-center whitespace-nowrap align-middle"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <select
@@ -780,7 +712,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
                             onChange={(e) =>
                               handleChangeStatus(inv, e.target.value as PosInvoiceWorkflowStatus)
                             }
-                            className={`text-[10px] font-black px-1.5 py-1 rounded border cursor-pointer focus:outline-none w-full max-w-[95px] truncate ${wMeta.bgColor} ${wMeta.color} ${wMeta.borderColor}`}
+                            className={`h-6 text-[10px] font-black px-1.5 py-0.5 rounded border cursor-pointer focus:outline-none w-full max-w-[95px] truncate ${wMeta.bgColor} ${wMeta.color} ${wMeta.borderColor}`}
                             title="تغيير الحالة تلقائياً"
                           >
                             {WORKFLOW_STATUS_OPTIONS.map((opt) => (
@@ -793,7 +725,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
 
                         {/* إجراءات */}
                         <td
-                          className="py-2 px-2 text-center whitespace-nowrap align-middle"
+                          className="py-0.5 px-2 text-center whitespace-nowrap align-middle"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="flex items-center justify-center gap-1">
