@@ -714,16 +714,16 @@ export const Navbar: React.FC = () => {
         aria-label="الأيهم Al-Ayham — الرئيسية"
         title="الأيهم Al-Ayham — الرئيسية"
         data-testid="al-ayham-header-brand"
-        className="absolute right-0 top-0 z-[55] flex h-7 w-10 flex-col items-center justify-center overflow-hidden border-l border-white/15 bg-[#092844] text-white hover:bg-[#15466e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-amber-300 md:h-[74px] md:w-[94px] md:py-[3px]">
+        className="ayham-brand-lockup absolute right-0 top-0 z-[55] flex h-7 w-10 flex-col items-center justify-center border-l border-white/15 bg-[#092844] text-white hover:bg-[#15466e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-amber-300 md:h-[86px] md:w-[112px] md:py-[4px]">
         <img src={`${import.meta.env.BASE_URL}branding/al-ayham-mark.svg`} alt="" aria-hidden="true"
-          className="block h-6 w-9 shrink-0 object-contain md:h-[39px] md:w-[84px]" draggable={false}/>
-        <span className="hidden md:block shrink-0 whitespace-nowrap text-[12px] leading-[14px] font-extrabold tracking-tight text-white">الأيهم</span>
-        <span className="hidden md:block shrink-0 whitespace-nowrap text-[9px] leading-[11px] font-bold tracking-[.025em] text-[#E3BB6D]" dir="ltr">Al-Ayham</span>
+          className="ayham-brand-lockup__mark block h-6 w-9 shrink-0 object-contain" draggable={false}/>
+        <span className="ayham-brand-lockup__arabic hidden md:block shrink-0 whitespace-nowrap font-extrabold tracking-tight text-white">الأيهم</span>
+        <span className="ayham-brand-lockup__english hidden md:block shrink-0 whitespace-nowrap font-bold tracking-[.025em] text-[#E3BB6D]" dir="ltr">Al-Ayham</span>
       </button>
       {/* ========================================================
           Tier 1: Classic Windows Desktop Title Bar (شريط عنوان النافذة)
           ======================================================== */}
-      <div className="h-7 bg-gradient-to-l from-[#071f3b] via-[#0a3258] to-[#0d355b] text-white pl-2 pr-11 md:pr-[100px] flex items-center justify-between border-b border-[#315578] text-xs">
+      <div className="h-7 bg-gradient-to-l from-[#071f3b] via-[#0a3258] to-[#0d355b] text-white pl-2 pr-11 md:pr-[120px] flex items-center justify-between border-b border-[#315578] text-xs">
         {/* Right (in RTL): Application Form Icon & Window Title */}
         <div className="flex flex-1 items-center gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -850,7 +850,7 @@ export const Navbar: React.FC = () => {
           ======================================================== */}
       <nav
         ref={navRef}
-        className="hidden md:flex min-h-[31px] bg-gradient-to-l from-[#0a2e52] via-[#103d68] to-[#0a3156] pl-1.5 pr-[100px] items-center border-b border-[#365f81] relative overflow-visible z-50 text-xs text-white"
+        className="hidden md:flex min-h-[31px] bg-gradient-to-l from-[#0a2e52] via-[#103d68] to-[#0a3156] pl-1.5 pr-[120px] items-center border-b border-[#365f81] relative overflow-visible z-50 text-xs text-white"
       >
         <div className="flex items-center gap-0.5 py-0.5 flex-wrap min-w-0">
           {visibleMenuSections.map((section) => {
@@ -954,7 +954,7 @@ export const Navbar: React.FC = () => {
       {/* ========================================================
           Tier 3: Classic Desktop ToolStrip (شريط الأدوات السريع)
           ======================================================== */}
-      <div className="bg-[#f8fafc] border-b border-slate-300 pl-2 pr-2 md:pr-[100px] py-1 flex items-center justify-between text-xs gap-2 overflow-x-auto no-scrollbar">
+      <div className="bg-[#f8fafc] border-b border-slate-300 pl-2 pr-2 md:pr-[120px] py-1 flex items-center justify-between text-xs gap-2 overflow-x-auto no-scrollbar">
         {/* Right: Quick Command Buttons */}
         <div className="flex items-center gap-1 shrink-0">
           {/* POS Button */}
