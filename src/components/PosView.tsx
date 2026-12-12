@@ -2340,6 +2340,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
         const isSqCurrently = isSquareMeterUnit(line.unit);
 
+        // A dimension-based quantity is calculated from length × width × count.
+        // Never let direct field edits override the measured quantity.
+        if(field==='quantity'&&isSqCurrently&&line.hasDimensions)return line;
+
         // إذا كانت وحدة الصنف ليست متر مربع فتغلق الطول والعرض والعدد
         if (!(isSqCurrently && line.hasDimensions) && (field === 'length' || field === 'width' || field === 'count')) {
           return line;
@@ -5802,8 +5806,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                                     const lengthInput = document.getElementById(`length-input-${line.id}`) as HTMLInputElement | null;
                                     const widthInput = document.getElementById(`width-input-${line.id}`) as HTMLInputElement | null;
                                     const countInput = document.getElementById(`count-input-${line.id}`) as HTMLInputElement | null;
-                                    const qtyInput = (document.getElementById(`quantity-input-${line.id}`) || document.getElementById(`dim-quantity-input-${line.id}`)) as HTMLInputElement | null;
-                                    const priceInput = document.getElementById(`price-input-${line.id}`) as HTMLInputElement | null;
+                                      const priceInput = document.getElementById(`price-input-${line.id}`) as HTMLInputElement | null;
 
                                     const targetInput = notesInput || lengthInput || widthInput || countInput || qtyInput || priceInput;
                                     if (targetInput) {
@@ -5943,7 +5946,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                                 const lengthInput = document.getElementById(`length-input-${line.id}`) as HTMLInputElement | null;
                                 const countInput = document.getElementById(`count-input-${line.id}`) as HTMLInputElement | null;
                                 const qtyInput = (document.getElementById(`quantity-input-${line.id}`) || document.getElementById(`dim-quantity-input-${line.id}`)) as HTMLInputElement | null;
-                                const target = (isLineSqMeter && lengthInput) ? lengthInput : (qtyInput || countInput);
+                                const priceInput = document.getElementById(`price-input-${line.id}`) as HTMLInputElement | null;
+                                const target = (isLineSqMeter && lengthInput) ? lengthInput : (qtyInput || countInput || priceInput);
                                 if (target) {
                                   target.focus();
                                   if (typeof target.select === 'function') target.select();
@@ -6010,8 +6014,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                                   if (e.key === 'Enter') {
                                     e.preventDefault();
                                     const countInput = document.getElementById(`count-input-${line.id}`) as HTMLInputElement | null;
-                                    const dimQtyInput = document.getElementById(`dim-quantity-input-${line.id}`) as HTMLInputElement | null;
-                                    const target = countInput || dimQtyInput;
+                                    const priceInput = document.getElementById(`price-input-${line.id}`) as HTMLInputElement | null;
+                                    const target = countInput || priceInput;
                                     if (target) {
                                       target.focus();
                                       if (typeof target.select === 'function') target.select();
@@ -6049,7 +6053,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                                   e.preventDefault();
                                   const qtyInput = (document.getElementById(`quantity-input-${line.id}`) || document.getElementById(`dim-quantity-input-${line.id}`)) as HTMLInputElement | null;
                                   const priceInput = document.getElementById(`price-input-${line.id}`) as HTMLInputElement | null;
-                                  const target = qtyInput || priceInput;
+                                  const target = priceInput;
                                   if (target) {
                                     target.focus();
                                     target.select?.();
@@ -6068,32 +6072,14 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                         <td className="p-0 border-l border-b border-slate-300 text-center">
                           {isLineSqMeter && line.hasDimensions ? (
                             <div className="flex items-center justify-center">
-                              <input
-                                id={`dim-quantity-input-${line.id}`}
-                                ref={isActive ? quantityInputRef : undefined}
-                                type="number"
-                                step="0.001"
-                                min="0"
-                                value={line.quantity}
-                                onChange={e => {
-                                  handleUpdateLine(line.id, 'quantity', parseFloat(e.target.value) || 0);
-                                  resetInactivityTimer();
-                                }}
-                                onKeyDown={e => {
-                                  if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    const priceInput = document.getElementById(`price-input-${line.id}`) as HTMLInputElement | null;
-                                    if (priceInput && canUserEditPrices) {
-                                      priceInput.focus();
-                                      priceInput.select?.();
-                                    } else if (barcodeInputRef.current) {
-                                      barcodeInputRef.current.focus();
-                                      barcodeInputRef.current.select();
-                                    }
-                                  }
-                                }}
-                                className="w-full px-1 py-1.5 text-center bg-transparent border-0 rounded-none focus:outline-none font-mono text-xs font-black text-blue-900"
-                              />
+                              <div
+                                data-testid="pos-dimension-quantity-readonly"
+                                aria-label="كمية محسوبة من الطول والعرض والعدد"
+                                title="كمية محسوبة تلقائيًا من الطول × العرض × العدد — غير قابلة للتعديل مباشرة"
+                                className="flex h-8 w-full cursor-not-allowed select-none items-center justify-center bg-slate-50/70 px-1 text-center font-mono text-xs font-black text-[#1f4a7c]"
+                              >
+                                {Number(line.quantity || 0).toFixed(3).replace(/\\.?0+$/, '')}
+                              </div>
                             </div>
                           ) : (
                             <input
