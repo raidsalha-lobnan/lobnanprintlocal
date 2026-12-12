@@ -752,7 +752,8 @@ export const Navbar: React.FC = () => {
               display settings and install actions into the Help dropdown. */}
           <DesktopStorageStatus />
           <DesktopUpdateStatus />
-          <HeaderHelpMenu />
+          {/* The classic menu row is hidden on phones; preserve mobile Help. */}
+          <div className="md:hidden"><HeaderHelpMenu /></div>
           {/* Back Button */}
           <button
             type="button"
@@ -910,6 +911,14 @@ export const Navbar: React.FC = () => {
               </div>
             );
           })}
+
+          {/* Help is a peer of Settings and the other classic top-level menus. */}
+          <HeaderHelpMenu
+            placement="menu-bar"
+            expanded={openDropdownId==='help_menu'}
+            onToggle={()=>toggleDropdown('help_menu')}
+            onClose={()=>setOpenDropdownId(null)}
+          />
 
         </div>
       </nav>
