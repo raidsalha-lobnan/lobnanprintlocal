@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {applyWebDisplayScale} from '../src/utils/webDisplayScale';
+import {applyWebDisplayScale,readWebDisplayScale,setWebDisplayScale,physicalWebDisplayFactor} from '../src/utils/webDisplayScale';
 
 const file=(path:string)=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 
-test('zoomed browser workspace uses the inverse zoom ratio to fill the physical viewport',()=>{
+test('program 100 percent is the former 80 percent on the browser at every scale',()=>{
  const originalDocument=globalThis.document;
  const props=new Map<string,string>();
  const attrs=new Set<string>();
@@ -21,21 +21,45 @@ test('zoomed browser workspace uses the inverse zoom ratio to fill the physical 
  };
  (globalThis as unknown as {document:Document}).document=documentStub as unknown as Document;
  try{
+  assert.equal(physicalWebDisplayFactor(100),0.8);
+  assert.equal(physicalWebDisplayFactor(125),1);
   for(const scale of [75,90,100,125,150]){
    applyWebDisplayScale(scale);
-   if(scale===100){
-    assert.equal(attrs.has('data-lobnan-web-display-scale'),false);
-    assert.equal(props.has('--lobnan-web-display-scale'),false);
-    assert.equal(props.has('--lobnan-web-display-inverse-scale'),false);
-   }else{
-    const zoom=Number(props.get('--lobnan-web-display-scale'));
-    const inverse=Number(props.get('--lobnan-web-display-inverse-scale'));
-    assert.ok(attrs.has('data-lobnan-web-display-scale'));
-    assert.ok(Math.abs(zoom*inverse-1)<1e-10,
-      'scaled app shell must end at the viewport edge at '+scale+'%');
-   }
+   const zoom=Number(props.get('--lobnan-web-display-scale'));
+   const inverse=Number(props.get('--lobnan-web-display-inverse-scale'));
+   assert.ok(attrs.has('data-lobnan-web-display-scale'));
+   assert.ok(Math.abs(zoom-0.8*scale/100)<1e-10);
+   assert.ok(Math.abs(zoom*inverse-1)<1e-10,
+    'scaled shell must reach physical viewport at '+scale+'%');
   }
  }finally{
+  (globalThis as unknown as {document:Document}).document=originalDocument;
+ }
+});
+
+test('browser display preference v2 starts at 100 and ignores unversioned absolute v1 zoom',()=>{
+ const originalStorage=globalThis.localStorage;
+ const originalDocument=globalThis.document;
+ const data=new Map<string,string>([['lobnan_web_display_scale_v1','80']]);
+ const root={
+  setAttribute:()=>{},style:{setProperty:()=>{}}
+ };
+ (globalThis as unknown as {localStorage:Storage}).localStorage={
+  getItem:(key:string)=>data.get(key)??null,
+  setItem:(key:string,value:string)=>{data.set(key,value);},
+ } as unknown as Storage;
+ (globalThis as unknown as {document:Document}).document={
+  documentElement:root
+ } as unknown as Document;
+ try{
+  assert.equal(readWebDisplayScale(),100);
+  setWebDisplayScale(125);
+  assert.equal(readWebDisplayScale(),125);
+  assert.equal(data.get('lobnan_web_display_scale_v1'),'80',
+   'legacy preference stays untouched for older installs');
+  assert.equal(data.get('lobnan_web_display_scale_v2'),'125');
+ }finally{
+  (globalThis as unknown as {localStorage:Storage}).localStorage=originalStorage;
   (globalThis as unknown as {document:Document}).document=originalDocument;
  }
 });
@@ -56,10 +80,14 @@ test('Al-Ayham branding and dashboard fit different screens without covering men
  const navbar=file('src/components/Navbar.tsx');
  const home=file('src/components/HomeScreenView.tsx');
  assert.match(navbar,/data-testid="al-ayham-header-brand"/);
- assert.match(navbar,/md:h-\[59px\] md:w-\[76px\]/);
- assert.match(navbar,/md:pr-\[84px\]/);
- assert.match(navbar,/pr-\[84px\]/);
- assert.match(navbar,/md:h-\[28px\] md:w-\[62px\]/);
+ assert.match(navbar,/md:h-\[74px\] md:w-\[94px\]/);
+ assert.match(navbar,/md:pr-\[100px\]/);
+ assert.match(navbar,/pr-\[100px\]/);
+ assert.match(navbar,/md:h-\[39px\] md:w-\[84px\]/);
+ assert.match(navbar,/md:py-\[3px\]/);
+ assert.match(navbar,/md:pr-\[100px\] py-1/);
+ assert.match(navbar,/leading-\[14px\] font-extrabold/);
+ assert.match(navbar,/leading-\[11px\] font-bold/);
  assert.match(navbar,/hidden min-\[1780px\]:inline/);
  assert.match(navbar,/hidden min-\[1240px\]:flex/);
  assert.match(navbar,/visibleMenuSections\.map\(\(section\) =>/);
