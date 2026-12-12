@@ -670,7 +670,7 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
 
                         {/* العميل / البيان */}
                         <td className="py-0.5 px-2 align-middle">
-                          <div className="flex h-7 min-w-0 items-center gap-1.5" title={[formatInvoiceCustomerDisplay(inv, parties), inv.notes, inv.paymentNotes].filter(Boolean).join(' - ')}>
+                          <div className="flex h-6 min-w-0 items-center gap-1.5" title={[formatInvoiceCustomerDisplay(inv, parties), inv.notes, inv.paymentNotes].filter(Boolean).join(' - ')}>
                             <span className="min-w-0 max-w-[170px] truncate font-bold text-slate-900 text-xs">
                               {formatInvoiceCustomerDisplay(inv, parties)}
                             </span>
