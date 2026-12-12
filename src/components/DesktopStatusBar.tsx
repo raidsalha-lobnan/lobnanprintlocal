@@ -252,6 +252,7 @@ export const DesktopStatusBar: React.FC = () => {
           title={isLocalOnlyMode?'الوضع المحلي مفعل؛ لا تُرسل العمليات إلى الخادم.':
             (isOnline?'الشبكة متاحة. ':'الجهاز دون اتصال إنترنت. ')+healthExplanation[effectiveHealth]+
             (lastConfirmed?' آخر مزامنة معتمدة: '+new Date(lastConfirmed).toLocaleString('ar-EG'):' لم تُسجل مزامنة معتمدة في هذه الجلسة.')+
+            (syncCoordinatorState.lastError?' خطأ مزامنة: '+syncCoordinatorState.lastError:'')+
             ' معلقة: '+waiting+'، تعارضات: '+conflicts+'، مؤرشفة: '+archived}
           aria-label="حالة اتصال PostgreSQL ومزامنة العمليات؛ افتح إعدادات الاتصال">
           {isLocalOnlyMode ? (
@@ -271,6 +272,7 @@ export const DesktopStatusBar: React.FC = () => {
           {syncCoordinatorState.running||isServerSyncing?(
             <span className="text-blue-700 font-bold">جارٍ التزامن</span>
           ):null}
+          {syncCoordinatorState.lastError&&!syncCoordinatorState.running&&<span className="rounded bg-rose-100 px-1 text-rose-800 font-bold" title={syncCoordinatorState.lastError}>خطأ مزامنة</span>}
           {waiting>0&&<span className="rounded bg-amber-100 px-1 text-amber-900 font-bold">معلقة: {waiting}</span>}
           {conflicts>0&&<span className="rounded bg-rose-100 px-1 text-rose-800 font-bold">تعارضات: {conflicts}</span>}
           {archived>0&&<span className="rounded bg-orange-100 px-1 text-orange-900 font-bold">للمراجعة: {archived}</span>}
