@@ -714,16 +714,16 @@ export const Navbar: React.FC = () => {
         aria-label="الأيهم Al-Ayham — الرئيسية"
         title="الأيهم Al-Ayham — الرئيسية"
         data-testid="al-ayham-header-brand"
-        className="absolute right-0 top-0 z-[55] flex h-7 w-10 flex-col items-center justify-center border-l border-white/15 bg-[#092844] text-white hover:bg-[#15466e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-amber-300 md:h-[59px] md:w-[76px]">
+        className="absolute right-0 top-0 z-[55] flex h-7 w-10 flex-col items-center justify-center overflow-hidden border-l border-white/15 bg-[#092844] text-white hover:bg-[#15466e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-amber-300 md:h-[74px] md:w-[94px] md:py-[3px]">
         <img src={`${import.meta.env.BASE_URL}branding/al-ayham-mark.svg`} alt="" aria-hidden="true"
-          className="h-6 w-9 object-contain md:h-[28px] md:w-[62px]" draggable={false}/>
-        <span className="hidden md:block text-[10px] leading-[11px] font-extrabold tracking-tight text-white">الأيهم</span>
-        <span className="hidden md:block text-[8px] leading-[9px] font-bold tracking-[.025em] text-[#E3BB6D]" dir="ltr">Al-Ayham</span>
+          className="block h-6 w-9 shrink-0 object-contain md:h-[39px] md:w-[84px]" draggable={false}/>
+        <span className="hidden md:block shrink-0 whitespace-nowrap text-[12px] leading-[14px] font-extrabold tracking-tight text-white">الأيهم</span>
+        <span className="hidden md:block shrink-0 whitespace-nowrap text-[9px] leading-[11px] font-bold tracking-[.025em] text-[#E3BB6D]" dir="ltr">Al-Ayham</span>
       </button>
       {/* ========================================================
           Tier 1: Classic Windows Desktop Title Bar (شريط عنوان النافذة)
           ======================================================== */}
-      <div className="h-7 bg-gradient-to-l from-[#071f3b] via-[#0a3258] to-[#0d355b] text-white pl-2 pr-11 md:pr-[84px] flex items-center justify-between border-b border-[#315578] text-xs">
+      <div className="h-7 bg-gradient-to-l from-[#071f3b] via-[#0a3258] to-[#0d355b] text-white pl-2 pr-11 md:pr-[100px] flex items-center justify-between border-b border-[#315578] text-xs">
         {/* Right (in RTL): Application Form Icon & Window Title */}
         <div className="flex flex-1 items-center gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -759,7 +759,7 @@ export const Navbar: React.FC = () => {
           <DesktopUpdateStatus />
           {Boolean((globalThis as unknown as {electronAPI?: {isElectron?: boolean; openDisplaySettings?: () => Promise<boolean>}}).electronAPI?.isElectron) && (
             <button type="button"
-              title="إعدادات العرض — تكبير وتصغير عناصر البرنامج فقط"
+              title="إعدادات العرض — 100% الجديدة تساوي 80% من الحجم السابق"
               aria-label="إعدادات العرض"
               className="h-5 px-1.5 flex items-center gap-1 shrink-0 rounded-xs bg-white/15 hover:bg-white/30 text-white font-bold text-[10px]"
               onClick={async () => {
@@ -776,7 +776,7 @@ export const Navbar: React.FC = () => {
             </button>
           )}
           {!Boolean((globalThis as unknown as {electronAPI?: {isElectron?: boolean}}).electronAPI?.isElectron) && (
-            <label className="h-5 px-1 flex items-center gap-1 shrink-0 rounded-xs bg-white/15 text-white font-bold text-[10px]" title="إعدادات العرض — تكبير وتصغير عناصر البرنامج فقط">
+            <label className="h-5 px-1 flex items-center gap-1 shrink-0 rounded-xs bg-white/15 text-white font-bold text-[10px]" title="إعدادات العرض — 100% الجديدة تساوي 80% من الحجم السابق">
               <Monitor className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">إعدادات العرض</span>
               <select aria-label="إعدادات العرض" className="h-5 max-w-[65px] text-slate-900 text-[10px] font-bold"
@@ -850,7 +850,7 @@ export const Navbar: React.FC = () => {
           ======================================================== */}
       <nav
         ref={navRef}
-        className="hidden md:flex min-h-[31px] bg-gradient-to-l from-[#0a2e52] via-[#103d68] to-[#0a3156] pl-1.5 pr-[84px] items-center border-b border-[#365f81] relative overflow-visible z-50 text-xs text-white"
+        className="hidden md:flex min-h-[31px] bg-gradient-to-l from-[#0a2e52] via-[#103d68] to-[#0a3156] pl-1.5 pr-[100px] items-center border-b border-[#365f81] relative overflow-visible z-50 text-xs text-white"
       >
         <div className="flex items-center gap-0.5 py-0.5 flex-wrap min-w-0">
           {visibleMenuSections.map((section) => {
@@ -954,7 +954,7 @@ export const Navbar: React.FC = () => {
       {/* ========================================================
           Tier 3: Classic Desktop ToolStrip (شريط الأدوات السريع)
           ======================================================== */}
-      <div className="bg-[#f8fafc] border-b border-slate-300 px-2 py-1 flex items-center justify-between text-xs gap-2 overflow-x-auto no-scrollbar">
+      <div className="bg-[#f8fafc] border-b border-slate-300 pl-2 pr-2 md:pr-[100px] py-1 flex items-center justify-between text-xs gap-2 overflow-x-auto no-scrollbar">
         {/* Right: Quick Command Buttons */}
         <div className="flex items-center gap-1 shrink-0">
           {/* POS Button */}
