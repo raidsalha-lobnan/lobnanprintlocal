@@ -22,7 +22,7 @@ test('a durable local cashier draft and an unsent PostgreSQL operation allow con
  assert.equal(snapshot.archivedSync,1);
  assert.match(describeAppCloseSafety(snapshot),/ستبقى|ستظل/);
  assert.match(describeAppCloseSafety(snapshot),/مزامنة/);
- assert.match(describeAppCloseSafety(snapshot),/تحتاج مراجعة يدوية/);
+ assert.match(describeAppCloseSafety(snapshot),/تحتاج إلى مراجعة يدوية/);
  assert.equal(activeDraftStorage.getItem(key),raw);
  await flushAllActiveDraftSnapshots();
  activeDraftStorage.removeItem(key);await flushAllActiveDraftSnapshots();
