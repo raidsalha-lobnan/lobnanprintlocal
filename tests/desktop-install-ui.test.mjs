@@ -51,10 +51,10 @@ test('installed desktop shows the SQLite file provided by native main process',(
   assert.match(status,/SQLite: متصلة/);
   const main=read('electron/main.cjs');
   assert.match(main,/lobnan:storage-info/);
-  assert.match(main,/databasePath:storage\\.databaseFile/);
-  assert.match(main,/nativeDb\\.healthCheck\\(\\)/);
+  assert.match(main,/databasePath:storage\.databaseFile/);
+  assert.match(main,/nativeDb\.healthCheck\(\)/);
   const native=read('electron/storage.cjs');
-  assert.match(native,/healthCheck\\(\\)/);
+  assert.match(native,/healthCheck\(\)/);
   assert.match(native,/SELECT installation_id,schema_version FROM desktop_identity/);
 });
 
