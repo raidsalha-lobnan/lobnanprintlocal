@@ -9,8 +9,23 @@ import {WEB_DISPLAY_SCALES,readWebDisplayScale,setWebDisplayScale} from '../util
  * Keep the PWA install component mounted even when the panel is hidden:
  * Chromium can issue "beforeinstallprompt" before the user opens Help.
  */
-export const HeaderHelpMenu:React.FC=()=>{
- const [open,setOpen]=useState(false);
+type HeaderHelpMenuProps={
+ placement?:'title-bar'|'menu-bar';
+ expanded?:boolean;
+ onToggle?:()=>void;
+ onClose?:()=>void;
+};
+
+/** Share the desktop menu strip's open state; keep a standalone mobile fallback. */
+export const HeaderHelpMenu:React.FC<HeaderHelpMenuProps>=({
+ placement='title-bar',expanded,onToggle,onClose
+})=>{
+ const [localOpen,setLocalOpen]=useState(false);
+ const open=expanded??localOpen;
+ const closeMenu=()=>{
+  onClose?.();
+  setLocalOpen(false);
+ };
  const [webDisplayScale,setWebDisplayScaleState]=useState(readWebDisplayScale);
  const rootRef=useRef<HTMLDivElement>(null);
  const buttonRef=useRef<HTMLButtonElement>(null);
@@ -24,11 +39,11 @@ export const HeaderHelpMenu:React.FC=()=>{
  useEffect(()=>{
   if(!open)return;
   const outside=(event:PointerEvent)=>{
-   if(!rootRef.current?.contains(event.target as Node))setOpen(false);
+   if(!rootRef.current?.contains(event.target as Node))closeMenu();
   };
   const escape=(event:KeyboardEvent)=>{
    if(event.key==='Escape'){
-    setOpen(false);
+    closeMenu();
     buttonRef.current?.focus();
    }
   };
@@ -38,13 +53,13 @@ export const HeaderHelpMenu:React.FC=()=>{
    document.removeEventListener('pointerdown',outside);
    document.removeEventListener('keydown',escape);
   };
- },[open]);
+ },[open,onClose]);
 
  const openNativeDisplaySettings=async()=>{
   try{
    if(!electronAPI?.openDisplaySettings)throw Error('DISPLAY_SETTINGS_UNAVAILABLE');
    await electronAPI.openDisplaySettings();
-   setOpen(false);
+   closeMenu();
   }catch{
    window.alert('تعذر فتح إعدادات العرض. تحقق من تثبيت أحدث إصدار Windows.');
   }
@@ -58,10 +73,14 @@ export const HeaderHelpMenu:React.FC=()=>{
     aria-controls={panelId}
     aria-haspopup="true"
     title="مساعدة — إعدادات العرض وتثبيت البرنامج"
-    onClick={()=>setOpen(current=>!current)}
-    className={`inline-flex h-5 shrink-0 items-center gap-1 rounded border px-2 text-[10px] font-bold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white ${
-     open?'border-sky-300 bg-sky-700 text-white':'border-white/20 bg-white/15 text-white hover:bg-white/30'
-    }`}>
+    onClick={()=>onToggle?onToggle():setLocalOpen(current=>!current)}
+    className={placement==='menu-bar'
+     ? `flex items-center gap-1 px-2 py-1 rounded-xs text-[12px] font-bold transition select-none cursor-pointer border focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-300 ${
+      open?'bg-[#236090] text-white border-[#5188b2] shadow-2xs':'border-transparent text-slate-100 hover:bg-white/10 hover:border-white/20'
+     }`
+     : `inline-flex h-5 shrink-0 items-center gap-1 rounded border px-2 text-[10px] font-bold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white ${
+      open?'border-sky-300 bg-sky-700 text-white':'border-white/20 bg-white/15 text-white hover:bg-white/30'
+     }`}>
     <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true"/>
     <span>مساعدة</span>
     <ChevronDown className={`h-3 w-3 shrink-0 transition-transform ${open?'rotate-180':''}`} aria-hidden="true"/>
@@ -70,7 +89,7 @@ export const HeaderHelpMenu:React.FC=()=>{
    <div id={panelId} role="region" aria-label="قائمة مساعدة - إعدادات العرض والتثبيت"
      aria-hidden={!open}
      data-testid="header-help-panel"
-     className={`${open?'block':'hidden'} absolute left-0 top-full mt-1 w-[295px] max-w-[calc(100vw-1rem)] rounded-lg border border-slate-300 bg-white p-2 text-right text-slate-800 shadow-xl`}>
+     className={`${open?'block':'hidden'} absolute left-0 top-full mt-0.5 w-[330px] max-w-[calc(100vw-1rem)] rounded-xs border border-[#7f9db9] bg-white p-2 text-right text-slate-800 shadow-xl`}>
      <div className="mb-1 border-b border-slate-100 px-2 pb-1.5">
       <p className="text-xs font-bold text-[#12395d]">مساعدة</p>
       <p className="text-[10px] leading-5 text-slate-500">إعدادات العرض وخيارات تثبيت البرنامج</p>
