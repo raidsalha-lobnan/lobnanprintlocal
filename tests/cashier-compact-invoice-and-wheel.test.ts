@@ -51,7 +51,7 @@ test('image icon derives only from picture metadata, not unrelated files',()=>{
 });
 
 test('square-meter quantity is locked like total and remains derived from dimensions',()=>{
- const begin=pos.indexOf('{/* 7. الكمية */}');
+ const begin=pos.lastIndexOf('{/* 7. الكمية */}');
  const end=pos.indexOf('{/* 8. الوحدة */}',begin);
  assert.ok(begin>=0&&end>begin);
  const quantity=pos.slice(begin,end);
