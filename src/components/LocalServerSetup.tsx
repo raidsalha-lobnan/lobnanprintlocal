@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {URL_KEY,TOKEN_KEY,WORKSPACE_KEY} from '../sync-next/httpTransport';
+import {URL_KEY,TOKEN_KEY,WORKSPACE_KEY,DEFAULT_WORKSPACE_ID} from '../data/activeDataSource';
 
 export function LocalServerSetup(){
   const [url,setUrl]=useState(localStorage.getItem(URL_KEY)||'');
@@ -15,10 +15,10 @@ export function LocalServerSetup(){
       const response=await fetch(cleaned+'/api/v1/health?workspace=lobnan_main',{headers:{Authorization:'Bearer '+token.trim()},cache:'no-store'});
       if(!response.ok)throw new Error('الخادم لا يقبل الاتصال: '+response.status);
       const health=await response.json();
-      if(health.workspace!=='lobnan_main')throw new Error('مساحة عمل مختلفة');
+      if(health.workspace!==DEFAULT_WORKSPACE_ID)throw new Error('مساحة عمل مختلفة');
       localStorage.setItem(URL_KEY,cleaned);
       localStorage.setItem(TOKEN_KEY,token.trim());
-      localStorage.setItem(WORKSPACE_KEY,'lobnan_main');
+      localStorage.setItem(WORKSPACE_KEY,DEFAULT_WORKSPACE_ID);
       // Historical data is never automatically imported to this new isolated workspace.
       localStorage.setItem('lobnan_local_new_database_consent','true');
       window.location.reload();

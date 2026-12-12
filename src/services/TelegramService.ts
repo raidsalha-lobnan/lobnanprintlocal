@@ -1,5 +1,5 @@
 import type {BusinessSettings} from '../types';
-import {getLocalSyncConfig} from '../sync-next/httpTransport';
+import {getLocalSyncConfig} from '../data/activeDataSource';
 import {authHeaders,getCurrentSessionToken,secureLoginEnabled} from './secureAuth';
 
 let pollingTimeout:ReturnType<typeof setTimeout>|null=null;

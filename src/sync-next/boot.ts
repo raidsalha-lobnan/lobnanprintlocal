@@ -1,16 +1,11 @@
 import {registerLocalRepositoryWriter} from '../services/localRepositoryWrites';
-import {LocalHttpSyncTransport, getLocalSyncConfig} from './httpTransport';
-import {LocalSyncDb} from './localDb';
-import {SyncCoordinator} from './coordinator';
-import {UnifiedRepository} from './repository';
+import {createCanonicalDataRuntime} from '../data/dataRuntime';
 import type {EntityName} from './types';
 import {secureLoginEnabled,getCurrentSessionActorId} from '../services/secureAuth';
 
 /** New database is intentionally isolated from historical old cloud IndexedDB queues. */
 export async function createUnifiedDataLayer(workspaceId:string){
-  const config=getLocalSyncConfig();
-  if(config.workspace!==workspaceId) throw new Error('WORKSPACE_MISMATCH');
-  const local=new LocalSyncDb(workspaceId,'lobnan-offline-postgres-v1');
+  const {local,remote,coordinator,repository}=createCanonicalDataRuntime(workspaceId);
   // Best-effort protection against browser quota eviction. This does not
   // override private-mode deletion or explicit clearing of site storage.
   if(typeof navigator!=='undefined' && navigator.storage?.persist){
@@ -18,9 +13,6 @@ export async function createUnifiedDataLayer(workspaceId:string){
       console.warn('Persistent browser storage request unavailable',error);
     });
   }
-  const remote=new LocalHttpSyncTransport(config.url,config.token,workspaceId);
-  const coordinator=new SyncCoordinator(local,remote,workspaceId);
-  const repository=new UnifiedRepository(local,coordinator);
   // Every supported UI record write is durably queued in IndexedDB, then synced to PostgreSQL.
   const supported=new Set<string>([
     'invoices','parties','inventory','vouchers','purchases','purchaseReturns','salesReturns',
