@@ -5806,7 +5806,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                                     const lengthInput = document.getElementById(`length-input-${line.id}`) as HTMLInputElement | null;
                                     const widthInput = document.getElementById(`width-input-${line.id}`) as HTMLInputElement | null;
                                     const countInput = document.getElementById(`count-input-${line.id}`) as HTMLInputElement | null;
-                                      const priceInput = document.getElementById(`price-input-${line.id}`) as HTMLInputElement | null;
+                                    const qtyInput = document.getElementById(`quantity-input-${line.id}`) as HTMLInputElement | null;
+                                    const priceInput = document.getElementById(`price-input-${line.id}`) as HTMLInputElement | null;
 
                                     const targetInput = notesInput || lengthInput || widthInput || countInput || qtyInput || priceInput;
                                     if (targetInput) {
@@ -6051,7 +6052,6 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                               onKeyDown={e => {
                                 if (e.key === 'Enter') {
                                   e.preventDefault();
-                                  const qtyInput = (document.getElementById(`quantity-input-${line.id}`) || document.getElementById(`dim-quantity-input-${line.id}`)) as HTMLInputElement | null;
                                   const priceInput = document.getElementById(`price-input-${line.id}`) as HTMLInputElement | null;
                                   const target = priceInput;
                                   if (target) {
