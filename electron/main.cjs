@@ -542,27 +542,28 @@ function registerIpc(){
  });
 }
 // Display preferences are device-local and never touch accounting data.
-const DISPLAY_ZOOM_PERCENTAGES=[75,80,85,90,95,100,105,110,115,120,125,130,135,140,145,150];
+const {DISPLAY_BASE_ZOOM_FACTOR,DISPLAY_SCALE_VERSION,DISPLAY_ZOOM_PERCENTAGES,
+ toPhysicalZoom,toDisplayedPercent,readSavedPhysicalZoom}=require('./display-scale.cjs');
 function readDisplaySettings(){
  try{
   const v=JSON.parse(fs.readFileSync(path.join(storage.profileDir,'display-settings.json'),'utf8'));
   return {width:Math.max(800,Math.min(7680,Number(v.width)||1366)),
    height:Math.max(480,Math.min(4320,Number(v.height)||768)),
-   zoom:DISPLAY_ZOOM_PERCENTAGES.some(percent=>Math.abs(percent/100-Number(v.zoom))<0.0001)?Number(v.zoom):1,
+   zoom:readSavedPhysicalZoom(v),
    maximized:v.maximized===true};
- }catch{return {width:1366,height:768,zoom:1,maximized:false};}
+ }catch{return {width:1366,height:768,zoom:DISPLAY_BASE_ZOOM_FACTOR,maximized:false};}
 }
 function saveDisplaySettings(){
  if(!mainWindow||mainWindow.isDestroyed())return;
  const [width,height]=mainWindow.getNormalBounds ? [mainWindow.getNormalBounds().width,mainWindow.getNormalBounds().height] : mainWindow.getSize();
  try{
   const file=path.join(storage.profileDir,'display-settings.json');
-  fs.writeFileSync(file+'.tmp',JSON.stringify({width,height,zoom:mainWindow.webContents.getZoomFactor(),maximized:mainWindow.isMaximized()}));
+  fs.writeFileSync(file+'.tmp',JSON.stringify({width,height,zoom:mainWindow.webContents.getZoomFactor(),displayScaleVersion:DISPLAY_SCALE_VERSION,maximized:mainWindow.isMaximized()}));
   fs.renameSync(file+'.tmp',file);
  }catch(error){console.warn('DISPLAY_SETTINGS_SAVE_FAILED',String(error));}
 }
 function displayMenuItems(){
- const current=Math.round(mainWindow.webContents.getZoomFactor()*100);
+ const current=toDisplayedPercent(mainWindow.webContents.getZoomFactor());
  return [
   {label:'مقياس عرض عناصر البرنامج: '+current+'%',enabled:false},
   {type:'separator'},
@@ -570,14 +571,14 @@ function displayMenuItems(){
    label:percent+'%'+(percent===100?' — الحجم الطبيعي':''),
    type:'radio',checked:current===percent,click:()=>{
     if(!mainWindow||mainWindow.isDestroyed())return;
-    mainWindow.webContents.setZoomFactor(percent/100);
+    mainWindow.webContents.setZoomFactor(toPhysicalZoom(percent));
     saveDisplaySettings();
    }
   })),
   {type:'separator'},
   {label:'استعادة العرض الافتراضي (100%)',click:()=>{
    if(!mainWindow||mainWindow.isDestroyed())return;
-   mainWindow.webContents.setZoomFactor(1);
+   mainWindow.webContents.setZoomFactor(DISPLAY_BASE_ZOOM_FACTOR);
    saveDisplaySettings();
   }}
  ];
