@@ -715,7 +715,7 @@ export const Navbar: React.FC = () => {
         title="الأيهم Al-Ayham — الرئيسية"
         data-testid="al-ayham-header-brand"
         className="absolute right-0 top-0 z-[55] flex h-7 w-10 flex-col items-center justify-center border-l border-white/15 bg-[#092844] text-white hover:bg-[#15466e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-amber-300 md:h-[59px] md:w-[96px]">
-        <img src="/branding/al-ayham-mark.svg" alt="" aria-hidden="true"
+        <img src={`${import.meta.env.BASE_URL}branding/al-ayham-mark.svg`} alt="" aria-hidden="true"
           className="h-6 w-9 object-contain md:h-[34px] md:w-[77px]" draggable={false}/>
         <span className="hidden md:block text-[11px] leading-[11px] font-extrabold tracking-tight text-white">الأيهم</span>
         <span className="hidden md:block text-[8px] leading-[9px] font-bold tracking-[.025em] text-[#E3BB6D]" dir="ltr">Al-Ayham</span>
