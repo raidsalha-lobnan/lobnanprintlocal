@@ -23,6 +23,9 @@ const expected:Record<string,string[]>={
   reports_menu:['report_customer_statement','report_customer_items','report_supplier_statement','report_supplier_items','report_receipt_vouchers','report_payment_vouchers','report_employee_statement','report_payroll_sheets','report_treasuries_movement','reports'],
   settings_menu:['users_permissions','branches','settings_general','settings_currency','settings_telegram','settings_sql','sync_statement','audit_log','settings_backup','action_about']
 };
+const expectedDesktop={...expected,
+ control_panel_menu:[...expected.control_panel_menu,'action_logout']
+};
 
 function groups(source:string):Record<string,string[]> {
   const found=[...source.matchAll(/\n      id: '([a-z_]+_menu)',/g)];
@@ -47,13 +50,18 @@ test('eight desktop sections and mobile sections contain every original option i
   assert.match(mobile,/const order = \['control_panel_menu', 'sales_menu', 'purchases_expenses_menu', 'items_menu', 'finance_accounting_menu', 'hr_menu', 'reports_menu', 'settings_menu'\]/);
   assert.match(mobile,/\.\.\.section\.items\.slice\(0,6\), staffReport, \.\.\.section\.items\.slice\(6\)/);
   for(const section of sections){
-    assert.deepEqual(a[section],expected[section],'Desktop section: '+section);
+    assert.deepEqual(a[section],expectedDesktop[section],'Desktop section: '+section);
     assert.deepEqual(b[section],expected[section],'Mobile section: '+section);
   }
   const aIds=Object.values(a).flat(),bIds=Object.values(b).flat();
-  assert.equal(aIds.length,47);
-  assert.equal(new Set(aIds).size,47);
+  assert.equal(aIds.length,48);
+  assert.equal(new Set(aIds).size,48);
   assert.equal(new Set(bIds).size,47);
+});
+test('Home logout action is handled locally, separate from screen routes',()=>{
+ assert.match(desktop,/if \(itemId === 'action_logout'\)/);
+ assert.match(desktop,/handleExitApp\(\)/);
+ assert.doesNotMatch(app,/case 'action_logout':/);
 });
 test('every non-action item has its own actual App route, including settings currency and Telegram',()=>{
   const routes=new Set([...app.slice(app.indexOf('const renderContent =')).matchAll(/case '([^']+)':/g)].map(m=>m[1]));
