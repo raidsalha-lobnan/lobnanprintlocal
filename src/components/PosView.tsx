@@ -6078,7 +6078,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                                 title="كمية محسوبة تلقائيًا من الطول × العرض × العدد — غير قابلة للتعديل مباشرة"
                                 className="flex h-8 w-full cursor-not-allowed select-none items-center justify-center bg-slate-50/70 px-1 text-center font-mono text-xs font-black text-[#1f4a7c]"
                               >
-                                {Number(line.quantity || 0).toFixed(3).replace(/\\.?0+$/, '')}
+                                {Number(line.quantity || 0).toLocaleString('en-US', {maximumFractionDigits: 3})}
                               </div>
                             </div>
                           ) : (
