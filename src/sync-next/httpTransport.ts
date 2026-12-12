@@ -3,28 +3,11 @@ import type {Invoice} from '../types';
 import {verifyPosEditReceipt} from '../utils/posEditReceiptVerification';
 import type {SyncTransport} from './coordinator';
 import type {SettingsReceiptProof,VerifiedSettingsReceipt} from './settingsPatch';
-import {secureLoginEnabled,publicSyncApiUrl,getCurrentSessionToken,authHeaders} from '../services/secureAuth';
+import {secureLoginEnabled,getCurrentSessionToken,authHeaders} from '../services/secureAuth';
 import {fetchWithSyncDeadline,deadlineForSyncPath} from './requestDeadline';
 
-export const URL_KEY='lobnan_local_sync_server_url';
-export const TOKEN_KEY='lobnan_local_sync_device_token';
-export const WORKSPACE_KEY='lobnan_local_sync_workspace';
-export function getLocalSyncConfig() {
-  if (secureLoginEnabled()) {
-    return { url:publicSyncApiUrl(), token:'', workspace:'lobnan_main' };
-  }
-  if (import.meta.env?.VITE_SYNC_GATEWAY_MODE === 'true') {
-    if (typeof window === 'undefined' || window.location.protocol !== 'https:') {
-      throw new Error('CLOUD_GATEWAY_REQUIRES_HTTPS');
-    }
-    return { url: window.location.origin, token: '', workspace: 'lobnan_main' };
-  }
-  const url=(localStorage.getItem(URL_KEY)||'').replace(/\/+$/,'');
-  const token=localStorage.getItem(TOKEN_KEY)||'';
-  const workspace=localStorage.getItem(WORKSPACE_KEY)||'lobnan_main';
-  if (!/^https?:\/\//.test(url) || token.length<32) throw new Error('LOCAL_SYNC_NOT_CONFIGURED');
-  return {url,token,workspace};
-}
+/** Compatibility export: runtime config is managed centrally by data/activeDataSource. */
+export {URL_KEY,TOKEN_KEY,WORKSPACE_KEY,getLocalSyncConfig} from '../data/activeDataSource';
 export class LocalHttpSyncTransport implements SyncTransport {
   private stopped=false;
   constructor(private url:string, private token:string, private workspaceId:string){}
