@@ -213,7 +213,7 @@ test('architecture: secure invoice workflow and all voucher commands have exactl
   assert.equal((context.match(/queueRecordSave\(/g)||[]).length,2);
   assert.equal((context.match(/\brepo\.commit\(/g)||[]).length,0,
     'do not let AccountingContext create a second independent commit path');
-  assert.equal((context.match(/queueCanonicalChanges\(/g)||[]).length,16);
+  assert.equal((context.match(/queueCanonicalChanges\(/g)||[]).length,15);
   assert.match(center,/return this\.repository\.commit\(changes,commandId,atomicInvoiceId,expectedValues\)/);
   assert.match(context,/if\(secureLoginEnabled\(\)\)\{\s*const operations=operationsRef\.current/);
   assert.doesNotMatch(center,/new LocalHttpSyncTransport\(|new SyncCoordinator\(|new LocalSyncDb\(/);
