@@ -65,6 +65,10 @@ test('REAL PostgreSQL: tagged cash advance proves the standalone workshop identi
   await assert.rejects(push('same-job-different-voucher',[
    rec('vouchers','vch-workshop-other',{...tagged,id:'vch-workshop-other'})
   ]),/WORKSHOP_ADVANCE_ALREADY_RECORDED_REVIEW_REQUIRED/);
+  await assert.rejects(push('forged-workshop-payment',[
+   rec('vouchers','vch-forged-payment',{...tagged,id:'vch-forged-payment',
+     type:'payment',voucherNumber:'AUTO-PAYMENT'})
+  ]),/WORKSHOP_ADVANCE_RECEIPT_ORIGIN_INVALID/);
   await assert.rejects(push('forged-workshop-customer',[
    rec('vouchers','vch-workshop-forged',{...tagged,id:'vch-workshop-forged',
      partyId:'wrong-party'})
