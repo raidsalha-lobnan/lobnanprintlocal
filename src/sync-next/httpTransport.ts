@@ -6,6 +6,13 @@ import type {SettingsReceiptProof,VerifiedSettingsReceipt} from './settingsPatch
 import {secureLoginEnabled,getCurrentSessionToken,authHeaders} from '../services/secureAuth';
 import {fetchWithSyncDeadline,deadlineForSyncPath} from './requestDeadline';
 
+/**
+ * In-memory server capability negotiated through the EXISTING lightweight
+ * /head check. No extra probe and no persisted flags. Older SQL servers keep
+ * the current receipt/bootstrap code path with identical network requests.
+ */
+const receiptContextCapabilities=new Map<string,boolean>();
+
 /** Compatibility export: runtime config is managed centrally by data/activeDataSource. */
 export {URL_KEY,TOKEN_KEY,WORKSPACE_KEY,getLocalSyncConfig} from '../data/activeDataSource';
 export class LocalHttpSyncTransport implements SyncTransport {
@@ -307,6 +314,45 @@ export class LocalHttpSyncTransport implements SyncTransport {
       throw new Error('INVALID_POSTGRES_TARGETED_RECORDS');
     return data.records;
   }
+  /**
+   * Read-only, bounded dependency projection for existing receipt amendments.
+   * Until the active server explicitly advertises support in its normal /head,
+   * preserve exactly the old full-bootstrap flow (zero extra HTTP requests).
+   * An error from an advertised endpoint fails closed: never silently retry a
+   * financial revision against a differently scoped/stale response.
+   */
+  async fetchReceiptAmendmentContext(
+    voucherId:string,partyId:string,treasuryAccountCode:string
+  ):Promise<{records:StoredRecord[];linkedJournal?:boolean}>{
+    if(receiptContextCapabilities.get(this.url+'|'+this.workspaceId)!==true)
+      return this.fetchAuthoritativeBootstrap();
+    const data=await this.request<{records:StoredRecord[];linkedJournal:boolean}>(
+      'receipts/amendment-context?workspace='+encodeURIComponent(this.workspaceId),{
+        method:'POST',
+        body:JSON.stringify({voucherId,partyId,treasuryAccountCode})
+      }
+    );
+    if(!Array.isArray(data?.records)||
+       data.records.length<3||data.records.length>5||
+       typeof data.linkedJournal!=='boolean'||
+       !data.records.some(row=>row.entity==='vouchers'&&row.id===voucherId)||
+       !data.records.some(row=>row.entity==='parties'&&row.id===partyId)||
+       !data.records.some(row=>row.entity==='treasuries'&&
+         row.value?.accountCode===treasuryAccountCode)){
+      throw new Error('INVALID_RECEIPT_AMENDMENT_CONTEXT');
+    }
+    const unique=new Set<string>();
+    for(const row of data.records){
+      if(!['vouchers','parties','treasuries'].includes(row.entity)||
+         typeof row.id!=='string'||!row.id||
+         !Number.isSafeInteger(row.version)||row.version<1||
+         row.key!==row.entity+'\\u001f'+row.id||
+         !row.value||typeof row.value!=='object'||Array.isArray(row.value)||
+         unique.has(row.key))throw new Error('INVALID_RECEIPT_AMENDMENT_CONTEXT');
+      unique.add(row.key);
+    }
+    return data;
+  }
   /** Lightweight permission-filtered directory: no complete accounting download. */
   async fetchAuthorizedDirectory():Promise<{records:StoredRecord[]}>{
     const payload=await this.request<{records:StoredRecord[]}>(
@@ -321,7 +367,11 @@ export class LocalHttpSyncTransport implements SyncTransport {
     return grouped;
   }
   async head():Promise<number>{
-    const head=await this.request<{sequence:number}>(`head?workspace=${encodeURIComponent(this.workspaceId)}`);
+    const head=await this.request<{sequence:number;receiptAmendmentContextVersion?:number}>(
+      `head?workspace=${encodeURIComponent(this.workspaceId)}`);
+    if(Number.isSafeInteger(head.sequence)&&head.sequence>=0)
+      receiptContextCapabilities.set(this.url+'|'+this.workspaceId,
+        head.receiptAmendmentContextVersion===1);
     return head.sequence;
   }
   watchLatest(onChanged:()=>void,onError:(error:unknown)=>void):()=>void{
