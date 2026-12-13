@@ -36,3 +36,15 @@ test('deleting a historical financially-linked workshop order is never a generic
  ])assert.throws(()=>assertPrintOrderAccountingIsolation(legacy,null,order.id),
    /PRINT_ORDER_FINANCIAL_DELETE_REQUIRES_LEDGER_REVERSAL/);
 });
+
+test('new offline workshop IDs may propose only their OWN server-reserved temporary serial',()=>{
+ const temporary={...order,orderNumber:'TEMP-JOB-'+order.id};
+ assert.doesNotThrow(()=>assertPrintOrderAccountingIsolation(null,temporary,order.id));
+ assert.throws(()=>assertPrintOrderAccountingIsolation(null,{
+   ...temporary,orderNumber:'TEMP-JOB-job-forged'
+ },order.id),/PRINT_ORDER_NEW_METADATA_INVALID/);
+ assert.throws(()=>assertPrintOrderAccountingIsolation(temporary,{
+   ...temporary,orderNumber:'JOB-2026-0001'
+ },order.id),/PRINT_ORDER_IDENTITY_IMMUTABLE/);
+});
+

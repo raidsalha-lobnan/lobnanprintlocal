@@ -15,7 +15,8 @@ export function assertPrintOrderAccountingIsolation(previous,next,id){
    if(!next ||next.id!==id||typeof next.customerId!=='string'||
       !next.customerId||typeof next.customerName!=='string'||
       !next.customerName.trim()||typeof next.orderNumber!=='string'||
-      !/^JOB-[0-9]{4}-[0-9]{4,}$/.test(next.orderNumber)||
+      !(/^JOB-[0-9]{4}-[0-9]{4,12}$/.test(next.orderNumber)||
+        next.orderNumber==='TEMP-JOB-'+id)||
       !Array.isArray(next.items)||!next.items.length)
      fail('PRINT_ORDER_NEW_METADATA_INVALID',422);
    if(money.some(field=>!zero(next[field]))||next.associatedInvoiceId)

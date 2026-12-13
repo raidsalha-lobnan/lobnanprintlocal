@@ -7793,7 +7793,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const createPrintOrder = async (orderData: Omit<PrintJobOrder, 'id' | 'orderNumber' | 'createdAt'>): Promise<string> => {
     const id = secureLoginEnabled()
       ? 'job-'+crypto.randomUUID() : 'job-' + Date.now();
-    const orderNumber = `JOB-${new Date().getFullYear()}-${String(printOrders.length + 1).padStart(4, '0')}`;
+    // Multiple offline devices do not share a counter. Only PostgreSQL
+    // allocates the permanent JOB serial; locally keep the same immutable
+    // ticket ID in a clearly marked temporary number until its ACK arrives.
+    const orderNumber = secureLoginEnabled()
+      ? 'TEMP-JOB-'+id
+      : `JOB-${new Date().getFullYear()}-${String(printOrders.length + 1).padStart(4, '0')}`;
     const today = new Date().toISOString().split('T')[0];
 
     const newOrder: PrintJobOrder = {

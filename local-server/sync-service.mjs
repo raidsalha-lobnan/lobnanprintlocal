@@ -41,6 +41,7 @@ import {synchronizeAtomicSaleAccountCards} from './atomic-pos-account-cache.mjs'
 import {settleAtomicPosPaymentTreasuries} from './atomic-pos-treasury-settlement.mjs';
 import {forbidRetiredLegacyPrintResurrection} from './retired-legacy-print-guard.mjs';
 import {assertPrintOrderAccountingIsolation} from './print-order-accounting-guard.mjs';
+import {claimPrintOrderNumber} from './print-order-numbering.mjs';
 import {assertNoLegacyStockResurrection} from './legacy-stock-history-guard.mjs';
 function parseRows(rows) { return rows.map(r=>({key:r.entity+'\u001f'+r.record_id,entity:r.entity,id:r.record_id,version:Number(r.version),value:r.value})); }
 export class SyncService {
@@ -270,6 +271,13 @@ export class SyncService {
           if(change.entity==='vouchers'&&expenseSerials.has(change.id))val={...val,voucherNumber:expenseSerials.get(change.id)};
           if(change.entity==='expenses'&&Array.isArray(val.settlements)){const settlements=val.settlements.map(x=>expenseSerials.has(x.id)?{...x,voucherNumber:expenseSerials.get(x.id)}:x);const last=settlements.at(-1);val={...val,settlements,...(last&&expenseSerials.has(last.id)?{voucherNumber:last.voucherNumber}:{})};}
           if(change.entity==='treasuries'&&Array.isArray(val.transactions))val={...val,transactions:val.transactions.map(x=>expenseSerials.has(x.referenceId)?{...x,voucherNumber:expenseSerials.get(x.referenceId)}:x)};
+        }
+        if(change.entity==='printOrders'&&actual===0&&val){
+          // The original offline ticket ID and sync fingerprint are preserved.
+          // Only PostgreSQL assigns the globally claimed JOB serial while
+          // holding the workspace lock. The resulting official number is
+          // delivered in the ordinary one-record event/receipt.
+          val=await claimPrintOrderNumber(client,workspace,change.id,val);
         }
         val=applyPurchaseClaim(change,val,purchaseClaim);
         if(change.entity==="expenses"&&expenseClaim?.id===change.id&&val)val={...val,invoiceNumber:expenseClaim.number};

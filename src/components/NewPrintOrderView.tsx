@@ -30,6 +30,7 @@ import { PrintJobOrder, PrintOrderStatus, InvoiceItem, LineAttachment } from '..
 import { isSquareMeterUnit } from '../utils/unitsOfMeasure';
 import { matchKeyboardShortcut } from '../utils/keyboardShortcuts';
 import { posSound } from '../utils/audio';
+import {secureLoginEnabled} from '../services/secureAuth';
 import { LineAttachmentsModal } from './pos/LineAttachmentsModal';
 import { QuickAddPartyModal } from './pos/QuickAddPartyModal';
 
@@ -762,7 +763,8 @@ export const NewPrintOrderView: React.FC<NewPrintOrderViewProps> = ({
 
     const fullOrderObj: PrintJobOrder = {
       id: createdOrderId,
-      orderNumber: finalOrderNumber,
+      orderNumber: secureLoginEnabled()
+        ? 'TEMP-JOB-'+createdOrderId : finalOrderNumber,
       customerId: selectedCustomerId || 'cust-registered',
       customerName: customerName.trim(),
       customerPhone: customerPhone.trim(),
