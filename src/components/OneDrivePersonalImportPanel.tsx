@@ -21,7 +21,7 @@ const bridge=():OneDriveBridge|null=>{
  return api?.oneDrivePersonalState&&api.oneDrivePersonalRead?api as OneDriveBridge:null;
 };
 type MergeCounts={added:number;unchanged:number;changedForReview:number;skippedApproved:number;unstableRowIds:number};
-type Cursor={fileId:string;etag:string;checkedAt:number};
+type Cursor={fileId:string;etag:string;checkedAt:number;selectionKey?:string};
 const getCursor=():Cursor|null=>{
  try{const c=JSON.parse(localStorage.getItem(ONEDRIVE_CURSOR_KEY)||'null');
   return typeof c?.fileId==='string'&&typeof c?.etag==='string'?c as Cursor:null;
@@ -30,8 +30,8 @@ const getCursor=():Cursor|null=>{
 const AUTO_KEY='accounting_onedrive_auto_5min_v1';
 const safeError=(e:unknown)=>e instanceof Error?e.message:String(e);
 export function OneDrivePersonalImportPanel({
- onImport
-}:{onImport:(buffer:ArrayBuffer,file:FileInfo)=>MergeCounts}){
+ onImport,selectionKey
+}:{onImport:(buffer:ArrayBuffer,file:FileInfo)=>MergeCounts;selectionKey:string}){
  const native=bridge();
  const [status,setStatus]=useState<State|null>(null);
  const [clientId,setClientId]=useState('');
@@ -105,12 +105,17 @@ export function OneDrivePersonalImportPanel({
  },[auth,native]);
  const runImport=useCallback(async(silent=false)=>{
   if(!native||working.current||!status?.selected?.id)return;
+  if(!selectionKey){
+    if(!silent)setMessage('يرجى تحديد أرقام صفوف Excel المطلوبة قبل الاستيراد.');
+    return;
+  }
   working.current=true;
   if(!silent)setBusy(true);
   try{
    const previous=getCursor();
    const result=await native.oneDrivePersonalRead({
-    knownEtag:previous?.fileId===status.selected.id?previous.etag:'',
+    knownEtag:previous?.fileId===status.selected.id&&
+      previous.selectionKey===selectionKey?previous.etag:'',
     checkOnly:false
    });
    if(!result.changed||!result.dataBase64){
@@ -123,7 +128,7 @@ export function OneDrivePersonalImportPanel({
    // The parent persists the draft merge before the file-version cursor advances.
    const summary=onImport(bytes.buffer,result);
    localStorage.setItem(ONEDRIVE_CURSOR_KEY,JSON.stringify({
-    fileId:result.id,etag:result.eTag,checkedAt:Date.now()
+    fileId:result.id,etag:result.eTag,selectionKey,checkedAt:Date.now()
    }));
    if(alive.current){
     setMessage('تم استيراد '+summary.added+' مسودة جديدة، '+summary.unchanged+
@@ -135,7 +140,7 @@ export function OneDrivePersonalImportPanel({
   }catch(e){
    if(alive.current)setMessage('تعذّر الاستيراد؛ لم يُسجّل إصدار الملف كمكتمل: '+safeError(e));
   }finally{working.current=false;if(alive.current)setBusy(false);}
- },[native,status?.selected?.id,onImport]);
+ },[native,status?.selected?.id,selectionKey,onImport]);
  useEffect(()=>{
   if(!auto||!status?.authorizationSaved||!status?.selected?.id)return;
   const timer=window.setInterval(()=>{void runImport(true);},5*60*1000);
@@ -221,7 +226,7 @@ export function OneDrivePersonalImportPanel({
       <CheckCircle2 className="w-4 h-4"/> الملف المختار: {status.selected.name}
     </div>}
     <div className="flex items-center gap-3 flex-wrap">
-      <button disabled={busy||!status.selected} onClick={()=>void runImport()}
+      <button disabled={busy||!status.selected||!selectionKey} onClick={()=>void runImport()}
         className="px-3 py-2 bg-emerald-700 disabled:opacity-40 text-white rounded-lg text-xs font-bold flex gap-1 items-center">
         {busy?<RefreshCw className="animate-spin w-4 h-4"/>:<CloudDownload className="w-4 h-4"/>}
         سحب التغييرات وتحويلها إلى مسودات
