@@ -442,8 +442,15 @@ export function parseExcelBuffer(buffer: ArrayBuffer | Uint8Array): SheetInvoice
     if (!firstSheetName) return [];
 
     const worksheet = workbook.Sheets[firstSheetName];
-    const rawData: any[][] = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
-    return parseRawTableToDraftRows(rawData);
+    // Preserve physical sheet row numbers even when the worksheet's !ref
+    // begins below A1 or contains empty rows between records.
+    const origin=XLSX.utils.decode_range(worksheet['!ref']||'A1').s.r;
+    const rawData: any[][] = XLSX.utils.sheet_to_json(worksheet, {
+      header: 1, blankrows: true
+    });
+    return parseRawTableToDraftRows(rawData).map(row=>({
+      ...row,rawRowIndex:(row.rawRowIndex??0)+origin
+    }));
   } catch (err: any) {
     if (err?.message && (err.message.includes('Invalid HTML') || err.message.includes('could not find <table>'))) {
       throw new Error('الرابط المستلم ليس ملف إكسل مباشر أو محمي بكلمة مرور. يرجى استخدام زر [رفع ملف Excel] أو نسخ محتوى الجدول ولصقه.');
