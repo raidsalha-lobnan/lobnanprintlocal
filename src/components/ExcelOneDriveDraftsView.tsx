@@ -75,6 +75,7 @@ import { LineAttachmentsModal } from './pos/LineAttachmentsModal';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
 import { PosBottomPaymentConsole } from './pos/PosBottomPaymentConsole';
 import {OneDrivePersonalImportPanel} from './OneDrivePersonalImportPanel';
+import {OneDriveLocalImportPanel} from './OneDriveLocalImportPanel';
 import {requiresOneDriveSignIn} from '../services/oneDriveLinkFallback';
 import {parseExcelRowSelection,selectExcelDraftRows} from '../services/excelRowSelection';
 import {mergeOneDriveDraftRows,cleanOneDriveRegistry,recordCreatedOneDriveInvoice,ONEDRIVE_REGISTRY_KEY}
@@ -301,7 +302,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   // Source Selector
   // Prefer the anonymous sharing link workflow; the account OAuth connection
   // remains optional and is not needed for publicly downloadable XLSX files.
-  const [activeSourceTab, setActiveSourceTab] = useState<'url' | 'upload' | 'paste' | 'daily_entry' | 'onedrive_personal'>('url');
+  const [activeSourceTab, setActiveSourceTab] = useState<'url' | 'upload' | 'paste' | 'daily_entry' | 'onedrive_personal'>('onedrive_personal');
+  const [oneDriveChoice,setOneDriveChoice]=useState<'local'|'browser'>(()=>
+    localStorage.getItem('accounting_onedrive_choice_v1')==='browser'?'browser':'local');
   const [dailyImportDate, setDailyImportDate] = useState<string>(() => {
     return new Date().toISOString().split('T')[0];
   });
@@ -314,6 +317,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     try{const value=parseExcelRowSelection(sheetRowsSpec);return {value,error:''};}
     catch(e){return {value:null,error:e instanceof Error?e.message:'اختيار صفوف غير صالح'};}
   },[sheetRowsSpec]);
+  useEffect(()=>{
+    localStorage.setItem('accounting_onedrive_choice_v1',oneDriveChoice);
+  },[oneDriveChoice]);
   const [pasteText, setPasteText] = useState<string>('');
   const [statusMessage, setStatusMessage] = useState<{
     type: 'success' | 'error' | 'info';
@@ -2184,7 +2190,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                 className={`pb-2 flex items-center gap-1.5 border-b-2 ${activeSourceTab==='onedrive_personal'
                   ?'border-emerald-600 text-emerald-700 font-black'
                   :'border-transparent text-slate-500 hover:text-slate-800'}`}>
-                <CloudDownload className="w-4 h-4"/> ربط حساب OneDrive الشخصي
+                <CloudDownload className="w-4 h-4"/> اختيار طريقة ربط OneDrive
               </button>
               <button
                 type="button"
@@ -2266,9 +2272,72 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                 </p>
               </div>
             )}
-            {activeSourceTab==='onedrive_personal'&&
-              <OneDrivePersonalImportPanel onImport={importAuthenticatedOneDrive}
-                selectionKey={rowSelectionInfo.value?.key||''}/>}
+            {activeSourceTab==='onedrive_personal'&&(
+              <div className="space-y-3" dir="rtl">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button type="button" onClick={()=>setOneDriveChoice('local')}
+                    aria-pressed={oneDriveChoice==='local'}
+                    className={`p-3 rounded-xl border-2 text-right transition cursor-pointer ${oneDriveChoice==='local'
+                      ?'border-blue-600 bg-blue-50 text-blue-900':'border-slate-200 bg-white text-slate-700'}`}>
+                    <span className="font-black text-sm block">① OneDrive على كمبيوتر ويندوز</span>
+                    <span className="block text-xs mt-1">اختيار الملف مرة واحدة ثم قراءة الصفوف من نسخته المتزامنة. لا حاجة إلى Client ID.</span>
+                  </button>
+                  <button type="button" onClick={()=>setOneDriveChoice('browser')}
+                    aria-pressed={oneDriveChoice==='browser'}
+                    className={`p-3 rounded-xl border-2 text-right transition cursor-pointer ${oneDriveChoice==='browser'
+                      ?'border-blue-600 bg-blue-50 text-blue-900':'border-slate-200 bg-white text-slate-700'}`}>
+                    <span className="font-black text-sm block">② OneDrive من المتصفح</span>
+                    <span className="block text-xs mt-1">افتح Excel بحسابك المعتاد ثم انسخ الصفوف، أو استخدم التفويض الرسمي عند إعداده.</span>
+                  </button>
+                </div>
+                {oneDriveChoice==='local'?(
+                  <OneDriveLocalImportPanel
+                    onImport={importAuthenticatedOneDrive}
+                    selectionKey={rowSelectionInfo.value?.key||''}/>
+                ):(
+                  <div className="space-y-3">
+                    <div className="rounded-xl border border-blue-200 bg-white p-3 space-y-2">
+                      <p className="font-bold text-sm">فتح Excel من المتصفح دون إعدادات المطور</p>
+                      <p className="text-xs text-slate-700">
+                        افتح ملفك في متصفحك المعتاد، وسجل الدخول هناك إن طُلب.
+                        إذا لم يكن ربط Microsoft مفعلًا، يمكنك نسخ خلايا Excel
+                        ولصقها في الأيهم دون مشاركة كلمة المرور أو تنزيل الملف.
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" onClick={()=>{
+                          try{
+                            const target=new URL(sheetUrl);
+                            if(target.protocol!=='https:'||
+                              !['1drv.ms','onedrive.live.com'].includes(target.hostname))
+                              throw Error('الرابط ليس رابط OneDrive موثوقًا');
+                            window.open(target.toString(),'_blank','noopener,noreferrer');
+                          }catch{
+                            setStatusMessage({type:'error',text:'تأكد من صحة رابط OneDrive قبل فتحه.'});
+                          }
+                        }} className="px-3 py-2 rounded-lg bg-blue-700 text-white text-xs font-bold flex gap-1 items-center">
+                          <ExternalLink className="w-4 h-4"/> فتح ملف OneDrive في المتصفح
+                        </button>
+                        <button type="button" onClick={()=>setActiveSourceTab('paste')}
+                          className="px-3 py-2 rounded-lg border border-blue-300 bg-blue-50 text-blue-800 text-xs font-bold flex gap-1 items-center">
+                          <ClipboardPaste className="w-4 h-4"/> الانتقال إلى نسخ ولصق الصفوف
+                        </button>
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
+                      <p className="font-bold text-sm">استيراد مصادق عليه عبر Microsoft</p>
+                      <p className="text-xs text-slate-600">
+                        لا يستطيع الأيهم استخدام ملفات تعريف الارتباط أو كلمة مرور المتصفح
+                        لقراءة الملف تلقائيًا. هذا الخيار يتطلب معرّف تطبيق Microsoft عامًا
+                        مسجّلًا مرة واحدة؛ بعدها يتم تسجيل دخولك في موقع Microsoft الرسمي.
+                      </p>
+                      <OneDrivePersonalImportPanel
+                        onImport={importAuthenticatedOneDrive}
+                        selectionKey={rowSelectionInfo.value?.key||''}/>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             {/* TAB 1: Live OneDrive URL */}
             {activeSourceTab === 'url' && (
               <div className="flex flex-col sm:flex-row items-center gap-2 pt-1">
