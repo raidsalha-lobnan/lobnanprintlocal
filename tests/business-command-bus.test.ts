@@ -96,7 +96,7 @@ test('the command bus is created once in the composition root and used by the le
   assert.match(boot,/await commandBus\.execute\(/);
   assert.doesNotMatch(boot,/await repository\.put\(entity as EntityName,id/);
   assert.doesNotMatch(boot,/await repository\.tombstone\(entity as EntityName,id/);
-  assert.match(boot,/return \{repository,commandBus,coordinator,local,stop/);
+  assert.match(boot,/return \{repository,commandBus,operations,coordinator,local,stop/);
   assert.equal((boot.match(/await remote\.fetchAuthoritativeBootstrap\(\)/g)||[]).length,1,
     'existing bootstrap must not download the full database on every startup');
 });
