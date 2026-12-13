@@ -45,3 +45,61 @@ export function verifyWorkshopAdvanceEvidence(voucher,workshopRow){
    fail('WORKSHOP_ADVANCE_AUTHORITY_REVIEW_REQUIRED',409);
  return true;
 }
+
+
+/**
+ * Separate, server-only proof for refunding an advance which may have been
+ * allocated to a posted invoice after its original receipt was created.
+ * The original workshop customer and advance provenance stay immutable.
+ * Caller must still run the standard SQL proof of journal, treasury funds,
+ * linked-invoice baseline, permissions and reversal idempotency.
+ */
+export function verifyWorkshopAdvanceReversalEvidence(voucher,orderRow,invoiceRow=null){
+ const job=orderRow?.value;
+ if(!voucher||voucher.workshopAdvanceVersion!==1||
+    !validWorkshopOrderId(voucher.workshopOrderId)||
+    !job||orderRow.record_id!==voucher.workshopOrderId||
+    job.id!==orderRow.record_id||
+    !/^JOB-[0-9]{4}-[0-9]{4,12}$/.test(String(job.orderNumber||''))||
+    job.isOfficial===false||
+    job.customerId!==voucher.partyId||job.customerName!==voucher.partyName||
+    voucher.type!=='receipt'||voucher.partyType!=='customer'||
+    voucher.accountCode!=='1201'||voucher.paymentMethod!=='cash'||
+    voucher.treasuryAccountCode!=='CASH-1101'||
+    String(voucher.currency||'ILS')!=='ILS'||
+    Number(voucher.exchangeRate??1)!==1||
+    !Number.isFinite(voucher.amount)||voucher.amount<=0||
+    voucher.amount!==voucher.baseAmount||
+    Number(voucher.discountAmount??0)!==0||
+    Number(voucher.baseDiscountAmount??0)!==0||
+    voucher.relatedDocId||voucher.relatedDocType||
+    voucher.subCustomerId||voucher.subCustomerName||
+    workshopMoneyEvidence(job))
+   fail('WORKSHOP_ADVANCE_REVERSAL_EVIDENCE_INVALID',409);
+ if(!voucher.referenceInvoiceId){
+  if(job.associatedInvoiceId||invoiceRow||
+     voucher.workshopAdvanceAllocationId||voucher.workshopAdvanceAllocationProof||
+     voucher.workshopAdvanceAppliedAt)
+   fail('WORKSHOP_ADVANCE_REVERSAL_ALLOCATION_REVIEW');
+  return true;
+ }
+ const inv=invoiceRow?.value;
+ if(!inv||invoiceRow.record_id!==voucher.referenceInvoiceId||
+    inv.id!==voucher.referenceInvoiceId||
+    inv.customerId!==voucher.partyId||
+    inv.isAccountingPosted!==true||inv.isOfficial!==true||
+    job.associatedInvoiceId!==inv.id||
+    !/^workshop-allocate-[a-f0-9]{40}$/.test(
+      String(voucher.workshopAdvanceAllocationId||''))||
+    !/^[a-f0-9]{64}$/.test(String(voucher.workshopAdvanceAllocationProof||''))||
+    !Number.isFinite(Date.parse(voucher.workshopAdvanceAppliedAt))||
+    job.workshopAdvanceAllocationId!==voucher.workshopAdvanceAllocationId||
+    inv.workshopAdvanceVoucherId!==voucher.id||
+    inv.workshopAdvanceAllocationId!==voucher.workshopAdvanceAllocationId)
+   fail('WORKSHOP_ADVANCE_REVERSAL_ALLOCATION_REVIEW');
+ return true;
+}
+const validWorkshopOrderId=v=>typeof v==='string'&&v.length>0&&v.length<=180&&
+ !/[\/\u001f]/.test(v);
+const workshopMoneyEvidence=job=>workshopMoney.some(key=>
+ typeof job[key]!=='number'||!Number.isFinite(job[key])||job[key]!==0);
