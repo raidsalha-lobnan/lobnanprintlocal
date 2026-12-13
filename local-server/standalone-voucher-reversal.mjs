@@ -183,3 +183,82 @@ export function planStandaloneVoucherReversal({
    versioned(partyAccount,'accounts',{...partyAccount.value,balance:nextBalance(partyAccount,otherBalance)})
  ]};
 }
+
+/**
+ * Authenticated, online-only server reversal; no client may supply journal,
+ * party, cash or account balance fields. The workspace lock, source checks,
+ * immutable proof and final sync event are ONE PostgreSQL transaction.
+ * A repeat of the same voucher/actor/reason/version returns the original
+ * committed receipt without an additional debit, credit or treasury entry.
+ */
+export async function reverseStandaloneVoucher(service,workspace,request,actorId,access){
+ const id=request?.voucherId,expectedVersion=request?.expectedVersion;
+ const reason=request?.reason;
+ if(!validId(id)||!Number.isSafeInteger(expectedVersion)||expectedVersion<1||
+    request?.confirmed!==true||typeof reason!=='string'||
+    reason.trim().length<6||reason.trim().length>500)
+   fail('VOUCHER_REVERSAL_REQUEST_INVALID',422);
+ if(!access?.can?.('soft_delete')||!access.can('view_accounting')||
+    !access.can('edit'))
+   fail('VOUCHER_REVERSAL_PERMISSION_DENIED',403);
+ const commandId=voucherReversalCommandId(id);
+ return service.withTx(async client=>{
+   await client.query('INSERT INTO sync_workspaces(id) VALUES($1) ON CONFLICT(id) DO NOTHING',[workspace]);
+   await client.query('SELECT next_sequence FROM sync_workspaces WHERE id=$1 FOR UPDATE',[workspace]);
+   const fetched=await client.query(
+     "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND record_id=$2 FOR UPDATE",
+     [workspace,id]);
+   if(fetched.rows.length!==1||!fetched.rows[0].value)
+     fail('VOUCHER_REVERSAL_NOT_FOUND',404);
+   const voucherRow=fetched.rows[0],voucher=voucherRow.value;
+   if(!access.canRead('vouchers',voucher,id))
+     fail('VOUCHER_REVERSAL_PERMISSION_DENIED',403);
+   const duplicate=await client.query(
+     'SELECT actor_id,receipt FROM sync_commands WHERE workspace=$1 AND command_id=$2',
+     [workspace,commandId]);
+   if(duplicate.rows.length){
+     const row=duplicate.rows[0];
+     const approved=row.receipt?.changes?.find(c=>
+       c.entity==='vouchers'&&c.id===id)?.value;
+     if(row.actor_id!==actorId||approved?.reversalCommandId!==commandId||
+       approved.reversalExpectedVersion!==expectedVersion||
+       approved.reversalReason!==reason.trim())
+       fail('VOUCHER_REVERSAL_RETRY_ID_OR_OWNER_MISMATCH');
+     return row.receipt;
+   }
+   if(Number(voucherRow.version)!==expectedVersion)
+     fail('VOUCHER_REVERSAL_VERSION_CONFLICT');
+   const journalRows=(await client.query(
+     "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=$2 AND value IS NOT NULL",
+     [workspace,id])).rows;
+   const treasuryRows=(await client.query(
+     "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='treasuries' AND value->>'accountCode'=$2 AND value IS NOT NULL FOR UPDATE",
+     [workspace,voucher.treasuryAccountCode])).rows;
+   const partyRows=(await client.query(
+     "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='parties' AND record_id=$2 FOR UPDATE",
+     [workspace,voucher.partyId])).rows;
+   const counterparty=voucher.type==='receipt'||voucher.partyType==='customer'
+      ?'1201':'2101';
+   const liquid=voucher.paymentMethod==='cash'?'1101':'1102';
+   const accountRows=(await client.query(
+     "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='accounts' AND value->>'code'=ANY($2::text[]) FOR UPDATE",
+     [workspace,[liquid,counterparty]])).rows;
+   const plan=planStandaloneVoucherReversal({
+     voucherRow,journalRows,treasuryRows,
+     partyRow:partyRows.length===1?partyRows[0]:null,
+     accountRows,actorId,reason,now:new Date().toISOString(),
+     expectedVersion
+   });
+   const command={id:plan.id,workspaceId:workspace,changes:plan.changes};
+   const receipt=await service.pushInTx(workspace,command,actorId,client,
+     null,false,null,null,null,false,false,null,id);
+   const acknowledged=receipt.changes?.find(c=>
+     c.entity==='vouchers'&&c.id===id)?.value;
+   if(receipt.commandId!==commandId||
+      acknowledged?.reversalCommandId!==commandId||
+      acknowledged?.status!=='reversed')
+     fail('VOUCHER_REVERSAL_POSTGRES_RECEIPT_MISSING');
+   return receipt;
+ });
+}
+

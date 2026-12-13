@@ -108,7 +108,7 @@ export class SyncService {
     return this.withTx(client=>this.pushInTx(workspace,command,actorId,client));
   }
   // Internal only: must be called inside an open PostgreSQL transaction.
-  async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null,trustedCashierRevision=null,trustedMiniSale=false,trustedCashPartySeed=false,authorizedInitialPostingId=null) {
+  async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null,trustedCashierRevision=null,trustedMiniSale=false,trustedCashPartySeed=false,authorizedInitialPostingId=null,authorizedVoucherReversalId=null) {
     validateCommand(command,workspace,trustedInvoiceDeletion);
     if(authorizedInitialPostingId!==null &&
        (authorizedRevisionInvoiceId!==authorizedInitialPostingId||
@@ -181,6 +181,16 @@ export class SyncService {
         if(change.entity==='accounts'&&['1135','1136','1137','2185','2186'].includes(old?.value?.code))
           throw new InputError('CHEQUE_SUSPENSE_ACCOUNT_SERVER_ONLY',403);
         if(change.entity==='vouchers'){
+          // Committed voucher reversals are audit evidence. A generic sync
+          // snapshot must never fabricate or undo a server reversal marker.
+          if(actual>0&&old?.value?.reversalCommandId &&
+             !isDeepStrictEqual(old.value,change.value))
+            throw new InputError('REVERSED_VOUCHER_IMMUTABLE',409);
+          if(actual>0&&change.value?.reversalCommandId&&
+             (authorizedVoucherReversalId!==change.id||
+              change.value.reversalCommandId!==command.id||
+              change.value.status!=='reversed'))
+            throw new InputError('VOUCHER_REVERSAL_SERVER_ONLY',403);
           if(actual>0&&isInvoicePaymentEvidence(old?.value)&&!isDeepStrictEqual(old.value,change.value)&&!isTrustedDeletion(trustedInvoiceDeletion,change))throw new InputError('INVOICE_PAYMENT_EVIDENCE_REQUIRES_SOURCE_DOCUMENT',409);
           const origin=invoiceVoucherOrigin(change.value);
           if(actual>0&&origin&&!isInvoicePaymentEvidence(old?.value))throw new InputError('VOUCHER_ORIGIN_IMMUTABLE',409);
@@ -476,7 +486,7 @@ export class SyncService {
           if(val.voucherNumber==='AUTO-PAYMENT'&&command.changes.length!==1)throw new InputError('PAYMENT_SINGLE_DOCUMENT_REQUIRED',409);
           if(val.voucherNumber!=='AUTO-PAYMENT'&&(Number(val.discountAmount||0)!==0||Number(val.baseDiscountAmount||0)!==0))throw new InputError('PAYMENT_DISCOUNT_REQUIRES_ATOMIC_POSTING',409);
         }
-        if(change.entity==='vouchers'&&old?.value?.type==='payment'&&old.value.postingVersion===2&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_PAYMENT_REQUIRES_LEDGER_REVISION',409);
+        if(change.entity==='vouchers'&&old?.value?.type==='payment'&&old.value.postingVersion===2&&authorizedVoucherReversalId!==change.id&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_PAYMENT_REQUIRES_LEDGER_REVISION',409);
         if(change.entity==='vouchers' && old?.value?.type==='receipt' &&
           ['amount','baseAmount','discountAmount','baseDiscountAmount','currency','exchangeRate','partyId','subCustomerId','subCustomerName','treasuryAccountCode','accountCode','referenceInvoiceId','fxLinkedReceiptVersion','receivableReliefBase','fxRealizedAmount'].some(key=>
             JSON.stringify(old.value[key]??null)!==JSON.stringify(val?.[key]??null))){
