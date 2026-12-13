@@ -27,13 +27,6 @@ export class UnifiedRepository {
     return this.local.listVisibleByKeys(keys);
   }
 
-  /** Targeted local command guard. No server calls and no mutation. */
-  async hasUnresolvedRecordWrites(entity:EntityName,id:string):Promise<boolean>{
-    const queue=await this.local.pending();
-    return queue.some(command=>command.changes.some(change=>
-      change.entity===entity&&change.id===id));
-  }
-
   /** Read-only, targeted PostgreSQL comparison of unproven historical audit
    * rows. This does NOT acknowledge a command, mutate accounting records,
    * remove a local event, or replay a missing operation.
