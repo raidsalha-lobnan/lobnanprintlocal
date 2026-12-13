@@ -1,3 +1,4 @@
+import {prepareLinkedPrintOrderCashReceipt} from '../business/linkedPrintOrderReceipt';
 import {confirmInPage} from '../utils/confirmInPage';
 import {nextVoucherNumber} from '../utils/voucherNumbering';
 import {isInvoicePaymentEvidence} from '../utils/invoicePaymentEvidence';
@@ -323,7 +324,7 @@ interface AccountingContextType {
   createPrintOrder: (order: Omit<PrintJobOrder, 'id' | 'orderNumber' | 'createdAt'>) => Promise<string>;
   updatePrintOrderStatus: (id: string, newStatus: PrintJobOrder['status']) => void;
   updatePrintOrder: (id: string, updates: Partial<PrintJobOrder>) => Promise<void>;
-  collectPrintOrderPayment: (id: string, amount: number, paymentMethod: PaymentMethod) => void;
+  collectPrintOrderPayment: (id: string, amount: number, paymentMethod: PaymentMethod) => Promise<void>;
   deletePrintOrder: (id: string) => Promise<{ success: boolean; message?: string }>;
   deleteMultiplePrintOrders: (ids: string[]) => Promise<{ success: boolean; count: number }>;
   deleteAllPrintOrders: () => Promise<{ success: boolean; count: number }>;
@@ -7945,12 +7946,35 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     void updatePrintOrder(id, { status: newStatus });
   };
 
-  const collectPrintOrderPayment = (id: string, amount: number, paymentMethod: PaymentMethod) => {
+  const collectPrintOrderPayment = async (id: string, amount: number, paymentMethod: PaymentMethod):Promise<void> => {
     if(secureLoginEnabled()){
-      // Until a trusted PostgreSQL settlement contract exists, it is NOT
-      // accounting-safe to post a journal and change a customer balance in
-      // two separate React state updater callbacks. Keep every value intact.
-      alert('لم يُسجّل التحصيل. يجب ربط تحصيل أمر الطباعة بعملية مالية ذرّية معتمدة من PostgreSQL؛ لم تُخصم أو تُضاف أي أرصدة.');
+      // A workshop ticket cannot independently recognize a sale or customer
+      // cash. Reuse the existing authenticated, SQL-atomic invoice receipt
+      // ONLY for a confirmed ILS invoice-linked ticket with no legacy money.
+      // Any other collection remains blocked, rather than creating an
+      // unbalanced journal or guessing a bank treasury.
+      if(!hasPermission('create_receipt')||!hasPermission('view_accounting')){
+        alert('ليست لديك صلاحية قبض أو الوصول للمحاسبة.');
+        return;
+      }
+      try{
+        const order=printOrders.find(job=>job.id===id);
+        if(!order)throw Error('PRINT_ORDER_NOT_FOUND');
+        const invoice=invoices.find(inv=>inv.id===order.associatedInvoiceId);
+        if(!invoice)throw Error('PRINT_ORDER_LINKED_POSTED_INVOICE_REQUIRED');
+        const receiptDraft=prepareLinkedPrintOrderCashReceipt(
+          order,invoice,amount,paymentMethod,new Date().toISOString().slice(0,10)
+        );
+        if(!confirm('تأكيد قبض '+amount+' ₪ عن الفاتورة '+invoice.invoiceNumber+
+          ' وأمر الطباعة '+order.orderNumber+
+          '؟ لا يُسجل التحصيل إلا عند اعتماد سند القبض والقيد والخزينة من PostgreSQL.'))
+          return;
+        await postSettlementVoucherAtomic(receiptDraft,'receipt');
+      }catch(error){
+        console.warn('PRINT_ORDER_LINKED_CASH_RECEIPT_NOT_APPROVED',error);
+        alert('لم يُثبت تحصيل أمر الطباعة ولا تغيّر أي رصيد من هذا الإجراء. '+
+          String(error instanceof Error?error.message:error));
+      }
       return;
     }
     setPrintOrders(prev => prev.map(job => {
