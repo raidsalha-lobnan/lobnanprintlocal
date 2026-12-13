@@ -208,10 +208,10 @@ test('architecture: secure invoice workflow and all voucher commands have exactl
   assert.match(context,/operations\.postVoucherAtomic\(/);
   assert.match(context,/operations\.amendReceiptAtomic\(/);
   assert.match(context,/operations\.updateInvoiceWorkflow\(/);
-  assert.equal((context.match(/\\brepo\\.commit\\(/g)||[]).length,0,
+  assert.equal((context.match(/\brepo\.commit\(/g)||[]).length,0,
     'do not let AccountingContext create a second independent commit path');
-  assert.equal((context.match(/queueCanonicalChanges\\(/g)||[]).length,16);
-  assert.match(center,/return this\\.repository\\.commit\\(changes,commandId,atomicInvoiceId,expectedValues\\)/);
+  assert.equal((context.match(/queueCanonicalChanges\(/g)||[]).length,16);
+  assert.match(center,/return this\.repository\.commit\(changes,commandId,atomicInvoiceId,expectedValues\)/);
   assert.match(context,/if\(secureLoginEnabled\(\)\)\{\s*const operations=operationsRef\.current/);
   assert.doesNotMatch(center,/new LocalHttpSyncTransport\(|new SyncCoordinator\(|new LocalSyncDb\(/);
   assert.match(context,/if\(secureLoginEnabled\(\)\)\s*throw new Error\('VOUCHER_REQUIRES_CENTRAL_ATOMIC_POSTING/);
