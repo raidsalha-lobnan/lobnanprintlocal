@@ -34,7 +34,8 @@ test('explicit one-tab measurement counts reads, writes, failures and decoded JS
  assert.equal(result.elapsedMs,30_000);
  assert.deepEqual(result.totals,{
   requests:5,successes:3,errors:2,
-  uploadedJsonBytes:492,downloadedJsonBytes:670
+  uploadedJsonBytes:492,downloadedJsonBytes:670,
+  reportedHttpBodyBytes:0,responsesWithHttpBodyLength:0,gzipResponses:0
  });
  assert.equal(result.breakdown.head.requests,1);
  assert.equal(result.breakdown.pull.downloadedJsonBytes,240);
@@ -90,7 +91,9 @@ test('real LocalHttpSyncTransport observes its EXISTING HEAD and PUSH requests o
   paths.push(endpoint);
   if(endpoint==='/api/v1/head')
    return new Response(JSON.stringify(headReply),{status:200,
-    headers:{'Content-Type':'application/json'}});
+    // Synthetic fetch response has already been decoded by the browser.
+    headers:{'Content-Type':'application/json',
+      'Content-Encoding':'gzip','Content-Length':'7'}});
   if(endpoint==='/api/v1/push'){
    assert.equal(init?.method,'POST');
    assert.equal(JSON.parse(String(init?.body)).id,'cmd-test');
@@ -122,5 +125,29 @@ test('real LocalHttpSyncTransport observes its EXISTING HEAD and PUSH requests o
   assert.equal(sample.totals.downloadedJsonBytes,
    new TextEncoder().encode(JSON.stringify(headReply)).byteLength+
    new TextEncoder().encode(JSON.stringify(pushReply)).byteLength);
+  assert.equal(sample.totals.responsesWithHttpBodyLength,1,
+   'a missing Content-Length must remain unknown rather than invented');
+  assert.equal(sample.totals.reportedHttpBodyBytes,7);
+  assert.equal(sample.totals.gzipResponses,1);
+  assert.equal(sample.breakdown.head.gzipResponses,1);
+  assert.equal(sample.breakdown.push.reportedHttpBodyBytes,0);
  }finally{stopSyncTrafficMeasurement();globalThis.fetch=prior;}
+});
+
+test('meter never invents compressed HTTP body size when header is absent or invalid',()=>{
+ beginSyncTrafficMeasurement(100);
+ for(const report of [{reportedHttpBodyBytes:-1,gzipEncoded:true},
+                      {reportedHttpBodyBytes:NaN,gzipEncoded:true},
+                      {reportedHttpBodyBytes:Infinity,gzipEncoded:true},
+                      {}]){
+  recordSyncTraffic({path:'pull',status:200,uploadedJsonBytes:0,
+    downloadedJsonBytes:200,...report});
+ }
+ const counts=readSyncTrafficMeasurement(200).totals;
+ assert.equal(counts.requests,4);
+ assert.equal(counts.downloadedJsonBytes,800);
+ assert.equal(counts.reportedHttpBodyBytes,0);
+ assert.equal(counts.responsesWithHttpBodyLength,0);
+ assert.equal(counts.gzipResponses,0);
+ stopSyncTrafficMeasurement(201);
 });
