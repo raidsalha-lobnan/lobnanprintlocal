@@ -1988,7 +1988,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                     );
                     const isDim = invItem
                       ? isSquareMeterUnit(invItem.unit, invItem.unitCalculationType)
-                      : isSquareMeterUnit(item.unit));
+                      : isSquareMeterUnit(item.unit);
 
                     return (
                     <tr key={`excel-it-${item.id || itIdx}-${itIdx}`} className="hover:bg-blue-50/50 transition-colors">
@@ -2964,7 +2964,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                                         );
                                         const isDim = invItem
                                           ? isSquareMeterUnit(invItem.unit, invItem.unitCalculationType)
-                                          : isSquareMeterUnit(item.unit));
+                                          : isSquareMeterUnit(item.unit);
 
                                         if (!isDim) {
                                           return (
