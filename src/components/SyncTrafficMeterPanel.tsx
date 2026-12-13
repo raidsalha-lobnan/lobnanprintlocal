@@ -54,8 +54,18 @@ export const SyncTrafficMeterPanel:React.FC=()=>{
     <div className="rounded bg-slate-100 p-2"><div>عدد الاتصالات</div><b>{sample.totals.requests}</b></div>
     <div className="rounded bg-slate-100 p-2"><div>اتصالات فاشلة</div><b>{sample.totals.errors}</b></div>
     <div className="rounded bg-slate-100 p-2"><div>JSON مرسل</div><b>{asKb(sample.totals.uploadedJsonBytes)}</b></div>
-    <div className="rounded bg-slate-100 p-2"><div>JSON مستلم</div><b>{asKb(sample.totals.downloadedJsonBytes)}</b></div>
+    <div className="rounded bg-slate-100 p-2"><div>JSON مستلم بعد فك الضغط</div><b>{asKb(sample.totals.downloadedJsonBytes)}</b></div>
    </div>
+   <p className="text-xs text-slate-700">
+    استجابات HTTP التي أبلغ الخادم عن حجمها:
+    {' '}{sample.totals.responsesWithHttpBodyLength}
+    {' '}من أصل{' '}{sample.totals.requests}
+    {' '}طلبًا؛ الحجم المُبلّغ:{' '}
+    <strong>{asKb(sample.totals.reportedHttpBodyBytes)}</strong>
+    {' '}؛ استجابات Gzip المبلغ عنها:
+    {' '}{sample.totals.gzipResponses}.
+    لا تُقارن الإجماليْن كتوفير دقيق إذا لم يتوفر Content-Length لكل الاستجابات.
+   </p>
    <div className="overflow-x-auto">
     <table className="w-full text-right text-xs border-collapse">
      <thead><tr className="border-b border-slate-300">
@@ -74,8 +84,9 @@ export const SyncTrafficMeterPanel:React.FC=()=>{
   </div>}
   <p className="text-xs text-slate-600">
    القياس اختياري ومحلي بالذاكرة، ويُصفّر عند إغلاق التبويب. الأرقام تمثل
-   حجم بيانات JSON غير المضغوطة، وليست فاتورة استهلاك الإنترنت؛ لا تتضمن
-   ترويسات HTTP أو TLS أو ضغط الشبكة، ولا اتصالات الصور أو Telegram أو OneDrive.
+   حجم JSON بعد فك ضغط الاستجابة. قد يتوفر حجم جسم HTTP الذي أبلغه
+   الخادم لبعض الطلبات فقط؛ وهو ليس استهلاك الإنترنت الفعلي ولا يشمل
+   ترويسات HTTP أو TLS أو الاتصالات الأخرى كالصور وTelegram وOneDrive.
    لا تُحفظ أسماء العملاء أو محتويات الفواتير أو رموز الدخول.
   </p>
  </section>;
