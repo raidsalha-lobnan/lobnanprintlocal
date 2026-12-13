@@ -174,7 +174,7 @@ class OneDrivePersonalReader {
   try{return await this.inflight;}finally{this.inflight=null;}
  }
  async graph(url){
-  const value=new URL(url,GRAPH);
+  const value=new URL(/^https:\/\//i.test(url)?url:GRAPH+(url.startsWith('/')?url:'/'+url));
   if(value.origin!=='https://graph.microsoft.com'||!value.pathname.startsWith('/v1.0/me/drive/'))
    throw safeError('ONEDRIVE_GRAPH_URL_REJECTED');
   return this.fetcher(value.toString(),{
