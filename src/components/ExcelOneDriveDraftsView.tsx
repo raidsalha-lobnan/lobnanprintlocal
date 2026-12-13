@@ -76,6 +76,7 @@ import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
 import { PosBottomPaymentConsole } from './pos/PosBottomPaymentConsole';
 import {OneDrivePersonalImportPanel} from './OneDrivePersonalImportPanel';
 import {OneDriveLocalImportPanel} from './OneDriveLocalImportPanel';
+import {createExcelDraftRepository} from '../services/excelDraftRepository';
 import {readExcelPreference,writeExcelPreference,EXCEL_QUOTA_WARNING}
   from '../services/excelStoragePreferences';
 import {requiresOneDriveSignIn} from '../services/oneDriveLinkFallback';
@@ -409,22 +410,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   // Keep both drafts and OneDrive import receipts outside Chromium's
   // LocalStorage quota on Windows. Never delete or migrate away the old value:
   // it remains a recovery copy for older installations.
-  type VaultSnapshot={
-    schema:1;revision:number;drafts:MultiItemDraftInvoice[];
-    ledger:ReturnType<typeof cleanOneDriveRegistry>;
-  };
-  type VaultApi={
-    excelDraftsLoad:()=>Promise<VaultSnapshot|null>;
-    excelDraftsSave:(snapshot:{expectedRevision:number;drafts:MultiItemDraftInvoice[];
-      ledger:ReturnType<typeof cleanOneDriveRegistry>})=>Promise<{revision:number}>;
-  };
-  const nativeVault=useRef<VaultApi|null>(
-    (globalThis as unknown as {electronAPI?:Partial<VaultApi>})
-      .electronAPI?.excelDraftsLoad&&
-    (globalThis as unknown as {electronAPI?:Partial<VaultApi>})
-      .electronAPI?.excelDraftsSave?
-    (globalThis as unknown as {electronAPI:VaultApi}).electronAPI:null
-  ).current;
+  const vault=useRef(createExcelDraftRepository()).current;
+  const vaultKind=vault.kind;
   const [vaultReady,setVaultReady]=useState(false);
   const [vaultProblem,setVaultProblem]=useState('');
   const vaultRevision=useRef(0);
@@ -441,8 +428,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           try{return cleanOneDriveRegistry(JSON.parse(localStorage.getItem(ONEDRIVE_REGISTRY_KEY)||'null'));}
           catch{return cleanOneDriveRegistry(null);}
         })();
-        if(nativeVault){
-          const existing=await nativeVault.excelDraftsLoad();
+        {
+          const existing=await vault.load();
           if(!mounted)return;
           if(existing){
             vaultRevision.current=existing.revision;
@@ -452,15 +439,13 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
             setDraftInvoices(existing.drafts);
           }else{
             // First-run snapshot, written before allowing imports or edits.
-            const migrated=await nativeVault.excelDraftsSave({
+            const migrated=await vault.save({
               expectedRevision:0,drafts:currentDraftsRef.current,ledger:existingLedger
             });
             vaultRevision.current=migrated.revision;
             vaultLedger.current=existingLedger;
             committedDraftsRef.current=currentDraftsRef.current;
           }
-        }else{
-          vaultLedger.current=existingLedger;
         }
         if(mounted)setVaultReady(true);
       }catch(err){
@@ -479,26 +464,21 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     ledger:ReturnType<typeof cleanOneDriveRegistry>=vaultLedger.current
   )=>{
     if(!vaultReady)throw Error('مخزن المسودات لم يكتمل تحميله بعد.');
-    if(nativeVault){
+    {
       const operation=vaultQueue.current.catch(()=>undefined).then(async()=>{
-        const done=await nativeVault.excelDraftsSave({
+        const done=await vault.save({
           expectedRevision:vaultRevision.current,drafts,ledger
         });
         vaultRevision.current=done.revision;
       });
       vaultQueue.current=operation;
       await operation;
-      // Legacy compatibility only. Quota failure cannot invalidate an
-      // already durable desktop snapshot.
+      // A legacy copy is a recovery aid only. Its quota can be full while
+      // the pinned desktop or IndexedDB commit is durable.
       try{localStorage.setItem(STORAGE_KEY_MULTI_DRAFTS,JSON.stringify(drafts));}
       catch{setQuotaNotice(EXCEL_QUOTA_WARNING);}
       try{localStorage.setItem(ONEDRIVE_REGISTRY_KEY,JSON.stringify(ledger));}
       catch{setQuotaNotice(EXCEL_QUOTA_WARNING);}
-    }else{
-      // Web mode currently has no native vault. Never announce a saved
-      // draft on failure, and preserve all existing browser data.
-      localStorage.setItem(STORAGE_KEY_MULTI_DRAFTS,JSON.stringify(drafts));
-      localStorage.setItem(ONEDRIVE_REGISTRY_KEY,JSON.stringify(ledger));
     }
     committedDraftsRef.current=drafts;
     vaultLedger.current=ledger;
@@ -559,13 +539,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         // In desktop mode the native vault is authoritative; loading old
         // LocalStorage here could resurrect approved invoices after quota
         // failures and replace newly transferred daily-entry drafts.
-        if(!nativeVault){
-          const saved=localStorage.getItem(STORAGE_KEY_MULTI_DRAFTS);
-          if(saved){
-            const parsed=JSON.parse(saved);
-            if(Array.isArray(parsed)&&parsed.length>0)setDraftInvoices(parsed);
-          }
-        }
+        // The same durable repository is authoritative in Electron and
+        // browsers. Never overwrite a newer queue with legacy LocalStorage.
         setViewMode('dedicated_invoice');
         setActiveDraftIndex(isNaN(targetIdx)?0:targetIdx);
       }
@@ -1745,12 +1720,18 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     <div className="w-full px-2 sm:px-4 py-2 sm:py-3 space-y-3 font-sans text-slate-800" dir="rtl">
       {quotaNotice&&
         <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-semibold text-amber-950">
-          {quotaNotice} مسودات نسخة ويندوز تُحفظ في مخزن مستقل عن LocalStorage.
+          {quotaNotice} المسودات تُحفظ في مخزن مستقل عن LocalStorage، بعد تأكيد الحفظ.
         </p>}
       {vaultProblem&&
         <p role="alert" className="rounded-xl border border-red-300 bg-red-50 p-3 text-xs font-bold text-red-900">
           {vaultProblem}
         </p>}
+      <div className="flex flex-wrap justify-between gap-2 text-[11px] text-slate-600 border rounded-lg px-3 py-2 bg-slate-50">
+        <span>مصدر حفظ المسودات الفعلي: <strong>{vaultKind==='desktop'?
+          'ملفات محلية مثبتة على ويندوز':'IndexedDB داخل المتصفح'}</strong></span>
+        <span>حالة المخزن: <strong>{vaultProblem?'تعذر الحفظ':vaultReady?'جاهز':'جار التحقق'}</strong></span>
+        <span>رقم مراجعة البيانات: {vaultRevision.current}</span>
+      </div>
       {/* 1. Header Banner & Action Bar */}
       <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
