@@ -109,12 +109,21 @@ export class SyncService {
     return this.withTx(client=>this.pushInTx(workspace,command,actorId,client));
   }
   // Internal only: must be called inside an open PostgreSQL transaction.
-  async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null,trustedCashierRevision=null,trustedMiniSale=false,trustedCashPartySeed=false,authorizedInitialPostingId=null,authorizedVoucherReversalId=null) {
+  async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null,trustedCashierRevision=null,trustedMiniSale=false,trustedCashPartySeed=false,authorizedInitialPostingId=null,authorizedVoucherReversalId=null,
+    authorizedVoucherReversalInvoiceId=null) {
     validateCommand(command,workspace,trustedInvoiceDeletion);
     if(authorizedInitialPostingId!==null &&
        (authorizedRevisionInvoiceId!==authorizedInitialPostingId||
         command.atomicInvoiceId!==authorizedInitialPostingId))
       throw new InputError('INVOICE_INITIAL_POSTING_SERVER_ONLY',403);
+    if(authorizedVoucherReversalInvoiceId!==null &&
+       (!authorizedVoucherReversalId||
+        !command.changes.some(c=>c.entity==='vouchers'&&
+          c.id===authorizedVoucherReversalId&&
+          c.value?.referenceInvoiceId===authorizedVoucherReversalInvoiceId&&
+          c.value?.status==='reversed'&&
+          c.value?.reversalCommandId===command.id)))
+      throw new InputError('VOUCHER_REVERSAL_LINKED_INVOICE_SERVER_ONLY',403);
     validateAtomicInvoicePosting(command,authorizedInitialPostingId);
     if(command.miniSaleSettlement===true&&trustedMiniSale!==true)throw new InputError('MINI_SALE_SETTLEMENT_REQUIRES_SERVER',403);
     const internalReceipt=c=>c?.entity==='vouchers'&&((trustedMiniSale===true&&command.miniSaleSettlement===true&&invoiceVoucherOrigin(c.value)==='sale'&&c.value.relatedDocId===command.atomicInvoiceId)||(authorizedRevisionInvoiceId&&invoiceVoucherOrigin(c.value)==='revision'&&c.value.relatedDocId===authorizedRevisionInvoiceId));
@@ -179,6 +188,10 @@ export class SyncService {
         const old=previous.rows[0]; const actual=old?Number(old.version):0;
         if(change.entity==='journalEntries'&&old?.value?.referenceType==='cheque')
           throw new InputError('CHEQUE_JOURNAL_SERVER_ONLY',403);
+        if(change.entity==='journalEntries'&&change.value?.referenceType==='voucher_reversal'&&
+           (authorizedVoucherReversalId!==change.value.referenceId||
+            change.id!=='je-voucher-reversal-'+authorizedVoucherReversalId))
+          throw new InputError('VOUCHER_REVERSAL_JOURNAL_SERVER_ONLY',403);
         if(change.entity==='accounts'&&['1135','1136','1137','2185','2186'].includes(old?.value?.code))
           throw new InputError('CHEQUE_SUSPENSE_ACCOUNT_SERVER_ONLY',403);
         if(change.entity==='vouchers'){
@@ -273,6 +286,12 @@ export class SyncService {
           if(priorChequeTransactions.some(t=>!proposedChequeTransactions.some(x=>x.id===t.id&&isDeepStrictEqual(x,t)))||
              proposedChequeTransactions.some(t=>!priorChequeTransactions.some(x=>x.id===t.id&&isDeepStrictEqual(x,t))))
             throw new InputError('CHEQUE_BANK_EVIDENCE_SERVER_ONLY',403);
+          if((val?.transactions||[]).some(t=>
+            t.referenceType==='voucher_reversal'&&
+            !(old?.value?.transactions||[]).some(prior=>prior.id===t.id)&&
+            (authorizedVoucherReversalId!==t.referenceId||
+             t.id!=='tx-voucher-reversal-'+authorizedVoucherReversalId)))
+            throw new InputError('VOUCHER_REVERSAL_TREASURY_SERVER_ONLY',403);
           val=preserveConfirmedPurchaseTransactionNumbers(old?.value,val);
           const revisionBefore=(old?.value?.transactions||[]).filter(t=>t.cashierRevisionId);
           const revisionAfter=(val?.transactions||[]).filter(t=>t.cashierRevisionId);
@@ -485,7 +504,9 @@ export class SyncService {
             if(official && val.invoiceNumber!==official) throw new InputError('OFFICIAL_NUMBER_IMMUTABLE');
             // Enforce immutable posted fields in the commit transaction too:
             // even trusted/internal writers cannot bypass the access-policy check.
-            if(authorizedRevisionInvoiceId===change.id && old?.value?.id===change.id &&
+            if((authorizedRevisionInvoiceId===change.id||
+                authorizedVoucherReversalInvoiceId===change.id) &&
+              old?.value?.id===change.id &&
               val?.invoiceNumber===old.value.invoiceNumber) {
               val={...val,id:old.value.id,invoiceNumber:old.value.invoiceNumber,
                 isOfficial:old.value.isOfficial===true,
