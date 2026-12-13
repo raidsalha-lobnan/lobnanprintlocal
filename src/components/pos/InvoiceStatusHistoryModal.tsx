@@ -76,7 +76,7 @@ export const InvoiceStatusHistoryModal: React.FC<InvoiceStatusHistoryModalProps>
         }
       ];
 
-  const handleSaveStatusChange = (e: React.FormEvent) => {
+  const handleSaveStatusChange = async (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedStatus === currentWf && !changeNote.trim()) {
       alert('الرجاء اختيار حالة جديدة أو كتابة ملاحظة لتسجيلها في سجل الفاتورة.');
