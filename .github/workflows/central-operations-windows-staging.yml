@@ -13,6 +13,8 @@ on:
       - 'src/sync-next/localDb.ts'
       - 'src/context/AccountingContext.tsx'
       - 'tests/business-command-bus*.test.ts'
+      - 'tests/central-financial-operations.test.ts'
+      - 'src/types/index.ts'
       - 'tests/central-ui-data-boundary.test.ts'
       - 'tests/sync-traffic-guard.test.ts'
       - 'src/sync-next/httpTransport.ts'
@@ -53,6 +55,10 @@ jobs:
           node --import tsx --test
           tests/business-command-bus.test.ts
           tests/business-command-bus-parity.test.ts
+          tests/central-financial-operations.test.ts
+          tests/pos-durable-revisions.test.ts
+          tests/recovered-draft-duplicate-guard.test.ts
+          tests/sales-awaiting-central-ack.test.ts
           tests/targeted-receipt-context-transport.test.ts
           src/utils/receiptAmendment.test.ts
           tests/central-ui-data-boundary.test.ts
