@@ -516,6 +516,13 @@ export function generateAccountStatement(params: {
     if (isTarget) {
       const vchNote = (vch as any).notes || vch.description;
       const workshopAdvanceLabel=workshopAdvanceStatementInfo(vch,printOrders,invoices);
+      // The A4 statement layout displays voucherNotes ahead of description:
+      // put the verified workshop-to-invoice label in BOTH fields, never as a
+      // second credit/debit row or an extra invoice payment.
+      const workshopReceiptNote=workshopAdvanceLabel
+        ? workshopAdvanceLabel.description+
+          (vchNote ? ' — '+String(vchNote) : '')
+        : vchNote;
       const treasuryCode = vch.treasuryAccountCode || vch.accountCode;
       const treasury = treasuries.find(t => t.accountCode === treasuryCode || t.id === treasuryCode);
       const treasuryName = String(treasury?.name || '').trim();
@@ -552,10 +559,9 @@ export function generateAccountStatement(params: {
           category: 'receipt',
           typeLabel: workshopAdvanceLabel?.typeLabel || 'سند قبض',
           description: workshopAdvanceLabel
-            ? workshopAdvanceLabel.description+
-              (vch.description ? ' — '+vch.description : '')
+            ? workshopReceiptNote
             : (vch.description || 'سند قبض وتحصيل دفعة من العميل'),
-          voucherNotes: vchNote,
+          voucherNotes: workshopReceiptNote,
           paymentNotes: vch.paymentNotes || vch.transferReference || '',
           paymentMethod: vch.paymentMethod,
           paymentMethodLabel,
