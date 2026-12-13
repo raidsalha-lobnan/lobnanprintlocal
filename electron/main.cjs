@@ -12,6 +12,7 @@ const {createDesktopUpdateService}=require('./update-manager.cjs');
 const {downloadDifferential}=require('./differential-update.cjs');
 const {OwnerGoogleDesktopGrant}=require('./google-drive-owner-native.cjs');
 const {OneDrivePersonalReader}=require('./onedrive-personal.cjs');
+const {requestPublicExcel}=require('./onedrive-public-share.cjs');
 const GOOGLE_DESKTOP_PUBLIC_CLIENT_ID=require('./owner-google-public-client.cjs');
 
 const API_ORIGIN='https://lobnan-api.shares.zrok.io';
@@ -448,6 +449,13 @@ function registerIpc(){
   Menu.buildFromTemplate(displayMenuItems()).popup({window:mainWindow});
   return true;
  });
+ // Public, anonymous OneDrive .xlsx sharing-link reader. No credentials
+ // or OneDrive write permissions; the endpoint accepts no arbitrary URLs.
+ ipcMain.handle('lobnan:onedrive-public-excel',async(event,url)=>{
+  trusted(event);
+  return requestPublicExcel(url);
+ });
+
  // OneDrive Personal: bounded read-only Microsoft Graph operations. OAuth
  // refresh tokens are encrypted on this Windows profile, never exposed to React.
  ipcMain.handle('lobnan:onedrive-personal-state',event=>{
