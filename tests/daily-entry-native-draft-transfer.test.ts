@@ -35,11 +35,11 @@ test('daily-entry transfer keeps native OneDrive receipts and existing drafts wh
 test('Daily entry only reports transfer success after native persistence, never overrides native with stale legacy drafts',()=>{
  const daily=fs.readFileSync(new URL('../src/components/DailyEntrySheetView.tsx',import.meta.url),'utf8');
  assert.match(daily,/const handleTransferToDrafts = async/);
- assert.match(daily,/await native\.excelDraftsSave/);
+ assert.match(daily,/await vault\.save/);
  assert.match(daily,/DAILY_ENTRY_DRAFT_TRANSFER_FAILED/);
- assert.match(daily,/if\(!Array\.isArray\(existingDrafts\)\)/);
+ assert.match(daily,/if\(!Array\.isArray\(value\)\)/);
  const excel=fs.readFileSync(new URL('../src/components/ExcelOneDriveDraftsView.tsx',import.meta.url),'utf8');
  assert.match(excel,/const shouldOpenDedicated=readExcelPreference/);
- assert.match(excel,/if\(!nativeVault\)/);
+ assert.match(excel,/const vault=useRef\(createExcelDraftRepository\(\)\)\.current/);
  assert.match(excel,/setViewMode\('dedicated_invoice'\)/);
 });

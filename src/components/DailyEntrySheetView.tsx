@@ -49,6 +49,7 @@ import {
   calculateDailyEntryTotals
 } from '../services/dailyEntryService';
 import { normalizeArabicText } from '../services/liveSheetService';
+import {createExcelDraftRepository} from '../services/excelDraftRepository';
 import {cleanOneDriveRegistry,ONEDRIVE_REGISTRY_KEY}
  from '../services/oneDriveDraftImport';
 import {writeExcelPreference} from '../services/excelStoragePreferences';
@@ -939,47 +940,29 @@ export const DailyEntrySheetView: React.FC = () => {
     // A full Chromium LocalStorage is not an excuse for announcing a
     // successful transfer without actually saving the new drafts.
     try {
-      type DraftSnapshot={
-        schema:1;revision:number;drafts:ReturnType<typeof convertDailyEntryRowsToDrafts>;
-        ledger:ReturnType<typeof cleanOneDriveRegistry>;
-      };
-      type VaultBridge={
-        excelDraftsLoad:()=>Promise<DraftSnapshot|null>;
-        excelDraftsSave:(request:{expectedRevision:number;
-          drafts:DraftSnapshot['drafts'];ledger:DraftSnapshot['ledger']
-        })=>Promise<{revision:number}>;
-      };
-      const native=(globalThis as unknown as {electronAPI?:Partial<VaultBridge>})
-        .electronAPI;
-      if(native?.excelDraftsLoad&&native.excelDraftsSave){
-        const existing=await native.excelDraftsLoad();
-        const prior=existing?.drafts||(()=>{
-          try{const saved=localStorage.getItem(STORAGE_KEY_MULTI_DRAFTS);
-           const draftList=saved?JSON.parse(saved):[];
-           if(!Array.isArray(draftList))throw Error('DRAFTS_NOT_ARRAY');
-           return draftList;
-          }catch(e){throw new Error('تعذّر قراءة المسودات القديمة؛ لم ننشئ طابورًا فارغًا: '+String(e));}
-        })();
-        const ledger=existing?.ledger||(()=>{
-          try{return cleanOneDriveRegistry(JSON.parse(localStorage.getItem(ONEDRIVE_REGISTRY_KEY)||'null'));}
-          catch(e){throw new Error('تعذّر قراءة سجل استيراد OneDrive القديم: '+String(e));}
-        })();
-        const combined=[...newDrafts,...prior.filter((d:any)=>!newDrafts.some(n=>n.id===d.id))];
-        await native.excelDraftsSave({
-          expectedRevision:existing?.revision||0,drafts:combined,ledger
-        });
-        // Best-effort compatibility for older browser consumers. Never wipe
-        // full localStorage and never let its quota negate the durable save.
-        try{localStorage.setItem(STORAGE_KEY_MULTI_DRAFTS,JSON.stringify(combined));}
-        catch(e){console.warn('EXCEL_DRAFT_LEGACY_STORAGE_FULL',e);}
-      }else{
-        const saved=localStorage.getItem(STORAGE_KEY_MULTI_DRAFTS);
-        const existingDrafts=saved?JSON.parse(saved):[];
-        if(!Array.isArray(existingDrafts))throw Error('INVALID_EXISTING_DRAFTS');
-        const combined=[...newDrafts,...existingDrafts.filter((d:any)=>
-          !newDrafts.some(n=>n.id===d.id))];
-        localStorage.setItem(STORAGE_KEY_MULTI_DRAFTS,JSON.stringify(combined));
-      }
+      const vault=createExcelDraftRepository();
+      const existing=await vault.load();
+      const prior=existing?.drafts||(()=>{
+        try{
+          const saved=localStorage.getItem(STORAGE_KEY_MULTI_DRAFTS);
+          const value=saved?JSON.parse(saved):[];
+          if(!Array.isArray(value))throw Error('DRAFTS_NOT_ARRAY');
+          return value;
+        }catch(e){throw new Error('تعذّر قراءة المسودات القديمة: '+String(e));}
+      })();
+      const ledger=existing?.ledger||(()=>{
+        try{return cleanOneDriveRegistry(
+          JSON.parse(localStorage.getItem(ONEDRIVE_REGISTRY_KEY)||'null')
+        );}catch(e){throw Error('تعذّر قراءة سجل OneDrive القديم: '+String(e));}
+      })();
+      const combined=[...newDrafts,...prior.filter((d:any)=>
+        !newDrafts.some(n=>n.id===d.id))];
+      await vault.save({
+        expectedRevision:existing?.revision||0,drafts:combined,ledger
+      });
+      // Do not throw if the old 5MB LocalStorage is already full.
+      try{localStorage.setItem(STORAGE_KEY_MULTI_DRAFTS,JSON.stringify(combined));}
+      catch(e){console.warn('EXCEL_DRAFT_LEGACY_STORAGE_FULL',e);}
       // Navigation preferences are not financial records and may use a
       // session-only fallback when localStorage is full.
       writeExcelPreference('accounting_drafts_open_dedicated','true');
