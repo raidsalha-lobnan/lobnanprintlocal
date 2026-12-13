@@ -5,6 +5,7 @@ import type {SyncTransport} from './coordinator';
 import type {SettingsReceiptProof,VerifiedSettingsReceipt} from './settingsPatch';
 import {secureLoginEnabled,getCurrentSessionToken,authHeaders} from '../services/secureAuth';
 import {fetchWithSyncDeadline,deadlineForSyncPath} from './requestDeadline';
+import {isSyncTrafficMeasurementActive,recordSyncTraffic} from './syncTrafficMeter';
 
 /**
  * In-memory server capability negotiated through the EXISTING lightweight
@@ -19,15 +20,35 @@ export class LocalHttpSyncTransport implements SyncTransport {
   private stopped=false;
   constructor(private url:string, private token:string, private workspaceId:string){}
   private async request<T>(path:string, options:RequestInit={}):Promise<T> {
-    const response=await fetchWithSyncDeadline(`${this.url}/api/v1/${path}`,{
-      ...options, headers:{...authHeaders(this.url,secureLoginEnabled()?getCurrentSessionToken():this.token),'Content-Type':'application/json',...options.headers},cache:'no-store'
-    },deadlineForSyncPath(path));
+    // In-memory measurement is OFF until explicitly started in the sync audit
+    // screen. No extra request, full-database download, device storage, queue
+    // or customer-identifying payload is created by this observer.
+    const measuring=isSyncTrafficMeasurementActive();
+    const uploadBytes=measuring&&typeof options.body==='string'
+      ?new TextEncoder().encode(options.body).byteLength:0;
+    const measure=(status:number,data?:unknown)=>{
+      if(!measuring)return;
+      let downloadedJsonBytes=0;
+      if(data!==undefined){
+        try{downloadedJsonBytes=new TextEncoder().encode(JSON.stringify(data)).byteLength;}
+        catch{/* Malformed response is counted as an error without payload bytes. */}
+      }
+      recordSyncTraffic({path,status,uploadedJsonBytes:uploadBytes,
+        downloadedJsonBytes});
+    };
+    let response:Response;
+    try{
+      response=await fetchWithSyncDeadline(`${this.url}/api/v1/${path}`,{
+        ...options, headers:{...authHeaders(this.url,secureLoginEnabled()?getCurrentSessionToken():this.token),'Content-Type':'application/json',...options.headers},cache:'no-store'
+      },deadlineForSyncPath(path));
+    }catch(error){measure(0);throw error;}
     // A tunnel/proxy can return HTML instead of JSON for HTTP 413.
     // Preserve that exact status so push() can choose chunked transport
     // rather than mislabeling the error as INVALID_SERVER_REPLY.
-    if(!response.ok&&response.status===413)throw new Error('LOCAL_SYNC_HTTP_413');
+    if(!response.ok&&response.status===413){measure(413);throw new Error('LOCAL_SYNC_HTTP_413');}
     let data:any;
-    try {data=await response.json();} catch {throw new Error('INVALID_SERVER_REPLY');}
+    try {data=await response.json();} catch {measure(response.status);throw new Error('INVALID_SERVER_REPLY');}
+    measure(response.status,data);
     if(!response.ok){
       if(response.status===409 && data.code==='VERSION_CONFLICT' && data.detail){
         const d=data.detail;
