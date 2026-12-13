@@ -231,6 +231,11 @@ export class SyncService {
       for(const change of command.changes) {
         const previous=await client.query('SELECT version,value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',[workspace,change.entity,change.id]);
         const old=previous.rows[0]; const actual=old?Number(old.version):0;
+        const verifiedWorkshopAllocation=verifiedWorkshopAllocationDelta(
+          change.entity,change.id,old?.value,change.value,
+          authorizedWorkshopAllocation);
+        if(authorizedWorkshopAllocation&&!verifiedWorkshopAllocation)
+          throw new InputError('WORKSHOP_ALLOCATION_UNVERIFIED_CHANGE',403);
         if(change.entity==='journalEntries'&&old?.value?.referenceType==='cheque')
           throw new InputError('CHEQUE_JOURNAL_SERVER_ONLY',403);
         if(change.entity==='journalEntries'&&change.value?.referenceType==='voucher_reversal'&&
@@ -252,7 +257,8 @@ export class SyncService {
           // generic browser snapshot must not remove its link to the job.
           if(actual>0&&old?.value?.workshopAdvanceVersion===1&&
              !isDeepStrictEqual(old.value,change.value)&&
-             authorizedVoucherReversalId!==change.id)
+             authorizedVoucherReversalId!==change.id&&
+             !verifiedWorkshopAllocation)
             throw new InputError('WORKSHOP_ADVANCE_VOUCHER_IMMUTABLE',409);
           // Committed voucher reversals are audit evidence. A generic sync
           // snapshot must never fabricate or undo a server reversal marker.
@@ -288,7 +294,9 @@ export class SyncService {
         if(['journalEntries','printOrders','debtClearings'].includes(change.entity))
           await forbidRetiredLegacyPrintResurrection(client,workspace,change,authorizedAccountTransferId);
         if(change.entity==='printOrders'){
-          assertPrintOrderAccountingIsolation(old?.value??null,change.value,change.id);
+          assertPrintOrderAccountingIsolation(old?.value??null,change.value,
+            change.id,verifiedWorkshopAllocation?{
+              allowInvoiceLink:authorizedWorkshopAllocation}:undefined);
           if(old?.value&&(change.value===null||
              (change.value?.status==='cancelled'&&old.value.status!=='cancelled'))){
             // A zero-amount workshop note may still have a separate verified
@@ -592,7 +600,8 @@ export class SyncService {
             // Enforce immutable posted fields in the commit transaction too:
             // even trusted/internal writers cannot bypass the access-policy check.
             if((authorizedRevisionInvoiceId===change.id||
-                authorizedVoucherReversalInvoiceId===change.id) &&
+                authorizedVoucherReversalInvoiceId===change.id||
+                (verifiedWorkshopAllocation&&change.entity==='invoices')) &&
               old?.value?.id===change.id &&
               val?.invoiceNumber===old.value.invoiceNumber) {
               val={...val,id:old.value.id,invoiceNumber:old.value.invoiceNumber,
@@ -612,7 +621,8 @@ export class SyncService {
           const posted=await client.query(
             "SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=$2 LIMIT 1",
             [workspace,change.id]);
-          if(posted.rows.length)throw new InputError('RECEIPT_FINANCIAL_AMEND_REQUIRES_SERVER_LEDGER_REVISION',409);
+          if(posted.rows.length&&!verifiedWorkshopAllocation)
+            throw new InputError('RECEIPT_FINANCIAL_AMEND_REQUIRES_SERVER_LEDGER_REVISION',409);
         }
         // Enforce selected CASH-#### on every newly posted financial document,
         // regardless of device/browser version. Cash is always CASH-1101;
