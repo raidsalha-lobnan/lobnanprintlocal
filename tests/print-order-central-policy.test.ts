@@ -22,7 +22,7 @@ test('workshop metadata changes preserve monetary data and invoice link',()=>{
  for(const changes of [
   {depositPaid:10},{totalPrice:100},{remainingBalance:100},{unitCost:25},
   {associatedInvoiceId:'inv-pos-1'},{orderNumber:'JOB-2026-9999'},
-  {id:'another-id'},{createdAt:'2027-12-13'}
+  {id:'another-id'},{createdAt:'2027-12-13'},{customerId:'different-customer'}
  ])assert.throws(()=>verifyPrintOrderMetadataPatch(sample,changes),
    /PRINT_ORDER_.*(?:ATOMIC_SERVER|IMMUTABLE|VERIFIED_WORKFLOW)/);
  assert.throws(()=>verifyPrintOrderMetadataPatch(
