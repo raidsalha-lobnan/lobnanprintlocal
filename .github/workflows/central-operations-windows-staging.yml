@@ -22,6 +22,7 @@ on:
       - 'src/types/index.ts'
       - 'tests/central-ui-data-boundary.test.ts'
       - 'tests/sync-traffic-guard.test.ts'
+      - 'tests/phase5-device-traffic-acceptance.test.ts'
       - 'src/sync-next/httpTransport.ts'
       - 'src/utils/receiptAmendment.ts'
       - 'src/utils/receiptAmendment.test.ts'
@@ -88,6 +89,7 @@ jobs:
           tests/multi-device-sync.test.ts
           tests/sync-regressions.test.ts
           tests/sync-traffic-guard.test.ts
+          tests/phase5-device-traffic-acceptance.test.ts
           tests/central-data-source-runtime.test.ts
           tests/local-repository-writer.test.ts
           tests/all-entity-durable-sync.test.ts
