@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { Invoice, InvoiceItem, PaymentMethod, Party, InventoryItem, TreasuryAccount, LineAttachment } from '../types';
 import { isSquareMeterUnit } from '../utils/unitsOfMeasure';
+import {splitWorkDescription,rankWorkNameCandidates,confidentlyMatched} from './smartExcelDraftParser';
 
 export interface DraftInvoiceItem {
   id: string;
@@ -20,6 +21,12 @@ export interface DraftInvoiceItem {
   imageThumbnail?: string; // الصورة المصغرة للبند
   hasDimensions?: boolean;
   rawCells?: (string | number)[];
+  /** Interpretation of free-text work entry, never a posting authorization. */
+  parsedFromDescription?:boolean;
+  sourceText?:string;
+  inheritedFromPrior?:boolean;
+  parseWarnings?:string[];
+  catalogCandidates?:Array<{id:string;name:string;score:number}>;
 }
 
 export interface MultiItemDraftInvoice {
@@ -47,6 +54,11 @@ export interface MultiItemDraftInvoice {
   rawHeaders?: string[];
   rawRowCells?: (string | number)[][];
   matchedPartyStatus?: 'exact' | 'sub' | 'fuzzy' | 'none';
+  originalCustomerName?:string;
+  customerMatchCandidates?:Array<{id:string;name:string;score:number}>;
+  /** Keep the source total separate until the lines reconcile; never spread it arbitrarily. */
+  sourceTotalAmount?:number;
+  sourceDescription?:string;
   matchedTreasuryStatus?: 'matched' | 'default';
 
   // Payment Console Fields
@@ -88,6 +100,7 @@ export interface SheetInvoiceRow {
   rawRowIndex?: number;
   rawHeaders?: string[];
   rawCells?: (string | number)[];
+  sourceDescription?:string;
 }
 
 export const DEFAULT_ONEDRIVE_SHEET_URL =
@@ -331,7 +344,10 @@ export function parseRawTableToDraftRows(rawMatrix: any[][]): SheetInvoiceRow[] 
     const rawNotesCol = (colMap.notes !== undefined ? String(row[colMap.notes] || '') : '').trim();
     const itemNotes = rawNotesCol === 'لم يدفع' ? '' : rawNotesCol;
 
-    const itemName = ''; // ترك اسم الصنف فارغاً دائماً عند الاستيراد ليتم تحديده يدويّاً
+    // Keep the full work description separate from payment notes; parse it later
+    // into suggested items without altering the Excel row or accounting data.
+    const sourceDescription=(colMap.item!==undefined?String(row[colMap.item]??''):'').trim();
+    const itemName = ''; // match the catalog only after separating each work item
     const itemCode = ''; // ترك كود الصنف فارغاً دائماً عند الاستيراد
 
     const parseNum = (val: any, fallback = 0): number => {
@@ -366,7 +382,11 @@ export function parseRawTableToDraftRows(rawMatrix: any[][]): SheetInvoiceRow[] 
 
     const rawPayment = (colMap.paymentMethod !== undefined ? String(row[colMap.paymentMethod] || '') : '').trim();
     let paymentMethod: PaymentMethod = 'cash';
-    if (rawPayment.includes('آجل') || rawPayment.includes('اجل') || rawPayment.includes('ذمم') || rawPayment.toLowerCase().includes('credit')) {
+    // In the actual OneDrive export the payment-status note may be the only
+    // indication of an unpaid sale. Never present "لم يدفع" as paid cash.
+    if (/^(?:لم يدفع|غير مدفوع|لم يتم الدفع)$/.test(rawNotesCol.trim())) {
+      paymentMethod = 'credit';
+    } else if (rawPayment.includes('آجل') || rawPayment.includes('اجل') || rawPayment.includes('ذمم') || rawPayment.toLowerCase().includes('credit')) {
       paymentMethod = 'credit';
     } else if (rawPayment.includes('بنك') || rawPayment.includes('تحويل') || rawPayment.includes('شيك') || rawPayment.toLowerCase().includes('bank')) {
       paymentMethod = 'bank_transfer';
@@ -378,6 +398,7 @@ export function parseRawTableToDraftRows(rawMatrix: any[][]): SheetInvoiceRow[] 
       customerName,
       itemName,
       itemCode,
+      sourceDescription:sourceDescription||undefined,
       length: length > 0 ? length : undefined,
       width: width > 0 ? width : undefined,
       count: count > 0 ? count : 1,
@@ -468,84 +489,63 @@ export function autoMatchDraftEntities(
   treasuries: TreasuryAccount[]
 ): MultiItemDraftInvoice {
   const updated: MultiItemDraftInvoice = { ...draft };
-  const rawCustTrim = (draft.customerName || '').trim();
+  const rawCustTrim = (draft.originalCustomerName || draft.customerName || '').trim();
   const rawCustNorm = normalizeArabicText(rawCustTrim);
-  
-  // Check if generic "زبون" / "نقدي" / "عميل" / "كاشير" -> auto match to cash customer
-  const isGenericCash = ['زبون', 'زبون عام', 'نقدي', 'عميل', 'كاشير', 'نقدا', 'زبون نقدي', 'عميل نقدي', 'زبون كاشير', 'كاش', 'مشتري'].includes(rawCustNorm);
+  const importedFromExcel=Boolean(draft.rawRowCells?.length);
+  updated.originalCustomerName=rawCustTrim;
+  const availableCustomers=parties.filter(p=>p.type==='customer'||p.type==='both');
+  const rankedCustomers=rankWorkNameCandidates(rawCustTrim,availableCustomers,4);
+  updated.customerMatchCandidates=rankedCustomers.map(p=>({id:p.id,name:p.name,score:p.score}));
 
-  if (isGenericCash) {
-    const defaultCashCust = parties.find(p => p.code === 'CUST-0001' || p.name.includes('نقدي') || p.name.includes('كاشير')) || {
-      id: 'pt-cust-1',
-      name: 'زبون نقدي'
-    };
-    updated.customerId = defaultCashCust.id;
-    updated.customerName = defaultCashCust.name || 'زبون نقدي';
-    updated.subCustomerName = '';
-    updated.matchedPartyStatus = 'exact';
-  } else {
-    // Normal party lookup
-    let matchedCustomer: Party | undefined;
-    let matchedSubCustomer: Party | undefined;
+  const isGenericCash=['زبون','زبون عام','نقدي','عميل','كاشير','نقدا','زبون نقدي',
+    'عميل نقدي','عميل كاشير نقدي','زبون كاشير','كاش','مشتري'].includes(rawCustNorm);
 
-    // Exact & normalized check on all parties
-    for (const p of parties) {
-      const pNorm = normalizeArabicText(p.name);
-      if (pNorm === rawCustNorm || p.code?.toLowerCase() === rawCustTrim.toLowerCase()) {
-        if (p.isSubCustomer) {
-          matchedSubCustomer = p;
-          if (p.parentPartyId) {
-            matchedCustomer = parties.find(parent => parent.id === p.parentPartyId);
-          }
-        } else {
-          matchedCustomer = p;
-        }
-        break;
+  if(isGenericCash){
+    const defaultCash=availableCustomers.find(p=>p.code==='CUST-0001')||
+      availableCustomers.find(p=>normalizeArabicText(p.name)==='زبون نقدي');
+    updated.customerId=defaultCash?.id||'pt-cust-1';
+    updated.customerName=defaultCash?.name||'زبون نقدي';
+    updated.subCustomerId=undefined;
+    updated.subCustomerName='';
+    updated.matchedPartyStatus='exact';
+  }else{
+    const exact=availableCustomers.find(p=>
+      normalizeArabicText(p.name)===rawCustNorm||
+      Boolean(p.code&&normalizeArabicText(p.code)===rawCustNorm));
+    const confirmed=exact||confidentlyMatched(rankedCustomers);
+    if(confirmed){
+      const matched=availableCustomers.find(p=>p.id===confirmed.id);
+      const parent=matched?.isSubCustomer&&matched.parentPartyId
+        ? availableCustomers.find(p=>p.id===matched.parentPartyId):undefined;
+      const customer=parent||(matched?.isSubCustomer?undefined:matched);
+      if(customer){
+        updated.customerId=customer.id;
+        updated.customerName=customer.name;
+        updated.customerPhone=customer.phone||draft.customerPhone;
+        updated.subCustomerId=matched?.isSubCustomer?matched.id:undefined;
+        updated.subCustomerName=matched?.isSubCustomer?matched.name:'';
+        updated.subCustomerPhone=matched?.isSubCustomer?matched.phone:undefined;
+        updated.matchedPartyStatus=matched?.isSubCustomer?'sub':exact?'exact':'fuzzy';
       }
     }
-
-    // If not exact match, try token substring matching
-    if (!matchedCustomer && !matchedSubCustomer && rawCustNorm.length >= 3) {
-      for (const p of parties) {
-        const pNorm = normalizeArabicText(p.name);
-        if (pNorm.includes(rawCustNorm) || rawCustNorm.includes(pNorm)) {
-          if (p.isSubCustomer) {
-            matchedSubCustomer = p;
-            if (p.parentPartyId) {
-              matchedCustomer = parties.find(parent => parent.id === p.parentPartyId);
-            }
-          } else {
-            matchedCustomer = p;
-          }
-          break;
-        }
+    if(!updated.matchedPartyStatus){
+      if(importedFromExcel){
+        // Never silently book a named customer's Excel work against the cash
+        // customer. Keep the raw name and ranked suggestions for review.
+        updated.customerId=undefined;
+        updated.customerName=rawCustTrim;
+        updated.subCustomerId=undefined;
+        updated.subCustomerName='';
+        updated.matchedPartyStatus='none';
+      }else{
+        // Legacy daily-entry behavior is unchanged in this Excel-specific step.
+        const cash=availableCustomers.find(p=>p.code==='CUST-0001');
+        updated.customerId=cash?.id||'pt-cust-1';
+        updated.customerName=cash?.name||'زبون نقدي';
+        updated.subCustomerId=undefined;
+        updated.subCustomerName='';
+        updated.matchedPartyStatus='exact';
       }
-    }
-
-    if (matchedCustomer) {
-      updated.customerId = matchedCustomer.id;
-      updated.customerName = matchedCustomer.name;
-      updated.customerPhone = matchedCustomer.phone || updated.customerPhone;
-      updated.matchedPartyStatus = matchedSubCustomer ? 'sub' : 'exact';
-      // Any non-cash customer: make sub-customer empty unless specifically matched with a real registered sub-customer
-      updated.subCustomerName = matchedSubCustomer ? matchedSubCustomer.name : '';
-    } else {
-      // If customer is not found / unmatched:
-      // USER REQUIREMENT: في المسودة كذلك عند الاستيراد ان لم يتطابق الاسم فقط اكتبه زبون نقدي واجعل الفرعي فارغ
-      const defaultCashCust = parties.find(p => p.code === 'CUST-0001' || p.name.includes('نقدي') || p.name.includes('كاشير')) || {
-        id: 'pt-cust-1',
-        name: 'زبون نقدي'
-      };
-      updated.customerId = defaultCashCust.id;
-      updated.customerName = defaultCashCust.name || 'زبون نقدي';
-      updated.subCustomerName = '';
-      updated.matchedPartyStatus = 'exact';
-    }
-
-    if (matchedSubCustomer) {
-      updated.subCustomerId = matchedSubCustomer.id;
-      updated.subCustomerName = matchedSubCustomer.name;
-      updated.subCustomerPhone = matchedSubCustomer.phone || updated.subCustomerPhone;
     }
   }
 
@@ -553,6 +553,33 @@ export function autoMatchDraftEntities(
   const expandedItems: DraftInvoiceItem[] = [];
 
   (updated.items || []).forEach(item => {
+    if(item.parsedFromDescription){
+      // An already separated work item must never be split again at newlines
+      // or matched against the whole free-text row.
+      const ranked=rankWorkNameCandidates(item.itemName,inventory,3);
+      const confident=confidentlyMatched(ranked);
+      const catalog=confident?inventory.find(p=>p.id===confident.id):undefined;
+      expandedItems.push({
+        ...item,
+        itemName:catalog?.name||item.itemName,
+        itemCode:catalog?.code||item.itemCode,
+        matchedInventoryId:catalog?.id,
+        matchedInventoryName:catalog?.name,
+        unit:catalog?.unit||item.unit,
+        catalogCandidates:ranked.map(p=>({id:p.id,name:p.name,score:p.score})),
+        // Catalog prices are suggestions, not evidence of the Excel sale price.
+        // Never create a financial amount from a name similarity guess.
+        unitPrice:item.unitPrice||0,
+        totalAmount:item.totalAmount||0,
+        parseWarnings:[
+          ...(item.parseWarnings||[]),
+          ...(!catalog&&!item.itemName?['الصنف غير محدد']:[]),
+          ...(!catalog&&item.itemName&&!item.sourceText?.includes('مواصلات')
+            ?['لم تُؤكد مطابقة بطاقة الصنف؛ راجع الاقتراحات']:[])
+        ]
+      });
+      return;
+    }
     const notesText = (item.notes || '').trim();
     
     // تقسيم ذكي إذا كانت الخانة تحتوي على أسطر متعددة من الإكسل
@@ -688,6 +715,38 @@ export function convertSingleRowsToMultiDrafts(
 
   let results: MultiItemDraftInvoice[] = [];
 
+  const rowItems=(r:SheetInvoiceRow):DraftInvoiceItem[]=>{
+    const extracted=r.sourceDescription?splitWorkDescription(r.sourceDescription):[];
+    if(extracted.length===0)return [{
+      id:`item-${r.id}`,itemName:r.itemName,itemCode:r.itemCode,
+      length:r.length,width:r.width,count:r.count,quantity:r.quantity,
+      unitPrice:r.unitPrice,totalAmount:r.totalAmount,notes:r.notes,rawCells:r.rawCells
+    }];
+    return extracted.map((part,idx)=>{
+      // The row total belongs to the single item only when the whole row
+      // contains exactly one work item. Multi-item totals remain unallocated.
+      const singlePrice=extracted.length===1&&r.totalAmount>0&&!part.totalAmount;
+      const amount=singlePrice?r.totalAmount:part.totalAmount||0;
+      const qty=part.quantity>0?part.quantity:1;
+      return {
+        id:`item-${r.id}-part-${idx}`,
+        itemName:part.itemName,itemCode:'',
+        count:part.count,quantity:qty,length:part.length,width:part.width,
+        unitPrice:singlePrice?Number((amount/qty).toFixed(4)):part.unitPrice||0,
+        totalAmount:amount,notes:part.sourceText,rawCells:r.rawCells,
+        sourceText:part.sourceText,parsedFromDescription:true,
+        inheritedFromPrior:part.inheritedName,
+        parseWarnings:[
+          ...part.warnings,
+          ...(singlePrice?['السعر محسوب من إجمالي الصف الوحيد؛ راجعه قبل الاعتماد']:[])
+        ]
+      };
+    });
+  };
+  const rowTotal=(r:SheetInvoiceRow,items:DraftInvoiceItem[])=>r.sourceDescription
+    ? Number(items.reduce((sum,it)=>sum+(Number(it.totalAmount)||0),0).toFixed(2))
+    : r.totalAmount;
+
   if (!groupByCustomer) {
     results = rows.map((r, idx) => ({
       id: r.id || `mdraft-${Date.now()}-${idx}`,
@@ -695,27 +754,15 @@ export function convertSingleRowsToMultiDrafts(
       customerName: r.customerName,
       paymentMethod: r.paymentMethod,
       notes: r.notes,
-      totalAmount: r.totalAmount,
+      sourceDescription:r.sourceDescription,
+      sourceTotalAmount:r.sourceDescription?r.totalAmount:undefined,
+      totalAmount: rowTotal(r,rowItems(r)),
       selected: r.selected !== false,
       isApproved: false,
       rawRowIndices: r.rawRowIndex !== undefined ? [r.rawRowIndex] : [idx],
       rawHeaders: r.rawHeaders,
       rawRowCells: r.rawCells ? [r.rawCells] : undefined,
-      items: [
-        {
-          id: `item-${r.id || idx}`,
-          itemName: r.itemName,
-          itemCode: r.itemCode,
-          length: r.length,
-          width: r.width,
-          count: r.count,
-          quantity: r.quantity,
-          unitPrice: r.unitPrice,
-          totalAmount: r.totalAmount,
-          notes: r.notes,
-          rawCells: r.rawCells
-        }
-      ]
+      items: rowItems(r)
     }));
   } else {
     // Group by customerName + date + paymentMethod
@@ -724,19 +771,8 @@ export function convertSingleRowsToMultiDrafts(
     rows.forEach((r, idx) => {
       const rowDate = parseAnyDate(r.date);
       const key = `${(r.customerName || '').trim().toLowerCase()}_${rowDate}_${r.paymentMethod}`;
-      const item: DraftInvoiceItem = {
-        id: `item-${r.id || idx}`,
-        itemName: r.itemName,
-        itemCode: r.itemCode,
-        length: r.length,
-        width: r.width,
-        count: r.count,
-        quantity: r.quantity,
-        unitPrice: r.unitPrice,
-        totalAmount: r.totalAmount,
-        notes: r.notes,
-        rawCells: r.rawCells
-      };
+      const parsedItems=rowItems(r);
+      const parsedTotal=rowTotal(r,parsedItems);
 
       if (!groups.has(key)) {
         groups.set(key, {
@@ -745,18 +781,21 @@ export function convertSingleRowsToMultiDrafts(
           customerName: r.customerName,
           paymentMethod: r.paymentMethod,
           notes: r.notes,
-          totalAmount: r.totalAmount,
+          totalAmount: parsedTotal,
+          sourceTotalAmount:r.sourceDescription?r.totalAmount:undefined,
+          sourceDescription:r.sourceDescription,
           selected: true,
           isApproved: false,
           rawRowIndices: r.rawRowIndex !== undefined ? [r.rawRowIndex] : [idx],
           rawHeaders: r.rawHeaders,
           rawRowCells: r.rawCells ? [r.rawCells] : [],
-          items: [item]
+          items: parsedItems
         });
       } else {
         const existing = groups.get(key)!;
-        existing.items.push(item);
-        existing.totalAmount = Number((existing.totalAmount + r.totalAmount).toFixed(2));
+        existing.items.push(...parsedItems);
+        existing.totalAmount = Number((existing.totalAmount + parsedTotal).toFixed(2));
+        if(r.sourceDescription)existing.sourceTotalAmount=Number(((existing.sourceTotalAmount||0)+r.totalAmount).toFixed(2));
         if (r.rawRowIndex !== undefined) {
           existing.rawRowIndices = existing.rawRowIndices || [];
           existing.rawRowIndices.push(r.rawRowIndex);
