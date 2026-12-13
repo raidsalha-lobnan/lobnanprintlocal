@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {LocalHttpSyncTransport} from '../src/sync-next/httpTransport';
 import {
  beginSyncTrafficMeasurement,stopSyncTrafficMeasurement,
  readSyncTrafficMeasurement,recordSyncTraffic,syncTrafficKind,
@@ -78,4 +79,48 @@ test('the meter only observes EXISTING HTTP traffic, never issues its own fetch 
  assert.match(transport,/recordSyncTraffic\(/);
  assert.match(transport,/await fetchWithSyncDeadline/);
  assert.match(transport,/await response\.json\(\)/);
+});
+
+test('real LocalHttpSyncTransport observes its EXISTING HEAD and PUSH requests only',async()=>{
+ const prior=globalThis.fetch,paths:string[]=[];
+ const headReply={sequence:7};
+ const pushReply={commandId:'cmd-test',changes:[]};
+ globalThis.fetch=(async(input,init)=>{
+  const endpoint=new URL(String(input)).pathname;
+  paths.push(endpoint);
+  if(endpoint==='/api/v1/head')
+   return new Response(JSON.stringify(headReply),{status:200,
+    headers:{'Content-Type':'application/json'}});
+  if(endpoint==='/api/v1/push'){
+   assert.equal(init?.method,'POST');
+   assert.equal(JSON.parse(String(init?.body)).id,'cmd-test');
+   return new Response(JSON.stringify(pushReply),{status:200,
+    headers:{'Content-Type':'application/json'}});
+  }
+  throw Error('unexpected extra network request: '+endpoint);
+ }) as typeof fetch;
+ try{
+  beginSyncTrafficMeasurement(10_000);
+  const remote=new LocalHttpSyncTransport('https://example.invalid',
+   'test-token','lobnan_main');
+  assert.equal(await remote.head(),7);
+  const command={
+   id:'cmd-test',workspaceId:'lobnan_main',createdAt:1,attempts:0,
+   retryAt:0,status:'pending' as const,
+   changes:[{entity:'settings' as const,id:'sample',expectedVersion:0,
+     value:{id:'sample',measurement:'no personal data'}}]
+  };
+  assert.equal((await remote.push(command)).commandId,'cmd-test');
+  const sample=readSyncTrafficMeasurement(11_000);
+  assert.deepEqual(paths,['/api/v1/head','/api/v1/push']);
+  assert.equal(sample.totals.requests,2);
+  assert.equal(sample.breakdown.head.requests,1);
+  assert.equal(sample.breakdown.push.requests,1);
+  assert.equal(sample.totals.errors,0);
+  assert.equal(sample.totals.uploadedJsonBytes,
+   new TextEncoder().encode(JSON.stringify(command)).byteLength);
+  assert.equal(sample.totals.downloadedJsonBytes,
+   new TextEncoder().encode(JSON.stringify(headReply)).byteLength+
+   new TextEncoder().encode(JSON.stringify(pushReply)).byteLength);
+ }finally{stopSyncTrafficMeasurement();globalThis.fetch=prior;}
 });
