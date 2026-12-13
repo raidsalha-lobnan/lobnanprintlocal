@@ -28,7 +28,7 @@ test('one read-only SQL snapshot returns aggregate readiness and bounded 200-eve
  });
  assert.equal(report.traffic.averageEventBytes,5000);
  assert.equal(report.traffic.financialRecordBytes,130000);
- assert.deepEqual(queries.map(q=>q.sql.trim().split(' ')[0]),
+ assert.deepEqual(queries.map(q=>q.sql.trim().split(/\s+/)[0]),
   ['BEGIN','SELECT','SELECT','COMMIT','RELEASE']);
  assert.match(queries[0].sql,/READ ONLY/);
  assert.match(queries[2].sql,/LIMIT 200/);
