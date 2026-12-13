@@ -143,6 +143,9 @@ test('REAL PostgreSQL: apply one prior workshop cash receipt to original posted 
     reversalRequest,'u1',access),
     /VOUCHER_REVERSAL_SPECIAL_SETTLEMENT_REVIEW_REQUIRED/,
     'generic voucher reversal must never bypass workshop proof');
+  await assert.rejects(reverseStandaloneVoucher(service,workspace,
+    {...reversalRequest,workshopOrderId:'wrong-job'},'u1',access,
+    {allowWorkshopAdvance:true}),/WORKSHOP_ADVANCE_REVERSAL_ORDER_MISMATCH/);
   const reversed=await reverseStandaloneVoucher(service,workspace,
     reversalRequest,'u1',access,{allowWorkshopAdvance:true});
   assert.deepEqual(await reverseStandaloneVoucher(service,workspace,
