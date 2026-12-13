@@ -382,7 +382,11 @@ export function parseRawTableToDraftRows(rawMatrix: any[][]): SheetInvoiceRow[] 
 
     const rawPayment = (colMap.paymentMethod !== undefined ? String(row[colMap.paymentMethod] || '') : '').trim();
     let paymentMethod: PaymentMethod = 'cash';
-    if (rawPayment.includes('آجل') || rawPayment.includes('اجل') || rawPayment.includes('ذمم') || rawPayment.toLowerCase().includes('credit')) {
+    // In the actual OneDrive export the payment-status note may be the only
+    // indication of an unpaid sale. Never present "لم يدفع" as paid cash.
+    if (/^(?:لم يدفع|غير مدفوع|لم يتم الدفع)$/.test(rawNotesCol.trim())) {
+      paymentMethod = 'credit';
+    } else if (rawPayment.includes('آجل') || rawPayment.includes('اجل') || rawPayment.includes('ذمم') || rawPayment.toLowerCase().includes('credit')) {
       paymentMethod = 'credit';
     } else if (rawPayment.includes('بنك') || rawPayment.includes('تحويل') || rawPayment.includes('شيك') || rawPayment.toLowerCase().includes('bank')) {
       paymentMethod = 'bank_transfer';
