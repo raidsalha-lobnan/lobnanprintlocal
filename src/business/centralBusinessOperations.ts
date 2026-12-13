@@ -57,13 +57,11 @@ export class CentralBusinessOperations {
     if(!invoiceId||proposed?.id!==invoiceId||
        !Number.isSafeInteger(expectedVersion)||expectedVersion<1)
       throw new Error('CENTRAL_INVOICE_REVISION_IDENTITY_INVALID');
-    if(await this.repository.hasUnresolvedRecordWrites('invoices',invoiceId))
-      throw new Error('INVOICE_HAS_PENDING_LOCAL_CHANGES_REVIEW_FIRST');
+    // LocalSyncDb.enqueue locks the confirmed invoice row, verifies its
+    // exact version AND refuses any pending edit inside the SAME durable
+    // IndexedDB transaction. A separate pre-read here would increase local
+    // I/O and could be stale before the final enqueue.
     const local=this.repository.getLocalDb();
-    const confirmed=await local.confirmedInvoice(invoiceId);
-    if(!confirmed?.value||confirmed.version!==expectedVersion||
-       confirmed.value.invoiceNumber!==proposed.invoiceNumber)
-      throw new Error('INVOICE_CONCURRENT_MODIFICATION_REOPEN');
     const command=await local.enqueue([{
       entity:'invoices',id:invoiceId,
       value:proposed as unknown as JsonObject
