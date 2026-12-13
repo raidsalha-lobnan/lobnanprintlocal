@@ -54,6 +54,7 @@ export function planStandaloneVoucherReversal({
     !/^CASH-\d{4,}$/.test(String(voucher.treasuryAccountCode||''))||
     (voucher.paymentMethod==='cash')!==(voucher.treasuryAccountCode==='CASH-1101')||
     voucher.relatedDocId||voucher.relatedDocType||
+    voucher.workshopOrderId||voucher.workshopAdvanceVersion||
     voucher.subCustomerId||voucher.expensePaymentOrigin||
     voucher.fxLinkedReceiptVersion||voucher.fxLinkedPaymentVersion||
     voucher.receivableReliefBase!==undefined||voucher.payableReliefBase!==undefined||
