@@ -1,5 +1,6 @@
 import {InputError,validateJournal,validId} from './sync-domain.mjs';
 import {nativeBalances} from './treasury-currency-book.compiled.mjs';
+import {planLinkedCustomerReceiptReversal} from './linked-receipt-reversal.mjs';
 
 const fail=(code,status=409)=>{throw new InputError(code,status)};
 const cents=(value)=>{
@@ -35,6 +36,7 @@ export function voucherReversalCommandId(voucherId){
  */
 export function planStandaloneVoucherReversal({
  voucherRow,journalRows,treasuryRows,partyRow,accountRows,
+ invoiceRow=null,linkedReceiptRows=[],
  actorId,reason,now,expectedVersion
 }){
  const voucher=voucherRow?.value;
@@ -51,7 +53,7 @@ export function planStandaloneVoucherReversal({
     !['cash','bank_transfer'].includes(voucher.paymentMethod)||
     !/^CASH-\d{4,}$/.test(String(voucher.treasuryAccountCode||''))||
     (voucher.paymentMethod==='cash')!==(voucher.treasuryAccountCode==='CASH-1101')||
-    voucher.relatedDocId||voucher.relatedDocType||voucher.referenceInvoiceId||
+    voucher.relatedDocId||voucher.relatedDocType||
     voucher.subCustomerId||voucher.expensePaymentOrigin||
     voucher.fxLinkedReceiptVersion||voucher.fxLinkedPaymentVersion||
     voucher.receivableReliefBase!==undefined||voucher.payableReliefBase!==undefined||
@@ -167,7 +169,11 @@ export function planStandaloneVoucherReversal({
  const voucherNext={...voucher,status:'reversed',reversedAt:now,
    reversedBy:actorId,reversalCommandId:commandId,
    reversalExpectedVersion:expectedVersion,reversalReason:reason.trim()};
+ const invoiceEffect=voucher.referenceInvoiceId
+   ?planLinkedCustomerReceiptReversal(voucher,invoiceRow,linkedReceiptRows)
+   :null;
  return {id:commandId,changes:[
+   ...(invoiceEffect?[invoiceEffect]:[]),
    versioned(voucherRow,'vouchers',voucherNext),
    {entity:'journalEntries',id:reversalJournal.id,
      expectedVersion:0,value:reversalJournal},
@@ -252,15 +258,43 @@ export async function reverseStandaloneVoucher(service,workspace,request,actorId
      if(rows.some(row=>!access.canRead(entity,row.value,row.record_id)))
        fail('VOUCHER_REVERSAL_LINKED_RECORD_PERMISSION_DENIED',403);
    }
+   let invoiceRow=null,linkedReceiptRows=[];
+   if(voucher.referenceInvoiceId){
+     if(voucher.type!=='receipt')
+       fail('LINKED_RECEIPT_REVERSAL_SPECIAL_SETTLEMENT_REVIEW');
+     const invoiceRows=(await client.query(
+       "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='invoices' AND record_id=$2 FOR UPDATE",
+       [workspace,voucher.referenceInvoiceId])).rows;
+     if(invoiceRows.length!==1||!invoiceRows[0].value)
+       fail('LINKED_RECEIPT_REVERSAL_INVOICE_NOT_FOUND');
+     invoiceRow=invoiceRows[0];
+     if(!access.canRead('invoices',invoiceRow.value,invoiceRow.record_id))
+       fail('LINKED_RECEIPT_REVERSAL_PERMISSION_DENIED',403);
+     linkedReceiptRows=(await client.query(
+       "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND value->>'referenceInvoiceId'=$2 AND value IS NOT NULL",
+       [workspace,voucher.referenceInvoiceId])).rows;
+     // Do not reverse a receipt across later invoice corrections or returns.
+     const conflicting=await client.query(
+       "SELECT entity,record_id FROM sync_records WHERE workspace=$1 AND value IS NOT NULL AND ((entity='journalEntries' AND value->>'referenceId'=$2 AND value->>'referenceType'='invoice_correction') OR (entity='salesReturns' AND (value->>'invoiceId'=$2 OR value->>'sourceInvoiceId'=$2 OR value->>'originalInvoiceId'=$2))) LIMIT 1",
+       [workspace,voucher.referenceInvoiceId]);
+     if(conflicting.rows.length)fail('LINKED_RECEIPT_REVERSAL_INVOICE_CORRECTION_REVIEW');
+     const sale=(await client.query(
+       "SELECT record_id FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=$2 AND value->>'referenceType'='pos_invoice'",
+       [workspace,voucher.referenceInvoiceId])).rows;
+     if(sale.length!==1)
+       fail('LINKED_RECEIPT_REVERSAL_SALE_JOURNAL_UNPROVEN');
+   }
    const plan=planStandaloneVoucherReversal({
      voucherRow,journalRows,treasuryRows,
+     invoiceRow,linkedReceiptRows,
      partyRow:partyRows.length===1?partyRows[0]:null,
      accountRows,actorId,reason,now:new Date().toISOString(),
      expectedVersion
    });
    const command={id:plan.id,workspaceId:workspace,changes:plan.changes};
    const receipt=await service.pushInTx(workspace,command,actorId,client,
-     null,false,null,null,null,false,false,null,id);
+     null,false,null,null,null,false,false,null,id,
+     voucher.referenceInvoiceId||null);
    const acknowledged=receipt.changes?.find(c=>
      c.entity==='vouchers'&&c.id===id)?.value;
    if(receipt.commandId!==commandId||
