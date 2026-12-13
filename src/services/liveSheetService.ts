@@ -485,84 +485,63 @@ export function autoMatchDraftEntities(
   treasuries: TreasuryAccount[]
 ): MultiItemDraftInvoice {
   const updated: MultiItemDraftInvoice = { ...draft };
-  const rawCustTrim = (draft.customerName || '').trim();
+  const rawCustTrim = (draft.originalCustomerName || draft.customerName || '').trim();
   const rawCustNorm = normalizeArabicText(rawCustTrim);
-  
-  // Check if generic "زبون" / "نقدي" / "عميل" / "كاشير" -> auto match to cash customer
-  const isGenericCash = ['زبون', 'زبون عام', 'نقدي', 'عميل', 'كاشير', 'نقدا', 'زبون نقدي', 'عميل نقدي', 'زبون كاشير', 'كاش', 'مشتري'].includes(rawCustNorm);
+  const importedFromExcel=Boolean(draft.rawRowCells?.length);
+  updated.originalCustomerName=rawCustTrim;
+  const availableCustomers=parties.filter(p=>p.type==='customer'||p.type==='both');
+  const rankedCustomers=rankWorkNameCandidates(rawCustTrim,availableCustomers,4);
+  updated.customerMatchCandidates=rankedCustomers.map(p=>({id:p.id,name:p.name,score:p.score}));
 
-  if (isGenericCash) {
-    const defaultCashCust = parties.find(p => p.code === 'CUST-0001' || p.name.includes('نقدي') || p.name.includes('كاشير')) || {
-      id: 'pt-cust-1',
-      name: 'زبون نقدي'
-    };
-    updated.customerId = defaultCashCust.id;
-    updated.customerName = defaultCashCust.name || 'زبون نقدي';
-    updated.subCustomerName = '';
-    updated.matchedPartyStatus = 'exact';
-  } else {
-    // Normal party lookup
-    let matchedCustomer: Party | undefined;
-    let matchedSubCustomer: Party | undefined;
+  const isGenericCash=['زبون','زبون عام','نقدي','عميل','كاشير','نقدا','زبون نقدي',
+    'عميل نقدي','عميل كاشير نقدي','زبون كاشير','كاش','مشتري'].includes(rawCustNorm);
 
-    // Exact & normalized check on all parties
-    for (const p of parties) {
-      const pNorm = normalizeArabicText(p.name);
-      if (pNorm === rawCustNorm || p.code?.toLowerCase() === rawCustTrim.toLowerCase()) {
-        if (p.isSubCustomer) {
-          matchedSubCustomer = p;
-          if (p.parentPartyId) {
-            matchedCustomer = parties.find(parent => parent.id === p.parentPartyId);
-          }
-        } else {
-          matchedCustomer = p;
-        }
-        break;
+  if(isGenericCash){
+    const defaultCash=availableCustomers.find(p=>p.code==='CUST-0001')||
+      availableCustomers.find(p=>normalizeArabicText(p.name)==='زبون نقدي');
+    updated.customerId=defaultCash?.id||'pt-cust-1';
+    updated.customerName=defaultCash?.name||'زبون نقدي';
+    updated.subCustomerId=undefined;
+    updated.subCustomerName='';
+    updated.matchedPartyStatus='exact';
+  }else{
+    const exact=availableCustomers.find(p=>
+      normalizeArabicText(p.name)===rawCustNorm||
+      Boolean(p.code&&normalizeArabicText(p.code)===rawCustNorm));
+    const confirmed=exact||confidentlyMatched(rankedCustomers);
+    if(confirmed){
+      const matched=availableCustomers.find(p=>p.id===confirmed.id);
+      const parent=matched?.isSubCustomer&&matched.parentPartyId
+        ? availableCustomers.find(p=>p.id===matched.parentPartyId):undefined;
+      const customer=parent||(matched?.isSubCustomer?undefined:matched);
+      if(customer){
+        updated.customerId=customer.id;
+        updated.customerName=customer.name;
+        updated.customerPhone=customer.phone||draft.customerPhone;
+        updated.subCustomerId=matched?.isSubCustomer?matched.id:undefined;
+        updated.subCustomerName=matched?.isSubCustomer?matched.name:'';
+        updated.subCustomerPhone=matched?.isSubCustomer?matched.phone:undefined;
+        updated.matchedPartyStatus=matched?.isSubCustomer?'sub':exact?'exact':'fuzzy';
       }
     }
-
-    // If not exact match, try token substring matching
-    if (!matchedCustomer && !matchedSubCustomer && rawCustNorm.length >= 3) {
-      for (const p of parties) {
-        const pNorm = normalizeArabicText(p.name);
-        if (pNorm.includes(rawCustNorm) || rawCustNorm.includes(pNorm)) {
-          if (p.isSubCustomer) {
-            matchedSubCustomer = p;
-            if (p.parentPartyId) {
-              matchedCustomer = parties.find(parent => parent.id === p.parentPartyId);
-            }
-          } else {
-            matchedCustomer = p;
-          }
-          break;
-        }
+    if(!updated.matchedPartyStatus){
+      if(importedFromExcel){
+        // Never silently book a named customer's Excel work against the cash
+        // customer. Keep the raw name and ranked suggestions for review.
+        updated.customerId=undefined;
+        updated.customerName=rawCustTrim;
+        updated.subCustomerId=undefined;
+        updated.subCustomerName='';
+        updated.matchedPartyStatus='none';
+      }else{
+        // Legacy daily-entry behavior is unchanged in this Excel-specific step.
+        const cash=availableCustomers.find(p=>p.code==='CUST-0001');
+        updated.customerId=cash?.id||'pt-cust-1';
+        updated.customerName=cash?.name||'زبون نقدي';
+        updated.subCustomerId=undefined;
+        updated.subCustomerName='';
+        updated.matchedPartyStatus='exact';
       }
-    }
-
-    if (matchedCustomer) {
-      updated.customerId = matchedCustomer.id;
-      updated.customerName = matchedCustomer.name;
-      updated.customerPhone = matchedCustomer.phone || updated.customerPhone;
-      updated.matchedPartyStatus = matchedSubCustomer ? 'sub' : 'exact';
-      // Any non-cash customer: make sub-customer empty unless specifically matched with a real registered sub-customer
-      updated.subCustomerName = matchedSubCustomer ? matchedSubCustomer.name : '';
-    } else {
-      // If customer is not found / unmatched:
-      // USER REQUIREMENT: في المسودة كذلك عند الاستيراد ان لم يتطابق الاسم فقط اكتبه زبون نقدي واجعل الفرعي فارغ
-      const defaultCashCust = parties.find(p => p.code === 'CUST-0001' || p.name.includes('نقدي') || p.name.includes('كاشير')) || {
-        id: 'pt-cust-1',
-        name: 'زبون نقدي'
-      };
-      updated.customerId = defaultCashCust.id;
-      updated.customerName = defaultCashCust.name || 'زبون نقدي';
-      updated.subCustomerName = '';
-      updated.matchedPartyStatus = 'exact';
-    }
-
-    if (matchedSubCustomer) {
-      updated.subCustomerId = matchedSubCustomer.id;
-      updated.subCustomerName = matchedSubCustomer.name;
-      updated.subCustomerPhone = matchedSubCustomer.phone || updated.subCustomerPhone;
     }
   }
 
@@ -570,6 +549,33 @@ export function autoMatchDraftEntities(
   const expandedItems: DraftInvoiceItem[] = [];
 
   (updated.items || []).forEach(item => {
+    if(item.parsedFromDescription){
+      // An already separated work item must never be split again at newlines
+      // or matched against the whole free-text row.
+      const ranked=rankWorkNameCandidates(item.itemName,inventory,3);
+      const confident=confidentlyMatched(ranked);
+      const catalog=confident?inventory.find(p=>p.id===confident.id):undefined;
+      expandedItems.push({
+        ...item,
+        itemName:catalog?.name||item.itemName,
+        itemCode:catalog?.code||item.itemCode,
+        matchedInventoryId:catalog?.id,
+        matchedInventoryName:catalog?.name,
+        unit:catalog?.unit||item.unit,
+        catalogCandidates:ranked.map(p=>({id:p.id,name:p.name,score:p.score})),
+        // Catalog prices are suggestions, not evidence of the Excel sale price.
+        // Never create a financial amount from a name similarity guess.
+        unitPrice:item.unitPrice||0,
+        totalAmount:item.totalAmount||0,
+        parseWarnings:[
+          ...(item.parseWarnings||[]),
+          ...(!catalog&&!item.itemName?['الصنف غير محدد']:[]),
+          ...(!catalog&&item.itemName&&!item.sourceText?.includes('مواصلات')
+            ?['لم تُؤكد مطابقة بطاقة الصنف؛ راجع الاقتراحات']:[])
+        ]
+      });
+      return;
+    }
     const notesText = (item.notes || '').trim();
     
     // تقسيم ذكي إذا كانت الخانة تحتوي على أسطر متعددة من الإكسل
