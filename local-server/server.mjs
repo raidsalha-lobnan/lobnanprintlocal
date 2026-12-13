@@ -826,7 +826,7 @@ const srv=http.createServer(async(req,res)=>{
         throw new InputError('INVALID_SETTINGS_VERSION',400);
       const current=await currentWorkspaceSettings(pool,workspace,access,
         {id:knownId,version:knownVersion});
-      return json(res,200,current,cors);
+      return await sendSyncTransportJson(res,200,current,cors,req,{enabled:SYNC_GZIP_READS});
     }
     if(req.method==='GET' && url.pathname==='/api/v1/bootstrap'){
       const snapshot=await service.bootstrap(workspace);
@@ -882,7 +882,7 @@ const srv=http.createServer(async(req,res)=>{
         throw new InputError('INVOICE_NOT_VISIBLE_IN_POSTGRES_SNAPSHOT',404);
       const row={key:'invoices:'+id,entity:'invoices',id,
         version:Number(result.rows[0].version),value};
-      return json(res,200,{record:safeSnapshot({records:[row]},access).records[0]},cors);
+      return await sendSyncTransportJson(res,200,{record:safeSnapshot({records:[row]},access).records[0]},cors,req,{enabled:SYNC_GZIP_READS});
     }
     if(url.pathname==='/api/v1/tax-print-archive'){
       if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
