@@ -4,6 +4,7 @@ import {validateProposedInvoice} from './invoice-revision-arithmetic.mjs';
 import {officialInvoiceAmendment} from './invoice-amendments.mjs';
 import {InputError} from './sync-domain.mjs';
 import {planInitialSaleWarehouseStock} from './multi-warehouse-initial-sale.mjs';
+import {verifiedInitialInvoiceTender} from './initial-invoice-tender.mjs';
 
 const fail=(code,status=409)=>{throw new InputError(code,status);};
 const amount=value=>{
@@ -79,12 +80,10 @@ export async function buildVerifiedInitialInvoicePosting(
  if(original.costPostingEvidence!==undefined||
     original.productionCostBasis!==undefined)
    fail('INITIAL_POSTING_PREEXISTING_COST_EVIDENCE_REVIEW');
- for(const field of ['paidAmount','basePaidAmount','cashPaidAmount','bankPaidAmount',
-  'cashBaseAmount','bankBaseAmount']){
-   if(amount(original[field])!==0)fail('INITIAL_POSTING_PRIOR_PAYMENT_REQUIRES_RECONCILIATION');
- }
- if(original.status==='paid'||original.paymentStatus==='paid')
-   fail('INITIAL_POSTING_PRIOR_PAYMENT_STATUS_REVIEW');
+ // Legacy unposted invoices may contain real ILS payments in their own
+ // immutable cash/bank tender fields. Only an exact known split with a
+ // selected official treasury can be posted; unknown old cash is review-only.
+ const tender=verifiedInitialInvoiceTender(original);
  if(amount(original.totalAmount)<=0)
    fail('INITIAL_POSTING_NONPOSITIVE_TOTAL_REVIEW');
  try{validateProposedInvoice(original,{original});}
@@ -95,6 +94,17 @@ export async function buildVerifiedInitialInvoicePosting(
     'treasuryTransactions','salesReturns','purchaseReturns'],original.invoiceNumber]
  );
  if(evidence.rows.length)fail('INITIAL_POSTING_EXISTING_FINANCIAL_EVIDENCE_REVIEW');
+ if(tender.paidAmount>0){
+   // Treasury movements are embedded in the existing treasury record,
+   // not always separate sync_records. Reject prior cash already referencing
+   // this exact invoice ID or official number BEFORE building a deposit.
+   const linkedTreasury=(await client.query(
+     "SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='treasuries' AND value IS NOT NULL AND EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(value->'transactions')='array' THEN value->'transactions' ELSE '[]'::jsonb END) tx WHERE tx->>'referenceId'=ANY($2::text[]) OR tx->>'voucherNumber'=$3) LIMIT 1",
+     [workspace,[original.id,original.invoiceNumber,'TEMP-'+original.id],original.invoiceNumber]
+   )).rows;
+   if(linkedTreasury.length)
+     fail('INITIAL_POSTING_PREEXISTING_TREASURY_PAYMENT_REQUIRES_REVIEW');
+ }
  const saleIds=unique(original.items.map(line=>line.itemId));
  if(!saleIds.length||saleIds.length>55)
    fail('INITIAL_POSTING_ITEM_LIMIT_REVIEW');
@@ -145,7 +155,7 @@ export async function buildVerifiedInitialInvoicePosting(
        currency:original.currency||'ILS',currencySymbol:original.currencySymbol,
        taxRate:Number(original.taxRate||0),overallDiscount,
        additionalCharges:Number(original.additionalCharges||0),
-       paidAmount:0,cashPaidAmount:0,bankPaidAmount:0,
+       ...tender,
        subCustomerId:original.subCustomerId,subCustomerName:original.subCustomerName,
        subCustomerPhone:original.subCustomerPhone,
        customCustomerText:original.customCustomerText,
@@ -214,6 +224,12 @@ export async function buildVerifiedInitialInvoicePosting(
       {basePaidAmount:built.invoice.basePaidAmount}:{}),
    ...(original.baseRemainingAmount===undefined?
       {baseRemainingAmount:built.invoice.baseRemainingAmount}:{}),
+   ...(tender.paidAmount>0?Object.fromEntries(
+     ['cashCurrency','bankCurrency','cashExchangeRate','bankExchangeRate',
+      'cashBaseAmount','bankBaseAmount','cashTreasuryCode','bankTreasuryCode',
+      'treasuryAccountCode'].filter(field=>original[field]===undefined&&
+       built.invoice[field]!==undefined).map(field=>[field,built.invoice[field]])
+    ):{}),
    statusHistory:[...previousHistory,log]
  });
  if(proposed.workflowStatus==='delivered'){
