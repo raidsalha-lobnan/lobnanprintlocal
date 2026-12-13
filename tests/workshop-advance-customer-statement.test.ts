@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {calculatePartyTrueBalance,generateAccountStatement} from '../src/utils/statementGenerator';
 import {workshopAdvanceStatementInfo} from '../src/utils/workshopAdvanceStatement';
+import {getInvoiceTreasuryDisplay} from '../src/utils/invoiceStatusUtils';
 import type {Invoice,Party,PaymentVoucher,PrintJobOrder} from '../src/types';
 
 const customer={
@@ -114,4 +115,17 @@ test('ordinary customer receipt keeps the historical label and amount unchanged'
  assert.equal(s.rows[0].typeLabel,'سند قبض');
  assert.equal(s.rows[0].voucherNotes,'سند قبض عادي');
  assert.equal(s.totalCredit,30);assert.equal(s.closingBalance,-30);
+});
+
+test('an invoice that began as credit shows a linked receipt, never falsely claims completely unpaid',()=>{
+ const linked=getInvoiceTreasuryDisplay(invoice,[]);
+ assert.match(linked.label,/سندات قبض مرتبطة/);
+ assert.match(linked.label,/مدفوع 30\.00/);
+ assert.match(linked.label,/متبقٍ 70\.00/);
+ assert.doesNotMatch(linked.label,/آجل/);
+ assert.equal(linked.accountCode,'credit',
+   'invoice-only display cannot guess the actual receipt treasury');
+ const reversed={...invoice,paidAmount:0,basePaidAmount:0,
+  remainingAmount:100,baseRemainingAmount:100,receiptVoucherTotalBase:0};
+ assert.match(getInvoiceTreasuryDisplay(reversed,[]).label,/آجل/);
 });
