@@ -31,7 +31,7 @@ function parseShareUrl(input){
   try{
    const decoded=Buffer.from(original.searchParams.get('redeem'),'base64url').toString('utf8');
    const link=checkUrl(decoded);
-   if(link.hostname==='1drv.ms'&&/^\/[xX]\/c\/[a-f0-9]{16}\/[a-zA-Z0-9_-]{15,}$/.test(link.pathname))source=link;
+   if(link.hostname==='1drv.ms'&&/^\/x\/c\/[a-f0-9]{16}\/[a-z0-9_-]{15,}$/i.test(link.pathname))source=link;
   }catch{} // A public share link can also work without a redeem field.
  }
  if(!['1drv.ms','onedrive.live.com'].includes(source.hostname))
