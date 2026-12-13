@@ -196,6 +196,14 @@ export class SyncService {
         if(change.entity==='accounts'&&['1135','1136','1137','2185','2186'].includes(old?.value?.code))
           throw new InputError('CHEQUE_SUSPENSE_ACCOUNT_SERVER_ONLY',403);
         if(change.entity==='vouchers'){
+          // A print-order advance cannot be forged by a payment, an internal
+          // purchase/sale voucher or a later edit of an unrelated receipt.
+          const tagged=change.value?.workshopOrderId!==undefined||
+            change.value?.workshopAdvanceVersion!==undefined;
+          if(tagged&&(actual===0&&(change.value?.type!=='receipt'||
+             expenseFinancial||employeeFinancial||internalReceipt(change))||
+             actual>0&&old?.value?.workshopAdvanceVersion!==1))
+            throw new InputError('WORKSHOP_ADVANCE_RECEIPT_ORIGIN_INVALID',409);
           // Preserve authenticated workshop-advance receipt provenance. A
           // generic browser snapshot must not remove its link to the job.
           if(actual>0&&old?.value?.workshopAdvanceVersion===1&&
