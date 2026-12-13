@@ -1,6 +1,7 @@
 import {InputError,validateJournal,validId} from './sync-domain.mjs';
 import {nativeBalances} from './treasury-currency-book.compiled.mjs';
 import {planLinkedCustomerReceiptReversal} from './linked-receipt-reversal.mjs';
+import {verifyWorkshopAdvanceReversalEvidence} from './workshop-advance-evidence.mjs';
 
 const fail=(code,status=409)=>{throw new InputError(code,status)};
 const cents=(value)=>{
@@ -37,7 +38,7 @@ export function voucherReversalCommandId(voucherId){
 export function planStandaloneVoucherReversal({
  voucherRow,journalRows,treasuryRows,partyRow,accountRows,
  invoiceRow=null,linkedReceiptRows=[],
- actorId,reason,now,expectedVersion
+ actorId,reason,now,expectedVersion,verifiedWorkshopAdvance=false
 }){
  const voucher=voucherRow?.value;
  if(!voucher||!validId(voucherRow.record_id)||voucher.id!==voucherRow.record_id||
@@ -54,7 +55,8 @@ export function planStandaloneVoucherReversal({
     !/^CASH-\d{4,}$/.test(String(voucher.treasuryAccountCode||''))||
     (voucher.paymentMethod==='cash')!==(voucher.treasuryAccountCode==='CASH-1101')||
     voucher.relatedDocId||voucher.relatedDocType||
-    voucher.workshopOrderId||voucher.workshopAdvanceVersion||
+    ((voucher.workshopOrderId||voucher.workshopAdvanceVersion)&&
+      !verifiedWorkshopAdvance)||
     voucher.subCustomerId||voucher.expensePaymentOrigin||
     voucher.fxLinkedReceiptVersion||voucher.fxLinkedPaymentVersion||
     voucher.receivableReliefBase!==undefined||voucher.payableReliefBase!==undefined||
@@ -198,7 +200,8 @@ export function planStandaloneVoucherReversal({
  * A repeat of the same voucher/actor/reason/version returns the original
  * committed receipt without an additional debit, credit or treasury entry.
  */
-export async function reverseStandaloneVoucher(service,workspace,request,actorId,access){
+export async function reverseStandaloneVoucher(service,workspace,request,actorId,access,
+ {allowWorkshopAdvance=false}={}){
  const id=request?.voucherId,expectedVersion=request?.expectedVersion;
  const reason=request?.reason;
  if(!validId(id)||!Number.isSafeInteger(expectedVersion)||expectedVersion<1||
@@ -209,6 +212,10 @@ export async function reverseStandaloneVoucher(service,workspace,request,actorId
     !access?.can?.('soft_delete')||!access.can('view_accounting')||
     !access.can('edit'))
    fail('VOUCHER_REVERSAL_PERMISSION_DENIED',403);
+ if(allowWorkshopAdvance&&(!access.admin||
+    !access.can('view_print_orders')||
+    !validId(request.workshopOrderId)))
+   fail('WORKSHOP_ADVANCE_REVERSAL_PERMISSION_DENIED',403);
  const commandId=voucherReversalCommandId(id);
  return service.withTx(async client=>{
    await client.query('INSERT INTO sync_workspaces(id) VALUES($1) ON CONFLICT(id) DO NOTHING',[workspace]);
@@ -285,12 +292,26 @@ export async function reverseStandaloneVoucher(service,workspace,request,actorId
      if(sale.length!==1)
        fail('LINKED_RECEIPT_REVERSAL_SALE_JOURNAL_UNPROVEN');
    }
+   let verifiedWorkshopAdvance=false;
+   if(allowWorkshopAdvance){
+     if(voucher.workshopOrderId!==request.workshopOrderId||
+        voucher.workshopAdvanceVersion!==1)
+       fail('WORKSHOP_ADVANCE_REVERSAL_ORDER_MISMATCH',409);
+     const original=(await client.query(
+       "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='printOrders' AND record_id=$2 FOR UPDATE",
+       [workspace,voucher.workshopOrderId])).rows;
+     if(original.length!==1||!original[0].value||
+        !access.canRead('printOrders',original[0].value,original[0].record_id))
+       fail('WORKSHOP_ADVANCE_REVERSAL_ORDER_NOT_AUTHORIZED',403);
+     verifiedWorkshopAdvance=verifyWorkshopAdvanceReversalEvidence(
+       voucher,original[0],invoiceRow);
+   }
    const plan=planStandaloneVoucherReversal({
      voucherRow,journalRows,treasuryRows,
      invoiceRow,linkedReceiptRows,
      partyRow:partyRows.length===1?partyRows[0]:null,
      accountRows,actorId,reason,now:new Date().toISOString(),
-     expectedVersion
+     expectedVersion,verifiedWorkshopAdvance
    });
    const command={id:plan.id,workspaceId:workspace,changes:plan.changes};
    const receipt=await service.pushInTx(workspace,command,actorId,client,
