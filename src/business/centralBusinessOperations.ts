@@ -8,6 +8,7 @@ import {buildReceiptAmendment,type EditableReceipt} from '../utils/receiptAmendm
 import type {BusinessCommandBus} from './businessCommandBus';
 import {buildCentralInvoiceWorkflowEdit,type InvoiceWorkflowActor} from './invoiceWorkflowEdit';
 import {recordKey} from '../sync-next/types';
+import {getCurrentSessionActorId} from '../services/secureAuth';
 
 /**
  * The ONLY operation-facing facade. Reuses the same authenticated HTTP
@@ -170,8 +171,22 @@ export class CentralBusinessOperations {
     const confirmed=rows.find(row=>row.entity==='vouchers'&&row.id===id&&
       row.value!==null&&row.version>=1);
     if(!confirmed)throw new Error('VOUCHER_POSTGRES_BASELINE_NOT_VISIBLE');
-    if(confirmed.value?.status==='reversed')
-      throw new Error('VOUCHER_ALREADY_REVERSED');
+    if(confirmed.value?.status==='reversed'){
+      // A lost HTTP ACK must not trick the operator into reversing a second
+      // time. Reconfirm only the exact same server-authorized, original
+      // actor/reason reversal from a targeted authenticated PostgreSQL row.
+      const commandId='voucher-reversal-'+id;
+      const actor=getCurrentSessionActorId();
+      if(!actor||confirmed.value.reversalCommandId!==commandId||
+         confirmed.value.reversedBy!==actor||
+         confirmed.value.reversalReason!==reason.trim())
+        throw new Error('VOUCHER_ALREADY_REVERSED_BY_PREVIOUS_APPROVAL');
+      this.repository.requestSync();
+      return {commandId,changes:[{
+        entity:'vouchers' as const,id,
+        version:confirmed.version,value:confirmed.value
+      }]};
+    }
     const receipt=await this.remote.reverseVoucher({
       voucherId:id,expectedVersion:confirmed.version,confirmed:true,reason
     });
