@@ -1,6 +1,8 @@
 import type {UnifiedRepository} from '../sync-next/repository';
 import {recordKey,type EntityName,type JsonObject,type LocalView} from '../sync-next/types';
 import {SYNC_ENTITY_LABELS} from '../sync-next/entityCoverage';
+import type {Invoice} from '../types';
+import {buildCentralInvoiceWorkflowEdit,type InvoiceWorkflowActor} from './invoiceWorkflowEdit';
 
 /**
  * The first, intentionally narrow command boundary for legacy record writes.
@@ -25,6 +27,12 @@ export type BusinessRecordCommand =
       type:'record.delete';
       entity:EntityName;
       id:string;
+    }>
+  | Readonly<{
+      type:'invoice.workflow.update';
+      invoiceId:string;
+      updates:Partial<Invoice>;
+      actor:InvoiceWorkflowActor;
     }>;
 
 export type LocallySavedCommand = Readonly<{
@@ -32,7 +40,7 @@ export type LocallySavedCommand = Readonly<{
   state:'saved-locally';
 }>;
 
-type RecordRepository = Pick<UnifiedRepository,'getVisibleByIds'|'put'|'tombstone'>;
+type RecordRepository = Pick<UnifiedRepository,'getVisibleByIds'|'put'|'tombstone'|'hasUnresolvedRecordWrites'>;
 
 export class BusinessCommandBus {
   constructor(
@@ -44,7 +52,31 @@ export class BusinessCommandBus {
    * Success confirms only that the existing local durable queue accepted the
    * operation. Cloud approval is a separate authoritative server receipt.
    */
-  async execute(command:BusinessRecordCommand):Promise<LocallySavedCommand>{
+  async execute(command:BusinessRecordCommand):Promise<LocallySavedCommand|Readonly<{state:'unchanged'}>>{
+    // Specialised financial-document metadata remains in the same durable
+    // repository and coordinator, but may NOT become a second sales posting.
+    if(command?.type==='invoice.workflow.update'){
+      if(!this.secureLoginEnabled())
+        throw new Error('INVOICE_WORKFLOW_REQUIRES_SECURE_CENTRAL_ACCOUNTING');
+      const id=command.invoiceId;
+      if(typeof id!=='string'||!id||/[\\/\u001f]/.test(id))
+        throw new Error('BUSINESS_COMMAND_INVALID_RECORD_ID');
+      if(await this.repository.hasUnresolvedRecordWrites('invoices',id))
+        throw new Error('INVOICE_HAS_PENDING_LOCAL_CHANGES_REVIEW_FIRST');
+      const previous=(await this.repository.getVisibleByIds([
+        {entity:'invoices',id}
+      ]))[recordKey('invoices',id)];
+      if(!previous?.value||previous.pending||previous.version<1||
+         previous.value.id!==id)
+        throw new Error('INVOICE_CONFIRMED_BASELINE_REQUIRED');
+      const original=previous.value as unknown as Invoice;
+      const next=buildCentralInvoiceWorkflowEdit(original,command.updates,
+        command.actor,new Date(),'st-'+crypto.randomUUID());
+      if(JSON.stringify(original)===JSON.stringify(next))return {state:'unchanged'};
+      const localCommandId=await this.repository.put('invoices',id,
+        next as unknown as JsonObject);
+      return {localCommandId,state:'saved-locally'};
+    }
     if(!command || (command.type!=='record.save'&&command.type!=='record.delete'))
       throw new Error('BUSINESS_COMMAND_NOT_SUPPORTED');
     const {entity,id}=command;
