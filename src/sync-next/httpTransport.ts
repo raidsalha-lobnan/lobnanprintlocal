@@ -243,13 +243,26 @@ export class LocalHttpSyncTransport implements SyncTransport {
       const available=await this.supportsChunkedPush();
       if(available)return this.pushChunked(cmd,raw);
     }
+    const path='push?workspace='+encodeURIComponent(this.workspaceId);
     try{
-      return await this.request('push?workspace='+encodeURIComponent(this.workspaceId),{
+      return await this.request(path,{
         method:'POST',
         body:compressed||raw,
         ...(compressed?{headers:{'Content-Encoding':'gzip'}}:{})
       });
     }catch(error){
+      // The same server may disable gzip during a rolling restart.
+      // HTTP 415 occurs before parsing/committing and permits a safe retry
+      // of the EXACT same immutable command without content encoding.
+      if(compressed&&error instanceof Error&&error.message==='LOCAL_SYNC_HTTP_415'){
+        this.gzipPushCapability=Promise.resolve(false);
+        try{return await this.request(path,{method:'POST',body:raw});}
+        catch(retryError){
+          if(retryError instanceof Error&&/LOCAL_SYNC_HTTP_413|PAYLOAD_TOO_LARGE: 413/.test(retryError.message))
+            return useChunks();
+          throw retryError;
+        }
+      }
       if(error instanceof Error && /LOCAL_SYNC_HTTP_413|PAYLOAD_TOO_LARGE: 413/.test(error.message))
         return useChunks();
       throw error;
