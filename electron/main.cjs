@@ -12,6 +12,7 @@ const {createDesktopUpdateService}=require('./update-manager.cjs');
 const {downloadDifferential}=require('./differential-update.cjs');
 const {OwnerGoogleDesktopGrant}=require('./google-drive-owner-native.cjs');
 const {OneDrivePersonalReader}=require('./onedrive-personal.cjs');
+const MS_PUBLIC_CLIENT_ID=require('./onedrive-ms-public-client.cjs');
 const {requestPublicExcel}=require('./onedrive-public-share.cjs');
 const GOOGLE_DESKTOP_PUBLIC_CLIENT_ID=require('./owner-google-public-client.cjs');
 
@@ -184,7 +185,8 @@ const reportPrintWindows=new Map();
 function registerIpc(){
  let generatingReportPdf=false;
  const oneDrivePersonal=new OneDrivePersonalReader({
-  dir:storage.profileDir,safeStorage:require('electron').safeStorage
+  dir:storage.profileDir,safeStorage:require('electron').safeStorage,
+  applicationClientId:MS_PUBLIC_CLIENT_ID
  });
  ipcMain.handle('lobnan:customer-display-list',event=>{
   trusted(event);
