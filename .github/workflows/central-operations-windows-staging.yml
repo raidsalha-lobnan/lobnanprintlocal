@@ -23,6 +23,8 @@ on:
       - 'tests/central-ui-data-boundary.test.ts'
       - 'tests/sync-traffic-guard.test.ts'
       - 'tests/phase5-device-traffic-acceptance.test.ts'
+      - 'tests/phase5-backup-preservation.test.ts'
+      - 'scripts/backup-local-db.ps1'
       - 'src/sync-next/httpTransport.ts'
       - 'src/utils/receiptAmendment.ts'
       - 'src/utils/receiptAmendment.test.ts'
@@ -95,6 +97,16 @@ jobs:
           tests/all-entity-durable-sync.test.ts
           tests/accountingContextProviderContract.test.ts
           tests/automatic-sync-recovery.test.ts
+      - name: Verify safety of backup script and PowerShell syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          $source = (Resolve-Path 'scripts/backup-local-db.ps1').Path
+          [System.Management.Automation.Language.Parser]::ParseFile($source, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { throw 'BACKUP_SCRIPT_POWERSHELL_SYNTAX_ERROR' }
+          node --import tsx --test tests/phase5-backup-preservation.test.ts
+          if ($LASTEXITCODE -ne 0) { throw 'BACKUP_PRESERVATION_TEST_FAILED' }
       - name: Scoped read-only receipt SQL and permission regressions
         run: node --test local-server/tests/receipt-amendment-context.test.mjs
       - name: Initial invoice server posting regressions
