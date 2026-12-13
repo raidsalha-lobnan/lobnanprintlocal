@@ -198,7 +198,8 @@ export async function reverseStandaloneVoucher(service,workspace,request,actorId
     request?.confirmed!==true||typeof reason!=='string'||
     reason.trim().length<6||reason.trim().length>500)
    fail('VOUCHER_REVERSAL_REQUEST_INVALID',422);
- if(!access?.can?.('soft_delete')||!access.can('view_accounting')||
+ if(!actorId||!access?.profile?.id||access.profile.id!==actorId||
+    !access?.can?.('soft_delete')||!access.can('view_accounting')||
     !access.can('edit'))
    fail('VOUCHER_REVERSAL_PERMISSION_DENIED',403);
  const commandId=voucherReversalCommandId(id);
@@ -243,6 +244,14 @@ export async function reverseStandaloneVoucher(service,workspace,request,actorId
    const accountRows=(await client.query(
      "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='accounts' AND value->>'code'=ANY($2::text[]) FOR UPDATE",
      [workspace,[liquid,counterparty]])).rows;
+   // A permitted voucher action must not cross a branch boundary into a
+   // hidden customer, treasury or GL card. Fail before planning/writing.
+   for(const [entity,rows] of [
+     ['parties',partyRows],['treasuries',treasuryRows],['accounts',accountRows]
+   ]){
+     if(rows.some(row=>!access.canRead(entity,row.value,row.record_id)))
+       fail('VOUCHER_REVERSAL_LINKED_RECORD_PERMISSION_DENIED',403);
+   }
    const plan=planStandaloneVoucherReversal({
      voucherRow,journalRows,treasuryRows,
      partyRow:partyRows.length===1?partyRows[0]:null,
