@@ -1,6 +1,7 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {CheckCircle2,CloudDownload,FileSpreadsheet,Link2,RefreshCw,Search,ShieldCheck,Unplug} from 'lucide-react';
 import {ONEDRIVE_CURSOR_KEY} from '../services/oneDriveDraftImport';
+import {readExcelPreference,writeExcelPreference} from '../services/excelStoragePreferences';
 
 type FileInfo={id:string;name:string;eTag:string;size:number;modifiedAt?:string|null};
 type State={configured:boolean;authorizationSaved:boolean;secureAvailable:boolean;selected:Pick<FileInfo,'id'|'name'>|null};
@@ -23,7 +24,7 @@ const bridge=():OneDriveBridge|null=>{
 type MergeCounts={added:number;unchanged:number;changedForReview:number;skippedApproved:number;unstableRowIds:number};
 type Cursor={fileId:string;etag:string;checkedAt:number;selectionKey?:string};
 const getCursor=():Cursor|null=>{
- try{const c=JSON.parse(localStorage.getItem(ONEDRIVE_CURSOR_KEY)||'null');
+ try{const c=JSON.parse(readExcelPreference(ONEDRIVE_CURSOR_KEY,'null'));
   return typeof c?.fileId==='string'&&typeof c?.etag==='string'?c as Cursor:null;
  }catch{return null;}
 };
@@ -31,7 +32,7 @@ const AUTO_KEY='accounting_onedrive_auto_5min_v1';
 const safeError=(e:unknown)=>e instanceof Error?e.message:String(e);
 export function OneDrivePersonalImportPanel({
  onImport,selectionKey,autoStartAuthorization=false
-}:{onImport:(buffer:ArrayBuffer,file:FileInfo)=>MergeCounts;
+}:{onImport:(buffer:ArrayBuffer,file:FileInfo)=>Promise<MergeCounts>|MergeCounts;
   selectionKey:string;autoStartAuthorization?:boolean}){
  const native=bridge();
  const [status,setStatus]=useState<State|null>(null);
@@ -41,7 +42,7 @@ export function OneDrivePersonalImportPanel({
  const [auth,setAuth]=useState<Authorization|null>(null);
  const [busy,setBusy]=useState(false);
  const [message,setMessage]=useState('');
- const [auto,setAuto]=useState(()=>localStorage.getItem(AUTO_KEY)==='true');
+ const [auto,setAuto]=useState(()=>readExcelPreference(AUTO_KEY)==='true');
  const alive=useRef(true),working=useRef(false);
  const autoStarted=useRef(false),autoListed=useRef(false);
  const cursor=useMemo(()=>getCursor(),[status?.selected?.id,message]);
@@ -141,8 +142,8 @@ export function OneDrivePersonalImportPanel({
    const bytes=new Uint8Array(bin.length);
    for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
    // The parent persists the draft merge before the file-version cursor advances.
-   const summary=onImport(bytes.buffer,result);
-   localStorage.setItem(ONEDRIVE_CURSOR_KEY,JSON.stringify({
+   const summary=await onImport(bytes.buffer,result);
+   writeExcelPreference(ONEDRIVE_CURSOR_KEY,JSON.stringify({
     fileId:result.id,etag:result.eTag,selectionKey,checkedAt:Date.now()
    }));
    if(alive.current){
@@ -255,7 +256,7 @@ export function OneDrivePersonalImportPanel({
       <label className="flex items-center gap-2 text-xs cursor-pointer">
         <input type="checkbox" checked={auto} onChange={e=>{
           setAuto(e.target.checked);
-          localStorage.setItem(AUTO_KEY,String(e.target.checked));
+          writeExcelPreference(AUTO_KEY,String(e.target.checked));
         }}/>
         فحص التغييرات تلقائيًا كل 5 دقائق أثناء فتح البرنامج
       </label>
