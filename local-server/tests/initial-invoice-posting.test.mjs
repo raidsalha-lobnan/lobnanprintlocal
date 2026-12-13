@@ -155,9 +155,9 @@ test('server revision endpoint retries the same request ID without a second jour
  assert.equal(f.posts,1);
 });
 
-test('prior payment, existing journal evidence, multiple warehouses and mismatched totals fail BEFORE posting',async()=>{
+test('unproven old payment, existing journal evidence, warehouse ambiguity and mismatched totals fail BEFORE posting',async()=>{
  const cases=[
-   {source:{...invoice,paidAmount:10,remainingAmount:90},error:/INITIAL_POSTING_PRIOR_PAYMENT/},
+   {source:{...invoice,paidAmount:10,remainingAmount:90},error:/INITIAL_POSTING_TENDER_/},
    {source:invoice,evidence:true,error:/INITIAL_POSTING_EXISTING_FINANCIAL_EVIDENCE/},
    {source:{...invoice,totalAmount:120,remainingAmount:120},
      error:/INITIAL_POSTING_ARITHMETIC_REVIEW/},

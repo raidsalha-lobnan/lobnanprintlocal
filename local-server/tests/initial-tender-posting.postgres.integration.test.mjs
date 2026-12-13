@@ -117,7 +117,9 @@ test('REAL PostgreSQL: old unposted payments lacking evidence remain blocked and
     [workspace,id,invalid]);
   const head=await service.head(workspace);
   await assert.rejects(revisePostedInvoice(service,workspace,
-    makeReq('unproven-invoice-tender',proposed),'u1',access),
+    makeReq('unproven-invoice-tender',{
+      ...invalid,workflowStatus:'ready',statusHistory:proposed.statusHistory
+    }),'u1',access),
     /INITIAL_POSTING_PAID_WITHOUT_PROVEN_TENDER_SPLIT/);
   assert.equal(await service.head(workspace),head);
   const rows=(await service.bootstrap(workspace)).records;

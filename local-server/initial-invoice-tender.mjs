@@ -63,11 +63,12 @@ export function verifiedInitialInvoiceTender(invoice){
    fail('INITIAL_POSTING_BANK_TREASURY_REQUIRED');
  if(paid===total && ['unpaid','partial'].includes(String(invoice.status)))
    fail('INITIAL_POSTING_PRIOR_PAYMENT_STATUS_REVIEW');
- if(paid<total && invoice.status==='paid')
+ if(paid<total&&['paid','unpaid'].includes(String(invoice.status)))
    fail('INITIAL_POSTING_PRIOR_PAYMENT_STATUS_REVIEW');
  if(invoice.paymentStatus==='paid'&&paid!==total)
    fail('INITIAL_POSTING_PRIOR_PAYMENT_STATUS_REVIEW');
- if(invoice.paymentStatus==='unpaid'&&paid>0)
+ if((invoice.paymentStatus==='unpaid'&&paid>0)||
+    (invoice.paymentStatus==='partial'&&paid===total))
    fail('INITIAL_POSTING_PRIOR_PAYMENT_STATUS_REVIEW');
  return {
    paidAmount:paid/100,cashPaidAmount:cash/100,bankPaidAmount:bank/100,
