@@ -51,7 +51,8 @@ class OneDrivePersonalReader {
  config(){
   try{
    const c=JSON.parse(fs.readFileSync(this.configFile(),'utf8'));
-   if(!GUID.test(c.clientId))return {};
+   if(!GUID.test(c.clientId))return this.applicationClientId?
+    {clientId:this.applicationClientId,selected:null,managedApp:true}:{};
    const selected=c.selected&&typeof c.selected.id==='string'&&
     /^.{1,200}\.xlsx$/i.test(c.selected.name||'')?c.selected:null;
    return {clientId:c.clientId,selected};
