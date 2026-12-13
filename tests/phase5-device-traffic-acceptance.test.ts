@@ -48,7 +48,8 @@ test('phase 5: offline ticket survives restart, both devices converge by one ver
      fetchReceiptAmendmentContext:async()=>{throw Error('NO_READ_NEEDED')}
    } as any,new BusinessCommandBus(repo,()=>true),repo);
    const order={id:'job-00000000-0000-4000-8000-000000000001',
-     orderNumber:'JOB-2026-0451',customerId:'c1',customerName:'Buyer',
+     orderNumber:'TEMP-JOB-job-00000000-0000-4000-8000-000000000001',
+     customerId:'c1',customerName:'Buyer',
      items:[{itemId:'sku-0000',itemName:'Paper order'}],
      createdAt:'2026-12-13',totalPrice:0,depositPaid:0,
      remainingBalance:0,unitCost:0,status:'design'
@@ -61,6 +62,12 @@ test('phase 5: offline ticket survives restart, both devices converge by one ver
    const deltaBytes=Buffer.byteLength(JSON.stringify(commands[0]),'utf8');
    assert.ok(deltaBytes*20<fullBytes,
      'an individual workshop job must never upload a full 150-item database');
+   console.info('PHASE5_SYNTHETIC_NETWORK_PAYLOAD_BYTES',JSON.stringify({
+     entireSnapshot:fullBytes,oneWorkshopCommand:deltaBytes,
+     deltaToSnapshotRatio:Math.round(deltaBytes/fullBytes*10000)/10000
+   }));
+   assert.equal(commands[0].changes[0].value?.orderNumber,
+     order.orderNumber,'offline record keeps the original temporary number');
    assert.deepEqual(commands[0].changes.map(x=>x.entity),['printOrders']);
    await deviceA.close();
    deviceA=new LocalSyncDb(workspace,nameA);
@@ -70,7 +77,10 @@ test('phase 5: offline ticket survives restart, both devices converge by one ver
    const event:ServerEvent={
      commandId:originalId,
      cursor:{seconds:0,nanoseconds:0,eventId:originalId,sequence:2},
-     changes:[{entity:'printOrders',id:order.id,value:order,version:1}]
+     changes:[{entity:'printOrders',id:order.id,value:{
+       ...order,orderNumber:'JOB-2026-0452',
+       tempOrderNumber:order.orderNumber,isOfficial:true
+     },version:1}]
    };
    await deviceA.applyEvent(event);
    await deviceB.applyEvent(event);
@@ -78,6 +88,10 @@ test('phase 5: offline ticket survives restart, both devices converge by one ver
    assert.equal((await deviceA.pending()).length,0,'server-proven ACK retires only the original command');
    assert.equal((await deviceB.listVisible('printOrders')).length,1);
    assert.equal((await deviceA.listVisible('printOrders')).length,1);
+   assert.equal((await deviceA.listVisible('printOrders'))[0].value?.orderNumber,
+     'JOB-2026-0452','server ACK replaces only temporary job number');
+   assert.equal((await deviceB.listVisible('printOrders'))[0].value?.orderNumber,
+     'JOB-2026-0452');
    assert.deepEqual(
      (await deviceB.listVisibleGrouped(['invoices','printOrders'])).printOrders,
      (await deviceA.listVisibleGrouped(['invoices','printOrders'])).printOrders
