@@ -325,6 +325,8 @@ export interface PrintJobOrder {
   createdAtTime?: string;
   deliveryDate: string;
   associatedInvoiceId?: string;
+  /** Server-issued cross-reference after a verified workshop advance allocation. */
+  workshopAdvanceAllocationId?: string;
   items?: InvoiceItem[];
   subCustomerName?: string;
   attachments?: LineAttachment[];
@@ -430,6 +432,9 @@ export interface Invoice {
   createdAt?: string;
   updatedAt?: string;
   printJobId?: string;
+  /** A separately posted workshop receipt allocated without new cash or journal. */
+  workshopAdvanceVoucherId?: string;
+  workshopAdvanceAllocationId?: string;
   additionalCharges?: number;
   representative?: string;
   employeeId?: string; // معرف الموظف المرتبط بالفاتورة
@@ -714,6 +719,12 @@ export interface PaymentVoucher {
   accountCode: string; // الحساب المقابل (الصندوق / البنك)
   description: string;
   referenceInvoiceId?: string;
+  /** Server-verified receipt provenance; never a second payment on allocation. */
+  workshopOrderId?: string;
+  workshopAdvanceVersion?: 1;
+  workshopAdvanceAllocationId?: string;
+  workshopAdvanceAllocationProof?: string;
+  workshopAdvanceAppliedAt?: string;
   fxLinkedReceiptVersion?:1;
   fxLinkedPaymentVersion?:1;
   payableReliefBase?:number;
