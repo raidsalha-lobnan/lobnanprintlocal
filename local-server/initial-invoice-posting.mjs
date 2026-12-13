@@ -3,6 +3,7 @@ import {buildNewAtomicPosSale} from './atomic-pos-builder.compiled.mjs';
 import {validateProposedInvoice} from './invoice-revision-arithmetic.mjs';
 import {officialInvoiceAmendment} from './invoice-amendments.mjs';
 import {InputError} from './sync-domain.mjs';
+import {planInitialSaleWarehouseStock} from './multi-warehouse-initial-sale.mjs';
 
 const fail=(code,status=409)=>{throw new InputError(code,status);};
 const amount=value=>{
@@ -172,9 +173,25 @@ export async function buildVerifiedInitialInvoicePosting(
  }
  const warehouses=(await client.query(
   "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='warehouses' AND value IS NOT NULL",
-  [workspace])).rows;
- if(warehouses.length>1 && built.posting.stockMovements.length)
-   fail('INITIAL_POSTING_MULTIPLE_WAREHOUSE_REQUIRES_STOCK_REVIEW');
+  [workspace])).rows.map(row=>({
+    id:row.record_id,name:row.value?.name,branchId:row.value?.branchId,
+    status:row.value?.status
+  }));
+ const warehousePlans=new Map();
+ if(warehouses.length>1 && built.posting.stockMovements.length){
+   // For each unique physical item (including production raw material),
+   // require complete, PostgreSQL-proven warehouse partitions before any
+   // SQL writes. No default or first-warehouse allocation is assumed.
+   for(const movement of built.posting.stockMovements){
+     const itemId=movement.value?.itemId;
+     const inventory=catalog.get(itemId)?.value;
+     if(!inventory)fail('INITIAL_POSTING_MATERIAL_NOT_FOUND');
+     if(warehousePlans.has(itemId))
+       fail('INITIAL_POSTING_DUPLICATE_STOCK_MOVEMENT_REVIEW');
+     warehousePlans.set(itemId,planInitialSaleWarehouseStock(
+       original,warehouses,inventory,Number(movement.value.quantity)));
+   }
+ }
  const log={id:'st-initial-post-'+commandId,userId:actorId,
    userName:actorName,date:now.slice(0,10),time:now.slice(11,19),
    previousStatus:original.workflowStatus||'new',newStatus:proposed.workflowStatus,
@@ -209,9 +226,14 @@ export async function buildVerifiedInitialInvoicePosting(
     ...row,value:{...row.value,
       description:String(row.value.description||'').replace(tempNumber,originalNumber)}
   })),
-  ...built.posting.stockMovements.map(row=>({
-    ...row,value:{...row.value,referenceNumber:originalNumber}
-  })),
+  ...built.posting.stockMovements.map(row=>{
+    const plan=warehousePlans.get(row.value.itemId);
+    return {...row,value:{...row.value,referenceNumber:originalNumber,
+      ...(plan?{warehouseId:plan.warehouseId,
+        warehouseName:plan.warehouseName,
+        warehouseBalanceBefore:plan.warehouseBalanceBefore,
+        warehouseBalanceAfter:plan.warehouseBalanceAfter}:{})}};
+  }),
   ...built.posting.partyChanges,...built.posting.inventoryChanges
  ];
  const changes=[

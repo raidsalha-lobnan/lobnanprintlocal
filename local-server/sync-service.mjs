@@ -164,9 +164,15 @@ export class SyncService {
       const applied=[];
       const hasInventoryUpdate=command.changes.some(change=>change.entity==='inventory');
       const warehouses=hasInventoryUpdate?(await client.query(
-        "SELECT record_id AS id,value->>'name' AS name FROM sync_records WHERE workspace=$1 AND entity='warehouses'",
+        "SELECT record_id AS id,value->>'name' AS name,value->>'branchId' AS branch_id,value->>'status' AS status FROM sync_records WHERE workspace=$1 AND entity='warehouses' AND value IS NOT NULL",
         [workspace])).rows:[];
       const singleWarehouseId=warehouses.length===1?warehouses[0].id:null;
+      // This context exists ONLY for the server-validated transition of
+      // an already saved invoice. New POS sales retain their tested behavior.
+      const initialWarehouseDirectory=authorizedInitialPostingId!==null &&
+        authorizedInitialPostingId===command.atomicInvoiceId&&warehouses.length>1
+        ?warehouses.map(w=>({id:w.id,name:w.name,
+          branchId:w.branch_id,status:w.status})):null;
       for(const change of command.changes) {
         const previous=await client.query('SELECT version,value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',[workspace,change.entity,change.id]);
         const old=previous.rows[0]; const actual=old?Number(old.version):0;
@@ -264,14 +270,16 @@ export class SyncService {
           val={...val,purchaseInvoiceNumber:source.rows[0].value.invoiceNumber};
         }
         if(command.atomicInvoiceId && ['parties','inventory'].includes(change.entity))
-          val=authoritativeAtomicSaleEffect(command,change,old?.value||null);
+          val=authoritativeAtomicSaleEffect(command,change,old?.value||null,
+            initialWarehouseDirectory);
         if(command.atomicInvoiceId && change.entity==='stockMovements'){
           const itemId=String(change.value?.itemId||'');
           if(!itemId)throw new InputError('ATOMIC_POS_STOCK_ITEM_REQUIRED',422);
           const stock=await client.query(
             "SELECT value FROM sync_records WHERE workspace=$1 AND entity='inventory' AND record_id=$2",
             [workspace,itemId]);
-          val=authoritativeAtomicStockMovement(command,change,stock.rows[0]?.value||null);
+          val=authoritativeAtomicStockMovement(command,change,stock.rows[0]?.value||null,
+            initialWarehouseDirectory);
         }
         val=await validateProductionCatalogChange(client,workspace,change,old?.value,val);
         assertNoLegacyStockResurrection({
