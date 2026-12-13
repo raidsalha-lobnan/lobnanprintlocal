@@ -33,7 +33,8 @@ export function assertPrintOrderAccountingIsolation(previous,next,id){
  }
  if(next.id!==id||next.id!==previous.id||
     next.orderNumber!==previous.orderNumber||
-    next.createdAt!==previous.createdAt)
+    next.createdAt!==previous.createdAt||
+    next.customerId!==previous.customerId)
    fail('PRINT_ORDER_IDENTITY_IMMUTABLE');
  if(next.isOfficial!==previous.isOfficial||
     next.tempOrderNumber!==previous.tempOrderNumber)
