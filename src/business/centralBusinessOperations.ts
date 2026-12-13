@@ -1,6 +1,5 @@
 import type {LocalHttpSyncTransport} from '../sync-next/httpTransport';
-import type {SyncRecordRef} from '../sync-next/localDb';
-import type {SyncCommand,CommitReceipt,StoredRecord} from '../sync-next/types';
+import type {SyncCommand,CommitReceipt,StoredRecord,RecordVersion} from '../sync-next/types';
 import type {PaymentVoucher,Invoice} from '../types';
 import {buildReceiptAmendment,type EditableReceipt} from '../utils/receiptAmendment';
 import type {BusinessCommandBus} from './businessCommandBus';
@@ -25,10 +24,10 @@ export class CentralBusinessOperations {
   ){}
 
   async fetchAuthoritativeAttachmentReferences(
-    refs:readonly SyncRecordRef[]
+    refs:readonly RecordVersion[]
   ):Promise<StoredRecord[]>{
     if(!refs.length)return [];
-    return this.remote.fetchRecordsById(refs.map(ref=>({...ref,version:1})));
+    return this.remote.fetchRecordsById(refs);
   }
 
   async postVoucherAtomic(command:SyncCommand):Promise<CommitReceipt>{
