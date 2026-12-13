@@ -1,7 +1,7 @@
 import {InputError} from './sync-domain.mjs';
 
-const valueNumber=(key)=>\`COALESCE(value->>'\${key}','0')\`;
-const nonzero=key=>\`(\${valueNumber(key)} !~ '^0(\\.0+)?$')\`;
+const valueNumber=(key)=>`COALESCE(value->>'${key}','0')`;
+const nonzero=key=>`(${valueNumber(key)} !~ '^0(\\.0+)?$')`;
 const financialPrint=['totalPrice','depositPaid','remainingBalance','unitCost']
  .map(nonzero).join(' OR ');
 /**
@@ -18,16 +18,16 @@ export async function readCentralFinancialReadiness(pool,workspace){
  const client=await pool.connect();
  try{
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-  const result=await client.query(\`
+  const result=await client.query(`
    SELECT
     count(*) FILTER(WHERE entity='invoices')::int AS invoices,
     count(*) FILTER(WHERE entity='invoices' AND value->>'isAccountingPosted'='false')::int AS unposted_invoices,
     count(*) FILTER(WHERE entity='invoices' AND value->>'isAccountingPosted'='false'
-      AND (\${nonzero('paidAmount')} OR \${nonzero('basePaidAmount')}))::int AS unposted_with_payment,
+      AND (${nonzero('paidAmount')} OR ${nonzero('basePaidAmount')}))::int AS unposted_with_payment,
     count(*) FILTER(WHERE entity='invoices' AND value->>'isAccountingPosted'='false'
       AND value->>'workflowStatus' IN ('ready','delivered'))::int AS unposted_ready_or_delivered,
     count(*) FILTER(WHERE entity='printOrders')::int AS workshop_orders,
-    count(*) FILTER(WHERE entity='printOrders' AND (\${financialPrint}))::int AS workshop_orders_with_money,
+    count(*) FILTER(WHERE entity='printOrders' AND (${financialPrint}))::int AS workshop_orders_with_money,
     count(*) FILTER(WHERE entity='printOrders' AND COALESCE(value->>'associatedInvoiceId','')<>'')::int AS workshop_linked_to_invoice,
     count(*) FILTER(WHERE entity='vouchers' AND value->>'referenceInvoiceId' IS NOT NULL
       AND value->>'status' IS DISTINCT FROM 'reversed')::int AS active_invoice_linked_vouchers,
@@ -36,16 +36,16 @@ export async function readCentralFinancialReadiness(pool,workspace){
       AND value->>'status' IS DISTINCT FROM 'reversed')::int AS active_foreign_currency_vouchers,
     COALESCE(SUM(octet_length(value::text)),0)::bigint AS record_bytes
    FROM sync_records
-   WHERE workspace=$1 AND entity=ANY($2::text[]) AND value IS NOT NULL\`,
+   WHERE workspace=$1 AND entity=ANY($2::text[]) AND value IS NOT NULL`,
    [workspace,['invoices','vouchers','printOrders']]);
-  const traffic=await client.query(\`
+  const traffic=await client.query(`
     SELECT count(*)::int AS event_sample_count,
       COALESCE(SUM(octet_length(changes::text)),0)::bigint AS event_bytes,
       COALESCE(MAX(octet_length(changes::text)),0)::int AS largest_event_bytes
     FROM (
       SELECT changes FROM sync_events
       WHERE workspace=$1 ORDER BY sequence DESC LIMIT 200
-    ) recent\`,[workspace]);
+    ) recent`,[workspace]);
   await client.query('COMMIT');
   const r=result.rows[0],t=traffic.rows[0];
   const count=key=>Number(r[key]||0);
