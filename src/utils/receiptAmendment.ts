@@ -46,7 +46,7 @@ const roundDates=(date:string)=>{
  * Posted-journal financial changes are rejected pending central revision. */
 export function buildReceiptAmendment(records:StoredRecord[],
  voucherId:string,localBaseline:PaymentVoucher,draft:EditableReceipt,
- commandId:string):SyncCommand {
+ commandId:string,linkedJournalFromServer?:boolean):SyncCommand {
  const {row:vr,value:old}=getRow<PaymentVoucher>(records,'vouchers',voucherId);
  if(isInvoicePaymentEvidence(old))throw Error('هذه دفعة داخل الفاتورة؛ يتم تعديلها من الفاتورة نفسها.');
  if(old.type!=='receipt'||old.voucherNumber!==localBaseline.voucherNumber||
@@ -98,7 +98,11 @@ export function buildReceiptAmendment(records:StoredRecord[],
   oldCode!==newCode||old.partyId!==draft.partyId;
  if(financial&&(old.relatedDocId||old.relatedDocType||old.referenceInvoiceId))
   throw Error('هذا السند مرتبط بفاتورة؛ يجب تعديل سداد الفاتورة من مصدرها الأصلي.');
- const linkedJournal=records.some(r=>r.entity==='journalEntries'&&r.value?.referenceId===voucherId);
+ // The server's repeatable-read dependency endpoint returns only whether a
+ // linked ledger exists; never ship the entire ledger just for this guard.
+ const linkedJournal=typeof linkedJournalFromServer==='boolean'
+  ? linkedJournalFromServer
+  : records.some(r=>r.entity==='journalEntries'&&r.value?.referenceId===voucherId);
  if(financial&&linkedJournal)
   throw Error('السند مرتبط بقيود أستاذ؛ تعديل المبلغ أو الصندوق يحتاج تسوية محاسبية معتمدة على الخادم.');
  const changes=[event('vouchers',vr,revised)];

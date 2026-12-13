@@ -15,6 +15,13 @@ on:
       - 'tests/business-command-bus*.test.ts'
       - 'tests/central-ui-data-boundary.test.ts'
       - 'tests/sync-traffic-guard.test.ts'
+      - 'src/sync-next/httpTransport.ts'
+      - 'src/utils/receiptAmendment.ts'
+      - 'src/utils/receiptAmendment.test.ts'
+      - 'tests/targeted-receipt-context-transport.test.ts'
+      - 'local-server/receipt-amendment-context.mjs'
+      - 'local-server/tests/receipt-amendment-context.test.mjs'
+      - 'local-server/server.mjs'
       - 'src/sync-next/localVisibleProjection.ts'
       - 'tests/unified-local-visible-projection.test.ts'
       - '.github/workflows/central-operations-windows-staging.yml'
@@ -46,6 +53,8 @@ jobs:
           node --import tsx --test
           tests/business-command-bus.test.ts
           tests/business-command-bus-parity.test.ts
+          tests/targeted-receipt-context-transport.test.ts
+          src/utils/receiptAmendment.test.ts
           tests/central-ui-data-boundary.test.ts
           tests/unified-local-visible-projection.test.ts
           tests/universal-version-safe-sync.test.ts
@@ -57,6 +66,8 @@ jobs:
           tests/all-entity-durable-sync.test.ts
           tests/accountingContextProviderContract.test.ts
           tests/automatic-sync-recovery.test.ts
+      - name: Scoped read-only receipt SQL and permission regressions
+        run: node --test local-server/tests/receipt-amendment-context.test.mjs
       - name: Windows SQLite and offline restart regressions
         run: >-
           node --import tsx --test

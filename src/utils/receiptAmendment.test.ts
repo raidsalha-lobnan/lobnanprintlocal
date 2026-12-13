@@ -93,3 +93,47 @@ test('no cash document can be routed to bank by changing the caption alone',()=>
  assert.throws(()=>buildReceiptAmendment(fixture(),'vch-1',voucher,
   {...draft(),treasuryAccountCode:'CASH-7777'},'bad'),/الصندوق غير متاح/);
 });
+
+test('targeted read builds byte-equivalent accounting changes for all supported receipt amendments',()=>{
+ const requests=[
+  {...draft(),description:'تعديل البيان'},
+  {...draft(),amount:200},
+  {...draft(),paymentMethod:'bank_transfer' as const,treasuryAccountCode:'CASH-1104'},
+  {...draft(),partyId:'p2'}
+ ];
+ for(const amended of requests){
+  const all=fixture();
+  const requestedParties=new Set([voucher.partyId,amended.partyId]);
+  const requestedTreasuries=new Set([
+   voucher.treasuryAccountCode,amended.treasuryAccountCode
+  ]);
+  const targeted=all.filter(row=>
+   (row.entity==='vouchers'&&row.id==='vch-1')||
+   (row.entity==='parties'&&requestedParties.has(row.id))||
+   (row.entity==='treasuries'&&requestedTreasuries.has(String(row.value?.accountCode||'')))
+  );
+  assert.ok(targeted.length<=5);
+  const old=buildReceiptAmendment(all,'vch-1',voucher,amended,'receipt-update-parity');
+  const narrow=buildReceiptAmendment(
+   targeted,'vch-1',voucher,amended,'receipt-update-parity',false
+  );
+  assert.deepEqual(narrow.changes,old.changes,
+   'targeted context must produce exactly the same versioned atomic changes');
+  assert.equal(narrow.id,old.id);
+  assert.equal(narrow.workspaceId,old.workspaceId);
+ }
+});
+
+test('a SQL-proven linked journal blocks a financial amendment without downloading journal bodies',()=>{
+ const targeted=fixture().filter(row=>row.entity!=='journalEntries');
+ assert.throws(()=>buildReceiptAmendment(
+  targeted,'vch-1',voucher,{...draft(),amount:200},
+  'read-only-ledger-proof',true
+ ),/تسوية محاسبية/);
+ // Document-only corrections must still work exactly as before.
+ const old=buildReceiptAmendment(fixture(true),'vch-1',voucher,
+  {...draft(),description:'تحديث وصف السند'},'document-only');
+ const compact=buildReceiptAmendment(targeted,'vch-1',voucher,
+  {...draft(),description:'تحديث وصف السند'},'document-only',true);
+ assert.deepEqual(compact.changes,old.changes);
+});
