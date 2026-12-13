@@ -100,3 +100,42 @@ test('the command bus is created once in the composition root and used by the le
   assert.equal((boot.match(/await remote\.fetchAuthoritativeBootstrap\(\)/g)||[]).length,1,
     'existing bootstrap must not download the full database on every startup');
 });
+
+test('two concurrent central field merges cannot silently overwrite each other offline',async()=>{
+  const local=new LocalSyncDb('bus-cas-'+crypto.randomUUID(),'bus-cas');
+  let syncRequests=0;
+  const repo=new UnifiedRepository(local,{
+    requestSync:()=>{syncRequests++;}
+  } as unknown as SyncCoordinator);
+  let reads=0;
+  let release!:()=>void;
+  const bothRead=new Promise<void>(resolve=>{release=resolve;});
+  const synchronizedRepo={
+    getVisibleByIds:async(keys:Parameters<UnifiedRepository['getVisibleByIds']>[0])=>{
+      const result=await repo.getVisibleByIds(keys);
+      if(++reads===2)release();
+      await bothRead;
+      return result;
+    },
+    put:repo.put.bind(repo),
+    tombstone:repo.tombstone.bind(repo)
+  };
+  const bus=new BusinessCommandBus(synchronizedRepo,()=>false);
+  try{
+    const outcomes=await Promise.allSettled([
+      bus.execute({type:'record.save',entity:'dailyEntrySheets',
+        id:'same-sheet',value:{notes:'first'},merge:true}),
+      bus.execute({type:'record.save',entity:'dailyEntrySheets',
+        id:'same-sheet',value:{notes:'second'},merge:true})
+    ]);
+    assert.equal(reads,2);
+    assert.equal(outcomes.filter(x=>x.status==='fulfilled').length,1);
+    assert.equal(outcomes.filter(x=>x.status==='rejected').length,1);
+    const failure=outcomes.find(x=>x.status==='rejected');
+    assert.match(String(failure?.status==='rejected'?failure.reason:''),/CONCURRENT_MODIFICATION_REOPEN/);
+    const queue=await local.pending();
+    assert.equal(queue.length,1,'only one immutable command can enter the outbox');
+    assert.equal(queue[0].changes[0].expectedVersion,0);
+    assert.equal(syncRequests,1,'no duplicate sync notification or HTTP request');
+  }finally{await local.close();}
+});

@@ -219,3 +219,72 @@ test('architecture: secure invoice workflow and all voucher commands have exactl
   assert.doesNotMatch(center,/new LocalHttpSyncTransport\(|new SyncCoordinator\(|new LocalSyncDb\(/);
   assert.match(context,/if\(secureLoginEnabled\(\)\)\s*throw new Error\('VOUCHER_REQUIRES_CENTRAL_ATOMIC_POSTING/);
 });
+
+test('pending invoice financial revision cannot be overwritten by a generic workflow edit',async()=>{
+  const workspace='phase5-financial-revision-guard-'+crypto.randomUUID();
+  const local=new LocalSyncDb(workspace,'phase5-revision-guard');
+  let syncRequests=0;
+  const repo=new UnifiedRepository(local,{requestSync:()=>{syncRequests++;}} as unknown as SyncCoordinator);
+  const bus=new BusinessCommandBus(repo,()=>true);
+  try{
+    await local.initializeAuthoritativeSnapshot([{
+      key:recordKey('invoices',invoice.id),entity:'invoices',id:invoice.id,
+      version:7,value:invoice as any
+    }],cursor);
+    const financial=await local.enqueue([{
+      entity:'invoices',id:invoice.id,value:{...invoice,totalAmount:180} as any
+    }],'financial-revision-'+crypto.randomUUID(),undefined,7);
+    assert.equal(financial.invoiceRevision,true);
+    const prior=await local.pending();
+    // The local projection deliberately hides unconfirmed financial revisions.
+    // It must never authorize a different full-record save to race the revision.
+    await assert.rejects(()=>bus.execute({
+      type:'invoice.workflow.update',invoiceId:invoice.id,
+      updates:{workflowStatus:'ready'},actor:{userName:'Cashier'}
+    }),/INVOICE_HAS_PENDING_FINANCIAL_REVISION_REVIEW_FIRST/);
+    assert.deepEqual(await local.pending(),prior,'no new invoice or duplicate revision');
+    assert.equal(syncRequests,0);
+  }finally{await local.close();}
+});
+
+test('a concurrent invoice workflow read cannot replace a newer durable invoice change',async()=>{
+  const workspace='phase5-workflow-cas-'+crypto.randomUUID();
+  const local=new LocalSyncDb(workspace,'phase5-workflow-cas');
+  let requests=0;
+  const repo=new UnifiedRepository(local,{requestSync:()=>{requests++;}} as unknown as SyncCoordinator);
+  try{
+    await local.initializeAuthoritativeSnapshot([{
+      key:recordKey('invoices',invoice.id),entity:'invoices',id:invoice.id,
+      version:7,value:invoice as any
+    }],cursor);
+    let reads=0;
+    let release!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve;});
+    const delayedRepo={
+      getVisibleByIds:async(keys:Parameters<UnifiedRepository['getVisibleByIds']>[0])=>{
+        const result=await repo.getVisibleByIds(keys);
+        if(++reads===2)release();
+        await gate;
+        return result;
+      },
+      put:repo.put.bind(repo),
+      tombstone:repo.tombstone.bind(repo)
+    };
+    const bus=new BusinessCommandBus(delayedRepo,()=>true);
+    const results=await Promise.allSettled([
+      bus.execute({type:'invoice.workflow.update',invoiceId:invoice.id,
+        updates:{notes:'first edit'},actor:{userName:'A'}}),
+      bus.execute({type:'invoice.workflow.update',invoiceId:invoice.id,
+        updates:{notes:'second edit'},actor:{userName:'B'}})
+    ]);
+    assert.equal(reads,2);
+    assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+    assert.equal(results.filter(x=>x.status==='rejected').length,1);
+    const queue=await local.pending();
+    assert.equal(queue.length,1);
+    assert.equal(queue[0].changes[0].id,invoice.id);
+    assert.equal(queue[0].changes[0].expectedVersion,7);
+    assert.equal(queue[0].changes[0].value?.invoiceNumber,invoice.invoiceNumber);
+    assert.equal(requests,1);
+  }finally{await local.close();}
+});

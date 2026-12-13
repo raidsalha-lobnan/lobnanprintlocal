@@ -77,7 +77,9 @@ export class BusinessCommandBus {
         command.actor,new Date(),'st-'+crypto.randomUUID());
       if(JSON.stringify(original)===JSON.stringify(next))return {state:'unchanged'};
       const localCommandId=await this.repository.put('invoices',id,
-        next as unknown as JsonObject);
+        next as unknown as JsonObject,previous.value);
+      // If a concurrent tab queued an edit after our point read, the durable
+      // transaction refuses this stale whole-record replacement.
       return {localCommandId,state:'saved-locally'};
     }
     if(!command || (command.type!=='record.save'&&command.type!=='record.delete'))
@@ -110,7 +112,7 @@ export class BusinessCommandBus {
         : null;
       localCommandId=await this.repository.put(entity,id,{
         ...(previous?.value??{}),...value,id
-      });
+      },command.merge?(previous?.value??null):undefined);
     }
     return {localCommandId,state:'saved-locally'};
   }
