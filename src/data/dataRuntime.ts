@@ -25,6 +25,6 @@ export function createCanonicalDataRuntime(workspaceId:string){
   const repository=new UnifiedRepository(local,coordinator);
   // One command entry point, using the same durable repository and coordinator.
   const commandBus=new BusinessCommandBus(repository,secureLoginEnabled);
-  const operations=new CentralBusinessOperations(workspaceId,remote,commandBus);
+  const operations=new CentralBusinessOperations(workspaceId,remote,commandBus,repository);
   return {source,local,remote,coordinator,repository,commandBus,operations};
 }
