@@ -513,66 +513,60 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   // ACTIONS & HANDLERS
   // =========================================================================
 
-  // 1. Fetch from live OneDrive URL
-  const handleFetchFromLiveUrl = async () => {
-    if (!sheetUrl.trim()) {
-      setStatusMessage({ type: 'error', text: 'يرجى إدخال رابط مشاركة الإكسل أولاً.' });
-      return;
-    }
-
+  // Public OneDrive share-link import: no login, no credentials, no write-back.
+  const handleFetchFromLiveUrl=async()=>{
+    if(!sheetUrl.trim()){setStatusMessage({type:'error',text:'يرجى إدخال رابط مشاركة الإكسل أولاً.'});return;}
+    if(isLoading)return;
     setIsLoading(true);
-    setStatusMessage({ type: 'info', text: 'جاري الاتصال وسحب البيانات من OneDrive...' });
-
-    try {
-      const res = await fetch('/api/fetch-live-sheet', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: sheetUrl.trim() })
-      });
-
-      if (!res.ok) {
-        throw new Error(`تعذر جلب الملف من الرابط (رمز الخطأ: ${res.status}). يمكنك تجربة رفع الملف مباشرة.`);
-      }
-
-      const data = await res.json();
-      if (!data.success || !data.dataBase64) {
-        setStatusMessage({
-          type: data.isProtectedOneDrive ? 'info' : 'error',
-          text: data.message || 'تعذر استخراج بيانات الإكسل من الرابط. يمكنك تنزيل الملف ورفعه عبر زر [رفع ملف Excel] أو نسخ الجدول ولصقه.'
+    setStatusMessage({type:'info',text:'جارٍ قراءة ملف Excel من رابط المشاركة...'});
+    try{
+      const native=(globalThis as unknown as {electronAPI?:{
+        oneDrivePublicExcel?:(url:string)=>Promise<{fileId:string;eTag:string;dataBase64:string}>
+      }}).electronAPI?.oneDrivePublicExcel;
+      const url=sheetUrl.trim();
+      if(!native&&/onedrive\.live\.com|1drv\.ms/i.test(url))
+        throw Error('تتطلب قراءة رابط OneDrive العام نسخة ويندوز الجديدة. يمكنك رفع ملف Excel في المتصفح.');
+      let data:{success?:boolean;dataBase64?:string;fileId?:string;eTag?:string;message?:string};
+      if(native)data={success:true,...await native(url)};
+      else{
+        const response=await fetch('/api/fetch-live-sheet',{
+          method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})
         });
-        setIsLoading(false);
-        return;
+        if(!response.ok)throw Error('تعذر جلب ملف Excel ('+response.status+')');
+        data=await response.json();
       }
-
-      const binaryString = window.atob(data.dataBase64);
-      const bytes = new Uint8Array(binaryString.length);
-      for (let i = 0; i < binaryString.length; i++) {
-        bytes[i] = binaryString.charCodeAt(i);
+      if(!data.success||!data.dataBase64)throw Error(data.message||'لم يُرجع الرابط ملف Excel صالحًا');
+      const binary=atob(data.dataBase64);
+      const bytes=new Uint8Array(binary.length);
+      for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+      const rows=parseExcelBuffer(bytes.buffer);
+      if(rows.length===0)throw Error('لم يتم العثور على صفوف صالحة في الورقة الأولى');
+      if(native){
+        const result=importAuthenticatedOneDrive(bytes.buffer,{
+          id:data.fileId||'',name:'ملف مشاركة OneDrive',eTag:data.eTag||''
+        });
+        setStatusMessage({type:'success',text:
+          `الملف: ${result.added} مسودة جديدة، ${result.unchanged} دون تغيير، ${result.changedForReview} تغيّرات للمراجعة، ${result.skippedApproved} صفًا له فاتورة سابقة.`+
+          (result.unstableRowIds?' يُنصح بإضافة عمود RowID ثابت لمنع الالتباس عند إعادة ترتيب الصفوف.':'')});
+      }else{
+        const drafts=convertSingleRowsToMultiDrafts(rows,false,parties,inventory,treasuries);
+        setDraftInvoices(prev=>[...drafts,...prev]);
+        setStatusMessage({type:'success',text:`استُوردت ${drafts.length} مسودة.`});
       }
-
-      const parsedRows = parseExcelBuffer(bytes.buffer);
-      if (parsedRows.length === 0) {
-        setStatusMessage({ type: 'error', text: 'لم يتم العثور على أسطر صالحة أو عناوين مطابقة داخل الملف.' });
-        setIsLoading(false);
-        return;
-      }
-
-      const newMultiDrafts = convertSingleRowsToMultiDrafts(parsedRows, false, parties, inventory, treasuries);
-      setDraftInvoices(prev => [...newMultiDrafts, ...prev]);
-      setStatusMessage({
-        type: 'success',
-        text: `تم استيراد ومطابقة ${newMultiDrafts.length} مسودة فاتورة بنجاح مع قاعدة البيانات!`
-      });
       posSound.playSuccessBeep();
-    } catch (err: any) {
-      console.warn('Sheet fetch notice:', err?.message || err);
-      setStatusMessage({
-        type: 'info',
-        text: 'رابط الملف السحابي محمي ويتطلب تنزيل الملف. يمكنك فتحه وتنزيله ثم رفعه عبر زر [رفع ملف Excel] أو نسخ البيانات ولصقها.'
-      });
-    } finally {
-      setIsLoading(false);
-    }
+    }catch(err:any){
+      const code=String(err?.message||err);
+      const message=code.includes('ONEDRIVE_SHARE_RETURNED_HTML_NOT_XLSX')
+        ?'الرابط يعيد صفحة OneDrive بدل ملف Excel. تأكد من السماح بالتنزيل أو استخدم رفع الملف.'
+        :code.includes('ONEDRIVE_SHARE_HTTP_403')||code.includes('ONEDRIVE_SHARE_HTTP_401')
+        ?'رابط المشاركة لا يسمح بتنزيل الملف دون تسجيل دخول.'
+        :code.includes('ONEDRIVE_SHARE_URL_NOT_ALLOWED')
+        ?'تم رفض رابط غير تابع لمشاركة OneDrive المعتمدة لأسباب أمنية.'
+        :code.includes('ONEDRIVE_SHARE_NOT_EXCEL_FILE')
+        ?'لم يُرجع الرابط ملف XLSX صحيحًا؛ لم تُنشأ مسودات.'
+        :code;
+      setStatusMessage({type:'error',text:message});
+    }finally{setIsLoading(false);}
   };
 
   // 2. Handle Upload Local File (.xlsx / .xls / .csv)
