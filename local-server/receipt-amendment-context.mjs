@@ -29,7 +29,7 @@ export async function readReceiptAmendmentContext(service,workspace,access,input
      !validTreasuryCode(newTreasuryCode))
     throw new InputError('INVALID_RECEIPT_AMENDMENT_CONTEXT',400);
   if(!access?.can?.('view')||!access.can('view_accounting')||
-     !access.can('edit')||!access.can('create_receipt'))
+     !access.can('edit')||(!access.can('create_receipt')&&!access.can('create_payment')))
     throw contextDenied();
 
   return service.withTx(async client=>{
