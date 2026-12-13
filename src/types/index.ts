@@ -460,6 +460,8 @@ export interface Invoice {
   exchangeRate?: number;      // rate against base currency (ILS), e.g. 3.70 for USD, 1 for ILS
   baseTotalAmount?: number;   // Total converted to Palestinian Shekels (₪ ILS)
   basePaidAmount?: number;    // Paid amount converted to Palestinian Shekels (₪ ILS)
+  /** Amount settled by separately posted customer receipts (avoids duplicate report credit). */
+  receiptVoucherTotalBase?: number;
   paymentNotes?: string;      // ملاحظة إيصال السداد / الدفعة (منفصلة تماماً عن ملاحظات الفاتورة)
   /** Operator confirmation for a correction reversing/reallocating prior real cash/bank receipts. */
   revisionSettlementEvidence?: { kind: 'operator_verified_correction'; reason: string; confirmedAt: string };
