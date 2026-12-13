@@ -305,7 +305,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   // Source Selector
   // Prefer the anonymous sharing link workflow; the account OAuth connection
   // remains optional and is not needed for publicly downloadable XLSX files.
-  const [activeSourceTab, setActiveSourceTab] = useState<'url' | 'upload' | 'paste' | 'daily_entry' | 'onedrive_personal'>('onedrive_personal');
+  const [activeSourceTab, setActiveSourceTab] = useState<'url' | 'upload' | 'paste' | 'daily_entry' | 'onedrive_personal'>('url');
   const [oneDriveChoice,setOneDriveChoice]=useState<'local'|'browser'>(()=>
     readExcelPreference('accounting_onedrive_choice_v1')==='browser'?'browser':'local');
   const [quotaNotice,setQuotaNotice]=useState('');
@@ -627,6 +627,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   // Public OneDrive share-link import: no login, no credentials, no write-back.
   const handleFetchFromLiveUrl=async()=>{
     if(!sheetUrl.trim()){setStatusMessage({type:'error',text:'يرجى إدخال رابط مشاركة الإكسل أولاً.'});return;}
+    // Validate selection BEFORE transferring any XLSX content over the network.
+    try{parseExcelRowSelection(sheetRowsSpec);}
+    catch(e){setStatusMessage({type:'error',text:String(e instanceof Error?e.message:e)});return;}
     if(isLoading)return;
     setIsLoading(true);
     setStatusMessage({type:'info',text:'جارٍ قراءة ملف Excel من رابط المشاركة...'});
@@ -2463,7 +2466,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                       </p>
                       <OneDrivePersonalImportPanel
                         onImport={importAuthenticatedOneDrive}
-                        selectionKey={rowSelectionInfo.value?.key||''}/>
+                        selectionKey={rowSelectionInfo.value?.key||''}
+                        directShareUrl={sheetUrl.trim()}/>
                     </div>
                   </div>
                 )}
@@ -2506,12 +2510,13 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                   </button>
                 </div>
                 <p className="text-xs text-blue-900">
-                  سيُفتح موقع Microsoft الرسمي لتسجيل الدخول. بعد الموافقة اختر
-                  الملف من حساب OneDrive، ثم استورد الصفوف المطلوبة. لا تُدخل كلمة
-                  مرور Microsoft داخل الأيهم.
+                  سيُفتح موقع Microsoft الرسمي لتسجيل الدخول. بعد الموافقة
+                  سيقرأ الأيهم الملف من نفس الرابط الذي أدخلته دون البحث عنه
+                  أو اختياره مرة أخرى. لا تُدخل كلمة مرور Microsoft داخل الأيهم.
                 </p>
                 <OneDrivePersonalImportPanel onImport={importAuthenticatedOneDrive}
-                  selectionKey={rowSelectionInfo.value?.key||''} autoStartAuthorization/>
+                  selectionKey={rowSelectionInfo.value?.key||''}
+                  directShareUrl={sheetUrl.trim()} autoStartAuthorization/>
               </div>
             )}
 
