@@ -1,0 +1,39 @@
+name: Test published scanner cold start
+on:
+  pull_request:
+    paths: ['.github/workflows/scanner-cold-start.yml']
+permissions:
+  contents: read
+jobs:
+  startup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 35]
+    steps:
+      - name: Fetch and identify actual distributed APK
+        run: |
+          curl --retry 3 -fLsS https://lobnanprintlocal.vercel.app/downloads/ayham-scanner.apk -o /tmp/scanner.apk
+          test "$(git hash-object /tmp/scanner.apk)" = a86d7d5c83b0a5b3f38006c02368279802506fbb
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          script: |
+            adb install /tmp/scanner.apk
+            adb logcat -c
+            adb shell monkey -p com.lobnanprint.barcodescanner.standalone104 -c android.intent.category.LAUNCHER 1
+            sleep 12
+            adb logcat -b crash -d
+            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head
+            adb shell pidof com.lobnanprint.barcodescanner.standalone104
+            adb shell uiautomator dump /sdcard/window.xml
+            adb shell cat /sdcard/window.xml | grep -q 'مسح رمز الكاشير'
