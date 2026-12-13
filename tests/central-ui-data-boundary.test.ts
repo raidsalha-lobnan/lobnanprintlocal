@@ -4,7 +4,7 @@ import {readdirSync,readFileSync} from 'node:fs';
 import {join,relative,resolve} from 'node:path';
 
 /**
- * Architecture guard, phase 2: UI files cannot wire their own database
+ * Architecture guard, phase 5: UI files cannot wire their own database
  * or synchronization engines.  This deliberately does not ban fetch() or
  * domain service calls yet: those must be inventoried and migrated safely.
  * Run with: npx tsx --test tests/central-ui-data-boundary.test.ts
@@ -27,7 +27,6 @@ const forbiddenRuntimeImport=/\b(?:from\s*['"][^'"]*\/data\/dataRuntime['"]|impo
 test('every UI screen shares the central data runtime instead of creating a private sync engine',()=>{
   const violations:string[]=[];
   let checked=0;
-  let legacyOneShotTransportCount=0;
   for(const root of uiRoots){
     for(const path of sourceFiles(root)){
       checked++;
@@ -38,15 +37,6 @@ test('every UI screen shares the central data runtime instead of creating a priv
       ] as const){
         for(const match of source.matchAll(pattern)){
           const location=relative(process.cwd(),path).replace(/\\/g,'/');
-          // Existing three one-shot AccountingContext HTTP clients handle
-          // original cleanup, atomic voucher posting and receipt amendments.
-          // Do not move financial code without validating each server contract.
-          // Lock their exact count so a NEW independent transport fails CI.
-          if(location==='src/context/AccountingContext.tsx' &&
-             match[0]==='new LocalHttpSyncTransport('){
-            legacyOneShotTransportCount++;
-            continue;
-          }
           const line=source.slice(0,match.index).split('\n').length;
           violations.push(`${location}:${line}: ${label}: ${match[0]}`);
         }
@@ -54,8 +44,6 @@ test('every UI screen shares the central data runtime instead of creating a priv
     }
   }
   assert.ok(checked>20,'expected to inspect all production UI modules');
-  assert.equal(legacyOneShotTransportCount,3,
-    'Legacy audited one-shot transports changed; review before adding or removing one');
   assert.deepEqual(violations,[],
     'UI data access must go via domain services / shared AccountingProvider; never create per-screen synchronization');
 });
