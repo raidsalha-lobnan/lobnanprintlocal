@@ -11,6 +11,7 @@ import {readReceiptAmendmentContext} from './receipt-amendment-context.mjs';
 import {reverseStandaloneVoucher} from './standalone-voucher-reversal.mjs';
 import {applyWorkshopAdvanceToInvoice} from './workshop-advance-application-service.mjs';
 import {readCentralFinancialReadiness} from './central-financial-readiness.mjs';
+import {sendSyncTransportJson} from './optional-sync-json-gzip.mjs';
 import {ensurePermanentCashParties} from './permanent-cash-parties.mjs';
 import {revisePostedInvoice} from './invoice-revision-service.mjs';
 import {deletePostedPurchase} from './purchase-deletion-service.mjs';
@@ -60,6 +61,8 @@ const TOKEN=process.env.SYNC_DEVICE_TOKEN||'';
 const DATABASE_URL=process.env.DATABASE_URL||'';
 const WORKSPACE=process.env.SYNC_WORKSPACE||'lobnan_main';
 const STRICT_AUTH=process.env.SYNC_AUTH_MODE==='users';
+// Only enabled deliberately in staging; no automatic change to running clients.
+const SYNC_GZIP_READS=process.env.SYNC_ENABLE_GZIP_READS==='1';
 const ADMIN_USER_ID=process.env.SYNC_ADMIN_USER_ID||'';
 const authAttempts=new Map();
 let officialPdfActive=0;
@@ -827,7 +830,7 @@ const srv=http.createServer(async(req,res)=>{
     }
     if(req.method==='GET' && url.pathname==='/api/v1/bootstrap'){
       const snapshot=await service.bootstrap(workspace);
-      return json(res,200,STRICT_AUTH?safeSnapshot(filterSnapshot(snapshot,access),access):snapshot,cors);
+      return sendSyncTransportJson(res,200,STRICT_AUTH?safeSnapshot(filterSnapshot(snapshot,access),access):snapshot,cors,req,{enabled:SYNC_GZIP_READS});
     }
     if(req.method==='GET' && url.pathname==='/api/v1/records/manifest'){
       // Identity + version only; never expose unauthorised records or payload.
@@ -844,8 +847,8 @@ const srv=http.createServer(async(req,res)=>{
       const body=await parseBody(req,16000);
       const records=await service.resolveRecords(workspace,body?.keys);
       const visible=STRICT_AUTH?filterSnapshot({records},access).records:records;
-      return json(res,200,{records:STRICT_AUTH
-        ?safeSnapshot({records:visible},access).records:visible},cors);
+      return sendSyncTransportJson(res,200,{records:STRICT_AUTH
+        ?safeSnapshot({records:visible},access).records:visible},cors,req,{enabled:SYNC_GZIP_READS});
     }
     if(req.method==='POST' && url.pathname==='/api/v1/receipts/amendment-context'){
       // This server-side capability is advertised by /head. The existing
@@ -862,7 +865,7 @@ const srv=http.createServer(async(req,res)=>{
     if(req.method==='GET' && url.pathname==='/api/v1/events'){
       const pulled=await service.pull(workspace,Number(url.searchParams.get('after')||0),
         Math.min(500,Number(url.searchParams.get('limit')||100)));
-      return json(res,200,{events:STRICT_AUTH?filterEvents(pulled,access).map(event=>safeEvent(event,access)):pulled},cors);
+      return sendSyncTransportJson(res,200,{events:STRICT_AUTH?filterEvents(pulled,access).map(event=>safeEvent(event,access)):pulled},cors,req,{enabled:SYNC_GZIP_READS});
     }
     if(req.method==='GET' && url.pathname==='/api/v1/invoices/record'){
       // Read one versioned invoice instead of sending the whole workspace.
