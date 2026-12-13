@@ -157,18 +157,18 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
       }}
         className="w-full min-h-0 flex-1 overflow-auto border border-slate-300 overscroll-contain"
         dir={direction}>
-        <table dir={direction} className="table-fixed border-collapse text-xs" style={{width:'max-content'}}>
+        <table dir={direction} className="table-fixed border-collapse text-xs" style={{width:'max(100%, '+(dimensions.cols*112+44)+'px)'}}>
           <thead className="sticky top-0 z-20 bg-slate-100">
             <tr>
               <th style={stickySide} className="sticky z-30 w-12 border border-slate-300 bg-slate-200 text-center">#</th>
-              {cols.map(c=><th key={c} className="w-32 border border-slate-300 px-1 py-1 text-center">{columnName(c)}</th>)}
+              {cols.map(c=><th key={c} className="w-28 border border-slate-300 px-1 py-1 text-center">{columnName(c)}</th>)}
             </tr>
             <tr>
               <th style={stickySide} className="sticky z-30 w-12 border border-slate-300 bg-slate-100 text-[10px]">نوع الحقل</th>
-              {cols.map(c=><th key={c} className="w-32 border border-slate-300 p-0 bg-slate-50">
+              {cols.map(c=><th key={c} className="w-28 border border-slate-300 p-0 bg-slate-50">
                 <select aria-label={'مطابقة العمود '+columnName(c)}
                   value={columnRoles[c]||'ignore'} onChange={e=>assignRole(c,e.target.value as GridField)}
-                  className="w-full max-w-32 min-w-0 border-0 bg-transparent px-0.5 py-1 text-[10px] font-normal text-slate-800 outline-blue-500">
+                  className="w-full max-w-28 min-w-0 border-0 bg-transparent px-0.5 py-1 text-[10px] font-normal text-slate-800 outline-blue-500">
                   {GRID_FIELDS.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}
                 </select>
               </th>)}
@@ -180,9 +180,9 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
             </tr>}
             {visibleRows.map(r=><tr key={r} style={{height:ROW_HEIGHT}}>
               <th style={stickySide} className="sticky z-10 w-12 border border-slate-300 bg-slate-100 text-center font-normal">{r+1}</th>
-              {cols.map(c=><td key={c} className="w-32 border border-slate-300 p-0">
+              {cols.map(c=><td key={c} className="w-28 border border-slate-300 p-0">
                 <input id={'excel-clipboard-cell-'+r+'-'+c} aria-label={columnName(c)+(r+1)} dir="auto"
-                  className={'h-7 w-32 min-w-0 border-0 px-1 text-xs outline-none focus:bg-blue-50 focus:ring-2 focus:ring-inset focus:ring-blue-500 '+(selection.r===r&&selection.c===c?'bg-amber-50':'bg-white')}
+                  className={'h-7 w-full min-w-0 border-0 px-1 text-xs outline-none focus:bg-blue-50 focus:ring-2 focus:ring-inset focus:ring-blue-500 '+(selection.r===r&&selection.c===c?'bg-amber-50':'bg-white')}
                   value={cells[r+':'+c]??''} onFocus={()=>setSelection({r,c})}
                   onChange={e=>setCell(r,c,e.target.value)} onPaste={e=>paste(e,r,c)}
                   onKeyDown={e=>{
