@@ -6544,7 +6544,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       // Exactly one awaited local invoice enqueue. This confirms IndexedDB
       // durability only; PostgreSQL acceptance is a separate cloud ACK.
       // Ledger, stock and party posting still requires atomic integration.
-      await repo.put('invoices', localInvoice.id, localInvoice as unknown as JsonObject);
+      const operations=operationsRef.current;
+        if(!operations)throw new Error('CENTRAL_OPERATIONS_NOT_READY');
+        await operations.queueRecordSave('invoices',localInvoice.id,
+          localInvoice as unknown as JsonObject);
       return { success: true, invoice: localInvoice };
     } catch (error) {
       return {
@@ -7481,8 +7484,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if(!current)throw new Error('INVOICE_ATTACHMENT_LOCAL_INVOICE_MISSING');
       const next=patchInvoiceAttachment(current,{...patch,itemIndexOrId});
       if(next===current)return;
-      await repo.put('invoices',invoiceId,
-        sanitizeLocalAccountingRecord(next) as JsonObject);
+      const operations=operationsRef.current;
+       if(!operations)throw new Error('CENTRAL_OPERATIONS_NOT_READY');
+       await operations.queueRecordSave('invoices',invoiceId,
+         sanitizeLocalAccountingRecord(next) as JsonObject);
     });
     attachmentMetadataQueueRef.current.set(invoiceId,work);
     void work.finally(()=>{
