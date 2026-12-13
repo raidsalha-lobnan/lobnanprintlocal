@@ -37,9 +37,9 @@ test('Daily entry only reports transfer success after native persistence, never 
  assert.match(daily,/const handleTransferToDrafts = async/);
  assert.match(daily,/await vault\.save/);
  assert.match(daily,/DAILY_ENTRY_DRAFT_TRANSFER_FAILED/);
- assert.match(daily,/if\(!Array\.isArray\(existingDrafts\)\)/);
+ assert.match(daily,/if\(!Array\.isArray\(value\)\)/);
  const excel=fs.readFileSync(new URL('../src/components/ExcelOneDriveDraftsView.tsx',import.meta.url),'utf8');
  assert.match(excel,/const shouldOpenDedicated=readExcelPreference/);
- assert.match(excel,/if\(!nativeVault\)/);
+ assert.match(excel,/const vault=useRef\(createExcelDraftRepository\(\)\)\.current/);
  assert.match(excel,/setViewMode\('dedicated_invoice'\)/);
 });
