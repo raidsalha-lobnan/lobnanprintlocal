@@ -35,6 +35,8 @@ jobs:
         run: |
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/drive-web-oauth-config-windows.ps1
           if ($LASTEXITCODE -ne 0) { throw 'GOOGLE_WEB_OAUTH_DPAPI_TEST_FAILED' }
+      - name: Verify direct OneDrive link import and Microsoft token boundary
+        run: node --import tsx --test tests/onedrive-public-share.test.ts tests/onedrive-personal-import.test.ts tests/onedrive-direct-link-authenticated.test.ts
       - name: Test pinned database identity and Windows local storage
         run: node --test tests/desktop-storage.test.cjs
       - name: Test desktop mirror and existing browser financial storage
