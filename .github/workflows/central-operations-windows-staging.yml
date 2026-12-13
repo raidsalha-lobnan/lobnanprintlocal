@@ -25,6 +25,7 @@ on:
       - 'tests/phase5-device-traffic-acceptance.test.ts'
       - 'tests/phase5-backup-preservation.test.ts'
       - 'scripts/backup-local-db.ps1'
+      - 'scripts/test-backup-restore-windows.ps1'
       - 'src/sync-next/httpTransport.ts'
       - 'src/utils/receiptAmendment.ts'
       - 'src/utils/receiptAmendment.test.ts'
@@ -105,6 +106,11 @@ jobs:
           $source = (Resolve-Path 'scripts/backup-local-db.ps1').Path
           [System.Management.Automation.Language.Parser]::ParseFile($source, [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count -gt 0) { throw 'BACKUP_SCRIPT_POWERSHELL_SYNTAX_ERROR' }
+          $tokens = $null
+          $errors = $null
+          $restoreSource = (Resolve-Path 'scripts/test-backup-restore-windows.ps1').Path
+          [System.Management.Automation.Language.Parser]::ParseFile($restoreSource, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { throw 'RESTORE_SCRIPT_POWERSHELL_SYNTAX_ERROR' }
           node --import tsx --test tests/phase5-backup-preservation.test.ts
           if ($LASTEXITCODE -ne 0) { throw 'BACKUP_PRESERVATION_TEST_FAILED' }
       - name: Scoped read-only receipt SQL and permission regressions
