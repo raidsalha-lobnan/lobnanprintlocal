@@ -9,6 +9,7 @@ import pg from 'pg';
 import {SyncService} from './sync-service.mjs';
 import {readReceiptAmendmentContext} from './receipt-amendment-context.mjs';
 import {reverseStandaloneVoucher} from './standalone-voucher-reversal.mjs';
+import {applyWorkshopAdvanceToInvoice} from './workshop-advance-application-service.mjs';
 import {readCentralFinancialReadiness} from './central-financial-readiness.mjs';
 import {ensurePermanentCashParties} from './permanent-cash-parties.mjs';
 import {revisePostedInvoice} from './invoice-revision-service.mjs';
@@ -924,6 +925,20 @@ const srv=http.createServer(async(req,res)=>{
       const request=await parseBody(req,4096);
       const receipt=await reverseStandaloneVoucher(service,workspace,
         request,user.id,access);
+      return json(res,200,{
+        commandId:receipt.commandId,
+        changes:safeEvent(filterEvents([{changes:receipt.changes}],access)[0],access).changes
+      },cors);
+    }
+    if(req.method==='POST' && url.pathname==='/api/v1/workshop/advance/allocate'){
+      // Always disabled by default. Enable ONLY for controlled staging after
+      // the complete refund/reversal and customer-credit presentation gates.
+      if(process.env.SYNC_ENABLE_WORKSHOP_ADVANCE_ALLOCATION!=='1')
+        throw new InputError('WORKSHOP_ADVANCE_ALLOCATION_NOT_ENABLED',503);
+      if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
+      const request=await parseBody(req,8192);
+      const receipt=await applyWorkshopAdvanceToInvoice(
+        service,workspace,request,user.id,access);
       return json(res,200,{
         commandId:receipt.commandId,
         changes:safeEvent(filterEvents([{changes:receipt.changes}],access)[0],access).changes
