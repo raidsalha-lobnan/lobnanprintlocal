@@ -16,6 +16,7 @@ const {OneDriveLocalExcelSource}=require('./onedrive-local-excel.cjs');
 const {ExcelDraftVault}=require('./excel-draft-vault.cjs');
 const MS_PUBLIC_CLIENT_ID=require('./onedrive-ms-public-client.cjs');
 const {requestPublicExcel}=require('./onedrive-public-share.cjs');
+const {filterSyncApiRequestHeaders}=require('./sync-api-headers.cjs');
 const GOOGLE_DESKTOP_PUBLIC_CLIENT_ID=require('./owner-google-public-client.cjs');
 
 const API_ORIGIN='https://lobnan-api.shares.zrok.io';
@@ -677,12 +678,7 @@ function registerIpc(){
   const method=String(request.method||'GET').toUpperCase();
   if(!['GET','HEAD','POST','PUT','PATCH','DELETE'].includes(method))
    throw Error('DESKTOP_API_METHOD_DENIED');
-  const headers=new Headers();
-  const allowedHeaders=new Set(['authorization','content-type','accept',
-   'skip_zrok_interstitial','x-requested-with']);
-  for(const [key,value] of Object.entries(request.headers||{}))
-   if(allowedHeaders.has(key.toLowerCase())&&typeof value==='string'&&value.length<16000)
-    headers.set(key,value);
+  const headers=filterSyncApiRequestHeaders(request.headers,method,url.pathname);
   if(request.body!=null&&!(request.body instanceof Uint8Array))
    throw Error('DESKTOP_API_INVALID_BODY');
   if(request.body?.byteLength>MAX_API_BYTES)throw Error('DESKTOP_API_BODY_TOO_LARGE');
