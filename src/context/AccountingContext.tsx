@@ -8724,6 +8724,11 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           if(change.entity==='vouchers'){
             const updated=change.value as unknown as PaymentVoucher;
             setVouchers(prev=>prev.map(v=>v.id===change.id?updated:v));
+          }else if(change.entity==='invoices'){
+            // Linked receipt reversal also restores the original invoice's
+            // paid/outstanding amounts. Only apply the server-committed row.
+            const updated=change.value as unknown as Invoice;
+            setInvoices(prev=>prev.map(inv=>inv.id===change.id?updated:inv));
           }else if(change.entity==='parties'){
             const updated=change.value as unknown as Party;
             setParties(prev=>prev.map(p=>p.id===change.id?updated:p));

@@ -195,6 +195,10 @@ export class CentralBusinessOperations {
     if(!voucher||voucher.version<=confirmed.version||
        voucher.value?.voucherNumber!==confirmed.value?.voucherNumber)
       throw new Error('VOUCHER_REVERSAL_ACK_UNVERIFIED');
+    if(confirmed.value?.referenceInvoiceId &&
+       !receipt.changes?.some(row=>row.entity==='invoices'&&
+         row.id===confirmed.value?.referenceInvoiceId&&row.value?.id===row.id))
+      throw new Error('LINKED_RECEIPT_INVOICE_COMMIT_ACK_MISSING');
     this.repository.requestSync();
     return receipt;
   }
