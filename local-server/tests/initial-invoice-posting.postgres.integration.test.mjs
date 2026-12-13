@@ -117,6 +117,13 @@ test('REAL PostgreSQL: existing unposted invoice becomes ONE atomic posted sale 
   assert.equal((await pool.query(
     'SELECT count(*)::int AS n FROM invoice_claims WHERE workspace=$1',
     [workspace])).rows[0].n,1,'initial posting cannot reserve another invoice serial');
+  await assert.rejects(revisePostedInvoice(service,workspace,{
+    ...request,commandId:'another-device-stale-posting'
+  },'u1',access),/VERSION_CONFLICT/,
+    'a competing device cannot classify this already-posted invoice as a new sale');
+  assert.equal((await pool.query(
+    'SELECT count(*)::int AS n FROM invoice_claims WHERE workspace=$1',
+    [workspace])).rows[0].n,1);
   await assert.rejects(push('forged-initial',[
     record('invoices',id,posted.value,posted.version)
   ],{atomicInvoiceId:id}),/ATOMIC_POSTING_NEW_INVOICE_REQUIRED/);
