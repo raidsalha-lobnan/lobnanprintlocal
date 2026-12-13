@@ -481,6 +481,8 @@ export interface Invoice {
     source: 'atomic_pos_stock_movements' | 'verified_legacy_stock_movements';
     recovery?: {proofHash:string;costJournalId:string;movementIds:string[];recoveredAt:string};
   };
+  /** PostgreSQL-assigned status, not a client-side serial allocation. */
+  isOfficial?: boolean;
   isAccountingPosted?: boolean; // هل تم ترحيل القيود وحركات المخزون؟
   postedAt?: string;
   deletedAt?: string;          // وقت وتاريخ الحذف (في سلة المحذوفات)
