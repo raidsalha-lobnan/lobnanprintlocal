@@ -1,6 +1,7 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {CheckCircle2,CloudDownload,FileSpreadsheet,FolderOpen,RefreshCw,ShieldCheck,Unplug} from 'lucide-react';
 import {ONEDRIVE_CURSOR_KEY} from '../services/oneDriveDraftImport';
+import {readExcelPreference,writeExcelPreference} from '../services/excelStoragePreferences';
 
 type ExcelFile={
  id:string;name:string;size?:number;modifiedAt?:string;
@@ -24,7 +25,7 @@ const api=():Native|null=>{
 };
 const cursor=():{id:string;hash:string;selectionKey:string;checkedAt:number}|null=>{
  try{
-  const data=JSON.parse(localStorage.getItem(CURSOR_KEY)||'null');
+  const data=JSON.parse(readExcelPreference(CURSOR_KEY,'null'));
   return typeof data?.id==='string'&&typeof data?.hash==='string'&&
    typeof data?.selectionKey==='string'?data:null;
  }catch{return null;}
@@ -43,13 +44,13 @@ const errorText=(error:unknown)=>{
 };
 export function OneDriveLocalImportPanel({
  onImport,selectionKey
-}:{onImport:(buffer:ArrayBuffer,file:{id:string;name:string;eTag:string})=>Summary;
+}:{onImport:(buffer:ArrayBuffer,file:{id:string;name:string;eTag:string})=>Promise<Summary>|Summary;
   selectionKey:string}){
  const native=api();
  const [source,setSource]=useState<SourceState|null>(null);
  const [busy,setBusy]=useState(false);
  const [message,setMessage]=useState('');
- const [auto,setAuto]=useState(()=>localStorage.getItem(AUTO_KEY)==='true');
+ const [auto,setAuto]=useState(()=>readExcelPreference(AUTO_KEY)==='true');
  const importing=useRef(false),alive=useRef(true);
  useEffect(()=>{
   alive.current=true;
@@ -95,10 +96,10 @@ export function OneDriveLocalImportPanel({
    const bytes=new Uint8Array(binary.length);
    for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
    // Commit drafts and row receipts before advancing the version checkpoint.
-   const merged=onImport(bytes.buffer,{
+   const merged=await onImport(bytes.buffer,{
     id:file.id,name:file.name,eTag:file.eTag
    });
-   localStorage.setItem(CURSOR_KEY,JSON.stringify({
+   writeExcelPreference(CURSOR_KEY,JSON.stringify({
     id:file.id,hash:file.eTag,selectionKey,checkedAt:Date.now()
    }));
    if(alive.current)setMessage(
@@ -171,7 +172,7 @@ export function OneDriveLocalImportPanel({
   </div>
   <label className="flex items-center gap-2 text-xs cursor-pointer">
    <input type="checkbox" checked={auto} onChange={e=>{
-    setAuto(e.target.checked);localStorage.setItem(AUTO_KEY,String(e.target.checked));
+    setAuto(e.target.checked);writeExcelPreference(AUTO_KEY,String(e.target.checked));
    }}/>
    فحص تغيّر الملف تلقائيًا كل 5 دقائق أثناء تشغيل البرنامج
   </label>
