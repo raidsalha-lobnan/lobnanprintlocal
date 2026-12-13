@@ -97,7 +97,7 @@ async function saveIndexed(next:ExcelVaultCommit):Promise<{revision:number}>{
  try{
   return await new Promise<{revision:number}>((resolve,reject)=>{
    let completed=false;
-   const tx=db.transaction(STORE,'readwrite','strict');
+   const tx=db.transaction(STORE,'readwrite',{durability:'strict'});
    const req=tx.objectStore(STORE).get(KEY);
    req.onsuccess=()=>{
     try{
