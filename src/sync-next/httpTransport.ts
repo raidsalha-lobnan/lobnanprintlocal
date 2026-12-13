@@ -346,7 +346,7 @@ export class LocalHttpSyncTransport implements SyncTransport {
       if(!['vouchers','parties','treasuries'].includes(row.entity)||
          typeof row.id!=='string'||!row.id||
          !Number.isSafeInteger(row.version)||row.version<1||
-         row.key!==row.entity+'\\u001f'+row.id||
+         row.key!==row.entity+'\u001f'+row.id||
          !row.value||typeof row.value!=='object'||Array.isArray(row.value)||
          unique.has(row.key))throw new Error('INVALID_RECEIPT_AMENDMENT_CONTEXT');
       unique.add(row.key);
