@@ -32,7 +32,8 @@ export function verifyPrintOrderMetadataPatch(
   throw new Error('PRINT_ORDER_METADATA_BASELINE_REQUIRED');
  if('id' in updates&&updates.id!==original.id||
     'orderNumber' in updates&&updates.orderNumber!==original.orderNumber||
-    'createdAt' in updates&&updates.createdAt!==original.createdAt)
+    'createdAt' in updates&&updates.createdAt!==original.createdAt||
+    'customerId' in updates&&updates.customerId!==original.customerId)
   throw new Error('PRINT_ORDER_IDENTITY_IMMUTABLE');
  for(const field of financial){
   if(field in updates && updates[field]!==original[field])
