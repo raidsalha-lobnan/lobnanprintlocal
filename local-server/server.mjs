@@ -41,6 +41,7 @@ import {findVerifiedAtomicPosReceipts} from './atomic-pos-receipts.mjs';
 import {createAccessVerifier} from './access-verifier.mjs';
 import {adminDirectoryCommand} from './admin-directory.mjs';
 import {auditLegacyInvoicesReadOnly} from './legacy-invoice-reconciliation.mjs';
+import {auditInvoiceRevisionCaseReadOnly} from './invoice-revision-case-audit.mjs';
 import {runWorkspaceReadOnlyAudit} from './operational-health-audit.mjs';
 import {DriveStorage,readAttachmentBody,prepareAttachmentTable,recordUploadedAttachment,findUploadedAttachment,startBackupScheduler,safeName,safeMime} from './drive-storage.mjs';
 import {RcloneDriveStorage,useRcloneDrive} from './rclone-drive-storage.mjs';
@@ -647,6 +648,16 @@ const srv=http.createServer(async(req,res)=>{
     }
     if(STRICT_AUTH&&req.method==='GET'&&url.pathname==='/api/v1/admin/invoices/reconciliation'){
       if(!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
+      // Optional exact-ID diagnostic is intentionally read-only, indexed and
+      // bounded. Do not fetch every invoice or change any finance posting.
+      const invoiceId=url.searchParams.get('invoiceId');
+      if(invoiceId!==null){
+        if(!/^[a-zA-Z0-9_.:-]{3,160}$/.test(invoiceId))
+          throw new InputError('INVOICE_AUDIT_INVALID_ID',400);
+        const caseReport=await auditInvoiceRevisionCaseReadOnly(pool,workspace,invoiceId);
+        if(!caseReport)throw new InputError('INVOICE_AUDIT_NOT_FOUND',404);
+        return json(res,200,caseReport,cors);
+      }
       const report=await auditLegacyInvoicesReadOnly(pool,workspace);
       return json(res,200,report,cors);
     }
