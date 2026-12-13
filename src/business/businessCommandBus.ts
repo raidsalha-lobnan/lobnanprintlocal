@@ -51,7 +51,7 @@ export class BusinessCommandBus {
     if(typeof entity!=='string'||
        !Object.prototype.hasOwnProperty.call(SYNC_ENTITY_LABELS,entity))
       throw new Error('BUSINESS_ENTITY_NOT_SUPPORTED');
-    if(typeof id!=='string'||!id||/[/\u001f]/.test(id))
+    if(typeof id!=='string'||!id||/[\/\u001f]/.test(id))
       throw new Error('BUSINESS_COMMAND_INVALID_RECORD_ID');
 
     // These restrictions were already enforced by the legacy local writer;
