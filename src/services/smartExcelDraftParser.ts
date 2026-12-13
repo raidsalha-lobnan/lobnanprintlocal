@@ -119,7 +119,9 @@ export function splitWorkDescription(source:string):ParsedWorkItem[]{
     const amount=charge?Number(charge[1].replace(',','.')):undefined;
     if(service&&charge)rest=rest.replace(charge[0],'مواصلات');
     // "2 جالية بيج": count before the product, not dimensions.
-    const leading=(!count&&!match&&!service)?rest.match(/^\s*(\d+(?:[.,]\d+)?)\s+(?=\p{L})/u):null;
+    // Product size is descriptive: "15 poster 70x100" still starts with
+    // a piece count after stripping the dimension token.
+    const leading=(!count&&!service)?rest.match(/^\s*(\d+(?:[.,]\d+)?)\s+(?=\p{L})/u):null;
     if(leading){count=Number(leading[1].replace(',','.'));rest=rest.slice(leading[0].length);}
     const explicitName=rest.replace(/[(),،:]/g,' ').replace(/\s+/g,' ').trim();
     if(!Number.isFinite(count)||count<0)count=0;
