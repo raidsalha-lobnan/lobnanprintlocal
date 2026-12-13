@@ -47,7 +47,8 @@ export function buildCentralInvoiceWorkflowEdit(
     throw new Error('INVOICE_ATOMIC_POSTING_REQUIRED_FOR_WORKFLOW_TRANSITION');
 
   let updated:Invoice={...original,...updates};
-  if(updates.workflowStatus&&updates.workflowStatus!==original.workflowStatus){
+  if(updates.workflowStatus&&
+     (updates.workflowStatus!==original.workflowStatus||Boolean(actor.notes?.trim()))){
     const fmt=now.toLocaleTimeString('ar-EG',{
       hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:true
     });
