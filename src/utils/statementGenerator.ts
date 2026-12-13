@@ -21,6 +21,7 @@ import { isInvoiceAccountingEligible } from './invoiceStatusUtils';
 import {invoiceParentCustomerId, getInvoiceSubCustomerName, normalizeSubCustomerName, subCustomerParentId} from './subCustomerIdentity';
 import { isDimensionalInvoiceItem } from './invoiceDimensions';
 import { isConfirmedSalesInvoice } from './invoiceConfirmation';
+import {workshopAdvanceStatementInfo} from './workshopAdvanceStatement';
 import {compareStatementChronology} from './statementChronology';
 
 export interface StatementItemDetail {
@@ -514,6 +515,7 @@ export function generateAccountStatement(params: {
 
     if (isTarget) {
       const vchNote = (vch as any).notes || vch.description;
+      const workshopAdvanceLabel=workshopAdvanceStatementInfo(vch,printOrders,invoices);
       const treasuryCode = vch.treasuryAccountCode || vch.accountCode;
       const treasury = treasuries.find(t => t.accountCode === treasuryCode || t.id === treasuryCode);
       const treasuryName = String(treasury?.name || '').trim();
@@ -548,8 +550,11 @@ export function generateAccountStatement(params: {
           createdAt: (vch as PaymentVoucher & {createdAt?:string}).createdAt,
           type: 'receipt',
           category: 'receipt',
-          typeLabel: 'سند قبض',
-          description: vch.description || 'سند قبض وتحصيل دفعة من العميل',
+          typeLabel: workshopAdvanceLabel?.typeLabel || 'سند قبض',
+          description: workshopAdvanceLabel
+            ? workshopAdvanceLabel.description+
+              (vch.description ? ' — '+vch.description : '')
+            : (vch.description || 'سند قبض وتحصيل دفعة من العميل'),
           voucherNotes: vchNote,
           paymentNotes: vch.paymentNotes || vch.transferReference || '',
           paymentMethod: vch.paymentMethod,
