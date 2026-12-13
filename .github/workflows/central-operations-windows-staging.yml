@@ -17,6 +17,8 @@ on:
       - 'src/context/AccountingContext.tsx'
       - 'tests/business-command-bus*.test.ts'
       - 'tests/central-financial-operations.test.ts'
+      - 'src/business/printOrderPolicy.ts'
+      - 'tests/print-order-central-policy.test.ts'
       - 'src/types/index.ts'
       - 'tests/central-ui-data-boundary.test.ts'
       - 'tests/sync-traffic-guard.test.ts'
@@ -74,6 +76,7 @@ jobs:
           tests/targeted-settings-receipt-recovery.test.ts
           tests/scoped-conflict-review.test.ts
           tests/central-financial-operations.test.ts
+          tests/print-order-central-policy.test.ts
           tests/pos-durable-revisions.test.ts
           tests/recovered-draft-duplicate-guard.test.ts
           tests/sales-awaiting-central-ack.test.ts

@@ -192,6 +192,44 @@ test('remaining financial bundles use ONE pass-through with identical IDs, paylo
  assert.equal(sent[0][3],versionMap,'the same expected-value check is passed to IndexedDB');
 });
 
+test('standalone print order enters the shared durable outbox exactly once, with zero accounting effects',async()=>{
+  const workspace='print-central-'+crypto.randomUUID();
+  const local=new LocalSyncDb(workspace,'print-central-'+crypto.randomUUID());
+  let syncRequests=0;
+  const repo=new UnifiedRepository(local,{
+    requestSync:()=>{syncRequests++;}
+  } as unknown as SyncCoordinator);
+  const bus=new BusinessCommandBus(repo,()=>true);
+  const remote={
+    push:async()=>{throw Error('NO_HTTP_FOR_WORKSHOP_LOCAL_SAVE')},
+    fetchRecordsById:async()=>{throw Error('NO_REMOTE_READ_FOR_CREATE')},
+    fetchReceiptAmendmentContext:async()=>{throw Error('NO_REMOTE_READ_FOR_CREATE')}
+  };
+  const operations=new CentralBusinessOperations(workspace,remote as any,bus,repo);
+  const order={
+    id:'job-00000000-0000-4000-8000-000000000123',
+    orderNumber:'JOB-2026-0101',createdAt:'2026-12-13',
+    customerId:'party1',customerName:'Customer',
+    totalPrice:0,depositPaid:0,remainingBalance:0,unitCost:0,
+    items:[{itemId:'line-1',itemName:'Poster'}],status:'design'
+  } as any;
+  try{
+    const saved=await operations.queueStandalonePrintOrder(order);
+    assert.ok(saved);
+    assert.equal(syncRequests,1);
+    const commands=await local.pending();
+    assert.equal(commands.length,1,'one enqueue, not old React + remote writer duplicate');
+    assert.deepEqual(commands[0].changes.map(c=>[c.entity,c.id]),
+      [['printOrders',order.id]]);
+    assert.equal(commands[0].changes[0].value?.depositPaid,0);
+    await assert.rejects(()=>operations.queueStandalonePrintOrder({
+      ...order,id:'job-00000000-0000-4000-8000-000000000124',
+      depositPaid:50
+    }),/PRINT_ORDER_FINANCIAL_POSTING_REQUIRES_ATOMIC_SERVER/);
+    assert.equal((await local.pending()).length,1);
+  }finally{await local.close();}
+});
+
 test('architecture: secure invoice workflow and all voucher commands have exactly one composition root',()=>{
   const runtime=read('src/data/dataRuntime.ts');
   const boot=read('src/sync-next/boot.ts');

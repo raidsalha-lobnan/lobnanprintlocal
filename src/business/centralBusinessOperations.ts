@@ -2,7 +2,8 @@ import type {LocalHttpSyncTransport} from '../sync-next/httpTransport';
 import type {SyncCommand,CommitReceipt,StoredRecord,RecordVersion,ProposedChange,JsonObject,EntityName} from '../sync-next/types';
 import type {UnifiedRepository} from '../sync-next/repository';
 import {enqueueAtomicInvoicePosting,type AtomicInvoicePosting} from '../sync-next/accountingBundle';
-import type {PaymentVoucher,Invoice} from '../types';
+import type {PaymentVoucher,Invoice,PrintJobOrder} from '../types';
+import {verifyNonFinancialPrintOrder,verifyPrintOrderMetadataPatch} from './printOrderPolicy';
 import {buildReceiptAmendment,type EditableReceipt} from '../utils/receiptAmendment';
 import type {BusinessCommandBus} from './businessCommandBus';
 import {buildCentralInvoiceWorkflowEdit,type InvoiceWorkflowActor} from './invoiceWorkflowEdit';
@@ -49,6 +50,35 @@ export class CentralBusinessOperations {
   async queueRecordSave(entity:EntityName,id:string,value:JsonObject):Promise<string>{
     const saved=await this.commandBus.execute({
       type:'record.save',entity,id,value
+    });
+    return saved.localCommandId;
+  }
+
+  /** Standalone workshop jobs have no deposit, journal, treasury or debtor
+   * effect. The same durable outbox is used exactly once; acknowledgement
+   * remains separate from successful local storage. */
+  async queueStandalonePrintOrder(order:PrintJobOrder):Promise<string>{
+    verifyNonFinancialPrintOrder(order);
+    if(!order.id||!order.orderNumber||
+       !/^job-[a-zA-Z0-9-]{10,}$/.test(order.id))
+      throw new Error('PRINT_ORDER_IDENTITY_INVALID');
+    return this.queueRecordSave('printOrders',order.id,order as unknown as JsonObject);
+  }
+
+  /** Metadata-only update; a linked invoice's workflow stays controlled
+   * by its own accounting command, never a React setState callback. */
+  async queuePrintOrderMetadata(
+    id:string,patch:Partial<PrintJobOrder>
+  ):Promise<string>{
+    const current=(await this.repository.getVisibleByIds([{
+      entity:'printOrders',id
+    }]))[recordKey('printOrders',id)];
+    if(!current?.value)throw new Error('PRINT_ORDER_BASELINE_NOT_FOUND');
+    verifyPrintOrderMetadataPatch(
+      current.value as unknown as PrintJobOrder,patch);
+    const saved=await this.commandBus.execute({
+      type:'record.save',entity:'printOrders',id,
+      value:patch as unknown as JsonObject,merge:true
     });
     return saved.localCommandId;
   }

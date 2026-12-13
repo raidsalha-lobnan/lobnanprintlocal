@@ -665,7 +665,7 @@ export const NewPrintOrderView: React.FC<NewPrintOrderViewProps> = ({
   };
 
   // Save the Print Order (Without any Cashier / Accounting / Inventory effect!)
-  const handleSaveOrder = (andPrint: boolean = false) => {
+  const handleSaveOrder = async (andPrint: boolean = false) => {
     const validLines = tableLines.filter(l => l.itemName.trim());
     if (validLines.length === 0) {
       posSound.error();
@@ -707,7 +707,9 @@ export const NewPrintOrderView: React.FC<NewPrintOrderViewProps> = ({
     });
 
     // Create the PrintJobOrder with ZERO financial values:
-    const createdOrderId = createPrintOrder({
+    let createdOrderId:string;
+    try{
+      createdOrderId = await createPrintOrder({
       customerId: selectedCustomerId || (targetType === 'employee' ? 'emp-selected' : targetType === 'supplier' ? 'supp-selected' : 'cust-registered'),
       customerName: customerName.trim(),
       customerPhone: customerPhone.trim(),
@@ -728,7 +730,13 @@ export const NewPrintOrderView: React.FC<NewPrintOrderViewProps> = ({
       deliveryDate: deliveryDate || new Date().toISOString().split('T')[0],
       isExternalPrint: orderStatus === 'print_external',
       items: mappedItems
-    });
+      });
+    }catch(error){
+      posSound.error();
+      alert('لم يُحفظ أمر الطباعة في قاعدة الجهاز المحلية. بقيت المسودة محفوظة: '+
+        String(error instanceof Error?error.message:error));
+      return;
+    }
 
     try {
       localStorage.removeItem(PRINT_ORDER_DRAFT_KEY);

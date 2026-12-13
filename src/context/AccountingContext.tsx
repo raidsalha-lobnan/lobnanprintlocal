@@ -320,7 +320,7 @@ interface AccountingContextType {
   setSelectedPayrollSheetForPrint: (sheet: PayrollSheet | null) => void;
   
   printOrders: PrintJobOrder[];
-  createPrintOrder: (order: Omit<PrintJobOrder, 'id' | 'orderNumber' | 'createdAt'>) => string;
+  createPrintOrder: (order: Omit<PrintJobOrder, 'id' | 'orderNumber' | 'createdAt'>) => Promise<string>;
   updatePrintOrderStatus: (id: string, newStatus: PrintJobOrder['status']) => void;
   updatePrintOrder: (id: string, updates: Partial<PrintJobOrder>) => void;
   collectPrintOrderPayment: (id: string, amount: number, paymentMethod: PaymentMethod) => void;
@@ -7790,8 +7790,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   // Create Print Order
-  const createPrintOrder = (orderData: Omit<PrintJobOrder, 'id' | 'orderNumber' | 'createdAt'>): string => {
-    const id = 'job-' + Date.now();
+  const createPrintOrder = async (orderData: Omit<PrintJobOrder, 'id' | 'orderNumber' | 'createdAt'>): Promise<string> => {
+    const id = secureLoginEnabled()
+      ? 'job-'+crypto.randomUUID() : 'job-' + Date.now();
     const orderNumber = `JOB-${new Date().getFullYear()}-${String(printOrders.length + 1).padStart(4, '0')}`;
     const today = new Date().toISOString().split('T')[0];
 
@@ -7802,6 +7803,17 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       createdAt: today
     };
 
+    if(secureLoginEnabled()){
+      // Workshop tickets are always metadata-only in secure mode. This
+      // durable central save is awaited BEFORE success, printing, clearing
+      // the draft, or returning the order ID to the caller.
+      const operations=operationsRef.current;
+      if(!operations)throw new Error('CENTRAL_OPERATIONS_NOT_READY');
+      await operations.queueStandalonePrintOrder(newOrder);
+      setPrintOrders(prev=>prev.some(row=>row.id===id)?prev:
+        [newOrder,...prev]);
+      return id;
+    }
     setPrintOrders(prev => {
       const next = [newOrder, ...prev];
       broadcastEntityChange('printOrders', next);
