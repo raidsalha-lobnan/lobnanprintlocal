@@ -37,6 +37,20 @@ export class CentralBusinessOperations {
    * All locally durable financial bundles share the original IndexedDB
    * transaction and SyncCoordinator. A LOCAL command ID is not a cloud ACK.
    */
+  /**
+   * Compatibility gateway for existing typed domain bundles (stock opening,
+   * settings, returns, payroll, expenses, financial opening, transfers, etc).
+   * For safety this is an EXACT pass-through to the existing durable queue:
+   * same IDs, expected baselines, atomic payload, and coordinator. Domain
+   * validation and PostgreSQL authoritative posting stay unchanged.
+   */
+  async queueDurableChanges(
+    changes:ProposedChange[],commandId?:string,atomicInvoiceId?:string,
+    expectedValues?:ReadonlyMap<string,JsonObject|null>
+  ):Promise<string>{
+    return this.repository.commit(changes,commandId,atomicInvoiceId,expectedValues);
+  }
+
   async queueAtomicPosSale(posting:AtomicInvoicePosting):Promise<string>{
     return enqueueAtomicInvoicePosting(this.repository,posting);
   }
