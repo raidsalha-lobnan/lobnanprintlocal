@@ -56,6 +56,9 @@ export async function sendSyncTransportJson(res,status,data,origin,req,{enabled=
   'content-type':'application/json; charset=utf-8',
   'cache-control':'no-store',
   'access-control-allow-origin':origin||'',
+  // CORS clients must see the encoding to compare decoded JSON bytes
+  // with the declared HTTP body bytes. No customer content is exposed.
+  'access-control-expose-headers':origin?'Content-Encoding, Content-Length':'',
   'vary':'Origin, Accept-Encoding',
   'access-control-allow-headers':'Authorization, Content-Type, skip_zrok_interstitial',
   'access-control-allow-methods':'GET, POST, DELETE, OPTIONS',
