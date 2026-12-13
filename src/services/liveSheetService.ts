@@ -59,6 +59,12 @@ export interface MultiItemDraftInvoice {
   /** Keep the source total separate until the lines reconcile; never spread it arbitrarily. */
   sourceTotalAmount?:number;
   sourceDescription?:string;
+  /** Stable read-only Excel source identity for duplicate-safe draft import. */
+  sourceOneDriveRowKey?:string;
+  sourceOneDriveFingerprint?:string;
+  sourceOneDriveFileId?:string;
+  sourceOneDriveEtag?:string;
+  sourceOneDriveRowStable?:boolean;
   matchedTreasuryStatus?: 'matched' | 'default';
 
   // Payment Console Fields
