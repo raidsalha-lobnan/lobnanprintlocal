@@ -8,7 +8,7 @@ test('opening balance uses nonblocking confirmation and statement preserves nati
  const save=ctx.slice(ctx.indexOf('const savePartyProfile:'),ctx.indexOf('const correctPartyOpening=async'));
  assert.match(save,/if\(!await confirmInPage\(/);
  assert.doesNotMatch(save,/window\.confirm\(/);
- assert.ok(save.indexOf('await confirmInPage')<save.indexOf('await repo.commit'));
+ assert.ok(save.indexOf('await confirmInPage')<save.indexOf('await queueCanonicalChanges'));
  const modal=src('src/components/AccountStatementModal.tsx');
  assert.match(modal,/role="dialog" aria-modal="true" aria-label="كشف الحساب" data-native-field-editing/);
  assert.match(modal,/value=\{fromDate\}\s+allowEmpty/);
