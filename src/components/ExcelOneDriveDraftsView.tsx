@@ -1729,8 +1729,27 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     );
   };
 
+  if(!vaultReady)return (
+    <div className="w-full rounded-xl border border-amber-300 bg-amber-50 p-5 text-right space-y-2" dir="rtl">
+      <h3 className="font-black text-amber-900">فحص سلامة حفظ مسودات Excel</h3>
+      <p className="text-sm text-amber-900">
+        {vaultProblem||'جارٍ فتح النسخة المحفوظة للمسودات وسجلات الاستيراد قبل السماح بأي تعديل...'}
+      </p>
+      <p className="text-xs text-amber-800">
+        لن نحذف قاعدة البيانات أو إعدادات المتصفح. لا تستخدم مسح بيانات الموقع لمعالجة امتلاء المساحة.
+      </p>
+    </div>
+  );
   return (
     <div className="w-full px-2 sm:px-4 py-2 sm:py-3 space-y-3 font-sans text-slate-800" dir="rtl">
+      {quotaNotice&&
+        <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-semibold text-amber-950">
+          {quotaNotice} مسودات نسخة ويندوز تُحفظ في مخزن مستقل عن LocalStorage.
+        </p>}
+      {vaultProblem&&
+        <p role="alert" className="rounded-xl border border-red-300 bg-red-50 p-3 text-xs font-bold text-red-900">
+          {vaultProblem}
+        </p>}
       {/* 1. Header Banner & Action Bar */}
       <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
