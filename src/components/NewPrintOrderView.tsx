@@ -665,8 +665,15 @@ export const NewPrintOrderView: React.FC<NewPrintOrderViewProps> = ({
     }
   };
 
+  // One in-flight durable action per form, including button, Ctrl+S and F9.
+  // A double click while IndexedDB is writing must not enqueue a second
+  // official printing job with a different UUID.
+  const printSaveInFlight=React.useRef(false);
   // Save the Print Order (Without any Cashier / Accounting / Inventory effect!)
   const handleSaveOrder = async (andPrint: boolean = false) => {
+    if(printSaveInFlight.current)return;
+    printSaveInFlight.current=true;
+    try{
     const validLines = tableLines.filter(l => l.itemName.trim());
     if (validLines.length === 0) {
       posSound.error();
@@ -795,6 +802,9 @@ export const NewPrintOrderView: React.FC<NewPrintOrderViewProps> = ({
         onOrderCreated(createdOrderId);
       }
       handleNavigateBack();
+    }
+    }finally{
+      printSaveInFlight.current=false;
     }
   };
 
