@@ -4,7 +4,8 @@ import {
   ServerEvent, StoredRecord, SyncCommand,
   toJsonObject, validateChanges
 } from './types';
-import {composeLocalSettingsDraft,type SettingsFieldPatch,type VerifiedSettingsReceipt} from './settingsPatch';
+import {type VerifiedSettingsReceipt} from './settingsPatch';
+import {projectLocalVisibleRecords} from './localVisibleProjection';
 import {getCurrentSessionActorId,secureLoginEnabled} from '../services/secureAuth';
 import {isProtectedRejectedBulkPartySnapshot,isVerifiedRejectedBulkBystander,rejectedBulkBystanderKey} from './rejectedBulkBystanders';
 import {planBlockedCommandQuarantine} from './blockedQueueQuarantine';
@@ -1169,58 +1170,15 @@ export class LocalSyncDb {
       tx.objectStore(OUTBOX).getAll()
     ) as SyncCommand[];
 
-    const result = new Map<string, LocalView>();
-
-    for (const r of records) {
-      result.set(r.id, {
-        id: r.id,
-        value: r.value,
-        version: r.version,
-        pending: false
-      });
-    }
-
-    pending.sort(
-      (a, b) =>
-        a.createdAt - b.createdAt ||
-        a.id.localeCompare(b.id)
+    const projected=projectLocalVisibleRecords(
+      records,pending,(name)=>name===entity
     );
-
-    // The shared PostgreSQL record is authoritative. A rejected/conflicting
-    // browser write stays in the auditable outbox, but must not replace the
-    // committed record shown on screen. The same applies to a pending write
-    // based on an older server version (e.g. INV-0071 on a second device).
-    const authoritativeVersions = new Map(records.map(r => [r.id, r.version]));
-    for (const cmd of pending) {
-      if (cmd.invoiceRevision || cmd.status !== 'pending') continue;
-      for (const c of cmd.changes) {
-        if (c.entity !== entity) continue;
-        const serverVersion = authoritativeVersions.get(c.id);
-        const fieldPatch=entity==='settings' && c.value?._settingsPatchV1===true;
-        if (!fieldPatch && serverVersion !== undefined && c.expectedVersion < serverVersion) {
-          continue;
-        }
-        if (!fieldPatch && serverVersion === undefined && c.expectedVersion !== 0) {
-          continue;
-        }
-        result.set(c.id, {
-          id: c.id,
-          value: fieldPatch
-            ? composeLocalSettingsDraft(result.get(c.id)?.value,c.value as unknown as SettingsFieldPatch)
-            : c.value,
-          version: fieldPatch ? (serverVersion ?? c.expectedVersion) : c.expectedVersion,
-          pending: true
-        });
-      }
-    }
-
-    return [...result.values()].filter(
-      row => row.value !== null
-    );
+    return [...(projected.get(entity)?.values()??[])].filter(row=>row.value!==null);
   }
 
   /** One stable IndexedDB read transaction for every accounting screen. */
   async listVisibleGrouped(entities: readonly EntityName[]): Promise<Record<string, LocalView[]>> {
+    if(!entities.length)return {};
     const db = await this.getDb();
     const tx = db.transaction([RECORDS, OUTBOX], 'readonly');
     const done = completed(tx);
@@ -1239,38 +1197,14 @@ export class LocalSyncDb {
       request(tx.objectStore(OUTBOX).getAll()) as Promise<SyncCommand[]>
     ]);
     await done;
-    const requested = new Set(entities);
-    const indexed = new Map<EntityName, Map<string, LocalView>>();
-    for (const entity of requested) indexed.set(entity, new Map<string, LocalView>());
-    for (const rec of records) {
-      const collection = indexed.get(rec.entity);
-      if (!collection) continue;
-      collection.set(rec.id, {id: rec.id, value: rec.value, version: rec.version, pending: false});
-    }
-    const ordered = [...outbox].sort((a,b)=>a.createdAt-b.createdAt || a.id.localeCompare(b.id));
-    for (const cmd of ordered) {
-      if (cmd.invoiceRevision || cmd.status !== 'pending') continue;
-      for (const change of cmd.changes) {
-        const collection = indexed.get(change.entity);
-        if (!collection) continue;
-        const baseline = collection.get(change.id);
-        const serverVersion = baseline?.version;
-        const settingsPatch = change.entity === 'settings' && change.value?._settingsPatchV1 === true;
-        if (!settingsPatch && serverVersion !== undefined && change.expectedVersion < serverVersion) continue;
-        if (!settingsPatch && serverVersion === undefined && change.expectedVersion !== 0) continue;
-        collection.set(change.id, {
-          id: change.id,
-          value: settingsPatch
-            ? composeLocalSettingsDraft(baseline?.value, change.value as unknown as SettingsFieldPatch)
-            : change.value,
-          version: settingsPatch ? (serverVersion ?? change.expectedVersion) : change.expectedVersion,
-          pending: true
-        });
-      }
-    }
-    const result: Record<string, LocalView[]> = {};
-    for (const entity of entities) {
-      result[entity] = [...(indexed.get(entity)?.values() ?? [])].filter(row => row.value !== null);
+    const requested=new Set(entities);
+    const projected=projectLocalVisibleRecords(
+      records,outbox,(name)=>requested.has(name)
+    );
+    const result:Record<string,LocalView[]>={};
+    for(const entity of entities){
+      result[entity]=[...(projected.get(entity)?.values()??[])]
+        .filter(row=>row.value!==null);
     }
     return result;
   }
@@ -1376,40 +1310,15 @@ export class LocalSyncDb {
       request(tx.objectStore(OUTBOX).getAll()) as Promise<SyncCommand[]>
     ]);
     await done;
-    const visible=new Map<string,LocalView|null>();
-    for(let i=0;i<unique.length;i++){
-      const [key]=unique[i];
-      const rec=stored[i];
-      visible.set(key,rec?.value===null||!rec ? null :
-        {id:rec.id,value:rec.value,version:rec.version,pending:false});
-    }
     const requested=new Set(unique.map(([key])=>key));
-    const storedByKey=new Map(unique.map(([key],index)=>[key,stored[index]] as const));
-    const ordered=outbox.sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id));
-    for(const cmd of ordered){
-      if(cmd.invoiceRevision||cmd.status!=='pending')continue;
-      for(const change of cmd.changes){
-        const key=recordKey(change.entity,change.id);
-        if(!requested.has(key))continue;
-        const baseline=visible.get(key);
-        // A null tombstone is not a committed version, so look up the original
-        // server version from the already-fetched record rather than inventing one.
-        const committed=storedByKey.get(key);
-        const serverVersion=committed?.version;
-        const settingsPatch=change.entity==='settings'&&change.value?._settingsPatchV1===true;
-        if(!settingsPatch && serverVersion!==undefined && change.expectedVersion<serverVersion)continue;
-        if(!settingsPatch && serverVersion===undefined && change.expectedVersion!==0)continue;
-        const value=settingsPatch
-          ? composeLocalSettingsDraft(baseline?.value,change.value as unknown as SettingsFieldPatch)
-          : change.value;
-        visible.set(key,value===null?null:{
-          id:change.id,value,
-          version:settingsPatch?(serverVersion??change.expectedVersion):change.expectedVersion,
-          pending:true
-        });
-      }
-    }
-    return Object.fromEntries(visible);
+    const projected=projectLocalVisibleRecords(
+      stored.filter((row):row is StoredRecord=>!!row),
+      outbox,(entity,id)=>requested.has(recordKey(entity,id))
+    );
+    return Object.fromEntries(unique.map(([key,ref])=>{
+      const row=projected.get(ref.entity)?.get(ref.id);
+      return [key,row?.value===null||!row?null:row];
+    }));
   }
 
   /** Whether IndexedDB has already been initialized (including an empty cloud).
