@@ -9,6 +9,7 @@ import pg from 'pg';
 import {SyncService} from './sync-service.mjs';
 import {readReceiptAmendmentContext} from './receipt-amendment-context.mjs';
 import {reverseStandaloneVoucher} from './standalone-voucher-reversal.mjs';
+import {readCentralFinancialReadiness} from './central-financial-readiness.mjs';
 import {ensurePermanentCashParties} from './permanent-cash-parties.mjs';
 import {revisePostedInvoice} from './invoice-revision-service.mjs';
 import {deletePostedPurchase} from './purchase-deletion-service.mjs';
@@ -645,6 +646,10 @@ const srv=http.createServer(async(req,res)=>{
       if(!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
       const report=await runWorkspaceReadOnlyAudit(pool,workspace);
       return json(res,200,report,cors);
+    }
+    if(STRICT_AUTH&&req.method==='GET'&&url.pathname==='/api/v1/admin/central-financial-readiness'){
+      if(!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
+      return json(res,200,await readCentralFinancialReadiness(pool,workspace),cors);
     }
     if(STRICT_AUTH&&req.method==='GET'&&url.pathname==='/api/v1/admin/invoices/reconciliation'){
       if(!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
