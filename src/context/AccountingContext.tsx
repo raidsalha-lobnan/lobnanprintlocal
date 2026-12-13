@@ -5022,7 +5022,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         void queueCanonicalChanges([
           { entity: 'inventory', id, value: newItem as unknown as JsonObject },
           { entity: 'stockMovements', id: openingMovement.id, value: openingMovement as unknown as JsonObject },
-          ...priceParties.map(value=>({entity:'parties',id:value.id,value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject}))
+          ...priceParties.map(value=>({entity:'parties' as const,id:value.id,value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject}))
         ]).then(()=>{
           if(priceParties.length)setParties(prev=>prev.map(row=>priceParties.find(p=>p.id===row.id)||row));
         }).catch(error => {
@@ -5209,7 +5209,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }else{
       changes=partyProfileChanges(existing,patch,rows.inventory.map(x=>x.value as unknown as InventoryItem),now);
     }
-    const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
+    const expected=new Map<string,JsonObject|null>(changes.map((c:ProposedChange):[string,JsonObject|null]=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
     await queueCanonicalChanges(changes,commandId,undefined,expected);
     return true;
   };
