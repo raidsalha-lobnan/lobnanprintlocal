@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {verifyWorkshopAdvanceEvidence} from '../workshop-advance-evidence.mjs';
+import {verifyWorkshopAdvanceEvidence,verifyWorkshopAdvanceReversalEvidence} from '../workshop-advance-evidence.mjs';
 
 const order={record_id:'job-2026-1',value:{
  id:'job-2026-1',orderNumber:'JOB-2026-0001',
@@ -40,4 +40,38 @@ test('reject unknown, cancelled, linked or historical financially nonzero print 
   {orderNumber:'TEMP-JOB-job-2026-1'},
   {totalPrice:100},{depositPaid:10},{remainingBalance:90},{unitCost:3},
  ])denies(voucher,{...order,value:{...order.value,...change}});
+});
+
+test('workshop refund evidence proves unallocated and explicitly allocated originals',()=>{
+ const plain={...voucher};
+ assert.equal(verifyWorkshopAdvanceReversalEvidence(plain,order),true);
+ const allocationId='workshop-allocate-'+('a'.repeat(40));
+ const linkedVoucher={...plain,referenceInvoiceId:'inv-linked-1',
+  workshopAdvanceAllocationId:allocationId,
+  workshopAdvanceAllocationProof:'b'.repeat(64),
+  workshopAdvanceAppliedAt:'2026-12-13T20:30:00Z'};
+ const linkedOrder={...order,value:{...order.value,
+  associatedInvoiceId:'inv-linked-1',
+  workshopAdvanceAllocationId:allocationId}};
+ const linkedInvoice={record_id:'inv-linked-1',value:{
+  id:'inv-linked-1',customerId:'party-1',
+  isOfficial:true,isAccountingPosted:true,
+  workshopAdvanceVoucherId:voucher.id,
+  workshopAdvanceAllocationId:allocationId
+ }};
+ assert.equal(verifyWorkshopAdvanceReversalEvidence(
+  linkedVoucher,linkedOrder,linkedInvoice),true);
+ for(const bad of [
+  {...linkedVoucher,referenceInvoiceId:'another-invoice'},
+  {...linkedVoucher,workshopAdvanceAllocationId:'forged'},
+  {...linkedVoucher,workshopAdvanceAllocationProof:'invalid'},
+  {...linkedVoucher,workshopAdvanceAppliedAt:'invalid'}
+ ])assert.throws(()=>verifyWorkshopAdvanceReversalEvidence(
+   bad,linkedOrder,linkedInvoice),/WORKSHOP_ADVANCE_REVERSAL_/);
+ assert.throws(()=>verifyWorkshopAdvanceReversalEvidence(
+  linkedVoucher,order,linkedInvoice),/WORKSHOP_ADVANCE_REVERSAL_/);
+ assert.throws(()=>verifyWorkshopAdvanceReversalEvidence(
+  linkedVoucher,linkedOrder,{...linkedInvoice,value:{
+   ...linkedInvoice.value,workshopAdvanceVoucherId:'other'
+  }}),/WORKSHOP_ADVANCE_REVERSAL_/);
 });
