@@ -1,0 +1,61 @@
+import type {Invoice} from '../types';
+import type {UnifiedRepository} from '../sync-next/repository';
+import {invoiceEditSignature} from '../utils/invoiceEditSignature';
+
+/**
+ * An approved invoice is editable only from its CONFIRMED local snapshot,
+ * checked against its authoritative PostgreSQL record whenever online.
+ * In particular, a newly posted draft may still have its temporary number;
+ * opening that optimistic React object would generate a false concurrency conflict.
+ *
+ * This is a targeted read-only check, not an implicit server update or a retry
+ * of any financial operation. Revision version checks remain in the save path.
+ */
+export async function verifiedPosInvoiceEditBaseline(
+  repository:Pick<UnifiedRepository,'getLocalDb'|'getAuthoritativeInvoiceBaseline'>,
+  invoiceId:string,
+  isOnline:boolean
+):Promise<Invoice>{
+  if(!invoiceId)throw Error('POS_EDIT_INVOICE_ID_REQUIRED');
+  const local=repository.getLocalDb();
+  const [first,pending]=await Promise.all([
+    local.confirmedInvoice(invoiceId),
+    local.pending()
+  ]);
+  if(pending.some(cmd=>cmd.changes.some(change=>
+    change.entity==='invoices'&&change.id===invoiceId)))
+    throw Error('POS_EDIT_PENDING_INVOICE_SYNC');
+  if(!first?.value||!Number.isSafeInteger(first.version)||first.version<1)
+    throw Error('POS_EDIT_AWAITING_OFFICIAL_INVOICE');
+  if(isOnline){
+    const official=await repository.getAuthoritativeInvoiceBaseline(invoiceId);
+    if(official.version!==first.version ||
+       invoiceEditSignature(official.value as unknown as Invoice)!==
+         invoiceEditSignature(first.value as unknown as Invoice))
+      throw Error('POS_EDIT_WAIT_FOR_AUTHORITATIVE_SNAPSHOT');
+  }
+  // Recheck after the network call: an ACK could have changed the local
+  // invoice while we were awaiting PostgreSQL.
+  const latest=await local.confirmedInvoice(invoiceId);
+  if(!latest?.value||latest.version!==first.version ||
+     invoiceEditSignature(latest.value as unknown as Invoice)!==
+       invoiceEditSignature(first.value as unknown as Invoice))
+    throw Error('POS_EDIT_BASELINE_CHANGED_DURING_OPEN');
+  if((await local.pending()).some(cmd=>cmd.changes.some(change=>
+    change.entity==='invoices'&&change.id===invoiceId)))
+    throw Error('POS_EDIT_PENDING_INVOICE_SYNC');
+  return latest.value as unknown as Invoice;
+}
+
+export function posInvoiceEditOpeningMessage(error:unknown):string{
+  const reason=String(error instanceof Error?error.message:error);
+  if(/POS_EDIT_PENDING_INVOICE_SYNC|INVOICE_HAS_PENDING_LOCAL_CHANGES_REVIEW_FIRST/.test(reason))
+    return 'الفاتورة معتمدة محلياً لكن مزامنة إنشائها أو تعديلها لم تكتمل بعد. لا يمكن تحريرها قبل تأكيد PostgreSQL. لن ننشئ فاتورة ثانية؛ اضغط إعادة التحقق بعد اكتمال المزامنة.';
+  if(/POS_EDIT_AWAITING_OFFICIAL_INVOICE|INVOICE_NOT_VISIBLE_IN_POSTGRES_SNAPSHOT/.test(reason))
+    return 'الفاتورة لم تظهر بعد كسجل معتمد قابل للتحرير. احتفظ بمدخلاتك وتحقق من سجل الفواتير، ثم أعد التحقق من المزامنة.';
+  if(/POS_EDIT_WAIT_FOR_AUTHORITATIVE_SNAPSHOT|POS_EDIT_BASELINE_CHANGED_DURING_OPEN/.test(reason))
+    return 'وصل تحديث للفاتورة أو رقمها الرسمي أثناء فتحها. منعنا تحرير نسخة قديمة؛ أعد التحقق لفتح النسخة المعتمدة الجديدة دون استبدال بيانات خادم آخر.';
+  if(/LOCAL_REPOSITORY_NOT_INITIALIZED/.test(reason))
+    return 'مستودع المزامنة المحلي غير جاهز. لن نفتـح فاتورة معتمدة للتعديل قبل فحص سلامة البيانات.';
+  return 'تعذّر التحقق من نسخة الفاتورة المعتمدة في PostgreSQL. لم يُنفّذ أي تعديل أو إعادة ترحيل. افحص الاتصال وصلاحية الوصول ثم أعد التحقق. '+reason.slice(0,200);
+}
