@@ -146,7 +146,8 @@ test('invalid client IDs cannot reach PostgreSQL',async()=>{
 
 test('HTTP route requires login, filters financial values, and advertises capability only with real server support',()=>{
   assert.match(server,/import \{readReceiptAmendmentContext\} from '\.\/receipt-amendment-context\.mjs'/);
-  assert.match(server,/receiptAmendmentContextVersion:1/);
+  assert.match(server,/STRICT_AUTH\?\{receiptAmendmentContextVersion:1\}:\{\}/,
+    'legacy token sessions must retain the existing bootstrap path');
   assert.match(server,/if\(!STRICT_AUTH\)throw new InputError\('SESSION_LOGIN_REQUIRED',401\)/);
   assert.match(server,/readReceiptAmendmentContext\(service,workspace,access,input\)/);
   assert.match(server,/records:safeSnapshot\(\{records:context\.records\},access\)\.records/);
