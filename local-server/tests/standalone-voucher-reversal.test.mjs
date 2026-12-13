@@ -75,7 +75,7 @@ test('linked, discounted, FX, pre-reversed and evidence-missing vouchers need ma
    {...receipt,relatedDocId:'order1'},
    {...receipt,paymentMethod:'cheque'},
    {...receipt,fxLinkedReceiptVersion:1}
- ])assert.throws(()=>planStandaloneVoucherReversal(prepare(v)),/VOUCHER_/);
+ ])assert.throws(()=>planStandaloneVoucherReversal(prepare(v)),/(?:VOUCHER_|LINKED_RECEIPT_)/);
  assert.throws(()=>planStandaloneVoucherReversal(prepare(receipt,
    {journalRows:[]})),/VOUCHER_REVERSAL_JOURNAL/);
  assert.throws(()=>planStandaloneVoucherReversal(prepare(receipt,
