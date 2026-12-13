@@ -52,6 +52,8 @@ export class BusinessCommandBus {
    * Success confirms only that the existing local durable queue accepted the
    * operation. Cloud approval is a separate authoritative server receipt.
    */
+  async execute(command:Extract<BusinessRecordCommand,{type:'record.save'|'record.delete'}>):Promise<LocallySavedCommand>;
+  async execute(command:Extract<BusinessRecordCommand,{type:'invoice.workflow.update'}>):Promise<LocallySavedCommand|Readonly<{state:'unchanged'}>>;
   async execute(command:BusinessRecordCommand):Promise<LocallySavedCommand|Readonly<{state:'unchanged'}>>{
     // Specialised financial-document metadata remains in the same durable
     // repository and coordinator, but may NOT become a second sales posting.
