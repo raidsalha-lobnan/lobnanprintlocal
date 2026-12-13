@@ -49,6 +49,9 @@ import {
   calculateDailyEntryTotals
 } from '../services/dailyEntryService';
 import { normalizeArabicText } from '../services/liveSheetService';
+import {cleanOneDriveRegistry,ONEDRIVE_REGISTRY_KEY}
+ from '../services/oneDriveDraftImport';
+import {writeExcelPreference} from '../services/excelStoragePreferences';
 import { posSound } from '../utils/audio';
 
 const STORAGE_KEY_MULTI_DRAFTS = 'accounting_pending_multi_draft_invoices_v5';
@@ -909,7 +912,7 @@ export const DailyEntrySheetView: React.FC = () => {
   };
 
   // Transfer this day's entries directly to Drafts screen in dedicated invoice review mode
-  const handleTransferToDrafts = () => {
+  const handleTransferToDrafts = async () => {
     // 1. First save current sheet
     saveDailyEntrySheet(selectedDate, rows, sheetNotes);
     setIsSaved(true);
@@ -932,19 +935,60 @@ export const DailyEntrySheetView: React.FC = () => {
       return;
     }
 
-    // 3. Load existing drafts from localStorage and prepend
+    // 3. Commit to the same native draft vault used by Excel/OneDrive.
+    // A full Chromium LocalStorage is not an excuse for announcing a
+    // successful transfer without actually saving the new drafts.
     try {
-      const saved = localStorage.getItem(STORAGE_KEY_MULTI_DRAFTS);
-      const existingDrafts = saved ? JSON.parse(saved) : [];
-      // Combine: Put new drafts first so the user starts with the first new invoice
-      const combined = [...newDrafts, ...existingDrafts.filter((d: any) => !newDrafts.some(n => n.id === d.id))];
-      localStorage.setItem(STORAGE_KEY_MULTI_DRAFTS, JSON.stringify(combined));
-
-      // Set flags to open directly in dedicated_invoice review mode at index 0
-      localStorage.setItem('accounting_drafts_open_dedicated', 'true');
-      localStorage.setItem('accounting_drafts_active_index', '0');
-    } catch (err) {
-      console.error('Failed to merge drafts:', err);
+      type DraftSnapshot={
+        schema:1;revision:number;drafts:ReturnType<typeof convertDailyEntryRowsToDrafts>;
+        ledger:ReturnType<typeof cleanOneDriveRegistry>;
+      };
+      type VaultBridge={
+        excelDraftsLoad:()=>Promise<DraftSnapshot|null>;
+        excelDraftsSave:(request:{expectedRevision:number;
+          drafts:DraftSnapshot['drafts'];ledger:DraftSnapshot['ledger']
+        })=>Promise<{revision:number}>;
+      };
+      const native=(globalThis as unknown as {electronAPI?:Partial<VaultBridge>})
+        .electronAPI;
+      if(native?.excelDraftsLoad&&native.excelDraftsSave){
+        const existing=await native.excelDraftsLoad();
+        const prior=existing?.drafts||(()=>{
+          try{const saved=localStorage.getItem(STORAGE_KEY_MULTI_DRAFTS);
+           const draftList=saved?JSON.parse(saved):[];
+           if(!Array.isArray(draftList))throw Error('DRAFTS_NOT_ARRAY');
+           return draftList;
+          }catch(e){throw new Error('تعذّر قراءة المسودات القديمة؛ لم ننشئ طابورًا فارغًا: '+String(e));}
+        })();
+        const ledger=existing?.ledger||(()=>{
+          try{return cleanOneDriveRegistry(JSON.parse(localStorage.getItem(ONEDRIVE_REGISTRY_KEY)||'null'));}
+          catch(e){throw new Error('تعذّر قراءة سجل استيراد OneDrive القديم: '+String(e));}
+        })();
+        const combined=[...newDrafts,...prior.filter((d:any)=>!newDrafts.some(n=>n.id===d.id))];
+        await native.excelDraftsSave({
+          expectedRevision:existing?.revision||0,drafts:combined,ledger
+        });
+        // Best-effort compatibility for older browser consumers. Never wipe
+        // full localStorage and never let its quota negate the durable save.
+        try{localStorage.setItem(STORAGE_KEY_MULTI_DRAFTS,JSON.stringify(combined));}
+        catch(e){console.warn('EXCEL_DRAFT_LEGACY_STORAGE_FULL',e);}
+      }else{
+        const saved=localStorage.getItem(STORAGE_KEY_MULTI_DRAFTS);
+        const existingDrafts=saved?JSON.parse(saved):[];
+        if(!Array.isArray(existingDrafts))throw Error('INVALID_EXISTING_DRAFTS');
+        const combined=[...newDrafts,...existingDrafts.filter((d:any)=>
+          !newDrafts.some(n=>n.id===d.id))];
+        localStorage.setItem(STORAGE_KEY_MULTI_DRAFTS,JSON.stringify(combined));
+      }
+      // Navigation preferences are not financial records and may use a
+      // session-only fallback when localStorage is full.
+      writeExcelPreference('accounting_drafts_open_dedicated','true');
+      writeExcelPreference('accounting_drafts_active_index','0');
+    }catch(err){
+      console.error('DAILY_ENTRY_DRAFT_TRANSFER_FAILED',err);
+      setStatusMessage({type:'error',
+        text:'تعذّر حفظ مسودات اليوم؛ لم ننتقل لشاشة الاعتماد. البيانات القديمة محفوظة. '+String(err)});
+      return;
     }
 
     posSound.cash();
