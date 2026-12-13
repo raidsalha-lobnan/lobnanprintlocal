@@ -8549,8 +8549,11 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     try {
       const config=getLocalSyncConfig();
       const transport=new LocalHttpSyncTransport(config.url,config.token,config.workspace);
-      const snapshot=await transport.fetchAuthoritativeBootstrap();
-      const command=buildReceiptAmendment(snapshot.records,id,baseline,updates,'receipt-amend-'+crypto.randomUUID());
+      const snapshot=await transport.fetchReceiptAmendmentContext(
+        id,updates.partyId,updates.treasuryAccountCode);
+      const command=buildReceiptAmendment(
+        snapshot.records,id,baseline,updates,'receipt-amend-'+crypto.randomUUID(),
+        snapshot.linkedJournal);
       const receipt=await transport.push(command);
       if(!Array.isArray(receipt.changes)||!receipt.changes.some(row=>row.entity==='vouchers'&&row.id===id))
         throw Error('لم يؤكد الخادم تحديث سند القبض.');
