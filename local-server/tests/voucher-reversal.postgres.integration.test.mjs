@@ -21,9 +21,9 @@ for(const type of ['receipt','payment']){
      name:'Client One',type:partyType,balance:0};
    await push('seed-'+type,[
     record('parties',party.id,party),
-    record('treasuries','cash',{
-      id:'cash',name:'Main cash',accountCode:'CASH-1101',type:'cash_box',
-      status:'active',balance:0,currency:'ILS',currencyBalances:{ILS:0},transactions:[]
+    record('treasuries','treasury-cash-main',{
+      id:'treasury-cash-main',name:'Main cash',accountCode:'CASH-1101',type:'cash_box',
+      isDefault:true,status:'active',balance:0,currency:'ILS',currencyBalances:{ILS:0},transactions:[]
     }),
     record('accounts','cash-acc',{id:'cash-acc',code:'1101',
       name:'Cash',type:'asset',balance:0}),
@@ -40,7 +40,7 @@ for(const type of ['receipt','payment']){
    // financial-opening rules or touching any user's live workspace.
    if(type==='payment'){
      await pool.query("UPDATE sync_records SET value=jsonb_set(value,'{balance}','-100'::jsonb) WHERE workspace=$1 AND entity='parties' AND record_id='party1'",[workspace]);
-     await pool.query("UPDATE sync_records SET value=jsonb_set(jsonb_set(value,'{balance}','100'::jsonb),'{currencyBalances,ILS}','100'::jsonb) WHERE workspace=$1 AND entity='treasuries' AND record_id='cash'",[workspace]);
+     await pool.query("UPDATE sync_records SET value=jsonb_set(jsonb_set(value,'{balance}','100'::jsonb),'{currencyBalances,ILS}','100'::jsonb) WHERE workspace=$1 AND entity='treasuries' AND record_id='treasury-cash-main'",[workspace]);
      await pool.query("UPDATE sync_records SET value=jsonb_set(value,'{balance}','100'::jsonb) WHERE workspace=$1 AND entity='accounts'",[workspace]);
    }
    const id='vch-'+type+'-one';
