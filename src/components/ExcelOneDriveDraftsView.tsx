@@ -71,6 +71,7 @@ import {
   parseAnyDate
 } from '../services/liveSheetService';
 import { isSquareMeterUnit } from '../utils/unitsOfMeasure';
+import {prepareExcelDraftPosDimensions,checkExcelDraftLinePosting} from '../services/excelDraftPostingSafety';
 import { LineAttachmentsModal } from './pos/LineAttachmentsModal';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
 import { PosBottomPaymentConsole } from './pos/PosBottomPaymentConsole';
@@ -1065,7 +1066,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
             ? isSquareMeterUnit(invItem.unit, invItem.unitCalculationType)
             : (merged.unit ? isSquareMeterUnit(merged.unit) : false);
 
-          if (!isDim && !merged.parsedFromDescription) {
+          if (!isDim) {
             // صنف لا يتطلب طول وعرض: يقفل الطول والعرض والعدد، والطول والعرض 1، والعدد مطابق للكمية دائماً
             merged.length = 1;
             merged.width = 1;
@@ -1251,16 +1252,21 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           };
         }
 
+        const postingDimensions=prepareExcelDraftPosDimensions(
+          it,invItem,Boolean(draft.sourceDescription||draft.rawRowCells?.length)
+        );
+        // Fail BEFORE calling createPosSale. Its dimensional quantity formula
+        // would otherwise recompute 70 × 100 as 7,000 and post that amount
+        // even though the draft preview showed an ordinary 15-piece job.
+        if(draft.sourceDescription||draft.rawRowCells?.length)
+          checkExcelDraftLinePosting(it,postingDimensions.quantity);
         return {
           item: invItem,
-          count: it.count || 1,
-          length: it.length,
-          width: it.width,
-          quantity: it.quantity || 1,
+          ...postingDimensions,
           unitPrice: it.unitPrice || 0,
           discount: 0,
           total: it.totalAmount || 0,
-          notes: it.notes || '',
+          notes: it.notes || it.sourceText || '',
           attachments: it.attachments || []
         };
       });
@@ -1982,7 +1988,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                     );
                     const isDim = invItem
                       ? isSquareMeterUnit(invItem.unit, invItem.unitCalculationType)
-                      : (item.unit ? isSquareMeterUnit(item.unit) : ((item.length && item.width && (item.length > 1 || item.width > 1)) ? true : false));
+                      : isSquareMeterUnit(item.unit));
 
                     return (
                     <tr key={`excel-it-${item.id || itIdx}-${itIdx}`} className="hover:bg-blue-50/50 transition-colors">
@@ -2958,7 +2964,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                                         );
                                         const isDim = invItem
                                           ? isSquareMeterUnit(invItem.unit, invItem.unitCalculationType)
-                                          : (item.unit ? isSquareMeterUnit(item.unit) : ((item.length && item.width && (item.length > 1 || item.width > 1)) ? true : false));
+                                          : isSquareMeterUnit(item.unit));
 
                                         if (!isDim) {
                                           return (
