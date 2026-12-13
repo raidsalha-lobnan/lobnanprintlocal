@@ -192,6 +192,21 @@ test('remaining financial bundles use ONE pass-through with identical IDs, paylo
  assert.equal(sent[0][3],versionMap,'the same expected-value check is passed to IndexedDB');
 });
 
+test('workshop-only invoice visibility changes preserve its original finance and posting status',()=>{
+ const original={...invoice,isWorkshopVisible:true};
+ const result=buildCentralInvoiceWorkflowEdit(original,
+   {isWorkshopVisible:false},{userName:'Worker'},
+   new Date('2026-12-13T13:00:00.000Z'),'audit-status-hidden');
+ assert.equal(result.isWorkshopVisible,false);
+ assert.equal(result.id,invoice.id);
+ assert.equal(result.invoiceNumber,invoice.invoiceNumber);
+ assert.equal(result.workflowStatus,invoice.workflowStatus);
+ assert.equal(result.status,invoice.status);
+ assert.equal(result.isAccountingPosted,true);
+ assert.equal(result.totalAmount,invoice.totalAmount);
+ assert.equal(result.statusHistory?.length,0);
+});
+
 test('standalone print order enters the shared durable outbox exactly once, with zero accounting effects',async()=>{
   const workspace='print-central-'+crypto.randomUUID();
   const local=new LocalSyncDb(workspace,'print-central-'+crypto.randomUUID());

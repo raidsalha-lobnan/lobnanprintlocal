@@ -322,7 +322,7 @@ interface AccountingContextType {
   printOrders: PrintJobOrder[];
   createPrintOrder: (order: Omit<PrintJobOrder, 'id' | 'orderNumber' | 'createdAt'>) => Promise<string>;
   updatePrintOrderStatus: (id: string, newStatus: PrintJobOrder['status']) => void;
-  updatePrintOrder: (id: string, updates: Partial<PrintJobOrder>) => void;
+  updatePrintOrder: (id: string, updates: Partial<PrintJobOrder>) => Promise<void>;
   collectPrintOrderPayment: (id: string, amount: number, paymentMethod: PaymentMethod) => void;
   deletePrintOrder: (id: string) => Promise<{ success: boolean; message?: string }>;
   deleteMultiplePrintOrders: (ids: string[]) => Promise<{ success: boolean; count: number }>;
@@ -7860,7 +7860,24 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return id;
   };
 
-  const updatePrintOrder = (id: string, updates: Partial<PrintJobOrder>) => {
+  const updatePrintOrder = async (id: string, updates: Partial<PrintJobOrder>):Promise<void> => {
+    if(secureLoginEnabled()){
+      const operations=operationsRef.current;
+      if(!operations){
+        alert('مركز العمليات غير جاهز؛ لم يتم تحديث أمر الطباعة.');return;
+      }
+      try{
+        await operations.queuePrintOrderMetadata(id,updates);
+        // Only the fields saved in the durable local command may be
+        // published in React. Never mutate an invoice's posting status here.
+        setPrintOrders(prev=>prev.map(job=>job.id===id?{...job,...updates}:job));
+      }catch(error){
+        console.warn('CENTRAL_PRINT_ORDER_METADATA_REJECTED',error);
+        alert('لم يُحفظ تعديل أمر الطباعة أو أي مبلغ مالي: '+
+          String(error instanceof Error?error.message:error));
+      }
+      return;
+    }
     setPrintOrders(prev => prev.map(job => {
       if (job.id !== id) return job;
       const updated = { ...job, ...updates };
@@ -7920,10 +7937,17 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const updatePrintOrderStatus = (id: string, newStatus: PrintJobOrder['status']) => {
-    updatePrintOrder(id, { status: newStatus });
+    void updatePrintOrder(id, { status: newStatus });
   };
 
   const collectPrintOrderPayment = (id: string, amount: number, paymentMethod: PaymentMethod) => {
+    if(secureLoginEnabled()){
+      // Until a trusted PostgreSQL settlement contract exists, it is NOT
+      // accounting-safe to post a journal and change a customer balance in
+      // two separate React state updater callbacks. Keep every value intact.
+      alert('لم يُسجّل التحصيل. يجب ربط تحصيل أمر الطباعة بعملية مالية ذرّية معتمدة من PostgreSQL؛ لم تُخصم أو تُضاف أي أرصدة.');
+      return;
+    }
     setPrintOrders(prev => prev.map(job => {
       if (job.id === id) {
         const newPaid = job.depositPaid + amount;

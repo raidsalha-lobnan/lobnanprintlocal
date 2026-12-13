@@ -347,14 +347,15 @@ export const PrintOrdersView: React.FC = () => {
     }
   };
 
-  const handleDeleteSingle = (inv: Invoice) => {
+  const handleDeleteSingle = async (inv: Invoice) => {
     if (
       window.confirm(
         `هل أنت متأكد من حذف أمر الطباعة/التشغيل رقم (${inv.invoiceNumber}) نهائياً؟\n\nتنبيه: سيتم إزالة أمر الشغيل فقط ولن يتم التأثير إطلاقاً على فواتير المبيعات المسجلة.`
       )
     ) {
       posSound.click();
-      deletePrintOrder(inv.id);
+      const result=await deletePrintOrder(inv.id);
+      if(!result.success){alert(result.message||'لم يتم حفظ إزالة الأمر.');return;}
       setSelectedOrderIds((prev) => {
         const next = new Set(prev);
         next.delete(inv.id);
@@ -363,7 +364,7 @@ export const PrintOrdersView: React.FC = () => {
     }
   };
 
-  const handleDeleteSelected = () => {
+  const handleDeleteSelected = async () => {
     if (selectedOrderIds.size === 0) return;
     if (
       window.confirm(
@@ -371,12 +372,16 @@ export const PrintOrdersView: React.FC = () => {
       )
     ) {
       posSound.click();
-      deleteMultiplePrintOrders(Array.from(selectedOrderIds));
+      const outcome=await deleteMultiplePrintOrders(Array.from(selectedOrderIds));
+      if(!outcome.success){
+        alert('تم حفظ '+outcome.count+' أمرًا محليًا، وتوقّف الإجراء قبل بقية الأوامر. راجع المزامنة أو صلاحيات الأمر المتعذر.');
+        return;
+      }
       setSelectedOrderIds(new Set());
     }
   };
 
-  const handleZeroAll = () => {
+  const handleZeroAll = async () => {
     if (workshopInvoices.length === 0 && printOrders.length === 0) {
       alert('لا توجد أوامر طباعة أو تشغيل لتصفيرها.');
       return;
@@ -384,7 +389,11 @@ export const PrintOrdersView: React.FC = () => {
     const confirmMsg = `تأكيد هام ومؤكد:\n\nهل أنت متأكد من تصفير وتطهير كافة أوامر الطباعة والتشغيل والورشة نهائياً؟\n\n- سيتم حذف وتصفير جميع أوامر الشغيل الحالية نهائياً وعدم استرجاعها.\n- نؤكد لك أنه لن يتم المساس أو التأثير على أي من فواتير المبيعات أو المبالغ الحسابية المسجلة إطلاقاً.`;
     if (window.confirm(confirmMsg)) {
       posSound.beep();
-      deleteAllPrintOrders();
+      const outcome=await deleteAllPrintOrders();
+      if(!outcome.success){
+        alert('لم يكتمل إخفاء أوامر التشغيل؛ تم حفظ '+outcome.count+' أمرًا محليًا فقط. راجع المزامنة.');
+        return;
+      }
       setSelectedOrderIds(new Set());
     }
   };
