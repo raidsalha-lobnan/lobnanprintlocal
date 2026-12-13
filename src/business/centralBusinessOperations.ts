@@ -1,5 +1,7 @@
 import type {LocalHttpSyncTransport} from '../sync-next/httpTransport';
-import type {SyncCommand,CommitReceipt,StoredRecord,RecordVersion} from '../sync-next/types';
+import type {SyncCommand,CommitReceipt,StoredRecord,RecordVersion,ProposedChange,JsonObject} from '../sync-next/types';
+import type {UnifiedRepository} from '../sync-next/repository';
+import {enqueueAtomicInvoicePosting,type AtomicInvoicePosting} from '../sync-next/accountingBundle';
 import type {PaymentVoucher,Invoice} from '../types';
 import {buildReceiptAmendment,type EditableReceipt} from '../utils/receiptAmendment';
 import type {BusinessCommandBus} from './businessCommandBus';
@@ -20,7 +22,8 @@ export class CentralBusinessOperations {
     readonly workspaceId:string,
     private readonly remote:Pick<LocalHttpSyncTransport,
       'fetchRecordsById'|'fetchReceiptAmendmentContext'|'push'>,
-    private readonly commandBus:BusinessCommandBus
+    private readonly commandBus:BusinessCommandBus,
+    private readonly repository:UnifiedRepository
   ){}
 
   async fetchAuthoritativeAttachmentReferences(
@@ -28,6 +31,45 @@ export class CentralBusinessOperations {
   ):Promise<StoredRecord[]>{
     if(!refs.length)return [];
     return this.remote.fetchRecordsById(refs);
+  }
+
+  /**
+   * All locally durable financial bundles share the original IndexedDB
+   * transaction and SyncCoordinator. A LOCAL command ID is not a cloud ACK.
+   */
+  async queueAtomicPosSale(posting:AtomicInvoicePosting):Promise<string>{
+    return enqueueAtomicInvoicePosting(this.repository,posting);
+  }
+
+  async queueAtomicPurchase(
+    changes:ProposedChange[],commandId:string,
+    expectedValues:ReadonlyMap<string,JsonObject|null>
+  ):Promise<string>{
+    if(!commandId.startsWith('purchase-')||!changes.some(change=>
+      change.entity==='purchases'&&change.value))
+      throw new Error('CENTRAL_PURCHASE_BUNDLE_INVALID');
+    return this.repository.commit(changes,commandId,undefined,expectedValues);
+  }
+
+  async queuePostedInvoiceRevision(
+    invoiceId:string,expectedVersion:number,proposed:Invoice
+  ):Promise<string>{
+    if(!invoiceId||proposed?.id!==invoiceId||
+       !Number.isSafeInteger(expectedVersion)||expectedVersion<1)
+      throw new Error('CENTRAL_INVOICE_REVISION_IDENTITY_INVALID');
+    if(await this.repository.hasUnresolvedRecordWrites('invoices',invoiceId))
+      throw new Error('INVOICE_HAS_PENDING_LOCAL_CHANGES_REVIEW_FIRST');
+    const local=this.repository.getLocalDb();
+    const confirmed=await local.confirmedInvoice(invoiceId);
+    if(!confirmed?.value||confirmed.version!==expectedVersion||
+       confirmed.value.invoiceNumber!==proposed.invoiceNumber)
+      throw new Error('INVOICE_CONCURRENT_MODIFICATION_REOPEN');
+    const command=await local.enqueue([{
+      entity:'invoices',id:invoiceId,
+      value:proposed as unknown as JsonObject
+    }],crypto.randomUUID(),undefined,expectedVersion);
+    this.repository.requestSync();
+    return command.id;
   }
 
   async postVoucherAtomic(command:SyncCommand):Promise<CommitReceipt>{
