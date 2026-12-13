@@ -84,7 +84,7 @@ test('new stock item with opening quantity is queued atomically and auto-generat
  assert.match(section,/automaticallySuggested/);
  assert.match(section,/proposedAutoCode/);
  assert.match(section,/_serverAutoCode = true/);
- assert.match(section,/repo\.commit\(\[/);
+ assert.match(section,/queueCanonicalChanges\(\[/);
  assert.match(section,/entity: 'inventory', id, value: newItem/);
  assert.match(section,/entity: 'stockMovements', id: openingMovement.id/);
  assert.doesNotMatch(section,/addStockMovement\(/);
