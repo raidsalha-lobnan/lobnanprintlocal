@@ -32,6 +32,9 @@ export function assertPrintOrderAccountingIsolation(previous,next,id){
     next.orderNumber!==previous.orderNumber||
     next.createdAt!==previous.createdAt)
    fail('PRINT_ORDER_IDENTITY_IMMUTABLE');
+ if(next.isOfficial!==previous.isOfficial||
+    next.tempOrderNumber!==previous.tempOrderNumber)
+   fail('PRINT_ORDER_SERVER_SERIAL_FIELDS_IMMUTABLE');
  if(money.some(field=>next[field]!==previous[field])||
     (next.associatedInvoiceId||'')!==(previous.associatedInvoiceId||''))
    fail('PRINT_ORDER_FINANCIAL_UPDATE_REQUIRES_ATOMIC_SERVER');

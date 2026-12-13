@@ -48,3 +48,15 @@ test('new offline workshop IDs may propose only their OWN server-reserved tempor
  },order.id),/PRINT_ORDER_IDENTITY_IMMUTABLE/);
 });
 
+test('server-issued temporary and official JOB serial provenance cannot be rewritten by older clients',()=>{
+ const confirmed={...order,isOfficial:true,tempOrderNumber:'TEMP-JOB-'+order.id};
+ assert.doesNotThrow(()=>assertPrintOrderAccountingIsolation(confirmed,
+  {...confirmed,status:'printing'},order.id));
+ assert.throws(()=>assertPrintOrderAccountingIsolation(confirmed,
+  {...confirmed,isOfficial:false},order.id),
+  /PRINT_ORDER_SERVER_SERIAL_FIELDS_IMMUTABLE/);
+ assert.throws(()=>assertPrintOrderAccountingIsolation(confirmed,
+  {...confirmed,tempOrderNumber:'TEMP-JOB-forged'},order.id),
+  /PRINT_ORDER_SERVER_SERIAL_FIELDS_IMMUTABLE/);
+});
+
