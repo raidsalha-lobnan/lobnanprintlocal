@@ -74,6 +74,8 @@ test('server reply declares exact gzip length and keeps the origin- and codec-va
  assert.equal(res.headers['cache-control'],'no-store');
  assert.equal(res.headers.vary,'Origin, Accept-Encoding');
  assert.equal(res.headers['access-control-allow-origin'],'https://safe.example');
+ assert.equal(res.headers['access-control-expose-headers'],
+  'Content-Encoding, Content-Length');
  assert.equal(result.wireBytes,res.body.length);
  assert.deepEqual(JSON.parse(gunzipSync(res.body).toString('utf8')),original);
 });
