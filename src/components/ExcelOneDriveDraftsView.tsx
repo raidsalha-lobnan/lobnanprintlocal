@@ -296,9 +296,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   } | null>(null);
 
   // Source Selector
-  const [activeSourceTab, setActiveSourceTab] = useState<'url' | 'upload' | 'paste' | 'daily_entry' | 'onedrive_personal'>(()=>
-    (globalThis as unknown as {electronAPI?:{oneDrivePersonalState?:unknown}})
-      .electronAPI?.oneDrivePersonalState?'onedrive_personal':'url');
+  // Prefer the anonymous sharing link workflow; the account OAuth connection
+  // remains optional and is not needed for publicly downloadable XLSX files.
+  const [activeSourceTab, setActiveSourceTab] = useState<'url' | 'upload' | 'paste' | 'daily_entry' | 'onedrive_personal'>('url');
   const [dailyImportDate, setDailyImportDate] = useState<string>(() => {
     return new Date().toISOString().split('T')[0];
   });
