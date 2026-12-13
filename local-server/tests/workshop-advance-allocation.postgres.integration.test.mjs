@@ -6,6 +6,7 @@ import pg from 'pg';
 import {SyncService} from '../sync-service.mjs';
 import {revisePostedInvoice} from '../invoice-revision-service.mjs';
 import {applyWorkshopAdvanceToInvoice} from '../workshop-advance-application-service.mjs';
+import {reverseStandaloneVoucher} from '../standalone-voucher-reversal.mjs';
 import {resolveAccess} from '../access-policy.mjs';
 
 const url=process.env.TEST_DATABASE_URL;
@@ -133,5 +134,38 @@ test('REAL PostgreSQL: apply one prior workshop cash receipt to original posted 
     only(after,'vouchers',voucherId).version)
   ]),/WORKSHOP_ADVANCE_VOUCHER_IMMUTABLE/);
   assert.equal(await service.head(workspace),beforeCursor+1);
+
+  const afterVoucher=only(after,'vouchers',voucherId);
+  const reversalRequest={confirmed:true,voucherId,workshopOrderId:jobId,
+   expectedVersion:afterVoucher.version,
+   reason:'Refund original workshop advance to customer'};
+  await assert.rejects(reverseStandaloneVoucher(service,workspace,
+    reversalRequest,'u1',access),
+    /VOUCHER_REVERSAL_SPECIAL_SETTLEMENT_REVIEW_REQUIRED/,
+    'generic voucher reversal must never bypass workshop proof');
+  const reversed=await reverseStandaloneVoucher(service,workspace,
+    reversalRequest,'u1',access,{allowWorkshopAdvance:true});
+  assert.deepEqual(await reverseStandaloneVoucher(service,workspace,
+    reversalRequest,'u1',access,{allowWorkshopAdvance:true}),
+    JSON.parse(JSON.stringify(reversed)));
+  assert.equal(await service.head(workspace),beforeCursor+2,
+    'one idempotent reversal event only');
+  const refunded=(await service.bootstrap(workspace)).records;
+  assert.equal(only(refunded,'invoices',invoiceId).value.paidAmount,0);
+  assert.equal(only(refunded,'invoices',invoiceId).value.remainingAmount,100);
+  assert.equal(only(refunded,'invoices',invoiceId).value.receiptVoucherTotalBase,0);
+  assert.equal(only(refunded,'vouchers',voucherId).value.status,'reversed');
+  assert.equal(refunded.filter(r=>r.entity==='vouchers').length,1,
+    'original voucher retained as permanent evidence');
+  assert.equal(refunded.filter(r=>r.entity==='journalEntries').length,
+    beforeJournalIds.length+1,'one counter-journal, no new sale');
+  assert.equal(refunded.filter(r=>r.entity==='journalEntries'&&
+    r.value.referenceType==='voucher_reversal').length,1);
+  assert.equal(only(refunded,'treasuries','treasury-cash-main').value.balance,0);
+  assert.equal(only(refunded,'treasuries','treasury-cash-main').value.transactions.length,2);
+  assert.equal(only(refunded,'parties','party1').value.balance,100);
+  assert.equal(only(refunded,'accounts','acc-1201').value.balance,100);
+  assert.equal(only(refunded,'accounts','acc-1101').value.balance,0);
+  assert.equal(only(refunded,'inventory','sku1').value.stockQuantity,4);
  }finally{await pool.end();}
 });
