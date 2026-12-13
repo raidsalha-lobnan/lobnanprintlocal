@@ -26,15 +26,25 @@ export class LocalHttpSyncTransport implements SyncTransport {
     const measuring=isSyncTrafficMeasurementActive();
     const uploadBytes=measuring&&typeof options.body==='string'
       ?new TextEncoder().encode(options.body).byteLength:0;
-    const measure=(status:number,data?:unknown)=>{
+    const measure=(status:number,data?:unknown,responseHeaders?:Headers)=>{
       if(!measuring)return;
       let downloadedJsonBytes=0;
       if(data!==undefined){
         try{downloadedJsonBytes=new TextEncoder().encode(JSON.stringify(data)).byteLength;}
         catch{/* Malformed response is counted as an error without payload bytes. */}
       }
+      // Content-Length is CORS-safelisted when supplied. Fetch has ALREADY
+      // decoded gzip, so decoded JSON bytes and reported HTTP body bytes
+      // are deliberately separate counters. Missing headers are NOT guessed.
+      const declared=responseHeaders?.get('content-length');
+      const size=declared!==null&&declared!==undefined&&
+        /^(0|[1-9][0-9]*)$/.test(declared)?Number(declared):NaN;
+      const hasBodyLength=Number.isSafeInteger(size)&&size>=0;
+      const isGzip=String(responseHeaders?.get('content-encoding')||'')
+        .trim().toLowerCase()==='gzip';
       recordSyncTraffic({path,status,uploadedJsonBytes:uploadBytes,
-        downloadedJsonBytes});
+        downloadedJsonBytes,
+        ...(hasBodyLength?{reportedHttpBodyBytes:size,gzipEncoded:isGzip}:{})});
     };
     let response:Response;
     try{
@@ -45,10 +55,10 @@ export class LocalHttpSyncTransport implements SyncTransport {
     // A tunnel/proxy can return HTML instead of JSON for HTTP 413.
     // Preserve that exact status so push() can choose chunked transport
     // rather than mislabeling the error as INVALID_SERVER_REPLY.
-    if(!response.ok&&response.status===413){measure(413);throw new Error('LOCAL_SYNC_HTTP_413');}
+    if(!response.ok&&response.status===413){measure(413,undefined,response.headers);throw new Error('LOCAL_SYNC_HTTP_413');}
     let data:any;
-    try {data=await response.json();} catch {measure(response.status);throw new Error('INVALID_SERVER_REPLY');}
-    measure(response.status,data);
+    try {data=await response.json();} catch {measure(response.status,undefined,response.headers);throw new Error('INVALID_SERVER_REPLY');}
+    measure(response.status,data,response.headers);
     if(!response.ok){
       if(response.status===409 && data.code==='VERSION_CONFLICT' && data.detail){
         const d=data.detail;
