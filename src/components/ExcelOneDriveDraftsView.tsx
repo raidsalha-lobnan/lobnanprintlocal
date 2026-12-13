@@ -76,6 +76,8 @@ import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
 import { PosBottomPaymentConsole } from './pos/PosBottomPaymentConsole';
 import {OneDrivePersonalImportPanel} from './OneDrivePersonalImportPanel';
 import {OneDriveLocalImportPanel} from './OneDriveLocalImportPanel';
+import {readExcelPreference,writeExcelPreference,EXCEL_QUOTA_WARNING}
+  from '../services/excelStoragePreferences';
 import {requiresOneDriveSignIn} from '../services/oneDriveLinkFallback';
 import {parseExcelRowSelection,selectExcelDraftRows} from '../services/excelRowSelection';
 import {mergeOneDriveDraftRows,cleanOneDriveRegistry,recordCreatedOneDriveInvoice,ONEDRIVE_REGISTRY_KEY}
@@ -304,21 +306,22 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   // remains optional and is not needed for publicly downloadable XLSX files.
   const [activeSourceTab, setActiveSourceTab] = useState<'url' | 'upload' | 'paste' | 'daily_entry' | 'onedrive_personal'>('onedrive_personal');
   const [oneDriveChoice,setOneDriveChoice]=useState<'local'|'browser'>(()=>
-    localStorage.getItem('accounting_onedrive_choice_v1')==='browser'?'browser':'local');
+    readExcelPreference('accounting_onedrive_choice_v1')==='browser'?'browser':'local');
+  const [quotaNotice,setQuotaNotice]=useState('');
   const [dailyImportDate, setDailyImportDate] = useState<string>(() => {
     return new Date().toISOString().split('T')[0];
   });
-  const [sheetUrl, setSheetUrl] = useState<string>(() => {
-    return localStorage.getItem(STORAGE_KEY_URL) || DEFAULT_ONEDRIVE_SHEET_URL;
-  });
+  const [sheetUrl, setSheetUrl] = useState<string>(()=>
+    readExcelPreference(STORAGE_KEY_URL,DEFAULT_ONEDRIVE_SHEET_URL));
   const [sheetRowsSpec,setSheetRowsSpec]=useState<string>(()=>
-    localStorage.getItem(STORAGE_KEY_ROW_SELECTION)||'');
+    readExcelPreference(STORAGE_KEY_ROW_SELECTION));
   const rowSelectionInfo=useMemo(()=>{
     try{const value=parseExcelRowSelection(sheetRowsSpec);return {value,error:''};}
     catch(e){return {value:null,error:e instanceof Error?e.message:'اختيار صفوف غير صالح'};}
   },[sheetRowsSpec]);
   useEffect(()=>{
-    localStorage.setItem('accounting_onedrive_choice_v1',oneDriveChoice);
+    if(writeExcelPreference('accounting_onedrive_choice_v1',oneDriveChoice)!=='persistent')
+      setQuotaNotice(EXCEL_QUOTA_WARNING);
   },[oneDriveChoice]);
   const [pasteText, setPasteText] = useState<string>('');
   const [statusMessage, setStatusMessage] = useState<{
@@ -403,54 +406,147 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     return [];
   });
 
-  // Avoid losing manual edits if a OneDrive read completes while the operator
-  // is reviewing another draft. The native connector never touches invoices.
+  // Keep both drafts and OneDrive import receipts outside Chromium's
+  // LocalStorage quota on Windows. Never delete or migrate away the old value:
+  // it remains a recovery copy for older installations.
+  type VaultSnapshot={
+    schema:1;revision:number;drafts:MultiItemDraftInvoice[];
+    ledger:ReturnType<typeof cleanOneDriveRegistry>;
+  };
+  type VaultApi={
+    excelDraftsLoad:()=>Promise<VaultSnapshot|null>;
+    excelDraftsSave:(snapshot:{expectedRevision:number;drafts:MultiItemDraftInvoice[];
+      ledger:ReturnType<typeof cleanOneDriveRegistry>})=>Promise<{revision:number}>;
+  };
+  const nativeVault=useRef<VaultApi|null>(
+    (globalThis as unknown as {electronAPI?:Partial<VaultApi>})
+      .electronAPI?.excelDraftsLoad&&
+    (globalThis as unknown as {electronAPI?:Partial<VaultApi>})
+      .electronAPI?.excelDraftsSave?
+    (globalThis as unknown as {electronAPI:VaultApi}).electronAPI:null
+  ).current;
+  const [vaultReady,setVaultReady]=useState(false);
+  const [vaultProblem,setVaultProblem]=useState('');
+  const vaultRevision=useRef(0);
+  const vaultLedger=useRef(cleanOneDriveRegistry(null));
+  const vaultQueue=useRef<Promise<unknown>>(Promise.resolve());
+  const committedDraftsRef=useRef<MultiItemDraftInvoice[]|null>(null);
   const currentDraftsRef=useRef(draftInvoices);
   useEffect(()=>{currentDraftsRef.current=draftInvoices;},[draftInvoices]);
-  const importAuthenticatedOneDrive=(buffer:ArrayBuffer,file:{id:string;name:string;eTag:string})=>{
+  useEffect(()=>{
+    let mounted=true;
+    void (async()=>{
+      try{
+        const existingLedger=(()=>{
+          try{return cleanOneDriveRegistry(JSON.parse(localStorage.getItem(ONEDRIVE_REGISTRY_KEY)||'null'));}
+          catch{return cleanOneDriveRegistry(null);}
+        })();
+        if(nativeVault){
+          const existing=await nativeVault.excelDraftsLoad();
+          if(!mounted)return;
+          if(existing){
+            vaultRevision.current=existing.revision;
+            vaultLedger.current=cleanOneDriveRegistry(existing.ledger);
+            committedDraftsRef.current=existing.drafts;
+            currentDraftsRef.current=existing.drafts;
+            setDraftInvoices(existing.drafts);
+          }else{
+            // First-run snapshot, written before allowing imports or edits.
+            const migrated=await nativeVault.excelDraftsSave({
+              expectedRevision:0,drafts:currentDraftsRef.current,ledger:existingLedger
+            });
+            vaultRevision.current=migrated.revision;
+            vaultLedger.current=existingLedger;
+            committedDraftsRef.current=currentDraftsRef.current;
+          }
+        }else{
+          vaultLedger.current=existingLedger;
+        }
+        if(mounted)setVaultReady(true);
+      }catch(err){
+        // Do not silently discard corrupt or unwritable draft storage.
+        console.error('EXCEL_DRAFT_VAULT_LOAD_FAILED',err);
+        if(mounted)setVaultProblem(
+          'تعذّر فتح مخزن مسودات Excel الآمن. أوقفنا التعديلات حمايةً للمسودات. '+
+          'لا تحذف ملفات البرنامج أو التخزين المحلي؛ احتفظ بنسخة احتياطية وافحص التخزين.'
+        );
+      }
+    })();
+    return()=>{mounted=false;};
+  },[]);
+  const saveDraftSnapshot=async(
+    drafts:MultiItemDraftInvoice[],
+    ledger:ReturnType<typeof cleanOneDriveRegistry>=vaultLedger.current
+  )=>{
+    if(!vaultReady)throw Error('مخزن المسودات لم يكتمل تحميله بعد.');
+    if(nativeVault){
+      const operation=vaultQueue.current.catch(()=>undefined).then(async()=>{
+        const done=await nativeVault.excelDraftsSave({
+          expectedRevision:vaultRevision.current,drafts,ledger
+        });
+        vaultRevision.current=done.revision;
+      });
+      vaultQueue.current=operation;
+      await operation;
+      // Legacy compatibility only. Quota failure cannot invalidate an
+      // already durable desktop snapshot.
+      try{localStorage.setItem(STORAGE_KEY_MULTI_DRAFTS,JSON.stringify(drafts));}
+      catch{setQuotaNotice(EXCEL_QUOTA_WARNING);}
+      try{localStorage.setItem(ONEDRIVE_REGISTRY_KEY,JSON.stringify(ledger));}
+      catch{setQuotaNotice(EXCEL_QUOTA_WARNING);}
+    }else{
+      // Web mode currently has no native vault. Never announce a saved
+      // draft on failure, and preserve all existing browser data.
+      localStorage.setItem(STORAGE_KEY_MULTI_DRAFTS,JSON.stringify(drafts));
+      localStorage.setItem(ONEDRIVE_REGISTRY_KEY,JSON.stringify(ledger));
+    }
+    committedDraftsRef.current=drafts;
+    vaultLedger.current=ledger;
+  };
+  const importAuthenticatedOneDrive=async(
+    buffer:ArrayBuffer,file:{id:string;name:string;eTag:string}
+  )=>{
     const selection=parseExcelRowSelection(sheetRowsSpec);
     const allRows=parseExcelBuffer(buffer);
     const rows=selectExcelDraftRows(allRows,selection);
     if(rows.length===0)
       throw Error('لم يوجد أي سجل بيانات ضمن أرقام الصفوف '+sheetRowsSpec+
         '. راجع أرقام صفوف Excel الحقيقية وموقع صف العناوين.');
-    const stored=(()=>{try{return JSON.parse(localStorage.getItem(ONEDRIVE_REGISTRY_KEY)||'null');}catch{return null;}})();
     const merged=mergeOneDriveDraftRows({
       fileId:file.id,fileEtag:file.eTag,rows,
       previous:currentDraftsRef.current,
-      ledger:cleanOneDriveRegistry(stored),
+      ledger:vaultLedger.current,
       parties,inventory,treasuries
     });
-    // Checkpoint drafts first. Even if the registry write fails, repeated
-    // import sees sourceOneDriveRowKey on the saved drafts and cannot duplicate.
-    localStorage.setItem(STORAGE_KEY_MULTI_DRAFTS,JSON.stringify(merged.drafts));
-    localStorage.setItem(ONEDRIVE_REGISTRY_KEY,JSON.stringify(merged.ledger));
+    // Atomic desktop commit: imported drafts and receipt ledger either both
+    // survive restart or neither is acknowledged to the user.
+    await saveDraftSnapshot(merged.drafts,merged.ledger);
     currentDraftsRef.current=merged.drafts;
     setDraftInvoices(merged.drafts);
     window.dispatchEvent(new CustomEvent('accounting_drafts_updated'));
     return merged;
   };
 
-  // Save drafts to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY_MULTI_DRAFTS, JSON.stringify(draftInvoices));
-      window.dispatchEvent(new CustomEvent('accounting_drafts_updated'));
-    } catch {
-      // ignore
-    }
-  }, [draftInvoices]);
-
-  // Keep only the chosen row ranges, not a copy of the whole source file.
+  // Persist every reviewed edit. Do not silently swallow a disk failure;
+  // keep the unchanged legacy LocalStorage data as a fallback.
   useEffect(()=>{
-    localStorage.setItem(STORAGE_KEY_ROW_SELECTION,sheetRowsSpec);
+    if(!vaultReady||committedDraftsRef.current===draftInvoices)return;
+    void saveDraftSnapshot(draftInvoices).then(()=>{
+      window.dispatchEvent(new CustomEvent('accounting_drafts_updated'));
+    }).catch(err=>{
+      console.error('EXCEL_DRAFT_SAVE_FAILED',err);
+      setVaultProblem('تعذّر حفظ آخر تعديل لمسودات Excel بصورة دائمة. '+
+        'لا تغلق البرنامج أو تحذف بياناته قبل معالجة مشكلة مساحة التخزين.');
+    });
+  },[draftInvoices,vaultReady]);
+  useEffect(()=>{
+    if(writeExcelPreference(STORAGE_KEY_ROW_SELECTION,sheetRowsSpec)!=='persistent')
+      setQuotaNotice(EXCEL_QUOTA_WARNING);
   },[sheetRowsSpec]);
-  // Save sheet URL
-  useEffect(() => {
-    if (sheetUrl) {
-      localStorage.setItem(STORAGE_KEY_URL, sheetUrl);
-    }
-  }, [sheetUrl]);
+  useEffect(()=>{
+    if(sheetUrl&&writeExcelPreference(STORAGE_KEY_URL,sheetUrl)!=='persistent')
+      setQuotaNotice(EXCEL_QUOTA_WARNING);
+  },[sheetUrl]);
 
   // Check if opened from Daily Entry Sheet to directly enter dedicated_invoice mode
   useEffect(() => {
