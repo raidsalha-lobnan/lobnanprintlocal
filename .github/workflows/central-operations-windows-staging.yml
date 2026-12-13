@@ -10,6 +10,7 @@ on:
       - 'src/data/**'
       - 'src/sync-next/boot.ts'
       - 'src/sync-next/coordinator.ts'
+      - 'tests/scoped-conflict-review.test.ts'
       - 'tests/targeted-settings-receipt-recovery.test.ts'
       - 'src/sync-next/repository.ts'
       - 'src/sync-next/localDb.ts'
@@ -58,6 +59,7 @@ jobs:
           tests/business-command-bus.test.ts
           tests/business-command-bus-parity.test.ts
           tests/targeted-settings-receipt-recovery.test.ts
+          tests/scoped-conflict-review.test.ts
           tests/central-financial-operations.test.ts
           tests/pos-durable-revisions.test.ts
           tests/recovered-draft-duplicate-guard.test.ts
