@@ -30,7 +30,6 @@ import { prepareSecureInvoiceDescriptionEdit } from '../sync-next/invoiceEdits';
 import { UnifiedRepository } from '../sync-next/repository';
 import {appendProductionVersion} from '../sync-next/productionStandardCost';
 import {buildNewAtomicPosSale} from '../sync-next/atomicPosSaleBuilder';
-import {enqueueAtomicInvoicePosting} from '../sync-next/accountingBundle';
 import {readPosAttempt,writePosAttempt,removePosAttempt} from '../sync-next/posAttemptStore';
 import {mayNavigateAwayFromPos} from '../utils/posLeaveNavigation';
 import {selectWorkspaceSettings,applyWorkspaceSettings,mergeWorkspaceSettingsDraft} from '../utils/workspaceSettingsSync';
@@ -6415,10 +6414,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           // an older revision or inferred from the historical payment note.
           revisionSettlementEvidence:extraOptions.revisionSettlementEvidence
         } as Invoice;
-        await repo.getLocalDb().enqueue([{
-          entity: 'invoices', id: original.id, value: proposed as unknown as JsonObject
-        }], crypto.randomUUID(), undefined, visible.version);
-        repo.requestSync();
+        const operations=operationsRef.current;
+        if(!operations)throw new Error('CENTRAL_OPERATIONS_NOT_READY');
+        await operations.queuePostedInvoiceRevision(original.id,visible.version,proposed);
         return {success:true,invoice:proposed};
       }catch(error){
         const raw=String(error);
@@ -6500,7 +6498,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           inventory:stock,parties:partiesSnapshot
         });
         if(!pending)await writePosAttempt(pendingKey,{invoiceId,commandId,createdAt,signature});
-        const savedCommandId = await enqueueAtomicInvoicePosting(repo,posting);
+        const operations=operationsRef.current;
+        if(!operations)throw new Error('CENTRAL_OPERATIONS_NOT_READY');
+        const savedCommandId = await operations.queueAtomicPosSale(posting);
         // Verify the postcondition before claiming even a local save. The
         // command must still exist in the durable outbox OR have received an
         // acknowledged server record. If storage vanished during a refresh,
@@ -8263,7 +8263,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     // the command, so a second browser tab cannot silently overwrite a purchase.
     const expectedValues=new Map(changes.map(change=>[recordKey(change.entity,change.id),
       snapshot[change.entity]?.find(row=>row.id===change.id)?.value??null]));
-    await repo.commit(changes,'purchase-'+id,undefined,expectedValues);
+    const operations=operationsRef.current;
+    if(!operations)throw new Error('CENTRAL_OPERATIONS_NOT_READY');
+    await operations.queueAtomicPurchase(changes,'purchase-'+id,expectedValues);
     // The canonical repository subscription publishes the durable local snapshot.
     return newPur;
     }finally{purchaseSubmissionInFlightRef.current=false;}
