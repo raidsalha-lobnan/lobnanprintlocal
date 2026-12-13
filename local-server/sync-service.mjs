@@ -294,9 +294,19 @@ export class SyncService {
           if(priorChequeTransactions.some(t=>!proposedChequeTransactions.some(x=>x.id===t.id&&isDeepStrictEqual(x,t)))||
              proposedChequeTransactions.some(t=>!priorChequeTransactions.some(x=>x.id===t.id&&isDeepStrictEqual(x,t))))
             throw new InputError('CHEQUE_BANK_EVIDENCE_SERVER_ONLY',403);
-          if((val?.transactions||[]).some(t=>
-            t.referenceType==='voucher_reversal'&&
-            !(old?.value?.transactions||[]).some(prior=>prior.id===t.id)&&
+          // Once a receipt/payment reversal is approved, its treasury
+          // evidence must never be removed OR edited by another device's
+          // generic snapshot. The only permitted new reversal event is the
+          // exact server-derived document in this transaction.
+          const reversalBefore=(old?.value?.transactions||[]).filter(t=>
+            t.referenceType==='voucher_reversal');
+          const reversalAfter=(val?.transactions||[]).filter(t=>
+            t.referenceType==='voucher_reversal');
+          if(reversalBefore.some(t=>!reversalAfter.some(next=>
+               next.id===t.id&&isDeepStrictEqual(next,t))))
+            throw new InputError('VOUCHER_REVERSAL_TREASURY_HISTORY_IMMUTABLE',409);
+          if(reversalAfter.some(t=>
+            !reversalBefore.some(prior=>prior.id===t.id)&&
             (authorizedVoucherReversalId!==t.referenceId||
              t.id!=='tx-voucher-reversal-'+authorizedVoucherReversalId)))
             throw new InputError('VOUCHER_REVERSAL_TREASURY_SERVER_ONLY',403);
