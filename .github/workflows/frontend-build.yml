@@ -42,6 +42,8 @@ jobs:
           node --check local-server/telegram-mini-vouchers.mjs
           node --check local-server/server.mjs
           node --test tests/telegram-outbox.test.mjs
+      - name: Verify bounded receipt amendment context and server permissions
+        run: node --test local-server/tests/receipt-amendment-context.test.mjs
       - name: Check TypeScript and accounting regression tests
         run: npm run lint && npm test
       - name: Build application
