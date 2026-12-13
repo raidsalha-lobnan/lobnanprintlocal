@@ -689,6 +689,13 @@ export interface Party {
 }
 
 export interface PaymentVoucher {
+  /** Server-authorized cancellation retains the original voucher for audit. */
+  status?: 'active'|'reversed';
+  reversedAt?:string;
+  reversedBy?:string;
+  reversalCommandId?:string;
+  reversalExpectedVersion?:number;
+  reversalReason?:string;
   expensePaymentOrigin?: "initial"|"settlement";
   id: string;
   voucherNumber: string;

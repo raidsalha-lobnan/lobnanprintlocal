@@ -8620,9 +8620,47 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return {success:false,message:error instanceof Error?error.message:'تعذّر حفظ سند القبض؛ لم تُعدّل أي أرصدة.'};
     }
   };
-  const deletePaymentVoucher = (id: string) => {
+  const deletePaymentVoucher = async (id: string):Promise<void> => {
     if(secureLoginEnabled()){
-      alert('لا يمكن حذف سند مالي معتمد من الواجهة. يحتاج الإلغاء إلى أمر عكس محاسبي معتمد على السيرفر. لم يتغير أي رصيد.');
+      // Reversal is ONLINE-ONLY until the server proves a complete financial
+      // transaction. Never hide the voucher, remove its local bytes, or show
+      // a successful cancellation before the authenticated SQL receipt.
+      try{
+        const operations=operationsRef.current;
+        if(!operations)throw new Error('CENTRAL_OPERATIONS_NOT_READY');
+        const target=vouchers.find(row=>row.id===id);
+        if(!target)throw new Error('VOUCHER_NOT_FOUND_LOCALLY');
+        const receipt=await operations.reverseVoucherAtomic(id,
+          'إلغاء سند مالي معتمد بعد تأكيد المستخدم: '+target.voucherNumber);
+        const applied=receipt.changes||[];
+        for(const change of applied){
+          if(change.value===null)continue;
+          if(change.entity==='vouchers'){
+            const updated=change.value as unknown as PaymentVoucher;
+            setVouchers(prev=>prev.map(v=>v.id===change.id?updated:v));
+          }else if(change.entity==='parties'){
+            const updated=change.value as unknown as Party;
+            setParties(prev=>prev.map(p=>p.id===change.id?updated:p));
+          }else if(change.entity==='treasuries'){
+            const updated=change.value as unknown as Treasury;
+            setTreasuries(prev=>prev.map(t=>t.id===change.id?updated:t));
+          }else if(change.entity==='accounts'){
+            const updated=change.value as unknown as Account;
+            setAccounts(prev=>prev.map(a=>a.id===change.id?updated:a));
+          }
+        }
+      }catch(error){
+        console.warn('VOUCHER_REVERSAL_NOT_APPROVED',error);
+        const raw=String(error);
+        alert(raw.includes('SPECIAL_SETTLEMENT')||
+          raw.includes('HISTORICAL_BALANCE')||
+          raw.includes('EVIDENCE_MISMATCH')||
+          raw.includes('ACCOUNT_MISSING')||
+          raw.includes('REVIEW')
+          ?'لم يتم عكس السند؛ يحتاج تدقيقًا محاسبيًا للدفعات المرتبطة أو أرصدة الصندوق. بقي السند وقيوده دون تغيير.':
+          raw.includes('PERMISSION_DENIED')?'ليس لديك صلاحية العكس المحاسبي.':
+          'لم يؤكد الخادم عكس السند. لم نحذفه ولم نغير رصيده محليًا. '+raw);
+      }
       return;
     }
     if(vouchers.some(v=>v.id===id&&isInvoicePaymentEvidence(v))){alert('هذه دفعة داخل الفاتورة، لا يمكن حذفها كسند مستقل.');return;}

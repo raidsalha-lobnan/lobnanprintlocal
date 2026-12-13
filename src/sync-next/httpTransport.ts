@@ -252,6 +252,15 @@ export class LocalHttpSyncTransport implements SyncTransport {
       method:'POST',body
     });
   }
+  /** A voucher reversal is an authenticated, ONLINE-ONLY PostgreSQL
+   * transaction. It does not erase the original voucher/journal/treasury
+   * history or forge a local financial approval while offline. */
+  async reverseVoucher(request:{voucherId:string;expectedVersion:number;
+    confirmed:true;reason:string}):Promise<CommitReceipt>{
+    return this.request('vouchers/reverse?workspace='+encodeURIComponent(this.workspaceId),{
+      method:'POST',body:JSON.stringify(request)
+    });
+  }
   async pull(cursor:ServerCursor|null,pageSize=100):Promise<ServerEvent[]> {
     const after=cursor?.sequence??0;
     if(!Number.isSafeInteger(after) || after<0)throw new Error('INVALID_LOCAL_SERVER_CURSOR');

@@ -22,7 +22,7 @@ export class CentralBusinessOperations {
   constructor(
     readonly workspaceId:string,
     private readonly remote:Pick<LocalHttpSyncTransport,
-      'fetchRecordsById'|'fetchReceiptAmendmentContext'|'push'>,
+      'fetchRecordsById'|'fetchReceiptAmendmentContext'|'push'|'reverseVoucher'>,
     private readonly commandBus:BusinessCommandBus,
     private readonly repository:UnifiedRepository
   ){}
@@ -120,6 +120,29 @@ export class CentralBusinessOperations {
        !receipt.changes.some(row=>row.entity==='vouchers'&&row.id===id&&
          row.version>0&&row.value?.id===id))
       throw new Error('CENTRAL_RECEIPT_AMENDMENT_ACK_INVALID');
+    return receipt;
+  }
+
+  async reverseVoucherAtomic(id:string,reason:string):Promise<CommitReceipt>{
+    if(!id||typeof reason!=='string'||reason.trim().length<6)
+      throw new Error('VOUCHER_REVERSAL_AUDIT_REQUIRED');
+    // Read the exact PostgreSQL row, not an entire ledger snapshot. Never
+    // assume a local projection is the current authority for cash reversal.
+    const rows=await this.remote.fetchRecordsById([{entity:'vouchers',id,version:1}]);
+    const confirmed=rows.find(row=>row.entity==='vouchers'&&row.id===id&&
+      row.value!==null&&row.version>=1);
+    if(!confirmed)throw new Error('VOUCHER_POSTGRES_BASELINE_NOT_VISIBLE');
+    if(confirmed.value?.status==='reversed')
+      throw new Error('VOUCHER_ALREADY_REVERSED');
+    const receipt=await this.remote.reverseVoucher({
+      voucherId:id,expectedVersion:confirmed.version,confirmed:true,reason
+    });
+    const voucher=receipt.changes?.find(row=>row.entity==='vouchers'&&
+      row.id===id&&row.value?.status==='reversed');
+    if(!voucher||voucher.version<=confirmed.version||
+       voucher.value?.voucherNumber!==confirmed.value?.voucherNumber)
+      throw new Error('VOUCHER_REVERSAL_ACK_UNVERIFIED');
+    this.repository.requestSync();
     return receipt;
   }
 

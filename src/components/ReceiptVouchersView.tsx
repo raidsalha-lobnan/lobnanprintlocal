@@ -303,7 +303,7 @@ export const ReceiptVouchersView: React.FC<{
                           </button>
                           <button
                             onClick={() => {
-                              if (window.confirm(`هل أنت متأكد من حذف سند القبض ${v.voucherNumber}؟`)) {
+                              if (window.confirm(`هل أنت متأكد من إلغاء سند القبض ${v.voucherNumber}؟ سيتم عكس قيوده محاسبيًا عند اعتماد الخادم. لا يُحذف السجل الأصلي.`)) {
                                 deletePaymentVoucher(v.id);
                               }
                             }}
