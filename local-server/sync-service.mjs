@@ -108,9 +108,13 @@ export class SyncService {
     return this.withTx(client=>this.pushInTx(workspace,command,actorId,client));
   }
   // Internal only: must be called inside an open PostgreSQL transaction.
-  async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null,trustedCashierRevision=null,trustedMiniSale=false,trustedCashPartySeed=false) {
+  async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null,trustedCashierRevision=null,trustedMiniSale=false,trustedCashPartySeed=false,authorizedInitialPostingId=null) {
     validateCommand(command,workspace,trustedInvoiceDeletion);
-    validateAtomicInvoicePosting(command);
+    if(authorizedInitialPostingId!==null &&
+       (authorizedRevisionInvoiceId!==authorizedInitialPostingId||
+        command.atomicInvoiceId!==authorizedInitialPostingId))
+      throw new InputError('INVOICE_INITIAL_POSTING_SERVER_ONLY',403);
+    validateAtomicInvoicePosting(command,authorizedInitialPostingId);
     if(command.miniSaleSettlement===true&&trustedMiniSale!==true)throw new InputError('MINI_SALE_SETTLEMENT_REQUIRES_SERVER',403);
     const internalReceipt=c=>c?.entity==='vouchers'&&((trustedMiniSale===true&&command.miniSaleSettlement===true&&invoiceVoucherOrigin(c.value)==='sale'&&c.value.relatedDocId===command.atomicInvoiceId)||(authorizedRevisionInvoiceId&&invoiceVoucherOrigin(c.value)==='revision'&&c.value.relatedDocId===authorizedRevisionInvoiceId));
     if(command.changes.some(c=>c.entity==='chequeActions')&&
@@ -138,7 +142,7 @@ export class SyncService {
       // Legacy browser balance auto-reconciliation used to send ALL 71 party
       // snapshots as independent writes. Never let stale bulk snapshots replace
       // authoritative party balances, even if their versions still match.
-      await validateProductionSaleFromCatalog(client,workspace,command);
+      await validateProductionSaleFromCatalog(client,workspace,command,authorizedInitialPostingId);
       const expenseFinancial=await validateExpensePostingCommand(client,workspace,command,{trustedMiniPurchase:trustedMiniExpense,authorizedAccountTransferId});
       await validateTreasuryTransferCommand(client,workspace,command);
       await validatePartyOpeningCommand(client,workspace,command);
@@ -455,7 +459,8 @@ export class SyncService {
             if(authorizedRevisionInvoiceId===change.id && old?.value?.id===change.id &&
               val?.invoiceNumber===old.value.invoiceNumber) {
               val={...val,id:old.value.id,invoiceNumber:old.value.invoiceNumber,
-                isOfficial:old.value.isOfficial===true,postedAt:old.value.postedAt};
+                isOfficial:old.value.isOfficial===true,
+                postedAt:authorizedInitialPostingId===change.id?val.postedAt:old.value.postedAt};
             } else val=preserveOfficialInvoiceFields(old?.value,val);
           }
         }
@@ -495,7 +500,7 @@ export class SyncService {
       // Project the four (or more) GL account cards from authoritative posted
       // journal lines before recording the one atomic sync event.
       // This also repairs proven cached-account lag from earlier POS saves.
-      await synchronizeAtomicSaleAccountCards(client,workspace,command,applied,authorizedRevisionInvoiceId,trustedInvoiceDeletion?.posted===true,trustedInvoiceDeletion?.entity||'invoices',trustedCashierRevision);
+      await synchronizeAtomicSaleAccountCards(client,workspace,command,applied,authorizedRevisionInvoiceId,trustedInvoiceDeletion?.posted===true,trustedInvoiceDeletion?.entity||'invoices',trustedCashierRevision,authorizedInitialPostingId);
       // A POS journal that already debits 1101/1102 must also have matching
       // cash/bank treasury movement(s). No second revenue/receipt journal.
       await settleAtomicPosPaymentTreasuries(client,workspace,command,applied);
