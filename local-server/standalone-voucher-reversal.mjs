@@ -1,0 +1,185 @@
+import {InputError,validateJournal,validId} from './sync-domain.mjs';
+import {nativeBalances} from './treasury-currency-book.compiled.mjs';
+
+const fail=(code,status=409)=>{throw new InputError(code,status)};
+const cents=(value)=>{
+ if(typeof value!=='number'||!Number.isFinite(value)||
+    !Number.isSafeInteger(Math.round(value*100))||
+    Math.abs(value*100-Math.round(value*100))>0.00001)
+   fail('VOUCHER_REVERSAL_MONEY_INVALID');
+ return Math.round(value*100);
+};
+const money=n=>n/100;
+const versioned=(row,entity,value)=>({
+ entity,id:row.record_id,expectedVersion:Number(row.version),value
+});
+const exact=(rows,code)=>{
+ const result=rows.filter(row=>row.value?.code===code);
+ if(result.length!==1)fail('VOUCHER_REVERSAL_ACCOUNT_MISSING_OR_DUPLICATE');
+ return result[0];
+};
+export function voucherReversalCommandId(voucherId){
+ const id='voucher-reversal-'+voucherId;
+ if(!validId(voucherId)||!validId(id))
+   fail('VOUCHER_REVERSAL_ID_INVALID',422);
+ return id;
+}
+/**
+ * Standalone ILS receipt or payment reversal only. Original voucher,
+ * journal and treasury movement remain immutable evidence.
+ * Any linked invoice, subcustomer, FX, discount, cheque, nonstandard journal
+ * or unverified movement must use its own domain accounting correction.
+ *
+ * This pure function never issues SQL or changes input objects. The caller
+ * builds the result exclusively from locked PostgreSQL authoritative rows.
+ */
+export function planStandaloneVoucherReversal({
+ voucherRow,journalRows,treasuryRows,partyRow,accountRows,
+ actorId,reason,now,expectedVersion
+}){
+ const voucher=voucherRow?.value;
+ if(!voucher||!validId(voucherRow.record_id)||voucher.id!==voucherRow.record_id||
+    !['receipt','payment'].includes(voucher.type))
+   fail('VOUCHER_REVERSAL_NOT_FOUND',404);
+ if(!Number.isSafeInteger(expectedVersion)||expectedVersion<1||
+    Number(voucherRow.version)!==expectedVersion)
+   fail('VOUCHER_REVERSAL_VERSION_CONFLICT');
+ if(voucher.reversalCommandId||voucher.status==='reversed'||voucher.reversedAt)
+   fail('VOUCHER_ALREADY_REVERSED');
+ if(!['ILS',undefined].includes(voucher.currency)||
+    Number(voucher.exchangeRate??1)!==1 ||
+    !['cash','bank_transfer'].includes(voucher.paymentMethod)||
+    !/^CASH-\d{4,}$/.test(String(voucher.treasuryAccountCode||''))||
+    (voucher.paymentMethod==='cash')!==(voucher.treasuryAccountCode==='CASH-1101')||
+    voucher.relatedDocId||voucher.relatedDocType||voucher.referenceInvoiceId||
+    voucher.subCustomerId||voucher.expensePaymentOrigin||
+    voucher.fxLinkedReceiptVersion||voucher.fxLinkedPaymentVersion||
+    voucher.receivableReliefBase!==undefined||voucher.payableReliefBase!==undefined||
+    voucher.cashBookAmount!==undefined||voucher.fxRealizedAmount!==undefined||
+    voucher.chequeNumber||voucher.paymentPurpose)
+   fail('VOUCHER_REVERSAL_SPECIAL_SETTLEMENT_REVIEW_REQUIRED');
+ const type=voucher.type,partyType=type==='receipt'?'customer':voucher.partyType;
+ const expectedPartyAccount=partyType==='supplier'?'2101':'1201';
+ if(!['customer','supplier'].includes(partyType)||
+    type==='receipt'&&partyType!=='customer'||
+    voucher.accountCode!==expectedPartyAccount)
+   fail('VOUCHER_REVERSAL_PARTY_ACCOUNT_INVALID');
+ const amount=cents(voucher.amount),base=cents(voucher.baseAmount);
+ if(amount<=0||base!==amount||
+    cents(Number(voucher.discountAmount??0))!==0||
+    cents(Number(voucher.baseDiscountAmount??0))!==0)
+   fail('VOUCHER_REVERSAL_SETTLEMENT_AMOUNT_INVALID');
+ if(typeof reason!=='string'||reason.trim().length<6||reason.trim().length>500||
+    typeof actorId!=='string'||!actorId||
+    !Number.isFinite(Date.parse(now)))
+   fail('VOUCHER_REVERSAL_AUDIT_REQUIRED',422);
+ if(!/^(?:RCT|PAY)-[0-9-]+$/.test(String(voucher.voucherNumber||'')))
+   fail('VOUCHER_REVERSAL_UNOFFICIAL_DOCUMENT');
+ if(!Array.isArray(journalRows)||journalRows.length!==1)
+   fail('VOUCHER_REVERSAL_JOURNAL_NOT_UNIQUE');
+ const journalRow=journalRows[0],journal=journalRow.value;
+ if(!journal||journal.referenceId!==voucher.id||journal.referenceType!==type||
+    journal.id!==('je-'+type+'-'+voucher.id)||
+    !Array.isArray(journal.lines)||journal.lines.length!==2||
+    journalRow.record_id!==journal.id)
+   fail('VOUCHER_REVERSAL_JOURNAL_EVIDENCE_MISMATCH');
+ validateJournal(journal);
+ const cash= voucher.paymentMethod==='cash';
+ const liquidCode=cash?'1101':'1102',partyCode=expectedPartyAccount;
+ const liquidLine=journal.lines.find(l=>l.accountCode===liquidCode);
+ const partyLine=journal.lines.find(l=>l.accountCode===partyCode);
+ const proper=type==='receipt'
+   ?cents(liquidLine?.debit)===amount&&cents(liquidLine?.credit)===0&&
+     cents(partyLine?.credit)===amount&&cents(partyLine?.debit)===0
+   :cents(liquidLine?.credit)===amount&&cents(liquidLine?.debit)===0&&
+     cents(partyLine?.debit)===amount&&cents(partyLine?.credit)===0;
+ if(!liquidLine||!partyLine||!proper)
+   fail('VOUCHER_REVERSAL_JOURNAL_EVIDENCE_MISMATCH');
+ if(!Array.isArray(treasuryRows)||treasuryRows.length!==1||
+    treasuryRows[0].value?.accountCode!==voucher.treasuryAccountCode)
+   fail('VOUCHER_REVERSAL_TREASURY_NOT_UNIQUE');
+ const treasuryRow=treasuryRows[0],treasury=treasuryRow.value;
+ if(treasury.status!=='active'||(cash?treasury.type!=='cash_box':treasury.type==='cash_box')||
+    !Array.isArray(treasury.transactions))
+   fail('VOUCHER_REVERSAL_TREASURY_INVALID');
+ const linked=treasury.transactions.filter(tx=>tx.referenceId===voucher.id);
+ const originalTx=linked.length===1?linked[0]:null;
+ if(!originalTx||originalTx.id!=='tx-'+type+'-'+voucher.id||
+    originalTx.referenceType!==type||
+    originalTx.type!==(type==='receipt'?'deposit':'withdrawal')||
+    originalTx.currency!=='ILS'||cents(originalTx.amount)!==amount||
+    cents(originalTx.baseAmount)!==(type==='receipt'?base:-base))
+   fail('VOUCHER_REVERSAL_TREASURY_EVIDENCE_MISMATCH');
+ const reverseId='tx-voucher-reversal-'+voucher.id;
+ if(treasury.transactions.some(tx=>tx.id===reverseId||
+    tx.originalTransactionId===originalTx.id))
+   fail('VOUCHER_REVERSAL_ALREADY_RECORDED');
+ if(!partyRow?.value||partyRow.record_id!==voucher.partyId||
+    partyRow.value.isSubCustomer||
+    partyRow.value._deleted||partyRow.value.deletedAt||
+    ![partyType,'both'].includes(partyRow.value.type)||
+    partyRow.value.name!==voucher.partyName)
+   fail('VOUCHER_REVERSAL_PARTY_NOT_PROVEN');
+ if((partyRow.value.balanceReconciliations||[]).some(row=>
+    row.id==='receipt-proven-baseline-'+voucher.id))
+   fail('VOUCHER_REVERSAL_HISTORICAL_BALANCE_REVIEW');
+ const liquid=exact(accountRows,liquidCode),partyAccount=exact(accountRows,partyCode);
+ if(liquid.value.type!=='asset'||partyAccount.value.type!==(partyType==='supplier'?'liability':'asset'))
+   fail('VOUCHER_REVERSAL_ACCOUNT_TYPE_MISMATCH');
+ const held=nativeBalances(treasury);
+ const treasuryBalance=cents(treasury.balance),nativeBalance=cents(held.ILS??0);
+ const partyBalance=cents(partyRow.value.balance);
+ const liquidBalance=cents(liquid.value.balance),otherBalance=cents(partyAccount.value.balance);
+ const sign=type==='receipt'?-1:1,treasuryDelta=sign*base;
+ if(treasuryDelta<0&&(treasuryBalance+treasuryDelta<0||nativeBalance+treasuryDelta<0))
+   fail('VOUCHER_REVERSAL_TREASURY_FUNDS_REVIEW');
+ const date=new Date(now).toISOString().slice(0,10);
+ const commandId=voucherReversalCommandId(voucher.id);
+ const signedTx={id:reverseId,treasuryId:treasuryRow.record_id,
+   treasuryName:treasury.name,date,
+   type:treasuryDelta>0?'deposit':'withdrawal',
+   amount:money(amount),actualAmount:money(amount),
+   currency:'ILS',currencySymbol:'₪',exchangeRate:1,baseCurrency:'ILS',
+   baseAmount:money(treasuryDelta),
+   balanceAfter:money(treasuryBalance+treasuryDelta),
+   balanceAfterCurrency:money(nativeBalance+treasuryDelta),
+   originalTransactionId:originalTx.id,
+   referenceType:'voucher_reversal',referenceId:voucher.id,
+   voucherNumber:voucher.voucherNumber,partyName:voucher.partyName,
+   description:'عكس '+voucher.voucherNumber+' — '+reason.trim(),
+   paymentMethod:voucher.paymentMethod};
+ const reversalJournal={
+   id:'je-voucher-reversal-'+voucher.id,
+   entryNumber:'JE-REV-'+voucher.voucherNumber,
+   date,createdAt:now,referenceType:'voucher_reversal',
+   referenceId:voucher.id,reversesJournalId:journal.id,
+   description:'عكس سند '+voucher.voucherNumber+' — '+reason.trim(),
+   lines:journal.lines.map(line=>({...line,debit:line.credit,credit:line.debit}))
+ };
+ validateJournal(reversalJournal);
+ // General-ledger balances store asset debits and liability credits as
+ // positive values; undo only the exact verified original journal effects.
+ const deltas=new Map(reversalJournal.lines.map(line=>[
+   line.accountCode,cents(line.debit)-cents(line.credit)
+ ]));
+ const asset=(row)=>row.value.type==='asset'||row.value.type==='expense';
+ const nextBalance=(row,current)=>money(current+(asset(row)?1:-1)*deltas.get(row.value.code));
+ const voucherNext={...voucher,status:'reversed',reversedAt:now,
+   reversedBy:actorId,reversalCommandId:commandId,
+   reversalExpectedVersion:expectedVersion,reversalReason:reason.trim()};
+ return {id:commandId,changes:[
+   versioned(voucherRow,'vouchers',voucherNext),
+   {entity:'journalEntries',id:reversalJournal.id,
+     expectedVersion:0,value:reversalJournal},
+   versioned(partyRow,'parties',{
+     ...partyRow.value,balance:money(partyBalance+(type==='receipt'?amount:-amount))
+   }),
+   versioned(treasuryRow,'treasuries',{
+     ...treasury,balance:money(treasuryBalance+treasuryDelta),
+     currencyBalances:{...held,ILS:money(nativeBalance+treasuryDelta)},
+     transactions:[signedTx,...treasury.transactions]
+   }),
+   versioned(liquid,'accounts',{...liquid.value,balance:nextBalance(liquid,liquidBalance)}),
+   versioned(partyAccount,'accounts',{...partyAccount.value,balance:nextBalance(partyAccount,otherBalance)})
+ ]};
+}
