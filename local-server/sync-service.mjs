@@ -196,6 +196,12 @@ export class SyncService {
         if(change.entity==='accounts'&&['1135','1136','1137','2185','2186'].includes(old?.value?.code))
           throw new InputError('CHEQUE_SUSPENSE_ACCOUNT_SERVER_ONLY',403);
         if(change.entity==='vouchers'){
+          // Preserve authenticated workshop-advance receipt provenance. A
+          // generic browser snapshot must not remove its link to the job.
+          if(actual>0&&old?.value?.workshopAdvanceVersion===1&&
+             !isDeepStrictEqual(old.value,change.value)&&
+             authorizedVoucherReversalId!==change.id)
+            throw new InputError('WORKSHOP_ADVANCE_VOUCHER_IMMUTABLE',409);
           // Committed voucher reversals are audit evidence. A generic sync
           // snapshot must never fabricate or undo a server reversal marker.
           if(actual>0&&old?.value?.reversalCommandId &&
@@ -231,6 +237,17 @@ export class SyncService {
           await forbidRetiredLegacyPrintResurrection(client,workspace,change,authorizedAccountTransferId);
         if(change.entity==='printOrders'){
           assertPrintOrderAccountingIsolation(old?.value??null,change.value,change.id);
+          if(old?.value&&(change.value===null||
+             (change.value?.status==='cancelled'&&old.value.status!=='cancelled'))){
+            // A zero-amount workshop note may still have a separate verified
+            // advance receipt. Never erase or cancel its anchor before the
+            // advance is explicitly settled or reversed by a verified route.
+            const advances=await client.query(
+              "SELECT record_id FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND value->>'workshopOrderId'=$2 AND value IS NOT NULL LIMIT 1",
+              [workspace,change.id]);
+            if(advances.rows.length)
+              throw new InputError('WORKSHOP_ORDER_HAS_ADVANCE_REQUIRES_RECONCILIATION',409);
+          }
           if(actual===0&&change.value){
             const duplicate=await client.query(
               "SELECT record_id FROM sync_records WHERE workspace=$1 AND entity='printOrders' AND value->>'orderNumber'=$2 AND record_id<>$3 LIMIT 1",
