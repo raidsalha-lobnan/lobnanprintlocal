@@ -36,10 +36,9 @@ import {mayNavigateAwayFromPos} from '../utils/posLeaveNavigation';
 import {selectWorkspaceSettings,applyWorkspaceSettings,mergeWorkspaceSettingsDraft} from '../utils/workspaceSettingsSync';
 import {createWorkspaceSettingsPatch} from '../sync-next/settingsPatch';
 import {MAIN_CASH_TREASURY_CODE,canonicalTreasuryCode,requiredTreasury,ledgerAccountForTreasury} from '../utils/treasuryCodes';
-import { LocalHttpSyncTransport, getLocalSyncConfig } from '../sync-next/httpTransport';
+import type {CentralBusinessOperations} from '../business/centralBusinessOperations';
 import {invoiceEditSignature} from '../utils/invoiceEditSignature';
 import {preparePosDescriptionOnlyEdit} from '../utils/posDescriptionEdit';
-import {buildReceiptAmendment} from '../utils/receiptAmendment';
 import type {EditableReceipt} from '../utils/receiptAmendment';
 import { SyncCoordinator, SyncState } from '../sync-next/coordinator';
 import { ProposedChange, EntityName, JsonObject, recordKey } from '../sync-next/types';
@@ -1297,6 +1296,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const openConflictModal = () => setIsConflictModalOpen(true);
   const closeConflictModal = () => setIsConflictModalOpen(false);
   const unifiedRepoRef = React.useRef<UnifiedRepository | null>(null);
+  const operationsRef = React.useRef<CentralBusinessOperations | null>(null);
   // Keep the last rendered invoice count outside the asynchronous repository
   // callback, which otherwise captures only the initial React state.
   const employeeReadSequence = React.useRef(0);
@@ -1334,6 +1334,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           return;
         }
         unifiedRepoRef.current = layer.repository;
+        operationsRef.current = layer.operations;
         setUnifiedRepository(layer.repository);
         stopFn = layer.stop;
         retries = 0;
@@ -1587,6 +1588,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (unsubscribeState) unsubscribeState();
       if (stopFn) stopFn();
       unifiedRepoRef.current = null;
+      operationsRef.current = null;
     };
   }, []);
 
@@ -7649,11 +7651,11 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       try{
         const knownOriginals=await listBinaryAttachmentIds();
         if(!knownOriginals.size)return;
-        const config=getLocalSyncConfig();
-        const remote=new LocalHttpSyncTransport(config.url,config.token,config.workspace);
+        const operations=operationsRef.current;
+        if(!operations) return;
         await cleanServerAcknowledgedOriginals({
           invoices,printOrders,
-          resolve:keys=>remote.fetchRecordsById(keys),
+          resolve:keys=>operations.fetchAuthoritativeAttachmentReferences(keys),
           localExists:async id=>knownOriginals.has(id),
           removeLocal:id=>deleteBinaryAttachment(id)
         });
@@ -8259,8 +8261,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   ):Promise<PaymentVoucher>=>{
     if(draft.type!==kind)throw Error('VOUCHER_KIND_MISMATCH');
     if(kind==='receipt'&&(draft.partyType==='supplier'||draft.partyType==='employee')||kind==='payment'&&!['supplier','customer'].includes(draft.partyType||''))throw Error('VOUCHER_PARTY_TYPE_INVALID');
-    const config=getLocalSyncConfig();
-    const remote=new LocalHttpSyncTransport(config.url,config.token,config.workspace);
+    const operations=operationsRef.current;
+    if(!operations)throw Error('CENTRAL_OPERATIONS_NOT_READY');
     // The final serial is allocated by PostgreSQL in the voucher transaction.
     // Do not load the entire database snapshot before saving one receipt.
     const serial=kind==='receipt'?'AUTO-RECEIPT':'AUTO-PAYMENT';
@@ -8319,8 +8321,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
     let receipt;
     try {
-      receipt=await remote.push({
-      id:commandId,workspaceId:config.workspace,
+      receipt=await operations.postVoucherAtomic({
+      id:commandId,workspaceId:operations.workspaceId,
       changes:[{entity:'vouchers',id,expectedVersion:0,
         value:JSON.parse(JSON.stringify(voucher)) as JsonObject}],
       createdAt:Date.now(),attempts:0,retryAt:0,status:'pending'
@@ -8547,14 +8549,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   /** PostgreSQL-authoritative grouped receipt amendment (one transaction). */
   const amendReceiptVoucher = async (id:string,baseline:PaymentVoucher,updates:EditableReceipt):Promise<{success:boolean;message?:string}> => {
     try {
-      const config=getLocalSyncConfig();
-      const transport=new LocalHttpSyncTransport(config.url,config.token,config.workspace);
-      const snapshot=await transport.fetchReceiptAmendmentContext(
-        id,updates.partyId,updates.treasuryAccountCode);
-      const command=buildReceiptAmendment(
-        snapshot.records,id,baseline,updates,'receipt-amend-'+crypto.randomUUID(),
-        snapshot.linkedJournal);
-      const receipt=await transport.push(command);
+      const operations=operationsRef.current;
+      if(!operations)throw Error('CENTRAL_OPERATIONS_NOT_READY');
+      const receipt=await operations.amendReceiptAtomic(
+        id,baseline,updates,'receipt-amend-'+crypto.randomUUID());
       if(!Array.isArray(receipt.changes)||!receipt.changes.some(row=>row.entity==='vouchers'&&row.id===id))
         throw Error('لم يؤكد الخادم تحديث سند القبض.');
       for(const row of receipt.changes){
