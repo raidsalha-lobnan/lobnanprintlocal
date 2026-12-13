@@ -3,7 +3,8 @@
 // Access and refresh tokens never cross the preload bridge or enter renderer storage.
 const fs=require('node:fs');
 const path=require('node:path');
-const {randomBytes}=require('node:crypto');
+const {randomBytes,createHash}=require('node:crypto');
+const {parseShareUrl}=require('./onedrive-public-share.cjs');
 const BASE='https://login.microsoftonline.com/consumers/oauth2/v2.0';
 const GRAPH='https://graph.microsoft.com/v1.0';
 const SCOPES='offline_access Files.Read';
@@ -214,6 +215,80 @@ class OneDrivePersonalReader {
   atomicWrite(this.configFile(),Buffer.from(JSON.stringify({clientId:config.clientId,selected:{id:meta.id,name:meta.name}})));
   return meta;
  }
+
+ /**
+  * Import the EXACT OneDrive Personal share URL entered in the Excel drafts
+  * screen after delegated Microsoft Files.Read consent. The owner never needs
+  * to search for or re-select their file. This uses file-content Graph,
+  * deliberately not the unsupported consumer Excel workbook range API.
+  *
+  * The file is streamed into memory with a strict cap, never saved to
+  * Downloads or to the OneDrive source, and no token crosses the IPC bridge.
+  */
+ async readShareLink({url,knownEtag=''}={}){
+  const {fileId,shareToken}=parseShareUrl(url);
+  const source=GRAPH+'/shares/'+shareToken+'/driveItem/content';
+  let response=await this.fetcher(source,{
+   method:'GET',
+   headers:{Authorization:'Bearer '+await this.token(),
+    Accept:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/octet-stream'},
+   redirect:'manual',signal:AbortSignal.timeout(45000)
+  });
+  // Graph responds 302 to a short-lived pre-authenticated content URL.
+  // Do not forward the bearer token or browser cookies to that URL.
+  let current=source,redirects=0;
+  while([301,302,303,307,308].includes(response.status)){
+   const location=response.headers.get('location');
+   if(!location||++redirects>5)throw safeError('ONEDRIVE_SHARE_GRAPH_REDIRECT_FAILED');
+   const dest=new URL(location,current);
+   const hostname=dest.hostname.toLowerCase();
+   const validHost=hostname==='api.onedrive.com'||
+     hostname==='storage.live.com'||hostname.endsWith('.storage.live.com')||
+     hostname.endsWith('.files.1drv.com')||
+     hostname.endsWith('.my.microsoftpersonalcontent.com')||
+     hostname.endsWith('.sharepoint.com')||
+     hostname.endsWith('.blob.core.windows.net');
+   if(dest.protocol!=='https:'||dest.username||dest.password||
+      (dest.port&&dest.port!=='443')||!validHost)
+    throw safeError('ONEDRIVE_SHARE_GRAPH_UNTRUSTED_REDIRECT');
+   current=dest.toString();
+   response=await this.fetcher(current,{
+    method:'GET',redirect:'manual',signal:AbortSignal.timeout(45000)
+   });
+  }
+  if(!response.ok)throw safeError('ONEDRIVE_SHARE_GRAPH_HTTP_'+response.status);
+  if(Number(response.headers.get('content-length')||0)>MAX_EXCEL_BYTES)
+   throw safeError('ONEDRIVE_EXCEL_TOO_LARGE');
+  if(!response.body)throw safeError('ONEDRIVE_SHARE_GRAPH_EMPTY_FILE');
+  let total=0;
+  const chunks=[];
+  const reader=response.body.getReader();
+  try{
+   while(true){
+    const {done,value}=await reader.read();
+    if(done)break;
+    if(value){
+     total+=value.byteLength;
+     if(total>MAX_EXCEL_BYTES)throw safeError('ONEDRIVE_EXCEL_TOO_LARGE');
+     chunks.push(Buffer.from(value));
+    }
+   }
+  }finally{try{await reader.cancel();}catch{}}
+  const bytes=Buffer.concat(chunks,total);
+  const type=String(response.headers.get('content-type')||'').toLowerCase();
+  const sample=bytes.subarray(0,160).toString('utf8').toLowerCase();
+  if(type.includes('text/html')||sample.includes('<html')||sample.includes('<!doctype html'))
+   throw safeError('ONEDRIVE_SHARE_GRAPH_LOGIN_PAGE_NOT_EXCEL');
+  if(bytes.length<4||bytes[0]!==0x50||bytes[1]!==0x4b||
+     ![0x03,0x05,0x07].includes(bytes[2]))
+   throw safeError('ONEDRIVE_SHARE_GRAPH_INVALID_XLSX');
+  const eTag='sha256:'+createHash('sha256').update(bytes).digest('hex');
+  const meta={id:fileId,name:'ملف Excel من رابط OneDrive.xlsx',
+   size:bytes.length,eTag,modifiedAt:null};
+  if(knownEtag===eTag)return {...meta,changed:false};
+  return {...meta,changed:true,dataBase64:bytes.toString('base64')};
+ }
+
  async readSelected({knownEtag='',checkOnly=false}={}){
   const id=this.config().selected?.id;
   if(!id)throw safeError('ONEDRIVE_FILE_NOT_SELECTED');

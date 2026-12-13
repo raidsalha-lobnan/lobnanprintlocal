@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('electronAPI',{
  oneDrivePersonalFiles:(search)=>ipcRenderer.invoke('lobnan:onedrive-personal-files',search),
  oneDrivePersonalSelect:(itemId)=>ipcRenderer.invoke('lobnan:onedrive-personal-select',itemId),
  oneDrivePersonalRead:(options)=>ipcRenderer.invoke('lobnan:onedrive-personal-read',options),
+ oneDrivePersonalReadLink:(options)=>ipcRenderer.invoke('lobnan:onedrive-personal-read-link',options),
  oneDrivePersonalDisconnect:()=>ipcRenderer.invoke('lobnan:onedrive-personal-disconnect'),
  rememberLogin:(credentials)=>ipcRenderer.invoke('lobnan:remember-login',credentials),
  readRememberedLogin:()=>ipcRenderer.invoke('lobnan:read-remembered-login'),

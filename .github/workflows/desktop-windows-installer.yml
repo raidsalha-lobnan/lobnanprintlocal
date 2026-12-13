@@ -35,6 +35,8 @@ jobs:
         run: |
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/drive-web-oauth-config-windows.ps1
           if ($LASTEXITCODE -ne 0) { throw 'GOOGLE_WEB_OAUTH_DPAPI_TEST_FAILED' }
+      - name: Verify direct OneDrive link import and Microsoft token boundary
+        run: node --import tsx --test tests/onedrive-public-share.test.ts tests/onedrive-personal-import.test.ts tests/onedrive-direct-link-authenticated.test.ts
       - name: Test pinned database identity and Windows local storage
         run: node --test tests/desktop-storage.test.cjs
       - name: Test desktop mirror and existing browser financial storage
@@ -54,6 +56,26 @@ jobs:
         run: |
           npm version "1.1.$env:GITHUB_RUN_NUMBER" --no-git-tag-version --ignore-scripts
           if ($LASTEXITCODE -ne 0) { throw 'DESKTOP_VERSION_STAMP_FAILED' }
+      - name: Embed publisher Microsoft OneDrive public Client ID if provisioned
+        shell: pwsh
+        env:
+          MICROSOFT_ONEDRIVE_PUBLIC_CLIENT_ID: ${{ vars.MICROSOFT_ONEDRIVE_PUBLIC_CLIENT_ID }}
+        run: |
+          $id = [string]$env:MICROSOFT_ONEDRIVE_PUBLIC_CLIENT_ID
+          if (![string]::IsNullOrWhiteSpace($id)) {
+            $id = $id.Trim().ToLowerInvariant()
+            if ($id -notmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') {
+              throw 'MICROSOFT_ONEDRIVE_PUBLIC_CLIENT_ID_NOT_A_VALID_GUID'
+            }
+            $lines = @(
+              "'use strict';",
+              "module.exports='$id';"
+            )
+            Set-Content -Path 'electron/onedrive-ms-public-client.cjs' -Encoding ascii -Value $lines
+            Write-Host 'OneDrive public app identity included in Windows installer.'
+          } else {
+            Write-Host 'No publisher public app ID set. Anonymous links remain supported.'
+          }
       - name: Build verified Windows installer
         run: npm run build:exe
         env:

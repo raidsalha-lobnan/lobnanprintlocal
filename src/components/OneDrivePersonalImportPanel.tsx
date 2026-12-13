@@ -15,6 +15,7 @@ type OneDriveBridge={
  oneDrivePersonalFiles:(search:string)=>Promise<FileInfo[]>;
  oneDrivePersonalSelect:(id:string)=>Promise<FileInfo>;
  oneDrivePersonalRead:(options:{knownEtag?:string;checkOnly?:boolean})=>Promise<FetchResult>;
+ oneDrivePersonalReadLink:(options:{url:string;knownEtag?:string})=>Promise<FetchResult>;
  oneDrivePersonalDisconnect:()=>Promise<State>;
 };
 const bridge=():OneDriveBridge|null=>{
@@ -22,19 +23,33 @@ const bridge=():OneDriveBridge|null=>{
  return api?.oneDrivePersonalState&&api.oneDrivePersonalRead?api as OneDriveBridge:null;
 };
 type MergeCounts={added:number;unchanged:number;changedForReview:number;skippedApproved:number;unstableRowIds:number};
-type Cursor={fileId:string;etag:string;checkedAt:number;selectionKey?:string};
+type Cursor={fileId:string;etag:string;checkedAt:number;selectionKey?:string;sourceUrl?:string};
 const getCursor=():Cursor|null=>{
  try{const c=JSON.parse(readExcelPreference(ONEDRIVE_CURSOR_KEY,'null'));
   return typeof c?.fileId==='string'&&typeof c?.etag==='string'?c as Cursor:null;
  }catch{return null;}
 };
 const AUTO_KEY='accounting_onedrive_auto_5min_v1';
-const safeError=(e:unknown)=>e instanceof Error?e.message:String(e);
+const safeError=(e:unknown)=>{
+ const message=e instanceof Error?e.message:String(e);
+ if(message.includes('ONEDRIVE_SHARE_GRAPH_HTTP_403'))
+  return 'رفضت Microsoft قراءة الرابط بالحساب الحالي. تحقق من تسجيل الدخول بالحساب الذي يملك صلاحية الاطلاع على الملف.';
+ if(message.includes('ONEDRIVE_SHARE_GRAPH_HTTP_401'))
+  return 'انتهى تفويض Microsoft أو لم يُقبل. افصل الحساب وأعد تسجيل الدخول رسميًا.';
+ if(message.includes('ONEDRIVE_EXCEL_TOO_LARGE'))
+  return 'الملف أكبر من الحد المسموح (20 ميغابايت).';
+ if(message.includes('ONEDRIVE_SHARE_GRAPH_UNTRUSTED_REDIRECT'))
+  return 'توقف الاستيراد لأن رابط التنزيل أعاد التوجيه إلى نطاق غير معتمد. لم يُنقل رمز Microsoft إليه.';
+ if(message.includes('ONEDRIVE_SHARE_GRAPH_LOGIN_PAGE_NOT_EXCEL'))
+  return 'أرجعت Microsoft صفحة تسجيل دخول بدل ملف Excel. لا توجد مسودات جديدة من هذه المحاولة.';
+ return message;
+};
 export function OneDrivePersonalImportPanel({
- onImport,selectionKey,autoStartAuthorization=false
+ onImport,selectionKey,autoStartAuthorization=false,directShareUrl=''
 }:{onImport:(buffer:ArrayBuffer,file:FileInfo)=>Promise<MergeCounts>|MergeCounts;
-  selectionKey:string;autoStartAuthorization?:boolean}){
+  selectionKey:string;autoStartAuthorization?:boolean;directShareUrl?:string}){
  const native=bridge();
+ const linkMode=Boolean(directShareUrl.trim());
  const [status,setStatus]=useState<State|null>(null);
  const [clientId,setClientId]=useState('');
  const [files,setFiles]=useState<FileInfo[]>([]);
@@ -65,10 +80,10 @@ export function OneDrivePersonalImportPanel({
   finally{if(alive.current)setBusy(false);}
  },[native,search]);
  useEffect(()=>{
-  if(!autoStartAuthorization||!status?.authorizationSaved||autoListed.current)return;
+  if(linkMode||!autoStartAuthorization||!status?.authorizationSaved||autoListed.current)return;
   autoListed.current=true;
   void filesList();
- },[autoStartAuthorization,status?.authorizationSaved,filesList]);
+ },[linkMode,autoStartAuthorization,status?.authorizationSaved,filesList]);
  const saveClient=async()=>{
   if(!native)return;
   setBusy(true);
@@ -108,7 +123,9 @@ export function OneDrivePersonalImportPanel({
     if(result.status==='connected'){
      setAuth(null);
      setStatus(await native.oneDrivePersonalState());
-     setMessage('تم تفويض القراءة بنجاح. ابحث الآن عن ملف Excel واختره.');
+     setMessage(linkMode
+       ?'تم تسجيل الدخول. يمكنك الآن استيراد الصفوف من نفس الرابط دون البحث عن الملف.'
+       :'تم تفويض القراءة بنجاح. ابحث الآن عن ملف Excel واختره.');
     }else if(result.status==='expired'){
      setAuth(null);
      setMessage('انتهت صلاحية رمز تسجيل الدخول. يمكنك طلب رمز جديد.');
@@ -118,9 +135,10 @@ export function OneDrivePersonalImportPanel({
   };
   const timer=window.setInterval(()=>{void tick();},Math.max(6000,auth.intervalMs+1000));
   return()=>{active=false;window.clearInterval(timer);};
- },[auth,native]);
+ },[auth,native,linkMode]);
  const runImport=useCallback(async(silent=false)=>{
-  if(!native||working.current||!status?.selected?.id)return;
+  if(!native||working.current||!status?.authorizationSaved||
+     (!linkMode&&!status?.selected?.id))return;
   if(!selectionKey){
     if(!silent)setMessage('يرجى تحديد أرقام صفوف Excel المطلوبة قبل الاستيراد.');
     return;
@@ -129,11 +147,12 @@ export function OneDrivePersonalImportPanel({
   if(!silent)setBusy(true);
   try{
    const previous=getCursor();
-   const result=await native.oneDrivePersonalRead({
-    knownEtag:previous?.fileId===status.selected.id&&
-      previous.selectionKey===selectionKey?previous.etag:'',
-    checkOnly:false
-   });
+   const knownEtag=previous?.selectionKey===selectionKey&&
+     (linkMode?previous.sourceUrl===directShareUrl:
+       previous.fileId===status?.selected?.id)?previous.etag:'';
+   const result=linkMode
+     ?await native.oneDrivePersonalReadLink({url:directShareUrl,knownEtag})
+     :await native.oneDrivePersonalRead({knownEtag,checkOnly:false});
    if(!result.changed||!result.dataBase64){
     if(!silent)setMessage('لم يتغير ملف Excel منذ آخر استيراد ناجح.');
     return;
@@ -144,7 +163,8 @@ export function OneDrivePersonalImportPanel({
    // The parent persists the draft merge before the file-version cursor advances.
    const summary=await onImport(bytes.buffer,result);
    writeExcelPreference(ONEDRIVE_CURSOR_KEY,JSON.stringify({
-    fileId:result.id,etag:result.eTag,selectionKey,checkedAt:Date.now()
+    fileId:result.id,etag:result.eTag,selectionKey,checkedAt:Date.now(),
+    ...(linkMode?{sourceUrl:directShareUrl}:{})
    }));
    if(alive.current){
     setMessage('تم استيراد '+summary.added+' مسودة جديدة، '+summary.unchanged+
@@ -156,12 +176,15 @@ export function OneDrivePersonalImportPanel({
   }catch(e){
    if(alive.current)setMessage('تعذّر الاستيراد؛ لم يُسجّل إصدار الملف كمكتمل: '+safeError(e));
   }finally{working.current=false;if(alive.current)setBusy(false);}
- },[native,status?.selected?.id,selectionKey,onImport]);
+ },[native,status?.authorizationSaved,status?.selected?.id,
+   selectionKey,onImport,directShareUrl,linkMode]);
  useEffect(()=>{
-  if(!auto||!status?.authorizationSaved||!status?.selected?.id)return;
+  // A personal OneDrive sharing link has no supported consumer workbook
+  // range API. Avoid downloading an entire XLSX every five minutes.
+  if(linkMode||!auto||!status?.authorizationSaved||!status?.selected?.id)return;
   const timer=window.setInterval(()=>{void runImport(true);},5*60*1000);
   return()=>window.clearInterval(timer);
- },[auto,status?.authorizationSaved,status?.selected?.id,runImport]);
+ },[linkMode,auto,status?.authorizationSaved,status?.selected?.id,runImport]);
  const selectFile=async(id:string)=>{
   if(!native)return;
   setBusy(true);
@@ -187,6 +210,12 @@ export function OneDrivePersonalImportPanel({
    للويب والهاتف يمكنك رفع ملف Excel أو لصقه يدويًا.
   </div>
  );
+ if(linkMode&&!native.oneDrivePersonalReadLink)return (
+  <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+   تحتاج نسخة ويندوز إلى تحديث يدعم قراءة الرابط مباشرة بعد تسجيل الدخول.
+   لا تحذف بيانات البرنامج أو مسوداته أثناء التحديث.
+  </p>
+ );
  return (
   <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/50 p-3 text-sm" dir="rtl">
    <div className="flex flex-wrap justify-between items-center gap-2">
@@ -202,17 +231,23 @@ export function OneDrivePersonalImportPanel({
     </p>}
    {!status?.configured&&<div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
     <p className="text-xs text-amber-900 font-semibold">
-      شاشة الدخول الرسمية جاهزة، لكن معرّف تطبيق Microsoft العام غير مهيأ.
-      يلزم إعداد هذا المعرف مرة واحدة بواسطة مسؤول الأيهم؛ لا تُدخل كلمة المرور هنا.
+      لم يُفعّل مسؤول نشر الأيهم تطبيق Microsoft الرسمي على هذا الإصدار بعد.
+      القراءة العامة من الرابط لا تحتاج تسجيل دخول؛ أما القراءة المصادق عليها
+      فتحتاج هذا الإعداد مرة واحدة على مستوى البرنامج، وليس لكل مستخدم.
     </p>
-    <div className="flex gap-2 items-center flex-wrap">
-    <label className="text-xs font-bold">معرّف التطبيق العام (Client ID)</label>
+    <details className="rounded-lg border border-amber-300 bg-white p-2">
+      <summary className="cursor-pointer text-xs font-bold text-blue-900">
+        إعداد متقدم لمسؤول البرنامج فقط
+      </summary>
+    <div className="flex gap-2 items-center flex-wrap mt-2">
+    <label className="text-xs font-bold">معرّف تطبيق Microsoft العام — ليس البريد الإلكتروني</label>
     <input value={clientId} onChange={e=>setClientId(e.target.value)}
       className="min-w-[250px] flex-1 border rounded-lg px-2 py-1.5 bg-white font-mono text-xs"
       placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" dir="ltr"/>
     <button disabled={busy||!status?.secureAvailable} onClick={saveClient}
       className="bg-blue-700 text-white rounded-lg px-3 py-1.5 text-xs font-bold">حفظ معرّف التطبيق</button>
     </div>
+    </details>
    </div>}
    {status?.configured&&!status.authorizationSaved&&<div className="space-y-2">
     <p className="text-xs text-slate-700">سيُفتح موقع Microsoft الرسمي في المتصفح لتسجيل الدخول.
@@ -229,6 +264,22 @@ export function OneDrivePersonalImportPanel({
     </div>}
    </div>}
    {status?.authorizationSaved&&<div className="space-y-2">
+    {linkMode&&<div className="rounded-xl border border-blue-200 bg-white p-3 space-y-2">
+      <p className="font-bold text-xs text-blue-950">
+        تم اختيار رابط OneDrive الذي أدخلته، ولا يلزم البحث عن الملف مرة أخرى.
+      </p>
+      <p className="text-xs text-slate-600">
+        يستورد الأيهم أرقام الصفوف المحددة فقط إلى مسودات محلية، ولا يغيّر الملف الأصلي.
+        يجب إجراء الاستيراد بالضغط على الزر لتقليل استهلاك بيانات الإنترنت.
+      </p>
+      <button type="button" disabled={busy||!selectionKey}
+        onClick={()=>void runImport()}
+        className="px-3 py-2 bg-emerald-700 disabled:opacity-40 text-white rounded-lg text-xs font-bold flex items-center gap-1">
+        {busy?<RefreshCw className="w-4 h-4 animate-spin"/>:<CloudDownload className="w-4 h-4"/>}
+        استيراد الصفوف المحددة من رابط OneDrive مباشرة
+      </button>
+    </div>}
+    {!linkMode&&<>
     <div className="flex items-center gap-2 flex-wrap">
       <input value={search} onChange={e=>setSearch(e.target.value)}
         className="border rounded-lg px-2 py-1.5 bg-white flex-1 min-w-[150px] text-xs"
@@ -265,6 +316,7 @@ export function OneDrivePersonalImportPanel({
       آخر إصدار مستورد: {new Date(cursor.checkedAt).toLocaleString('ar-EG')}</p>}
     <p className="text-xs text-slate-600">عند تغيير صف مستورد ستُعرض المراجعة؛ لا تُعدّل الفواتير المعتمدة تلقائيًا.
       أضف عمود RowID ثابتًا بملف Excel لضمان الهوية حتى بعد فرز الصفوف أو نقلها.</p>
+    </>}
    </div>}
    {message&&<p role="status" className="text-xs bg-white border border-slate-200 rounded-lg px-2 py-2">{message}</p>}
   </div>

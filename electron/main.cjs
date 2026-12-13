@@ -526,6 +526,15 @@ function registerIpc(){
    options.knownEtag:'';
   return oneDrivePersonal.readSelected({knownEtag,checkOnly:options?.checkOnly===true});
  });
+ ipcMain.handle('lobnan:onedrive-personal-read-link',async(event,options)=>{
+  trusted(event);
+  // URL parsing, share-token normalization and the actual Microsoft Graph
+  // request remain in the privileged process. Never expose OAuth tokens.
+  const url=typeof options?.url==='string'&&options.url.length<=4096?options.url:'';
+  const knownEtag=typeof options?.knownEtag==='string'&&
+    /^sha256:[a-f0-9]{64}$/.test(options.knownEtag)?options.knownEtag:'';
+  return oneDrivePersonal.readShareLink({url,knownEtag});
+ });
  ipcMain.handle('lobnan:onedrive-personal-disconnect',event=>{
   trusted(event);return oneDrivePersonal.disconnect();
  });
