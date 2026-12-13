@@ -40,6 +40,7 @@ import {guardCashCustomerCreation} from './permanent-cash-parties.mjs';
 import {synchronizeAtomicSaleAccountCards} from './atomic-pos-account-cache.mjs';
 import {settleAtomicPosPaymentTreasuries} from './atomic-pos-treasury-settlement.mjs';
 import {forbidRetiredLegacyPrintResurrection} from './retired-legacy-print-guard.mjs';
+import {assertPrintOrderAccountingIsolation} from './print-order-accounting-guard.mjs';
 import {assertNoLegacyStockResurrection} from './legacy-stock-history-guard.mjs';
 function parseRows(rows) { return rows.map(r=>({key:r.entity+'\u001f'+r.record_id,entity:r.entity,id:r.record_id,version:Number(r.version),value:r.value})); }
 export class SyncService {
@@ -214,6 +215,16 @@ export class SyncService {
           throw new InputError('ACCOUNT_TRANSFER_JOURNAL_REQUIRES_ATOMIC_ENDPOINT',403);
         if(['journalEntries','printOrders','debtClearings'].includes(change.entity))
           await forbidRetiredLegacyPrintResurrection(client,workspace,change,authorizedAccountTransferId);
+        if(change.entity==='printOrders'){
+          assertPrintOrderAccountingIsolation(old?.value??null,change.value,change.id);
+          if(actual===0&&change.value){
+            const duplicate=await client.query(
+              "SELECT record_id FROM sync_records WHERE workspace=$1 AND entity='printOrders' AND value->>'orderNumber'=$2 AND record_id<>$3 LIMIT 1",
+              [workspace,change.value.orderNumber,change.id]);
+            if(duplicate.rows.length)
+              throw new InputError('PRINT_ORDER_NUMBER_CONFLICT_REVIEW_REQUIRED',409);
+          }
+        }
         if(!expenseFinancial&&['journalEntries','vouchers'].includes(change.entity)&&old?.value?.expensePostingVersion===1&&JSON.stringify(old.value)!==JSON.stringify(change.value))throw new InputError('EXPENSE_POSTING_EVIDENCE_IMMUTABLE',409);
         if(!expenseFinancial&&!employeeFinancial&&['journalEntries','vouchers'].includes(change.entity)&&old?.value?.employeePostingVersion===3&&JSON.stringify(old.value)!==JSON.stringify(change.value))
           throw new InputError('EMPLOYEE_POSTING_EVIDENCE_IMMUTABLE',409);
