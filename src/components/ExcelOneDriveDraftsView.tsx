@@ -663,7 +663,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       const selection=parseExcelRowSelection(sheetRowsSpec);
       if(native){
         setShowOneDriveSignIn(false);
-        const result=importAuthenticatedOneDrive(bytes.buffer,{
+        const result=await importAuthenticatedOneDrive(bytes.buffer,{
           id:data.fileId||'',name:'ملف مشاركة OneDrive',eTag:data.eTag||''
         });
         setStatusMessage({type:'success',text:
@@ -673,7 +673,10 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         const rows=selectExcelDraftRows(parseExcelBuffer(bytes.buffer),selection);
         if(!rows.length)throw Error('لم توجد سجلات في صفوف Excel المحددة.');
         const drafts=convertSingleRowsToMultiDrafts(rows,false,parties,inventory,treasuries);
-        setDraftInvoices(prev=>[...drafts,...prev]);
+        const combined=[...drafts,...currentDraftsRef.current];
+        await saveDraftSnapshot(combined);
+        currentDraftsRef.current=combined;
+        setDraftInvoices(combined);
         setStatusMessage({type:'success',text:`استُوردت ${drafts.length} مسودة.`});
       }
       posSound.playSuccessBeep();
@@ -710,7 +713,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     setStatusMessage({ type: 'info', text: 'جاري معالجة ومطابقة ملف الإكسل...' });
 
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
       try {
         const buffer = evt.target?.result as ArrayBuffer;
         const selection=parseExcelRowSelection(sheetRowsSpec);
@@ -723,14 +726,18 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         }
 
         const newMultiDrafts = convertSingleRowsToMultiDrafts(parsedRows, false, parties, inventory, treasuries);
-        setDraftInvoices(prev => [...newMultiDrafts, ...prev]);
+        const combined=[...newMultiDrafts,...currentDraftsRef.current];
+        await saveDraftSnapshot(combined);
+        currentDraftsRef.current=combined;
+        setDraftInvoices(combined);
         setStatusMessage({
           type: 'success',
-          text: `تم استيراد ${newMultiDrafts.length} مسودة فاتورة ومطابقة الأصناف والعملاء بنجاح!`
+          text: `تم حفظ ${newMultiDrafts.length} مسودة فاتورة ومطابقة الأصناف والعملاء بنجاح!`
         });
         posSound.playSuccessBeep();
       } catch (err: any) {
-        setStatusMessage({ type: 'error', text: 'حدث خطأ أثناء قراءة ملف الإكسل.' });
+        setStatusMessage({ type: 'error',
+          text: 'تعذّرت قراءة أو حفظ ملف Excel. لم تُعلن المسودات محفوظة: '+String(err?.message||err) });
       } finally {
         setIsLoading(false);
         if (fileInputRef.current) fileInputRef.current.value = '';
@@ -740,7 +747,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   };
 
   // 3. Handle Parse Paste Text
-  const handleParsePaste = () => {
+  const handleParsePaste = async () => {
     if (!pasteText.trim()) {
       setStatusMessage({ type: 'error', text: 'يرجى لصق بيانات الجدول أولاً' });
       return;
@@ -754,7 +761,10 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       }
 
       const newMultiDrafts = convertSingleRowsToMultiDrafts(parsedRows, false, parties, inventory, treasuries);
-      setDraftInvoices(prev => [...newMultiDrafts, ...prev]);
+      const combined=[...newMultiDrafts,...currentDraftsRef.current];
+      await saveDraftSnapshot(combined);
+      currentDraftsRef.current=combined;
+      setDraftInvoices(combined);
       setPasteText('');
       setStatusMessage({
         type: 'success',
@@ -762,7 +772,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       });
       posSound.playSuccessBeep();
     } catch (err: any) {
-      setStatusMessage({ type: 'error', text: 'حدث خطأ أثناء معالجة النص المنسوخ.' });
+      setStatusMessage({ type: 'error', text: 'تعذّرت معالجة النص أو حفظ المسودات بسبب التخزين. لم تُحذف البيانات: '+String(err?.message||err) });
     }
   };
 
@@ -780,7 +790,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     return getAllDailyEntryDates();
   }, [getAllDailyEntryDates, activeSourceTab]);
 
-  const handleImportFromDailyEntry = () => {
+  const handleImportFromDailyEntry = async () => {
     const sheet = getDailyEntrySheet(dailyImportDate);
     if (!sheet || !sheet.rows || sheet.rows.length === 0) {
       setStatusMessage({
@@ -806,16 +816,17 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       return;
     }
 
-    setDraftInvoices(prev => {
-      const combined = [...newMultiDrafts, ...prev.filter(d => !newMultiDrafts.some(n => n.id === d.id))];
-      try {
-        localStorage.setItem(STORAGE_KEY_MULTI_DRAFTS, JSON.stringify(combined));
-      } catch (err) {
-        console.error('Failed to save drafts:', err);
-      }
-      return combined;
-    });
-
+    const combined=[...newMultiDrafts,...currentDraftsRef.current.filter(d=>
+      !newMultiDrafts.some(n=>n.id===d.id))];
+    try{
+      await saveDraftSnapshot(combined);
+    }catch(err){
+      setStatusMessage({type:'error',
+        text:'تعذّر حفظ مسودات الإدخال اليومي؛ لم يُعدّل الطابور. '+String(err)});
+      return;
+    }
+    currentDraftsRef.current=combined;
+    setDraftInvoices(combined);
     posSound.cash();
     setStatusMessage({
       type: 'success',
@@ -1123,12 +1134,22 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   };
 
   // Approve single draft invoice as real POS Sale (updates inventory, treasuries, journal, party balance, next invoice sequence, removes from drafts)
-  const handleApproveDraft = (draft: MultiItemDraftInvoice, moveToNext = true, openInPos = false) => {
+  const postingDraftsRef=useRef(new Set<string>());
+  const postingPersistenceFaultRef=useRef(false);
+  const handleApproveDraft = async (
+    draft: MultiItemDraftInvoice, moveToNext = true, openInPos = false
+  ) => {
+    if(!vaultReady||vaultProblem||postingPersistenceFaultRef.current){
+      setStatusMessage({type:'error',text:'الحفظ المحلي للمسودات غير جاهز. لا يمكن اعتماد فاتورة قبل تأمين المسودات.'});
+      return null;
+    }
     if (!draft) {
       setStatusMessage({ type: 'error', text: 'خطأ: لم يتم العثور على بيانات المسودة.' });
       return null;
     }
 
+    if(postingDraftsRef.current.has(draft.id))return null;
+    postingDraftsRef.current.add(draft.id);
     try {
       const safeItems = Array.isArray(draft.items) ? draft.items : [];
       if (safeItems.length === 0) {
@@ -1304,30 +1325,26 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         }
       }
 
-      // Persist an import receipt for the locally created invoice BEFORE
-      // removing its draft. This is not proof of PostgreSQL acknowledgement.
-      if(draft.sourceOneDriveRowKey){
-        try{
-          const old=cleanOneDriveRegistry(JSON.parse(localStorage.getItem(ONEDRIVE_REGISTRY_KEY)||'null'));
-          const updated=recordCreatedOneDriveInvoice(old,draft,savedInvoice.id);
-          localStorage.setItem(ONEDRIVE_REGISTRY_KEY,JSON.stringify(updated));
-        }catch(error){
-          console.error('ONEDRIVE_POSTING_RECEIPT_NOT_SAVED',error);
-          setStatusMessage({type:'error',text:'تم إنشاء الفاتورة، لكن تعذر حفظ سجل منع تكرار صف OneDrive. لا تعتمدها مرة ثانية، وراجع رقم الفاتورة في سجل المبيعات.'});
-          return savedInvoice;
-        }
+      // Save both the approved source row receipt and its draft removal in
+      // one pinned-profile snapshot. A full LocalStorage does not cause a
+      // second invoice to be generated the next time Excel is read.
+      const next=currentDraftsRef.current.filter(d=>d.id!==draft.id);
+      const updatedLedger=draft.sourceOneDriveRowKey?
+        recordCreatedOneDriveInvoice(vaultLedger.current,draft,savedInvoice.id):
+        vaultLedger.current;
+      try{
+        await saveDraftSnapshot(next,updatedLedger);
+      }catch(error){
+        postingPersistenceFaultRef.current=true;
+        console.error('EXCEL_APPROVED_RECEIPT_NOT_SAVED',error);
+        setVaultProblem('الفاتورة أنشئت محاسبيًا، لكن تعذّر تثبيت سجل مسودات Excel. '+
+          'توقف الاعتماد حتى مراجعة رقم الفاتورة في سجل المبيعات، منعًا للتكرار.');
+        setStatusMessage({type:'error',text:'الفاتورة '+generatedInvoiceNumber+
+          ' أُنشئت، لكن حفظ سجل منع التكرار فشل. لا تعتمد هذه المسودة مرة أخرى؛ راجع سجل المبيعات.'});
+        return savedInvoice;
       }
-
-      // 1. مسح الفاتورة من المسودات وتحديث التخزين المحلي فوراً لأنها أصبحت فاتورة كاشير فعلية
-      setDraftInvoices(prev => {
-        const next = prev.filter(d => d.id !== draft.id);
-        try {
-          localStorage.setItem(STORAGE_KEY_MULTI_DRAFTS, JSON.stringify(next));
-        } catch (e) {
-          console.error('Failed to save updated drafts to localStorage:', e);
-        }
-        return next;
-      });
+      currentDraftsRef.current=next;
+      setDraftInvoices(next);
 
       try {
         posSound.playCashDrawer();
@@ -1399,11 +1416,13 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         text: `خطأ أثناء اعتماد الفاتورة: ${err?.message || err || 'يرجى التحقق من المدخلات'}`
       });
       return null;
+    }finally{
+      postingDraftsRef.current.delete(draft.id);
     }
   };
 
   // Approve all selected drafts
-  const handleApproveSelected = () => {
+  const handleApproveSelected = async () => {
     if (selectedDrafts.length === 0) {
       setStatusMessage({ type: 'error', text: 'يرجى تحديد مسودة واحدة على الأقل للاعتماد.' });
       return;
@@ -1412,10 +1431,11 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     const count = selectedDrafts.length;
     let succeeded=0;
     let lastSavedInv: any = null;
-    selectedDrafts.forEach(draft => {
-      const res = handleApproveDraft(draft, false, false);
-      if (res){lastSavedInv=res;succeeded++;}
-    });
+    for(const draft of selectedDrafts){
+      const res=await handleApproveDraft(draft,false,false);
+      if(res){lastSavedInv=res;succeeded++;}
+      if(postingPersistenceFaultRef.current)return;
+    }
 
     setStatusMessage({
       type: succeeded===count?'success':'info',
