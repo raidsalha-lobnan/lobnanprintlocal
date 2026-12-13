@@ -6690,6 +6690,25 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     updates: Partial<Invoice>,
     statusMeta?: { notes?: string; userName?: string; userId?: string }
   ) => {
+    // The secured program does NOT post, renumber or change stock from React.
+    // All edits go through the same durable business operation boundary.
+    // The repository subscription refreshes the UI only after local durability.
+    if(secureLoginEnabled()){
+      const operations=operationsRef.current;
+      if(!operations){
+        alert('مركز العمليات غير جاهز، لم يتم تعديل الفاتورة.');return;
+      }
+      void operations.updateInvoiceWorkflow(id,updates,{
+        userId:statusMeta?.userId||currentUser?.id,
+        userName:statusMeta?.userName||currentUser?.fullName||currentUser?.username,
+        notes:statusMeta?.notes
+      }).catch(error=>{
+        console.warn('CENTRAL_INVOICE_WORKFLOW_REJECTED',error);
+        alert('لم يتم حفظ تعديل الفاتورة: '+String(error instanceof Error?error.message:error)+
+          '. احتفظ بتعديلاتك وراجع حالة المزامنة.');
+      });
+      return;
+    }
     const oldInv = invoices.find(inv => inv.id === id);
     if(oldInv&&updates.workflowStatus&&((oldInv.workflowStatus==='quotation')!==(updates.workflowStatus==='quotation'))){
       alert('تغيير عرض السعر إلى فاتورة أو العكس يحتاج عملية اعتماد مستقلة.');return;
@@ -8367,6 +8386,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const createSupplierPaymentAtomic=(draft:Omit<PaymentVoucher,'id'|'voucherNumber'>)=>postSettlementVoucherAtomic(draft,'payment');
 
   const createPaymentVoucher = (voucherData: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => {
+    if(secureLoginEnabled())
+      throw new Error('VOUCHER_REQUIRES_CENTRAL_ATOMIC_POSTING: استخدم مسار سندات الصرف الذري المعتمد، ولا تنشئ سندًا وقيوده في الواجهة.');
     // Never show an optimistic new سندات الصرف record as saved if the local
     // durable repository has not been opened and verified.
     if(!unifiedRepoRef.current)throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED: لا يمكن حفظ سندات الصرف قبل جاهزية قاعدة الجهاز المحلية.');
@@ -8532,6 +8553,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const updatePaymentVoucher = (id: string, updates: Partial<PaymentVoucher>) => {
+    if(secureLoginEnabled()){
+      alert('تعديل سند محاسبي معتمد يتطلب المسار المركزي للتحقق من القيود والإصدارات. لم يتم تغيير السند أو الرصيد.');
+      return;
+    }
     if(vouchers.some(v=>v.id===id&&isInvoicePaymentEvidence(v))){alert('هذه دفعة داخل الفاتورة، يتم تعديلها من الفاتورة نفسها.');return;}
     let finalVoucher: PaymentVoucher | null = null;
     setVouchers(prev => prev.map(v => {
@@ -8577,6 +8602,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
   const deletePaymentVoucher = (id: string) => {
+    if(secureLoginEnabled()){
+      alert('لا يمكن حذف سند مالي معتمد من الواجهة. يحتاج الإلغاء إلى أمر عكس محاسبي معتمد على السيرفر. لم يتغير أي رصيد.');
+      return;
+    }
     if(vouchers.some(v=>v.id===id&&isInvoicePaymentEvidence(v))){alert('هذه دفعة داخل الفاتورة، لا يمكن حذفها كسند مستقل.');return;}
     if(vouchers.some(v=>v.id===id&&v.type==='payment'&&(v as PaymentVoucher&{postingVersion?:number}).postingVersion===2)){alert('يتطلب إلغاء سند الصرف المعتمد قيد عكس محاسبي؛ لا يمكن حذفه مباشرة.');return;}
     let remainingVouchers: PaymentVoucher[] = [];
