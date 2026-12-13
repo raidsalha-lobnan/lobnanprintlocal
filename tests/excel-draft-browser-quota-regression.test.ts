@@ -25,7 +25,7 @@ test('browser imports Excel drafts even after LocalStorage is completely full',a
   const drafts=[{id:'test-lobnan-quota-'+crypto.randomUUID(),customerName:'فوزي',
    items:[{id:'it1',itemName:'جلد',count:8,totalAmount:1524}]}] as any[];
   const ledger={schema:1 as const,rows:{
-   'excel:row:17750':{rowKey:'excel:row:17750',fingerprint:'hash',
+   'od:0123456789abcdef':{rowKey:'od:0123456789abcdef',fingerprint:'hash',
     stage:'draft' as const,updatedAt:Date.now()}
   }};
   const committed=await repository.save({
