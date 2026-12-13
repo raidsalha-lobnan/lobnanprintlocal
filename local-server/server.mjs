@@ -830,7 +830,7 @@ const srv=http.createServer(async(req,res)=>{
     }
     if(req.method==='GET' && url.pathname==='/api/v1/bootstrap'){
       const snapshot=await service.bootstrap(workspace);
-      return sendSyncTransportJson(res,200,STRICT_AUTH?safeSnapshot(filterSnapshot(snapshot,access),access):snapshot,cors,req,{enabled:SYNC_GZIP_READS});
+      return await sendSyncTransportJson(res,200,STRICT_AUTH?safeSnapshot(filterSnapshot(snapshot,access),access):snapshot,cors,req,{enabled:SYNC_GZIP_READS});
     }
     if(req.method==='GET' && url.pathname==='/api/v1/records/manifest'){
       // Identity + version only; never expose unauthorised records or payload.
@@ -847,7 +847,7 @@ const srv=http.createServer(async(req,res)=>{
       const body=await parseBody(req,16000);
       const records=await service.resolveRecords(workspace,body?.keys);
       const visible=STRICT_AUTH?filterSnapshot({records},access).records:records;
-      return sendSyncTransportJson(res,200,{records:STRICT_AUTH
+      return await sendSyncTransportJson(res,200,{records:STRICT_AUTH
         ?safeSnapshot({records:visible},access).records:visible},cors,req,{enabled:SYNC_GZIP_READS});
     }
     if(req.method==='POST' && url.pathname==='/api/v1/receipts/amendment-context'){
@@ -865,7 +865,7 @@ const srv=http.createServer(async(req,res)=>{
     if(req.method==='GET' && url.pathname==='/api/v1/events'){
       const pulled=await service.pull(workspace,Number(url.searchParams.get('after')||0),
         Math.min(500,Number(url.searchParams.get('limit')||100)));
-      return sendSyncTransportJson(res,200,{events:STRICT_AUTH?filterEvents(pulled,access).map(event=>safeEvent(event,access)):pulled},cors,req,{enabled:SYNC_GZIP_READS});
+      return await sendSyncTransportJson(res,200,{events:STRICT_AUTH?filterEvents(pulled,access).map(event=>safeEvent(event,access)):pulled},cors,req,{enabled:SYNC_GZIP_READS});
     }
     if(req.method==='GET' && url.pathname==='/api/v1/invoices/record'){
       // Read one versioned invoice instead of sending the whole workspace.
