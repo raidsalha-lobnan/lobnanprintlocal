@@ -56,6 +56,6 @@ test('settings updates still use the durable repository with no old duplicate cl
   const src=readFileSync(
     new URL('../context/AccountingContext.tsx',import.meta.url),'utf8');
   assert.match(src,/createWorkspaceSettingsPatch\(base,newSettings,recordId\)/);
-  assert.match(src,/await repo\.commit\(\[\{entity:'settings',id:recordId,value:fieldPatch/);
+  assert.match(src,/await queueCanonicalChanges\(\[\{entity:'settings',id:recordId,value:fieldPatch/);
   assert.doesNotMatch(src,/pushDeltaToServer\('settings', 'upsert', merged\)/);
 });
