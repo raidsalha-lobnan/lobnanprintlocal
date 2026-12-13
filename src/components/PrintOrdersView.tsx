@@ -250,6 +250,9 @@ export const PrintOrdersView: React.FC = () => {
     if (!isSuperAdminOrMgr && !hasPermission('edit') && !hasPermission('view_invoices') && (inv.workflowStatus === 'delivered' || inv.status === 'delivered' || inv.workflowStatus === 'completed')) {
       return false;
     }
+    // Workshop visibility is presentation metadata, NOT an invoice delivery
+    // or payment-status mutation. A hidden invoice remains in the ledger.
+    if(inv.isWorkshopVisible===false)return false;
     const normalized = normalizeWorkflowStatus(inv.workflowStatus);
     // Strict requirement: Only show active work statuses (design, pending_approval, print_external, print_internal, ready)
     if (!normalized) return false;

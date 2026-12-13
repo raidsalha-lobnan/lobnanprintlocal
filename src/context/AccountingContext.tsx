@@ -324,9 +324,9 @@ interface AccountingContextType {
   updatePrintOrderStatus: (id: string, newStatus: PrintJobOrder['status']) => void;
   updatePrintOrder: (id: string, updates: Partial<PrintJobOrder>) => void;
   collectPrintOrderPayment: (id: string, amount: number, paymentMethod: PaymentMethod) => void;
-  deletePrintOrder: (id: string) => { success: boolean; message?: string };
-  deleteMultiplePrintOrders: (ids: string[]) => { success: boolean; count: number };
-  deleteAllPrintOrders: () => { success: boolean; count: number };
+  deletePrintOrder: (id: string) => Promise<{ success: boolean; message?: string }>;
+  deleteMultiplePrintOrders: (ids: string[]) => Promise<{ success: boolean; count: number }>;
+  deleteAllPrintOrders: () => Promise<{ success: boolean; count: number }>;
   
   invoices: Invoice[];
   createPosSale: (
@@ -7972,7 +7972,35 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }));
   };
 
-  const deletePrintOrder = (id: string): { success: boolean; message?: string } => {
+  const deletePrintOrder = async (id: string): Promise<{ success: boolean; message?: string }> => {
+    if(secureLoginEnabled()){
+      const operations=operationsRef.current;
+      if(!operations)return {success:false,message:'مركز العمليات غير جاهز؛ لم تُحذف أي بيانات.'};
+      try{
+        const order=printOrders.find(po=>po.id===id);
+        if(order){
+          // Only non-financial standalone orders may be retired; their
+          // history/financial references are never changed from React.
+          await operations.queueStandalonePrintOrderDelete(order);
+          setPrintOrders(prev=>prev.filter(po=>po.id!==id));
+          return {success:true,message:'تم حفظ طلب إخفاء أمر التشغيل محليًا بانتظار المزامنة.'};
+        }
+        const invoice=invoices.find(inv=>inv.id===id);
+        if(!invoice)return {success:false,message:'أمر التشغيل غير موجود.'};
+        // An invoice-backed workshop task must never be marked DELIVERED
+        // just to remove its card: that could post a financial invoice.
+        await operations.updateInvoiceWorkflow(id,{
+          isWorkshopVisible:false
+        },{userId:currentUser?.id,
+          userName:currentUser?.fullName||currentUser?.username,
+          notes:'إخفاء بطاقة أمر التشغيل فقط؛ بدون تعديل حالة الفاتورة المالية'});
+        return {success:true,message:'حُفظ طلب إخفاء بطاقة الورشة دون تغيير الفاتورة أو حساباتها.'};
+      }catch(error){
+        console.warn('CENTRAL_PRINT_ORDER_HIDE_REJECTED',error);
+        return {success:false,message:'لم يُحفظ الإجراء ولم تُغيّر البيانات: '+
+          String(error instanceof Error?error.message:error)};
+      }
+    }
     const isStandalone = printOrders.some(po => po.id === id);
     if (isStandalone) {
       setPrintOrders(prev => {
@@ -8001,8 +8029,19 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return { success: true, message: 'تم حذف أمر الطباعة والتشغيل بنجاح دون التأثير على فواتير المبيعات' };
   };
 
-  const deleteMultiplePrintOrders = (ids: string[]): { success: boolean; count: number } => {
+  const deleteMultiplePrintOrders = async (ids: string[]): Promise<{ success: boolean; count: number }> => {
     if (!Array.isArray(ids) || ids.length === 0) return { success: false, count: 0 };
+    if(secureLoginEnabled()){
+      // Each central command is independently durable. Never claim that a
+      // failed later item was saved or silently discard a pending invoice.
+      let count=0;
+      for(const id of new Set(ids)){
+        const saved=await deletePrintOrder(id);
+        if(!saved.success)return {success:false,count};
+        count++;
+      }
+      return {success:true,count};
+    }
     const idSet = new Set(ids);
 
     setPrintOrders(prev => {
@@ -8032,7 +8071,18 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return { success: true, count: ids.length };
   };
 
-  const deleteAllPrintOrders = (): { success: boolean; count: number } => {
+  const deleteAllPrintOrders = async (): Promise<{ success: boolean; count: number }> => {
+    if(secureLoginEnabled()){
+      const ids=[
+        ...printOrders.map(order=>order.id),
+        ...invoices.filter(inv=>inv.isWorkshopVisible!==false&&
+          ['design','designing','pending_approval','print_external',
+           'in_progress_external','print_internal','in_progress_internal',
+           'printing','finishing','ready'].includes(String(inv.workflowStatus||'')))
+          .map(inv=>inv.id)
+      ];
+      return deleteMultiplePrintOrders(ids);
+    }
     const count = printOrders.length;
 
     // 1. Purge state & localStorage

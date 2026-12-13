@@ -12,7 +12,7 @@ const allowed=new Set([
   'workflowStatus','notes','representative','customerName','customCustomerText',
   'userName','paymentNotes',
   'printStartedAt','printStartedBy','printFinishedAt','printFinishedBy',
-  'deliveredAt','deliveredBy'
+  'deliveredAt','deliveredBy','isWorkshopVisible'
 ]);
 
 export type InvoiceWorkflowActor=Readonly<{

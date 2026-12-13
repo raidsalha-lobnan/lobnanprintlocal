@@ -65,6 +65,14 @@ export class CentralBusinessOperations {
     return this.queueRecordSave('printOrders',order.id,order as unknown as JsonObject);
   }
 
+  async queueStandalonePrintOrderDelete(order:PrintJobOrder):Promise<string>{
+    verifyNonFinancialPrintOrder(order);
+    const saved=await this.commandBus.execute({
+      type:'record.delete',entity:'printOrders',id:order.id
+    });
+    return saved.localCommandId;
+  }
+
   /** Metadata-only update; a linked invoice's workflow stays controlled
    * by its own accounting command, never a React setState callback. */
   async queuePrintOrderMetadata(
