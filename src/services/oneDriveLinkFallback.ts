@@ -8,6 +8,7 @@ export function requiresOneDriveSignIn(error:unknown):boolean{
   return [
     'ONEDRIVE_SHARE_HTTP_401',
     'ONEDRIVE_SHARE_HTTP_403',
-    'ONEDRIVE_SHARE_RETURNED_HTML_NOT_XLSX'
+    'ONEDRIVE_SHARE_RETURNED_HTML_NOT_XLSX',
+    'ONEDRIVE_SHARE_AUTH_REQUIRED'
   ].some(code=>message.includes(code));
 }
