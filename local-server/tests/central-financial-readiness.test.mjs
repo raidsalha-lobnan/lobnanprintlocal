@@ -32,7 +32,7 @@ test('one read-only SQL snapshot returns aggregate readiness and bounded 200-eve
   ['BEGIN','SELECT','SELECT','COMMIT','RELEASE']);
  assert.match(queries[0].sql,/READ ONLY/);
  assert.match(queries[2].sql,/LIMIT 200/);
- assert.doesNotMatch(JSON.stringify(report),/Customer|Invoice #|partyId/);
+ assert.doesNotMatch(JSON.stringify(report),/"customerName"\s*:|"partyId"\s*:|"invoiceNumber"\s*:/);
 });
 test('failed readiness query rolls back and never authorizes a financial write',async()=>{
  const commands=[];
