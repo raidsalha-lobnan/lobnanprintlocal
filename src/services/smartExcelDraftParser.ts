@@ -101,7 +101,7 @@ export function splitWorkDescription(source:string):ParsedWorkItem[]{
   const items:ParsedWorkItem[]=[];
   let activeProductName='';
   const dimensions=/(\d+(?:[.,]\d+)?)\s*(?:\*|×|x|X|في)\s*(\d+(?:[.,]\d+)?)/;
-  const amountPattern=/\b(?:مواصلات|توصيل|شحن|نقل)\s*(?:بقيمة|مبلغ|ب|:|=)?\s*(\d+(?:[.,]\d+)?)/i;
+  const amountPattern=/(?:^|\s)(?:مواصلات|توصيل|شحن|نقل)\s*(?:بقيمة|مبلغ|ب|:|=)?\s*(\d+(?:[.,]\d+)?)/i;
   for(const segment of segments){
     const warnings:string[]=[];
     let rest=segment;
