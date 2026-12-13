@@ -197,6 +197,12 @@ export function OneDrivePersonalImportPanel({
    للويب والهاتف يمكنك رفع ملف Excel أو لصقه يدويًا.
   </div>
  );
+ if(linkMode&&!native.oneDrivePersonalReadLink)return (
+  <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+   تحتاج نسخة ويندوز إلى تحديث يدعم قراءة الرابط مباشرة بعد تسجيل الدخول.
+   لا تحذف بيانات البرنامج أو مسوداته أثناء التحديث.
+  </p>
+ );
  return (
   <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/50 p-3 text-sm" dir="rtl">
    <div className="flex flex-wrap justify-between items-center gap-2">
