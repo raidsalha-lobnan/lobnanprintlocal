@@ -718,6 +718,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         // Re-evaluate item prices if customerId changed
         if (updates.customerId && updates.customerId !== d.customerId) {
           updated.items = updated.items.map(it => {
+            // Imported work lines have a source amount to reconcile against.
+            // Never overwrite their prices merely because the customer changed.
+            if(it.parsedFromDescription)return it;
             const invItem = inventory.find(
               i =>
                 (it.itemCode && i.code?.toLowerCase() === it.itemCode.toLowerCase()) ||
@@ -879,7 +882,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
             ? isSquareMeterUnit(invItem.unit, invItem.unitCalculationType)
             : (merged.unit ? isSquareMeterUnit(merged.unit) : false);
 
-          if (!isDim) {
+          if (!isDim && !merged.parsedFromDescription) {
             // صنف لا يتطلب طول وعرض: يقفل الطول والعرض والعدد، والطول والعرض 1، والعدد مطابق للكمية دائماً
             merged.length = 1;
             merged.width = 1;
@@ -976,6 +979,24 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       if (safeItems.length === 0) {
         setStatusMessage({ type: 'error', text: 'لا يمكن اعتماد فاتورة فارغة لا تحتوي على أي بنود أو أصناف.' });
         return null;
+      }
+      if(draft.sourceDescription){
+        const registeredCustomer=draft.customerId&&parties.some(p=>p.id===draft.customerId);
+        if(!registeredCustomer){
+          setStatusMessage({type:'error',text:'اسم الزبون لم يُطابق بصورة مؤكدة. اختر الزبون الصحيح من القائمة قبل الاعتماد.'});
+          return null;
+        }
+        const original=draft.sourceTotalAmount;
+        if(original!==undefined&&original>0&&Math.abs((Number(draft.totalAmount)||0)-original)>0.01){
+          setStatusMessage({type:'error',
+            text:`مبلغ Excel الأصلي ${original.toFixed(2)} لا يساوي مجموع البنود ${draft.totalAmount.toFixed(2)}. وزّع المبلغ وراجع الأسعار أولاً.`});
+          return null;
+        }
+        const uncertain=safeItems.filter(it=>it.parsedFromDescription&&
+          (!it.matchedInventoryId||Boolean(it.parseWarnings?.length)));
+        if(uncertain.length&&!window.confirm(
+          `يوجد ${uncertain.length} بند مستورد يحتاج مراجعة المقاسات أو الصنف. هل راجعت كل البنود وتريد اعتمادها الآن؟`
+        ))return null;
       }
 
       const subtotal = safeItems.reduce((sum, it) => sum + (Number(it.totalAmount) || 0), 0);
@@ -1220,15 +1241,16 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     }
 
     const count = selectedDrafts.length;
+    let succeeded=0;
     let lastSavedInv: any = null;
     selectedDrafts.forEach(draft => {
       const res = handleApproveDraft(draft, false, false);
-      if (res) lastSavedInv = res;
+      if (res){lastSavedInv=res;succeeded++;}
     });
 
     setStatusMessage({
-      type: 'success',
-      text: `تهانينا! تم اعتماد وحفظ ${count} فاتورة بنجاح كفواتير كاشير رسمية وحذفها نهائياً من المسودات!`,
+      type: succeeded===count?'success':'info',
+      text: `تم اعتماد ${succeeded} من أصل ${count} مسودة. ${count-succeeded} مسودة بقيت للمراجعة ولم تُرحَّل.`,
       action: lastSavedInv ? {
         label: 'تعديل آخر فاتورة في الكاشير ➔',
         onClick: () => {
@@ -1291,6 +1313,20 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
             </span>
           )}
 
+          {draft.sourceDescription&&draft.sourceTotalAmount!==undefined&&
+            Math.abs((draft.totalAmount||0)-draft.sourceTotalAmount)>0.01&&(
+              <span className="px-2 py-1 bg-amber-100 text-amber-900 border border-amber-400 rounded-md text-xs font-bold"
+                title="الاستيراد لا يوزع المبلغ الأصلي على بنود مجهولة الأسعار">
+                غير موزع: {(draft.sourceTotalAmount-draft.totalAmount).toFixed(2)} ₪
+              </span>
+          )}
+          {draft.sourceDescription&&draft.matchedPartyStatus==='fuzzy'&&(
+            <span className="px-2 py-1 bg-amber-100 text-amber-900 rounded-md text-xs"
+              title={`الاسم الأصلي: ${draft.originalCustomerName||draft.customerName}`}>
+              زبون مطابق تقريبيًا
+            </span>
+          )}
+
           {/* Compact Summary Badges when Collapsed (عند ضب المسودة) */}
           {isCollapsed && (
             <div className="flex items-center gap-2 bg-black/40 border border-white/20 px-3 py-1.5 rounded-xl shrink-0 shadow-inner">
@@ -1330,10 +1366,14 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                 handleUpdateDraft(draft.id, {
                   customerId: party.id,
                   customerName: party.name,
+                  matchedPartyStatus:'exact',
                   customerPhone: party.phone || draft.customerPhone
                 });
               }}
-              onChangeCustomerName={name => handleUpdateDraft(draft.id, { customerName: name })}
+              onChangeCustomerName={name => handleUpdateDraft(draft.id,
+                draft.sourceDescription
+                  ? {customerName:name,customerId:undefined,matchedPartyStatus:'none'}
+                  : {customerName:name})}
               placeholder={
                 posTargetType === 'customer'
                   ? "ابحث باسم الزبون الرئيسي..."
@@ -1344,6 +1384,24 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
               clearOnFocus={false}
             />
           </div>
+
+          {draft.sourceDescription&&draft.matchedPartyStatus==='none'&&(
+            <div className="flex flex-col gap-1 rounded-lg border border-amber-300 bg-amber-50 p-1 text-amber-900">
+              <span className="font-bold text-[10px]">الزبون غير مؤكد — اختر المطابقة الأقرب</span>
+              <select value="" className="w-44 text-xs bg-white border rounded p-1"
+                aria-label="اقتراحات مطابقة الزبون"
+                onChange={e=>{
+                  const party=parties.find(p=>p.id===e.target.value);
+                  if(party)handleUpdateDraft(draft.id,{customerId:party.id,customerName:party.name,
+                    customerPhone:party.phone,matchedPartyStatus:'exact'});
+                }}>
+                <option value="">اختر من الاقتراحات</option>
+                {(draft.customerMatchCandidates||[]).map(p=>(
+                  <option key={p.id} value={p.id}>{p.name} ({Math.round(p.score*100)}%)</option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* 3. Sub-Customer Name Input (تكبير اسم الزبون الفرعي) */}
           <div className="flex items-center gap-1.5 bg-amber-50/95 border border-amber-400 px-3 py-1.5 rounded-xl text-xs w-48 sm:w-60 min-w-[190px] shrink-0 shadow-2xs">
@@ -1713,6 +1771,28 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                           onUpdateItem={handleUpdateItem}
                           onSelectItem={handleSelectItemFromInventory}
                         />
+                        {item.parsedFromDescription&&(
+                          <div className="mt-0.5 flex items-center gap-1 flex-wrap">
+                            {item.inheritedFromPrior&&<span className="text-[10px] text-blue-700">الصنف موروث من المقاس السابق</span>}
+                            {Boolean(item.parseWarnings?.length)&&(
+                              <span className="text-[10px] text-amber-700 cursor-help"
+                                title={(item.parseWarnings||[]).join('؛ ')}>⚠ يحتاج مراجعة</span>
+                            )}
+                            {!item.matchedInventoryId&&Boolean(item.catalogCandidates?.length)&&(
+                              <select value="" className="max-w-36 text-[10px] border border-amber-300 bg-white rounded"
+                                aria-label="مطابقة الصنف المقترحة"
+                                onChange={e=>{
+                                  const found=inventory.find(v=>v.id===e.target.value);
+                                  if(found)handleSelectItemFromInventory(currentDraft.id,item.id,found);
+                                }}>
+                                <option value="">أصناف مقترحة...</option>
+                                {(item.catalogCandidates||[]).map(p=>(
+                                  <option key={p.id} value={p.id}>{p.name} ({Math.round(p.score*100)}%)</option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+                        )}
                       </td>
 
                       {/* Notes */}
