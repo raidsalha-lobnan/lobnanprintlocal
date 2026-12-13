@@ -51,6 +51,7 @@ import { findPartyByCodeOrNumber, isCashCustomerParty, sortPartiesByCode } from 
 import { getAvailableUnitsOfMeasure, isSquareMeterUnit } from '../utils/unitsOfMeasure';
 import { isDimensionalInvoiceItem } from '../utils/invoiceDimensions';
 import {invoiceEditSignature} from '../utils/invoiceEditSignature';
+import {verifiedPosInvoiceEditBaseline,posInvoiceEditOpeningMessage} from '../services/verifiedPosInvoiceEditBaseline';
 import {verifyPosEditReceipt} from '../utils/posEditReceiptVerification';
 import {resolvePosPaymentMethod} from '../utils/posPaymentMethod';
 import {dateForNewPosInvoice,localPosToday} from '../utils/posInvoiceDate';
@@ -2813,6 +2814,14 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     // A sync/event render while awaiting PostgreSQL must never convert an edit
     // into a new sale or skip verification of the edited source invoice.
     const intendedEditingInvoiceId=currentEditingInvoiceIdRef.current||editingPosInvoiceId||null;
+    // An external invoice-open request cannot turn the PREVIOUS cashier form
+    // into an edit while its new, server-confirmed baseline is still loading.
+    if(intendedEditingInvoiceId &&
+       lastLoadedInvoiceIdRef.current!==intendedEditingInvoiceId){
+      posSound.error();
+      alert('لم تكتمل مطابقة الفاتورة المفتوحة مع نسخة PostgreSQL المعتمدة بعد. لن نحفظ تعديلًا فوق فاتورة غير مؤكدة. أعد التحقق من شريط الكاشير بعد اكتمال المزامنة.');
+      return false;
+    }
     // 0. Active non-empty lines filter
     const activeLines = activeTableLines;
     if (activeLines.length === 0 || calculatedTotalAmount <= 0) {
@@ -3633,6 +3642,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   const [currentNavInvoiceIndex, setCurrentNavInvoiceIndex] = useState<number>(-1);
 
   const lastLoadedInvoiceIdRef = useRef<string | null>(savedPosDraft.editingInvoiceId || null);
+  const [editOpenStatus,setEditOpenStatus]=useState<{
+    id:string;loading:boolean;message:string
+  }|null>(null);
+  const [editOpenRetry,setEditOpenRetry]=useState(0);
 
   const loadInvoiceToScreen = (inv: Invoice,revision?:CashierRevisionTarget) => {
     if(!revision&&revisionTarget){alert('احفظ التعديل الحالي أو ألغِه قبل فتح مستند آخر.');return;}
@@ -3813,21 +3826,69 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     }, 100);
   };
 
-  // Handle Edit Mode from InvoicesView
+  // An externally opened posted invoice (including "approve and edit"
+  // from Excel drafts) must first use a confirmed, version-matched baseline.
+  // An optimistic TEMP invoice may be renumbered by PostgreSQL moments later.
+  // The editor must never take a fingerprint from that optimistic projection.
   useEffect(() => {
-    if (editingPosInvoiceId) {
-      if(revisionTarget){setEditingPosInvoiceId(null);alert('احفظ تعديل المستند الحالي أولاً.');return;}
-      if(operation!=='sale'){const dirty=tableLines.some(l=>!!l.itemName.trim()||Number(l.unitPrice||0)>0)||!!invoiceNotes.trim()||!!paymentNotes.trim()||Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0||!!returnSourceId;if(dirty){setEditingPosInvoiceId(null);alert('احفظ مسودة الكاشير الحالية أو علّقها قبل فتح فاتورة البيع.');return;}setOperation('sale');return;}
-      if (lastLoadedInvoiceIdRef.current !== editingPosInvoiceId) {
-        const invToEdit = invoices.find(inv => inv.id === editingPosInvoiceId);
-        if (invToEdit) {
-          loadInvoiceToScreen(invToEdit);
-        }
-      }
-    } else if (!currentEditingInvoiceIdRef.current) {
-      lastLoadedInvoiceIdRef.current = null;
+    if(!editingPosInvoiceId){
+      setEditOpenStatus(null);
+      if(!currentEditingInvoiceIdRef.current)lastLoadedInvoiceIdRef.current=null;
+      return;
     }
-  }, [editingPosInvoiceId, invoices,operation,revisionTarget]);
+    if(revisionTarget){
+      setEditingPosInvoiceId(null);
+      alert('احفظ تعديل المستند الحالي أولاً.');
+      return;
+    }
+    if(operation!=='sale'){
+      const dirty=tableLines.some(l=>!!l.itemName.trim()||Number(l.unitPrice||0)>0)||
+        !!invoiceNotes.trim()||!!paymentNotes.trim()||
+        Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0||!!returnSourceId;
+      if(dirty){
+        setEditingPosInvoiceId(null);
+        alert('احفظ مسودة الكاشير الحالية أو علّقها قبل فتح فاتورة البيع.');
+        return;
+      }
+      setOperation('sale');
+      return;
+    }
+    if(lastLoadedInvoiceIdRef.current===editingPosInvoiceId){
+      setEditOpenStatus(null);
+      return;
+    }
+    if(!unifiedRepository){
+      setEditOpenStatus({id:editingPosInvoiceId,loading:false,
+        message:'مستودع الفواتير غير جاهز. لن نفتـح فاتورة معتمدة للتعديل قبل التحقق من نسخة الحفظ.'});
+      return;
+    }
+    const invoiceId=editingPosInvoiceId;
+    let active=true;
+    setEditOpenStatus({id:invoiceId,loading:true,message:'جارٍ فحص النسخة المعتمدة للفـاتورة قبل فتحها للتعديل…'});
+    void verifiedPosInvoiceEditBaseline(unifiedRepository,invoiceId,
+      typeof navigator==='undefined'||navigator.onLine).then(verified=>{
+      if(!active || currentEditingInvoiceIdRef.current!==invoiceId)return;
+      loadInvoiceToScreen(verified);
+      setEditOpenStatus(null);
+    }).catch(error=>{
+      if(!active)return;
+      setEditOpenStatus({id:invoiceId,loading:false,
+        message:posInvoiceEditOpeningMessage(error)});
+    });
+    return()=>{active=false;};
+  }, [editingPosInvoiceId,operation,revisionTarget,unifiedRepository,editOpenRetry]);
+
+  // A PostgreSQL ACK for the specific invoice makes a pending editor eligible
+  // for another targeted read. No polling, bulk invoice download, or writes.
+  useEffect(()=>{
+    if(!editingPosInvoiceId||!unifiedRepository)return;
+    const id=editingPosInvoiceId;
+    return unifiedRepository.subscribe((_changed,keys)=>{
+      if(lastLoadedInvoiceIdRef.current===id)return;
+      if(keys?.some(key=>key.entity==='invoices'&&key.id===id))
+        setEditOpenRetry(v=>v+1);
+    });
+  },[editingPosInvoiceId,unifiedRepository]);
 
   const operationHistory=useMemo(()=>operation==='sale'?invoices:cashierHistoryRows(operation,purchases,salesReturns,purchaseReturns),[operation,invoices,purchases,salesReturns,purchaseReturns]);
   const printOperationDocument=(id:string)=>{
@@ -4274,6 +4335,16 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   return (
     <div className="flex flex-col h-full w-full bg-[#dbe4ef] text-slate-800 text-xs font-sans select-none relative overflow-hidden" dir="rtl">
+      {editOpenStatus&&editingPosInvoiceId===editOpenStatus.id&&(
+        <div role="alert" className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-amber-400 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-950">
+          <span>{editOpenStatus.message}</span>
+          <button type="button" disabled={editOpenStatus.loading}
+            onClick={()=>setEditOpenRetry(v=>v+1)}
+            className="shrink-0 rounded border border-amber-600 bg-white px-3 py-1.5 disabled:opacity-50">
+            {editOpenStatus.loading?'جارٍ التحقق…':'إعادة التحقق وفتح النسخة المعتمدة'}
+          </button>
+        </div>
+      )}
       {revisionTarget&&<div role="status" className="shrink-0 flex flex-wrap items-center gap-2 bg-amber-100 border-b border-amber-400 px-3 py-1 font-bold text-amber-900"><span>تعديل مستند معتمد: {revisionTarget.number} — حفظ بنفس الرقم</span><button type="button" disabled={isPostingCloudInvoice} onClick={()=>void saveRevisionNotes()} className="border border-amber-500 bg-white rounded px-2 py-1">حفظ الملاحظات فقط</button><button type="button" disabled={isPostingCloudInvoice} onClick={()=>{if(window.confirm("إلغاء التعديل دون حفظ؟"))handleClearInvoiceDirect(true);}} className="border border-amber-500 bg-white rounded px-2 py-1">إلغاء التعديل</button></div>}
       {newInvoiceConfirmation && <div data-pos-new-invoice-confirmation><PosLeaveDialog mode="new" busy={newInvoiceBusy}
         onCancel={cancelNewInvoice} onAction={action=>{void resolveNewInvoice(action);}}/></div>}
