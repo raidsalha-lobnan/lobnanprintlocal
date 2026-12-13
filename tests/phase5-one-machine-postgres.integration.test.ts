@@ -49,12 +49,12 @@ test('ONE computer, TWO isolated IndexedDB profiles, REAL PostgreSQL: offline jo
   // Historical catalog is an isolated SQL fixture, not a copy of customer data.
   // The snapshot is intentionally large enough to detect accidental full uploads.
   await pool.query(
-    \`INSERT INTO sync_records(workspace,entity,record_id,version,value)
+    `INSERT INTO sync_records(workspace,entity,record_id,version,value)
       SELECT $1,'inventory','sku-'||g,1,jsonb_build_object(
         'id','sku-'||g,'code','PRI-'||lpad(g::text,5,'0'),
         'name','Test inventory '||g,'category','print_raw',
         'stockQuantity',12,'notes',repeat('safe-synthetic-catalog-',80))
-      FROM generate_series(1,125) AS g\`,[workspace]
+      FROM generate_series(1,125) AS g`,[workspace]
   );
   const service=new SyncService(pool);
   const snapshot=await service.bootstrap(workspace);
