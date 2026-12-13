@@ -425,8 +425,14 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     void (async()=>{
       try{
         const existingLedger=(()=>{
-          try{return cleanOneDriveRegistry(JSON.parse(localStorage.getItem(ONEDRIVE_REGISTRY_KEY)||'null'));}
-          catch{return cleanOneDriveRegistry(null);}
+          // A broken legacy receipt must not be mistaken for an empty one:
+          // importing such a row again could create a duplicate invoice.
+          const raw=localStorage.getItem(ONEDRIVE_REGISTRY_KEY);
+          if(raw===null)return cleanOneDriveRegistry(null);
+          const parsed=JSON.parse(raw);
+          if(parsed?.schema!==1||!parsed?.rows||typeof parsed.rows!=='object')
+            throw Error('EXCEL_LEGACY_RECEIPT_RECOVERY_REQUIRED');
+          return cleanOneDriveRegistry(parsed);
         })();
         {
           const existing=await vault.load();
@@ -438,7 +444,15 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
             currentDraftsRef.current=existing.drafts;
             setDraftInvoices(existing.drafts);
           }else{
-            // First-run snapshot, written before allowing imports or edits.
+            // On first use, verify the legacy copy before creating the new
+            // durable snapshot. Never replace unparseable pending drafts with [].
+            const oldRaw=localStorage.getItem(STORAGE_KEY_MULTI_DRAFTS);
+            if(oldRaw!==null){
+              const original=JSON.parse(oldRaw);
+              if(!Array.isArray(original)||
+                 original.length!==currentDraftsRef.current.length)
+                throw Error('EXCEL_LEGACY_DRAFTS_RECOVERY_REQUIRED');
+            }
             const migrated=await vault.save({
               expectedRevision:0,drafts:currentDraftsRef.current,ledger:existingLedger
             });
