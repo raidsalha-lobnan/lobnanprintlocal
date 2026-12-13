@@ -82,9 +82,9 @@ export function recordSyncTraffic(input:{
   else count.errors++;
   count.uploadedJsonBytes+=uploaded;
   count.downloadedJsonBytes+=downloaded;
-  if(Number.isSafeInteger(input.reportedHttpBodyBytes)&&
-     input.reportedHttpBodyBytes!==undefined&&input.reportedHttpBodyBytes>=0){
-    count.reportedHttpBodyBytes+=input.reportedHttpBodyBytes;
+  const reported=input.reportedHttpBodyBytes;
+  if(typeof reported==='number'&&Number.isSafeInteger(reported)&&reported>=0){
+    count.reportedHttpBodyBytes+=reported;
     count.responsesWithHttpBodyLength++;
     if(input.gzipEncoded===true)count.gzipResponses++;
   }
