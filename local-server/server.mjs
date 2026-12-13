@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import pg from 'pg';
 import {SyncService} from './sync-service.mjs';
+import {readReceiptAmendmentContext} from './receipt-amendment-context.mjs';
 import {ensurePermanentCashParties} from './permanent-cash-parties.mjs';
 import {revisePostedInvoice} from './invoice-revision-service.mjs';
 import {deletePostedPurchase} from './purchase-deletion-service.mjs';
@@ -802,7 +803,7 @@ const srv=http.createServer(async(req,res)=>{
       return;
     }
     if(req.method==='GET' && url.pathname==='/api/v1/head')
-      return json(res,200,{sequence:await service.head(workspace),posTenderCurrencyVersion:1,productionCostPostingVersion:1},cors);
+      return json(res,200,{sequence:await service.head(workspace),posTenderCurrencyVersion:1,productionCostPostingVersion:1,receiptAmendmentContextVersion:1},cors);
     if(req.method==='GET' && url.pathname==='/api/v1/settings/current'){
       // Never deliver private settings or letterhead assets anonymously.
       // A version match returns only metadata, avoiding a full image payload.
@@ -838,6 +839,18 @@ const srv=http.createServer(async(req,res)=>{
       const visible=STRICT_AUTH?filterSnapshot({records},access).records:records;
       return json(res,200,{records:STRICT_AUTH
         ?safeSnapshot({records:visible},access).records:visible},cors);
+    }
+    if(req.method==='POST' && url.pathname==='/api/v1/receipts/amendment-context'){
+      // This server-side capability is advertised by /head. The existing
+      // browser keeps its legacy read path until a compatible server responds.
+      // NEVER expose a journal body or change any financial record here.
+      if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
+      const input=await parseBody(req,4096);
+      const context=await readReceiptAmendmentContext(service,workspace,access,input);
+      return json(res,200,{
+        records:safeSnapshot({records:context.records},access).records,
+        linkedJournal:context.linkedJournal
+      },cors);
     }
     if(req.method==='GET' && url.pathname==='/api/v1/events'){
       const pulled=await service.pull(workspace,Number(url.searchParams.get('after')||0),
