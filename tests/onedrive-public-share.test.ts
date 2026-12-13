@@ -43,7 +43,7 @@ test('rejects OneDrive HTML page rather than importing login/editor as Excel',as
   fetcher:async()=>new Response('<!doctype html><html><head></head></html>',{
    headers:{'content-type':'text/html'}
   })
- }),/ONEDRIVE_SHARE_RETURNED_HTML_NOT_XLSX/);
+ }),/ONEDRIVE_SHARE_AUTH_REQUIRED/);
 });
 test('redirects outside OneDrive origin are rejected even if Microsoft returns them',async()=>{
  let requests=0;
@@ -60,4 +60,32 @@ test('refuses excessively large XLSX before consuming response body',async()=>{
    headers:{'content-length':String(30*1024*1024)}
   })
  }),/ONEDRIVE_SHARE_FILE_TOO_LARGE/);
+});
+
+test('tries a second anonymous OneDrive API route after a 403, still without login',async()=>{
+ const called:string[]=[];
+ const fetcher=async(url:string)=>{
+  called.push(url);
+  if(url.includes('1drv.ms'))return new Response('Forbidden',{status:403});
+  return new Response(bytes,{headers:{'content-type':'application/octet-stream'}});
+ };
+ const result=await requestPublicExcel(publicUrl,{fetcher});
+ assert.ok(result.dataBase64);
+ assert.equal(called.length,2);
+ assert.match(called[1],/^https:\/\/api\.onedrive\.com\/v1\.0\/shares\/u!/);
+ assert.ok(!called[1].includes('access_token'));
+});
+test('both public routes denied leads to explicit sign-in, not a fake XLSX import',async()=>{
+ let n=0;
+ await assert.rejects(requestPublicExcel(publicUrl,{
+  fetcher:async()=>{n++;return new Response(null,{status:401});}
+ }),/ONEDRIVE_SHARE_AUTH_REQUIRED/);
+ assert.equal(n,2);
+});
+test('Microsoft login redirect offers consent instead of following a login host',async()=>{
+ await assert.rejects(requestPublicExcel(publicUrl,{
+  fetcher:async()=>new Response(null,{
+   status:302,headers:{location:'https://login.live.com/login.srf'}
+  })
+ }),/ONEDRIVE_SHARE_AUTH_REQUIRED/);
 });
