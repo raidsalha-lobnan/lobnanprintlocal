@@ -101,3 +101,48 @@ test('native HTTP fetch decodes the compressed event with no client protocol cha
     error?reject(error):resolve()));
  }
 });
+
+test('large authorized settings images and single invoice read roundtrip losslessly',async()=>{
+ const header='data:image/png;base64,'+randomBytes(370000).toString('base64');
+ const stamp='data:image/png;base64,'+randomBytes(270000).toString('base64');
+ const settings={id:'workspace-settings',version:19,
+  record:{id:'workspace-settings',headerImageUrl:header,stampUrl:stamp}};
+ const invoice={record:{
+  entity:'invoices',id:'inv-original',version:14,
+  value:{id:'inv-original',invoiceNumber:'INV-000123',paidAmount:12,
+   items:[{itemId:'sku-original',quantity:2,
+    photos:[{id:'photo-original',dataUrl:'data:image/jpeg;base64,'+
+      randomBytes(230000).toString('base64')}]}]}
+ }};
+ for(const data of [settings,invoice]){
+  const encoded=await encodeSyncTransportJson(data,{
+   enabled:true,acceptEncoding:'gzip'
+  });
+  assert.equal(encoded.encoding,'gzip');
+  assert.ok(encoded.wireBytes<encoded.originalBytes*0.92);
+  assert.deepEqual(gunzipSync(encoded.body),Buffer.from(JSON.stringify(data)));
+  assert.deepEqual(JSON.parse(gunzipSync(encoded.body).toString('utf8')),data);
+ }
+});
+
+test('production route wiring keeps permissions, scope and default-off gzip',async()=>{
+ const source=(await import('node:fs')).readFileSync(
+  new URL('../server.mjs',import.meta.url),'utf8');
+ assert.match(source,/SYNC_ENABLE_GZIP_READS==='1'/);
+ for(const path of [
+  '/api/v1/settings/current','/api/v1/bootstrap',
+  '/api/v1/records/resolve','/api/v1/events','/api/v1/invoices/record'
+ ]){
+  const marker="url.pathname==='"+path+"'";
+  const at=source.indexOf(marker);
+  assert.ok(at>0,'read endpoint exists: '+path);
+  const next=source.indexOf("if(req.method===",at+marker.length);
+  const segment=source.slice(at,next>at?next:at+2100);
+  assert.match(segment,/sendSyncTransportJson\(/,
+   'read endpoint is gzip-aware: '+path);
+  assert.match(segment,/enabled:SYNC_GZIP_READS/,
+   'route cannot force compression on in normal running mode: '+path);
+ }
+ assert.match(source,/settingsVisibleToUser\(/);
+ assert.match(source,/access\?\.canRead\('invoices'/);
+});
