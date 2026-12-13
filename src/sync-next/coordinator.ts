@@ -429,13 +429,45 @@ export class SyncCoordinator {
         // Authentication + exact command fingerprint + owner + committed receipt
         // are verified on PostgreSQL BEFORE the browser removes anything.
         const verified=await this.remote.checkSettingsReceipts(proofs);
-        if(verified.length && this.remote.fetchAuthoritativeBootstrap){
-          const authoritative=await this.remote.fetchAuthoritativeBootstrap();
-          // The local event cursor may be ahead of a missed ACK. Apply only
-          // the authenticated, higher-version settings record before clearing
-          // its matching, server-committed command receipt.
-          await this.local.installAuthoritativeSettingsRows(authoritative.records);
+        if(verified.length){
+          // A lost settings ACK does not justify downloading every invoice,
+          // stock movement, attachment and journal in the workspace.
+          // Resolve only the exact settings IDs from server-verified receipts.
+          // Multiple receipts may share one ID: the latest authoritative
+          // version must cover every acknowledged operation.
+          if(this.remote.fetchRecordsById){
+            const versions=new Map<string,number>();
+            for(const proof of verified){
+              for(const change of proof.changes||[]){
+                if(change.entity!=='settings'||
+                   !['global','workspace-settings'].includes(change.id)||
+                   !Number.isSafeInteger(change.version)||change.version<1)
+                  continue;
+                versions.set(change.id,Math.max(versions.get(change.id)||0,change.version));
+              }
+            }
+            if(versions.size){
+              const records=await this.remote.fetchRecordsById(
+                [...versions].map(([id,version])=>({entity:'settings',id,version}))
+              );
+              // Missing, inaccessible or stale records must NEVER clear the
+              // durable outbox, even if the original receipt was found.
+              for(const [id,version] of versions){
+                if(!records.some(row=>row.entity==='settings'&&row.id===id&&
+                  row.value!==null&&row.version>=version))
+                  throw new Error('SETTINGS_VERIFIED_RECEIPT_TARGET_NOT_VISIBLE');
+              }
+              await this.local.installAuthoritativeSettingsRows(records);
+            }
+          }else if(this.remote.fetchAuthoritativeBootstrap){
+            // Compatibility only for older transport mocks. The production
+            // HTTP transport exposes the scoped records/resolve API.
+            const snapshot=await this.remote.fetchAuthoritativeBootstrap();
+            await this.local.installAuthoritativeSettingsRows(snapshot.records);
+          }
         }
+        // This IndexedDB transaction independently checks that the proven
+        // authoritative versions were installed before removing each command.
         await this.local.acknowledgeVerifiedSettingsReceipts(verified);
       }
     }catch(error){
