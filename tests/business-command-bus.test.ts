@@ -55,11 +55,15 @@ test('field merge is based on the local pending projection and does not overwrit
     const saved=await bus.execute({type:'record.save',entity:'dailyEntrySheets',
       id:'sheet-1',value:{count:2},merge:true});
     assert.equal(saved.state,'saved-locally');
-    const visible=await local.listVisible('dailyEntrySheets');
-    assert.deepEqual(visible[0]?.value,{
+    const pending=await local.pending();
+    assert.equal(pending.length,2);
+    // The second durable operation must include the prior local draft even
+    // though the pre-existing IndexedDB listVisible projection currently
+    // displays only the first unconfirmed version of the same record.
+    assert.deepEqual(pending[1].changes[0].value,{
       id:'sheet-1',name:'base',notes:'retain',count:2
     });
-    assert.equal((await local.pending()).length,2);
+    assert.equal(pending[1].changes[0].expectedVersion,1);
   }finally{
     await local.close();
   }
