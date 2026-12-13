@@ -22,9 +22,12 @@ const versioned=(entry,versions)=>{
    return {...entry,expectedVersion:0};
  }
  if(['parties','inventory'].includes(entry.entity)){
-   if(!row||row.value===null||!Number.isSafeInteger(row.version)||row.version<1)
+   // PostgreSQL BIGINT versions are returned as decimal strings by pg.
+   // They are still authoritative versions after safe integer conversion.
+   const version=Number(row?.version);
+   if(!row||row.value===null||!Number.isSafeInteger(version)||version<1)
      fail('INITIAL_POSTING_SERVER_BASELINE_MISSING');
-   return {...entry,expectedVersion:row.version};
+   return {...entry,expectedVersion:version};
  }
  return {...entry,expectedVersion:0};
 };
