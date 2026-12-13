@@ -26,6 +26,9 @@ on:
       - 'tests/targeted-receipt-context-transport.test.ts'
       - 'local-server/receipt-amendment-context.mjs'
       - 'local-server/initial-invoice-posting.mjs'
+      - 'local-server/multi-warehouse-initial-sale.mjs'
+      - 'local-server/tests/multi-warehouse-initial-sale.test.mjs'
+      - 'local-server/atomic-pos-ledger-scope.mjs'
       - 'local-server/atomic-invoice-posting.mjs'
       - 'local-server/sync-service.mjs'
       - 'local-server/invoice-revision-service.mjs'
@@ -87,7 +90,7 @@ jobs:
       - name: Scoped read-only receipt SQL and permission regressions
         run: node --test local-server/tests/receipt-amendment-context.test.mjs
       - name: Initial invoice server posting regressions
-        run: node --test local-server/tests/initial-invoice-posting.test.mjs
+        run: node --test local-server/tests/initial-invoice-posting.test.mjs local-server/tests/multi-warehouse-initial-sale.test.mjs
       - name: Windows SQLite and offline restart regressions
         run: >-
           node --import tsx --test

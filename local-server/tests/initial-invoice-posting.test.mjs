@@ -161,7 +161,7 @@ test('prior payment, existing journal evidence, multiple warehouses and mismatch
    {source:invoice,evidence:true,error:/INITIAL_POSTING_EXISTING_FINANCIAL_EVIDENCE/},
    {source:{...invoice,totalAmount:120,remainingAmount:120},
      error:/INITIAL_POSTING_ARITHMETIC_REVIEW/},
-   {source:invoice,multiWarehouse:true,error:/INITIAL_POSTING_MULTIPLE_WAREHOUSE_REQUIRES_STOCK_REVIEW/}
+   {source:invoice,multiWarehouse:true,error:/INITIAL_POSTING_WAREHOUSE_/}
  ];
  for(const item of cases){
    const f=fixture({invoice:item.source,evidence:item.evidence,multiWarehouse:item.multiWarehouse});
