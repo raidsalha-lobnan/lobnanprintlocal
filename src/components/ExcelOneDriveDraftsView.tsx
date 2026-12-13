@@ -307,6 +307,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   // Prefer the anonymous sharing link workflow; the account OAuth connection
   // remains optional and is not needed for publicly downloadable XLSX files.
   const [activeSourceTab, setActiveSourceTab] = useState<'url' | 'upload' | 'paste' | 'grid' | 'daily_entry' | 'onedrive_personal'>('url');
+  const [gridOpened,setGridOpened]=useState(false);
   const [oneDriveChoice,setOneDriveChoice]=useState<'local'|'browser'>(()=>
     readExcelPreference('accounting_onedrive_choice_v1')==='browser'?'browser':'local');
   const [quotaNotice,setQuotaNotice]=useState('');
@@ -772,10 +773,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
 
   // Clipboard grid shares the same atomic durable vault and row receipt ledger.
   // A repeated import from the same named sheet/row position never creates another draft.
-  const handleImportGrid = async (text:string,source:string):Promise<string> => {
+  const handleImportGrid = async (parsedRows:SheetInvoiceRow[],source:string):Promise<string> => {
     if(!vaultReady||vaultProblem)throw Error('مخزن المسودات الآمن غير جاهز.');
-    const parsedRows=parseClipboardText(text);
-    if(!parsedRows.length)throw Error('لم يتم التعرف على سجلات. تأكد من وجود صف العناوين وبيانات تحته.');
+    if(!parsedRows.length)throw Error('لا توجد بيانات صالحة للتحويل.');
     const merged=mergeOneDriveDraftRows({
       fileId:'clipboard-grid:'+source,
       fileEtag:'manual',
@@ -2389,7 +2389,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                 <span>نسخ ولصق جدول الإكسل</span>
               </button>
 
-              <button type="button" onClick={() => setActiveSourceTab('grid')}
+              <button type="button" onClick={() => {setGridOpened(true);setActiveSourceTab('grid');}}
                 className={`pb-2 flex items-center gap-1.5 border-b-2 ${activeSourceTab==='grid'
                   ?'border-emerald-600 text-emerald-700 font-black'
                   :'border-transparent text-slate-500 hover:text-slate-800'}`}>
@@ -2598,8 +2598,10 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
               </div>
             )}
 
-            {activeSourceTab==='grid'&&(
-              <ExcelClipboardGrid onImport={handleImportGrid} disabled={!vaultReady||Boolean(vaultProblem)}/>
+            {gridOpened&&(
+              <div className={activeSourceTab==='grid'?'block':'hidden'}>
+                <ExcelClipboardGrid onImport={handleImportGrid} disabled={!vaultReady||Boolean(vaultProblem)}/>
+              </div>
             )}
 
             {/* TAB 4: Import from Daily Entry Sheet (كشف الإدخال اليومي) */}
