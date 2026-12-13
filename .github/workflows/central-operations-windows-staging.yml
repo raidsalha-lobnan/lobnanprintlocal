@@ -25,6 +25,13 @@ on:
       - 'src/utils/receiptAmendment.test.ts'
       - 'tests/targeted-receipt-context-transport.test.ts'
       - 'local-server/receipt-amendment-context.mjs'
+      - 'local-server/initial-invoice-posting.mjs'
+      - 'local-server/atomic-invoice-posting.mjs'
+      - 'local-server/sync-service.mjs'
+      - 'local-server/invoice-revision-service.mjs'
+      - 'local-server/atomic-pos-account-cache.mjs'
+      - 'local-server/production-sale-validation.mjs'
+      - 'local-server/tests/initial-invoice-posting.test.mjs'
       - 'local-server/tests/receipt-amendment-context.test.mjs'
       - 'local-server/server.mjs'
       - 'src/sync-next/localVisibleProjection.ts'
@@ -79,6 +86,8 @@ jobs:
           tests/automatic-sync-recovery.test.ts
       - name: Scoped read-only receipt SQL and permission regressions
         run: node --test local-server/tests/receipt-amendment-context.test.mjs
+      - name: Initial invoice server posting regressions
+        run: node --test local-server/tests/initial-invoice-posting.test.mjs
       - name: Windows SQLite and offline restart regressions
         run: >-
           node --import tsx --test

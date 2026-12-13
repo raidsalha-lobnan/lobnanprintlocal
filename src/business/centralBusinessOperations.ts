@@ -5,7 +5,8 @@ import {enqueueAtomicInvoicePosting,type AtomicInvoicePosting} from '../sync-nex
 import type {PaymentVoucher,Invoice} from '../types';
 import {buildReceiptAmendment,type EditableReceipt} from '../utils/receiptAmendment';
 import type {BusinessCommandBus} from './businessCommandBus';
-import type {InvoiceWorkflowActor} from './invoiceWorkflowEdit';
+import {buildCentralInvoiceWorkflowEdit,type InvoiceWorkflowActor} from './invoiceWorkflowEdit';
+import {recordKey} from '../sync-next/types';
 
 /**
  * The ONLY operation-facing facade. Reuses the same authenticated HTTP
@@ -125,6 +126,26 @@ export class CentralBusinessOperations {
   async updateInvoiceWorkflow(
     invoiceId:string,updates:Partial<Invoice>,actor:InvoiceWorkflowActor
   ){
+    // Only the transition that CREATES financial evidence needs the trusted
+    // PostgreSQL invoice-revision transport. It is still ONE durable local
+    // command in the existing outbox, never a new invoice or POS sale ID.
+    if(['ready','delivered'].includes(String(updates?.workflowStatus||''))){
+      const row=(await this.repository.getVisibleByIds([
+        {entity:'invoices',id:invoiceId}
+      ]))[recordKey('invoices',invoiceId)];
+      if(row?.pending)throw Error('INVOICE_HAS_PENDING_LOCAL_CHANGES_REVIEW_FIRST');
+      const original=row?.value as unknown as Invoice|undefined;
+      if(original?.isAccountingPosted===false &&
+         original.workflowStatus!==updates.workflowStatus){
+        if(!Number.isSafeInteger(row?.version)||!row||row.version<1)
+          throw Error('INVOICE_CONFIRMED_BASELINE_REQUIRED');
+        const next=buildCentralInvoiceWorkflowEdit(original,updates,actor,
+          new Date(),'st-'+crypto.randomUUID(),true);
+        const localCommandId=await this.queuePostedInvoiceRevision(
+          invoiceId,row.version,next);
+        return {state:'saved-locally' as const,localCommandId};
+      }
+    }
     return this.commandBus.execute({
       type:'invoice.workflow.update',invoiceId,updates,actor
     });

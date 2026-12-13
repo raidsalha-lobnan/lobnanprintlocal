@@ -26,7 +26,8 @@ export function buildCentralInvoiceWorkflowEdit(
   updates:Partial<Invoice>,
   actor:InvoiceWorkflowActor,
   now:Date,
-  historyId:string
+  historyId:string,
+  allowInitialPosting=false
 ):Invoice{
   if(!original?.id||!original.invoiceNumber||
      !original.invoiceNumber.startsWith('INV-')&&
@@ -43,7 +44,7 @@ export function buildCentralInvoiceWorkflowEdit(
     throw new Error('INVOICE_QUOTATION_CONVERSION_REQUIRES_SEPARATE_POSTING');
   if(!original.isAccountingPosted &&
      ['ready','delivered'].includes(String(updates.workflowStatus||'')) &&
-     original.workflowStatus!==updates.workflowStatus)
+     original.workflowStatus!==updates.workflowStatus && !allowInitialPosting)
     throw new Error('INVOICE_ATOMIC_POSTING_REQUIRED_FOR_WORKFLOW_TRANSITION');
 
   let updated:Invoice={...original,...updates};

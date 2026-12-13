@@ -288,3 +288,58 @@ test('a concurrent invoice workflow read cannot replace a newer durable invoice 
     assert.equal(requests,1);
   }finally{await local.close();}
 });
+
+test('unposted invoice -> ready uses ONE durable revision of existing ID and waits for server posting',async()=>{
+  const workspace='initial-posting-'+crypto.randomUUID(),ns='initial-posting-ns-'+crypto.randomUUID();
+  const original:Invoice={...invoice,
+    id:'inv-pos-initial-workflow-1',invoiceNumber:'INV-00010890',
+    isAccountingPosted:false,postedAt:undefined,
+    paidAmount:0,remainingAmount:160,
+    status:'unpaid',workflowStatus:'print_internal',statusHistory:[]
+  };
+  const local=new LocalSyncDb(workspace,ns);
+  let notifications=0,network=0;
+  const repo=new UnifiedRepository(local,{
+    requestSync:()=>{notifications++;}
+  } as unknown as SyncCoordinator);
+  const bus=new BusinessCommandBus(repo,()=>true);
+  const operations=new CentralBusinessOperations(workspace,{
+    push:async()=>{network++;throw Error('MUST_NOT_POST_BEFORE_COORDINATOR')},
+    fetchRecordsById:async()=>{throw Error('UNEXPECTED_NETWORK')},
+    fetchReceiptAmendmentContext:async()=>{throw Error('UNEXPECTED_NETWORK')}
+  } as any,bus,repo);
+  try{
+    await local.initializeAuthoritativeSnapshot([{
+      key:recordKey('invoices',original.id),entity:'invoices',
+      id:original.id,version:4,value:original as any
+    }],cursor);
+    const saved=await operations.updateInvoiceWorkflow(original.id,{
+      workflowStatus:'ready',printFinishedAt:'2026-12-13T11:00:00Z',
+      printFinishedBy:'Workshop worker'
+    },{userName:'Workshop worker',userId:'operator-1'});
+    assert.equal(saved.state,'saved-locally');
+    const queued=await local.pending();
+    assert.equal(queued.length,1);
+    assert.equal(queued[0].id,saved.state==='saved-locally'?saved.localCommandId:'');
+    assert.equal(queued[0].invoiceRevision,true);
+    assert.equal(queued[0].atomicInvoiceId,undefined);
+    assert.deepEqual(queued[0].changes.map(change=>[change.entity,change.id,change.expectedVersion]),
+      [['invoices',original.id,4]]);
+    assert.equal(queued[0].changes[0].value?.isAccountingPosted,false);
+    assert.equal(queued[0].changes[0].value?.invoiceNumber,original.invoiceNumber);
+    assert.equal(queued[0].changes[0].value?.workflowStatus,'ready');
+    assert.equal(notifications,1);
+    assert.equal(network,0,'all financial effects are server-owned');
+    assert.equal((await local.confirmedInvoice(original.id))?.value?.isAccountingPosted,false,
+      'unapproved accounting transition is never displayed as posted');
+    await assert.rejects(()=>operations.updateInvoiceWorkflow(original.id,{
+      workflowStatus:'delivered'
+    },{}),/INVOICE_HAS_PENDING_LOCAL_CHANGES/);
+    assert.equal((await local.pending()).length,1);
+    await local.close();
+    const reopened=new LocalSyncDb(workspace,ns);
+    try{
+      assert.deepEqual((await reopened.pending()).map(c=>c.id),[queued[0].id]);
+    }finally{await reopened.close();}
+  }finally{await local.close().catch(()=>{});}
+});
