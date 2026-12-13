@@ -168,6 +168,30 @@ test('shared operation facade reuses server transport and preserves stable vouch
   assert.equal(calls.length,2);
 });
 
+test('remaining financial bundles use ONE pass-through with identical IDs, payload and optimistic baselines',async()=>{
+ const sent:unknown[][]=[];
+ const fakeRepository={commit:async(...args:unknown[])=>{
+   sent.push(args);
+   return 'stable-original-operation-id';
+ }};
+ const remote={
+   push:async()=>{throw Error('UNEXPECTED_NETWORK_CALL')},
+   fetchRecordsById:async()=>{throw Error('UNEXPECTED_NETWORK_CALL')},
+   fetchReceiptAmendmentContext:async()=>{throw Error('UNEXPECTED_NETWORK_CALL')}
+ };
+ const operations=new CentralBusinessOperations('workspace',remote as any,{} as any,fakeRepository as any);
+ const changes=[{entity:'expenses' as const,id:'expense-1',
+   value:{id:'expense-1',amount:19}}];
+ const versionMap=new Map<string,any>([[recordKey('expenses','expense-1'),null]]);
+ const commandId=await operations.queueDurableChanges(changes,'expense-operation-1',undefined,versionMap);
+ assert.equal(commandId,'stable-original-operation-id');
+ assert.equal(sent.length,1);
+ assert.equal(sent[0][0],changes,'the same command bundle is forwarded without regeneration');
+ assert.equal(sent[0][1],'expense-operation-1');
+ assert.equal(sent[0][2],undefined);
+ assert.equal(sent[0][3],versionMap,'the same expected-value check is passed to IndexedDB');
+});
+
 test('architecture: secure invoice workflow and all voucher commands have exactly one composition root',()=>{
   const runtime=read('src/data/dataRuntime.ts');
   const boot=read('src/sync-next/boot.ts');
@@ -184,6 +208,10 @@ test('architecture: secure invoice workflow and all voucher commands have exactl
   assert.match(context,/operations\.postVoucherAtomic\(/);
   assert.match(context,/operations\.amendReceiptAtomic\(/);
   assert.match(context,/operations\.updateInvoiceWorkflow\(/);
+  assert.equal((context.match(/\\brepo\\.commit\\(/g)||[]).length,0,
+    'do not let AccountingContext create a second independent commit path');
+  assert.equal((context.match(/queueCanonicalChanges\\(/g)||[]).length,16);
+  assert.match(center,/return this\\.repository\\.commit\\(changes,commandId,atomicInvoiceId,expectedValues\\)/);
   assert.match(context,/if\(secureLoginEnabled\(\)\)\{\s*const operations=operationsRef\.current/);
   assert.doesNotMatch(center,/new LocalHttpSyncTransport\(|new SyncCoordinator\(|new LocalSyncDb\(/);
   assert.match(context,/if\(secureLoginEnabled\(\)\)\s*throw new Error\('VOUCHER_REQUIRES_CENTRAL_ATOMIC_POSTING/);
