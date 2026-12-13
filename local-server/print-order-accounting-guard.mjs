@@ -10,7 +10,7 @@ const zero=v=>typeof v==='number'&&Number.isFinite(v)&&v===0;
  *
  * This guard applies even if an old client writes directly to /push.
  */
-export function assertPrintOrderAccountingIsolation(previous,next,id){
+export function assertPrintOrderAccountingIsolation(previous,next,id,{allowInvoiceLink=null}={}){
  if(previous===null||previous===undefined){
    if(!next ||next.id!==id||typeof next.customerId!=='string'||
       !next.customerId.trim()||typeof next.customerName!=='string'||
@@ -39,8 +39,14 @@ export function assertPrintOrderAccountingIsolation(previous,next,id){
  if(next.isOfficial!==previous.isOfficial||
     next.tempOrderNumber!==previous.tempOrderNumber)
    fail('PRINT_ORDER_SERVER_SERIAL_FIELDS_IMMUTABLE');
+ const linkChanged=(next.associatedInvoiceId||'')!==
+    (previous.associatedInvoiceId||'');
+ const verifiedLink=!!allowInvoiceLink&&
+   !previous.associatedInvoiceId&&
+   next.associatedInvoiceId===allowInvoiceLink.invoiceId&&
+   next.workshopAdvanceAllocationId===allowInvoiceLink.commandId;
  if(money.some(field=>next[field]!==previous[field])||
-    (next.associatedInvoiceId||'')!==(previous.associatedInvoiceId||''))
+    (linkChanged&&!verifiedLink))
    fail('PRINT_ORDER_FINANCIAL_UPDATE_REQUIRES_ATOMIC_SERVER');
  if(previous.associatedInvoiceId&&next.status!==previous.status)
    fail('PRINT_ORDER_LINKED_STATUS_REQUIRES_INVOICE_WORKFLOW');
