@@ -803,7 +803,7 @@ const srv=http.createServer(async(req,res)=>{
       return;
     }
     if(req.method==='GET' && url.pathname==='/api/v1/head')
-      return json(res,200,{sequence:await service.head(workspace),posTenderCurrencyVersion:1,productionCostPostingVersion:1,...(STRICT_AUTH?{receiptAmendmentContextVersion:1}:{})},cors);
+      return json(res,200,{sequence:await service.head(workspace),posTenderCurrencyVersion:1,productionCostPostingVersion:1,invoiceInitialPostingVersion:1,...(STRICT_AUTH?{receiptAmendmentContextVersion:1}:{})},cors);
     if(req.method==='GET' && url.pathname==='/api/v1/settings/current'){
       // Never deliver private settings or letterhead assets anonymously.
       // A version match returns only metadata, avoiding a full image payload.

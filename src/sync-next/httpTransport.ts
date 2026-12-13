@@ -188,6 +188,17 @@ export class LocalHttpSyncTransport implements SyncTransport {
 
     if (cmd.invoiceRevision) {
       const [change] = cmd.changes;
+      // Old PostgreSQL gateways cannot atomically post a PREVIOUSLY saved
+      // unposted invoice. Do NOT let them reject the durable command as a
+      // permanent financial error; retry the SAME original ID after upgrade.
+      // One lightweight capability read is needed only for this rare transition.
+      if(change?.entity==='invoices'&&change.value?.isAccountingPosted===false&&
+         ['ready','delivered'].includes(String(change.value.workflowStatus||''))){
+        const head=await this.request<{invoiceInitialPostingVersion?:number}>(
+          'head?workspace='+encodeURIComponent(this.workspaceId));
+        if(head.invoiceInitialPostingVersion!==1)
+          throw new Error('INVOICE_INITIAL_POSTING_SERVER_UPDATE_REQUIRED: بقي طلب الاعتماد محفوظًا محليًا بنفس معرّفه. يلزم تحديث خادم PostgreSQL دون إنشاء فاتورة جديدة أو حذف الأمر المعلّق.');
+      }
       if (cmd.changes.length !== 1 || change.entity !== 'invoices' || !change.value ||
           change.value.id !== change.id || change.expectedVersion < 1) {
         throw new PermanentSyncError('INVALID_INVOICE_REVISION_REQUEST');
