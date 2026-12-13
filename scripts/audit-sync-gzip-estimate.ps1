@@ -33,7 +33,7 @@ try{
     }
     $memory=New-Object System.IO.MemoryStream
     try{
-      $zip=New-Object System.IO.Compression.GZipStream(
+      $zip=[System.IO.Compression.GZipStream]::new(
         $memory,[System.IO.Compression.CompressionLevel]::Fastest,$true)
       try{$zip.Write($bytes,0,$bytes.Length)}
       finally{$zip.Dispose()}
