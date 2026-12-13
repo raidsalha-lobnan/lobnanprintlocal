@@ -96,6 +96,15 @@ test('fail closed without a view/edit/receipt permission, before any SQL query',
   assert.equal(f.queries.length,0);
 });
 
+test('an existing voucher editor with payment rights retains legacy ability to read a receipt',async()=>{
+  const access=authorized();
+  access.can=key=>key==='create_receipt'?false:
+    key==='create_payment'?true:authorized().can(key);
+  const f=fixture({access});
+  const result=await readReceiptAmendmentContext(f.service,'w',f.access,request);
+  assert.equal(result.records.length,5);
+});
+
 test('fail closed if any dependency belongs to an unauthorized branch',async()=>{
   const denied=authorized();denied.canRead=(entity,value)=>value?.id!=='party-new';
   const f=fixture({access:denied});
