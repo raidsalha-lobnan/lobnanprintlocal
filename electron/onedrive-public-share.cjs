@@ -58,7 +58,7 @@ function parseShareUrl(input){
  // never a promise that all Microsoft share links support anonymous access.
  const shareToken='u!'+Buffer.from(canonical.toString(),'utf8').toString('base64url');
  const alternateUrl='https://api.onedrive.com/v1.0/shares/'+shareToken+'/root/content';
- return {downloadUrl:link.toString(),alternateUrl,fileId};
+ return {downloadUrl:link.toString(),alternateUrl,fileId,shareToken,shareUrl:canonical.toString()};
 }
 async function fetchExcelFromTrustedMicrosoft(url,fileId,fetcher){
  let current=url,redirects=0;
