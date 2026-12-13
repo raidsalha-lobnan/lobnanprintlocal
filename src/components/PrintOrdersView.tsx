@@ -304,18 +304,20 @@ export const PrintOrdersView: React.FC = () => {
     finishInvoicePrinting(inv.id);
   };
   
-  const handleDirectStatusChange = (invoice: Invoice, newStatus: PosInvoiceWorkflowStatus) => {
+  const handleDirectStatusChange = async (invoice: Invoice, newStatus: PosInvoiceWorkflowStatus) => {
     if (!canChangeStatus) {
       posSound.error();
       return;
     }
     posSound.click();
     const isDelivered = newStatus === 'delivered';
-    updateInvoice(
+    const saved=await updateInvoice(
       invoice.id,
-      { 
+      {
         workflowStatus: newStatus,
-        ...(isDelivered ? { status: 'delivered', deliveredAt: new Date().toISOString() } : {})
+        // The payment 'status' is immutable on approved invoices. Delivery
+        // is represented by workflowStatus, not a second accounting posting.
+        ...(isDelivered ? { deliveredAt: new Date().toISOString() } : {})
       },
       {
         notes: isDelivered
@@ -325,6 +327,7 @@ export const PrintOrdersView: React.FC = () => {
         userId: currentUser?.id
       }
     );
+    if(!saved)posSound.error();
   };
 
   // Helper to open status history modal
