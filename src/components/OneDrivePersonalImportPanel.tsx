@@ -30,7 +30,20 @@ const getCursor=():Cursor|null=>{
  }catch{return null;}
 };
 const AUTO_KEY='accounting_onedrive_auto_5min_v1';
-const safeError=(e:unknown)=>e instanceof Error?e.message:String(e);
+const safeError=(e:unknown)=>{
+ const message=e instanceof Error?e.message:String(e);
+ if(message.includes('ONEDRIVE_SHARE_GRAPH_HTTP_403'))
+  return 'رفضت Microsoft قراءة الرابط بالحساب الحالي. تحقق من تسجيل الدخول بالحساب الذي يملك صلاحية الاطلاع على الملف.';
+ if(message.includes('ONEDRIVE_SHARE_GRAPH_HTTP_401'))
+  return 'انتهى تفويض Microsoft أو لم يُقبل. افصل الحساب وأعد تسجيل الدخول رسميًا.';
+ if(message.includes('ONEDRIVE_EXCEL_TOO_LARGE'))
+  return 'الملف أكبر من الحد المسموح (20 ميغابايت).';
+ if(message.includes('ONEDRIVE_SHARE_GRAPH_UNTRUSTED_REDIRECT'))
+  return 'توقف الاستيراد لأن رابط التنزيل أعاد التوجيه إلى نطاق غير معتمد. لم يُنقل رمز Microsoft إليه.';
+ if(message.includes('ONEDRIVE_SHARE_GRAPH_LOGIN_PAGE_NOT_EXCEL'))
+  return 'أرجعت Microsoft صفحة تسجيل دخول بدل ملف Excel. لا توجد مسودات جديدة من هذه المحاولة.';
+ return message;
+};
 export function OneDrivePersonalImportPanel({
  onImport,selectionKey,autoStartAuthorization=false,directShareUrl=''
 }:{onImport:(buffer:ArrayBuffer,file:FileInfo)=>Promise<MergeCounts>|MergeCounts;
@@ -218,17 +231,23 @@ export function OneDrivePersonalImportPanel({
     </p>}
    {!status?.configured&&<div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
     <p className="text-xs text-amber-900 font-semibold">
-      شاشة الدخول الرسمية جاهزة، لكن معرّف تطبيق Microsoft العام غير مهيأ.
-      يلزم إعداد هذا المعرف مرة واحدة بواسطة مسؤول الأيهم؛ لا تُدخل كلمة المرور هنا.
+      لم يُفعّل مسؤول نشر الأيهم تطبيق Microsoft الرسمي على هذا الإصدار بعد.
+      القراءة العامة من الرابط لا تحتاج تسجيل دخول؛ أما القراءة المصادق عليها
+      فتحتاج هذا الإعداد مرة واحدة على مستوى البرنامج، وليس لكل مستخدم.
     </p>
-    <div className="flex gap-2 items-center flex-wrap">
-    <label className="text-xs font-bold">معرّف التطبيق العام (Client ID)</label>
+    <details className="rounded-lg border border-amber-300 bg-white p-2">
+      <summary className="cursor-pointer text-xs font-bold text-blue-900">
+        إعداد متقدم لمسؤول البرنامج فقط
+      </summary>
+    <div className="flex gap-2 items-center flex-wrap mt-2">
+    <label className="text-xs font-bold">معرّف تطبيق Microsoft العام — ليس البريد الإلكتروني</label>
     <input value={clientId} onChange={e=>setClientId(e.target.value)}
       className="min-w-[250px] flex-1 border rounded-lg px-2 py-1.5 bg-white font-mono text-xs"
       placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" dir="ltr"/>
     <button disabled={busy||!status?.secureAvailable} onClick={saveClient}
       className="bg-blue-700 text-white rounded-lg px-3 py-1.5 text-xs font-bold">حفظ معرّف التطبيق</button>
     </div>
+    </details>
    </div>}
    {status?.configured&&!status.authorizationSaved&&<div className="space-y-2">
     <p className="text-xs text-slate-700">سيُفتح موقع Microsoft الرسمي في المتصفح لتسجيل الدخول.
