@@ -56,6 +56,8 @@ test('new posted POS sale never requires localStorage.setItem of attempt identit
   assert.match(sale,/await readPosAttempt\(pendingKey\)/);
   assert.match(sale,/await writePosAttempt\(pendingKey,\{invoiceId,commandId,createdAt,signature\}\)/);
   assert.doesNotMatch(sale,/localStorage\.setItem\(pendingKey/);
-  assert.match(sale,/await enqueueAtomicInvoicePosting\(repo,posting\)/);
+  assert.match(sale,/await operations\.queueAtomicPosSale\(posting\)/);
+  const center=readFileSync(new URL('../src/business/centralBusinessOperations.ts',import.meta.url),'utf8');
+  assert.match(center,/return enqueueAtomicInvoicePosting\(this\.repository,posting\)/);
   assert.match(sale,/LOCAL_INVOICE_SAVE_RECEIPT_MISSING/);
 });
