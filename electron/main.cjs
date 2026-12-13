@@ -12,6 +12,7 @@ const {createDesktopUpdateService}=require('./update-manager.cjs');
 const {downloadDifferential}=require('./differential-update.cjs');
 const {OwnerGoogleDesktopGrant}=require('./google-drive-owner-native.cjs');
 const {OneDrivePersonalReader}=require('./onedrive-personal.cjs');
+const {OneDriveLocalExcelSource}=require('./onedrive-local-excel.cjs');
 const MS_PUBLIC_CLIENT_ID=require('./onedrive-ms-public-client.cjs');
 const {requestPublicExcel}=require('./onedrive-public-share.cjs');
 const GOOGLE_DESKTOP_PUBLIC_CLIENT_ID=require('./owner-google-public-client.cjs');
@@ -188,6 +189,7 @@ function registerIpc(){
   dir:storage.profileDir,safeStorage:require('electron').safeStorage,
   applicationClientId:MS_PUBLIC_CLIENT_ID
  });
+ const localOneDriveExcel=new OneDriveLocalExcelSource({dir:storage.profileDir});
  ipcMain.handle('lobnan:customer-display-list',event=>{
   trusted(event);
   return availableCustomerDisplays();
@@ -451,6 +453,31 @@ function registerIpc(){
   Menu.buildFromTemplate(displayMenuItems()).popup({window:mainWindow});
   return true;
  });
+ // Local OneDrive Windows sync: only a user-picked XLSX can be read;
+ // no renderer-provided file paths, OS account credentials or arbitrary FS IPC.
+ ipcMain.handle('lobnan:onedrive-local-state',event=>{
+  trusted(event);return localOneDriveExcel.state();
+ });
+ ipcMain.handle('lobnan:onedrive-local-pick',async event=>{
+  trusted(event);
+  if(!mainWindow||mainWindow.isDestroyed())throw Error('DESKTOP_WINDOW_NOT_AVAILABLE');
+  const picked=await dialog.showOpenDialog(mainWindow,{
+   title:'اختر ملف Excel المتزامن من مجلد OneDrive في ويندوز',
+   properties:['openFile'],filters:[{name:'Excel XLSX',extensions:['xlsx']}]
+  });
+  if(picked.canceled||picked.filePaths.length!==1)return null;
+  return localOneDriveExcel.selectPathFromDialog(picked.filePaths[0]);
+ });
+ ipcMain.handle('lobnan:onedrive-local-read',async(event,options)=>{
+  trusted(event);
+  const knownHash=typeof options?.knownHash==='string'&&
+   /^sha256:[a-f0-9]{64}$/.test(options.knownHash)?options.knownHash:'';
+  return localOneDriveExcel.readSelected({knownHash});
+ });
+ ipcMain.handle('lobnan:onedrive-local-disconnect',event=>{
+  trusted(event);return localOneDriveExcel.disconnect();
+ });
+
  // Public, anonymous OneDrive .xlsx sharing-link reader. No credentials
  // or OneDrive write permissions; the endpoint accepts no arbitrary URLs.
  ipcMain.handle('lobnan:onedrive-public-excel',async(event,url)=>{
