@@ -148,3 +148,99 @@ test('ONE computer, TWO isolated IndexedDB profiles, REAL PostgreSQL: offline jo
   await pool.end();
  }
 });
+
+test('same ORIGINAL invoice ID on two isolated browser profiles: one metadata edit wins, the stale edit stays pending for review, no new invoice or financial journal',
+ {skip:!database,timeout:60000},async()=>{
+ const pool=new pg.Pool({connectionString:database,max:4});
+ const workspace='ci-one-pc-invoice-edit-'+crypto.randomUUID();
+ let a:LocalSyncDb|undefined,b:LocalSyncDb|undefined;
+ try{
+  await pool.query(await fs.readFile(new URL('../local-server/schema.sql',import.meta.url),'utf8'));
+  const service=new SyncService(pool);
+  const invoiceId='inv-pos-'+crypto.randomUUID();
+  const input={
+   id:invoiceId,invoiceNumber:'TEMP-'+invoiceId,
+   createdAt:'2026-12-13T00:00:00Z',date:'2026-12-13',
+   workflowStatus:'design',status:'unpaid',
+   isAccountingPosted:false,totalAmount:0,paidAmount:0,remainingAmount:0,
+   items:[],notes:'initial'
+  };
+  const original=await service.push(workspace,{
+   id:'create-invoice-'+crypto.randomUUID(),workspaceId:workspace,
+   changes:[{entity:'invoices',id:invoiceId,expectedVersion:0,value:input}]
+  });
+  const invoiceRow=original.changes.find(c=>c.entity==='invoices'&&c.id===invoiceId);
+  assert.ok(invoiceRow?.value);
+  assert.equal(invoiceRow?.version,1);
+  assert.match(String(invoiceRow.value.invoiceNumber),/^INV-[0-9]{8}$/);
+  const snap=await service.bootstrap(workspace);
+  a=new LocalSyncDb(workspace,'test-invoice-A-'+crypto.randomUUID());
+  b=new LocalSyncDb(workspace,'test-invoice-B-'+crypto.randomUUID());
+  await a.initializeAuthoritativeSnapshot(snap.records,snap.cursor);
+  await b.initializeAuthoritativeSnapshot(snap.records,snap.cursor);
+  const originalNumber=invoiceRow.value.invoiceNumber;
+  const serverBefore=await pool.query(
+    'SELECT count(*)::int AS n FROM invoice_claims WHERE workspace=$1',[workspace]);
+  assert.equal(serverBefore.rows[0].n,1);
+  const opA=operator(workspace,a),opB=operator(workspace,b);
+  await opA.facade.queueRecordSave('invoices',invoiceId,{
+   ...invoiceRow.value,notes:'Metadata edit on A'
+  });
+  await opB.facade.queueRecordSave('invoices',invoiceId,{
+   ...invoiceRow.value,notes:'Different metadata edit on B'
+  });
+  const [cmdA]=await a.pending(),[cmdB]=await b.pending();
+  assert.equal(cmdA.changes.length,1);
+  assert.equal(cmdB.changes.length,1);
+  assert.equal(cmdA.changes[0].entity,'invoices');
+  assert.equal(cmdB.changes[0].entity,'invoices');
+  assert.equal(cmdA.changes[0].id,invoiceId);
+  assert.equal(cmdB.changes[0].id,invoiceId);
+  assert.equal(cmdA.changes[0].expectedVersion,1);
+  assert.equal(cmdB.changes[0].expectedVersion,1);
+  assert.equal(cmdA.atomicInvoiceId,undefined);
+  assert.equal(cmdB.atomicInvoiceId,undefined);
+  const accepted=await service.push(workspace,cmdA);
+  assert.equal(accepted.changes.find(c=>c.entity==='invoices')?.version,2);
+  assert.deepEqual(await service.push(workspace,cmdA),accepted,
+    'retrying the same edit never posts a second invoice');
+  await assert.rejects(service.push(workspace,cmdB),/VERSION_CONFLICT/);
+  await b.markError(cmdB.id,'conflict','VERSION_CONFLICT');
+  const events=await service.pull(workspace,snap.cursor.sequence,10);
+  assert.equal(events.length,1);
+  await a.applyEvent(events[0]);await b.applyEvent(events[0]);
+  assert.equal((await a.pending()).length,0);
+  assert.equal((await b.pending()).length,1,
+    'losing client B edit must remain locally durable for explicit review');
+  assert.equal((await b.pending())[0].status,'conflict');
+  assert.equal((await b.pending())[0].changes[0].value?.notes,'Different metadata edit on B');
+  for(const local of [a,b]){
+   const rows=await local.listVisible('invoices');
+   assert.equal(rows.length,1);
+   assert.equal(rows[0].id,invoiceId);
+   assert.equal(rows[0].version,2);
+   assert.equal(rows[0].value?.invoiceNumber,originalNumber);
+   assert.equal(rows[0].value?.notes,'Metadata edit on A');
+   assert.equal(rows[0].value?.isAccountingPosted,false);
+   assert.equal(rows[0].value?.totalAmount,0);
+  }
+  const after=await service.bootstrap(workspace);
+  const invoices=after.records.filter(r=>r.entity==='invoices');
+  assert.equal(invoices.length,1);
+  assert.equal(invoices[0].id,invoiceId);
+  assert.equal(invoices[0].value?.invoiceNumber,originalNumber);
+  assert.equal(invoices[0].version,2);
+  assert.equal((await pool.query(
+    'SELECT count(*)::int AS n FROM invoice_claims WHERE workspace=$1',
+    [workspace])).rows[0].n,1,
+    'an edit must NEVER allocate a second official invoice serial');
+  assert.equal(after.records.filter(r=>[
+   'journalEntries','vouchers','stockMovements','treasuries'
+  ].includes(r.entity)).length,0,
+    'a metadata edit cannot create a fictitious sale or receipt');
+ }finally{
+  if(a)await a.close().catch(()=>{});
+  if(b)await b.close().catch(()=>{});
+  await pool.end();
+ }
+});
