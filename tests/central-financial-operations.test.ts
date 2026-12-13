@@ -48,6 +48,19 @@ test('workflow metadata changes preserve immutable invoice ID, posted money, sto
   assert.equal(JSON.stringify(invoice),old,'source data is immutable');
 });
 
+test('a same-status note creates one audit-history entry without posting any financial effect',()=>{
+  const updated=buildCentralInvoiceWorkflowEdit(invoice,
+    {workflowStatus:invoice.workflowStatus},
+    {userName:'Operator B',notes:'checked delivery note'},
+    new Date('2026-12-13T08:00:00Z'),'status-note');
+  assert.equal(updated.workflowStatus,invoice.workflowStatus);
+  assert.equal(updated.statusHistory?.length,1);
+  assert.equal(updated.statusHistory?.[0].notes,'checked delivery note');
+  assert.equal(updated.statusHistory?.[0].newStatus,updated.statusHistory?.[0].previousStatus);
+  assert.equal(updated.totalAmount,invoice.totalAmount);
+  assert.equal(updated.invoiceNumber,invoice.invoiceNumber);
+});
+
 test('no financial, structural, identity, or direct posted accounting update can enter metadata command',()=>{
   for(const changes of [
     {totalAmount:200},{paidAmount:160},{remainingAmount:0},
