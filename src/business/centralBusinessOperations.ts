@@ -1,5 +1,5 @@
 import type {LocalHttpSyncTransport} from '../sync-next/httpTransport';
-import type {SyncCommand,CommitReceipt,StoredRecord,RecordVersion,ProposedChange,JsonObject} from '../sync-next/types';
+import type {SyncCommand,CommitReceipt,StoredRecord,RecordVersion,ProposedChange,JsonObject,EntityName} from '../sync-next/types';
 import type {UnifiedRepository} from '../sync-next/repository';
 import {enqueueAtomicInvoicePosting,type AtomicInvoicePosting} from '../sync-next/accountingBundle';
 import type {PaymentVoucher,Invoice} from '../types';
@@ -44,6 +44,14 @@ export class CentralBusinessOperations {
    * same IDs, expected baselines, atomic payload, and coordinator. Domain
    * validation and PostgreSQL authoritative posting stay unchanged.
    */
+  /** Single-record compatibility save via the same validated command bus. */
+  async queueRecordSave(entity:EntityName,id:string,value:JsonObject):Promise<string>{
+    const saved=await this.commandBus.execute({
+      type:'record.save',entity,id,value
+    });
+    return saved.localCommandId;
+  }
+
   async queueDurableChanges(
     changes:ProposedChange[],commandId?:string,atomicInvoiceId?:string,
     expectedValues?:ReadonlyMap<string,JsonObject|null>
