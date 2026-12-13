@@ -16,7 +16,7 @@ export function prepareExcelDraftPosDimensions(
   item:Pick<DraftInvoiceItem,'quantity'|'count'|'length'|'width'|'unit'|'hasDimensions'|'parsedFromDescription'|'sourceText'>,
   catalog:Pick<InventoryItem,'unit'|'unitCalculationType'>,
   importedFromExcel:boolean
-):{quantity:number;count:number;length:number;width:number;hasDimensions:boolean;unit?:string}{
+):{quantity:number;count:number;length:number;width:number;hasDimensions?:boolean;unit?:string}{
   const quantity=Number(item.quantity);
   if(!Number.isFinite(quantity)||quantity<=0)
     throw Error('كمية بند المسودة غير صالحة. أدخل كمية موجبة وتحقق منها قبل اعتماد الفاتورة.');
@@ -41,7 +41,7 @@ export function prepareExcelDraftPosDimensions(
     count:Number(item.count)||1,
     length:Number(item.length)||0,
     width:Number(item.width)||0,
-    hasDimensions:item.hasDimensions===true,
+    hasDimensions:item.hasDimensions,
     unit:catalog.unit||item.unit
   };
 }
