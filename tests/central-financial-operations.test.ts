@@ -208,9 +208,9 @@ test('architecture: secure invoice workflow and all voucher commands have exactl
   assert.match(context,/operations\.postVoucherAtomic\(/);
   assert.match(context,/operations\.amendReceiptAtomic\(/);
   assert.match(context,/operations\.updateInvoiceWorkflow\(/);
-  assert.equal((context.match(/\\brepo\\.put\\(/g)||[]).length,0,
+  assert.equal((context.match(/\brepo\.put\(/g)||[]).length,0,
     'all direct single-record writes must use the command bus');
-  assert.equal((context.match(/queueRecordSave\\(/g)||[]).length,2);
+  assert.equal((context.match(/queueRecordSave\(/g)||[]).length,2);
   assert.equal((context.match(/\brepo\.commit\(/g)||[]).length,0,
     'do not let AccountingContext create a second independent commit path');
   assert.equal((context.match(/queueCanonicalChanges\(/g)||[]).length,16);
