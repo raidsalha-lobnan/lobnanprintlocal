@@ -1626,6 +1626,11 @@ export const NewPrintOrderView: React.FC<NewPrintOrderViewProps> = ({
                 </div>
                 <div className="text-left font-mono">
                   <div className="text-sm font-black text-blue-700">{savedOrderData.orderNumber}</div>
+                  {savedOrderData.orderNumber.startsWith('TEMP-JOB-') && (
+                    <div className="text-[10px] font-semibold text-amber-700">
+                      رقم مؤقت محفوظ على الجهاز؛ الرقم الرسمي يُعتمد عند المزامنة مع السيرفر.
+                    </div>
+                  )}
                   <div className="text-[11px] text-slate-500">{savedOrderData.createdAt}</div>
                 </div>
               </div>
