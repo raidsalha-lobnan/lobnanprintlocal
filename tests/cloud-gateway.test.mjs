@@ -6,9 +6,11 @@ const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8'
 test('cloud preview removes per-device pairing in same-origin mode', () => {
   const app=read('src/App.tsx');
   const transport=read('src/sync-next/httpTransport.ts');
+  const source=read('src/data/activeDataSource.ts');
   const users=read('src/services/savedUserDirectory.ts');
   assert.match(app,/VITE_SYNC_GATEWAY_MODE !== 'true'/);
-  assert.match(transport,/window\.location\.origin/);
+  assert.match(source,/window\.location\.origin/);
+  assert.match(transport,/getLocalSyncConfig.*\.\.\/data\/activeDataSource/);
   assert.match(users,/gateway \? window\.location\.origin/);
   assert.match(transport,/authHeaders\(this\.url/);
   assert.match(users,/headers: token \? /);
