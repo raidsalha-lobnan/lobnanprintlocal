@@ -110,7 +110,7 @@ test('targeted read builds byte-equivalent accounting changes for all supported 
   const targeted=all.filter(row=>
    (row.entity==='vouchers'&&row.id==='vch-1')||
    (row.entity==='parties'&&requestedParties.has(row.id))||
-   (row.entity==='treasuries'&&requestedTreasuries.has(row.value?.accountCode))
+   (row.entity==='treasuries'&&requestedTreasuries.has(String(row.value?.accountCode||'')))
   );
   assert.ok(targeted.length<=5);
   const old=buildReceiptAmendment(all,'vch-1',voucher,amended,'receipt-update-parity');
