@@ -15,6 +15,10 @@ export interface SyncTrafficCount {
  errors:number;
  uploadedJsonBytes:number;
  downloadedJsonBytes:number;
+ /** Only bytes explicitly reported by response Content-Length, not TLS or network overhead. */
+ reportedHttpBodyBytes:number;
+ responsesWithHttpBodyLength:number;
+ gzipResponses:number;
 }
 export interface SyncTrafficSnapshot {
  active:boolean;
@@ -28,7 +32,8 @@ const kinds:SyncTrafficKind[]=[
  'head','pull','push','bootstrap','targetedRead','receiptCheck','other'
 ];
 const empty=():SyncTrafficCount=>({
- requests:0,successes:0,errors:0,uploadedJsonBytes:0,downloadedJsonBytes:0
+ requests:0,successes:0,errors:0,uploadedJsonBytes:0,downloadedJsonBytes:0,
+ reportedHttpBodyBytes:0,responsesWithHttpBodyLength:0,gzipResponses:0
 });
 const emptyBreakdown=():Record<SyncTrafficKind,SyncTrafficCount>=>
  Object.fromEntries(kinds.map(k=>[k,empty()])) as Record<SyncTrafficKind,SyncTrafficCount>;
@@ -64,6 +69,7 @@ export function syncTrafficKind(path:string):SyncTrafficKind{
 }
 export function recordSyncTraffic(input:{
  path:string;status:number;uploadedJsonBytes:number;downloadedJsonBytes:number;
+ reportedHttpBodyBytes?:number;gzipEncoded?:boolean;
 }):void{
  if(!active)return;
  const uploaded=input.uploadedJsonBytes,downloaded=input.downloadedJsonBytes;
@@ -76,6 +82,12 @@ export function recordSyncTraffic(input:{
   else count.errors++;
   count.uploadedJsonBytes+=uploaded;
   count.downloadedJsonBytes+=downloaded;
+  if(Number.isSafeInteger(input.reportedHttpBodyBytes)&&
+     input.reportedHttpBodyBytes!==undefined&&input.reportedHttpBodyBytes>=0){
+    count.reportedHttpBodyBytes+=input.reportedHttpBodyBytes;
+    count.responsesWithHttpBodyLength++;
+    if(input.gzipEncoded===true)count.gzipResponses++;
+  }
  }
 }
 export function readSyncTrafficMeasurement(now=Date.now()):SyncTrafficSnapshot{
