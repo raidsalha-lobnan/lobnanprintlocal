@@ -59,8 +59,10 @@ export async function readReceiptAmendmentContext(service,workspace,access,input
     );
     const parties=new Map(),treasuries=new Map();
     for(const row of references.rows){
-      if(!access.canRead(row.entity,row.value,row.record_id))
-        throw contextDenied();
+      // Match the existing permission-filtered bootstrap: unrelated
+      // branches are invisible, but must not block an accessible counterpart
+      // that happens to use the same treasury account code.
+      if(!access.canRead(row.entity,row.value,row.record_id))continue;
       if(row.entity==='parties'){
         if(parties.has(row.record_id))throw new InputError('RECEIPT_AMENDMENT_DUPLICATE_PARTY',409);
         parties.set(row.record_id,row);
