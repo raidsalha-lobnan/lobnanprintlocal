@@ -1296,6 +1296,13 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const closeConflictModal = () => setIsConflictModalOpen(false);
   const unifiedRepoRef = React.useRef<UnifiedRepository | null>(null);
   const operationsRef = React.useRef<CentralBusinessOperations | null>(null);
+  // One entry point for all remaining typed local accounting bundles.
+  // It preserves the original commit(), atomic expectedValues and command ID.
+  const queueCanonicalChanges=(...args:Parameters<UnifiedRepository['commit']>):Promise<string>=>{
+    const center=operationsRef.current;
+    if(!center)return Promise.reject(new Error('CENTRAL_OPERATIONS_NOT_READY'));
+    return center.queueDurableChanges(...args);
+  };
   // Keep the last rendered invoice count outside the asynchronous repository
   // callback, which otherwise captures only the initial React state.
   const employeeReadSequence = React.useRef(0);
@@ -2290,7 +2297,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (operations.length > 80) {
         throw new Error('Bulk legacy upsert requires explicit migration, not operational sync');
       }
-      const commandId = await repo.commit(operations);
+      const commandId = await queueCanonicalChanges(operations);
       syncAuditService.logEvent({
         direction: 'push', entity, op, status: 'pending',
         commandId,
@@ -3798,7 +3805,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const next=mergeWorkspaceSettingsDraft(base,newSettings,recordId);
         // Send only changed fields and their expected hashes. PostgreSQL
         // validates same-field concurrency and merges unrelated device edits.
-        await repo.commit([{entity:'settings',id:recordId,value:fieldPatch as unknown as JsonObject}]);
+        await queueCanonicalChanges([{entity:'settings',id:recordId,value:fieldPatch as unknown as JsonObject}]);
         setSettings(prev => applyWorkspaceSettings(prev,next));
         return true;
       } catch (error) {
@@ -3942,7 +3949,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const now=new Date().toISOString(),request:FinancialOpeningRequest={kind,id:crypto.randomUUID(),date:now.slice(0,10),now,amount,currency,rate,record:JSON.parse(JSON.stringify(record))};
     const changes=buildFinancialOpening(rows,request);
     const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
-    await repo.commit(changes,financialOpeningCommandId(request),undefined,expected);
+    await queueCanonicalChanges(changes,financialOpeningCommandId(request),undefined,expected);
     return changes;
   };
   const addAccount=async(accountData:Omit<Account,'balance'>&{initialBalance?:number})=>{
@@ -4019,7 +4026,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const request:TreasuryTransferRequest={...params,id:'trf-'+crypto.randomUUID(),currencyCode:curr,exchangeRate:rate,date:params.date||now.slice(0,10),now};
       const changes=buildTreasuryTransferPosting(rows,request);
       const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
-      await repo.commit(changes,treasuryTransferCommandId(request),undefined,expected);
+      await queueCanonicalChanges(changes,treasuryTransferCommandId(request),undefined,expected);
       return {success:true,message:'\u062a\u0645 \u062d\u0641\u0638 \u0627\u0644\u062a\u062d\u0648\u064a\u0644 \u0648\u0627\u0644\u0642\u064a\u062f \u0648\u062d\u0631\u0643\u062a\u064a \u0627\u0644\u0635\u0646\u062f\u0648\u0642 \u0645\u0639\u0627\u064b \u0641\u064a \u0633\u062c\u0644 \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629.'};
     }catch(e){return {success:false,message:e instanceof Error?e.message:String(e)}}finally{treasuryTransferInFlight.current=false;}
   };
@@ -4910,7 +4917,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const rows=await repo.getLocalDb().listVisibleGrouped(['expenses','accounts','treasuries','journalEntries','vouchers']);
       const changes=buildExpensePosting(rows,op,new Date().toISOString());
       const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
-      await repo.commit(changes,expenseCommandId(op),undefined,expected);
+      await queueCanonicalChanges(changes,expenseCommandId(op),undefined,expected);
     }finally{expensePostingInFlight.current=false;}
   };
   const addExpense:AccountingContextType['addExpense']=async data=>{
@@ -5012,7 +5019,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
       const repo = unifiedRepoRef.current;
       if (repo) {
-        void repo.commit([
+        void queueCanonicalChanges([
           { entity: 'inventory', id, value: newItem as unknown as JsonObject },
           { entity: 'stockMovements', id: openingMovement.id, value: openingMovement as unknown as JsonObject },
           ...priceParties.map(value=>({entity:'parties',id:value.id,value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject}))
@@ -5172,7 +5179,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const details=result.sources.map(p=>p.name+': '+(p.signedMinor/100).toFixed(2)+' ILS').join('\n');
     if(!window.confirm('\u0627\u0639\u062a\u0645\u0627\u062f \u062a\u0631\u062d\u064a\u0644 \u0627\u0644\u0623\u0631\u0635\u062f\u0629 \u0627\u0644\u0627\u0641\u062a\u062a\u0627\u062d\u064a\u0629 \u0627\u0644\u0646\u0627\u0642\u0635\u0629 \u0625\u0644\u0649 \u0627\u0644\u0623\u0633\u062a\u0627\u0630 \u062f\u0648\u0646 \u062a\u063a\u064a\u064a\u0631 \u0623\u0631\u0635\u062f\u0629 \u0627\u0644\u0639\u0645\u0644\u0627\u0621?\n'+details+'\n\u0635\u0627\u0641\u064a \u062d\u0642\u0648\u0642 \u0627\u0644\u0645\u0644\u0643\u064a\u0629: '+result.equityDelta.toFixed(2)))return;
     const expected=new Map(result.changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
-    await repo.commit(result.changes,partyOpeningCommandId(request),undefined,expected);
+    await queueCanonicalChanges(result.changes,partyOpeningCommandId(request),undefined,expected);
     alert('\u062a\u0645 \u062d\u0641\u0638 \u0637\u0644\u0628 \u0627\u0644\u062a\u0631\u062d\u064a\u0644 \u0645\u062d\u0644\u064a\u0627\u064b. \u064a\u062c\u0628 \u0627\u0644\u062a\u0623\u0643\u062f \u0645\u0646 \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629 \u0645\u0639 \u0627\u0644\u062e\u0627\u062f\u0645.');
   };
 
@@ -5203,7 +5210,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       changes=partyProfileChanges(existing,patch,rows.inventory.map(x=>x.value as unknown as InventoryItem),now);
     }
     const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
-    await repo.commit(changes,commandId,undefined,expected);
+    await queueCanonicalChanges(changes,commandId,undefined,expected);
     return true;
   };
 
@@ -5218,7 +5225,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const result=buildPartyOpeningPosting(rows,request),source=result.sources[0];
     if(!window.confirm('اعتماد تصحيح الرصيد الافتتاحي فقط?\n'+source.name+'\n'+(source.beforeMinor!/100).toFixed(2)+' -> '+(source.afterMinor!/100).toFixed(2)+' ILS\n'+reason))return false;
     const expected=new Map(result.changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
-    await repo.commit(result.changes,partyOpeningCommandId(request),undefined,expected);
+    await queueCanonicalChanges(result.changes,partyOpeningCommandId(request),undefined,expected);
     return true;
   };
 
@@ -5435,7 +5442,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const snapshot=await repo.getLocalDb().listVisibleGrouped([...EMPLOYEE_POSTING_ENTITIES]);
       const now=new Date().toISOString(),changes=buildEmployeeFinancialPosting(snapshot,op,now);
       const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),snapshot[c.entity]?.find(row=>row.id===c.id)?.value??null]));
-      await repo.commit(changes,employeePostingCommandId(op,now),undefined,expected);
+      await queueCanonicalChanges(changes,employeePostingCommandId(op,now),undefined,expected);
     }finally{employeePostingInFlight.current=false;}
   };
   const addEmployeeAdvance:AccountingContextType['addEmployeeAdvance']=async(employeeId,amount,date,treasuryCode,reason,disburse,plan)=>{
@@ -5519,7 +5526,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const snapshot=await repo.getLocalDb().listVisibleGrouped(['payrollSheets']);
     const id='prs-'+crypto.randomUUID(),now=new Date().toISOString(),year=now.slice(0,4);
     const newSheet:PayrollSheet={...sheetData,id,sheetNumber:'PR-'+year+'-'+id.slice(4,12),createdAt:now,status:'draft'};
-    await repo.commit([{entity:'payrollSheets',id,value:sanitizeLocalAccountingRecord(newSheet) as unknown as JsonObject}],'payroll-draft-'+id,undefined,new Map([[recordKey('payrollSheets',id),null]]));
+    await queueCanonicalChanges([{entity:'payrollSheets',id,value:sanitizeLocalAccountingRecord(newSheet) as unknown as JsonObject}],'payroll-draft-'+id,undefined,new Map([[recordKey('payrollSheets',id),null]]));
     return newSheet;
   };
   const updateDraftPayrollSheet:AccountingContextType['updateDraftPayrollSheet']=async(id,updated)=>{
@@ -5528,13 +5535,13 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const old=snapshot.payrollSheets.find(row=>row.id===id)?.value;
     if(!old||old.status!=='draft')throw Error('PAYROLL_NOT_DRAFT');
     const next={...old,...updated,id,status:'draft',sheetNumber:old.sheetNumber,createdAt:old.createdAt};
-    await repo.commit([{entity:'payrollSheets',id,value:sanitizeLocalAccountingRecord(next) as unknown as JsonObject}],undefined,undefined,new Map([[recordKey('payrollSheets',id),old]]));
+    await queueCanonicalChanges([{entity:'payrollSheets',id,value:sanitizeLocalAccountingRecord(next) as unknown as JsonObject}],undefined,undefined,new Map([[recordKey('payrollSheets',id),old]]));
   };
   const deleteDraftPayrollSheet:AccountingContextType['deleteDraftPayrollSheet']=async id=>{
     const repo=unifiedRepoRef.current;if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
     const snapshot=await repo.getLocalDb().listVisibleGrouped(['payrollSheets']);const old=snapshot.payrollSheets.find(row=>row.id===id)?.value;
     if(!old||old.status!=='draft')throw Error('PAYROLL_NOT_DRAFT');
-    await repo.commit([{entity:'payrollSheets',id,value:null}],undefined,undefined,new Map([[recordKey('payrollSheets',id),old]]));
+    await queueCanonicalChanges([{entity:'payrollSheets',id,value:null}],undefined,undefined,new Map([[recordKey('payrollSheets',id),old]]));
   };
   const approveAndDisbursePayrollSheet:AccountingContextType['approveAndDisbursePayrollSheet']=async(id,treasuryCode)=>{
     try{await runEmployeePosting({kind:'approvePayroll',id,treasuryCode:treasuryCode||MAIN_CASH_TREASURY_CODE});return {success:true,message:'تم حفظ اعتماد الرواتب كعملية واحدة في سجل المزامنة.'};}
@@ -8703,7 +8710,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const accountIds=new Map<string,string>(snapshot.accounts.map(row=>[String(row.value?.code),String(row.id)]));
       const changes=buildLinkedPurchaseReturn({original,newReturn:r,previous,inventory:values<InventoryItem>('inventory'),warehouses,accounts,accountIds,parties:values<Party>('parties'),treasury,currencies,now});
       const expectedValues=new Map(changes.map(change=>[recordKey(change.entity,change.id),snapshot[change.entity]?.find(row=>row.id===change.id)?.value??null]));
-      await repo.commit(changes,'purchase-return-'+r.id,undefined,expectedValues);
+      await queueCanonicalChanges(changes,'purchase-return-'+r.id,undefined,expectedValues);
       return r;
     }finally{purchaseSubmissionInFlightRef.current=false;}
   };
@@ -8725,7 +8732,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if(values<SalesReturn>('salesReturns').some(r=>r.id==='srn-'+requestId))throw Error('RETURN_REQUEST_ALREADY_SAVED');
       const result=buildAtomicLinkedSalesReturn({original,previous:values<SalesReturn>('salesReturns'),movements:values<StockMovement>('stockMovements'),inventory:values<InventoryItem>('inventory'),warehouses:values<Warehouse>('warehouses'),accounts:values<Account>('accounts'),accountIds:new Map(snapshot.accounts.map(row=>[String(row.value?.code),String(row.id)])),parties:values<Party>('parties'),treasuries:values<Treasury>('treasuries'),currencies,allowedBranchIds:values<Branch>('branches').filter(b=>b.status==='active'&&canAccessBranch(b.id)).map(b=>b.id),id:'srn-'+requestId,date:request.date,now:new Date().toISOString(),items:request.items,settlementType:request.settlementType,treasuryAccountCode:request.treasuryAccountCode,notes:request.notes});
       const expectedValues=new Map(result.changes.map(change=>[recordKey(change.entity,change.id),snapshot[change.entity]?.find(row=>row.id===change.id)?.value??null]));
-      await repo.commit(result.changes,'sales-return-'+result.document.id,undefined,expectedValues);
+      await queueCanonicalChanges(result.changes,'sales-return-'+result.document.id,undefined,expectedValues);
       return result.document;
     }finally{purchaseSubmissionInFlightRef.current=false;}
   };
