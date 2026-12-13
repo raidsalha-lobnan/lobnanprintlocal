@@ -35,6 +35,8 @@ contextBridge.exposeInMainWorld('electronAPI',{
  googleOwnerDriveCapability:()=>ipcRenderer.invoke('lobnan:google-owner-direct-capability'),
  googleOwnerDriveToken:(interactive)=>ipcRenderer.invoke('lobnan:google-owner-direct-token',interactive),
  oneDrivePublicExcel:(url)=>ipcRenderer.invoke('lobnan:onedrive-public-excel',url),
+ excelDraftsLoad:()=>ipcRenderer.invoke('lobnan:excel-drafts-load'),
+ excelDraftsSave:(request)=>ipcRenderer.invoke('lobnan:excel-drafts-save',request),
  oneDriveLocalState:()=>ipcRenderer.invoke('lobnan:onedrive-local-state'),
  oneDriveLocalPick:()=>ipcRenderer.invoke('lobnan:onedrive-local-pick'),
  oneDriveLocalRead:(options)=>ipcRenderer.invoke('lobnan:onedrive-local-read',options),

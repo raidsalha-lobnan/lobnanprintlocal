@@ -13,6 +13,7 @@ const {downloadDifferential}=require('./differential-update.cjs');
 const {OwnerGoogleDesktopGrant}=require('./google-drive-owner-native.cjs');
 const {OneDrivePersonalReader}=require('./onedrive-personal.cjs');
 const {OneDriveLocalExcelSource}=require('./onedrive-local-excel.cjs');
+const {ExcelDraftVault}=require('./excel-draft-vault.cjs');
 const MS_PUBLIC_CLIENT_ID=require('./onedrive-ms-public-client.cjs');
 const {requestPublicExcel}=require('./onedrive-public-share.cjs');
 const GOOGLE_DESKTOP_PUBLIC_CLIENT_ID=require('./owner-google-public-client.cjs');
@@ -190,6 +191,7 @@ function registerIpc(){
   applicationClientId:MS_PUBLIC_CLIENT_ID
  });
  const localOneDriveExcel=new OneDriveLocalExcelSource({dir:storage.profileDir});
+ const excelDraftVault=new ExcelDraftVault({dir:storage.profileDir});
  ipcMain.handle('lobnan:customer-display-list',event=>{
   trusted(event);
   return availableCustomerDisplays();
@@ -453,6 +455,15 @@ function registerIpc(){
   Menu.buildFromTemplate(displayMenuItems()).popup({window:mainWindow});
   return true;
  });
+ // Drafts and import receipts are atomically saved together in the pinned
+ // profile rather than relying on Chromium's 5MB LocalStorage quota.
+ ipcMain.handle('lobnan:excel-drafts-load',event=>{
+  trusted(event);return excelDraftVault.load();
+ });
+ ipcMain.handle('lobnan:excel-drafts-save',(event,request)=>{
+  trusted(event);return excelDraftVault.save(request);
+ });
+
  // Local OneDrive Windows sync: only a user-picked XLSX can be read;
  // no renderer-provided file paths, OS account credentials or arbitrary FS IPC.
  ipcMain.handle('lobnan:onedrive-local-state',event=>{
