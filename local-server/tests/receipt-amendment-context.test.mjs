@@ -115,6 +115,17 @@ test('fail closed if any dependency belongs to an unauthorized branch',async()=>
   assert.equal(f.queries.length,2,'no financial/journal query after an authorization failure');
 });
 
+test('unrelated foreign-branch treasury with the same code remains invisible and does not break a valid edit',async()=>{
+  const foreign={...oldTreasury,record_id:'foreign-branch-cash',
+    value:{...oldTreasury.value,id:'foreign-branch-cash',branchId:'other-branch'}};
+  const access=authorized();
+  access.canRead=(entity,value)=>value?.branchId!=='other-branch';
+  const f=fixture({access,dependencies:[oldParty,newParty,oldTreasury,newTreasury,foreign]});
+  const context=await readReceiptAmendmentContext(f.service,'w',f.access,request);
+  assert.equal(context.records.length,5);
+  assert.ok(!context.records.some(row=>row.id==='foreign-branch-cash'));
+});
+
 test('fail closed on missing or duplicate dependency instead of inventing a baseline',async()=>{
   for(const dependencies of [
     [oldParty,newParty,oldTreasury],
