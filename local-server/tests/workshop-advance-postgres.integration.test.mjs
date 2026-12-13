@@ -25,7 +25,7 @@ test('REAL PostgreSQL: tagged cash advance proves the standalone workshop identi
    rec('parties','party-ci',{id:'party-ci',name:'Customer',
      type:'customer',code:'CUST-0099',balance:0,openingBalance:0}),
    rec('treasuries','treasury-ci',{id:'treasury-ci',accountCode:'CASH-1101',
-     name:'Main cash',type:'cash_box',status:'active',
+     name:'Main cash',type:'cash_box',isDefault:true,status:'active',
      currency:'ILS',balance:0,currencyBalances:{ILS:0},transactions:[]}),
    rec('accounts','a1101',{id:'a1101',code:'1101',type:'asset',name:'Cash',balance:0}),
    rec('accounts','a1201',{id:'a1201',code:'1201',type:'asset',name:'Customer AR',balance:0}),
