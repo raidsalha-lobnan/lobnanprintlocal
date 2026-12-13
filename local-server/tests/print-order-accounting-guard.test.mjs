@@ -60,3 +60,17 @@ test('server-issued temporary and official JOB serial provenance cannot be rewri
   /PRINT_ORDER_SERVER_SERIAL_FIELDS_IMMUTABLE/);
 });
 
+
+test('server rejects malformed standalone workshop item identities and blank customer IDs',()=>{
+ for(const invalid of [
+  {...order,customerId:'   '},
+  {...order,items:[{}]},
+  {...order,items:[{itemId:'',itemName:'Poster'}]},
+  {...order,items:[{itemId:'sku1',itemName:'   '}]},
+  {...order,items:[{itemId:42,itemName:'Poster'}]},
+  {...order,items:[{itemId:'sku1',itemName:null}]},
+  {...order,items:[{itemId:'sku1',itemName:'Poster'},null]}
+ ])assert.throws(()=>assertPrintOrderAccountingIsolation(null,invalid,order.id),
+  /PRINT_ORDER_NEW_METADATA_INVALID/);
+ assert.doesNotThrow(()=>assertPrintOrderAccountingIsolation(null,order,order.id));
+});
