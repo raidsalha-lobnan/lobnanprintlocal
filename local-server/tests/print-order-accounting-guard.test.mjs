@@ -23,6 +23,8 @@ test('generic server push cannot create or alter unposted print-order money',()=
   /PRINT_ORDER_FINANCIAL_POSTING_REQUIRES_ATOMIC_SERVER/);
  assert.throws(()=>assertPrintOrderAccountingIsolation(order,
   {...order,orderNumber:'JOB-2026-0009'},order.id),/PRINT_ORDER_IDENTITY_IMMUTABLE/);
+ assert.throws(()=>assertPrintOrderAccountingIsolation(order,
+  {...order,customerId:'other-customer'},order.id),/PRINT_ORDER_IDENTITY_IMMUTABLE/);
  assert.throws(()=>assertPrintOrderAccountingIsolation(
   {...order,associatedInvoiceId:'inv-pos-1'},
   {...order,associatedInvoiceId:'inv-pos-1',status:'ready'},order.id),
