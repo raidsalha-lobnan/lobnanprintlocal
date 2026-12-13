@@ -59,6 +59,8 @@ const TOKEN=process.env.SYNC_DEVICE_TOKEN||'';
 const DATABASE_URL=process.env.DATABASE_URL||'';
 const WORKSPACE=process.env.SYNC_WORKSPACE||'lobnan_main';
 const STRICT_AUTH=process.env.SYNC_AUTH_MODE==='users';
+// Staging opt-in only. A normal production deployment does NOT enable gzip.
+const GZIP_PUSH_ENABLED=process.env.SYNC_GZIP_PUSH_ENABLED==='1';
 const ADMIN_USER_ID=process.env.SYNC_ADMIN_USER_ID||'';
 const authAttempts=new Map();
 let officialPdfActive=0;
@@ -183,6 +185,8 @@ async function parseBody(req,maxBytes){
   if(encoding==='gzip'&&
      (req.method!=='POST'||new URL(req.url||'/', 'http://localhost').pathname!=='/api/v1/push'))
     throw new InputError('SYNC_GZIP_ROUTE_NOT_SUPPORTED',415);
+  if(encoding==='gzip'&&!GZIP_PUSH_ENABLED)
+    throw new InputError('SYNC_GZIP_NOT_ENABLED',415);
   let bytes=0;const chunks=[];
   for await (const chunk of req){
     bytes+=chunk.length;
@@ -305,7 +309,7 @@ const srv=http.createServer(async(req,res)=>{
         if(ping.rows?.[0]?.ready===1)database='connected';
       }catch(error){console.warn('SYNC_HEALTH_DATABASE_UNAVAILABLE',String(error));}
       return json(res,200,{ok:true,workspace,database,authMode:STRICT_AUTH?'users':'legacy',
-        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,gzipPushV1:true,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true}},cors);
+        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,gzipPushV1:GZIP_PUSH_ENABLED,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true}},cors);
     }
     const bearer=(req.headers.authorization||'').replace(/^Bearer /i,'');
     if(barcodeDeviceRequest){
