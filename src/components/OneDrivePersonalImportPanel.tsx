@@ -30,8 +30,9 @@ const getCursor=():Cursor|null=>{
 const AUTO_KEY='accounting_onedrive_auto_5min_v1';
 const safeError=(e:unknown)=>e instanceof Error?e.message:String(e);
 export function OneDrivePersonalImportPanel({
- onImport,selectionKey
-}:{onImport:(buffer:ArrayBuffer,file:FileInfo)=>MergeCounts;selectionKey:string}){
+ onImport,selectionKey,autoStartAuthorization=false
+}:{onImport:(buffer:ArrayBuffer,file:FileInfo)=>MergeCounts;
+  selectionKey:string;autoStartAuthorization?:boolean}){
  const native=bridge();
  const [status,setStatus]=useState<State|null>(null);
  const [clientId,setClientId]=useState('');
@@ -42,6 +43,7 @@ export function OneDrivePersonalImportPanel({
  const [message,setMessage]=useState('');
  const [auto,setAuto]=useState(()=>localStorage.getItem(AUTO_KEY)==='true');
  const alive=useRef(true),working=useRef(false);
+ const autoStarted=useRef(false),autoListed=useRef(false);
  const cursor=useMemo(()=>getCursor(),[status?.selected?.id,message]);
  const currentFile=files.find(f=>f.id===status?.selected?.id);
  useEffect(()=>{
@@ -61,6 +63,11 @@ export function OneDrivePersonalImportPanel({
   }catch(e){if(alive.current)setMessage('تعذر جلب قائمة الملفات: '+safeError(e));}
   finally{if(alive.current)setBusy(false);}
  },[native,search]);
+ useEffect(()=>{
+  if(!autoStartAuthorization||!status?.authorizationSaved||autoListed.current)return;
+  autoListed.current=true;
+  void filesList();
+ },[autoStartAuthorization,status?.authorizationSaved,filesList]);
  const saveClient=async()=>{
   if(!native)return;
   setBusy(true);
@@ -80,6 +87,14 @@ export function OneDrivePersonalImportPanel({
   }catch(e){setMessage('تعذّر بدء الموافقة: '+safeError(e));}
   finally{setBusy(false);}
  };
+ useEffect(()=>{
+  // The fallback opens Microsoft's own sign-in UI on a configured desktop.
+  // Never opens a fake in-app password form.
+  if(!autoStartAuthorization||!native||!status?.configured||
+    !status.secureAvailable||status.authorizationSaved||autoStarted.current)return;
+  autoStarted.current=true;
+  void login();
+ },[autoStartAuthorization,native,status?.configured,status?.secureAvailable,status?.authorizationSaved]);
  useEffect(()=>{
   if(!auth||!native)return;
   let active=true,running=false;
@@ -184,17 +199,23 @@ export function OneDrivePersonalImportPanel({
     <p className="rounded-lg border border-rose-200 bg-rose-50 p-2 text-rose-800 text-xs">
       لا يتوفر تشفير رموز الدخول في ويندوز على هذا الجهاز؛ تعذّر الربط الآمن.
     </p>}
-   {!status?.configured&&<div className="flex gap-2 items-center flex-wrap">
-    <label className="text-xs font-bold">معرّف تطبيق Microsoft (Client ID)</label>
+   {!status?.configured&&<div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+    <p className="text-xs text-amber-900 font-semibold">
+      شاشة الدخول الرسمية جاهزة، لكن معرّف تطبيق Microsoft العام غير مهيأ.
+      يلزم إعداد هذا المعرف مرة واحدة بواسطة مسؤول الأيهم؛ لا تُدخل كلمة المرور هنا.
+    </p>
+    <div className="flex gap-2 items-center flex-wrap">
+    <label className="text-xs font-bold">معرّف التطبيق العام (Client ID)</label>
     <input value={clientId} onChange={e=>setClientId(e.target.value)}
       className="min-w-[250px] flex-1 border rounded-lg px-2 py-1.5 bg-white font-mono text-xs"
       placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" dir="ltr"/>
     <button disabled={busy||!status?.secureAvailable} onClick={saveClient}
-      className="bg-blue-700 text-white rounded-lg px-3 py-1.5 text-xs font-bold">حفظ المعرّف</button>
+      className="bg-blue-700 text-white rounded-lg px-3 py-1.5 text-xs font-bold">حفظ معرّف التطبيق</button>
+    </div>
    </div>}
    {status?.configured&&!status.authorizationSaved&&<div className="space-y-2">
-    <p className="text-xs text-slate-700">يتطلب ربط الحساب تسجيل تطبيق عام في Microsoft Entra،
-      ثم تفعيل تدفق Public Client وصلاحية Files.Read. لا تُنشئ Client Secret.</p>
+    <p className="text-xs text-slate-700">سيُفتح موقع Microsoft الرسمي في المتصفح لتسجيل الدخول.
+      الصلاحية المطلوبة Files.Read للقراءة فقط؛ لن يحصل الأيهم على كلمة المرور.</p>
     <button disabled={busy||!status.secureAvailable} onClick={login}
       className="px-3 py-2 text-white bg-blue-700 rounded-lg text-xs font-bold">
       تسجيل الدخول إلى حساب Microsoft الشخصي

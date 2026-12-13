@@ -75,6 +75,7 @@ import { LineAttachmentsModal } from './pos/LineAttachmentsModal';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
 import { PosBottomPaymentConsole } from './pos/PosBottomPaymentConsole';
 import {OneDrivePersonalImportPanel} from './OneDrivePersonalImportPanel';
+import {requiresOneDriveSignIn} from '../services/oneDriveLinkFallback';
 import {parseExcelRowSelection,selectExcelDraftRows} from '../services/excelRowSelection';
 import {mergeOneDriveDraftRows,cleanOneDriveRegistry,recordCreatedOneDriveInvoice,ONEDRIVE_REGISTRY_KEY}
   from '../services/oneDriveDraftImport';
@@ -323,6 +324,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     };
   } | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [showOneDriveSignIn,setShowOneDriveSignIn]=useState(false);
   const [searchFilter, setSearchFilter] = useState('');
   const [collapsedDraftIds, setCollapsedDraftIds] = useState<Record<string, boolean>>({});
 
@@ -558,6 +560,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
       const selection=parseExcelRowSelection(sheetRowsSpec);
       if(native){
+        setShowOneDriveSignIn(false);
         const result=importAuthenticatedOneDrive(bytes.buffer,{
           id:data.fileId||'',name:'ملف مشاركة OneDrive',eTag:data.eTag||''
         });
@@ -574,6 +577,15 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       posSound.playSuccessBeep();
     }catch(err:any){
       const code=String(err?.message||err);
+      if(requiresOneDriveSignIn(err)){
+        // A public editing link may still reject anonymous binary downloads.
+        // Show the native Microsoft consent/file picker in the same workflow.
+        // Never try to scrape cookies or silently ask for broader permissions.
+        setShowOneDriveSignIn(true);
+        setStatusMessage({type:'info',
+          text:'لم يسمح OneDrive بقراءة الملف دون تسجيل دخول. فتحتُ خيار تسجيل الدخول الرسمي أدناه؛ بعد الموافقة اختر ملف Excel واستورد الصفوف المحددة دون تنزيل يدوي.'});
+        return;
+      }
       const message=code.includes('ONEDRIVE_SHARE_RETURNED_HTML_NOT_XLSX')
         ?'الرابط يعيد صفحة OneDrive بدل ملف Excel. تأكد من السماح بالتنزيل أو استخدم رفع الملف.'
         :code.includes('ONEDRIVE_SHARE_HTTP_403')||code.includes('ONEDRIVE_SHARE_HTTP_401')
@@ -2265,7 +2277,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                   <input
                     type="text"
                     value={sheetUrl}
-                    onChange={e => setSheetUrl(e.target.value)}
+                    onChange={e => {setSheetUrl(e.target.value);setShowOneDriveSignIn(false);}}
                     placeholder="ضع رابط مشاركة ملف الإكسل السحابي من OneDrive أو SharePoint..."
                     className="w-full pr-9 pl-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono outline-none focus:border-blue-500 focus:bg-white"
                   />
@@ -2280,6 +2292,26 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                   {isLoading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CloudDownload className="w-4 h-4" />}
                   <span>سحب ومطابقة المسودات الآن</span>
                 </button>
+              </div>
+            )}
+            {activeSourceTab==='url'&&showOneDriveSignIn&&(
+              <div className="mt-3 space-y-2 rounded-xl border border-blue-300 bg-blue-50 p-3" dir="rtl">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-blue-950">
+                    تعذرت القراءة العامة — تسجيل الدخول الرسمي إلى Microsoft
+                  </p>
+                  <button type="button" onClick={()=>setShowOneDriveSignIn(false)}
+                    className="rounded-lg border border-slate-300 px-2 py-1 text-xs text-slate-700">
+                    إخفاء شاشة الدخول
+                  </button>
+                </div>
+                <p className="text-xs text-blue-900">
+                  سيُفتح موقع Microsoft الرسمي لتسجيل الدخول. بعد الموافقة اختر
+                  الملف من حساب OneDrive، ثم استورد الصفوف المطلوبة. لا تُدخل كلمة
+                  مرور Microsoft داخل الأيهم.
+                </p>
+                <OneDrivePersonalImportPanel onImport={importAuthenticatedOneDrive}
+                  selectionKey={rowSelectionInfo.value?.key||''} autoStartAuthorization/>
               </div>
             )}
 

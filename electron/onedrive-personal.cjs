@@ -37,8 +37,9 @@ function atomicWrite(file,bytes){
  }finally{fs.rmSync(tmp,{force:true});}
 }
 class OneDrivePersonalReader {
- constructor({dir,safeStorage,fetcher=fetch}){
+ constructor({dir,safeStorage,fetcher=fetch,applicationClientId=''}){
   this.dir=dir;this.safeStorage=safeStorage;this.fetcher=fetcher;
+  this.applicationClientId=GUID.test(applicationClientId)?applicationClientId.toLowerCase():'';
   this.pending=null;this.accessToken=null;this.expiresAt=0;this.inflight=null;
  }
  configFile(){return path.join(this.dir,'onedrive-personal-config.json');}
@@ -50,15 +51,21 @@ class OneDrivePersonalReader {
  config(){
   try{
    const c=JSON.parse(fs.readFileSync(this.configFile(),'utf8'));
-   if(!GUID.test(c.clientId))return {};
+   if(!GUID.test(c.clientId))return this.applicationClientId?
+    {clientId:this.applicationClientId,selected:null,managedApp:true}:{};
    const selected=c.selected&&typeof c.selected.id==='string'&&
     /^.{1,200}\.xlsx$/i.test(c.selected.name||'')?c.selected:null;
    return {clientId:c.clientId,selected};
-  }catch{return {};}
+  }catch{
+   // Publisher-managed public application ID enables one-click Microsoft
+   // device login after an anonymous sharing link is denied.
+   return this.applicationClientId?{clientId:this.applicationClientId,selected:null,managedApp:true}:{};
+  }
  }
  state(){
   const c=this.config();
   return {configured:Boolean(c.clientId),
+   managedApp:Boolean(c.managedApp),
    authorizationSaved:Boolean(c.clientId&&fs.existsSync(this.tokenFile())),
    secureAvailable:Boolean(this.safeStorage?.isEncryptionAvailable?.()),
    selected:c.selected||null};

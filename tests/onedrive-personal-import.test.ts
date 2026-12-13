@@ -134,3 +134,20 @@ test('position-based rows do not silently overwrite prior imported drafts after 
  assert.equal(result.added,0);
  assert.equal(result.changedForReview,2);
 });
+
+test('publisher-managed public Microsoft client enables sign-in without making users enter a Client ID',async()=>{
+ const {reader,dir,calls}=setup();
+ try{
+  const managed=new OneDrivePersonalReader({
+   dir,safeStorage:store,fetcher:reader.fetcher,applicationClientId:CLIENT_ID
+  });
+  const state=managed.state();
+  assert.equal(state.configured,true);
+  assert.equal(state.managedApp,true);
+  assert.equal(state.authorizationSaved,false);
+  const code=await managed.startAuthorization();
+  assert.equal(code.verificationUri,'https://microsoft.com/devicelogin');
+  assert.ok(calls.some(x=>x.endsWith('/devicecode')));
+  assert.equal(fs.existsSync(managed.tokenFile()),false);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
