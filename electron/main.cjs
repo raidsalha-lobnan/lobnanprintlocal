@@ -11,6 +11,7 @@ const {selectPinnedStorage,openPinnedSQLite}=require('./storage.cjs');
 const {createDesktopUpdateService}=require('./update-manager.cjs');
 const {downloadDifferential}=require('./differential-update.cjs');
 const {OwnerGoogleDesktopGrant}=require('./google-drive-owner-native.cjs');
+const {OneDrivePersonalReader}=require('./onedrive-personal.cjs');
 const GOOGLE_DESKTOP_PUBLIC_CLIENT_ID=require('./owner-google-public-client.cjs');
 
 const API_ORIGIN='https://lobnan-api.shares.zrok.io';
@@ -181,6 +182,9 @@ const {savePdfToDownloads}=require('./pdf-download.cjs');
 const reportPrintWindows=new Map();
 function registerIpc(){
  let generatingReportPdf=false;
+ const oneDrivePersonal=new OneDrivePersonalReader({
+  dir:storage.profileDir,safeStorage:require('electron').safeStorage
+ });
  ipcMain.handle('lobnan:customer-display-list',event=>{
   trusted(event);
   return availableCustomerDisplays();
@@ -444,6 +448,40 @@ function registerIpc(){
   Menu.buildFromTemplate(displayMenuItems()).popup({window:mainWindow});
   return true;
  });
+ // OneDrive Personal: bounded read-only Microsoft Graph operations. OAuth
+ // refresh tokens are encrypted on this Windows profile, never exposed to React.
+ ipcMain.handle('lobnan:onedrive-personal-state',event=>{
+  trusted(event);return oneDrivePersonal.state();
+ });
+ ipcMain.handle('lobnan:onedrive-personal-configure',(event,clientId)=>{
+  trusted(event);return oneDrivePersonal.configure(clientId);
+ });
+ ipcMain.handle('lobnan:onedrive-personal-authorize',async event=>{
+  trusted(event);
+  const info=await oneDrivePersonal.startAuthorization();
+  // The user must explicitly grant Files.Read in Microsoft's own sign-in UI.
+  await shell.openExternal(info.verificationUri);
+  return info;
+ });
+ ipcMain.handle('lobnan:onedrive-personal-poll',async event=>{
+  trusted(event);return oneDrivePersonal.pollAuthorization();
+ });
+ ipcMain.handle('lobnan:onedrive-personal-files',async(event,search)=>{
+  trusted(event);return oneDrivePersonal.listFiles(search);
+ });
+ ipcMain.handle('lobnan:onedrive-personal-select',async(event,itemId)=>{
+  trusted(event);return oneDrivePersonal.selectFile(itemId);
+ });
+ ipcMain.handle('lobnan:onedrive-personal-read',async(event,options)=>{
+  trusted(event);
+  const knownEtag=typeof options?.knownEtag==='string'&&options.knownEtag.length<300?
+   options.knownEtag:'';
+  return oneDrivePersonal.readSelected({knownEtag,checkOnly:options?.checkOnly===true});
+ });
+ ipcMain.handle('lobnan:onedrive-personal-disconnect',event=>{
+  trusted(event);return oneDrivePersonal.disconnect();
+ });
+
  // Opt-in credentials are protected by the Windows user account via DPAPI.
  const credentialFile=path.join(storage.profileDir,'remembered-login.bin');
  const safeStorage=require('electron').safeStorage;

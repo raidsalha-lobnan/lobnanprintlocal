@@ -74,6 +74,9 @@ import { isSquareMeterUnit } from '../utils/unitsOfMeasure';
 import { LineAttachmentsModal } from './pos/LineAttachmentsModal';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
 import { PosBottomPaymentConsole } from './pos/PosBottomPaymentConsole';
+import {OneDrivePersonalImportPanel} from './OneDrivePersonalImportPanel';
+import {mergeOneDriveDraftRows,cleanOneDriveRegistry,recordCreatedOneDriveInvoice,ONEDRIVE_REGISTRY_KEY}
+  from '../services/oneDriveDraftImport';
 import { CustomerSpecialPricesModal } from './pos/CustomerSpecialPricesModal';
 import { posSound } from '../utils/audio';
 
@@ -293,7 +296,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   } | null>(null);
 
   // Source Selector
-  const [activeSourceTab, setActiveSourceTab] = useState<'url' | 'upload' | 'paste' | 'daily_entry'>('url');
+  const [activeSourceTab, setActiveSourceTab] = useState<'url' | 'upload' | 'paste' | 'daily_entry' | 'onedrive_personal'>(()=>
+    (globalThis as unknown as {electronAPI?:{oneDrivePersonalState?:unknown}})
+      .electronAPI?.oneDrivePersonalState?'onedrive_personal':'url');
   const [dailyImportDate, setDailyImportDate] = useState<string>(() => {
     return new Date().toISOString().split('T')[0];
   });
@@ -381,6 +386,29 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     }
     return [];
   });
+
+  // Avoid losing manual edits if a OneDrive read completes while the operator
+  // is reviewing another draft. The native connector never touches invoices.
+  const currentDraftsRef=useRef(draftInvoices);
+  useEffect(()=>{currentDraftsRef.current=draftInvoices;},[draftInvoices]);
+  const importAuthenticatedOneDrive=(buffer:ArrayBuffer,file:{id:string;name:string;eTag:string})=>{
+    const rows=parseExcelBuffer(buffer);
+    const stored=(()=>{try{return JSON.parse(localStorage.getItem(ONEDRIVE_REGISTRY_KEY)||'null');}catch{return null;}})();
+    const merged=mergeOneDriveDraftRows({
+      fileId:file.id,fileEtag:file.eTag,rows,
+      previous:currentDraftsRef.current,
+      ledger:cleanOneDriveRegistry(stored),
+      parties,inventory,treasuries
+    });
+    // Checkpoint drafts first. Even if the registry write fails, repeated
+    // import sees sourceOneDriveRowKey on the saved drafts and cannot duplicate.
+    localStorage.setItem(STORAGE_KEY_MULTI_DRAFTS,JSON.stringify(merged.drafts));
+    localStorage.setItem(ONEDRIVE_REGISTRY_KEY,JSON.stringify(merged.ledger));
+    currentDraftsRef.current=merged.drafts;
+    setDraftInvoices(merged.drafts);
+    window.dispatchEvent(new CustomEvent('accounting_drafts_updated'));
+    return merged;
+  };
 
   // Save drafts to localStorage
   useEffect(() => {
@@ -1146,6 +1174,20 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
             savedInvoice.id,
             generatedInvoiceNumber
           );
+        }
+      }
+
+      // Persist an import receipt for the locally created invoice BEFORE
+      // removing its draft. This is not proof of PostgreSQL acknowledgement.
+      if(draft.sourceOneDriveRowKey){
+        try{
+          const old=cleanOneDriveRegistry(JSON.parse(localStorage.getItem(ONEDRIVE_REGISTRY_KEY)||'null'));
+          const updated=recordCreatedOneDriveInvoice(old,draft,savedInvoice.id);
+          localStorage.setItem(ONEDRIVE_REGISTRY_KEY,JSON.stringify(updated));
+        }catch(error){
+          console.error('ONEDRIVE_POSTING_RECEIPT_NOT_SAVED',error);
+          setStatusMessage({type:'error',text:'تم إنشاء الفاتورة، لكن تعذر حفظ سجل منع تكرار صف OneDrive. لا تعتمدها مرة ثانية، وراجع رقم الفاتورة في سجل المبيعات.'});
+          return savedInvoice;
         }
       }
 
@@ -2113,6 +2155,12 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           {/* Data Import Toolbar */}
           <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-3">
             <div className="flex border-b border-slate-200 text-xs font-bold gap-4">
+              <button type="button" onClick={()=>setActiveSourceTab('onedrive_personal')}
+                className={`pb-2 flex items-center gap-1.5 border-b-2 ${activeSourceTab==='onedrive_personal'
+                  ?'border-emerald-600 text-emerald-700 font-black'
+                  :'border-transparent text-slate-500 hover:text-slate-800'}`}>
+                <CloudDownload className="w-4 h-4"/> ربط حساب OneDrive الشخصي
+              </button>
               <button
                 type="button"
                 onClick={() => setActiveSourceTab('url')}
@@ -2169,6 +2217,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
               </button>
             </div>
 
+            {activeSourceTab==='onedrive_personal'&&
+              <OneDrivePersonalImportPanel onImport={importAuthenticatedOneDrive}/>}
             {/* TAB 1: Live OneDrive URL */}
             {activeSourceTab === 'url' && (
               <div className="flex flex-col sm:flex-row items-center gap-2 pt-1">
