@@ -67,7 +67,7 @@ jobs:
       - name: Install local two-profile browser simulation tooling (no Electron or production access)
         run: npm install --ignore-scripts --no-audit --no-fund
       - name: Test TWO isolated browser profiles on ONE CI computer against isolated PostgreSQL
-        run: node --import tsx --test tests/phase5-one-machine-postgres.integration.test.ts
+        run: node --import tsx --test tests/phase5-one-machine-postgres.integration.ts
       - name: Verify accounting SQL audit exceptions against isolated PostgreSQL fixtures
         run: node --test tests/accounting-audit-sql-fixtures.integration.test.mjs
         working-directory: local-server
