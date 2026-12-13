@@ -1,0 +1,79 @@
+name: Central operations Windows staging (no publication)
+
+# Validate a proposed shared-command refactor on Windows without triggering
+# the main-only installer publication and desktop auto-update workflow.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/business/**'
+      - 'src/data/**'
+      - 'src/sync-next/boot.ts'
+      - 'src/sync-next/repository.ts'
+      - 'src/sync-next/localDb.ts'
+      - 'src/context/AccountingContext.tsx'
+      - 'tests/business-command-bus*.test.ts'
+      - 'tests/central-ui-data-boundary.test.ts'
+      - 'tests/sync-traffic-guard.test.ts'
+      - '.github/workflows/central-operations-windows-staging.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: central-operations-windows-staging-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-windows:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: TypeScript safety
+        run: npm run lint
+      - name: Business command and financial regressions
+        run: >-
+          node --import tsx --test
+          tests/business-command-bus.test.ts
+          tests/business-command-bus-parity.test.ts
+          tests/central-ui-data-boundary.test.ts
+          tests/sync-traffic-guard.test.ts
+          tests/central-data-source-runtime.test.ts
+          tests/local-repository-writer.test.ts
+          tests/all-entity-durable-sync.test.ts
+          tests/accountingContextProviderContract.test.ts
+          tests/automatic-sync-recovery.test.ts
+      - name: Windows SQLite and offline restart regressions
+        run: >-
+          node --import tsx --test
+          tests/desktop-sqlite-mirror.test.ts
+          tests/offline-auth-sqlite.test.ts
+          tests/offline-login-transport.test.ts
+          tests/pos-attempt-indexeddb.test.ts
+      - name: Native desktop storage and updater behavior
+        run: node --test tests/desktop-storage.test.cjs tests/desktop-auto-update.test.cjs
+      - name: Build Windows desktop installer (do not publish)
+        run: npm run build:exe
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          VITE_SYNC_LOGIN_MODE: 'users'
+          VITE_SYNC_BACKEND: 'local-postgres'
+          VITE_PUBLIC_SYNC_API_URL: 'https://lobnan-api.shares.zrok.io'
+      - name: Verify local SQLite and packaged desktop assets
+        shell: pwsh
+        run: |
+          node scripts/check-packaged-sqlite.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'SQLITE_PERSISTENCE_CHECK_FAILED' }
+          node scripts/verify-packaged-frontend.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'WINDOWS_FRONTEND_INTEGRITY_FAILED' }
+
+# Intentionally no GitHub Release, update-manifest publication, deployment,
+# persistent application mutation or production server request in this workflow.
