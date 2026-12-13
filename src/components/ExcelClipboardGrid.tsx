@@ -19,7 +19,7 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
   const [message,setMessage]=useState('');
   const rows=useMemo(()=>Array.from({length:dimensions.rows},(_,i)=>i),[dimensions.rows]);
   const cols=useMemo(()=>Array.from({length:dimensions.cols},(_,i)=>i),[dimensions.cols]);
-  const populated=Object.values(cells).some(s=>s.trim());
+  const populated=Object.values(cells).some(s=>String(s).trim());
   const focusCell=(r:number,c:number)=>{
     const nextR=Math.max(0,Math.min(MAX_ROWS-1,r));
     const nextC=Math.max(0,Math.min(MAX_COLS-1,c));
