@@ -86,3 +86,16 @@ test('linked, discounted, FX, pre-reversed and evidence-missing vouchers need ma
  assert.throws(()=>planStandaloneVoucherReversal(prepare(receipt,
    {reason:'hi'})),/VOUCHER_REVERSAL_AUDIT/);
 });
+
+test('workshop receipt reversal requires separate server-verified provenance',()=>{
+ const tagged={...receipt,workshopOrderId:'job-workshop-1',
+   workshopAdvanceVersion:1};
+ assert.throws(()=>planStandaloneVoucherReversal(prepare(tagged)),
+  /VOUCHER_REVERSAL_SPECIAL_SETTLEMENT_REVIEW_REQUIRED/);
+ const plan=planStandaloneVoucherReversal({
+  ...prepare(tagged),verifiedWorkshopAdvance:true
+ });
+ assert.equal(plan.changes.find(c=>c.entity==='vouchers').value.status,'reversed');
+ assert.equal(plan.changes.filter(c=>c.entity==='journalEntries').length,1);
+ assert.equal(plan.changes.filter(c=>c.entity==='treasuries').length,1);
+});
