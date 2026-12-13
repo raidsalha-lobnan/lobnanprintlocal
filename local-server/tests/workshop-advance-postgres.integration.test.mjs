@@ -24,7 +24,7 @@ test('REAL PostgreSQL: tagged cash advance proves the standalone workshop identi
   await push('seed-workshop-accounts',[
    rec('parties','party-ci',{id:'party-ci',name:'Customer',
      type:'customer',code:'CUST-0099',balance:0,openingBalance:0}),
-   rec('treasuries','treasury-ci',{id:'treasury-ci',accountCode:'CASH-1101',
+   rec('treasuries','treasury-cash-main',{id:'treasury-cash-main',accountCode:'CASH-1101',
      name:'Main cash',type:'cash_box',isDefault:true,status:'active',
      currency:'ILS',balance:0,currencyBalances:{ILS:0},transactions:[]}),
    rec('accounts','a1101',{id:'a1101',code:'1101',type:'asset',name:'Cash',balance:0}),
@@ -56,8 +56,8 @@ test('REAL PostgreSQL: tagged cash advance proves the standalone workshop identi
   assert.equal(find(rows,'parties','party-ci').value.balance,-30);
   assert.equal(find(rows,'accounts','a1101').value.balance,30);
   assert.equal(find(rows,'accounts','a1201').value.balance,-30);
-  assert.equal(find(rows,'treasuries','treasury-ci').value.balance,30);
-  assert.equal(find(rows,'treasuries','treasury-ci').value.transactions.length,1);
+  assert.equal(find(rows,'treasuries','treasury-cash-main').value.balance,30);
+  assert.equal(find(rows,'treasuries','treasury-cash-main').value.transactions.length,1);
   assert.equal(find(rows,'printOrders',jobId).value.depositPaid,0);
   assert.equal(rows.filter(x=>x.entity==='invoices').length,0,
    'advance must NOT create or post a sales invoice');
