@@ -25,6 +25,7 @@ import {TelegramServerReportWorker} from './telegram-report-worker.mjs';
 import {ensureTelegramReportSchema} from './telegram-report-schema.mjs';
 import {InputError} from './sync-domain.mjs';
 import {stageSyncPart,commitSyncParts} from './chunked-sync-ingest.mjs';
+import {decodeGzipSyncPushBody} from './sync-gzip-push.mjs';
 import {listHeldPosInvoices,storeHeldPosInvoice,deleteHeldPosInvoice} from './held-pos-invoices.mjs';
 import {UserAuth,stripUserSecrets} from './user-auth.mjs';
 import {RemoteBarcodeRelay} from './barcode-remote-relay.mjs';
@@ -176,13 +177,22 @@ function failedLogin(key){
   if(authAttempts.size>20000)authAttempts.clear();
 }
 async function parseBody(req,maxBytes){
+  const encoding=String(req.headers['content-encoding']||'identity').trim().toLowerCase();
+  if(encoding!=='identity'&&encoding!=='gzip')
+    throw new InputError('SYNC_CONTENT_ENCODING_UNSUPPORTED',415);
+  if(encoding==='gzip'&&
+     (req.method!=='POST'||new URL(req.url||'/', 'http://localhost').pathname!=='/api/v1/push'))
+    throw new InputError('SYNC_GZIP_ROUTE_NOT_SUPPORTED',415);
   let bytes=0;const chunks=[];
   for await (const chunk of req){
     bytes+=chunk.length;
     if(bytes>maxBytes)throw new InputError('PAYLOAD_TOO_LARGE',413);
     chunks.push(chunk);
   }
-  try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}
+  const wire=Buffer.concat(chunks);
+  if(encoding==='gzip')return decodeGzipSyncPushBody(wire,maxBytes,req.method,
+    new URL(req.url||'/', 'http://localhost').pathname);
+  try{return JSON.parse(wire.toString('utf8'));}
   catch{throw new InputError('INVALID_JSON',400);}
 }
 function safeSnapshot(snapshot,access){
@@ -201,11 +211,11 @@ function safeEvent(event,access){
 }
 
 const safeEq=(a,b)=>{const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length && crypto.timingSafeEqual(x,y);};
-function json(res,status,data,origin){const body=JSON.stringify(data);res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','access-control-allow-origin':origin||'','vary':'Origin','access-control-allow-headers':'Authorization, Content-Type, skip_zrok_interstitial','access-control-allow-methods':'GET, POST, DELETE, OPTIONS','content-length':Buffer.byteLength(body)});res.end(body);}
+function json(res,status,data,origin){const body=JSON.stringify(data);res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','access-control-allow-origin':origin||'','vary':'Origin','access-control-allow-headers':'Authorization, Content-Type, Content-Encoding, skip_zrok_interstitial','access-control-allow-methods':'GET, POST, DELETE, OPTIONS','content-length':Buffer.byteLength(body)});res.end(body);}
 const srv=http.createServer(async(req,res)=>{
   const origin=req.headers.origin;
   const cors=origin&&allowedOrigins.has(origin)?origin:undefined;
-  if(req.method==='OPTIONS'){res.writeHead(cors?204:403,cors?{'access-control-allow-origin':cors,'access-control-allow-headers':'Authorization, Content-Type, skip_zrok_interstitial','access-control-allow-methods':'GET,POST,DELETE,OPTIONS'}:{});res.end();return;}
+  if(req.method==='OPTIONS'){res.writeHead(cors?204:403,cors?{'access-control-allow-origin':cors,'access-control-allow-headers':'Authorization, Content-Type, Content-Encoding, skip_zrok_interstitial','access-control-allow-methods':'GET,POST,DELETE,OPTIONS'}:{});res.end();return;}
   if(origin && !cors) {json(res,403,{code:'ORIGIN_NOT_ALLOWED'});return;}
   // Origin-side signature validation means a publicly misconfigured Tunnel
   // cannot leak data solely by adding an untrusted request header.
@@ -295,7 +305,7 @@ const srv=http.createServer(async(req,res)=>{
         if(ping.rows?.[0]?.ready===1)database='connected';
       }catch(error){console.warn('SYNC_HEALTH_DATABASE_UNAVAILABLE',String(error));}
       return json(res,200,{ok:true,workspace,database,authMode:STRICT_AUTH?'users':'legacy',
-        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true}},cors);
+        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,gzipPushV1:true,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true}},cors);
     }
     const bearer=(req.headers.authorization||'').replace(/^Bearer /i,'');
     if(barcodeDeviceRequest){
