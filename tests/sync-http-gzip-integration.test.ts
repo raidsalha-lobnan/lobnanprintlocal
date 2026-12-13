@@ -19,11 +19,11 @@ function fixture(note:string):SyncCommand{
   };
 }
 type Sample={encoding:string;wireBytes:number;jsonBytes:number;id:string;original:unknown};
-type Stats={requests:Sample[];posts:number;receipts:Map<string,unknown>};
-async function mockSyncServer(gzipPushV1:boolean,dropFirstAck=false):Promise<{
+type Stats={requests:Sample[];attemptEncodings:string[];healthRequests:number;posts:number;receipts:Map<string,unknown>};
+async function mockSyncServer(gzipPushV1:boolean,dropFirstAck=false,rejectFirstGzip=false):Promise<{
   url:string;stats:Stats;close:()=>Promise<void>;
 }>{
-  const stats:Stats={requests:[],posts:0,receipts:new Map()};
+  const stats:Stats={requests:[],attemptEncodings:[],healthRequests:0,posts:0,receipts:new Map()};
   const server:Server=createServer((req,res)=>{
     void (async()=>{
       const route=new URL(req.url||'/', 'http://127.0.0.1').pathname;
@@ -32,6 +32,7 @@ async function mockSyncServer(gzipPushV1:boolean,dropFirstAck=false):Promise<{
         res.end(JSON.stringify(data));
       };
       if(req.method==='GET'&&route==='/api/v1/health'){
+        stats.healthRequests++;
         reply(200,{ok:true,features:gzipPushV1?{gzipPushV1:true}:{}});
         return;
       }
@@ -43,7 +44,8 @@ async function mockSyncServer(gzipPushV1:boolean,dropFirstAck=false):Promise<{
       for await(const chunk of req)chunks.push(Buffer.from(chunk));
       const wire=Buffer.concat(chunks);
       const encoding=String(req.headers['content-encoding']||'identity');
-      if(encoding==='gzip'&&!gzipPushV1){
+      stats.attemptEncodings.push(encoding);
+      if(encoding==='gzip'&&(!gzipPushV1 || (rejectFirstGzip&&stats.attemptEncodings.length===1))){
         reply(415,{code:'SYNC_GZIP_UNSUPPORTED'});
         return;
       }
@@ -122,6 +124,7 @@ test('real loopback HTTP: an ordinary small command remains uncompressed without
     await transport(server.url).push(cmd);
     assert.equal(server.stats.requests[0].encoding,'identity');
     assert.equal(server.stats.requests[0].wireBytes,Buffer.byteLength(JSON.stringify(cmd)));
+    assert.equal(server.stats.healthRequests,0);
   }finally{await server.close();}
 });
 
@@ -151,5 +154,18 @@ test('real loopback HTTP: base64-like image data is measured without assuming 94
     console.log('SYNC_HTTP_IMAGE_FIXTURE json_bytes='+sent.jsonBytes+
       ' wire_bytes='+sent.wireBytes+
       ' saving_percent='+(100*(1-sent.wireBytes/sent.jsonBytes)).toFixed(2));
+  }finally{await server.close();}
+});
+
+test('real loopback HTTP: a rolling deployment can reject gzip, then accept SAME raw command',async()=>{
+  const server=await mockSyncServer(true,false,true);
+  try{
+    const cmd=fixture('Print order '.repeat(7000));
+    const receipt=await transport(server.url).push(cmd);
+    assert.equal(receipt.commandId,cmd.id);
+    assert.equal(server.stats.posts,1);
+    assert.deepEqual(server.stats.attemptEncodings,['gzip','identity']);
+    assert.equal(server.stats.requests.length,1);
+    assert.deepEqual(server.stats.requests[0].original,cmd);
   }finally{await server.close();}
 });
