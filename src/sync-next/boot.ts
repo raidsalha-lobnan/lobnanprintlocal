@@ -1,11 +1,11 @@
 import {registerLocalRepositoryWriter} from '../services/localRepositoryWrites';
 import {createCanonicalDataRuntime} from '../data/dataRuntime';
-import type {EntityName} from './types';
+import type {EntityName,JsonObject} from './types';
 import {secureLoginEnabled,getCurrentSessionActorId} from '../services/secureAuth';
 
 /** New database is intentionally isolated from historical old cloud IndexedDB queues. */
 export async function createUnifiedDataLayer(workspaceId:string){
-  const {local,remote,coordinator,repository}=createCanonicalDataRuntime(workspaceId);
+  const {local,remote,coordinator,repository,commandBus}=createCanonicalDataRuntime(workspaceId);
   // Best-effort protection against browser quota eviction. This does not
   // override private-mode deletion or explicit clearing of site storage.
   if(typeof navigator!=='undefined' && navigator.storage?.persist){
@@ -25,16 +25,18 @@ export async function createUnifiedDataLayer(workspaceId:string){
     if(segments.length!==2)return false;
     const entity=segments[0]==='journals'?'journalEntries':segments[0];
     if(!supported.has(entity))return false;
-    if(entity==='cheques')throw new Error('CHEQUE_SNAPSHOTS_ARE_SERVER_OWNED');
-    if(secureLoginEnabled() && (entity==='users'||entity==='roles'))
-      throw new Error('USER_AND_ROLE_MANAGEMENT_REQUIRES_SERVER_ADMIN_API');
     const id=segments[1];
     if(!id)throw new Error('Missing stable record identity');
-    if(operation==='delete') await repository.tombstone(entity as EntityName,id);
-    else {
+    // Existing legacy UI writes now enter the shared business command boundary.
+    // The bus saves locally first; the coordinator handles server approval later.
+    if(operation==='delete') {
+      await commandBus.execute({type:'record.delete',entity:entity as EntityName,id});
+    } else {
       if(!payload||typeof payload!=='object'||Array.isArray(payload))throw new Error('Invalid payload');
-      const previous=options?.merge?(await repository.all(entity as EntityName)).find(r=>r.id===id)?.value:null;
-      await repository.put(entity as EntityName,id,{...(previous||{}),...payload,id});
+      await commandBus.execute({
+        type:'record.save',entity:entity as EntityName,id,
+        value:payload as JsonObject,merge:options?.merge
+      });
     }
     return true;
   });
@@ -135,7 +137,7 @@ export async function createUnifiedDataLayer(workspaceId:string){
     console.error('Local server initialization failed; no hidden legacy cloud fallback',error);
     throw error;
   }
-  return {repository,coordinator,local,stop:()=>{
+  return {repository,commandBus,coordinator,local,stop:()=>{
     stopped=true;
     unregister();
     coordinator.stop();

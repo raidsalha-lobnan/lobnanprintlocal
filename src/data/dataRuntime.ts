@@ -3,6 +3,8 @@ import {LocalSyncDb} from '../sync-next/localDb';
 import {LocalHttpSyncTransport} from '../sync-next/httpTransport';
 import {SyncCoordinator} from '../sync-next/coordinator';
 import {UnifiedRepository} from '../sync-next/repository';
+import {BusinessCommandBus} from '../business/businessCommandBus';
+import {secureLoginEnabled} from '../services/secureAuth';
 
 /**
  * The ONLY production composition root for local cache + transport +
@@ -20,5 +22,7 @@ export function createCanonicalDataRuntime(workspaceId:string){
   const remote=new LocalHttpSyncTransport(source.url,source.token,workspaceId);
   const coordinator=new SyncCoordinator(local,remote,workspaceId);
   const repository=new UnifiedRepository(local,coordinator);
-  return {source,local,remote,coordinator,repository};
+  // One command entry point, using the same durable repository and coordinator.
+  const commandBus=new BusinessCommandBus(repository,secureLoginEnabled);
+  return {source,local,remote,coordinator,repository,commandBus};
 }
