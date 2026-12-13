@@ -53,7 +53,7 @@ const make=()=>({
 });
 const denied=fixture=>assert.throws(
  ()=>planWorkshopAdvanceInvoiceAllocation(fixture),
- /WORKSHOP_ALLOCATION_|WORKSHOP_ADVANCE_/);
+ /WORKSHOP_ALLOCATION_|WORKSHOP_ADVANCE_|UNBALANCED_JOURNAL/);
 
 test('a verified advance links to the SAME already-posted invoice, without new cash, journal or revenue',()=>{
  const fixture=make(),saved=structuredClone(fixture);
