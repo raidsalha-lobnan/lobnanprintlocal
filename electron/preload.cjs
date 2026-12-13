@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('electronAPI',{
  startDriveReconnect:(token,email)=>ipcRenderer.invoke('lobnan:drive-reconnect-start',token,email),
  googleOwnerDriveCapability:()=>ipcRenderer.invoke('lobnan:google-owner-direct-capability'),
  googleOwnerDriveToken:(interactive)=>ipcRenderer.invoke('lobnan:google-owner-direct-token',interactive),
+ oneDrivePublicExcel:(url)=>ipcRenderer.invoke('lobnan:onedrive-public-excel',url),
  oneDrivePersonalState:()=>ipcRenderer.invoke('lobnan:onedrive-personal-state'),
  oneDrivePersonalConfigure:(clientId)=>ipcRenderer.invoke('lobnan:onedrive-personal-configure',clientId),
  oneDrivePersonalAuthorize:()=>ipcRenderer.invoke('lobnan:onedrive-personal-authorize'),
