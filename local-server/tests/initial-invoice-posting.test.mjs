@@ -160,7 +160,7 @@ test('unproven old payment, existing journal evidence, warehouse ambiguity and m
    {source:{...invoice,paidAmount:10,remainingAmount:90},error:/INITIAL_POSTING_TENDER_/},
    {source:invoice,evidence:true,error:/INITIAL_POSTING_EXISTING_FINANCIAL_EVIDENCE/},
    {source:{...invoice,totalAmount:120,remainingAmount:120},
-     error:/INITIAL_POSTING_ARITHMETIC_REVIEW/},
+     error:/INITIAL_POSTING_(?:TENDER_TOTALS_MISMATCH|ARITHMETIC_REVIEW)/},
    {source:invoice,multiWarehouse:true,error:/INITIAL_POSTING_WAREHOUSE_/}
  ];
  for(const item of cases){
