@@ -454,7 +454,7 @@ interface AccountingContextType {
     id: string,
     updates: Partial<Invoice>,
     statusMeta?: { notes?: string; userName?: string; userId?: string }
-  ) => void;
+  ) => Promise<boolean>;
   deleteInvoice: (id: string, reason?: string) => Promise<boolean>;
   deleteAllSalesInvoicesAndRelatedData: (options?: DeleteAllSalesInvoicesOptions) => DeleteAllSalesInvoicesResult;
   resetInvoicesAndKeepTreasury1101: () => { success: boolean; message: string };
@@ -6685,33 +6685,37 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     );
   };
 
-  const updateInvoice = (
+  const updateInvoice = async (
     id: string,
     updates: Partial<Invoice>,
     statusMeta?: { notes?: string; userName?: string; userId?: string }
-  ) => {
+  ):Promise<boolean> => {
     // The secured program does NOT post, renumber or change stock from React.
     // All edits go through the same durable business operation boundary.
     // The repository subscription refreshes the UI only after local durability.
     if(secureLoginEnabled()){
       const operations=operationsRef.current;
       if(!operations){
-        alert('مركز العمليات غير جاهز، لم يتم تعديل الفاتورة.');return;
+        alert('مركز العمليات غير جاهز، لم يتم تعديل الفاتورة.');return false;
       }
-      void operations.updateInvoiceWorkflow(id,updates,{
-        userId:statusMeta?.userId||currentUser?.id,
-        userName:statusMeta?.userName||currentUser?.fullName||currentUser?.username,
-        notes:statusMeta?.notes
-      }).catch(error=>{
+      try{
+        await operations.updateInvoiceWorkflow(id,updates,{
+          userId:statusMeta?.userId||currentUser?.id,
+          userName:statusMeta?.userName||currentUser?.fullName||currentUser?.username,
+          notes:statusMeta?.notes
+        });
+        // A locally durable operation is not yet a cloud acknowledgement.
+        return true;
+      }catch(error){
         console.warn('CENTRAL_INVOICE_WORKFLOW_REJECTED',error);
         alert('لم يتم حفظ تعديل الفاتورة: '+String(error instanceof Error?error.message:error)+
           '. احتفظ بتعديلاتك وراجع حالة المزامنة.');
-      });
-      return;
+        return false;
+      }
     }
     const oldInv = invoices.find(inv => inv.id === id);
     if(oldInv&&updates.workflowStatus&&((oldInv.workflowStatus==='quotation')!==(updates.workflowStatus==='quotation'))){
-      alert('تغيير عرض السعر إلى فاتورة أو العكس يحتاج عملية اعتماد مستقلة.');return;
+      alert('تغيير عرض السعر إلى فاتورة أو العكس يحتاج عملية اعتماد مستقلة.');return false;
     }
     if (oldInv) {
       const updatedInv = { ...oldInv, ...updates };
@@ -6947,6 +6951,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         });
       }
     }, 100);
+    return true;
   };
 
   const invoiceDeletionInFlight = React.useRef(new Set<string>());
