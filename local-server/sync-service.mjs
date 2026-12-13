@@ -44,6 +44,38 @@ import {assertPrintOrderAccountingIsolation} from './print-order-accounting-guar
 import {claimPrintOrderNumber} from './print-order-numbering.mjs';
 import {assertNoLegacyStockResurrection} from './legacy-stock-history-guard.mjs';
 function parseRows(rows) { return rows.map(r=>({key:r.entity+'\u001f'+r.record_id,entity:r.entity,id:r.record_id,version:Number(r.version),value:r.value})); }
+// Financial allocation is exclusively server-authorized and has NO new
+// journal, treasury, party, inventory or revenue effects. Only these precise
+// document links/settlement counters may change; an old device cannot forge
+// an identical-looking trusted command through public /push.
+const workshopAllocationFields={
+ vouchers:['referenceInvoiceId','workshopAdvanceAllocationId',
+   'workshopAdvanceAllocationProof','workshopAdvanceAppliedAt'],
+ printOrders:['associatedInvoiceId','workshopAdvanceAllocationId'],
+ invoices:['paidAmount','basePaidAmount','receiptVoucherTotalBase',
+   'remainingAmount','baseRemainingAmount','status','paymentStatus',
+   'workshopAdvanceVoucherId','workshopAdvanceAllocationId']
+};
+const verifiedWorkshopAllocationDelta=(entity,id,before,after,scope)=>{
+ if(!scope?.approved||!before||!after||typeof after!=='object')return false;
+ const expected={vouchers:scope.voucherId,printOrders:scope.orderId,
+  invoices:scope.invoiceId}[entity];
+ if(!expected||id!==expected||before.id!==id||after.id!==id)return false;
+ const strip=v=>Object.fromEntries(Object.entries(v).filter(
+  ([key])=>!workshopAllocationFields[entity].includes(key)));
+ if(!isDeepStrictEqual(strip(before),strip(after)))return false;
+ if(entity==='vouchers')return before.workshopAdvanceVersion===1&&
+   !before.referenceInvoiceId&&after.referenceInvoiceId===scope.invoiceId&&
+   after.workshopAdvanceAllocationId===scope.commandId&&
+   after.workshopAdvanceAllocationProof===scope.proof&&
+   typeof after.workshopAdvanceAppliedAt==='string';
+ if(entity==='printOrders')return !before.associatedInvoiceId&&
+   after.associatedInvoiceId===scope.invoiceId&&
+   after.workshopAdvanceAllocationId===scope.commandId;
+ return after.workshopAdvanceVoucherId===scope.voucherId&&
+   after.workshopAdvanceAllocationId===scope.commandId;
+};
+
 export class SyncService {
   constructor(pool) {this.pool=pool;}
   async withTx(fn, isolation='READ COMMITTED') {
@@ -111,7 +143,7 @@ export class SyncService {
   }
   // Internal only: must be called inside an open PostgreSQL transaction.
   async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null,trustedCashierRevision=null,trustedMiniSale=false,trustedCashPartySeed=false,authorizedInitialPostingId=null,authorizedVoucherReversalId=null,
-    authorizedVoucherReversalInvoiceId=null) {
+    authorizedVoucherReversalInvoiceId=null,authorizedWorkshopAllocation=null) {
     validateCommand(command,workspace,trustedInvoiceDeletion);
     if(authorizedInitialPostingId!==null &&
        (authorizedRevisionInvoiceId!==authorizedInitialPostingId||
@@ -125,6 +157,18 @@ export class SyncService {
           c.value?.status==='reversed'&&
           c.value?.reversalCommandId===command.id)))
       throw new InputError('VOUCHER_REVERSAL_LINKED_INVOICE_SERVER_ONLY',403);
+    if(authorizedWorkshopAllocation!==null){
+      const s=authorizedWorkshopAllocation;
+      const expected={vouchers:s.voucherId,printOrders:s.orderId,
+        invoices:s.invoiceId};
+      if(s.approved!==true||s.actorId!==actorId||s.commandId!==command.id||
+         !/^[a-f0-9]{64}$/.test(String(s.proof||''))||
+         command.changes.length!==3||
+         Object.keys(expected).some(entity=>!command.changes.some(
+           c=>c.entity===entity&&c.id===expected[entity]))||
+         command.changes.some(c=>expected[c.entity]!==c.id))
+        throw new InputError('WORKSHOP_ALLOCATION_TRUST_SCOPE_INVALID',403);
+    }
     validateAtomicInvoicePosting(command,authorizedInitialPostingId);
     if(command.miniSaleSettlement===true&&trustedMiniSale!==true)throw new InputError('MINI_SALE_SETTLEMENT_REQUIRES_SERVER',403);
     const internalReceipt=c=>c?.entity==='vouchers'&&((trustedMiniSale===true&&command.miniSaleSettlement===true&&invoiceVoucherOrigin(c.value)==='sale'&&c.value.relatedDocId===command.atomicInvoiceId)||(authorizedRevisionInvoiceId&&invoiceVoucherOrigin(c.value)==='revision'&&c.value.relatedDocId===authorizedRevisionInvoiceId));
