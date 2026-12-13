@@ -40,7 +40,7 @@ export type LocallySavedCommand = Readonly<{
   state:'saved-locally';
 }>;
 
-type RecordRepository = Pick<UnifiedRepository,'getVisibleByIds'|'put'|'tombstone'|'hasUnresolvedRecordWrites'>;
+type RecordRepository = Pick<UnifiedRepository,'getVisibleByIds'|'put'|'tombstone'>;
 
 export class BusinessCommandBus {
   constructor(
@@ -63,13 +63,14 @@ export class BusinessCommandBus {
       const id=command.invoiceId;
       if(typeof id!=='string'||!id||/[\\/\u001f]/.test(id))
         throw new Error('BUSINESS_COMMAND_INVALID_RECORD_ID');
-      if(await this.repository.hasUnresolvedRecordWrites('invoices',id))
-        throw new Error('INVOICE_HAS_PENDING_LOCAL_CHANGES_REVIEW_FIRST');
+      // The exact-ID local projection already includes pending operations;
+      // do not read the entire outbox twice for the same workflow update.
       const previous=(await this.repository.getVisibleByIds([
         {entity:'invoices',id}
       ]))[recordKey('invoices',id)];
-      if(!previous?.value||previous.pending||previous.version<1||
-         previous.value.id!==id)
+      if(previous?.pending)
+        throw new Error('INVOICE_HAS_PENDING_LOCAL_CHANGES_REVIEW_FIRST');
+      if(!previous?.value||previous.version<1||previous.value.id!==id)
         throw new Error('INVOICE_CONFIRMED_BASELINE_REQUIRED');
       const original=previous.value as unknown as Invoice;
       const next=buildCentralInvoiceWorkflowEdit(original,command.updates,
