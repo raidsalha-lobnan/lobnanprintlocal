@@ -551,22 +551,23 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   // Check if opened from Daily Entry Sheet to directly enter dedicated_invoice mode
   useEffect(() => {
     try {
-      const shouldOpenDedicated = localStorage.getItem('accounting_drafts_open_dedicated');
-      if (shouldOpenDedicated === 'true') {
-        localStorage.removeItem('accounting_drafts_open_dedicated');
-        const targetIdx = parseInt(localStorage.getItem('accounting_drafts_active_index') || '0', 10);
-        localStorage.removeItem('accounting_drafts_active_index');
-        
-        // Reload latest drafts from storage to ensure we have the freshly transferred daily entry drafts
-        const saved = localStorage.getItem(STORAGE_KEY_MULTI_DRAFTS);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setDraftInvoices(parsed);
+      const shouldOpenDedicated=readExcelPreference('accounting_drafts_open_dedicated');
+      if(shouldOpenDedicated==='true'){
+        writeExcelPreference('accounting_drafts_open_dedicated','false');
+        const targetIdx=parseInt(readExcelPreference('accounting_drafts_active_index','0'),10);
+        writeExcelPreference('accounting_drafts_active_index','0');
+        // In desktop mode the native vault is authoritative; loading old
+        // LocalStorage here could resurrect approved invoices after quota
+        // failures and replace newly transferred daily-entry drafts.
+        if(!nativeVault){
+          const saved=localStorage.getItem(STORAGE_KEY_MULTI_DRAFTS);
+          if(saved){
+            const parsed=JSON.parse(saved);
+            if(Array.isArray(parsed)&&parsed.length>0)setDraftInvoices(parsed);
           }
         }
         setViewMode('dedicated_invoice');
-        setActiveDraftIndex(isNaN(targetIdx) ? 0 : targetIdx);
+        setActiveDraftIndex(isNaN(targetIdx)?0:targetIdx);
       }
     } catch (err) {
       console.warn('Dedicated mode check error:', err);
