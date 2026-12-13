@@ -17,6 +17,7 @@ const receiptContextCapabilities=new Map<string,boolean>();
 export {URL_KEY,TOKEN_KEY,WORKSPACE_KEY,getLocalSyncConfig} from '../data/activeDataSource';
 export class LocalHttpSyncTransport implements SyncTransport {
   private stopped=false;
+  private gzipPushCapability:Promise<boolean>|null=null;
   constructor(private url:string, private token:string, private workspaceId:string){}
   private async request<T>(path:string, options:RequestInit={}):Promise<T> {
     const response=await fetchWithSyncDeadline(`${this.url}/api/v1/${path}`,{
@@ -140,6 +141,27 @@ export class LocalHttpSyncTransport implements SyncTransport {
     const state=await this.request<{ok?:boolean;features?:{pushChunksV1?:boolean}}>('health');
     return state.ok===true&&state.features?.pushChunksV1===true;
   }
+  private supportsGzipPush():Promise<boolean>{
+    // Negotiation is per transport instance, not persisted across server changes.
+    if(!this.gzipPushCapability){
+      this.gzipPushCapability=this.request<{ok?:boolean;features?:{gzipPushV1?:boolean}}>('health')
+        .then(state=>state.ok===true&&state.features?.gzipPushV1===true)
+        .catch(()=>false);
+    }
+    return this.gzipPushCapability;
+  }
+  private async gzipPushBody(raw:string):Promise<Blob|null>{
+    if(typeof CompressionStream!=='function')return null;
+    if(!(await this.supportsGzipPush()))return null;
+    try{
+      const compressed=await new Response(
+        new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip'))
+      ).blob();
+      // Leave small or incompressible bodies on the original proven path.
+      if(compressed.size>=new TextEncoder().encode(raw).length*0.9)return null;
+      return compressed;
+    }catch{return null;}
+  }
   private async pushChunked(cmd:SyncCommand,raw:string):Promise<CommitReceipt>{
     const bytes=new TextEncoder().encode(raw);
     const partBytes=192*1024;
@@ -211,17 +233,36 @@ export class LocalHttpSyncTransport implements SyncTransport {
         throw new Error('SYNC_HTTP_413_CHUNKED_SERVER_UPDATE_REQUIRED: يحتاج خادم PostgreSQL المحلي إلى تحديث خدمة المزامنة وإعادة تشغيلها. بقي الأمر الأصلي محفوظًا في IndexedDB دون تعديل.');
       return this.pushChunked(cmd,raw);
     };
-    // Avoid the HTTP proxy/request-body cap proactively, then fall back to
-    // EXACT-SAME-BYTES chunk transport on a definite 413 response.
-    if(length>800_000){
+    // Compression is transport-only. The immutable JSON command, command ID,
+    // checksum and accounting changes remain untouched in the local outbox.
+    // A missing server capability retains the original, backwards-compatible flow.
+    const compressed=length>=32_768?await this.gzipPushBody(raw):null;
+    // Do not send a compressed body through proxies beyond the previous
+    // 800KB direct-push threshold: preserve the existing chunked fallback.
+    if(length>800_000&&(!compressed||compressed.size>800_000)){
       const available=await this.supportsChunkedPush();
       if(available)return this.pushChunked(cmd,raw);
     }
+    const path='push?workspace='+encodeURIComponent(this.workspaceId);
     try{
-      return await this.request('push?workspace='+encodeURIComponent(this.workspaceId),{
-        method:'POST',body:raw
+      return await this.request(path,{
+        method:'POST',
+        body:compressed||raw,
+        ...(compressed?{headers:{'Content-Encoding':'gzip'}}:{})
       });
     }catch(error){
+      // The same server may disable gzip during a rolling restart.
+      // HTTP 415 occurs before parsing/committing and permits a safe retry
+      // of the EXACT same immutable command without content encoding.
+      if(compressed&&error instanceof Error&&error.message==='LOCAL_SYNC_HTTP_415'){
+        this.gzipPushCapability=Promise.resolve(false);
+        try{return await this.request(path,{method:'POST',body:raw});}
+        catch(retryError){
+          if(retryError instanceof Error&&/LOCAL_SYNC_HTTP_413|PAYLOAD_TOO_LARGE: 413/.test(retryError.message))
+            return useChunks();
+          throw retryError;
+        }
+      }
       if(error instanceof Error && /LOCAL_SYNC_HTTP_413|PAYLOAD_TOO_LARGE: 413/.test(error.message))
         return useChunks();
       throw error;
