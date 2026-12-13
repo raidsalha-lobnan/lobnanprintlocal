@@ -75,6 +75,7 @@ import { LineAttachmentsModal } from './pos/LineAttachmentsModal';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
 import { PosBottomPaymentConsole } from './pos/PosBottomPaymentConsole';
 import {OneDrivePersonalImportPanel} from './OneDrivePersonalImportPanel';
+import {parseExcelRowSelection,selectExcelDraftRows} from '../services/excelRowSelection';
 import {mergeOneDriveDraftRows,cleanOneDriveRegistry,recordCreatedOneDriveInvoice,ONEDRIVE_REGISTRY_KEY}
   from '../services/oneDriveDraftImport';
 import { CustomerSpecialPricesModal } from './pos/CustomerSpecialPricesModal';
@@ -82,6 +83,7 @@ import { posSound } from '../utils/audio';
 
 const STORAGE_KEY_MULTI_DRAFTS = 'accounting_pending_multi_draft_invoices_v5';
 const STORAGE_KEY_URL = 'accounting_live_sheet_url';
+const STORAGE_KEY_ROW_SELECTION = 'accounting_live_sheet_selected_rows_v1';
 
 // Palette of 6 Distinct Color Themes for Draft Invoice Cards & Borders
 const DRAFT_THEMES = [
@@ -305,6 +307,12 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   const [sheetUrl, setSheetUrl] = useState<string>(() => {
     return localStorage.getItem(STORAGE_KEY_URL) || DEFAULT_ONEDRIVE_SHEET_URL;
   });
+  const [sheetRowsSpec,setSheetRowsSpec]=useState<string>(()=>
+    localStorage.getItem(STORAGE_KEY_ROW_SELECTION)||'');
+  const rowSelectionInfo=useMemo(()=>{
+    try{const value=parseExcelRowSelection(sheetRowsSpec);return {value,error:''};}
+    catch(e){return {value:null,error:e instanceof Error?e.message:'اختيار صفوف غير صالح'};}
+  },[sheetRowsSpec]);
   const [pasteText, setPasteText] = useState<string>('');
   const [statusMessage, setStatusMessage] = useState<{
     type: 'success' | 'error' | 'info';
@@ -392,7 +400,12 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   const currentDraftsRef=useRef(draftInvoices);
   useEffect(()=>{currentDraftsRef.current=draftInvoices;},[draftInvoices]);
   const importAuthenticatedOneDrive=(buffer:ArrayBuffer,file:{id:string;name:string;eTag:string})=>{
-    const rows=parseExcelBuffer(buffer);
+    const selection=parseExcelRowSelection(sheetRowsSpec);
+    const allRows=parseExcelBuffer(buffer);
+    const rows=selectExcelDraftRows(allRows,selection);
+    if(rows.length===0)
+      throw Error('لم يوجد أي سجل بيانات ضمن أرقام الصفوف '+sheetRowsSpec+
+        '. راجع أرقام صفوف Excel الحقيقية وموقع صف العناوين.');
     const stored=(()=>{try{return JSON.parse(localStorage.getItem(ONEDRIVE_REGISTRY_KEY)||'null');}catch{return null;}})();
     const merged=mergeOneDriveDraftRows({
       fileId:file.id,fileEtag:file.eTag,rows,
@@ -420,6 +433,10 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     }
   }, [draftInvoices]);
 
+  // Keep only the chosen row ranges, not a copy of the whole source file.
+  useEffect(()=>{
+    localStorage.setItem(STORAGE_KEY_ROW_SELECTION,sheetRowsSpec);
+  },[sheetRowsSpec]);
   // Save sheet URL
   useEffect(() => {
     if (sheetUrl) {
@@ -539,8 +556,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       const binary=atob(data.dataBase64);
       const bytes=new Uint8Array(binary.length);
       for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
-      const rows=parseExcelBuffer(bytes.buffer);
-      if(rows.length===0)throw Error('لم يتم العثور على صفوف صالحة في الورقة الأولى');
+      const selection=parseExcelRowSelection(sheetRowsSpec);
       if(native){
         const result=importAuthenticatedOneDrive(bytes.buffer,{
           id:data.fileId||'',name:'ملف مشاركة OneDrive',eTag:data.eTag||''
@@ -549,6 +565,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           `الملف: ${result.added} مسودة جديدة، ${result.unchanged} دون تغيير، ${result.changedForReview} تغيّرات للمراجعة، ${result.skippedApproved} صفًا له فاتورة سابقة.`+
           (result.unstableRowIds?' يُنصح بإضافة عمود RowID ثابت لمنع الالتباس عند إعادة ترتيب الصفوف.':'')});
       }else{
+        const rows=selectExcelDraftRows(parseExcelBuffer(bytes.buffer),selection);
+        if(!rows.length)throw Error('لم توجد سجلات في صفوف Excel المحددة.');
         const drafts=convertSingleRowsToMultiDrafts(rows,false,parties,inventory,treasuries);
         setDraftInvoices(prev=>[...drafts,...prev]);
         setStatusMessage({type:'success',text:`استُوردت ${drafts.length} مسودة.`});
@@ -581,7 +599,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     reader.onload = (evt) => {
       try {
         const buffer = evt.target?.result as ArrayBuffer;
-        const parsedRows = parseExcelBuffer(buffer);
+        const selection=parseExcelRowSelection(sheetRowsSpec);
+        const parsedRows=selectExcelDraftRows(parseExcelBuffer(buffer),selection);
 
         if (parsedRows.length === 0) {
           setStatusMessage({ type: 'error', text: 'لم يتم العثور على أسطر صالحة أو مطابقة في الملف.' });
@@ -2211,8 +2230,33 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
               </button>
             </div>
 
+            {(activeSourceTab==='url'||activeSourceTab==='upload'||activeSourceTab==='onedrive_personal')&&(
+              <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3 space-y-1" dir="rtl">
+                <label htmlFor="excel-selected-rows" className="block text-sm font-bold text-blue-950">
+                  أرقام صفوف Excel المطلوب استيرادها (إلزامي)
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input id="excel-selected-rows" type="text" value={sheetRowsSpec}
+                    onChange={e=>setSheetRowsSpec(e.target.value)}
+                    dir="ltr" placeholder="150-200,205,210-220"
+                    aria-invalid={!rowSelectionInfo.value}
+                    className="flex-1 min-w-[250px] rounded-lg border border-blue-300 bg-white px-3 py-2 text-sm font-mono"/>
+                  {rowSelectionInfo.value&&
+                    <span className="text-xs font-bold text-emerald-700">
+                      {rowSelectionInfo.value.count} صف محدد
+                    </span>}
+                </div>
+                {rowSelectionInfo.error&&
+                  <p role="alert" className="text-xs text-amber-800">{rowSelectionInfo.error}</p>}
+                <p className="text-xs text-slate-600">
+                  أدخل أرقام الصفوف كما تظهر على يسار Excel، وليس ترتيب السجلات في البرنامج.
+                  مثال: 150-200 أو 150،155،160-170. لا تُستورد الصفوف الأخرى.
+                </p>
+              </div>
+            )}
             {activeSourceTab==='onedrive_personal'&&
-              <OneDrivePersonalImportPanel onImport={importAuthenticatedOneDrive}/>}
+              <OneDrivePersonalImportPanel onImport={importAuthenticatedOneDrive}
+                selectionKey={rowSelectionInfo.value?.key||''}/>}
             {/* TAB 1: Live OneDrive URL */}
             {activeSourceTab === 'url' && (
               <div className="flex flex-col sm:flex-row items-center gap-2 pt-1">
@@ -2229,8 +2273,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleFetchFromLiveUrl}
-                  disabled={isLoading}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer w-full sm:w-auto justify-center"
+                  disabled={isLoading||!rowSelectionInfo.value}
+                  title={rowSelectionInfo.value?'سحب صفوف Excel المختارة فقط':'حدد أرقام الصفوف أولًا'}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer w-full sm:w-auto justify-center"
                 >
                   {isLoading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CloudDownload className="w-4 h-4" />}
                   <span>سحب ومطابقة المسودات الآن</span>
@@ -2251,7 +2296,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={isLoading}
+                  disabled={isLoading||!rowSelectionInfo.value}
                   className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
                 >
                   <Upload className="w-4 h-4" />
