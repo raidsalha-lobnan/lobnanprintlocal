@@ -76,6 +76,7 @@ test('full source total stays separate from extracted line amounts; unmatched na
   assert.equal(d.matchedPartyStatus,'none');
   assert.equal(d.customerId,undefined);
   assert.equal(d.customerName,'فوزي');
+  assert.equal(d.paymentMethod,'credit');
   assert.ok(d.customerMatchCandidates?.some(x=>x.name==='فوزي أحمد'));
   assert.equal(d.items[3].matchedInventoryId,'i-leather');
   assert.equal(d.items[4].matchedInventoryId,'i-leather');
