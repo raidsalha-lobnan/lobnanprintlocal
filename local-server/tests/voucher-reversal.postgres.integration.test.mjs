@@ -77,6 +77,20 @@ for(const type of ['receipt','payment']){
    assert.equal(treasury.currencyBalances.ILS,type==='receipt'?0:100);
    assert.equal(treasury.transactions.length,2);
    assert.equal(treasury.transactions[0].originalTransactionId,'tx-'+type+'-'+id);
+   // An old connected browser is not authorized to remove the reversal
+   // movement from its local cash snapshot (or to change the amount).
+   const treasuryVersion=rows.find(r=>r.entity==='treasuries').version;
+   await assert.rejects(push('attempt-to-remove-reversal-'+type,[
+     record('treasuries','treasury-cash-main',{
+       ...treasury,transactions:treasury.transactions.slice(1)
+     },treasuryVersion)
+   ]),/VOUCHER_REVERSAL_TREASURY_HISTORY_IMMUTABLE/);
+   await assert.rejects(push('attempt-to-alter-reversal-'+type,[
+     record('treasuries','treasury-cash-main',{
+       ...treasury,transactions:[{...treasury.transactions[0],amount:999},
+         ...treasury.transactions.slice(1)]
+     },treasuryVersion)
+   ]),/VOUCHER_REVERSAL_TREASURY_HISTORY_IMMUTABLE/);
    assert.equal(rows.find(r=>r.entity==='parties').value.balance,
      type==='receipt'?0:-100);
    assert.equal(rows.find(r=>r.entity==='accounts'&&r.id==='cash-acc').value.balance,
