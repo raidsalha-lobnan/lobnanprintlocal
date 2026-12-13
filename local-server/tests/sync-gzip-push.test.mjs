@@ -56,7 +56,9 @@ test('transport negotiation and chunked fallback remain in source',async()=>{
   const {readFileSync}=await import('node:fs');
   const server=readFileSync(new URL('../server.mjs',import.meta.url),'utf8');
   const client=readFileSync(new URL('../../src/sync-next/httpTransport.ts',import.meta.url),'utf8');
-  assert.match(server,/gzipPushV1:true/);
+  assert.match(server,/gzipPushV1:GZIP_PUSH_ENABLED/);
+  assert.match(server,/SYNC_GZIP_PUSH_ENABLED/);
+  assert.match(server,/SYNC_GZIP_NOT_ENABLED/);
   assert.match(server,/decodeGzipSyncPushBody\(wire,maxBytes/);
   assert.match(server,/Content-Encoding, skip_zrok_interstitial/);
   assert.match(client,/supportsGzipPush\(\)/);
