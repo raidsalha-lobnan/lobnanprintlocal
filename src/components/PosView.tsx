@@ -5363,8 +5363,14 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                   setCustomCustomerText('');
                 }}
                 onChangeText={name => {
+                  // Typing in the REAL cashier customer field must never
+                  // snap back to the previously selected account, or leave a
+                  // stale customer ID attached to a different visible name.
                   setCustomerName(name);
-                  if (!name.trim()) {
+                  const selected=posTargetType==='employee'
+                    ?employees.find(p=>p.id===selectedCustomerId)
+                    :parties.find(p=>p.id===selectedCustomerId);
+                  if(!selected||name!==selected.name){
                     setSelectedCustomerId('');
                     setCustomerCode('');
                   }
