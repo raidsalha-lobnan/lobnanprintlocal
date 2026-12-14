@@ -133,3 +133,15 @@ export function refreshExcelDraftAreaPreviews(
   return {...draft,items,totalAmount:Math.max(0,
     Number((subtotal-discountTotal).toFixed(2)))};
 }
+
+/** One compact actionable review reason per line. Legacy parser notices are
+ * history, not permanent alerts after the item or dimension is resolved. */
+export function getExcelDraftActionableReview(item:DraftInvoiceItem):
+  'measure'|'item'|'count'|null{
+  if(item.measurementNeedsConfirmation)return 'measure';
+  if(item.parsedFromDescription&&!item.matchedInventoryId&&
+    item.itemCode!=='DELIVERY')return 'item';
+  if(item.parsedFromDescription&&item.parseWarnings?.some(w=>
+    w.includes('العدد غير مذكور')))return 'count';
+  return null;
+}
