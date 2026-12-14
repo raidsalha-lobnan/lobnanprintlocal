@@ -5,7 +5,7 @@ import {
   splitWorkDescription,rankWorkNameCandidates,confidentlyMatched,normalizeWorkName,uniqueCustomerSurnameMatch
 } from '../src/services/smartExcelDraftParser';
 import {
-  parseRawTableToDraftRows,convertSingleRowsToMultiDrafts,refreshExistingExcelDraftMatches
+  parseRawTableToDraftRows,convertSingleRowsToMultiDrafts,refreshExistingExcelDraftMatches,refreshExcelDraftQueueMatches
 } from '../src/services/liveSheetService';
 import type {InventoryItem,Party} from '../src/types';
 
@@ -222,10 +222,84 @@ test('re-matching keeps ambiguous names unlinked and non-Excel drafts untouched'
   assert.equal(refreshExistingExcelDraftMatches(noExcel,[],[]),noExcel);
 });
 
-test('Excel UI exposes a reference-only re-match action and confirms surname before posting',()=>{
+test('Excel UI rematches automatically once catalog is ready without a manual trigger',()=>{
   const source=readFileSync(new URL('../src/components/ExcelOneDriveDraftsView.tsx',import.meta.url),'utf8');
-  assert.match(source,/refreshExistingExcelDraftMatches\(current,parties,inventory\)/);
-  assert.match(source,/مطابقة ذكية مجددًا/);
+  assert.match(source,/setDraftInvoices\(prev=>refreshExcelDraftQueueMatches\(prev,parties,inventory\)\)/);
+  assert.match(source,/\[vaultReady,vaultProblem,parties,inventory\]/);
+  assert.doesNotMatch(source,/مطابقة ذكية مجددًا/);
+  assert.doesNotMatch(source,/handleRefreshExistingDraftMatches/);
   assert.match(source,/draft\.matchedPartyStatus==='fuzzy'/);
   assert.match(source,/تأكيد مطابقة الزبون قبل اعتماد الفاتورة/);
+});
+
+test('async catalog hydration rematches stored Excel invoice automatically only once',()=>{
+  const rows=parseRawTableToDraftRows([
+    ['التاريخ','الزبون','البيان','مبلغ'],
+    ['2026-12-09','الشنطي','1 مقوى أي فور + 2 بوستر 70*100',250]
+  ]);
+  const unresolved=convertSingleRowsToMultiDrafts(rows,false,[],[],[])[0];
+  const queue=[unresolved];
+  // Before catalogs become available there is no resolvable account ID.
+  assert.equal(queue[0].customerId,undefined);
+  assert.equal(queue[0].items[0].matchedInventoryId,undefined);
+  const customers=[{id:'customer-1',name:'عبد العزيز الشنطي',type:'customer'} as Party];
+  const products=[
+    {id:'card-a4',name:'مقوى اي فور',code:'CARD',unit:'قطعة',sellingPrice:42} as InventoryItem,
+    {id:'poster',name:'بوستر',code:'POST',unit:'قطعة',sellingPrice:9} as InventoryItem
+  ];
+  const hydrated=refreshExcelDraftQueueMatches(queue,customers,products);
+  assert.notStrictEqual(hydrated,queue);
+  assert.equal(hydrated[0].customerId,'customer-1');
+  assert.equal(hydrated[0].customerName,'عبد العزيز الشنطي');
+  assert.equal(hydrated[0].originalCustomerName,'الشنطي');
+  assert.equal(hydrated[0].matchedPartyStatus,'fuzzy');
+  assert.deepEqual(hydrated[0].items.map(i=>i.matchedInventoryId),['card-a4','poster']);
+  assert.deepEqual(hydrated[0].items.map(i=>i.quantity),[1,2]);
+  assert.equal(hydrated[0].sourceTotalAmount,250);
+  assert.equal(hydrated[0].totalAmount,0);
+  const unchanged=refreshExcelDraftQueueMatches(hydrated,customers,products);
+  assert.strictEqual(unchanged,hydrated,'same data must not trigger another durable write');
+  assert.strictEqual(unchanged[0],hydrated[0]);
+  assert.strictEqual(refreshExcelDraftQueueMatches(unchanged,[...customers],[...products]),unchanged,
+    'catalog refresh with identical names and IDs must not rewrite drafts');
+});
+
+test('auto hydration preserves manually chosen customer and item selections',()=>{
+  const raw=parseRawTableToDraftRows([
+    ['الزبون','البيان','مبلغ'],
+    ['الشنطي','1 مقوى أي فور',100]
+  ]);
+  const old=convertSingleRowsToMultiDrafts(raw,false,[],[],[])[0];
+  const manual={
+    ...old,customerId:'manually-set',customerName:'زبون آخر',
+    originalCustomerName:'الشنطي',
+    items:old.items.map(it=>({
+      ...it,matchedInventoryId:'manual-item',matchedInventoryName:'مقوى مختلف',
+      itemName:'مقوى مختلف',itemCode:'MAN',unitPrice:100,totalAmount:100
+    }))
+  };
+  const renewed=refreshExcelDraftQueueMatches([manual],[
+    {id:'customer-1',name:'عبد العزيز الشنطي',type:'customer'} as Party
+  ],[{id:'item',name:'مقوى اي فور',sellingPrice:200} as InventoryItem]);
+  assert.equal(renewed[0].customerId,'manually-set');
+  assert.equal(renewed[0].customerName,'زبون آخر');
+  assert.equal(renewed[0].items[0].matchedInventoryId,'manual-item');
+  assert.equal(renewed[0].items[0].unitPrice,100);
+  assert.equal(renewed[0].items[0].totalAmount,100);
+  assert.strictEqual(renewed[0],manual);
+});
+
+test('automatic refresh never converts ambiguous customers or products to linked IDs',()=>{
+  const row=parseRawTableToDraftRows([['الزبون','البيان'],['الشنطي','1 مقوى A4']])[0];
+  const draft=convertSingleRowsToMultiDrafts([row],false,[],[],[])[0];
+  const out=refreshExcelDraftQueueMatches([draft],[
+    {id:'p1',name:'عبد العزيز الشنطي',type:'customer'} as Party,
+    {id:'p2',name:'محمد الشنطي',type:'customer'} as Party
+  ],[
+    {id:'i1',name:'مقوى A4',unit:'قطعة'} as InventoryItem,
+    {id:'i2',name:'مقوى اي فور',unit:'قطعة'} as InventoryItem
+  ]);
+  assert.equal(out[0].customerId,undefined);
+  assert.equal(out[0].items[0].matchedInventoryId,undefined);
+  assert.equal(out[0].items[0].catalogCandidates?.length,2);
 });
