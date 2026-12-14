@@ -3435,6 +3435,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Direct Pay Cash (زر دفع وسداد الفاتورة نقداً بصندوق النقدية وحفظها)
   const handleQuickPayCash = (printMode: 'none' | 'prompt' | 'thermal-direct' | 'a4-direct' | 'a4-custom-direct' = 'none') => {
+    if(excelCashierOrigin){
+      alert('أنت في وضع مسودة: لا يتم تنفيذ دفع نقدي. استخدم حفظ المسودة أو زر الاعتماد الصريح.');
+      return;
+    }
     const validLines = tableLines.filter(
       l => (l.itemName && l.itemName.trim() !== '') || l.unitPrice > 0 || l.total > 0
     );
@@ -3469,6 +3473,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Direct Pay Visa / Card
   const handleQuickPayCard = (printMode: 'none' | 'prompt' | 'thermal-direct' | 'a4-direct' | 'a4-custom-direct' = 'prompt') => {
+    if(excelCashierOrigin){
+      alert('أنت في وضع مسودة: لا يتم تنفيذ دفع بنكي. استخدم حفظ المسودة أو زر الاعتماد الصريح.');
+      return;
+    }
     setPaymentMethod('card');
     const rate = numBankRate;
     const req = Number((calculatedTotalBase / rate).toFixed(2));
@@ -3588,6 +3596,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Hold (F9): never clear current POS values before verified PostgreSQL save.
   const handleHoldInvoice = async () => {
+    if(excelCashierOrigin)return saveNativeExcelDraft();
     if(revisionTarget){alert('لا يمكن تعليق تعديل مستند معتمد كفاتورة جديدة. احفظ التعديل أو ألغِه.');return false;}
     if(heldOperationRef.current||heldBusy||posSaveUiInFlightRef.current)return;
     if(!currentUser?.id){alert('يرجى تسجيل الدخول أولاً لحفظ المعلّق باسم مستخدمه.');return;}
@@ -4207,6 +4216,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // البدء بفاتورة جديدة فوراً وتفريغ الشاشة (جديد Ctrl+N)
   const handleStartNewInvoice = () => {
+    if(excelCashierOrigin){
+      void saveNativeExcelDraft();
+      return;
+    }
     if (posSaveUiInFlightRef.current) {
       alert('عملية حفظ الفاتورة لم تكتمل بعد. لا يمكن فتح فاتورة جديدة حتى يؤكد الجهاز حفظ العملية محلياً.');
       return;
@@ -4439,6 +4452,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   };
 
   const cycleCashierOperation=async()=>{
+    if(excelCashierOrigin){
+      alert('أنت في وضع مسودات Excel. احفظ أو اعتمد المسودة أولاً قبل تغيير نوع عملية الكاشير.');
+      return;
+    }
     if(posSaveUiInFlightRef.current||heldOperationRef.current||pendingGalleryUploadsRef.current>0||selectedInvoiceForPrint||newInvoiceConfirmation||leaveTargetTab)return;
     const dirty=!!revisionTarget||!!currentEditingInvoiceIdRef.current||!!editingPosInvoiceId||tableLines.some(l=>!!l.itemName?.trim()||Number(l.unitPrice||0)>0||Number(l.total||0)>0)||!!invoiceNotes.trim()||!!paymentNotes.trim()||!!subCustomerName.trim()||!!subCustomerId||!!customCustomerText.trim()||Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0||Number(additionalCharges||0)!==0||Number(overallDiscount||0)!==0|| (!!selectedCustomerId&&!(operation==='purchase'&&isCashSupplier({id:selectedCustomerId}))&&!customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1')));
     if(dirty){alert('احفظ الفاتورة الحالية أو علّقها أو ألغها أولًا قبل تبديل نوع العملية.');return;}
