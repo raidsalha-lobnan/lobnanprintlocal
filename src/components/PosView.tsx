@@ -4430,6 +4430,71 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const code=source.currency||'ILS';previousCurrency.current=code;setSelectedCurrencyCode(code);setCustomExchangeRate(source.exchangeRate||1);setCashCurrencyCode(code);setBankCurrencyCode(code);setCashExchangeRate(source.exchangeRate||1);setBankExchangeRate(source.exchangeRate||1);setTaxRate(source.taxRate||0);setTaxEnabled(!!source.taxRate);
     setBranch(branches.find(b=>b.id===source.branchId)?.name||branch);if('warehouseId' in source)setWarehouse(warehouses.find(w=>w.id===source.warehouseId)?.name||warehouse);
   };
+  /** Load any pending Excel draft directly into the FULL native cashier UI.
+   * No sale is posted or invoice number allocated by this function.
+   * The same function handles first open and automatic next/skip navigation. */
+  const openExcelDraftInCashier=(
+    draft:import('../services/liveSheetService').MultiItemDraftInvoice,
+    index:number,total:number
+  )=>{
+    const targetType=draft.counterpartyType||'customer';
+    // Resolve missing prices from the ACTUAL registered customer's special
+    // price rules. Explicit Excel/manual prices are immutable until edited.
+    const lines=excelDraftToCashierLines(draft,inventory,(item,customerId)=>
+      getItemPriceForCustomer(item,targetType==='customer'?customerId:undefined,
+        draft.pricingTier||pricingTier).price);
+    handleClearInvoiceDirect(true);
+    setOperation('sale');
+    setRevisionTarget(null);
+    setEditingPosInvoiceId(null);
+    currentEditingInvoiceIdRef.current=null;
+    lastLoadedInvoiceIdRef.current=null;
+    openedInvoiceSignatureRef.current=null;
+    setInvoiceSeqNumber('');
+    draftIdRef.current=draft.id;
+    setExcelCashierOrigin({
+      draftId:draft.id,index:Math.max(0,index),total:Math.max(1,total),
+      sourceAmount:draft.sourceTotalAmount,
+      originalCustomerName:draft.originalCustomerName||draft.customerName,
+      matchedPartyStatus:draft.matchedPartyStatus
+    });
+    setTableLines(lines);
+    setActiveRowId(lines[0]?.id||null);
+    setPosTargetType(targetType);
+    setCustomerName(draft.customerName||'');
+    setSelectedCustomerId(draft.customerId||'');
+    setCustomerCode((targetType==='employee'
+      ?employees.find(e=>e.id===draft.customerId)?.code
+      :parties.find(p=>p.id===draft.customerId)?.code)||'');
+    setCustomCustomerText('');
+    setSubCustomerId(draft.subCustomerId||'');
+    setSubCustomerName(draft.subCustomerName||'');
+    setSubCustomerPhone(draft.subCustomerPhone||'');
+    setInvoiceNotes(draft.notes||'');
+    setPaymentNotes(draft.paymentNotes||'');
+    setInvoiceDate(draft.date);
+    setPaymentMethod(draft.paymentMethod||'credit');
+    setTransactionType(draft.paymentMethod==='credit'?'credit':'cash');
+    setInvoiceWorkflowStatus('new');
+    setOverallDiscount(draft.discount||0);
+    setDiscountType(draft.discountType||'amount');
+    setAdditionalCharges(draft.additionalCharges||0);
+    setTaxRate(draft.taxRate||0);
+    setTaxEnabled(draft.taxEnabled||false);
+    setPricingTier(draft.pricingTier||pricingTier);
+    setUseLastCustomerPrice(draft.useLastCustomerPrice||false);
+    setCashAmountInput(draft.cashAmount||'0');
+    setBankAmountInput(draft.bankAmount||'0');
+    setBankTreasuryCode(draft.bankTreasuryCode||'');
+    setSelectedCurrencyCode(draft.currency||'ILS');
+    setCustomExchangeRate(draft.exchangeRate||1);
+    setCashCurrencyCode(draft.cashCurrency||draft.currency||'ILS');
+    setCashExchangeRate(draft.cashExchangeRate||1);
+    setBankCurrencyCode(draft.bankCurrency||draft.currency||'ILS');
+    setBankExchangeRate(draft.bankExchangeRate||1);
+    setDailyFocusRequest(value=>value+1);
+  };
+
   const [requestedSource,setRequestedSource]=useState<{id:string;mode:CashierOperation}|null>(null);
   useEffect(()=>{
     if(isPhone&&!forceDesktopMode)return;
@@ -4440,63 +4505,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     if(dirty||posSaveUiInFlightRef.current||heldOperationRef.current){alert('توجد مسودة في الكاشير. احفظها أو علّقها أولًا؛ لم تُستبدل بياناتها.');return;}
     if(request.excelDraft){
       try{
-        const draft=request.excelDraft;
-        // Open a NEW invoice in the genuine POS editor, without an invoice ID,
-        // accounting command, stock movement or source-draft deletion.
-        const lines=excelDraftToCashierLines(draft,inventory);
-        handleClearInvoiceDirect(true);
-        setOperation('sale');
-        setRevisionTarget(null);
-        setEditingPosInvoiceId(null);
-        currentEditingInvoiceIdRef.current=null;
-        lastLoadedInvoiceIdRef.current=null;
-        openedInvoiceSignatureRef.current=null;
-        setInvoiceSeqNumber('');
-        draftIdRef.current=draft.id;
-        setExcelCashierOrigin({
-          draftId:draft.id,
-          index:Math.max(0,request.excelDraftIndex||0),
-          total:Math.max(1,request.excelDraftTotal||1),
-          sourceAmount:draft.sourceTotalAmount,
-          originalCustomerName:draft.originalCustomerName||draft.customerName,
-          matchedPartyStatus:draft.matchedPartyStatus
-        });
-        setTableLines(lines);
-        setActiveRowId(lines[0]?.id||null);
-        const accountType=draft.counterpartyType||'customer';
-        setPosTargetType(accountType);
-        setCustomerName(draft.customerName||'');
-        setSelectedCustomerId(draft.customerId||'');
-        setCustomerCode((accountType==='employee'
-          ?employees.find(e=>e.id===draft.customerId)?.code
-          :parties.find(p=>p.id===draft.customerId)?.code)||'');
-        setCustomCustomerText('');
-        setSubCustomerId(draft.subCustomerId||'');
-        setSubCustomerName(draft.subCustomerName||'');
-        setSubCustomerPhone(draft.subCustomerPhone||'');
-        setInvoiceNotes(draft.notes||'');
-        setPaymentNotes(draft.paymentNotes||'');
-        setInvoiceDate(draft.date);
-        setPaymentMethod(draft.paymentMethod||'credit');
-        setInvoiceWorkflowStatus('new');
-        setOverallDiscount(draft.discount||0);
-        setDiscountType(draft.discountType||'amount');
-        setAdditionalCharges(0);
-        setTaxRate(0);
-        setTaxEnabled(false);
-        setCashAmountInput(draft.cashAmount||'0');
-        setBankAmountInput(draft.bankAmount||'0');
-        setBankTreasuryCode(draft.bankTreasuryCode||'');
-        setSelectedCurrencyCode(draft.currency||'ILS');
-        setCustomExchangeRate(draft.exchangeRate||1);
-        setCashCurrencyCode(draft.cashCurrency||draft.currency||'ILS');
-        setCashExchangeRate(draft.cashExchangeRate||1);
-        setBankCurrencyCode(draft.bankCurrency||draft.currency||'ILS');
-        setBankExchangeRate(draft.bankExchangeRate||1);
-        setDailyFocusRequest(value=>value+1);
+        openExcelDraftInCashier(request.excelDraft,
+          request.excelDraftIndex||0,request.excelDraftTotal||1);
       }catch(error){
-        alert('تعذّر تجهيز مسودة Excel في الكاشير. لا تزال المسودة محفوظة ولم يُنشأ أي رقم فاتورة.\\n'+String(error));
-        // Do not navigate away from a pre-existing cashier form on a failed handoff.
+        alert('تعذّر تجهيز مسودة Excel في الكاشير. بقيت المسودة محفوظة ولم تُنشأ فاتورة.\\n'+String(error));
       }
       return;
     }
