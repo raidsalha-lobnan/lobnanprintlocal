@@ -27,6 +27,11 @@ jobs:
           node --check local-server/access-policy.mjs
           node --check local-server/legacy-snapshot.mjs
           node --check local-server/import-legacy-snapshot.mjs
+      - name: Verify one-case 1178 correction plan never edits storage during preview
+        run: |
+          node --check local-server/invoice-1178-specific-repair.mjs
+          node --check local-server/run-invoice-1178-repair.mjs
+          node --test local-server/tests/invoice-1178-specific-repair.test.mjs
       - name: Verify salted login and server-side authorization
         run: node --test local-server/tests/user-auth.test.mjs local-server/tests/access-policy.test.mjs local-server/tests/snapshot-import.test.mjs
 
