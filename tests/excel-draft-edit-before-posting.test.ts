@@ -50,6 +50,6 @@ test('POS save acknowledges Excel only after successful accounting posting and r
   assert.match(save,/if\(excelCashierOrigin\?\.committedInvoiceId\)/);
   assert.match(save,/posDraftId: draftIdRef.current/);
   assert.match(save,/openExcelDraftInCashier\(nextExcelDraft,nextExcelDraftIndex,nextExcelRemaining\)/);
-  assert.match(pos,/تخطي والانتقال للمسودة التالية/);
+  assert.match(pos,/تخطي مع حفظ المسودة/);
   assert.match(pos,/handleClearInvoiceDirect\(true\)/);
 });
