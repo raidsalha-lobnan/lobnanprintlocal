@@ -93,6 +93,8 @@ import { CustomerSpecialPricesModal } from './pos/CustomerSpecialPricesModal';
 import { posSound } from '../utils/audio';
 import {secureLoginEnabled} from '../services/secureAuth';
 import {requestCashier} from '../utils/cashierNavigation';
+import {planExcelDraftMeasurements,confirmExcelDraftAreaMeasurements} from '../services/excelDraftMeasurementPlanner';
+import {resolveExcelDraftCashierPrice} from '../services/excelDraftPricing';
 
 const STORAGE_KEY_MULTI_DRAFTS = 'accounting_pending_multi_draft_invoices_v5';
 const STORAGE_KEY_URL = 'accounting_live_sheet_url';
@@ -313,6 +315,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     postPosSaleOnline,
     parties = [],
     employees = [],
+    invoices = [],
     inventory = [],
     currencies = [],
     treasuries = [],
@@ -329,6 +332,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     getAllDailyEntryDates,
     markDailyEntryRowsApproved
   } = useAccounting();
+
+  const effectiveDraftPrice=(item:InventoryItem,draft:MultiItemDraftInvoice)=>
+    resolveExcelDraftCashierPrice(item,draft,getItemPriceForCustomer,parties,invoices);
 
   // Full Screen & View Modes
   // 'table' (كافة المسودات في قائمة عريضة) | 'dedicated_invoice' (شاشة الفاتورة الكاملة للمراجعة والاعتماد المتتابع)
@@ -596,7 +602,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       let priced=false;
       const next=matches.map(d=>{
         const updated=priceExcelDraftFromCatalog(d,inventory,
-          (item,customerId)=>getItemPriceForCustomer(item,customerId).price);
+          (item,customerId)=>effectiveDraftPrice(item,d).price);
         if(updated!==d)priced=true;
         return updated;
       });
@@ -1032,7 +1038,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         // and manually typed prices remain immutable.
         if(updates.customerId && updates.customerId!==d.customerId)
           updated=priceExcelDraftFromCatalog(updated,inventory,
-            (item,customerId)=>getItemPriceForCustomer(item,customerId).price);
+            (item,customerId)=>effectiveDraftPrice(item,updated).price);
 
         const subtotal = (updated.items || []).reduce((sum, it) => sum + (Number(it.totalAmount) || 0), 0);
         let discountVal = 0;
@@ -1155,7 +1161,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
             const matchedInv = confirmed ? inventory.find(i => i.id === confirmed.id) : undefined;
             merged.catalogCandidates = ranked.map(x => ({id:x.id,name:x.name,score:x.score}));
             if (matchedInv) {
-              const { price } = getItemPriceForCustomer(matchedInv, targetDraft?.customerId);
+              const { price } = effectiveDraftPrice(matchedInv,d);
               merged.itemCode = matchedInv.code;
               merged.matchedInventoryId = matchedInv.id;
               merged.matchedInventoryName = matchedInv.name;
@@ -1252,7 +1258,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     invItem: InventoryItem
   ) => {
     const targetDraft = draftInvoices.find(d => d.id === draftId);
-    const {price}=getItemPriceForCustomer(invItem,targetDraft?.customerId);
+    const {price}=targetDraft?effectiveDraftPrice(invItem,targetDraft)
+      :getItemPriceForCustomer(invItem);
     const existing=targetDraft?.items.find(i=>i.id===itemId);
     const selectedSame=existing?.matchedInventoryId===invItem.id;
     const explicitPrice=selectedSame&&existing&&!isCatalogPricedDraftItem(existing);
@@ -2086,7 +2093,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                           matchedInventoryId={item.matchedInventoryId}
                           customerId={currentDraft.customerId}
                           inventory={inventory}
-                          getItemPriceForCustomer={getItemPriceForCustomer}
+                          getItemPriceForCustomer={(item)=>effectiveDraftPrice(item,currentDraft)}
                           onUpdateItem={handleUpdateItem}
                           onSelectItem={handleSelectItemFromInventory}
                         />
@@ -3006,7 +3013,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                                           matchedInventoryId={item.matchedInventoryId}
                                           customerId={draft.customerId}
                                           inventory={inventory}
-                                          getItemPriceForCustomer={getItemPriceForCustomer}
+                                          getItemPriceForCustomer={(i)=>effectiveDraftPrice(i,draft)}
                                           onUpdateItem={handleUpdateItem}
                                           onSelectItem={handleSelectItemFromInventory}
                                         />
