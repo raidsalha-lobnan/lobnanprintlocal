@@ -23,7 +23,7 @@ test('attachment cleanup, voucher posting and receipt amendment share one runtim
  assert.match(context,/if\(!transport\)throw Error\('CENTRAL_SYNC_TRANSPORT_NOT_INITIALIZED'\)/);
  assert.match(context,/resolve:keys=>remote\.fetchRecordsById\(keys\)/);
  assert.match(context,/const receipt=await transport\.push\(command\)/);
- assert.match(context,/const receipt=await remote\.push\(command\)/);
+ assert.match(context,/receipt=await remote\.push\(\{/);
  assert.match(context,/id:commandId,workspaceId:remote\.workspaceId/);
  assert.match(read('src/sync-next/httpTransport.ts'),/readonly workspaceId:string/);
 });
