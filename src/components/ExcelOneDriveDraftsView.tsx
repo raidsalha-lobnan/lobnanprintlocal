@@ -1634,6 +1634,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
               selectedCustomerId={draft.customerId || ''}
               customerName={draft.customerName || ''}
               customerCode={selectedAccount?.code}
+              enableNearestSuggestions
               onSelectCustomer={party => {
                 handleUpdateDraft(draft.id, {
                   customerId: party.id,
