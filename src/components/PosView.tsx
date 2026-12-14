@@ -2822,6 +2822,53 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       handleClearInvoiceDirect(true);posSound.success();return true;
     }catch(error){alert('تعذر الحفظ: '+String(error));return false;}finally{posSaveUiInFlightRef.current=false;setIsPostingCloudInvoice(false);}
   };
+  // Native POS draft mode. All normal cashier Save/Print shortcuts save to
+  // the local durable Excel draft vault ONLY. A separate Approve control is
+  // required to invoke the atomic financial posting path.
+  const saveNativeExcelDraft=async():Promise<boolean>=>{
+    if(!excelCashierOrigin)return false;
+    if(excelCashierOrigin.committedInvoiceId){
+      alert('الفاتورة معتمدة بالفعل، لكن سجل المسودة يحتاج إصلاحاً. لا تحفظها مجددًا.');
+      return false;
+    }
+    if(posSaveUiInFlightRef.current||pendingGalleryUploadsRef.current>0){
+      alert('توجد عملية حفظ أو تجهيز مرفقات قيد التنفيذ؛ لم نغيّر المسودة.');
+      return false;
+    }
+    posSaveUiInFlightRef.current=true;
+    setIsPostingCloudInvoice(true);
+    try{
+      const result=await saveExcelCashierDraft(excelCashierOrigin.draftId,{
+        date:invoiceDate,customerName,customerId:selectedCustomerId||undefined,
+        counterpartyType:posTargetType,
+        subCustomerId,subCustomerName,subCustomerPhone,
+        paymentMethod,notes:invoiceNotes,paymentNotes,
+        lines:tableLines,totalAmount:calculatedTotalAmount,
+        overallDiscount,discountType,additionalCharges,taxRate,taxEnabled,
+        pricingTier,useLastCustomerPrice,
+        currency:selectedCurrencyCode,exchangeRate:customExchangeRate,
+        cashAmount:cashAmountInput,cashCurrency:cashCurrencyCode,
+        cashExchangeRate,bankAmount:bankAmountInput,
+        bankCurrency:bankCurrencyCode,bankExchangeRate,bankTreasuryCode
+      });
+      setSaveNotice('تم حفظ المسودة محلياً — لم تُنشأ فاتورة أو قيود محاسبية');
+      if(result.nextDraft){
+        openExcelDraftInCashier(result.nextDraft,result.nextIndex,result.remaining);
+      }else{
+        handleClearInvoiceDirect(true);
+        setActiveTab('excel_drafts');
+      }
+      return true;
+    }catch(error){
+      // Remain in the same full POS editor, keeping every unsaved change.
+      alert('تعذّر حفظ مسودة Excel في المخزن الآمن. بقيت البيانات على الشاشة؛ لا تغلق البرنامج.\\n'+String(error));
+      return false;
+    }finally{
+      posSaveUiInFlightRef.current=false;
+      setIsPostingCloudInvoice(false);
+    }
+  };
+
   const handleSaveInvoice = async (
     printMode: 'none' | 'prompt' | 'thermal-direct' | 'a4-direct' | 'a4-custom-direct' = 'none',
     isExplicitSave: boolean = false,
@@ -2830,8 +2877,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       cashAmount?: number;
       bankAmount?: number;
       treasuryCode?: string;
-    }
+    },
+    approveExcelDraft=false
   ) => {
+    if(excelCashierOrigin&&!approveExcelDraft)
+      return saveNativeExcelDraft();
     if(revisionTarget&&operation==='sale'){alert('وضع التعديل لا يسمح بحفظ فاتورة مبيعات جديدة.');return false;}
     if(operation!=='sale')return handleNonSaleSave(printMode,forcedPayment);
     if(pendingGalleryUploadsRef.current>0){
@@ -3159,11 +3209,15 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const savedInvoice = postRes.invoice;
     const editingId=intendedEditingInvoiceId;
     let nextExcelDraftIndex:number|null=null;
+    let nextExcelDraft:import('../services/liveSheetService').MultiItemDraftInvoice|null=null;
+    let nextExcelRemaining=0;
     if(excelCashierOrigin&&!editingId){
       try{
         const receipt=await acknowledgeExcelDraftCashierSale(
           excelCashierOrigin.draftId,savedInvoice.id);
         nextExcelDraftIndex=receipt.nextIndex;
+        nextExcelDraft=receipt.nextDraft;
+        nextExcelRemaining=receipt.remaining;
       }catch(error){
         // The sale has already been posted. Never reset this form or allow
         // another Save if the Excel receipt failed to commit atomically.
@@ -3335,9 +3389,12 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       setCustomerCode('');
     }
     if(nextExcelDraftIndex!==null){
-      writeExcelPreference('accounting_drafts_open_dedicated','true');
-      writeExcelPreference('accounting_drafts_active_index',String(nextExcelDraftIndex));
-      await completeCashierDeparture('excel_drafts');
+      if(nextExcelDraft){
+        openExcelDraftInCashier(nextExcelDraft,nextExcelDraftIndex,nextExcelRemaining);
+      }else{
+        writeExcelPreference('accounting_drafts_open_dedicated','false');
+        await completeCashierDeparture('excel_drafts');
+      }
     }
     return true;
   };
