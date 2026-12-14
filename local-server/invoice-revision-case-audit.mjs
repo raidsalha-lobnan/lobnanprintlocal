@@ -1,5 +1,6 @@
 import {verifyInvoiceRevisionBaseline} from './invoice-revision-baseline.mjs';
 import {summarizeInvoiceStockQuantityEvidence} from './invoice-stock-quantity-evidence.mjs';
+import {summarizePostedInvoiceFinancialEvidence} from './invoice-financial-evidence.mjs';
 
 // Inspect ONE immutable invoice ID, not every invoice and not a public invoice
 // number that could have been reused historically. This is strictly read-only.
@@ -29,6 +30,12 @@ export async function auditInvoiceRevisionCaseReadOnly(pool,workspace,invoiceId)
     [workspace,invoice.invoiceNumber,'TEMP-'+invoiceId,invoiceId])
   ]);
   const journals=journalRows.rows,movements=movementRows.rows;
+  // The invoice's displayed customer balance is only a cache. Read it for
+  // diagnosis, never use it alone to approve AR corrections.
+  const partyId=String(invoice.subCustomerId||invoice.customerId||'');
+  const partyRecord=partyId?(await client.query(
+   "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='parties' AND record_id=$2",
+   [workspace,partyId])).rows[0]:null;
   let failureReason=null;
   try{
    verifyInvoiceRevisionBaseline({
@@ -63,6 +70,7 @@ export async function auditInvoiceRevisionCaseReadOnly(pool,workspace,invoiceId)
    linkedJournalIds:journals.map(r=>r.record_id).slice(0,40),
    linkedMovementIds:movements.map(r=>r.record_id).slice(0,60),
    stockQuantityEvidence:summarizeInvoiceStockQuantityEvidence(invoice,movements),
+   financialEvidence:summarizePostedInvoiceFinancialEvidence({invoice,journals,movements,partyRecord}),
    proposedEditVerified:false,automaticFinancialRepair:false,readOnly:true
   };
   await client.query('COMMIT');began=false;
