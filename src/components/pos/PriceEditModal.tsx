@@ -18,6 +18,9 @@ export const PriceEditModal: React.FC<PriceEditModalProps> = ({
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [newSellingPrice, setNewSellingPrice] = useState<number>(0);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [saveError,setSaveError]=useState<string|null>(null);
+  const [saving,setSaving]=useState(false);
+  const saveInFlight=React.useRef(false);
 
   if (!isOpen) return null;
 
@@ -32,23 +35,21 @@ export const PriceEditModal: React.FC<PriceEditModalProps> = ({
     setSelectedItemId(id);
     setNewSellingPrice(currentPrice);
     setSuccessMessage(null);
+    setSaveError(null);
   };
 
-  const handleSavePrice = () => {
-    if (!selectedItemId || newSellingPrice < 0) return;
-
-    updateInventoryItem(selectedItemId, {
-      sellingPrice: Number(newSellingPrice)
-    });
-
-    if (onPriceUpdated) {
-      onPriceUpdated(selectedItemId, Number(newSellingPrice));
-    }
-
-    setSuccessMessage('تم تعديل سعر الصنف بنجاح في النظام');
-    setTimeout(() => {
+  const handleSavePrice=async()=>{
+    if(!selectedItemId||newSellingPrice<0||saveInFlight.current)return;
+    saveInFlight.current=true;setSaving(true);setSaveError(null);
+    try{
+      await updateInventoryItem(selectedItemId,{sellingPrice:Number(newSellingPrice)});
+      if(onPriceUpdated)onPriceUpdated(selectedItemId,Number(newSellingPrice));
+      setSuccessMessage('حُفظ السعر محليًا وينتظر اعتماد PostgreSQL');
+      setTimeout(()=>setSuccessMessage(null),2500);
+    }catch(error){
       setSuccessMessage(null);
-    }, 2500);
+      setSaveError('تعذر حفظ السعر محليًا؛ السعر السابق لم يتغير. '+String(error));
+    }finally{saveInFlight.current=false;setSaving(false);}
   };
 
   const selectedItem = inventory.find(i => i.id === selectedItemId);
@@ -134,6 +135,7 @@ export const PriceEditModal: React.FC<PriceEditModalProps> = ({
                   <button
                     type="button"
                     onClick={handleSavePrice}
+                    disabled={saving}
                     className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-xl flex items-center gap-1 cursor-pointer transition-colors shadow-xs"
                   >
                     <Check className="w-4 h-4" />
@@ -142,6 +144,7 @@ export const PriceEditModal: React.FC<PriceEditModalProps> = ({
                 </div>
               </div>
 
+              {saveError && <p role="alert" className="text-rose-700 text-xs font-semibold">{saveError}</p>}
               {successMessage && (
                 <div className="text-emerald-700 bg-emerald-100 border border-emerald-200 p-2 rounded-lg text-center font-bold text-[11px]">
                   {successMessage}
