@@ -1848,8 +1848,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => setActiveDraftIndex(prev => Math.min(draftInvoices.length - 1, prev + 1))}
-                disabled={activeDraftIndex >= draftInvoices.length - 1}
+                onClick={() => setActiveDraftIndex(prev => (prev + 1) % Math.max(1,draftInvoices.length))}
+                disabled={draftInvoices.length <= 1}
                 className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer border border-slate-700"
               >
                 <span>تخطي المسودة (تبقى محفوظة)</span>
