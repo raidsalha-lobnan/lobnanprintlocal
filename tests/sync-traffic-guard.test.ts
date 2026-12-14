@@ -25,9 +25,10 @@ test('current smart sync polling cannot silently become more aggressive',()=>{
   assert.match(transport,/setTimeout\(\(\)=>\{timer=null;void probe\(\);\},delay\)/);
   assert.match(transport,/document\.addEventListener\('visibilitychange',onVisibilityChange\)/);
   assert.doesNotMatch(transport,/setInterval\(\(\)=>\{void probe\(\);\},2500\)/);
-  const period=[...coordinator.matchAll(/this\.timer\s*=\s*setInterval\(\s*\(\)\s*=>\s*this\.requestSync\(\),\s*(\d+)/g)];
+  const period=[...coordinator.matchAll(/this\.timer\s*=\s*setInterval\(\s*\(\)\s*=>\s*this\.periodicSync\(\),\s*(\d+)/g)];
   assert.equal(period.length,2,'one leader timer for each browser capability mode');
-  assert.ok(period.every(m=>Number(m[1])>=30000),'periodic sync must not become faster without review');
+  assert.ok(period.every(m=>Number(m[1])>=30000),'queued retries keep at least 30s spacing');
+  assert.match(coordinator,/shouldRunPeriodicSync\(this\.state\.pending,now-this\.lastQuietPeriodicAuditAt\)/);
   assert.match(coordinator,/manifestIntervalMs=5\*60\*1000/);
   assert.match(coordinator,/settingsIntervalMs=15_000/);
 });
