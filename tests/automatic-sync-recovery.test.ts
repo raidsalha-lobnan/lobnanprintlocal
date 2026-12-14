@@ -10,48 +10,44 @@ import {SyncCoordinator} from '../src/sync-next/coordinator';
 const context=readFileSync(new URL('../src/context/AccountingContext.tsx',import.meta.url),'utf8');
 
 test('new customer and stock item have exactly one durable enqueue path each',()=>{
- const inventory=context.slice(context.indexOf('  const addInventoryItem = '),context.indexOf('  const updateInventoryItem = '));
+ const inventory=context.slice(context.indexOf('  const addInventoryItem = '),context.indexOf('  const commitCustomerPriceMirrors='));
  const party=context.slice(context.indexOf('  const addParty = '),context.indexOf('  const updateParty = '));
  const movement=context.slice(context.indexOf('  const addStockMovement = '),context.indexOf('  const addInventoryItem = '));
  assert.match(inventory,/crypto\.randomUUID\(\)/);
  assert.match(party,/crypto\.randomUUID\(\)/);
- assert.match(inventory,/pushToServerSync\('inventory', newItem\)/);
+ assert.match(inventory,/await queueCatalogBundle\('inventory',changes\)/);
+ assert.equal(inventory.split("await queueCatalogBundle('inventory',changes)").length-1,1);
  assert.match(party,/await repository\.put\('parties',newParty\.id,newParty/);
  assert.doesNotMatch(party,/pushToServerSync\('parties', newParty\)/);
- assert.doesNotMatch(inventory,/setDoc\(doc\(db, 'inventory', newItem.id/);
- assert.doesNotMatch(party,/setDoc\(doc\(db, 'parties', newParty.id/);
- assert.doesNotMatch(movement,/setDoc\(doc\(db, 'stockMovements', newMovement.id/);
+ assert.doesNotMatch(inventory,/setDoc\(doc\(db/);
+ assert.doesNotMatch(party,/setDoc\(doc\(db/);
+ assert.doesNotMatch(movement,/setDoc\(doc\(db/);
 });
-test('React state updater callbacks do not launch network/outbox writes for new customer, item or stock movement',()=>{
+test('React projections only update after durable catalog and party saves',()=>{
  const movement=context.slice(context.indexOf('  const addStockMovement = '),context.indexOf('  const addInventoryItem = '));
- const inventory=context.slice(context.indexOf('  const addInventoryItem = '),context.indexOf('  const updateInventoryItem = '));
+ const inventory=context.slice(context.indexOf('  const addInventoryItem = '),context.indexOf('  const commitCustomerPriceMirrors='));
  const party=context.slice(context.indexOf('  const addParty = '),context.indexOf('  const updateParty = '));
- const checks=[
-  [movement,"pushToServerSync('stockMovements', newMovement)"],
-  [inventory,"pushToServerSync('inventory', newItem)"],
-  [party,"await repository.put('parties',newParty.id,newParty"]
+ const ordered=[
+  [movement,"await pushDeltaToServer('stockMovements','upsert',next)","setStockMovements(prev=>"],
+  [inventory,"await queueCatalogBundle('inventory',changes)","setInventory(prev=>"],
+  [party,"await repository.put('parties',newParty.id,newParty","setParties(prev =>"]
  ] as const;
- for(const [section,enqueue] of checks){
-  const callbackEnd=section.search(/return next;\r?\n    \}\);/);
-  assert.ok(callbackEnd>=0,'state updater closure is present');
-  const queueAt=section.indexOf(enqueue);
-  if(section===party){
-   const stateAt=section.indexOf('setParties(prev =>');
-   assert.ok(queueAt>=0 && queueAt<stateAt && stateAt<callbackEnd,'party must be durable before publishing React state');
-  }else{
-   assert.ok(queueAt>callbackEnd,'durable enqueue happens outside React state updater');
-  }
-  assert.equal(section.split(enqueue).length-1,1,'one durable enqueue per action');
+ for(const [section,awaited,visible] of ordered){
+  const commitAt=section.indexOf(awaited),renderAt=section.indexOf(visible);
+  assert.ok(commitAt>=0&&renderAt>commitAt,
+    'durable local save must precede React projection: '+awaited);
+  assert.equal(section.split(awaited).length-1,1);
  }
 });
-
 test('editing a customer or item does not queue identical changes twice',()=>{
- const item=context.slice(context.indexOf('  const updateInventoryItem = '),context.indexOf('  const deleteInventoryItem = '));
+ const item=context.slice(context.indexOf('  const updateInventoryItem='),context.indexOf('  const deleteInventoryItem='));
  const party=context.slice(context.indexOf('  const updateParty = '),context.indexOf('  const deleteParty = '));
- assert.match(item,/pushToServerSync\('inventory', merged\)/);
+ assert.match(item,/await pushDeltaToServer\('inventory','upsert',merged\)/);
+ assert.match(item,/await commitCustomerPriceMirrors\(\[merged\],mirrorItemPrices\(merged,parties\)\)/);
+ assert.doesNotMatch(item,/pushToServerSync\('inventory'/);
  assert.match(party,/pushToServerSync\('parties', merged\)/);
- assert.doesNotMatch(item,/setDoc\(doc\(db, 'inventory', id\), cleanDocForFirestore\(merged\)/);
- assert.doesNotMatch(party,/setDoc\(doc\(db, 'parties', targetId\), cleanDocForFirestore\(merged\)/);
+ assert.doesNotMatch(item,/setDoc\(doc\(db/);
+ assert.doesNotMatch(party,/setDoc\(doc\(db/);
 });
 test('temporary transport errors retry but accounting problems never auto post',()=>{
  const transient=explainSyncFailure('LOCAL_SYNC_HTTP_503','inventory');
@@ -80,17 +76,19 @@ test('unknown financial rejections never silently retry or disappear',()=>{
 
 test('new stock item with opening quantity is queued atomically and auto-generated prefills are marked',()=>{
  const section=context.slice(context.indexOf('  const addInventoryItem = '),
-   context.indexOf('  const updateInventoryItem = '));
+   context.indexOf('  const commitCustomerPriceMirrors='));
  assert.match(section,/automaticallySuggested/);
  assert.match(section,/proposedAutoCode/);
  assert.match(section,/_serverAutoCode = true/);
- assert.match(section,/queueCanonicalChanges\(\[/);
- assert.match(section,/entity: 'inventory', id, value: newItem/);
- assert.match(section,/entity: 'stockMovements', id: openingMovement.id/);
- assert.doesNotMatch(section,/addStockMovement\(/);
- assert.match(section,/pushToServerSync\('inventory', newItem\)/);
+ assert.match(section,/const changes:ProposedChange\[\]=\[/);
+ assert.match(section,/entity:'inventory',id,value:newItem/);
+ assert.match(section,/entity:'stockMovements' as const,id:openingMovement\.id/);
+ assert.match(section,/entity:'parties' as const,id:value\.id/);
+ assert.match(section,/await queueCatalogBundle\('inventory',changes\)/);
+ assert.doesNotMatch(section,/addStockMovement\(|pushToServerSync\('inventory'/);
+ assert.ok(section.indexOf("await queueCatalogBundle('inventory',changes)")<section.indexOf('setInventory(prev'));
+ assert.ok(section.indexOf("await queueCatalogBundle('inventory',changes)")<section.indexOf('setStockMovements(prev'));
 });
-
 test('secondary-device rejected stock item cannot be deleted as an unprotected queue entry',()=>{
  const cmd={id:'rejected-stock',workspaceId:'w',createdAt:0,
   retryAt:0,attempts:1,status:'rejected',error:'ENTITY_SERIAL_ALREADY_USED',

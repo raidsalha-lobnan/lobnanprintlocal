@@ -132,6 +132,8 @@ export const InventoryView: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [showAddModal, setShowAddModal] = useState(false);
+  const itemSaveInFlight = React.useRef(false);
+  const [savingItem, setSavingItem] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
   const [showCategoriesModal, setShowCategoriesModal] = useState(false);
   const [showUnitsModal,setShowUnitsModal]=useState(false);
@@ -513,12 +515,9 @@ export const InventoryView: React.FC = () => {
 
   const handleDeleteItem = (it: InventoryItem) => {
     if (window.confirm('هل أنت متأكد من رغبتك في حذف الصنف: ' + it.name + '؟')) {
-      const res = deleteInventoryItem(it.id);
-      if (res.success) {
-         alert(res.message);
-      } else {
-         alert(res.message);
-      }
+      void deleteInventoryItem(it.id)
+        .then(res=>window.alert(res.message))
+        .catch(error=>window.alert('لم يُحفظ حذف الصنف؛ ما زال موجودًا. '+String(error)));
     }
   };
 
@@ -606,7 +605,7 @@ export const InventoryView: React.FC = () => {
     setShowStockMovementModal(true);
   };
 
-  const handleSaveItem = (e: React.FormEvent) => {
+  const handleSaveItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim()) return;
     if(formProductionDraft.length){
@@ -663,8 +662,12 @@ export const InventoryView: React.FC = () => {
     const p2 = formSellingPrice2 !== '' && Number(formSellingPrice2) > 0 ? Number(formSellingPrice2) : undefined;
     const p3 = formSellingPrice3 !== '' && Number(formSellingPrice3) > 0 ? Number(formSellingPrice3) : undefined;
 
+    if(itemSaveInFlight.current)return;
+    itemSaveInFlight.current=true;
+    setSavingItem(true);
+    try{
     if (editingItem) {
-      updateInventoryItem(editingItem.id, {
+      await updateInventoryItem(editingItem.id, {
         ...productionDraftPatch,...versionPatch,
         name: formName,
         code: trimmedCode,
@@ -688,7 +691,7 @@ export const InventoryView: React.FC = () => {
         isFavorite: formIsFavorite
       });
     } else {
-      const createdItem = addInventoryItem({
+      const createdItem = await addInventoryItem({
         ...productionDraftPatch,
         code: trimmedCode,
         // This screen's SKU field is read-only and always program-generated.
@@ -719,6 +722,12 @@ export const InventoryView: React.FC = () => {
       finishMasterForm('item', createdItem.id);
     }
     setShowAddModal(false);
+    }catch(error){
+      window.alert('تعذر حفظ الصنف محليًا، وبقي النموذج مفتوحًا دون تغيير البيانات المعتمدة. '+String(error));
+    }finally{
+      itemSaveInFlight.current=false;
+      setSavingItem(false);
+    }
   };
 
   
@@ -932,7 +941,7 @@ export const InventoryView: React.FC = () => {
                       {/* Favorite Button */}
                       <button
                         type="button"
-                        onClick={() => updateInventoryItem(item.id, { isFavorite: !item.isFavorite })}
+                        onClick={() => {void updateInventoryItem(item.id,{isFavorite:!item.isFavorite}).catch(error=>window.alert('تعذر حفظ المفضلة: '+String(error)));}}
                         className={`p-1.5 rounded-full transition-colors cursor-pointer ${
                           item.isFavorite
                             ? 'bg-amber-100 text-amber-500 hover:bg-amber-200'
@@ -1137,7 +1146,7 @@ export const InventoryView: React.FC = () => {
                         <td>
                           <div className="flex min-w-0 items-center gap-1">
                             <span className="min-w-0 flex-1 truncate font-semibold text-slate-800" title={[item.name,item.description].filter(Boolean).join(' — ')}>{item.name}</span>
-                            <button type="button" onClick={()=>updateInventoryItem(item.id,{isFavorite:!item.isFavorite})}
+                            <button type="button" onClick={()=>{void updateInventoryItem(item.id,{isFavorite:!item.isFavorite}).catch(error=>window.alert('تعذر حفظ المفضلة: '+String(error)));}}
                               title={item.isFavorite?'إزالة من المفضلة':'إضافة للمفضلة'}
                               className="shrink-0 p-0.5 text-amber-500">
                               <Star className={`h-3 w-3 ${item.isFavorite?'fill-amber-400':'text-slate-300'}`}/>
@@ -1241,7 +1250,8 @@ export const InventoryView: React.FC = () => {
                 <span>{editingItem ? 'تعديل بيانات الصنف' : 'إضافة صنف أو خامة جديدة مع تكويد تسلسلي'}</span>
               </h3>
               <button
-                onClick={() => setShowAddModal(false)}
+                onClick={() => {if(!itemSaveInFlight.current)setShowAddModal(false);}}
+                disabled={savingItem}
                 className="text-slate-400 hover:text-slate-600 text-base cursor-pointer px-1"
               >
                 &times;
@@ -1916,14 +1926,15 @@ export const InventoryView: React.FC = () => {
               <div className="pt-2.5 border-t border-slate-200 flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowAddModal(false)}
+                  onClick={() => {if(!itemSaveInFlight.current)setShowAddModal(false);}}
+                  disabled={savingItem}
                   className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-xs cursor-pointer"
                 >
                   إلغاء
                 </button>
                 <button
                   type="submit"
-                  disabled={!skuValidation.isUnique}
+                  disabled={!skuValidation.isUnique || savingItem}
                   className={`px-4 py-1.5 font-bold rounded-md text-xs shadow-xs transition-colors ${
                     !skuValidation.isUnique
                       ? 'bg-slate-300 text-slate-500 cursor-not-allowed'

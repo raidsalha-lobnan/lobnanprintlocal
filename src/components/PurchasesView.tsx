@@ -189,7 +189,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
 
   const handleQuickAddPurchaseItem = async (name:string,index:number,price:number)=>{
     const trimmed=name.trim();if(!trimmed)return;
-    const item=addInventoryItem({
+    const item=await addInventoryItem({
       name:trimmed,code:'',barcode:'',category:'خامات ومستلزمات عامة',
       unit:'قطعة',purchasePrice:Math.max(0,Number(price*invoiceExchangeRate)||0),
       sellingPrice:0,stockQuantity:0,minAlertQuantity:5

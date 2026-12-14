@@ -250,8 +250,9 @@ export const PosFavoritesSidebar: React.FC<PosFavoritesSidebarProps> = ({
   const handleToggleFavorite = (e: React.MouseEvent, item: InventoryItem) => {
     e.stopPropagation();
     const nextState = !item.isFavorite;
-    updateInventoryItem(item.id, { isFavorite: nextState });
-    posSound.beep();
+    void updateInventoryItem(item.id,{isFavorite:nextState})
+      .then(()=>posSound.beep())
+      .catch(error=>window.alert('تعذر حفظ المفضلة: '+String(error)));
   };
 
   // إذا تم تصغير الشريط
