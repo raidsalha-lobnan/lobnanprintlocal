@@ -704,6 +704,7 @@ export const InvoicesView: React.FC<{ mode?: 'sales' | 'quotations' }> = ({mode=
           isQuote={isQuote}
           onClose={()=>setSelectedRevisionId(null)}
           onResolveRevision={resolveRevision}
+          onQuantityResolved={()=>setSelectedRevisionId(null)}
           onRetryQuotation={async cmd=>{
             if(!unifiedRepository)return;
             try{

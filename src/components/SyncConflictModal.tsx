@@ -23,6 +23,7 @@ import {planBlockedCommandQuarantine,hasBlockedOutboxArchiveConsent,BLOCKED_OUTB
 import { assessLocalStorageHealth } from '../sync-next/storageHealth';
 import { useAccounting } from '../context/AccountingContext';
 import {InvoiceRevisionAuditQuickCheck} from './InvoiceRevisionAuditQuickCheck';
+import {InvoiceQuantityConfirmationPanel} from './InvoiceQuantityConfirmationPanel';
 
 interface SyncConflictModalProps {
   isOpen: boolean;
@@ -610,6 +611,14 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
                                 <InvoiceRevisionAuditQuickCheck
                                   key={change.id} invoiceId={change.id}/>
                               )}
+                            {cmd.invoiceRevision&&cmd.status==='rejected'&&
+                              <InvoiceQuantityConfirmationPanel cmd={cmd}
+                                onResolved={()=>{
+                                  setSelectedCommand(null);
+                                  setFeedback('تمت مطابقة الكميات وإغلاق العملية القديمة بعد اعتماد PostgreSQL.');
+                                  void loadData();
+                                }}/>}
+
                           </div>
 
                           <div className="flex items-center gap-2 ml-auto">
