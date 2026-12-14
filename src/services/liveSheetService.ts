@@ -26,6 +26,10 @@ export interface DraftInvoiceItem {
   hasDimensions?: boolean;
   /** Expanded measurement editor; for piece items dimensions are descriptive. */
   dimensionsExpanded?:boolean;
+  /** A printed size without a unit must not become square metres by guessing. */
+  measurementNeedsConfirmation?:boolean;
+  /** The operator confirmed the displayed dimensions are metres before area posting. */
+  measurementsConfirmed?:boolean;
   rawCells?: (string | number)[];
   /** Interpretation of free-text work entry, never a posting authorization. */
   parsedFromDescription?:boolean;
