@@ -1500,6 +1500,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     const isFromExcel = Boolean(draft.rawHeaders || draft.rawRowCells || draft.items[0]?.rawCells);
     const headerBgClass = customHeaderBg || 'bg-[#183457] text-white border border-[#0f2845]';
     const badgeBgClass = customBadgeBg || 'bg-blue-600 text-white';
+    const targetType=draft.counterpartyType||'customer';
+    const matchingAccounts=accountsForDraft(targetType);
+    const selectedAccount=matchingAccounts.find(p=>p.id===draft.customerId);
 
     return (
       <div className={`${headerBgClass} p-3 rounded-2xl flex flex-wrap items-center justify-between gap-3 sm:gap-4 shadow-md transition-all`}>
@@ -1555,54 +1558,70 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                const types: ('customer' | 'supplier' | 'employee')[] = ['customer', 'supplier', 'employee'];
-                const nextType = types[(types.indexOf(posTargetType) + 1) % types.length];
-                setPosTargetType(nextType);
+                const types:('customer'|'supplier'|'employee')[]=['customer','supplier','employee'];
+                const nextType=types[(types.indexOf(targetType)+1)%types.length];
+                handleUpdateDraft(draft.id,{
+                  counterpartyType:nextType,customerId:undefined,customerName:'',
+                  customerPhone:undefined,matchedPartyStatus:'none',
+                  customerMatchCandidates:[],
+                  subCustomerId:undefined,subCustomerName:'',subCustomerPhone:undefined
+                });
               }}
               className="bg-blue-600 hover:bg-blue-500 text-white rounded-xl p-1.5 transition flex items-center justify-center cursor-pointer shadow-2xs select-none active:scale-95"
-              title={`تبديل نوع الحساب (نوع الحساب الحالي: ${posTargetType === 'customer' ? 'عميل' : posTargetType === 'supplier' ? 'مورد' : 'موظف'})`}
+              title={`تبديل نوع الحساب (الحالي: ${targetType==='customer'?'عميل':targetType==='supplier'?'مورد':'موظف'})`}
             >
               <RefreshCw className="w-3.5 h-3.5 text-white" />
             </button>
+            <span className="px-1 text-[10px] font-black text-white">
+              {targetType==='customer'?'عميل':targetType==='supplier'?'مورد':'موظف'}
+            </span>
           </div>
 
           {/* 2. Main Customer Autocomplete Search Input (تكبير اسم الزبون الرئيسي) */}
           <div className="w-48 sm:w-60 min-w-[190px] shrink-0">
             <PosCustomerSearchInput
-              customers={filteredTargetParties}
+              customers={matchingAccounts}
               selectedCustomerId={draft.customerId || ''}
               customerName={draft.customerName || ''}
+              customerCode={selectedAccount?.code}
               onSelectCustomer={party => {
                 handleUpdateDraft(draft.id, {
                   customerId: party.id,
                   customerName: party.name,
+                  counterpartyType:targetType,
                   matchedPartyStatus:'exact',
                   customerPhone: party.phone || draft.customerPhone
                 });
               }}
               onChangeCustomerName={name => {
-                // Match immediately inside the existing customer name field.
-                // An unresolved name stays editable here, not in a second picker.
-                const provisional=autoMatchDraftEntities({
-                  ...draft,customerName:name,originalCustomerName:name,
-                  matchedPartyStatus:undefined,customerId:undefined,items:[]
-                },filteredTargetParties,[],[]);
-                handleUpdateDraft(draft.id,provisional.customerId
-                  ? {customerId:provisional.customerId,customerName:provisional.customerName,
-                      customerPhone:provisional.customerPhone,matchedPartyStatus:provisional.matchedPartyStatus,
-                      originalCustomerName:draft.originalCustomerName||draft.customerName}
-                  : {customerName:name,customerId:undefined,matchedPartyStatus:'none'});
+                // The active input is the only selector: resolve unique full
+                // names, codes and family names while typing. Ambiguous values
+                // stay editable until a user picks a dropdown result.
+                const result=resolveRegisteredNameInput(name,matchingAccounts,true);
+                const match=result.match;
+                handleUpdateDraft(draft.id,match
+                  ? {customerId:match.id,customerName:match.name,
+                      customerPhone:matchingAccounts.find(p=>p.id===match.id)?.phone||'',
+                      matchedPartyStatus:result.status,
+                      counterpartyType:targetType}
+                  : {customerName:name,customerId:undefined,
+                      matchedPartyStatus:'none',counterpartyType:targetType,
+                      customerMatchCandidates:result.suggestions.map(p=>({id:p.id,name:p.name,score:p.score}))});
               }}
               placeholder={
-                posTargetType === 'customer'
+                targetType === 'customer'
                   ? "ابحث باسم الزبون الرئيسي..."
-                  : posTargetType === 'supplier'
+                  : targetType === 'supplier'
                   ? "ابحث باسم المورد الرئيسي..."
                   : "ابحث باسم الموظف الرئيسي..."
               }
               clearOnFocus={false}
             />
           </div>
+          <span className={"shrink-0 rounded-md px-2 py-1 font-mono text-[10px] font-bold "+(selectedAccount?"bg-emerald-100 text-emerald-900":"bg-amber-100 text-amber-900")}
+            title={selectedAccount?"رقم الحساب المسجل الذي ستُربط به الفاتورة":"لم يتم اختيار حساب مسجل"}>
+            {selectedAccount?('رقم '+(targetType==='customer'?'العميل':targetType==='supplier'?'المورد':'الموظف')+': '+selectedAccount.code):'لم يُحدد رقم حساب'}
+          </span>
 
           {draft.sourceDescription&&draft.matchedPartyStatus==='none'&&(
             <span className="text-[10px] text-amber-200" title="عدّل الاسم في نفس الخانة، أو اختر الاسم الصحيح من قائمة البحث فيها">
@@ -1634,7 +1653,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           </div>
 
           {/* 5. Special Prices Button */}
-          {currentSelectedParty && (
+          {targetType==='customer'&&selectedAccount&&currentSelectedParty && (
             <button
               type="button"
               onClick={() => setIsSpecialPricesModalOpen(true)}
