@@ -4095,9 +4095,43 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     return invoicesForDate.findIndex(inv => inv.id === editingPosInvoiceId);
   }, [operation,invoicesForDate, editingPosInvoiceId]);
 
+  // Every ordinary invoice-open action (daily list, numbered navigation and
+  // quotations) requests the SAME confirmed/version-matched baseline. Direct
+  // loadInvoiceToScreen() is reserved for the VERIFIED response or a separately
+  // verified non-sale revision target. A slow network read cannot replace the
+  // currently typed lines with an unverified optimistic invoice snapshot.
+  const requestVerifiedSalesInvoiceOpen=(inv:Invoice)=>{
+    if(operation!=='sale'){printOperationDocument(inv.id);return;}
+    if(posSaveUiInFlightRef.current || isPostingCloudInvoice)return;
+    if(revisionTarget){
+      alert('احفظ تعديل المستند الحالي أو ألغِه قبل فتح فاتورة أخرى.');
+      return;
+    }
+    if(excelCashierOrigin){
+      alert('المسودة الحالية غير معتمدة. احفظها أو علّقها قبل فتح فاتورة محفوظة.');
+      return;
+    }
+    if(inv.id===lastLoadedInvoiceIdRef.current)return;
+    if(currentEditingInvoiceIdRef.current &&
+      currentEditingInvoiceIdRef.current!==inv.id &&
+      tableLines.some(line=>line.itemName.trim()) &&
+      !window.confirm('سيتم إغلاق تعديل الفاتورة الحالية دون حفظ تغييراتها. هل تريد فتح الفاتورة الأخرى؟'))return;
+    // A new sale with unsaved items must never be overwritten by a history row.
+    if(!currentEditingInvoiceIdRef.current &&
+      tableLines.some(line=>line.itemName.trim()||Number(line.total)>0) &&
+      !window.confirm('توجد بنود فاتورة جديدة غير محفوظة. هل تريد إلغاءها وفتح الفاتورة المحفوظة؟'))return;
+    currentEditingInvoiceIdRef.current=inv.id;
+    lastLoadedInvoiceIdRef.current=null;
+    openedInvoiceSignatureRef.current=null;
+    setEditingPosInvoiceId(inv.id);
+    // When the same edit id is retried after a failed load, trigger a new
+    // read even when React sees an unchanged editingPosInvoiceId.
+    setEditOpenRetry(value=>value+1);
+  };
+
   const handleNavFirst = () => {
     if (invoicesForDate.length === 0) return;
-    loadInvoiceToScreen(invoicesForDate[0]);
+    requestVerifiedSalesInvoiceOpen(invoicesForDate[0]);
     posSound.beep();
   };
 
@@ -4105,10 +4139,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     if (invoicesForDate.length === 0) return;
     if (currentInvoiceIndexForDate === -1) {
       // إذا كان المستخدم في وضع إدخال فاتورة جديدة، الانتقال للسابق يفتح آخر فاتورة لليوم
-      loadInvoiceToScreen(invoicesForDate[invoicesForDate.length - 1]);
+      requestVerifiedSalesInvoiceOpen(invoicesForDate[invoicesForDate.length - 1]);
     } else {
       const idx = Math.max(0, currentInvoiceIndexForDate - 1);
-      loadInvoiceToScreen(invoicesForDate[idx]);
+      requestVerifiedSalesInvoiceOpen(invoicesForDate[idx]);
     }
     posSound.beep();
   };
@@ -4117,7 +4151,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     if (invoicesForDate.length === 0) return;
     if (currentInvoiceIndexForDate === -1) return;
     if (currentInvoiceIndexForDate < invoicesForDate.length - 1) {
-      loadInvoiceToScreen(invoicesForDate[currentInvoiceIndexForDate + 1]);
+      requestVerifiedSalesInvoiceOpen(invoicesForDate[currentInvoiceIndexForDate + 1]);
     } else {
       // عند الوصول لآخر فاتورة اليوم، التالي ينقل المستخدم لإدخال فاتورة جديدة
       handleClearInvoiceDirect(true);
@@ -4135,7 +4169,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     if (invoicesForDate.length === 0) return;
     const targetIdx = index1Based - 1;
     if (targetIdx >= 0 && targetIdx < invoicesForDate.length) {
-      loadInvoiceToScreen(invoicesForDate[targetIdx]);
+      requestVerifiedSalesInvoiceOpen(invoicesForDate[targetIdx]);
       posSound.beep();
     } else if (targetIdx >= invoicesForDate.length) {
       handleClearInvoiceDirect(true);
@@ -5109,7 +5143,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
             <div data-pos-daily-invoices onPointerDownCapture={()=>{sidebarInteractionRef.current=true;}} onFocusCapture={()=>{sidebarInteractionRef.current=true;}} className={`shrink-0 w-full ${isDailyInvoicesExpanded ? 'lg:w-[48%] xl:w-[42%] lg:min-w-[560px]' : 'lg:w-[32%] xl:w-[28%] lg:min-w-[400px]'} min-w-[320px] overflow-hidden order-first flex flex-col lg:h-full min-h-[500px] lg:min-h-0 border border-slate-300 rounded-xl shadow-2xs z-10 bg-white transition-all duration-200`}>
               {dailyListMode==='quotes'&&operation==='sale'?<PosQuotationsSidebar
                 onClose={()=>setIsDailyInvoicesOpen(false)}
-                onOpen={inv=>{loadInvoiceToScreen(inv);setIsDailyInvoicesOpen(false);setDailyFocusRequest(value=>value+1);}}
+                onOpen={inv=>{requestVerifiedSalesInvoiceOpen(inv);setIsDailyInvoicesOpen(false);setDailyFocusRequest(value=>value+1);}}
                 onPrint={inv=>{setDirectPrintOptions(null);setSelectedInvoiceForPrint(inv);}}/>
               :<PosDailyInvoicesSidebar
                 documents={operation==='sale'?undefined:operationHistory}
@@ -5123,7 +5157,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                 currentCustomerId={!editingPosInvoiceId&&dailySavedCustomer&&customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1'))?dailySavedCustomer.id:selectedCustomerId}
                 currentCustomerName={!editingPosInvoiceId&&dailySavedCustomer&&customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1'))?dailySavedCustomer.name:customerName || customCustomerText || ''}
                 onSelectInvoiceToLoad={(inv) => {
-                  loadInvoiceToScreen(inv);
+                  requestVerifiedSalesInvoiceOpen(inv);
                   setDailyFocusRequest(value => value + 1);
                 }}
                 onPrintInvoice={(inv) => {
