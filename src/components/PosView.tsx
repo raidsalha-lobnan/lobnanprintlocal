@@ -4418,7 +4418,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         setDailyFocusRequest(value=>value+1);
       }catch(error){
         alert('تعذّر تجهيز مسودة Excel في الكاشير. لا تزال المسودة محفوظة ولم يُنشأ أي رقم فاتورة.\\n'+String(error));
-        setActiveTab('excel_drafts');
+        // Do not navigate away from a pre-existing cashier form on a failed handoff.
       }
       return;
     }
