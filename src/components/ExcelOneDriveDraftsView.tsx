@@ -1109,7 +1109,10 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
               merged.matchedInventoryId = matchedInv.id;
               merged.matchedInventoryName = matchedInv.name;
               merged.unit = matchedInv.unit;
-              if (!merged.unitPrice || merged.unitPrice === 0) merged.unitPrice = price;
+              // Imported Excel line prices must remain exactly as entered;
+              // catalog price is only a display suggestion in the dropdown.
+              if(!d.sourceDescription&&!it.parsedFromDescription&&
+                (!merged.unitPrice||merged.unitPrice===0))merged.unitPrice=price;
             } else {
               merged.itemCode = '';
               merged.matchedInventoryId = undefined;
@@ -1118,48 +1121,47 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
             }
           }
 
-          // Check if item requires length and width
-          const invItem = inventory.find(
-            i =>
-              (merged.itemCode && i.code?.toLowerCase() === merged.itemCode.toLowerCase()) ||
-              (merged.matchedInventoryId && i.id === merged.matchedInventoryId) ||
-              i.name.trim().toLowerCase() === merged.itemName.trim().toLowerCase()
-          );
-          const isDim = invItem
-            ? isSquareMeterUnit(invItem.unit, invItem.unitCalculationType)
-            : (merged.unit ? isSquareMeterUnit(merged.unit) : false);
+          // The dimension toggle is explicit (same as POS). A print-size
+          // description such as 70x100 is NOT a quantity in square metres.
+          const invItem=inventory.find(i=>i.id===merged.matchedInventoryId)||
+            inventory.find(i=>!!merged.itemCode&&i.code===merged.itemCode);
+          const isAreaUnit=invItem
+            ?isSquareMeterUnit(invItem.unit,invItem.unitCalculationType)
+            :isSquareMeterUnit(merged.unit);
+          const isDim=isAreaUnit&&merged.hasDimensions===true&&merged.dimensionsExpanded===true;
 
-          if (!isDim) {
-            // صنف لا يتطلب طول وعرض: يقفل الطول والعرض والعدد، والطول والعرض 1، والعدد مطابق للكمية دائماً
-            merged.length = 1;
-            merged.width = 1;
-            if (itemUpdates.quantity !== undefined) {
-              const q = parseFloat(String(itemUpdates.quantity)) || 0;
-              merged.quantity = q;
-              merged.count = q;
-            } else {
-              merged.count = merged.quantity || 1;
+          if(!isDim){
+            merged.hasDimensions=false;
+            if(!merged.dimensionsExpanded){
+              merged.length=1;merged.width=1;
+              merged.count=Number(merged.quantity)||1;
+            }else if(itemUpdates.quantity!==undefined){
+              // Piece quantities stay explicitly entered, regardless of the
+              // descriptive size displayed in the expanded editor.
+              merged.count=Number(merged.quantity)||1;
             }
-          } else {
-            // صنف يتطلب أبعاداً (متر مربع): الكمية = الطول × العرض × العدد
-            if (
-              itemUpdates.length !== undefined ||
-              itemUpdates.width !== undefined ||
-              itemUpdates.count !== undefined
-            ) {
-              const l = merged.length || 0;
-              const w = merged.width || 0;
-              const c = merged.count || 1;
-              if (l > 0 && w > 0) {
-                merged.quantity = Number((l * w * c).toFixed(3));
-              } else if (c > 0 && itemUpdates.quantity === undefined) {
-                merged.quantity = c;
-              }
-            }
+          }else if(itemUpdates.hasDimensions!==undefined||
+            itemUpdates.dimensionsExpanded!==undefined||
+            itemUpdates.length!==undefined||itemUpdates.width!==undefined||
+            itemUpdates.count!==undefined){
+            const length=Number(merged.length),width=Number(merged.width);
+            const count=Number(merged.count);
+            if(length>0&&width>0&&count>0)
+              merged.quantity=Number((length*width*count).toFixed(3));
           }
 
-          // Recalculate totalAmount
-          const qty = merged.quantity || 1;
+          if(itemUpdates.itemName!==undefined){
+            if(merged.matchedInventoryId){
+              merged.parseWarnings=(merged.parseWarnings||[]).filter(w=>
+                w!=='لم تُؤكد مطابقة بطاقة الصنف؛ راجع الاقتراحات');
+            }else if(merged.parsedFromDescription&&merged.itemName.trim()&&
+              !(merged.parseWarnings||[]).includes('لم تُؤكد مطابقة بطاقة الصنف؛ راجع الاقتراحات')){
+              merged.parseWarnings=[...(merged.parseWarnings||[]),
+                'لم تُؤكد مطابقة بطاقة الصنف؛ راجع الاقتراحات'];
+            }
+          }
+          // Recalculate totalAmount. Never infer a quantity of one from zero.
+          const qty = Number(merged.quantity)||0;
           const prc = merged.unitPrice || 0;
           merged.totalAmount = Number((qty * prc).toFixed(2));
 
@@ -1193,16 +1195,33 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     invItem: InventoryItem
   ) => {
     const targetDraft = draftInvoices.find(d => d.id === draftId);
-    const { price } = getItemPriceForCustomer(invItem, targetDraft?.customerId);
-
-    handleUpdateItem(draftId, itemId, {
-      itemCode: invItem.code,
-      itemName: invItem.name,
-      unitPrice: price,
-      matchedInventoryId: invItem.id,
-      matchedInventoryName: invItem.name
+    const {price}=getItemPriceForCustomer(invItem,targetDraft?.customerId);
+    const existing=targetDraft?.items.find(i=>i.id===itemId);
+    const imported=Boolean(targetDraft?.sourceDescription||existing?.parsedFromDescription);
+    handleUpdateItem(draftId,itemId,{
+      itemCode:invItem.code,
+      itemName:invItem.name,
+      unit:invItem.unit,
+      ...(imported?{}:{unitPrice:price}),
+      matchedInventoryId:invItem.id,
+      matchedInventoryName:invItem.name
     });
     setActiveItemAutocompleteIdx(null);
+  };
+
+  // Open/close measurements on the same draft line. Only confirmed
+  // square-metre units calculate quantity from dimensions; poster sizes and
+  // piece measurements remain descriptive and cannot inflate stock.
+  const handleToggleDraftDimensions=(draftId:string,item:DraftInvoiceItem)=>{
+    const catalog=inventory.find(i=>i.id===item.matchedInventoryId);
+    const isArea=catalog?isSquareMeterUnit(catalog.unit,catalog.unitCalculationType):
+      isSquareMeterUnit(item.unit);
+    const open=!(item.dimensionsExpanded||item.hasDimensions);
+    handleUpdateItem(draftId,item.id,{
+      dimensionsExpanded:open,
+      hasDimensions:open&&isArea,
+      length:1,width:1,count:Number(item.quantity)||1
+    });
   };
 
   // Save attachments for an item
