@@ -23,7 +23,7 @@ import { InvoiceStatusHistoryModal } from './pos/InvoiceStatusHistoryModal';
 import { DraftInvoicesQueueModal } from './pos/DraftInvoicesQueueModal';
 import { DeletedInvoicesModal } from './pos/DeletedInvoicesModal';
 import { InvoiceAuditLogModal } from './pos/InvoiceAuditLogModal';
-import {InvoiceRevisionAuditQuickCheck} from './InvoiceRevisionAuditQuickCheck';
+import {InvoiceRevisionReviewModal} from './InvoiceRevisionReviewModal';
 import {
   getInvoiceWorkflowStatusMeta,
   getInvoicePaymentStatusMeta,
@@ -78,12 +78,15 @@ export const InvoicesView: React.FC<{ mode?: 'sales' | 'quotations' }> = ({mode=
   } = useAccounting();
 
   const [revisions, setRevisions] = useState<{cmd: SyncCommand; server?: StoredRecord}[]>([]);
+  const [selectedRevisionId,setSelectedRevisionId]=useState<string|null>(null);
+  const lastRevisionStatusesRef=React.useRef<Map<string,string>|null>(null);
   // Read the actual durable outbox, not the official-invoice React projection:
   // rejected/offline operations disappear from ordinary rows by design, but
   // the operator must ALWAYS see their local existence after a refresh.
   const [localInvoiceQueue, setLocalInvoiceQueue] = useState<SyncCommand[]>([]);
   React.useEffect(() => {
     if (!unifiedRepository || !currentUser?.id) {
+      lastRevisionStatusesRef.current=null;
       setRevisions([]);
       setLocalInvoiceQueue([]);
       return;
@@ -101,14 +104,23 @@ export const InvoicesView: React.FC<{ mode?: 'sales' | 'quotations' }> = ({mode=
           ? await db.confirmedInvoice(cmd.changes[0].id) : undefined
       })));
       if (sequence === generation) {
+        const currentStatuses=new Map(review.map(item=>[item.id,item.status]));
+        const previousStatuses=lastRevisionStatusesRef.current;
+        // Pop up only on an actual new rejection transition, not every
+        // refresh of an already-rejected invoice or each app startup.
+        const justRejected=previousStatuses&&review.find(item=>
+          item.invoiceRevision&&item.status==='rejected'&&
+          previousStatuses.has(item.id)&&previousStatuses.get(item.id)!=='rejected');
+        lastRevisionStatusesRef.current=currentStatuses;
         setLocalInvoiceQueue(operations);
         setRevisions(rows);
+        if(justRejected)setSelectedRevisionId(justRejected.id);
       }
     };
     const refresh = () => { void reload().catch(console.error); };
     const stop = db.subscribe(refresh);
     refresh();
-    return () => { ++generation; stop(); };
+    return () => { ++generation; lastRevisionStatusesRef.current=null; stop(); };
   }, [unifiedRepository, currentUser?.id]);
   const resolveRevision = async (cmd: SyncCommand, version: number, useLocal: boolean) => {
     if (!unifiedRepository || !window.confirm(useLocal
@@ -163,6 +175,8 @@ export const InvoicesView: React.FC<{ mode?: 'sales' | 'quotations' }> = ({mode=
     return (status === 'quotation') === isQuote;
   };
   const scopedQueue = localInvoiceQueue.filter(belongsToRegister);
+  const selectedRevision=revisions.find(({cmd})=>
+    cmd.id===selectedRevisionId&&cmd.actorId===currentUser?.id&&belongsToRegister(cmd));
   const localPendingInvoices=scopedQueue.filter(cmd=>cmd.status==='pending'&&!cmd.invoiceRevision).length;
   const localBlockedInvoices=scopedQueue.filter(cmd=>cmd.status!=='pending').length;
   const filteredInvoices = React.useMemo(() => confirmedInvoices
@@ -419,31 +433,36 @@ export const InvoicesView: React.FC<{ mode?: 'sales' | 'quotations' }> = ({mode=
         </nav>
       </section>
 
-      {/* Warnings remain accessible without pushing the invoice pager below the viewport. */}
-      <div className="max-h-24 shrink-0 space-y-1 overflow-y-auto empty:hidden">
-      {revisions.filter(({cmd}) => cmd.actorId === currentUser?.id && belongsToRegister(cmd)).map(({cmd,server}) => {
-        const change = cmd.changes.find(entry => entry.entity === 'invoices');
-        if (!change) return null;
-        return <details key={cmd.id} className="rounded border border-amber-300 bg-amber-50 p-2 text-xs print:hidden">
-          <summary className="cursor-pointer">{cmd.invoiceRevision ? (isQuote ? 'تعديل عرض سعر' : 'تعديل فاتورة') : isQuote ? 'عرض سعر جديد' : 'فاتورة جديدة'} {String(change.value?.invoiceNumber)} — {cmd.status === 'pending' ? 'محفوظ على هذا الجهاز بانتظار المزامنة' : 'يحتاج مراجعة'}</summary>
-          {cmd.error && <p>{cmd.error}</p>}
-          {cmd.invoiceRevision&&cmd.status==='rejected' &&
-            /INVOICE_REVISION_BASELINE_NEEDS_RECONCILIATION|مطابقة محاسبية قبل السماح بتعديل مالي/.test(String(cmd.error||'')) && (
-              <InvoiceRevisionAuditQuickCheck invoiceId={change.id}/>
-            )}
-          {cmd.invoiceRevision && cmd.status==='rejected' && change.value?.workflowStatus==='quotation' && /INVOICE_REVISION_BASELINE_NEEDS_RECONCILIATION|تحتاج مطابقة محاسبية قبل السماح بتعديل مالي/.test(String(cmd.error||'')) && <button type="button" className="rounded bg-teal-700 text-white px-2 py-1 font-bold" onClick={async()=>{if(!unifiedRepository)return;try{await unifiedRepository.getLocalDb().retryRejectedQuotationRevision(cmd.id);unifiedRepository.requestSync();}catch(error){window.alert(String(error));}}}>إعادة إرسال تعديل عرض السعر المحفوظ</button>}
-          <p>التعديل المحفوظ على الجهاز</p>
-          <pre dir="ltr" className="max-h-48 overflow-auto">{JSON.stringify(change.value,null,2)}</pre>
-          {server?.value && server.version > change.expectedVersion && <>
-            <p>النسخة المعتمدة للمقارنة</p>
-            <pre dir="ltr" className="max-h-48 overflow-auto">{JSON.stringify(server.value,null,2)}</pre>
-            <div className="flex gap-4">
-              <button onClick={() => resolveRevision(cmd,server.version,false)}>الاحتفاظ بالنسخة المعتمدة</button>
-              <button onClick={() => resolveRevision(cmd,server.version,true)}>إرسال التعديل المحلي بعد المراجعة</button>
-            </div>
-          </>}
-        </details>;
-      })}
+      {/* Keep compact notices; complete error and audit open in a large dialog. */}
+      <div className="max-h-24 shrink-0 space-y-1 overflow-y-auto empty:hidden" data-testid="sales-invoice-revision-notices">
+        {revisions.filter(({cmd})=>cmd.actorId===currentUser?.id&&belongsToRegister(cmd)).map(({cmd})=>{
+          const change=cmd.changes.find(entry=>entry.entity==='invoices');
+          if(!change)return null;
+          return <div key={cmd.id} dir="rtl"
+            className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm print:hidden"
+            data-testid="sales-invoice-revision-notice">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-amber-800"/>
+            <strong className="shrink-0 text-amber-950">
+              {cmd.invoiceRevision?(isQuote?'تعديل عرض سعر':'تعديل فاتورة'):
+                isQuote?'عرض سعر جديد':'فاتورة جديدة'}{' '}
+              {String(change.value?.invoiceNumber||change.id)}
+            </strong>
+            <span className="shrink-0 text-amber-900">
+              {cmd.status==='pending'?'بانتظار المزامنة':'يحتاج مراجعة'}
+            </span>
+            {cmd.error&&<span className="min-w-0 flex-1 truncate text-xs text-amber-950"
+              title="اضغط عرض التفاصيل لقراءة رسالة الخادم كاملة">
+              {String(cmd.error)}
+            </span>}
+            <button type="button" onClick={()=>setSelectedRevisionId(cmd.id)}
+              data-testid="open-invoice-revision-review"
+              aria-label={'عرض تفاصيل المزامنة كاملة للفاتورة '+String(change.value?.invoiceNumber||change.id)}
+              className="shrink-0 rounded-lg bg-indigo-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500">
+              عرض التفاصيل في نافذة منبثقة
+            </button>
+          </div>;
+        })}
+      </div>
       {/* Locally durable sales are not official PostgreSQL invoices yet.
           Keep them accessible for recovery, but NEVER in official totals or prints. */}
       {awaitingConfirmation.length > 0 && (
@@ -489,7 +508,6 @@ export const InvoicesView: React.FC<{ mode?: 'sales' | 'quotations' }> = ({mode=
         </section>
       )}
 
-      </div>
       {/* Only this table fills the remaining screen height. The footer never scrolls away. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xs" data-testid="sales-invoices-table-panel">
         <div ref={tableViewportRef} className="min-h-0 flex-1 overflow-x-auto overflow-y-hidden">
@@ -676,6 +694,24 @@ export const InvoicesView: React.FC<{ mode?: 'sales' | 'quotations' }> = ({mode=
         </div>
 
       </div>
+
+      {/* Preserve local rejected operations; merely opening this dialog is read-only. */}
+      {selectedRevision&&
+        <InvoiceRevisionReviewModal
+          key={selectedRevision.cmd.id}
+          cmd={selectedRevision.cmd}
+          server={selectedRevision.server}
+          isQuote={isQuote}
+          onClose={()=>setSelectedRevisionId(null)}
+          onResolveRevision={resolveRevision}
+          onRetryQuotation={async cmd=>{
+            if(!unifiedRepository)return;
+            try{
+              await unifiedRepository.getLocalDb().retryRejectedQuotationRevision(cmd.id);
+              unifiedRepository.requestSync();
+            }catch(error){window.alert(String(error));}
+          }}
+        />}
 
       {/* Invoice Status & Audit History Modal */}
       {selectedInvoiceForStatus && (
