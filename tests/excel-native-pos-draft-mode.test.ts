@@ -146,15 +146,19 @@ test('repeated same native draft save is idempotent; approved receipts cannot be
   assert.equal(state.writes,1);
 });
 
-test('native POS Save is draft-only; actual financial post requires explicit approval',()=>{
+test('native POS Save posts a real sale while Save Draft remains vault-only',()=>{
   const pos=readFileSync(new URL('../src/components/PosView.tsx',import.meta.url),'utf8');
   const view=readFileSync(new URL('../src/components/ExcelOneDriveDraftsView.tsx',import.meta.url),'utf8');
-  const guard=pos.indexOf('if(excelCashierOrigin&&!approveExcelDraft)');
-  const accounting=pos.indexOf('postRes = await postPosSaleOnline(');
-  assert.ok(guard>0&&accounting>guard);
-  assert.match(pos,/return saveNativeExcelDraft\(\)/);
+  const posting=pos.indexOf('postRes = await postPosSaleOnline(');
+  const ack=pos.indexOf('await acknowledgeExcelDraftCashierSale(');
+  assert.ok(posting>0&&ack>posting);
+  assert.doesNotMatch(pos,/if\(excelCashierOrigin&&!approveExcelDraft\)/);
+  assert.match(pos,/if\(excelCashierOrigin\?\.committedInvoiceId\)/);
+  assert.match(pos,/posDraftId: draftIdRef.current/);
+  assert.match(pos,/if\(!postRes.success \|\| !postRes.invoice\)/);
   assert.match(pos,/data-excel-native-draft-mode="true"/);
-  assert.match(pos,/handleSaveInvoice\('none',true,undefined,true\)/);
+  assert.match(pos,/handleSaveInvoice\('none',true\)/);
+  assert.match(pos,/onClick=\{\(\)=>void saveNativeExcelDraft\(\)\}/);
   assert.match(pos,/حفظ مسودة والتالي/);
   assert.match(pos,/تخطي مع حفظ المسودة/);
   assert.match(pos,/openExcelDraftInCashier\(result.nextDraft,result.nextIndex,result.remaining\)/);
