@@ -17,7 +17,8 @@ test('cashier edit requests an unposted sale with original source draft and no a
   assert.match(pos,/if\(request.excelDraft\)\{/);
   assert.match(pos,/setEditingPosInvoiceId\(null\)/);
   assert.match(pos,/setInvoiceSeqNumber\(''\)/);
-  assert.match(pos,/excelDraftToCashierLines\(draft,inventory\)/);
+  assert.match(pos,/openExcelDraftInCashier\(request\.excelDraft,/);
+  assert.match(pos,/excelDraftToCashierLines\(draft,inventory,/);
 });
 
 test('each draft has exactly two visible invoice actions and no extra picker',()=>{
@@ -48,7 +49,7 @@ test('POS save acknowledges Excel only after successful accounting posting and r
   assert.ok(post>=0&&post<proof&&proof<ack&&ack<nav);
   assert.match(save,/if\(excelCashierOrigin\?\.committedInvoiceId\)/);
   assert.match(save,/posDraftId: draftIdRef.current/);
-  assert.match(save,/writeExcelPreference\('accounting_drafts_open_dedicated','true'\)/);
-  assert.match(pos,/تخطي والانتقال للمسودة التالية/);
+  assert.match(save,/openExcelDraftInCashier\(nextExcelDraft,nextExcelDraftIndex,nextExcelRemaining\)/);
+  assert.match(pos,/تخطي مع حفظ المسودة/);
   assert.match(pos,/handleClearInvoiceDirect\(true\)/);
 });

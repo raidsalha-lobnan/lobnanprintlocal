@@ -68,6 +68,8 @@ import {
   parseClipboardText,
   convertSingleRowsToMultiDrafts,
   refreshExcelDraftQueueMatches,
+  priceExcelDraftFromCatalog,
+  isCatalogPricedDraftItem,
   normalizeArabicText,
   parseAnyDate
 } from '../services/liveSheetService';
@@ -211,11 +213,9 @@ const ItemNameCellInput: React.FC<{
         onChange={e => {
           const val = e.target.value;
           onUpdateItem(draftId, itemId, { itemName: val });
-          const resolved=resolveRegisteredNameInput(val,inventory);
-          if(resolved.match){
-            const registered=inventory.find(i=>i.id===resolved.match?.id);
-            if(registered)onSelectItem(draftId,itemId,registered);
-          }
+          // Do not auto-replace user text while typing; replacing the entire
+          // value after each keystroke moves the caret, preventing deletion
+          // and typing another name. Choose with Enter or from the dropdown.
           setHighlightedIndex(-1);
           updateCoords();
           setIsOpen(true);
@@ -588,7 +588,17 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   // per real match; no extra network reads, buttons or accounting commands.
   useEffect(()=>{
     if(!vaultReady||vaultProblem||(!parties.length&&!inventory.length))return;
-    setDraftInvoices(prev=>refreshExcelDraftQueueMatches(prev,parties,inventory));
+    setDraftInvoices(prev=>{
+      const matches=refreshExcelDraftQueueMatches(prev,parties,inventory);
+      let priced=false;
+      const next=matches.map(d=>{
+        const updated=priceExcelDraftFromCatalog(d,inventory,
+          (item,customerId)=>getItemPriceForCustomer(item,customerId).price);
+        if(updated!==d)priced=true;
+        return updated;
+      });
+      return priced?next:matches;
+    });
   },[vaultReady,vaultProblem,parties,inventory]);
 
   useEffect(()=>{
@@ -627,6 +637,23 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     const idx = Math.min(Math.max(0, activeDraftIndex), draftInvoices.length - 1);
     return draftInvoices[idx];
   }, [draftInvoices, activeDraftIndex]);
+
+  // Every single-draft review uses the *real* cashier editor, not a
+  // second imitation table. This also upgrades old saved review links.
+  const nativeDraftRoutingRef=useRef<string|null>(null);
+  useEffect(()=>{
+    if(viewMode!=='dedicated_invoice'){
+      nativeDraftRoutingRef.current=null;
+      return;
+    }
+    if(!vaultReady||vaultProblem||!currentDraft||!hasPermission('view_pos'))return;
+    if(nativeDraftRoutingRef.current===currentDraft.id)return;
+    nativeDraftRoutingRef.current=currentDraft.id;
+    requestCashier({operation:'sale',excelDraft:currentDraft,
+      excelDraftIndex:Math.max(0,activeDraftIndex),
+      excelDraftTotal:draftInvoices.length},setActiveTab,true);
+  },[vaultReady,vaultProblem,viewMode,currentDraft,activeDraftIndex,
+    draftInvoices.length,hasPermission,setActiveTab]);
 
   // Each draft owns its account type. Employee records live in their own
   // directory; adapt them only for the shared search UI, never treat them as
@@ -830,6 +857,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   const handleImportGrid = async (parsedRows:SheetInvoiceRow[],source:string):Promise<string> => {
     if(!vaultReady||vaultProblem)throw Error('مخزن المسودات الآمن غير جاهز.');
     if(!parsedRows.length)throw Error('لا توجد بيانات صالحة للتحويل.');
+    const existingIds=new Set(currentDraftsRef.current.map(d=>d.id));
     const merged=mergeOneDriveDraftRows({
       fileId:'clipboard-grid:'+source,
       fileEtag:'manual',
@@ -844,8 +872,18 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     currentDraftsRef.current=merged.drafts;
     setDraftInvoices(merged.drafts);
     if(merged.added>0){
-      setActiveDraftIndex(0);
-      setViewMode('dedicated_invoice');
+      const index=merged.drafts.findIndex(d=>!existingIds.has(d.id));
+      const first=merged.drafts[index];
+      if(first&&hasPermission('view_pos')){
+        // The durable snapshot is committed before native POS navigation.
+        // Opening or editing this draft cannot approve/number it.
+        requestCashier({operation:'sale',excelDraft:first,
+          excelDraftIndex:index,excelDraftTotal:merged.drafts.length},
+          setActiveTab,true);
+      }else{
+        setActiveDraftIndex(index<0?0:index);
+        setViewMode('dedicated_invoice');
+      }
     }
     window.dispatchEvent(new CustomEvent('accounting_drafts_updated'));
     return 'تم حفظ '+merged.added+' مسودة جديدة؛ '+merged.unchanged+
@@ -912,7 +950,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   };
 
   // Add brand new empty draft invoice
-  const handleAddNewDraftInvoice = () => {
+  const handleAddNewDraftInvoice = async () => {
     const todayStr = new Date().toISOString().split('T')[0];
     const defaultCashCust = parties.find(p => p.code === 'CUST-0001' || p.name.includes('كاشير') || p.name.includes('نقدي')) || parties[0];
     const newDraft: MultiItemDraftInvoice = {
@@ -946,9 +984,23 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       bankTreasuryCode: ''
     };
 
-    setDraftInvoices(prev => [newDraft, ...prev]);
-    setActiveDraftIndex(0);
-    setViewMode('dedicated_invoice');
+    try{
+      const combined=[newDraft,...currentDraftsRef.current];
+      await saveDraftSnapshot(combined);
+      currentDraftsRef.current=combined;
+      setDraftInvoices(combined);
+      if(hasPermission('view_pos')){
+        requestCashier({operation:'sale',excelDraft:newDraft,
+          excelDraftIndex:0,excelDraftTotal:combined.length},
+          setActiveTab,true);
+      }else{
+        setActiveDraftIndex(0);
+        setViewMode('dedicated_invoice');
+      }
+    }catch(error){
+      setStatusMessage({type:'error',text:
+        'تعذّر إنشاء المسودة في التخزين الآمن؛ لم نستبدل المسودات الحالية. '+String(error)});
+    }
   };
 
   // Update specific draft in state
@@ -956,32 +1008,14 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     setDraftInvoices(prev =>
       prev.map(d => {
         if (d.id !== draftId) return d;
-        const updated = { ...d, ...updates };
+        let updated = { ...d, ...updates };
 
-        // Re-evaluate item prices if customerId changed
-        if (updates.customerId && updates.customerId !== d.customerId) {
-          updated.items = updated.items.map(it => {
-            // Imported work lines have a source amount to reconcile against.
-            // Never overwrite their prices merely because the customer changed.
-            if(it.parsedFromDescription||d.sourceDescription)return it;
-            const invItem = inventory.find(
-              i =>
-                (it.itemCode && i.code?.toLowerCase() === it.itemCode.toLowerCase()) ||
-                (it.matchedInventoryId && i.id === it.matchedInventoryId) ||
-                i.name.trim().toLowerCase() === it.itemName.trim().toLowerCase()
-            );
-            if (invItem) {
-              const { price } = getItemPriceForCustomer(invItem, updates.customerId);
-              const qty = it.quantity || 1;
-              return {
-                ...it,
-                unitPrice: price,
-                totalAmount: Number((qty * price).toFixed(2))
-              };
-            }
-            return it;
-          });
-        }
+        // Exactly like cashier: changing a registered customer reapplies that
+        // customer's special price to AUTO-priced lines only. Explicit Excel
+        // and manually typed prices remain immutable.
+        if(updates.customerId && updates.customerId!==d.customerId)
+          updated=priceExcelDraftFromCatalog(updated,inventory,
+            (item,customerId)=>getItemPriceForCustomer(item,customerId).price);
 
         const subtotal = (updated.items || []).reduce((sum, it) => sum + (Number(it.totalAmount) || 0), 0);
         let discountVal = 0;
@@ -1092,6 +1126,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         const updatedItems = d.items.map(it => {
           if (it.id !== itemId) return it;
           const merged = { ...it, ...itemUpdates };
+          if(itemUpdates.unitPrice!==undefined)merged.priceOrigin='manual';
 
           // Only a unique high-confidence match may change the catalog ID.
           // Typing an uncertain name must also clear a stale prior catalog ID.
@@ -1110,8 +1145,10 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
               merged.unit = matchedInv.unit;
               // Imported Excel line prices must remain exactly as entered;
               // catalog price is only a display suggestion in the dropdown.
-              if(!d.sourceDescription&&!it.parsedFromDescription&&
-                (!merged.unitPrice||merged.unitPrice===0))merged.unitPrice=price;
+              if(itemUpdates.unitPrice===undefined&&isCatalogPricedDraftItem(it)){
+                merged.unitPrice=price;
+                merged.priceOrigin='catalog';
+              }
             } else {
               merged.itemCode = '';
               merged.matchedInventoryId = undefined;
@@ -1159,6 +1196,10 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                 'لم تُؤكد مطابقة بطاقة الصنف؛ راجع الاقتراحات'];
             }
           }
+          // Catalog selection sets the supplied origin explicitly; the
+          // unit-price edit handler marks only direct numeric typing as manual.
+          if(itemUpdates.priceOrigin!==undefined)
+            merged.priceOrigin=itemUpdates.priceOrigin;
           // Recalculate totalAmount. Never infer a quantity of one from zero.
           const qty = Number(merged.quantity)||0;
           const prc = merged.unitPrice || 0;
@@ -1196,12 +1237,13 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     const targetDraft = draftInvoices.find(d => d.id === draftId);
     const {price}=getItemPriceForCustomer(invItem,targetDraft?.customerId);
     const existing=targetDraft?.items.find(i=>i.id===itemId);
-    const imported=Boolean(targetDraft?.sourceDescription||existing?.parsedFromDescription);
+    const selectedSame=existing?.matchedInventoryId===invItem.id;
+    const explicitPrice=selectedSame&&existing&&!isCatalogPricedDraftItem(existing);
     handleUpdateItem(draftId,itemId,{
       itemCode:invItem.code,
       itemName:invItem.name,
       unit:invItem.unit,
-      ...(imported?{}:{unitPrice:price}),
+      ...(!explicitPrice?{unitPrice:price,priceOrigin:'catalog' as const}:{}),
       matchedInventoryId:invItem.id,
       matchedInventoryName:invItem.name
     });
@@ -1651,7 +1693,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                 const result=resolveRegisteredNameInput(name,matchingAccounts,true);
                 const match=result.match;
                 handleUpdateDraft(draft.id,match
-                  ? {customerId:match.id,customerName:match.name,
+                  ? {customerId:match.id,customerName:name,
                       customerPhone:matchingAccounts.find(p=>p.id===match.id)?.phone||'',
                       matchedPartyStatus:result.status,
                       counterpartyType:targetType}

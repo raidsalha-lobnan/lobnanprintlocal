@@ -31,7 +31,8 @@ test('mobile quick-add uses a dialog without dropping the current basket', () =>
 });
 
 test('removed Excel and OneDrive buttons do not open a separate screen', () => {
-  assert.doesNotMatch(desktop, /setActiveTab\('excel_drafts'\)/);
+  assert.doesNotMatch(desktop, /onClick=\{\(\) => setActiveTab\('excel_drafts'\)\}/);
+  assert.match(desktop,/if\(excelCashierOrigin&&!approveExcelDraft\)/);
   assert.doesNotMatch(desktop, /setIsDraftQueueOpen\(true\)/);
   assert.match(desktop, /<DraftInvoicesQueueModal/);
 });

@@ -68,16 +68,16 @@ test('draft customer search is editable with code badge and per-draft type selec
 
 test('item search is inline, keyboard navigable and quantity is safe when dimensions expand',()=>{
   const view=readFileSync(new URL('../src/components/ExcelOneDriveDraftsView.tsx',import.meta.url),'utf8');
-  assert.match(view,/resolveRegisteredNameInput\(val,inventory\)/);
+  assert.match(view,/onUpdateItem\(draftId, itemId, \{ itemName: val \}\)/);
   assert.match(view,/onKeyDown=\{e=>\{/);
   assert.match(view,/matchedInventoryId=\{item\.matchedInventoryId\}/);
   assert.match(view,/handleToggleDraftDimensions\(currentDraft\.id,item\)/);
   assert.match(view,/handleToggleDraftDimensions\(draft\.id,item\)/);
   assert.match(view,/const isDim=isAreaUnit&&merged\.hasDimensions===true/);
-  assert.match(view,/if\(!d\.sourceDescription&&!it\.parsedFromDescription&&/);
+  assert.match(view,/isCatalogPricedDraftItem\(it\)/);
   assert.doesNotMatch(view,/aria-label="مطابقة الصنف المقترحة"/);
   const pos=readFileSync(new URL('../src/components/PosView.tsx',import.meta.url),'utf8');
-  assert.match(pos,/const accountType=draft\.counterpartyType\|\|'customer'/);
+  assert.match(pos,/const targetType=draft\.counterpartyType\|\|'customer'/);
 });
 
 test('direct accounting posts the correct registered account type, never creates a phantom customer',()=>{
