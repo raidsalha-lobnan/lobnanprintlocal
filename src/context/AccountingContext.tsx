@@ -172,8 +172,8 @@ interface AccountingContextType {
   // Treasuries & Bank Apps (بند الخزنات والصناديق والتطبيقات البنكية)
   treasuries: Treasury[];
   addTreasury: (treasury: Omit<Treasury, 'id' | 'createdAt'>,openingCurrency?:string,openingRate?:number) => Promise<{ success: boolean; treasury?: Treasury; message?: string }>;
-  updateTreasury: (id: string, updated: Partial<Treasury>) => { success: boolean; message?: string };
-  deleteTreasury: (id: string) => { success: boolean; message?: string };
+  updateTreasury: (id: string, updated: Partial<Treasury>) => Promise<{ success: boolean; message?: string }>;
+  deleteTreasury: (id: string) => Promise<{ success: boolean; message?: string }>;
   transferBetweenTreasuries: (
     sourceTreasuryId: string,
     destTreasuryId: string,
@@ -3976,48 +3976,116 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }catch(e){return {success:false,message:e instanceof Error?e.message:String(e)}}
   };
 
-  const updateTreasury = (id: string, updated: Partial<Treasury>): { success: boolean; message?: string } => {
-    const target = treasuries.find(t => t.id === id);
-    if (!target) return { success: false, message: 'الخزنة غير موجودة' };
-
-    if(updated.balance!==undefined||updated.currencyBalances!==undefined||updated.transactions!==undefined||updated.currency!==undefined||updated.type&&updated.type!==target.type||updated.accountCode&&updated.accountCode!==target.accountCode)return {success:false,message:'TREASURY_FINANCIAL_FIELDS_REQUIRE_POSTING'};
-    setTreasuries(prev =>
-      prev.map(t => {
-        if (t.id === id) {
-          const updatedTreasury = { ...t, ...updated, updatedAt: new Date().toISOString() };
-          if (updated.name && updated.name !== t.name) {
-            setAccounts(accs => accs.map(a => a.code === t.accountCode ? { ...a, name: updated.name!, updatedAt: new Date().toISOString() } : a));
-          }
-          pushDeltaToServer('treasuries', 'upsert', updatedTreasury);
-          persistLocalRecord(localRecordRef( 'treasuries', id), sanitizeLocalAccountingRecord(updatedTreasury)).catch(() => {});
-          return updatedTreasury;
-        }
-        return t;
-      })
-    );
-    return { success: true, message: 'تم تحديث بيانات الخزنة بنجاح' };
+  // Treasury metadata and its GL account label are one durable local command.
+  // Financial fields remain immutable outside the audited treasury postings.
+  const treasuryMasterWriteInFlight=React.useRef(false);
+  const withTreasuryMasterWrite=async(
+    op:()=>Promise<{success:boolean;message?:string}>
+  ):Promise<{success:boolean;message?:string}>=>{
+    if(treasuryMasterWriteInFlight.current)
+      return {success:false,message:'TREASURY_PROFILE_SAVE_IN_PROGRESS'};
+    treasuryMasterWriteInFlight.current=true;
+    try{return await op();}catch(error){
+      return {success:false,message:'تعذر الحفظ محليًا؛ بقيت البيانات دون تغيير. '+String(error)};
+    }finally{treasuryMasterWriteInFlight.current=false;}
   };
 
-  const deleteTreasury = (id: string): { success: boolean; message?: string } => {
-    const target = treasuries.find(t => t.id === id);
-    if (!target) return { success: false, message: 'الصندوق غير موجود' };
-    if (target.isDefault || target.id === 'treasury-cash-main') {
-      return { success: false, message: 'لا يمكن حذف الصندوق النقدي الرئيسي للنظام' };
-    }
-    const hasTransactions = (target.transactions && target.transactions.length > 0) || (target.balance !== 0);
-    if (hasTransactions) {
-      return {
-        success: false,
-        message: `لا يمكن حذف الصندوق (${target.name}) لأنه تم إدخال مبيعات، حركات، أو رصيد عليه بالفعل (محمي لمنع تلف البيانات المحاسبية).`
-      };
-    }
+  const updateTreasury:AccountingContextType['updateTreasury']=async(id,updated)=>
+    withTreasuryMasterWrite(async()=>{
+      const repo=unifiedRepoRef.current;
+      if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+      const requested=Object.keys(updated);
+      const allowed=new Set(['name','bankName','accountNumber','notes','status','type','accountCode']);
+      if(requested.some(k=>!allowed.has(k)))
+        return {success:false,message:'TREASURY_FINANCIAL_FIELDS_REQUIRE_POSTING'};
+      const rows=await repo.getLocalDb().listVisibleGrouped(['treasuries','accounts']);
+      const trow=rows.treasuries.find(r=>r.id===id&&r.value);
+      if(!trow?.value)return {success:false,message:'الخزنة غير موجودة في قاعدة الجهاز؛ أعد فتح الشاشة.'};
+      const target=trow.value as unknown as Treasury;
+      if(updated.type!==undefined&&updated.type!==target.type||
+         updated.accountCode!==undefined&&updated.accountCode!==target.accountCode)
+        return {success:false,message:'لا يمكن تغيير نوع الخزنة أو حسابها المحاسبي دون تسوية معتمدة.'};
+      const nextName=updated.name!==undefined?updated.name.trim():target.name;
+      if(!nextName)return {success:false,message:'اسم الخزنة مطلوب.'};
+      const next:Treasury={...target,...updated,name:nextName,
+        type:target.type,accountCode:target.accountCode};
+      const changes:ProposedChange[]=[{entity:'treasuries',id,
+        value:sanitizeLocalAccountingRecord(next) as unknown as JsonObject}];
+      const expected=new Map<string,JsonObject|null>([
+        [recordKey('treasuries',id),trow.value]
+      ]);
+      let accountNext:Account|undefined, accountId:string|undefined;
+      if(nextName!==target.name){
+        const matches=rows.accounts.filter(r=>r.value?.code===target.accountCode);
+        if(matches.length!==1)
+          return {success:false,message:'لا يمكن تغيير الاسم حتى يُثبت حساب الخزنة المرتبط في دفتر الأستاذ.'};
+        const acc=matches[0];
+        accountId=acc.id;
+        accountNext={...(acc.value as unknown as Account),name:nextName};
+        changes.push({entity:'accounts',id:acc.id,
+          value:sanitizeLocalAccountingRecord(accountNext) as unknown as JsonObject});
+        expected.set(recordKey('accounts',acc.id),acc.value);
+      }
+      await queueCatalogBundle('treasuries',changes,
+        'treasury-profile-'+crypto.randomUUID(),expected);
+      setTreasuries(prev=>prev.map(t=>t.id===id?next:t));
+      if(accountNext&&accountId){
+        setAccounts(prev=>prev.map(a=>a.code===target.accountCode?accountNext!:a));
+      }
+      return {success:true,message:'تم الحفظ محليًا، بانتظار اعتماد PostgreSQL.'};
+    });
 
-    setTreasuries(prev => prev.filter(t => t.id !== id));
-    pushDeltaToServer('treasuries', 'delete', { id, _deleted: true });
-    registerDeletedDoc('treasuries', id);
-    removeLocalRecord(localRecordRef( 'treasuries', id)).catch(e => console.warn('Could not delete treasury in cloud:', e));
-    return { success: true, message: `تم حذف الخزنة (${target.name}) بنجاح` };
-  };
+  const deleteTreasury:AccountingContextType['deleteTreasury']=async id=>
+    withTreasuryMasterWrite(async()=>{
+      const repo=unifiedRepoRef.current;
+      if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+      const rows=await repo.getLocalDb().listVisibleGrouped([
+        'treasuries','accounts','journalEntries','treasuryTransactions','vouchers'
+      ]);
+      const row=rows.treasuries.find(r=>r.id===id&&r.value);
+      if(!row?.value)return {success:false,message:'الخزنة غير موجودة.'};
+      const target=row.value as unknown as Treasury;
+      if(target.isDefault||id==='treasury-cash-main')
+        return {success:false,message:'الصندوق الرئيسي محمي ولا يمكن حذفه.'};
+      if(!Number.isFinite(Number(target.balance))||Math.abs(Number(target.balance))>0.005||
+         (target.transactions?.length||0)>0||
+         Object.values(target.currencyBalances||{}).some(value=>!Number.isFinite(Number(value))||Math.abs(Number(value))>0.005))
+        return {success:false,message:'الخزنة لها رصيد أو سجل حركات؛ لا يمكن حذفها.'};
+      const matches=rows.accounts.filter(r=>r.value?.code===target.accountCode);
+      if(rows.treasuries.some(r=>r.id!==id&&r.value?.accountCode===target.accountCode))
+        return {success:false,message:'حساب الأستاذ مشترك بين خزائن أخرى؛ حذف الخزنة غير آمن.'};
+      if(matches.length!==1||matches[0].value?.isSystem)
+        return {success:false,message:'حساب الخزنة غير مثبت أو محمي؛ لم يُحذف أي سجل.'};
+      const account=matches[0];
+      if(!Number.isFinite(Number(account.value?.balance))||Math.abs(Number(account.value?.balance))>0.005)
+        return {success:false,message:'حساب الأستاذ له رصيد؛ يلزم تسوية قبل الحذف.'};
+      if(rows.journalEntries.some(j=>{
+        const v=j.value as unknown as JournalEntry|undefined;
+        return Array.isArray(v?.lines)&&v.lines.some(l=>l.accountCode===target.accountCode);
+      })||
+         rows.treasuryTransactions.some(t=>t.value&&(t.value.treasuryId===id||t.value.targetTreasuryId===id||
+           t.value.accountCode===target.accountCode||t.value.contraAccountCode===target.accountCode))||
+         rows.vouchers.some(v=>v.value&&(v.value.treasuryId===id||v.value.treasuryCode===target.accountCode||
+           v.value.treasuryAccountCode===target.accountCode)))
+        return {success:false,message:'الخزنة مرتبطة بحركات مالية؛ لم يُحذف أي سجل.'};
+      // A local list cannot establish historical remote references to an
+      // acknowledged treasury/account, so server-approved rows fail closed.
+      if((row.version||0)>0||(account.version||0)>0)
+        return {success:false,message:'حذف خزنة معتمدة يتطلب فحص مراجع PostgreSQL أولًا.'};
+      const changes:ProposedChange[]=[
+        {entity:'treasuries',id,value:null},
+        {entity:'accounts',id:account.id,value:null}
+      ];
+      const expected=new Map<string,JsonObject|null>([
+        [recordKey('treasuries',id),row.value],
+        [recordKey('accounts',account.id),account.value]
+      ]);
+      await queueCatalogBundle('treasuries',changes,
+        'treasury-delete-'+crypto.randomUUID(),expected);
+      setTreasuries(prev=>prev.filter(t=>t.id!==id));
+      setAccounts(prev=>prev.filter(a=>a.code!==target.accountCode));
+      return {success:true,message:'حُفظ حذف الخزنة المحلية غير المعتمدة مع حسابها بعملية واحدة.'};
+    });
 
   const treasuryTransferInFlight=React.useRef(false);
   const executeTreasuryOperation:AccountingContextType['executeTreasuryOperation']=async params=>{

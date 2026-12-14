@@ -204,67 +204,53 @@ export const TreasuriesView: React.FC<{openTransferOnMount?:boolean}> = ({openTr
     setShowAddEditModal(true);
   };
 
-  // Handle Save
-  const handleSaveTreasury = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formName.trim()||openingSaving) return;
+  const treasuryDeleteInFlightRef=React.useRef(false);
 
-    if (editingTreasury) {
-      const res = updateTreasury(editingTreasury.id, {
-        name: formName.trim(),
-        type: formType,
-        bankName: formBankName.trim() || undefined,
-        accountNumber: formAccountNumber.trim() || undefined,
-        accountCode: formAccountCode.trim() || undefined,
-        notes: formNotes.trim() || undefined,
-        status: formStatus
-      });
-      if (res.success) {
-        posSound.playSuccessBeep();
-        setShowAddEditModal(false);
-      } else {
-        alert(res.message);
-      }
-    } else {
-      setOpeningSaving(true);
-      const res = await addTreasury({
-        name: formName.trim(),
-        type: formType,
-        balance: Number(formBalance) || 0,
-        bankName: formBankName.trim() || undefined,
-        accountNumber: formAccountNumber.trim() || undefined,
-        accountCode: formAccountCode.trim() || undefined,
-        notes: formNotes.trim() || undefined,
-        status: formStatus
-      },openingCurrency,openingRate);
-      setOpeningSaving(false);
-      if (res.success) {
-        posSound.playCashBeep();
-        setShowAddEditModal(false);
-      } else {
-        alert(res.message);
-      }
-    }
+  // The form remains open until the IndexedDB outbox has committed.
+  const handleSaveTreasury=async(e:React.FormEvent)=>{
+    e.preventDefault();
+    if(!formName.trim()||openingSaving)return;
+    setOpeningSaving(true);
+    try{
+      const res=editingTreasury
+        ?await updateTreasury(editingTreasury.id,{
+          name:formName.trim(),type:formType,
+          bankName:formBankName.trim()||undefined,
+          accountNumber:formAccountNumber.trim()||undefined,
+          accountCode:formAccountCode.trim()||undefined,
+          notes:formNotes.trim()||undefined,status:formStatus
+        })
+        :await addTreasury({
+          name:formName.trim(),type:formType,balance:Number(formBalance)||0,
+          bankName:formBankName.trim()||undefined,
+          accountNumber:formAccountNumber.trim()||undefined,
+          accountCode:formAccountCode.trim()||undefined,
+          notes:formNotes.trim()||undefined,status:formStatus
+        },openingCurrency,openingRate);
+      if(!res.success){alert(res.message||'تعذر الحفظ محليًا؛ بقي النموذج مفتوحًا.');return;}
+      posSound.playSuccessBeep();
+      setShowAddEditModal(false);
+    }catch(error){
+      alert('تعذر حفظ الخزنة على الجهاز؛ بقيت بيانات النموذج. '+String(error));
+    }finally{setOpeningSaving(false);}
   };
 
-  // Handle Delete
-  const handleDelete = (t: Treasury) => {
-    if (t.isDefault) {
-      alert('لا يمكن حذف الصندوق النقدي الرئيسي للنظام.');
+  const handleDelete=async(t:Treasury)=>{
+    if(treasuryDeleteInFlightRef.current)return;
+    if(t.isDefault){alert('لا يمكن حذف الصندوق الرئيسي للنظام.');return;}
+    if(Math.abs(Number(t.balance))>0.005){
+      alert('الخزنة مرتبطة برصيد؛ لا يمكن حذفها قبل إجراء تسوية محاسبية معتمدة.');
       return;
     }
-    if (t.balance > 0) {
-      alert(`لا يمكن حذف الخزنة (${t.name}) لأن رصيدها الحالي (${t.balance.toLocaleString()} ${settings.currency}) أكبر من صفر. قم بتحويل الرصيد إلى خزنة أخرى أولاً.`);
-      return;
-    }
-    if (window.confirm(`هل أنت متأكد من حذف الخزنة "${t.name}"؟`)) {
-      const res = deleteTreasury(t.id);
-      if (res.success) {
-        posSound.playErrorBeep();
-      } else {
-        alert(res.message);
-      }
-    }
+    if(!window.confirm('هل أنت متأكد من حذف الخزنة "'+t.name+'". سيجري فحص المراجع والحفظ المحلي أولاً؟'))return;
+    treasuryDeleteInFlightRef.current=true;
+    try{
+      const res=await deleteTreasury(t.id);
+      if(res.success)posSound.playSuccessBeep();
+      else alert(res.message||'تعذر حفظ طلب حذف الخزنة.');
+    }catch(error){
+      alert('تعذر حفظ الحذف محليًا ولم تُحذف الخزنة. '+String(error));
+    }finally{treasuryDeleteInFlightRef.current=false;}
   };
 
   // Handle open Deposit and Withdrawal Modal
@@ -739,7 +725,7 @@ export const TreasuriesView: React.FC<{openTransferOnMount?:boolean}> = ({openTr
                 </h3>
               </div>
               <button
-                onClick={() => setShowAddEditModal(false)}
+                onClick={() => {if(!openingSaving)setShowAddEditModal(false);}} disabled={openingSaving}
                 className="text-slate-400 hover:text-white p-1 rounded-md transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -872,7 +858,7 @@ export const TreasuriesView: React.FC<{openTransferOnMount?:boolean}> = ({openTr
               <div className="pt-2 border-t border-slate-200 flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowAddEditModal(false)}
+                  onClick={() => {if(!openingSaving)setShowAddEditModal(false);}} disabled={openingSaving}
                   className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition-colors cursor-pointer"
                 >
                   إلغاء
