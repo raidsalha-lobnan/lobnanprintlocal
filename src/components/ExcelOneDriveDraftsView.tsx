@@ -87,6 +87,7 @@ import {mergeOneDriveDraftRows,cleanOneDriveRegistry,recordCreatedOneDriveInvoic
   from '../services/oneDriveDraftImport';
 import { CustomerSpecialPricesModal } from './pos/CustomerSpecialPricesModal';
 import { posSound } from '../utils/audio';
+import {secureLoginEnabled} from '../services/secureAuth';
 
 const STORAGE_KEY_MULTI_DRAFTS = 'accounting_pending_multi_draft_invoices_v5';
 const STORAGE_KEY_URL = 'accounting_live_sheet_url';
@@ -264,7 +265,7 @@ const ItemNameCellInput: React.FC<{
 export const ExcelOneDriveDraftsView: React.FC = () => {
   const {
     invoices,
-    createPosSale,
+    postPosSaleOnline,
     parties = [],
     inventory = [],
     currencies = [],
@@ -1187,6 +1188,11 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     }
 
     if(postingDraftsRef.current.has(draft.id))return null;
+    if(!secureLoginEnabled()){
+      setStatusMessage({type:'error',
+        text:'لا يمكن ترحيل مسودات Excel مالية خارج مسار PostgreSQL الذرّي. فعّل خدمة المزامنة الموثقة، وستبقى المسودة محفوظة للمراجعة.'});
+      return null;
+    }
     postingDraftsRef.current.add(draft.id);
     try {
       const safeItems = Array.isArray(draft.items) ? draft.items : [];
@@ -1254,22 +1260,11 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         );
 
         if (!invItem) {
-          invItem = {
-            id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-            name: finalName,
-            code: finalCode,
-            barcode: finalCode,
-            category: 'مطبوعات',
-            unit: 'قطعة',
-            purchasePrice: 0,
-            costPrice: 0,
-            sellingPrice: it.unitPrice || 0,
-            stockQuantity: 1000,
-            quantity: 1000,
-            minQuantity: 0,
-            minAlertQuantity: 0,
-            allowFractional: true
-          };
+          // Atomic stock and cost journal updates require an authoritative
+          // existing inventory record. Never invent a 1,000-unit product from
+          // an Excel description and then post against a phantom item.
+          throw Error('لا يمكن اعتماد صنف غير مطابق للمخزون: '+finalName+
+            '. اختر صنفاً موجوداً من القائمة أو أضفه إلى دليل الأصناف أولاً. المسودة لم تُحذف.');
         }
 
         const postingDimensions=prepareExcelDraftPosDimensions(
@@ -1308,22 +1303,22 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       }
 
       // Local/offline drafts must use temporary numbers until confirmed and allocated by central cloud transaction
-      const generatedInvoiceNumber = (draft.invoiceNumber && draft.invoiceNumber.startsWith('TEMP-'))
-        ? draft.invoiceNumber
-        : `TEMP-DRAFT-${draft.id || crypto.randomUUID().slice(0, 8)}`;
+
 
       // Date resolution: strictly take and parse invoice date from imported file
       const finalInvoiceDate = parseAnyDate(draft.date);
 
-      // Call accounting createPosSale
-      const savedInvoice = createPosSale(
+      // One verified sale + journals + inventory + customer balance in
+      // ONE durable local outbox command and ONE PostgreSQL transaction.
+      // Do not call createPosSale: its legacy path posts these separately.
+      const postingResult=await postPosSaleOnline(
         posItems,
         customerParty.name,
         effectivePaymentMethod,
         customerParty.id,
         draft.notes || '',
         {
-          invoiceNumber: generatedInvoiceNumber,
+          invoiceNumber: registeredInvoiceNumber,
           date: finalInvoiceDate,
           overallDiscount: discountVal,
           paidAmount: isZeroPayment ? 0 : totalPaid,
@@ -1344,9 +1339,14 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           paymentNotes: draft.paymentNotes,
           userId: currentUser?.id,
           userName: currentUser?.name || currentUser?.fullName || 'مدير النظام',
-          workflowStatus: 'new'
+          workflowStatus: 'new',
+          posDraftId: draft.id
         }
       );
+      if(!postingResult.success||!postingResult.invoice)
+        throw Error(postingResult.error||'POS_ATOMIC_POSTING_DRAFT_NOT_SAVED');
+      const savedInvoice=postingResult.invoice;
+      const registeredInvoiceNumber=savedInvoice.invoiceNumber;
 
       // (Sequence storage removed to prevent numbering jumps)
 
@@ -1356,14 +1356,14 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           draft.sourceDailyDate,
           draft.sourceDailyRowIds,
           savedInvoice.id,
-          generatedInvoiceNumber
+          registeredInvoiceNumber
         );
         if (markDailyEntryRowsApproved) {
           markDailyEntryRowsApproved(
             draft.sourceDailyDate,
             draft.sourceDailyRowIds,
             savedInvoice.id,
-            generatedInvoiceNumber
+            registeredInvoiceNumber
           );
         }
       }
@@ -1382,7 +1382,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         console.error('EXCEL_APPROVED_RECEIPT_NOT_SAVED',error);
         setVaultProblem('الفاتورة أنشئت محاسبيًا، لكن تعذّر تثبيت سجل مسودات Excel. '+
           'توقف الاعتماد حتى مراجعة رقم الفاتورة في سجل المبيعات، منعًا للتكرار.');
-        setStatusMessage({type:'error',text:'الفاتورة '+generatedInvoiceNumber+
+        setStatusMessage({type:'error',text:'الفاتورة '+registeredInvoiceNumber+
           ' أُنشئت، لكن حفظ سجل منع التكرار فشل. لا تعتمد هذه المسودة مرة أخرى؛ راجع سجل المبيعات.'});
         return savedInvoice;
       }
@@ -1400,7 +1400,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       // The pre-posting review button never reaches this section.
       setStatusMessage({
         type: 'success',
-        text: `تم اعتماد وحفظ الفاتورة (${generatedInvoiceNumber} - ${customerParty.name}) كفاتورة كاشير فعلية وحذفها من المسودات!`,
+        text: `تم اعتماد وحفظ الفاتورة (${registeredInvoiceNumber} - ${customerParty.name}) كفاتورة كاشير فعلية وحذفها من المسودات!`,
         action: savedInvoice ? {
           label: '✏️ تعديل الفاتورة في شاشة الكاشير',
           onClick: () => {
