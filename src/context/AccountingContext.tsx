@@ -237,14 +237,14 @@ interface AccountingContextType {
   addJournalEntry: (entry: Omit<JournalEntry, 'id' | 'entryNumber' | 'createdAt'>) => void;
   
   inventory: InventoryItem[];
-  addInventoryItem: (item: Omit<InventoryItem, 'id'>,publishProduction?:boolean) => InventoryItem;
-  updateInventoryItem: (id: string, updated: Partial<InventoryItem>) => void;
-  deleteInventoryItem: (id: string) => { success: boolean; message: string };
-  adjustStock: (id: string, newQuantity: number, reason: string, notes?: string) => void;
+  addInventoryItem: (item: Omit<InventoryItem, 'id'>,publishProduction?:boolean) => Promise<InventoryItem>;
+  updateInventoryItem: (id: string, updated: Partial<InventoryItem>) => Promise<void>;
+  deleteInventoryItem: (id: string) => Promise<{ success: boolean; message: string }>;
+  adjustStock: (id: string, newQuantity: number, reason: string, notes?: string) => Promise<void>;
 
   // Stock Ledger & Movements (كارتة حركة المخزون والوارد والمنصرف)
   stockMovements: StockMovement[];
-  addStockMovement: (movement: Omit<StockMovement, 'id'>) => void;
+  addStockMovement: (movement: Omit<StockMovement, 'id'>) => Promise<void>;
   
   parties: Party[];
   addParty: (party: Omit<Party, 'id' | 'balance' | 'code'> & { initialBalance?: number; code?: string }) => Promise<Party>;
@@ -4938,26 +4938,27 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const reclassifyExpense:AccountingContextType['reclassifyExpense']=async(id,expenseAccountCode,date,reason)=>runExpensePosting({kind:'reclassify',id,expenseAccountCode,date,reason,requestId:crypto.randomUUID()});
   const deleteExpense:AccountingContextType['deleteExpense']=async(id,reason,reversalKind,date,confirmed,actualRate)=>runExpensePosting({kind:'reverse',id,reason,reversalKind,date,confirmed,actualRate,requestId:crypto.randomUUID()});
 
-  const addStockMovement = (movement: Omit<StockMovement, 'id'>) => {
+  const addStockMovement = async (movement: Omit<StockMovement, 'id'>):Promise<void> => {
+    if(!unifiedRepoRef.current)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
     const id = movement.type === 'out_sale' && movement.referenceType === 'pos_invoice' &&
       (movement.sourceInvoiceId || movement.referenceNumber) && movement.itemId
       ? stablePosStockMovementFromSale(movement)
       : 'sm-' + crypto.randomUUID();
-    const newMovement: StockMovement = {
-      ...movement,
-      id,
-      time: movement.time || new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' })
+    const next:StockMovement={
+      ...movement,id,
+      time:movement.time||new Date().toLocaleTimeString('ar-SA',{hour:'2-digit',minute:'2-digit'})
     };
-    setStockMovements(prev => {
-      const next = [newMovement, ...prev];
-      try { localStorage.setItem(`${STORAGE_KEY}_stockMovements`, JSON.stringify(next)); } catch {}
-      broadcastEntityChange('stockMovements', next);
-      return next;
+    // The IndexedDB transaction must complete before showing an inventory movement.
+    await pushDeltaToServer('stockMovements','upsert',next);
+    setStockMovements(prev=>{
+      const updated=[next,...prev.filter(row=>row.id!==id)];
+      try{localStorage.setItem(`${STORAGE_KEY}_stockMovements`,JSON.stringify(updated));}catch{}
+      broadcastEntityChange('stockMovements',updated);
+      return updated;
     });
-    pushToServerSync('stockMovements', newMovement);
   };
 
-  const addInventoryItem = (item: Omit<InventoryItem, 'id'>,publishProduction=false) => {
+  const addInventoryItem = async (item: Omit<InventoryItem, 'id'>,publishProduction=false):Promise<InventoryItem> => {
     // Never show an optimistic new الأصناف record as saved if the local
     // durable repository has not been opened and verified.
     if(!unifiedRepoRef.current)throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED: لا يمكن حفظ الأصناف قبل جاهزية قاعدة الجهاز المحلية.');
@@ -4989,17 +4990,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (isAutoOrEmpty || isDuplicate || automaticallySuggested || explicitlyAuto) {
       (newItem as any)._serverAutoCode = true;
     }
-    setInventory(prev => {
-      const next = [newItem, ...prev];
-      broadcastEntityChange('inventory', next);
-      return next;
-    });
-
-    // New item + its opening stock are ONE durable outbox transaction.
-    // Separate commands can leave an item saved but its stock movement rejected
-    // (especially for a POS user who may create items but not adjust stock).
-    if (Number(item.stockQuantity) > 0) {
-      const openingMovement: StockMovement = {
+    // One durable IndexedDB command for the new item, opening movement and
+    // any customer-price mirrors. No UI or legacy localStorage is changed
+    // until the outbox has confirmed its local transaction.
+    let openingMovement:StockMovement|null=null;
+    if(Number(item.stockQuantity)>0){
+      openingMovement = {
         id: 'sm-' + crypto.randomUUID(),
         itemId: id,
         itemCode: uniqueCode,
@@ -5018,160 +5014,167 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         reason: 'رصيد افتتاحي عند تعريف وتكويد الصنف',
         performedBy: 'أمين المستودع'
       };
-      setStockMovements(prev => {
-        const next = [openingMovement, ...prev];
-        try { localStorage.setItem(`${STORAGE_KEY}_stockMovements`, JSON.stringify(next)); } catch {}
-        broadcastEntityChange('stockMovements', next);
+
+    }
+    const changes:ProposedChange[]=[
+      {entity:'inventory',id,value:newItem as unknown as JsonObject},
+      ...(openingMovement?[{entity:'stockMovements' as const,id:openingMovement.id,
+        value:openingMovement as unknown as JsonObject}]:[]),
+      ...priceParties.map(value=>({entity:'parties' as const,id:value.id,
+        value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject}))
+    ];
+    const commandId=await queueCanonicalChanges(changes);
+    syncAuditService.logEvent({
+      direction:'push',entity:'inventory',op:'upsert',status:'pending',
+      commandId,documentId:id,
+      details:`محفوظ محليًا كعملية ذرية بانتظار اعتماد PostgreSQL؛ العملية ${commandId}`
+    });
+    setInventory(prev=>{
+      const next=[newItem,...prev.filter(row=>row.id!==id)];
+      broadcastEntityChange('inventory',next);
+      return next;
+    });
+    if(openingMovement){
+      const posted=openingMovement;
+      setStockMovements(prev=>{
+        const next=[posted,...prev.filter(row=>row.id!==posted.id)];
+        try{localStorage.setItem(`${STORAGE_KEY}_stockMovements`,JSON.stringify(next));}catch{}
+        broadcastEntityChange('stockMovements',next);
         return next;
       });
-      const repo = unifiedRepoRef.current;
-      if (repo) {
-        void queueCanonicalChanges([
-          { entity: 'inventory', id, value: newItem as unknown as JsonObject },
-          { entity: 'stockMovements', id: openingMovement.id, value: openingMovement as unknown as JsonObject },
-          ...priceParties.map(value=>({entity:'parties' as const,id:value.id,value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject}))
-        ]).then(()=>{
-          if(priceParties.length)setParties(prev=>prev.map(row=>priceParties.find(p=>p.id===row.id)||row));
-        }).catch(error => {
-          console.error('ATOMIC_ITEM_OPENING_SAVE_FAILED', error);
-          try { window.dispatchEvent(new CustomEvent('accounting_save_error', {
-            detail: { entity: 'inventory', error: String(error) }
-          })); } catch {}
-        });
-      } else {
-        try { window.dispatchEvent(new CustomEvent('accounting_save_error', {
-          detail: { entity: 'inventory', error: 'LOCAL_REPOSITORY_NOT_INITIALIZED' }
-        })); } catch {}
-      }
-    } else if(priceParties.length){
-      commitCustomerPriceMirrors([newItem],priceParties);
-    } else {
-      pushToServerSync('inventory', newItem);
     }
-
+    if(priceParties.length){
+      const byId=new Map(priceParties.map(p=>[p.id,p]));
+      setParties(prev=>prev.map(row=>byId.get(row.id)||row));
+    }
     return newItem;
   };
 
-  // Both representations of a customer/item price are one durable outbox command.
-  // Never issue independent writes for the two sides of the same price change.
-  const commitCustomerPriceMirrors = (items:InventoryItem[],customers:Party[]) => {
-    const repository=unifiedRepoRef.current;
-    if(!repository)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
-    const changes=[
-      ...items.map(value=>({entity:'inventory',id:value.id,value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject})),
-      ...customers.map(value=>({entity:'parties',id:value.id,value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject}))
+  // Both directions of customer-specific prices are one durable outbox
+  // transaction. Callers await it before hiding the edit form or claiming success.
+  const commitCustomerPriceMirrors=async(items:InventoryItem[],customers:Party[]):Promise<void>=>{
+    if(!unifiedRepoRef.current)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    const changes:ProposedChange[]=[
+      ...items.map(value=>({entity:'inventory' as const,id:value.id,
+        value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject})),
+      ...customers.map(value=>({entity:'parties' as const,id:value.id,
+        value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject}))
     ];
     if(!changes.length)return;
-    // Repository publishes its optimistic local projection after the atomic enqueue.
-    void repository.commit(changes).then(()=>{
-      if(items.length)setInventory(prev=>{const map=new Map(items.map(row=>[row.id,row]));return prev.map(row=>map.get(row.id)||row).concat(items.filter(row=>!prev.some(old=>old.id===row.id)));});
-      if(customers.length)setParties(prev=>{const map=new Map(customers.map(row=>[row.id,row]));return prev.map(row=>map.get(row.id)||row).concat(customers.filter(row=>!prev.some(old=>old.id===row.id)));});
-    }).catch(error=>{
-      console.error('ATOMIC_CUSTOMER_PRICE_SAVE_FAILED',error);
-      window.dispatchEvent(new CustomEvent('accounting_save_error',{detail:{entity:'customer-special-prices',error:String(error)}}));
-      alert('تعذّر حفظ السعر الخاص على هذا الجهاز. لم يتم تأكيد التعديل. أعد فتح الأسعار وحاول مرة أخرى.');
-    });
+    await queueCanonicalChanges(changes);
+    if(items.length){
+      const byId=new Map(items.map(x=>[x.id,x]));
+      setInventory(prev=>prev.map(x=>byId.get(x.id)||x)
+        .concat(items.filter(x=>!prev.some(y=>y.id===x.id))));
+    }
+    if(customers.length){
+      const byId=new Map(customers.map(x=>[x.id,x]));
+      setParties(prev=>prev.map(x=>byId.get(x.id)||x)
+        .concat(customers.filter(x=>!prev.some(y=>y.id===x.id))));
+    }
   };
 
-  const updateInventoryItem = (id: string, updated: Partial<InventoryItem>) => {
-    const existing = inventory.find(it => it.id === id);
-    let merged: InventoryItem;
-    if (existing) {
-      // Permanent Code Immutability Guarantee: Once created, the item's SKU/Code is locked forever
-      const { code: _ignored, category: _ignoredCategory, ...allowedUpdates } = updated;
-      merged = { ...existing, ...allowedUpdates, code: existing.code, category: existing.category };
-    } else {
-      merged = { ...updated, id } as InventoryItem;
-    }
-
-    if(Object.prototype.hasOwnProperty.call(updated,'unit'))merged=bindInventoryUnit(merged,settings.unitsOfMeasure||[]);
+  const updateInventoryItem=async(id:string,updated:Partial<InventoryItem>):Promise<void>=>{
+    if(!unifiedRepoRef.current)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    const existing=inventory.find(it=>it.id===id);
+    if(!existing)throw Error('INVENTORY_ITEM_NOT_FOUND');
+    // Immutable identity and category survive even an old screen's full patch.
+    const {code:_ignored,category:_ignoredCategory,...allowedUpdates}=updated;
+    let merged:InventoryItem={...existing,...allowedUpdates,
+      code:existing.code,category:existing.category};
+    if(Object.prototype.hasOwnProperty.call(updated,'unit'))
+      merged=bindInventoryUnit(merged,settings.unitsOfMeasure||[]);
     const hasPriceEdit=Object.prototype.hasOwnProperty.call(updated,'customerSpecialPrices');
-    if(hasPriceEdit)merged={...merged,customerSpecialPrices:(updated.customerSpecialPrices||[]).filter(sp=>!isCashCustomerParty(sp.customerId,sp.customerCode,sp.customerName))};
     if(hasPriceEdit){
-      const changedParties=mirrorItemPrices(merged,parties);
-      commitCustomerPriceMirrors([merged],changedParties);
+      merged={...merged,customerSpecialPrices:
+        (updated.customerSpecialPrices||[]).filter(sp=>
+          !isCashCustomerParty(sp.customerId,sp.customerCode,sp.customerName))};
+      await commitCustomerPriceMirrors([merged],mirrorItemPrices(merged,parties));
       return;
     }
-    setInventory(prev => {
-      const next = prev.map(it => (it.id === id ? merged : it));
-      if (!prev.some(it => it.id === id)) next.push(merged);
-      broadcastEntityChange('inventory', next);
-      try {
-        localStorage.setItem(`${STORAGE_KEY}_inventory`, JSON.stringify(next));
-      } catch {}
+    await pushDeltaToServer('inventory','upsert',merged);
+    setInventory(prev=>{
+      const next=prev.map(it=>it.id===id?merged:it);
+      broadcastEntityChange('inventory',next);
+      try{localStorage.setItem(`${STORAGE_KEY}_inventory`,JSON.stringify(next));}catch{}
       return next;
     });
-    pushToServerSync('inventory', merged);
-    // Enqueue outside the React functional state updater.
-
   };
 
-  const deleteInventoryItem = (id: string): { success: boolean; message: string } => {
-    const hasMovements = stockMovements.some(m => m.itemId === id);
-    if (hasMovements) {
-      return { success: false, message: 'لا يمكن حذف الصنف لوجود حركات (وارد/منصرف) مسجلة عليه.' };
-    }
-    
-    const usedInInvoices = invoices.some(inv => inv.items.some(i => i.itemId === id));
-    if (usedInInvoices) {
-       return { success: false, message: 'لا يمكن حذف الصنف لوجوده في فواتير مبيعات سابقة.' };
-    }
-    
-    const usedInPurchases = purchases.some(p => p.items.some(i => i.itemId === id));
-    if (usedInPurchases) {
-       return { success: false, message: 'لا يمكن حذف الصنف لوجوده في فواتير مشتريات سابقة.' };
-    }
-
-    setInventory(prev => {
-      const next = prev.filter(it => it.id !== id);
-      pushDeltaToServer('inventory', 'delete', { id, _deleted: true });
-      broadcastEntityChange('inventory', next);
+  const deleteInventoryItem=async(id:string):Promise<{success:boolean;message:string}>=>{
+    if(stockMovements.some(m=>m.itemId===id))
+      return {success:false,message:'لا يمكن حذف الصنف لوجود حركات وارد/منصرف عليه.'};
+    if(invoices.some(inv=>inv.items.some(item=>item.itemId===id)))
+      return {success:false,message:'لا يمكن حذف الصنف لوجوده في فواتير مبيعات سابقة.'};
+    if(purchases.some(p=>p.items.some(item=>item.itemId===id)))
+      return {success:false,message:'لا يمكن حذف الصنف لوجوده في فواتير مشتريات سابقة.'};
+    if(!inventory.some(row=>row.id===id))
+      return {success:false,message:'الصنف غير موجود؛ لم يحدث أي حذف.'};
+    // Never dispatch a second independent delete using removeLocalRecord.
+    // The canonical outbox tombstone is the ONLY mutation and is not removed
+    // until PostgreSQL acknowledges it.
+    await pushDeltaToServer('inventory','delete',{id,_deleted:true});
+    setInventory(prev=>{
+      const next=prev.filter(it=>it.id!==id);
+      broadcastEntityChange('inventory',next);
       return next;
     });
-    registerDeletedDoc('inventory', id);
-    removeLocalRecord(localRecordRef( 'inventory', id)).catch(() => {});
-    return { success: true, message: 'تم حذف الصنف بنجاح' };
+    registerDeletedDoc('inventory',id);
+    return {success:true,message:'حُفظ طلب حذف الصنف محليًا بانتظار اعتماد الخادم.'};
   };
 
-  const adjustStock = (id: string, newQuantity: number, reason: string, notes?: string) => {
-    const today = new Date().toISOString().split('T')[0];
-    const time = new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' });
-
-    setInventory(prev => prev.map(it => {
-      if (it.id === id) {
-        const oldQty = it.stockQuantity;
-        const diff = newQuantity - oldQty;
-        if (diff !== 0) {
-          const isSurplus = diff > 0;
-          const movementType: StockMovementType = isSurplus ? 'in_adjustment' : 'out_adjustment';
-          const totalVal = Math.abs(diff) * it.purchasePrice;
-
-          addStockMovement({
-            itemId: it.id,
-            itemCode: it.code,
-            itemName: it.name,
-            category: it.category,
-            date: today,
-            time,
-            type: movementType,
-            quantity: Math.abs(diff),
-            balanceBefore: oldQty,
-            balanceAfter: newQuantity,
-            unitPrice: it.purchasePrice,
-            totalValue: totalVal,
-            referenceType: 'adjustment',
-            referenceNumber: `ADJ-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`,
-            reason: reason || (isSurplus ? 'تسوية جرد (فائض وزيادة مخزنية)' : 'تسوية جرد (عجز وهالك تالف)'),
-            notes: notes || `تسوية رصيد الصنف من ${oldQty} إلى ${newQuantity} ${it.unit}`,
-            performedBy: 'لجنة الجرد والمطابقة'
-          });
-        }
-        const updatedItem = { ...it, stockQuantity: newQuantity, lastMovementDate: today };
-        persistLocalRecord(localRecordRef( 'inventory', id), sanitizeLocalAccountingRecord(updatedItem)).catch(() => {});
-        return updatedItem;
-      }
-      return it;
-    }));
+  const adjustStock=async(id:string,newQuantity:number,reason:string,notes?:string):Promise<void>=>{
+    if(!Number.isFinite(newQuantity)||newQuantity<0)
+      throw Error('INVALID_STOCK_ADJUSTMENT_QUANTITY');
+    const repo=unifiedRepoRef.current;
+    if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    const key=recordKey('inventory',id);
+    const baseline=(await repo.getVisibleByIds([{entity:'inventory',id}]))[key];
+    if(!baseline?.value)throw Error('STOCK_ADJUSTMENT_BASELINE_MISSING');
+    const item=baseline.value as unknown as InventoryItem;
+    const oldQty=Number(item.stockQuantity);
+    if(!Number.isFinite(oldQty)||oldQty<0)throw Error('INVALID_STOCK_BASELINE');
+    const diff=newQuantity-oldQty;
+    if(Math.abs(diff)<1e-9)return;
+    const today=new Date().toISOString().split('T')[0];
+    const time=new Date().toLocaleTimeString('ar-SA',{hour:'2-digit',minute:'2-digit'});
+    const incoming=diff>0;
+    const movement:StockMovement={
+      id:'sm-'+crypto.randomUUID(),
+      itemId:id,itemCode:item.code,itemName:item.name,category:item.category,
+      date:today,time,type:incoming?'in_adjustment':'out_adjustment',
+      quantity:Math.abs(diff),balanceBefore:oldQty,balanceAfter:newQuantity,
+      unitPrice:Number(item.purchasePrice)||0,
+      totalValue:Math.abs(diff)*(Number(item.purchasePrice)||0),
+      referenceType:'adjustment',
+      referenceNumber:`ADJ-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`,
+      reason:reason||(incoming?'تسوية جرد (فائض وزيادة مخزنية)':'تسوية جرد (عجز وهالك تالف)'),
+      notes:notes||`تسوية رصيد الصنف من ${oldQty} إلى ${newQuantity} ${item.unit}`,
+      performedBy:'لجنة الجرد والمطابقة'
+    };
+    const revised:InventoryItem={...item,stockQuantity:newQuantity,lastMovementDate:today};
+    const expected=new Map<string,JsonObject|null>([
+      [key,baseline.value],
+      [recordKey('stockMovements',movement.id),null]
+    ]);
+    // An adjustment is ONE atomic local command, not two independent updates:
+    // neither side is visible as saved until the durable outbox commits.
+    await queueCanonicalChanges([
+      {entity:'inventory',id,value:sanitizeLocalAccountingRecord(revised) as JsonObject},
+      {entity:'stockMovements',id:movement.id,value:movement as unknown as JsonObject}
+    ],'stock-adjust-'+crypto.randomUUID(),undefined,expected);
+    setInventory(prev=>{
+      const next=prev.map(x=>x.id===id?revised:x);
+      try{localStorage.setItem(`${STORAGE_KEY}_inventory`,JSON.stringify(next));}catch{}
+      broadcastEntityChange('inventory',next);
+      return next;
+    });
+    setStockMovements(prev=>{
+      const next=[movement,...prev.filter(x=>x.id!==movement.id)];
+      try{localStorage.setItem(`${STORAGE_KEY}_stockMovements`,JSON.stringify(next));}catch{}
+      broadcastEntityChange('stockMovements',next);
+      return next;
+    });
   };
 
   const reconcilePartyOpenings=async()=>{
