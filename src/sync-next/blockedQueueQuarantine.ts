@@ -35,3 +35,18 @@ export function planBlockedCommandQuarantine(commands:readonly SyncCommand[]) {
     }
   };
 }
+
+/** Electron does not support window.prompt(). Use an explicit in-dialog
+ * confirmation that is bound to the just-downloaded private backup.
+ * This only gates operator intent: LocalSyncDb rechecks the entire outbox
+ * inside its own durable transaction before moving any command to archive. */
+export const BLOCKED_OUTBOX_ARCHIVE_PHRASE = 'حذف القديمة';
+
+export function hasBlockedOutboxArchiveConsent(
+  confirmation:string,
+  privateBackupSnapshot:readonly SyncCommand[]|null
+):boolean {
+  return privateBackupSnapshot!==null &&
+    confirmation===BLOCKED_OUTBOX_ARCHIVE_PHRASE &&
+    planBlockedCommandQuarantine(privateBackupSnapshot).counts.quarantined>0;
+}

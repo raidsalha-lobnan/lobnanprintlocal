@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {planBlockedCommandQuarantine} from '../src/sync-next/blockedQueueQuarantine';
+import {planBlockedCommandQuarantine,hasBlockedOutboxArchiveConsent,BLOCKED_OUTBOX_ARCHIVE_PHRASE} from '../src/sync-next/blockedQueueQuarantine';
 import {LocalSyncDb} from '../src/sync-next/localDb';
 import {SyncCoordinator,type SyncTransport} from '../src/sync-next/coordinator';
 import type {SyncCommand,ServerCursor} from '../src/sync-next/types';
@@ -13,6 +13,19 @@ const command=(id:string,status:SyncCommand['status'],entity:'inventory'|'invoic
  attempts:1,retryAt:0,status,error:status==='rejected'?'ENTITY_SERIAL_ALREADY_USED':'',
  changes:changes||[{entity,id:row,expectedVersion:0,value:{id:row,name:'Private item',balance:50}}]
 });
+test('Electron-safe archive consent requires exact typed phrase and a fresh blocked queue backup',()=>{
+ const rejected=command('reject1','rejected','invoices','inv-1178');
+ const healthy=command('healthy2','pending','parties','other');
+ assert.equal(hasBlockedOutboxArchiveConsent(BLOCKED_OUTBOX_ARCHIVE_PHRASE,null),false);
+ assert.equal(hasBlockedOutboxArchiveConsent(BLOCKED_OUTBOX_ARCHIVE_PHRASE,[healthy]),false);
+ for(const phrase of ['', 'حذف', 'حذف القديمة ', 'حذف القديمه', 'delete old'])
+   assert.equal(hasBlockedOutboxArchiveConsent(phrase,[rejected]),false);
+ assert.equal(hasBlockedOutboxArchiveConsent('حذف القديمة',[rejected]),true);
+ // A successful confirmation alone never changes the queue. The separate
+ // existing transaction still checks that the backup is byte-identical.
+ assert.equal(rejected.status,'rejected');
+});
+
 test('selectively quarantine failed commands and ALL dependent pending operations but NOT healthy ones',()=>{
  const oldInvoice=command('old1','rejected','invoices','inv-bad');
  const badItem=command('bad2','rejected','inventory','item-bad');

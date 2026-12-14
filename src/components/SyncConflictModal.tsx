@@ -19,7 +19,7 @@ import type {QueueComparison} from '../sync-next/queueDiagnostics';
 import {classifyQueueSafety} from '../sync-next/queueSafety';
 import {explainSyncFailure} from '../sync-next/syncFailureGuide';
 import {buildSafeQueueDiagnostic} from '../sync-next/syncOutboxDiagnosis';
-import {planBlockedCommandQuarantine} from '../sync-next/blockedQueueQuarantine';
+import {planBlockedCommandQuarantine,hasBlockedOutboxArchiveConsent,BLOCKED_OUTBOX_ARCHIVE_PHRASE} from '../sync-next/blockedQueueQuarantine';
 import { assessLocalStorageHealth } from '../sync-next/storageHealth';
 import { useAccounting } from '../context/AccountingContext';
 import {InvoiceRevisionAuditQuickCheck} from './InvoiceRevisionAuditQuickCheck';
@@ -35,6 +35,7 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
   const [pendingCommands, setPendingCommands] = useState<SyncCommand[]>([]);
   const byEntity=summarizeEntityQueue(pendingCommands);
   const [privateBackupSnapshot,setPrivateBackupSnapshot]=useState<SyncCommand[]|null>(null);
+  const [archiveConfirmation,setArchiveConfirmation]=useState('');
   const [savedArchives,setSavedArchives]=useState<Array<{archiveId:string;archivedAt:string;reviewedAt:string|null;counts:{quarantined:number}}>>([]);
   const [authoritativeComparison,setAuthoritativeComparison]=useState<QueueComparison[]|null>(null);
   const [selectedCommand, setSelectedCommand] = useState<SyncCommand | null>(null);
@@ -128,6 +129,7 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
       link.click();
       link.remove();
       setPrivateBackupSnapshot(queue);
+      setArchiveConfirmation('');
       setTimeout(()=>URL.revokeObjectURL(url),1000);
       setFeedback('تم إعداد تنزيل نسخة إنقاذ خاصة من الطابور. يحتوي الملف بيانات حقيقية؛ لا تشاركه أو ترفعه إلى مستودع عام.');
     } catch(err:any) {
@@ -138,23 +140,27 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
   const archiveBlockedWithPrivateBackup = async () => {
     if(!unifiedRepository||!privateBackupSnapshot)return;
     const plan=planBlockedCommandQuarantine(privateBackupSnapshot);
-    if(plan.counts.quarantined===0){setFeedback('لا توجد عمليات قديمة متوقفة تحتاج إلى حذف من طابور المزامنة.');return;}
-    const approval=window.prompt(
-      'سيتم إخراج '+plan.counts.quarantined+' عملية من الطابور النشط، منها '+
-      plan.counts.rejected+' مرفوضة و'+plan.counts.conflict+' متعارضة و'+
-      plan.counts.dependentPending+' تابعة لها. ستُحذف من طابور المزامنة النشط ولن تُرسل تلقائيًا مجددًا، '+
-      'مع الاحتفاظ بنسخة إنقاذ داخلية للمراجعة المحاسبية، دون حذف أي فاتورة أو رصيد من PostgreSQL. '+
-      'تأكد من حفظ ملف النسخة الخاصة في جهازك، ثم اكتب: حذف القديمة');
-    if(approval!=='حذف القديمة')return;
+    if(plan.counts.quarantined===0){setFeedback('لا توجد عمليات قديمة متوقفة تحتاج إلى أرشفة.');return;}
+    if(!hasBlockedOutboxArchiveConsent(archiveConfirmation,privateBackupSnapshot)){
+      setFeedback('اكتب عبارة التأكيد حرفيًا داخل النافذة بعد حفظ نسخة الإنقاذ الخاصة.');
+      return;
+    }
     setIsLoading(true);setFeedback(null);
     try{
       const archive=await unifiedRepository.getCoordinator().withPausedQueueMaintenance(
         ()=>unifiedRepository.getLocalDb().quarantineBlockedAfterBackup(privateBackupSnapshot));
       setPrivateBackupSnapshot(null);
+      setArchiveConfirmation('');
       setFeedback('تم حذف '+archive.counts.quarantined+
         ' عملية قديمة من طابور المزامنة النشط. لن تُرسل من جديد. بقيت نسخة إنقاذ خاصة داخل سجل المراجعة، ولم يتغير شيء مالي في PostgreSQL.');
       await loadData();
     }catch(err:any){
+      // A stale backup cannot authorize even a local-only archive. Require a
+      // fresh download before any further confirmation.
+      if(String(err?.message||err).includes('LOCAL_OUTBOX_CHANGED_SINCE_PRIVATE_BACKUP')){
+        setPrivateBackupSnapshot(null);
+        setArchiveConfirmation('');
+      }
       setFeedback('لم يتم التصفير؛ بقيت البيانات محفوظة: '+String(err?.message||err)+
         '. إن تغير الطابور فأعد تنزيل نسخة إنقاذ جديدة.');
     }finally{setIsLoading(false);}
@@ -483,10 +489,40 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
                       تقرير المطابقة التفصيلية مع PostgreSQL — قراءة فقط
                     </button>
                     {privateBackupSnapshot && planBlockedCommandQuarantine(privateBackupSnapshot).counts.quarantined>0 && (
-                      <button type="button" onClick={archiveBlockedWithPrivateBackup} disabled={isLoading}
-                        className="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-600 text-xs text-white font-bold disabled:opacity-50">
-                        حذف التعارضات القديمة من الطابور وبدء مزامنة نظيفة
-                      </button>
+                      <div className="w-full rounded-lg border border-amber-600/40 bg-amber-950/30 p-3 space-y-2" role="group" aria-label="تأكيد أرشفة العمليات المرفوضة">
+                        <p className="text-xs text-amber-100">
+                          تم إعداد نسخة إنقاذ خاصة. ستُنقل {planBlockedCommandQuarantine(privateBackupSnapshot).counts.quarantined} عملية إلى أرشيف المراجعة المحلي دون إعادة إرسالها أو تعديل PostgreSQL.
+                          تأكد من وجود ملف النسخة الخاصة في جهازك. إذا أغلقت هذه النافذة فأعد حفظ نسخة إنقاذ جديدة.
+                        </p>
+                        <label htmlFor="outbox-archive-confirmation" className="block text-xs font-semibold text-amber-200">
+                          اكتب «{BLOCKED_OUTBOX_ARCHIVE_PHRASE}» لتأكيد أرشفة العمليات:
+                        </label>
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                          <input
+                            id="outbox-archive-confirmation"
+                            type="text"
+                            autoComplete="off"
+                            value={archiveConfirmation}
+                            onChange={event=>setArchiveConfirmation(event.target.value)}
+                            placeholder={BLOCKED_OUTBOX_ARCHIVE_PHRASE}
+                            disabled={isLoading}
+                            className="flex-1 min-w-0 rounded-md border border-amber-500/50 bg-slate-950 px-3 py-2 text-sm text-white placeholder:text-slate-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={archiveBlockedWithPrivateBackup}
+                            disabled={isLoading||!hasBlockedOutboxArchiveConsent(archiveConfirmation,privateBackupSnapshot)}
+                            className="px-3 py-2 rounded-lg bg-amber-700 hover:bg-amber-600 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-40">
+                            أرشفة العمليات القديمة وبدء مزامنة نظيفة
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-amber-200/80">هذه الأرشفة لا تعني أن PostgreSQL اعتمد الأمر القديم؛ تُحفظ نسخة المراجعة محليًا.</p>
+                      </div>
+                    )}
+                    {!privateBackupSnapshot && conflicts.length>0 && (
+                      <p className="w-full text-xs text-amber-200">
+                        لتفعيل زر الأرشفة: اضغط «حفظ نسخة إنقاذ خاصة للطابور» داخل هذه النافذة، ثم اكتب عبارة التأكيد في الحقل الذي سيظهر. لا تحتاج إلى نافذة إدخال من ويندوز.
+                      </p>
                     )}
                     <button type="button" onClick={saveEmergencyQueueCopy} disabled={isLoading}
                       className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs text-white font-bold disabled:opacity-50">
