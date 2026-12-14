@@ -111,4 +111,10 @@ test('all catalog UI paths wait for local save before success and never post an 
  assert.match(stockModal,/await adjustStock\(/);
  assert.match(quick,/const createdItem=await addInventoryItem\(newItem\)/);
  assert.match(price,/await updateInventoryItem\(selectedItemId/);
+ const autocomplete=view('common/AutocompleteCombobox.tsx');
+ assert.match(autocomplete,/const created = await addInventoryItem\(/);
+ assert.equal((autocomplete.match(/const created = await addParty\(/g)||[]).length,2,
+   'Customer and supplier quick adds must both await durable local save');
+ assert.match(autocomplete,/quickAddInFlight\.current=true/);
+ assert.match(autocomplete,/quickAddInFlight\.current=false/);
 });
