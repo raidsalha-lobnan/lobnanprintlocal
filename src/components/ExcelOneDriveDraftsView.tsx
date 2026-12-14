@@ -67,7 +67,7 @@ import {
   parseClipboardText,
   convertSingleRowsToMultiDrafts,
   autoMatchDraftEntities,
-  refreshExistingExcelDraftMatches,
+  refreshExcelDraftQueueMatches,
   normalizeArabicText,
   parseAnyDate
 } from '../services/liveSheetService';
@@ -544,6 +544,16 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         'لا تغلق البرنامج أو تحذف بياناته قبل معالجة مشكلة مساحة التخزين.');
     });
   },[draftInvoices,vaultReady]);
+  // Imported drafts may hydrate before the local/central party and inventory
+  // catalogs. Match automatically as soon as either catalog is available and
+  // whenever the catalogs change. The pure reconciler returns the SAME array
+  // when nothing changed, so the existing durable save effect writes only once
+  // per real match; no extra network reads, buttons or accounting commands.
+  useEffect(()=>{
+    if(!vaultReady||vaultProblem||(!parties.length&&!inventory.length))return;
+    setDraftInvoices(prev=>refreshExcelDraftQueueMatches(prev,parties,inventory));
+  },[vaultReady,vaultProblem,parties,inventory]);
+
   useEffect(()=>{
     if(writeExcelPreference(STORAGE_KEY_ROW_SELECTION,sheetRowsSpec)!=='persistent')
       setQuotaNotice(EXCEL_QUOTA_WARNING);
@@ -800,34 +810,6 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     return 'تم حفظ '+merged.added+' مسودة جديدة؛ '+merged.unchanged+
       ' بدون تغيير، '+merged.changedForReview+' معدلة تحتاج مراجعة، و'+
       merged.skippedApproved+' فواتير معتمدة لم تتغير. لن يتم اعتماد أي فاتورة تلقائياً.';
-  };
-
-  const handleRefreshExistingDraftMatches=async(draft:MultiItemDraftInvoice)=>{
-    if(!vaultReady||vaultProblem){
-      setStatusMessage({type:'error',text:'مخزن المسودات الآمن غير جاهز لتحديث المطابقة.'});
-      return;
-    }
-    const source=currentDraftsRef.current;
-    const current=source.find(d=>d.id===draft.id);
-    if(!current||!current.sourceDescription)return;
-    // Reconcile references only, never financial fields or manual selections.
-    const refreshed=refreshExistingExcelDraftMatches(current,parties,inventory);
-    const next=source.map(d=>d.id===current.id?refreshed:d);
-    try{
-      await saveDraftSnapshot(next);
-      currentDraftsRef.current=next;
-      setDraftInvoices(next);
-      window.dispatchEvent(new CustomEvent('accounting_drafts_updated'));
-      const newCustomer=!current.customerId&&Boolean(refreshed.customerId);
-      const newItems=refreshed.items.filter((item,i)=>
-        Boolean(item.matchedInventoryId)&&!current.items[i]?.matchedInventoryId).length;
-      setStatusMessage({type:'success',text:
-        'تم تحديث المطابقة الذكية: '+(newCustomer?'زبون واحد، ':'')+newItems+
-        ' صنف جديد. لم تتغير الأسعار أو الكميات أو إجمالي الفاتورة. راجع المطابقات قبل الاعتماد.'});
-    }catch(err){
-      setStatusMessage({type:'error',text:'تعذّر حفظ تحديث المطابقة؛ بقيت البيانات الأصلية دون تعديل. '+
-        String(err instanceof Error?err.message:err)});
-    }
   };
 
   // 4. Handle Import from Daily Entry Sheet (كشف الإدخال اليومي)
@@ -1571,14 +1553,6 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
             </span>
           )}
 
-          {draft.sourceDescription&&(
-            <button type="button" onClick={()=>void handleRefreshExistingDraftMatches(draft)}
-              className="rounded-lg border border-sky-400/70 bg-sky-600/30 px-2 py-1 text-[11px] font-bold text-white hover:bg-sky-600/50"
-              title="إعادة مطابقة الزبون والأصناف في هذه المسودة فقط دون تغيير الأسعار أو الكميات أو اعتماد الفاتورة">
-              <Sparkles className="w-3.5 h-3.5 inline-block ml-1" />
-              مطابقة ذكية مجددًا
-            </button>
-          )}
           {draft.sourceDescription&&draft.sourceTotalAmount!==undefined&&
             Math.abs((draft.totalAmount||0)-draft.sourceTotalAmount)>0.01&&(
               <span className="px-2 py-1 bg-amber-100 text-amber-900 border border-amber-400 rounded-md text-xs font-bold"
