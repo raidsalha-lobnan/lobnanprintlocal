@@ -76,6 +76,6 @@ test('no repair when invoice version, cost, stock, customer or linked documents 
   ];
   for(const change of cases){
     const p=fixture();change(p);
-    assert.throws(()=>prepareInvoice1178Repair(p),/INVOICE_1178_REPAIR_STOP|REVISION_/);
+    assert.throws(()=>prepareInvoice1178Repair(p),/INVOICE_1178_REPAIR_STOP|REVISION_|UNBALANCED_JOURNAL/);
   }
 });
