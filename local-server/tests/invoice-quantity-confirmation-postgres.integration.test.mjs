@@ -10,7 +10,7 @@ const url=process.env.TEST_DATABASE_URL;
 const id='invoice-quantity-integration',partyId='party-quantity-integration';
 const original={id,invoiceNumber:'INV-00001178',date:'2026-12-09',
  customerId:partyId,counterpartyId:partyId,counterpartyType:'customer',
- warehouse:'main',type:'pos',isOfficial:true,isAccountingPosted:true,
+ warehouse:'main',branch:'الفرع الرئيسي',type:'pos',isOfficial:true,isAccountingPosted:true,
  paymentMethod:'credit',currency:'ILS',exchangeRate:1,workflowStatus:'new',
  items:[
   {itemId:'paper',itemName:'مقوى',category:'print_raw',quantity:28,unitPrice:1,total:28,discount:0,tax:0},
@@ -19,7 +19,7 @@ const original={id,invoiceNumber:'INV-00001178',date:'2026-12-09',
  ],subtotal:210090,discountTotal:0,taxAmount:0,taxRate:0,
  additionalCharges:0,totalAmount:210090,baseTotalAmount:210090,
  paidAmount:0,basePaidAmount:0,remainingAmount:210090,baseRemainingAmount:210090};
-const proposed={...original,items:original.items.map(l=>l.itemId==='poster'
+const proposed={...original,branchId:'br-1',items:original.items.map(l=>l.itemId==='poster'
  ?{...l,quantity:15,total:450,hasDimensions:false,length:0,width:0}:l),
  subtotal:540,totalAmount:540,baseTotalAmount:540,remainingAmount:540,
  baseRemainingAmount:540};
