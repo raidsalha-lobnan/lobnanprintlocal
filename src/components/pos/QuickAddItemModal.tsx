@@ -33,6 +33,8 @@ export const QuickAddItemModal: React.FC<QuickAddItemModalProps> = ({
   const [stockQuantity, setStockQuantity] = useState<number>(0);
   const [unit, setUnit] = useState<string>('قطعة');
   const [autoAdd, setAutoAdd] = useState<boolean>(true);
+  const saveInFlight=React.useRef(false);
+  const [saving,setSaving]=useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -60,7 +62,7 @@ export const QuickAddItemModal: React.FC<QuickAddItemModalProps> = ({
     setCode(generateSequentialSku(category, inventory.map(item => item.code), settings.categories));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
     const selectedUnit=resolveInventoryUnit({unit},settings.unitsOfMeasure||[]);
@@ -82,13 +84,19 @@ export const QuickAddItemModal: React.FC<QuickAddItemModalProps> = ({
     // Let the central server allocate another serial if two devices picked
     // the same code before either device completed synchronization.
     (newItem as any)._serverAutoCode = true;
-    const createdItem = addInventoryItem(newItem);
-
-    if (autoAdd && onItemCreatedAndAdd) {
-      onItemCreatedAndAdd(createdItem);
+    if(saveInFlight.current)return;
+    saveInFlight.current=true;
+    setSaving(true);
+    try{
+      const createdItem=await addInventoryItem(newItem);
+      if(autoAdd&&onItemCreatedAndAdd)onItemCreatedAndAdd(createdItem);
+      onClose();
+    }catch(error){
+      window.alert('فشل الحفظ المحلي للصنف؛ بقي النموذج مفتوحًا ويمكن إعادة المحاولة. '+String(error));
+    }finally{
+      saveInFlight.current=false;
+      setSaving(false);
     }
-
-    onClose();
   };
 
   return (
@@ -311,6 +319,7 @@ export const QuickAddItemModal: React.FC<QuickAddItemModalProps> = ({
           <div className="flex gap-3 pt-3 border-t border-slate-200">
             <button
               type="submit"
+              disabled={saving}
               className="flex-1 bg-gradient-to-r from-purple-700 to-indigo-800 hover:from-purple-800 hover:to-indigo-900 text-white font-black py-2.5 rounded-xl shadow-md cursor-pointer flex items-center justify-center gap-2 transition hover:scale-[1.01] active:scale-95 text-xs sm:text-sm"
             >
               <Check className="w-4 h-4" />
