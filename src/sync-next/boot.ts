@@ -137,7 +137,7 @@ export async function createUnifiedDataLayer(workspaceId:string){
     console.error('Local server initialization failed; no hidden legacy cloud fallback',error);
     throw error;
   }
-  return {repository,commandBus,coordinator,local,stop:()=>{
+  return {repository,commandBus,coordinator,local,remote,stop:()=>{
     stopped=true;
     unregister();
     coordinator.stop();
