@@ -729,7 +729,7 @@ function sameExcelSuggestions(
   b:ReadonlyArray<ExcelMatchSuggestion>|undefined
 ):boolean{
   if((a?.length||0)!==(b?.length||0))return false;
-  return (a||[]).every((x,i)=>x.id===b?.[i]?.id&&x.name===b[i].name&&x.score===b[i].score);
+  return (a||[]).every((x,i)=>x.id===b?.[i]?.id&&x.name===b?.[i]?.name&&x.score===b?.[i]?.score);
 }
 function sameExcelWarnings(a:ReadonlyArray<string>|undefined,b:ReadonlyArray<string>|undefined):boolean{
   return (a?.length||0)===(b?.length||0)&&
