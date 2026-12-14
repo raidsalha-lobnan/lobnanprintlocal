@@ -105,7 +105,7 @@ export function prepareInvoice1178Repair({
   ensure(Number(poster.unitPrice)===30&&
     Number(poster.length)===100&&Number(poster.width)===70&&
     Number(poster.count??1)===1&&poster.hasDimensions===true&&
-    cents(poster.total)===210000,'POSTER_ORIGINAL_EVIDENCE_CHANGED');
+    cents(poster.total)===cents(210000),'POSTER_ORIGINAL_EVIDENCE_CHANGED');
   ensure(journalRows.length===2,'UNEXPECTED_LINKED_JOURNALS');
   const saleRows=journalRows.filter(x=>v(x).referenceType==='pos_invoice');
   const costRows=journalRows.filter(x=>v(x).referenceType==='cogs');
