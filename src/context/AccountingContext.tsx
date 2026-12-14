@@ -4938,6 +4938,30 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const reclassifyExpense:AccountingContextType['reclassifyExpense']=async(id,expenseAccountCode,date,reason)=>runExpensePosting({kind:'reclassify',id,expenseAccountCode,date,reason,requestId:crypto.randomUUID()});
   const deleteExpense:AccountingContextType['deleteExpense']=async(id,reason,reversalKind,date,confirmed,actualRate)=>runExpensePosting({kind:'reverse',id,reason,reversalKind,date,confirmed,actualRate,requestId:crypto.randomUUID()});
 
+  // One user-visible local write lifecycle around each multi-entity bundle.
+  // Closing the app during the IndexedDB transaction is blocked by the
+  // existing accounting_save_started/local_saved/error global observers.
+  const queueCatalogBundle=async(
+    entity:string,changes:ProposedChange[],commandId?:string,
+    expectedValues?:ReadonlyMap<string,JsonObject|null>
+  ):Promise<string>=>{
+    if(!unifiedRepoRef.current)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    const writeId='write-'+crypto.randomUUID();
+    try{window.dispatchEvent(new CustomEvent('accounting_save_started',{detail:{entity,writeId}}));}catch{}
+    try{
+      const persistedId=await queueCanonicalChanges(changes,commandId,undefined,expectedValues);
+      try{window.dispatchEvent(new CustomEvent('accounting_local_saved',{
+        detail:{entity,writeId,commandId:persistedId,ids:changes.map(c=>c.id)}
+      }));}catch{}
+      return persistedId;
+    }catch(error){
+      try{window.dispatchEvent(new CustomEvent('accounting_save_error',{
+        detail:{entity,writeId,error:String(error)}
+      }));}catch{}
+      throw error;
+    }
+  };
+
   const addStockMovement = async (movement: Omit<StockMovement, 'id'>):Promise<void> => {
     if(!unifiedRepoRef.current)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
     const id = movement.type === 'out_sale' && movement.referenceType === 'pos_invoice' &&
@@ -5023,7 +5047,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       ...priceParties.map(value=>({entity:'parties' as const,id:value.id,
         value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject}))
     ];
-    const commandId=await queueCanonicalChanges(changes);
+    const commandId=await queueCatalogBundle('inventory',changes);
     syncAuditService.logEvent({
       direction:'push',entity:'inventory',op:'upsert',status:'pending',
       commandId,documentId:id,
@@ -5061,7 +5085,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject}))
     ];
     if(!changes.length)return;
-    await queueCanonicalChanges(changes);
+    await queueCatalogBundle('inventory-pricing',changes);
     if(items.length){
       const byId=new Map(items.map(x=>[x.id,x]));
       setInventory(prev=>prev.map(x=>byId.get(x.id)||x)
@@ -5159,10 +5183,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     ]);
     // An adjustment is ONE atomic local command, not two independent updates:
     // neither side is visible as saved until the durable outbox commits.
-    await queueCanonicalChanges([
+    await queueCatalogBundle('inventory-adjustment',[
       {entity:'inventory',id,value:sanitizeLocalAccountingRecord(revised) as JsonObject},
       {entity:'stockMovements',id:movement.id,value:movement as unknown as JsonObject}
-    ],'stock-adjust-'+crypto.randomUUID(),undefined,expected);
+    ],'stock-adjust-'+crypto.randomUUID(),expected);
     setInventory(prev=>{
       const next=prev.map(x=>x.id===id?revised:x);
       try{localStorage.setItem(`${STORAGE_KEY}_inventory`,JSON.stringify(next));}catch{}
