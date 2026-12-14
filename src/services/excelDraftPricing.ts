@@ -37,7 +37,7 @@ export function resolveExcelDraftCashierPrice(
       invoice.customerName?.trim().toLowerCase()===key);
     if(!same)continue;
     const line=invoice.items?.find(row=>
-      row.itemId===item.id||row.inventoryItemId===item.id);
+      row.itemId===item.id||('inventoryItemId' in row&&row.inventoryItemId===item.id));
     if(line&&Number.isFinite(line.unitPrice)&&line.unitPrice>0)
       return {price:line.unitPrice,isSpecialPrice:false};
   }
