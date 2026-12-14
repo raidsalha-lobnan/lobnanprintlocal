@@ -1,6 +1,7 @@
 import {ReportPdfButton} from './common/ReportPdfButton';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAccounting } from '../context/AccountingContext';
+import {checkSyncHealth} from '../services/syncHealthCheck';
 import {LegacyInvoiceAuditPanel} from './LegacyInvoiceAuditPanel';
 import {OperationalHealthPanel} from './OperationalHealthPanel';
 import {SyncTrafficMeterPanel} from './SyncTrafficMeterPanel';
@@ -122,19 +123,6 @@ import {
   X
 } from 'lucide-react';
 
-interface ServerEntityStatus {
-  count: number;
-  lastModified: number;
-}
-
-interface ServerStatusResponse {
-  success: boolean;
-  serverTime: number;
-  serverTimeString: string;
-  tunnelUrl?: string;
-  entities: Record<string, ServerEntityStatus>;
-}
-
 export const SyncAuditStatementView: React.FC = () => {
   const {
     lastSyncTime,
@@ -165,7 +153,6 @@ export const SyncAuditStatementView: React.FC = () => {
   const [activeFilterTab, setActiveFilterTab] = useState<'all' | 'pushed' | 'pulled' | 'issues'>('all');
   const [showAdvancedTools, setShowAdvancedTools] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const [serverStatus, setServerStatus] = useState<ServerStatusResponse | null>(null);
   const [isLoadingServerStatus, setIsLoadingServerStatus] = useState(false);
   const [serverPingMs, setServerPingMs] = useState<number | null>(null);
   const [connectionState, setConnectionState] = useState<'connected' | 'disconnected' | 'checking'>('checking');
@@ -200,22 +187,26 @@ export const SyncAuditStatementView: React.FC = () => {
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
   const [previewActiveEntity, setPreviewActiveEntity] = useState<string>('invoices');
 
-  // Load authoritative cloud counts directly from PostgreSQL workspace records
+  // A count check uses only authorized IDs/versions from the SAME transport.
+  // Equal record counts do NOT prove that local accounting rows match.
   const loadCloudCounts = useCallback(async () => {
     setIsLoadingCloudCounts(true);
     try {
       if (!unifiedRepository) throw new Error('المستودع الموحد غير جاهز');
-      const fsData = await unifiedRepository.getCloudSnapshot();
-      if (fsData) {
-        setAuditedCloudRecords(fsData);
-        const counts: Record<string, number> = {};
-        for (const [k, v] of Object.entries(fsData)) {
-          counts[k] = Array.isArray(v) ? v.length : 0;
-        }
-        setCloudCounts(counts);
-      }
-    } catch (e) {
-      console.warn('Error loading authoritative cloud counts:', e);
+      const counts=await unifiedRepository.getAuthoritativeEntityCounts();
+      const visible:Record<string,number>={};
+      for(const entity of Object.keys(ENTITY_ARABIC_NAMES))
+        visible[entity]=counts[entity]||0;
+      setAuditedCloudRecords(null);
+      setCloudCounts(visible);
+      setActionFeedback({success:true,message:
+        'تم فحص أعداد السجلات من الفهرس فقط، دون تحميل محتوى الفواتير؛ تساوي الأعداد لا يثبت المطابقة.'});
+    } catch (error) {
+      // Do not retain old green comparisons after a failed manifest request.
+      setCloudCounts(null);
+      setAuditedCloudRecords(null);
+      setActionFeedback({success:false,message:
+        'تعذر فحص أعداد PostgreSQL دون تغيير أي بيانات: '+String(error)});
     } finally {
       setIsLoadingCloudCounts(false);
     }
@@ -272,13 +263,14 @@ export const SyncAuditStatementView: React.FC = () => {
     }
   }, [unifiedRepository]);
 
-  // The canonical PostgreSQL coordinator records acknowledgements locally.
-  // Refresh the audit view without opening a second cloud subscription.
-  useEffect(() => {
-    loadLocalLogs();
-    const refresh = setInterval(loadLocalLogs, 5000);
-    return () => clearInterval(refresh);
-  }, [loadLocalLogs]);
+  // One local event stream plus the SAME repository subscription; no
+  // extra polling timer, database client, or second cloud listener.
+  useEffect(()=>{
+    void loadLocalLogs();
+    const unsubscribeAudit=syncAuditService.subscribe(()=>{void loadLocalLogs();});
+    const unsubscribeRepository=unifiedRepository?.subscribe(()=>{void loadLocalLogs();});
+    return ()=>{unsubscribeAudit();unsubscribeRepository?.();};
+  },[loadLocalLogs,unifiedRepository]);
 
   /** A disappeared historical command cannot be replayed: its original
    * payload is no longer in the durable outbox. Instead compare just the
@@ -333,51 +325,29 @@ export const SyncAuditStatementView: React.FC = () => {
     if(auditProofsReady && auditLogs.length)void reviewHistoricalLogs(false);
   },[auditProofsReady,auditLogs,reviewHistoricalLogs]);
 
-  // Fetch live server status and latency
-  const checkServerHealth = useCallback(async () => {
+  // The authoritative /health endpoint verifies the actual configured
+  // PostgreSQL gateway. The coordinator alone polls the sync head;
+  // this screen checks connectivity at open or on explicit user request.
+  const checkServerHealth=useCallback(async()=>{
     setIsLoadingServerStatus(true);
     setConnectionState('checking');
-    const start = performance.now();
-    const isVercel = typeof window !== 'undefined' && window.location.hostname.includes('vercel.app');
-    if (isVercel) {
-      setServerPingMs(null);
-      setConnectionState('checking');
-      setServerStatus(null); // Vercel hostname is NOT proof of a healthy PostgreSQL connection.
-      setIsLoadingServerStatus(false);
-      loadLocalLogs();
-      return;
-    }
-    try {
-      const res = await fetch('/api/sync/status', { cache: 'no-store' });
-      const ping = Math.round(performance.now() - start);
-      setServerPingMs(ping);
-
-      if (res.ok) {
-        const text = await res.text();
-        if (text && text.trim().startsWith('{')) {
-          const json = JSON.parse(text);
-          setServerStatus(json);
-          setConnectionState('connected');
-        } else {
-          setConnectionState('checking');
-        }
-      } else {
-        setConnectionState('disconnected');
-      }
-    } catch {
+    const start=performance.now();
+    try{
+      const result=await checkSyncHealth();
+      const connected=result==='healthy';
+      setServerPingMs(connected?Math.round(performance.now()-start):null);
+      setConnectionState(connected?'connected':
+        result==='unreachable'?'disconnected':'checking');
+    }catch{
       setConnectionState('disconnected');
       setServerPingMs(null);
-    } finally {
+    }finally{
       setIsLoadingServerStatus(false);
-      loadLocalLogs();
+      void loadLocalLogs();
     }
-  }, [loadLocalLogs]);
+  },[loadLocalLogs]);
 
-  useEffect(() => {
-    checkServerHealth();
-    const interval = setInterval(checkServerHealth, 120000);
-    return () => clearInterval(interval);
-  }, [checkServerHealth]);
+  useEffect(()=>{void checkServerHealth();},[checkServerHealth]);
 
   // Trigger Manual Full Sync
   const handleTriggerFullSync = async () => {
@@ -472,10 +442,8 @@ export const SyncAuditStatementView: React.FC = () => {
         ? cloudCounts[entityKey]
         : -1;
       const diff = serverCount < 0 ? 0 : localCount - serverCount;
-      const lastMod = serverStatus?.entities?.[entityKey]?.lastModified ? new Date(serverStatus.entities[entityKey].lastModified) : null;
-      const lastModStr = serverStatus && lastMod
-        ? lastMod.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })
-        : 'حي ومتزامن';
+      // The lightweight identity manifest does not expose modification dates.
+      const lastModStr='غير مفحوص';
 
       const comparison = compareRecordCollections(
         localRecordCollections[entityKey], auditedCloudRecords?.[entityKey] ?? (auditedCloudRecords ? [] : undefined)
@@ -493,7 +461,7 @@ export const SyncAuditStatementView: React.FC = () => {
         lastModified: lastModStr
       };
     });
-  }, [localEntitiesCounts, cloudCounts, serverStatus, auditedCloudRecords, invoices,
+  }, [localEntitiesCounts, cloudCounts, auditedCloudRecords, invoices,
       parties, inventory, vouchers, printOrders, purchases, purchaseReturns, salesReturns,
       accounts, treasuries, employees, journalEntries, expenses, stockMovements,
       warehouseOperations, dailyEntrySheets]);
@@ -632,15 +600,15 @@ export const SyncAuditStatementView: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               onClick={() => {
-                if (!window.confirm('سيُقرأ محتوى السجلات من PostgreSQL للمقارنة دون إرسال أو تعديل أي عملية. هل تريد المتابعة؟')) return;
+                if (!window.confirm('سيقرأ البرنامج فهرس معرفات السجلات وإصداراتها فقط، دون تحميل تفاصيل الفواتير أو تغيير أي بيانات. هل تريد المتابعة؟')) return;
                 void loadCloudCounts();
               }}
               disabled={isLoadingCloudCounts}
               className="px-2 py-1 text-[11px] bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-md font-bold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
-              title="إعادة فحص وتحديث أعداد السجلات السحابية فوراً"
+              title="فحص أعداد السجلات من الفهرس المركزي دون تنزيل محتوياتها"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoadingCloudCounts ? 'animate-spin' : ''}`} />
-              <span>فحص المطابقة</span>
+              <span>فحص الأعداد السريع</span>
             </button>
           </div>
         </div>
@@ -670,7 +638,7 @@ export const SyncAuditStatementView: React.FC = () => {
                   </td>
                   <td className="px-2 py-1 text-center">
                     {row.comparison.status === 'NOT_CHECKED' ? (
-                      <span className="text-slate-500 text-[10px] whitespace-nowrap">لم يُفحص محتوى الخادم</span>
+                      <span className="text-slate-500 text-[10px] whitespace-nowrap">العدد فقط؛ المحتوى غير مفحوص</span>
                     ) : row.isSynced ? (
                       <span className="font-bold text-emerald-700 text-[10px] whitespace-nowrap">مطابق في وقت الفحص</span>
                     ) : (
