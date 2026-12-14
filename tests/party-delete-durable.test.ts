@@ -36,3 +36,35 @@ test('stale party baseline cannot erase a newer record and leave no extra comman
   assert.equal((await db.listVisibleGrouped(['parties'])).parties[0].value?.name,'Customer');
   await db.close();
 });
+
+test('party profile updates reject direct money changes and route to the durable profile command',()=>{
+ const context=read('context/AccountingContext.tsx');
+ const start=context.indexOf('  const updateParty = ');
+ const end=context.indexOf('  // A party tombstone is ONE atomic',start);
+ assert.ok(start>=0&&end>start);
+ const party=context.slice(start,end);
+ assert.match(party,/PARTY_BALANCE_REQUIRES_DOCUMENTED_FINANCIAL_POSTING/);
+ assert.match(party,/await savePartyProfile\(existing\.id,updated\)/);
+ assert.doesNotMatch(party,/setParties\(|pushToServerSync\(|pushDeltaToServer\(/);
+});
+
+test('customer special prices await the existing atomic party profile and mirror writer',()=>{
+ const modal=read('components/pos/CustomerSpecialPricesModal.tsx');
+ assert.match(modal,/const locallySaved = await savePartyProfile\(party\.id, \{specialPrices: tempPrices\}\)/);
+ assert.match(modal,/if\(!locallySaved\)/);
+ assert.match(modal,/saveInFlightRef\.current=true/);
+ assert.doesNotMatch(modal,/updateParty\(party\.id/);
+ const ctx=read('context/AccountingContext.tsx');
+ const a=ctx.indexOf("const savePartyProfile:");
+ const b=ctx.indexOf("const correctPartyOpening=",a);
+ const profile=ctx.slice(a,b);
+ assert.match(profile,/partyProfileChanges\(existing,patch/);
+ assert.match(profile,/await queueCanonicalChanges\(changes,commandId,undefined,expected\)/);
+});
+
+test('balance audit UI does not silently overwrite money or claim financial correction',()=>{
+ const modal=read('components/BalanceReconciliationModal.tsx');
+ assert.match(modal,/فحص فروقات الأرصدة \(قراءة فقط\)/);
+ assert.match(modal,/لم يُعدّل أي رصيد أو قيد/);
+ assert.doesNotMatch(modal,/updateParty\(|تمت معالجة ومطابقة/);
+});

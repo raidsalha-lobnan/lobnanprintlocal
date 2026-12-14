@@ -41,11 +41,13 @@ test('React projections only update after durable catalog and party saves',()=>{
 });
 test('editing a customer or item does not queue identical changes twice',()=>{
  const item=context.slice(context.indexOf('  const updateInventoryItem='),context.indexOf('  const deleteInventoryItem='));
- const party=context.slice(context.indexOf('  const updateParty = '),context.indexOf('  const deleteParty = '));
+ const party=context.slice(context.indexOf('  const updateParty = '),context.indexOf('  // A party tombstone is ONE atomic'));
  assert.match(item,/await pushDeltaToServer\('inventory','upsert',merged\)/);
  assert.match(item,/await commitCustomerPriceMirrors\(\[merged\],mirrorItemPrices\(merged,parties\)\)/);
  assert.doesNotMatch(item,/pushToServerSync\('inventory'/);
- assert.match(party,/pushToServerSync\('parties', merged\)/);
+ assert.match(party,/await savePartyProfile\(existing\.id,updated\)/);
+ assert.match(party,/PARTY_BALANCE_REQUIRES_DOCUMENTED_FINANCIAL_POSTING/);
+ assert.doesNotMatch(party,/pushToServerSync\(|setParties\(/);
  assert.doesNotMatch(item,/setDoc\(doc\(db/);
  assert.doesNotMatch(party,/setDoc\(doc\(db/);
 });

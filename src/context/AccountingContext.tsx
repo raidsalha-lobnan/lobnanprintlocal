@@ -248,7 +248,7 @@ interface AccountingContextType {
   
   parties: Party[];
   addParty: (party: Omit<Party, 'id' | 'balance' | 'code'> & { initialBalance?: number; code?: string }) => Promise<Party>;
-  updateParty: (id: string, updated: Partial<Party>) => void;
+  updateParty: (id: string, updated: Partial<Party>) => Promise<Party>;
   reconcilePartyOpenings: () => Promise<void>;
   savePartyProfile:(id:string,updated:Partial<Party>)=>Promise<boolean>;
   correctPartyOpening: (id:string,amount:number,side:'debit'|'credit',sourceDate:string,reason:string) => Promise<boolean>;
@@ -5244,57 +5244,26 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return newParty;
   };
 
-  const updateParty = (id: string, updated: Partial<Party>) => {
-    if(isCashSupplier(parties.find(p=>p.id===id||p.code===id)))throw Error('لا يمكن تعديل المورد النقدي العام.');
-    if (isCashCustomerParty(parties.find(p => p.id === id) || parties.find(p => p.code === id))) {
-      throw new Error('العميل النقدي CUST-0001 ثابت ولا يمكن تعديل بياناته.');
-    }
-    if (!unifiedRepoRef.current) throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
-    const exact = parties.find(p => p.id === id);
-    const matches = exact ? [] : parties.filter(p => p.code && p.code.toLowerCase() === id.toLowerCase());
-    const existing = exact || (matches.length === 1 ? matches[0] : undefined);
-    if (!existing) throw new Error('PARTY_NOT_FOUND_BY_STABLE_ID: ' + id);
-    const targetId = existing.id;
-    const { code: _ignored, ...allowedUpdates } = updated;
-    const finalMergedParty: Party = {...existing,...allowedUpdates,code:existing.code};
-    if (updated.balance !== undefined) finalMergedParty.balance=updated.balance;
-    else if (updated.openingBalance !== undefined) {
-      const signed = (p:Party) => (p.openingBalanceType === 'credit' || (!p.openingBalanceType && p.type === 'supplier'))
-        ? -Math.abs(p.openingBalance||0) : Math.abs(p.openingBalance||0);
-      finalMergedParty.balance=Number(((existing.balance||0)+signed(finalMergedParty)-signed(existing)).toFixed(2));
-    } else finalMergedParty.balance=existing.balance;
-    if(signedPartyOpening(existing)!==signedPartyOpening(finalMergedParty)||signedPartyOpening(existing)!==0&&(existing.type!==finalMergedParty.type||existing.openingBalanceDate!==finalMergedParty.openingBalanceDate))throw Error('PARTY_OPENING_REQUIRES_DOCUMENTED_CORRECTION');
-    if (isCashCustomerParty(finalMergedParty)) delete finalMergedParty.specialPrices;
-    if(Object.prototype.hasOwnProperty.call(updated,'specialPrices')){
-      finalMergedParty.specialPrices=updated.specialPrices||{};
-      const changedItems=mirrorPartyPrices(finalMergedParty,inventory,new Date().toISOString());
-      commitCustomerPriceMirrors(changedItems,[finalMergedParty]);
-      return finalMergedParty;
-    }
-    // Keep React updater pure, and commit exactly once outside it (StrictMode-safe).
-    setParties(prev => prev.map(p => p.id === targetId ? finalMergedParty : p));
-    try {
-      localStorage.setItem(STORAGE_KEY+'_parties',JSON.stringify(parties.map(p=>p.id===targetId?finalMergedParty:p)));
-      localStorage.setItem(STORAGE_KEY+'_has_unsynced','true');
-      const hashes=JSON.parse(localStorage.getItem('accounting_synced_hashes')||'{}');
-      delete hashes['parties_'+targetId];
-      safeSetSyncedHashes(hashes);
-    } catch {}
-    const merged = finalMergedParty;
-    pushToServerSync('parties', merged);
-    setHasUnsyncedChanges(true);
-    setPendingSyncCount(prev => prev + 1);
-
-    if (debouncedSyncRef.current) {
-      clearTimeout(debouncedSyncRef.current);
-    }
-    debouncedSyncRef.current = setTimeout(() => {
-      if (navigator.onLine && syncToServerRef.current) {
-        syncToServerRef.current(true);
-      }
-    }, 1500);
-
-    return finalMergedParty;
+  // Retired compatibility entrypoint. Do not mutate party balances or queue a
+  // second independent screen-level sync. All permitted profile changes use
+  // the single existing durable profile + price-mirror command.
+  const updateParty = async (id:string,updated:Partial<Party>):Promise<Party>=>{
+    if(Object.prototype.hasOwnProperty.call(updated,'balance')||
+       Object.prototype.hasOwnProperty.call(updated,'initialBalance'))
+      throw Error('PARTY_BALANCE_REQUIRES_DOCUMENTED_FINANCIAL_POSTING');
+    const existing=parties.find(p=>p.id===id)||
+      parties.find(p=>p.code?.toLowerCase()===id.toLowerCase());
+    if(!existing)throw Error('PARTY_NOT_FOUND_BY_STABLE_ID');
+    if(isCashSupplier(existing)||isCashCustomerParty(existing))
+      throw Error('PARTY_PROFILE_PROTECTED');
+    const saved=await savePartyProfile(existing.id,updated);
+    if(!saved)throw Error('PARTY_PROFILE_SAVE_CANCELLED');
+    const repo=unifiedRepoRef.current;
+    if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    const key=recordKey('parties',existing.id);
+    const visible=(await repo.getVisibleByIds([{entity:'parties',id:existing.id}]))[key]?.value;
+    if(!visible)throw Error('PARTY_PROFILE_DURABLE_PROJECTION_MISSING');
+    return visible as unknown as Party;
   };
 
   // A party tombstone is ONE atomic outbox command. Server-approved parties

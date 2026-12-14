@@ -50,7 +50,6 @@ export const BalanceReconciliationModal: React.FC<BalanceReconciliationModalProp
     debtClearings = [],
     settings,
     reconcileAllPartyBalances,
-    updateParty,
     setSelectedPartyForStatement
   } = useAccounting();
 
@@ -111,30 +110,32 @@ export const BalanceReconciliationModal: React.FC<BalanceReconciliationModalProp
 
   if (!isOpen) return null;
 
-  // Single Party Fix
-  const handleFixSingleParty = (res: PartyReconciliationResult) => {
-    if (isCashCustomerParty(parties.find(p=>p.id===res.partyId))) {
-      setToastMessage('الزبون النقدي CUST-0001 ثابت، ولا يجوز تعديل رصيده يدويًا.');
+  // An audit discrepancy is NOT proof that party balances should be rewritten.
+  // Only an authorised, documented PostgreSQL accounting posting may adjust money.
+  const handleReviewSingleParty = (res: PartyReconciliationResult) => {
+    if(isCashCustomerParty(parties.find(p=>p.id===res.partyId))){
+      setToastMessage('الزبون النقدي CUST-0001 ثابت ولا يجوز تعديل رصيده يدويًا.');
       return;
     }
-    updateParty(res.partyId, { balance: res.calculatedBalance });
-    setToastMessage(`تم تصحيح ومطابقة رصيد ${res.partyName} بنجاح إلى (${res.calculatedBalance.toLocaleString('ar-SA')} ${settings.currency})`);
-    setTimeout(() => setToastMessage(null), 4000);
+    setSelectedResultForDetail(res);
+    setToastMessage('هذا فرق للقراءة والمراجعة فقط؛ لم يُعدّل الرصيد أو أي قيد. يلزم تحقق محاسبي معتمد قبل التصحيح.');
   };
 
-  // Reconcile All Action
+  // The central reconciliation API currently audits only (updatedCount=0).
+  // Do not claim that historical balances were reconciled by a read-only scan.
   const handleReconcileAll = () => {
+    if(isReconciling)return;
     setIsReconciling(true);
-    setTimeout(() => {
-      const res = reconcileAllPartyBalances();
+    try{
+      const result=reconcileAllPartyBalances();
+      setToastMessage(result.mismatchedCount>0
+        ? 'تم فحص الأرصدة فقط. يوجد '+result.mismatchedCount+' حساب به فروقات تتطلب مراجعة محاسبية؛ لم يُعدّل أي رصيد أو قيد.'
+        : 'اكتمل الفحص المحلي ولم تظهر فروقات في البيانات المقروءة؛ لم تُجر أي تسويات مالية.');
+    }catch(error){
+      setToastMessage('تعذر فحص الأرصدة. '+String(error));
+    }finally{
       setIsReconciling(false);
-      setToastMessage(
-        res.mismatchedCount > 0
-          ? `تمت معالجة ومطابقة ${res.mismatchedCount} حساب كان يحتوي على فروقات بنجاح!`
-          : 'جميع الحسابات متطابقة تماماً مع سجل العمليات والدفاتر المحاسبية!'
-      );
-      setTimeout(() => setToastMessage(null), 5000);
-    }, 300);
+    }
   };
 
   // Export CSV Report
@@ -329,10 +330,10 @@ export const BalanceReconciliationModal: React.FC<BalanceReconciliationModalProp
                 onClick={handleReconcileAll}
                 disabled={isReconciling}
                 className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold rounded-lg text-xs shadow-2xs transition-all cursor-pointer disabled:opacity-50"
-                title="تحديث ومطابقة جميع الأرصدة بقاعدة البيانات مع دفاتر العمليات بنقرة واحدة"
+                title="فحص الفروقات في البيانات الحالية دون إجراء أي تعديل مالي"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isReconciling ? 'animate-spin' : ''}`} />
-                <span>مطابقة وتحديث الأرصدة تلقائياً</span>
+                <span>فحص فروقات الأرصدة (قراءة فقط)</span>
               </button>}
 
               <button
@@ -492,11 +493,11 @@ export const BalanceReconciliationModal: React.FC<BalanceReconciliationModalProp
 
                               {res.hasMismatch && !isCashCustomerParty(parties.find(p=>p.id===res.partyId)) && (
                                 <button
-                                  onClick={() => handleFixSingleParty(res)}
+                                  onClick={() => handleReviewSingleParty(res)}
                                   className="p-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300 rounded text-[10px] font-bold cursor-pointer"
-                                  title="تحديث هذا الحساب ورصيده فقط"
+                                  title="فتح تفاصيل الفرق للمراجعة دون تغيير الرصيد"
                                 >
-                                  مطابقة
+                                  مراجعة
                                 </button>
                               )}
                             </div>
@@ -656,12 +657,11 @@ export const BalanceReconciliationModal: React.FC<BalanceReconciliationModalProp
               {selectedResultForDetail.hasMismatch && (
                 <button
                   onClick={() => {
-                    handleFixSingleParty(selectedResultForDetail);
-                    setSelectedResultForDetail(null);
+                    handleReviewSingleParty(selectedResultForDetail);
                   }}
                   className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs cursor-pointer"
                 >
-                  اعتماد وتصحيح الرصيد الآن
+                  فحص هذا الفرق دون تعديل
                 </button>
               )}
               <button
