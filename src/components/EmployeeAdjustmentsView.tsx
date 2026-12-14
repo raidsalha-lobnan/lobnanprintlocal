@@ -46,6 +46,7 @@ export const EmployeeAdjustmentsView: React.FC<EmployeeAdjustmentsViewProps> = (
   const [actionDate,setActionDate]=useState(new Date().toISOString().slice(0,10));
   const [treasuryCode,setTreasuryCode]=useState('CASH-1101');
   const [saving,setSaving]=useState(false);
+  const cancellationInFlight=React.useRef(new Set<string>());
   const selectedAdvance=employeeAdvances.find(a=>a.id===action?.id);
   const openAction=(a:EmployeeAdvance,kind:'plan'|'disburse'|'repay')=>{
     setPlan(a.recoveryPlan||flexibleRecovery(a.date));setRepayAmount(0);setTreasuryCode(a.treasuryAccountCode||'CASH-1101');setActionDate(new Date().toISOString().slice(0,10));setAction({id:a.id,kind});
@@ -161,18 +162,18 @@ export const EmployeeAdjustmentsView: React.FC<EmployeeAdjustmentsViewProps> = (
   const pendingDeductionsTotal = employeeDeductions.filter(d => d.status === 'pending').reduce((s, d) => s + d.amount, 0);
   const pendingIncentivesTotal = employeeIncentives.filter(i => i.status === 'pending').reduce((s, i) => s + i.amount, 0);
 
-  const handleCancel = async (item: { id: string; itemType: 'advance' | 'deduction' | 'incentive' }) => {
-    if (window.confirm('هل أنت متأكد من إلغاء هذه الحركة؟')) {
-      if (item.itemType === 'advance') {
-        try{await cancelEmployeeAdvance(item.id);}catch(e){alert(String(e));}
-      } else if (item.itemType === 'deduction') {
-        cancelEmployeeDeduction(item.id);
-      } else {
-        cancelEmployeeIncentive(item.id);
-      }
-    }
+  const handleCancel=async(item:{id:string;itemType:'advance'|'deduction'|'incentive'})=>{
+    if(cancellationInFlight.current.has(item.id))return;
+    if(!window.confirm('هل أنت متأكد من إلغاء هذه الحركة؟'))return;
+    cancellationInFlight.current.add(item.id);
+    try{
+      if(item.itemType==='advance')await cancelEmployeeAdvance(item.id);
+      else if(item.itemType==='deduction')await cancelEmployeeDeduction(item.id);
+      else await cancelEmployeeIncentive(item.id);
+    }catch(error){
+      alert('لم يُحفظ الإلغاء محليًا؛ بقيت الحركة دون تغيير. '+String(error));
+    }finally{cancellationInFlight.current.delete(item.id);}
   };
-
   return (
     <div className="space-y-4" dir="rtl">
       

@@ -69,6 +69,8 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialSubTab = 'e
     employees,
     unifiedRepository,
     refreshEmployeeDirectory,
+    addEmployee,
+    updateEmployee,
     deleteEmployee,
     payEmployeeSalary,
     treasuries,
@@ -279,13 +281,8 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialSubTab = 'e
     }
     setSavingEmployee(true);
     try{
-      const id=editingEmployee?.id || 'emp-'+crypto.randomUUID();
-      const record:Employee=editingEmployee
-        ? {...editingEmployee,...empData,id}
-        : {...empData,id,paymentHistory:empData.paymentHistory||[]};
-      // This resolves only after IndexedDB has durably enqueued the employee.
-      // PostgreSQL confirmation is handled separately by the sync coordinator.
-      await unifiedRepository.put('employees',id,record as unknown as import('../sync-next/types').JsonObject);
+      const id=editingEmployee?.id || (await addEmployee(empData)).id;
+      if(editingEmployee)await updateEmployee(editingEmployee.id,empData);
       try{await refreshEmployeeDirectory();}catch(error){
         console.warn('Employee directory will refresh from durable repository',error);
       }
@@ -325,25 +322,27 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ initialSubTab = 'e
   };
 
   // Delete employee
-  const handleDeleteEmployee = (emp: Employee) => {
-    const related = Boolean(emp.paymentHistory?.length) ||
-      employeeAdvances.some(x => x.employeeId === emp.id) ||
-      employeeDeductions.some(x => x.employeeId === emp.id) ||
-      employeeIncentives.some(x => x.employeeId === emp.id) ||
-      payrollSheets.some(x => x.items.some(item => item.employeeId === emp.id)) ||
-      invoices.some(x => x.counterpartyType === 'employee' && x.counterpartyId === emp.id) ||
-      vouchers.some(x => x.partyId === emp.id) ||
-      purchases.some(x => x.supplierId === emp.id);
-    if (related) {
-      alert('لا يمكن حذف الموظف لوجود عمليات أو رواتب أو سلف أو فواتير مرتبطة بمعرّفه. يمكنك تعديل بياناته.');
-      return;
-    }
-    if (window.confirm(`هل أنت متأكد من حذف الموظف "${emp.name}" من سجلات المنشأة؟`)) {
-      deleteEmployee(emp.id);
-      posSound.playErrorBeep();
-    }
+  const employeeDeleteInFlight=React.useRef(false);
+  const handleDeleteEmployee=async(emp:Employee)=>{
+    if(employeeDeleteInFlight.current)return;
+    const related=Boolean(emp.paymentHistory?.length)||
+      employeeAdvances.some(x=>x.employeeId===emp.id)||
+      employeeDeductions.some(x=>x.employeeId===emp.id)||
+      employeeIncentives.some(x=>x.employeeId===emp.id)||
+      payrollSheets.some(x=>x.items.some(item=>item.employeeId===emp.id))||
+      invoices.some(x=>x.counterpartyType==='employee'&&x.counterpartyId===emp.id)||
+      vouchers.some(x=>x.partyId===emp.id)||
+      purchases.some(x=>x.supplierId===emp.id);
+    if(related){alert('لا يمكن حذف موظف له عمليات مرتبطة؛ استخدم تعديل بيانات الموظف.');return;}
+    if(!window.confirm('هل أنت متأكد من حذف الموظف "'+emp.name+'" من سجلات المنشأة؟'))return;
+    employeeDeleteInFlight.current=true;
+    try{
+      await deleteEmployee(emp.id);
+      posSound.playSuccessBeep();
+    }catch(error){
+      alert('تعذر حفظ حذف الموظف محليًا، ولم يُحذف من القائمة. '+String(error));
+    }finally{employeeDeleteInFlight.current=false;}
   };
-
   // Filtered employees
   const filteredEmployees = useMemo(() => {
     return employees.filter(emp => {

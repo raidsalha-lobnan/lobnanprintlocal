@@ -121,7 +121,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
   id,
   ariaLabel
 }) => {
-  const { addParty, addInventoryItem, employees, unifiedRepository, refreshEmployeeDirectory } = useAccounting();
+  const { addParty, addInventoryItem, addEmployee, employees, refreshEmployeeDirectory } = useAccounting();
 
   const [isOpen, setIsOpen] = useState(false);
   const [showAllResults, setShowAllResults] = useState(false);
@@ -371,27 +371,25 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
         handleSelect(option);
       } else if (entityType === 'employee') {
         if(employeeQuickAddInFlight.current)return;
-        if(!unifiedRepository)throw new Error('قاعدة الموظفين المحلية لم تجهز؛ تعذر الحفظ.');
         employeeQuickAddInFlight.current=true;
         try{
           const lastCode=employees.reduce((highest,e)=>{
             const m=/^EMP-(\d+)$/i.exec(String(e.code||'').trim());
             return m?Math.max(highest,Number(m[1])):highest;
           },0);
-          const id='emp-'+crypto.randomUUID();
-          const created:Employee={
-            id,code:'EMP-'+String(lastCode+1).padStart(3,'0'),
+          const created:Omit<Employee,'id'>={
+            code:'EMP-'+String(lastCode+1).padStart(3,'0'),
             name:trimmed,jobTitle:'موظف',department:'sales_pos',
             phone:'',salaryType:'monthly',salaryAmount:0,
             status:'active',hireDate:new Date().toISOString().split('T')[0],
             paymentMethod:'cash',paymentHistory:[]
           };
-          await unifiedRepository.put('employees',id,
-            created as unknown as import('../../sync-next/types').JsonObject);
+          const saved=await addEmployee(created);
           try{await refreshEmployeeDirectory();}catch(error){
             console.warn('Employee dropdown will refresh from durable repository',error);
           }
-          handleSelect({id,name:created.name,code:created.code,subText:'موظف محفوظ على الجهاز بانتظار الاعتماد المركزي',raw:created});
+          handleSelect({id:saved.id,name:saved.name,code:saved.code,
+            subText:'موظف محفوظ على الجهاز بانتظار الاعتماد المركزي',raw:saved});
         }finally{
           employeeQuickAddInFlight.current=false;
         }

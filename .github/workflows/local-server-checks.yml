@@ -9,6 +9,8 @@ on:
       - '.github/workflows/local-server-checks.yml'
   pull_request:
     paths:
+      - 'src/context/AccountingContext.tsx'
+      - 'tests/employee-durable-central-operations.test.ts'
       - 'local-server/**'
       - 'src/services/sharedTaxArchive.ts'
       - 'src/components/TaxInvoicePrintView.tsx'
