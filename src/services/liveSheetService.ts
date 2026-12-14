@@ -20,6 +20,8 @@ export interface DraftInvoiceItem {
   matchedInventoryName?: string;
   imageThumbnail?: string; // الصورة المصغرة للبند
   hasDimensions?: boolean;
+  /** Expanded measurement editor; for piece items dimensions are descriptive. */
+  dimensionsExpanded?:boolean;
   rawCells?: (string | number)[];
   /** Interpretation of free-text work entry, never a posting authorization. */
   parsedFromDescription?:boolean;
@@ -35,6 +37,8 @@ export interface MultiItemDraftInvoice {
   date: string;
   customerName: string;
   customerId?: string;
+  /** Account type used for the registered ID in the customer field. */
+  counterpartyType?:'customer'|'supplier'|'employee';
   customerPhone?: string;
   subCustomerId?: string;
   subCustomerName?: string;
@@ -742,8 +746,11 @@ export function refreshExistingExcelDraftMatches(
   // Do not reinterpret a customer's manually edited name as the imported one.
   const rawName=(draft.originalCustomerName||draft.customerName||'').trim();
   const customerWasNotEdited=normalizeArabicText(draft.customerName)===normalizeArabicText(rawName);
-  const suggestedCustomer=autoMatchDraftEntities({...draft,items:[]},parties,[],[]);
-  const canApplyCustomer=!draft.customerId&&customerWasNotEdited&&
+  const isCustomerType=!draft.counterpartyType||draft.counterpartyType==='customer';
+  const suggestedCustomer=isCustomerType
+    ?autoMatchDraftEntities({...draft,items:[]},parties,[],[])
+    :draft;
+  const canApplyCustomer=isCustomerType&&!draft.customerId&&customerWasNotEdited&&
     Boolean(suggestedCustomer.customerId);
   let changed=false;
   const items=draft.items.map(item=>{
@@ -789,7 +796,7 @@ export function refreshExistingExcelDraftMatches(
   }:{};
   if(canApplyCustomer)changed=true;
   const suggestions=customerWasNotEdited?suggestedCustomer.customerMatchCandidates:undefined;
-  const updateSuggestions=customerWasNotEdited&&
+  const updateSuggestions=isCustomerType&&customerWasNotEdited&&
     !sameExcelSuggestions(draft.customerMatchCandidates,suggestions);
   if(updateSuggestions)changed=true;
   if(!changed)return draft;
