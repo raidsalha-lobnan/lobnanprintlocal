@@ -1395,24 +1395,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         console.error(e);
       }
 
-      // 3. في حال طلب الانتقال الفوري للتعديل في شاشة الكاشير
-      if (openInPos && savedInvoice) {
-        setEditingPosInvoiceId(savedInvoice.id);
-        setActiveTab('pos');
-        setStatusMessage({
-          type: 'success',
-          text: `تم اعتماد الفاتورة (${generatedInvoiceNumber}) وحذفها من المسودات، وجاري فتحها في شاشة الكاشير للتعديل!`,
-          action: {
-            label: 'الانتقال للكاشير ➔',
-            onClick: () => {
-              setEditingPosInvoiceId(savedInvoice.id);
-              setActiveTab('pos');
-            }
-          }
-        });
-        return savedInvoice;
-      }
-
+      // After an explicit posting via the separate "اعتماد وحفظ" action,
+      // the confirmed sale can still be opened for a later audited edit.
+      // The pre-posting review button never reaches this section.
       setStatusMessage({
         type: 'success',
         text: `تم اعتماد وحفظ الفاتورة (${generatedInvoiceNumber} - ${customerParty.name}) كفاتورة كاشير فعلية وحذفها من المسودات!`,
