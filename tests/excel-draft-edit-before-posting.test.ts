@@ -11,7 +11,7 @@ test('review-and-edit always opens the existing imported draft without posting a
  assert.ok(from>0&&until>from);
  const gate=approve.indexOf('if(openInPos){');
  const saving=approve.indexOf('postingDraftsRef.current.add(draft.id)');
- const actualPost=approve.indexOf('const savedInvoice = createPosSale(');
+ const actualPost=approve.indexOf('const postingResult=await postPosSaleOnline(');
  const deleteDraft=approve.indexOf('const next=currentDraftsRef.current.filter(');
  assert.ok(gate>=0&&gate<saving&&saving<actualPost&&actualPost<deleteDraft,
    'must enter review before any sale, stock mutation or draft deletion');
@@ -19,7 +19,7 @@ test('review-and-edit always opens the existing imported draft without posting a
  assert.match(branch,/setActiveDraftIndex\(draftIndex\)/);
  assert.match(branch,/setViewMode\('dedicated_invoice'\)/);
  assert.match(branch,/return null;/);
- assert.doesNotMatch(branch,/createPosSale|markDailyEntryRowsApproved|saveDraftSnapshot|setEditingPosInvoiceId/);
+ assert.doesNotMatch(branch,/postPosSaleOnline|createPosSale|markDailyEntryRowsApproved|saveDraftSnapshot|setEditingPosInvoiceId/);
 });
 
 test('all three approve-and-edit buttons are explicitly labeled pre-posting review',()=>{
@@ -32,7 +32,9 @@ test('posting is a different explicit action with a visible warning and original
  assert.match(view,/عملية بيع رسمية عند الضغط على «اعتماد وحفظ» فقط/);
  assert.match(view,/لم تُنشأ فاتورة ولم يتغيّر المخزون أو رصيد العميل/);
  assert.match(view,/onClick=\{\(\) => handleApproveDraft\(currentDraft, true, false\)\}/);
- assert.match(approve,/const savedInvoice = createPosSale\(/);
+ assert.match(approve,/const postingResult=await postPosSaleOnline\(/);
+ assert.match(approve,/posDraftId: draft.id/);
+ assert.doesNotMatch(approve,/createPosSale\(/);
  assert.match(approve,/await saveDraftSnapshot\(next,updatedLedger\)/);
  assert.match(approve,/recordCreatedOneDriveInvoice\(/);
 });
