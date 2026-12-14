@@ -4160,7 +4160,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   const handleNavLast = () => {
     if (invoicesForDate.length === 0) return;
-    loadInvoiceToScreen(invoicesForDate[invoicesForDate.length - 1]);
+    requestVerifiedSalesInvoiceOpen(invoicesForDate[invoicesForDate.length - 1]);
     posSound.beep();
   };
 
@@ -7419,7 +7419,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       <InvoicesReviewModal
         isOpen={isInvoicesReviewOpen}
         onClose={() => setIsInvoicesReviewOpen(false)}
-        onLoadInvoiceToScreen={inv => loadInvoiceToScreen(inv)}
+        onLoadInvoiceToScreen={inv => requestVerifiedSalesInvoiceOpen(inv)}
       />
 
       <HeldInvoicesModal
