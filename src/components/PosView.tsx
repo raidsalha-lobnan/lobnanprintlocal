@@ -4321,6 +4321,64 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     if(!allowedOperations.has(request.operation)&&!canOpenRevision){alert('لا تملك صلاحية العملية المطلوبة.');return;}
     const dirty=!!revisionTarget||!!editingPosInvoiceId||!!currentEditingInvoiceIdRef.current||tableLines.some(l=>!!l.itemName?.trim()||Number(l.unitPrice||0)>0||Number(l.total||0)>0)||!!invoiceNotes.trim()||!!paymentNotes.trim()||!!subCustomerName.trim()||!!subCustomerId||!!customCustomerText.trim()||Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0||Number(overallDiscount||0)!==0||Number(additionalCharges||0)!==0||!!returnSourceId||!!resumedHeldInvoiceIdRef.current||(!!selectedCustomerId&&!isCashSupplier({id:selectedCustomerId})&&!customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1')));
     if(dirty||posSaveUiInFlightRef.current||heldOperationRef.current){alert('توجد مسودة في الكاشير. احفظها أو علّقها أولًا؛ لم تُستبدل بياناتها.');return;}
+    if(request.excelDraft){
+      try{
+        const draft=request.excelDraft;
+        // Open a NEW invoice in the genuine POS editor, without an invoice ID,
+        // accounting command, stock movement or source-draft deletion.
+        const lines=excelDraftToCashierLines(draft,inventory);
+        handleClearInvoiceDirect(true);
+        setOperation('sale');
+        setRevisionTarget(null);
+        setEditingPosInvoiceId(null);
+        currentEditingInvoiceIdRef.current=null;
+        lastLoadedInvoiceIdRef.current=null;
+        openedInvoiceSignatureRef.current=null;
+        setInvoiceSeqNumber('');
+        draftIdRef.current=draft.id;
+        setExcelCashierOrigin({
+          draftId:draft.id,
+          index:Math.max(0,request.excelDraftIndex||0),
+          sourceAmount:draft.sourceTotalAmount,
+          originalCustomerName:draft.originalCustomerName||draft.customerName,
+          matchedPartyStatus:draft.matchedPartyStatus
+        });
+        setTableLines(lines);
+        setActiveRowId(lines[0]?.id||null);
+        setPosTargetType('customer');
+        setCustomerName(draft.customerName||'');
+        setSelectedCustomerId(draft.customerId||'');
+        setCustomerCode(parties.find(p=>p.id===draft.customerId)?.code||'');
+        setCustomCustomerText('');
+        setSubCustomerId(draft.subCustomerId||'');
+        setSubCustomerName(draft.subCustomerName||'');
+        setSubCustomerPhone(draft.subCustomerPhone||'');
+        setInvoiceNotes(draft.notes||'');
+        setPaymentNotes(draft.paymentNotes||'');
+        setInvoiceDate(draft.date);
+        setPaymentMethod(draft.paymentMethod||'credit');
+        setInvoiceWorkflowStatus('new');
+        setOverallDiscount(draft.discount||0);
+        setDiscountType(draft.discountType||'amount');
+        setAdditionalCharges(0);
+        setTaxRate(0);
+        setTaxEnabled(false);
+        setCashAmountInput(draft.cashAmount||'0');
+        setBankAmountInput(draft.bankAmount||'0');
+        setBankTreasuryCode(draft.bankTreasuryCode||'');
+        setSelectedCurrencyCode(draft.currency||'ILS');
+        setCustomExchangeRate(draft.exchangeRate||1);
+        setCashCurrencyCode(draft.cashCurrency||draft.currency||'ILS');
+        setCashExchangeRate(draft.cashExchangeRate||1);
+        setBankCurrencyCode(draft.bankCurrency||draft.currency||'ILS');
+        setBankExchangeRate(draft.bankExchangeRate||1);
+        setDailyFocusRequest(value=>value+1);
+      }catch(error){
+        alert('تعذّر تجهيز مسودة Excel في الكاشير. لا تزال المسودة محفوظة ولم يُنشأ أي رقم فاتورة.\\n'+String(error));
+        setActiveTab('excel_drafts');
+      }
+      return;
+    }
     if(request.documentId){
       const entity=revisionEntity(request.operation);if(!entity||!canOpenRevision||!unifiedRepository){alert('لا يمكن فتح التعديل قبل اتصال قاعدة البيانات.');return;}
       posSaveUiInFlightRef.current=true;setIsPostingCloudInvoice(true);
