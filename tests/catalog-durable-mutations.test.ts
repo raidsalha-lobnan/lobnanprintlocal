@@ -96,7 +96,7 @@ test('all catalog UI paths wait for local save before success and never post an 
  assert.ok(update.indexOf('await pushDeltaToServer')<update.indexOf('setInventory(prev'));
  const remove=take('const deleteInventoryItem=','const adjustStock=');
  assert.match(remove,/await pushDeltaToServer\('inventory','delete'/);
- assert.doesNotMatch(remove,/removeLocalRecord|persistLocalRecord|registerDeletedDoc\([^)]*\)\s*;\s*await/);
+ assert.doesNotMatch(remove,/\bremoveLocalRecord\s*\(|\bpersistLocalRecord\s*\(|\bregisterDeletedDoc\s*\(/);
  const adjust=take('const adjustStock=','const reconcilePartyOpenings=');
  assert.match(adjust,/await queueCatalogBundle\('inventory-adjustment'/);
  assert.ok(adjust.indexOf('await queueCatalogBundle')<adjust.indexOf('setInventory(prev'));
