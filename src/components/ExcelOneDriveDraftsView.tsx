@@ -638,6 +638,20 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     return draftInvoices[idx];
   }, [draftInvoices, activeDraftIndex]);
 
+  // Every single-draft review uses the *real* cashier editor, not a
+  // second imitation table. This also upgrades old saved review links.
+  const nativeDraftRoutingRef=useRef<string|null>(null);
+  useEffect(()=>{
+    if(!vaultReady||vaultProblem||viewMode!=='dedicated_invoice'||
+      !currentDraft||!hasPermission('view_pos'))return;
+    if(nativeDraftRoutingRef.current===currentDraft.id)return;
+    nativeDraftRoutingRef.current=currentDraft.id;
+    requestCashier({operation:'sale',excelDraft:currentDraft,
+      excelDraftIndex:Math.max(0,activeDraftIndex),
+      excelDraftTotal:draftInvoices.length},setActiveTab,true);
+  },[vaultReady,vaultProblem,viewMode,currentDraft,activeDraftIndex,
+    draftInvoices.length,hasPermission,setActiveTab]);
+
   // Each draft owns its account type. Employee records live in their own
   // directory; adapt them only for the shared search UI, never treat them as
   // accounting customer records when posting.
