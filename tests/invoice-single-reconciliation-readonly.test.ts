@@ -95,3 +95,16 @@ test('rejected revision has an explicit on-demand read-only diagnostic, not a re
  assert.doesNotMatch(widget,/method:'POST'/);
  assert.doesNotMatch(widget,/requestSync\(/);
 });
+
+test('rejected posted invoice offers the exact-ID audit directly in sync queue, never an unsafe retry',()=>{
+ const modal=readFileSync(new URL('../src/components/SyncConflictModal.tsx',import.meta.url),'utf8');
+ assert.match(modal,/InvoiceRevisionAuditQuickCheck/);
+ assert.match(modal,/cmd\.status==='rejected'/);
+ assert.match(modal,/change\.entity==='invoices'/);
+ assert.match(modal,/change\.value\?\.isAccountingPosted===true/);
+ assert.match(modal,/invoiceId=\{change\.id\}/);
+ assert.doesNotMatch(modal,/archiveBlockedWithPrivateBackup\(change\.id\)/);
+ const widget=readFileSync(new URL('../src/components/InvoiceRevisionAuditQuickCheck.tsx',import.meta.url),'utf8');
+ assert.match(widget,/method:'GET'/);
+ assert.doesNotMatch(widget,/method:'POST'/);
+});
