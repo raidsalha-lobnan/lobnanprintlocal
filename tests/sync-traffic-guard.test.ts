@@ -20,9 +20,11 @@ test('the new business command bus cannot issue network requests or start a seco
 test('current smart sync polling cannot silently become more aggressive',()=>{
   const coordinator=read('src/sync-next/coordinator.ts');
   const transport=read('src/sync-next/httpTransport.ts');
-  const head=transport.match(/setInterval\(\(\)=>\{void probe\(\);\},(\d+)\)/);
-  assert.ok(head,'the lightweight head watcher must remain explicit');
-  assert.ok(Number(head[1])>=2500,'head polling must not become faster without traffic review');
+  assert.match(transport,/headPollDelayMs\(Date\.now\(\)-lastChangedAt,hidden\(\),lastProbeFailed\)/,
+    'one central watcher must use the adaptive network-read budget');
+  assert.match(transport,/setTimeout\(\(\)=>\{timer=null;void probe\(\);\},delay\)/);
+  assert.match(transport,/document\.addEventListener\('visibilitychange',onVisibilityChange\)/);
+  assert.doesNotMatch(transport,/setInterval\(\(\)=>\{void probe\(\);\},2500\)/);
   const period=[...coordinator.matchAll(/this\.timer\s*=\s*setInterval\(\s*\(\)\s*=>\s*this\.requestSync\(\),\s*(\d+)/g)];
   assert.equal(period.length,2,'one leader timer for each browser capability mode');
   assert.ok(period.every(m=>Number(m[1])>=30000),'periodic sync must not become faster without review');
