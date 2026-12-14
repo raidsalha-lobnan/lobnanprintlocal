@@ -97,7 +97,7 @@ test('Excel grid UI exposes RTL/LTR and a visible non-scrolling conversion foote
   assert.match(source,/dir=\{direction\}/);
   assert.match(source,/flex-1 overflow-auto/);
   assert.match(source,/height:'min\(66dvh, 570px\)'/);
-  assert.match(source,/onImport\(rows,importSource\)/);
+  assert.match(source,/onImport\(rows,source\.trim\(\)\+'\|clipboard-batch:'\+pasteBatchId\)/);
   assert.match(source,/role="status"/);
   assert.doesNotMatch(source,/max-h-\[60vh\]/);
 });
@@ -133,10 +133,15 @@ test('header and blank selections are never imported as draft invoices',()=>{
   assert.throws(()=>prepareSelectedClipboardGridRow(matrix,roles,true,2),/فارغ/);
 });
 
-test('UI makes deliberate single-row new-batch import a separate confirmed action',()=>{
+test('the whole pasted table is converted and the first row is controlled only by the checkbox',()=>{
   const source=readFileSync(new URL('../src/components/ExcelClipboardGrid.tsx',import.meta.url),'utf8');
-  assert.match(source,/prepareSelectedClipboardGridRow\(matrix,columnRoles,firstRowHasHeaders,selection\.r\)/);
-  assert.match(source,/window\.confirm\('إنشاء مسودة مستقلة/);
-  assert.match(source,/crypto\.randomUUID\(\)/);
-  assert.match(source,/convert\(true,true\)/);
+  assert.match(source,/prepareClipboardGridRows\(gridMatrixFromCells\(cells\),columnRoles,firstRowHasHeaders\)/);
+  assert.match(source,/checked=\{firstRowHasHeaders\}/);
+  assert.match(source,/onChange=\{e=>setFirstRowHasHeaders\(e.target.checked\)\}/);
+  assert.match(source,/const \[pasteBatchId,setPasteBatchId\]/);
+  assert.match(source,/if\(changed\)setPasteBatchId\(crypto.randomUUID\(\)\)/);
+  assert.doesNotMatch(source,/prepareSelectedClipboardGridRow/);
+  assert.doesNotMatch(source,/تحويل السطر \{selection.r\+1\} إلى مسودة/);
+  assert.doesNotMatch(source,/convert\(true,true\)/);
+  assert.equal((source.match(/تحويل الخلايا إلى مسودات/g)||[]).length,1);
 });

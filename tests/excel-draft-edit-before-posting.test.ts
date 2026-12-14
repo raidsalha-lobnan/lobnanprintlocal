@@ -3,38 +3,52 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const view=readFileSync(new URL('../src/components/ExcelOneDriveDraftsView.tsx',import.meta.url),'utf8');
-const from=view.indexOf('  const handleApproveDraft = async (');
-const until=view.indexOf('  // Approve all selected drafts',from);
-const approve=view.slice(from,until);
+const pos=readFileSync(new URL('../src/components/PosView.tsx',import.meta.url),'utf8');
+const start=view.indexOf('  const handleApproveDraft = async (');
+const until=view.indexOf('  // Keyboard shortcut listener for Ctrl+Enter',start);
+const direct=view.slice(start,until);
 
-test('review-and-edit always opens the existing imported draft without posting an invoice',()=>{
- assert.ok(from>0&&until>from);
- const gate=approve.indexOf('if(openInPos){');
- const saving=approve.indexOf('postingDraftsRef.current.add(draft.id)');
- const actualPost=approve.indexOf('const postingResult=await postPosSaleOnline(');
- const deleteDraft=approve.indexOf('const next=currentDraftsRef.current.filter(');
- assert.ok(gate>=0&&gate<saving&&saving<actualPost&&actualPost<deleteDraft,
-   'must enter review before any sale, stock mutation or draft deletion');
- const branch=approve.slice(gate,saving);
- assert.match(branch,/setActiveDraftIndex\(draftIndex\)/);
- assert.match(branch,/setViewMode\('dedicated_invoice'\)/);
- assert.match(branch,/return null;/);
- assert.doesNotMatch(branch,/postPosSaleOnline|createPosSale|markDailyEntryRowsApproved|saveDraftSnapshot|setEditingPosInvoiceId/);
+test('cashier edit requests an unposted sale with original source draft and no accounting action',()=>{
+  const open=view.slice(view.indexOf('  const handleEditDraftInCashier='),start);
+  assert.match(open,/requestCashier\(\{/);
+  assert.match(open,/excelDraft:current/);
+  assert.match(open,/excelDraftIndex:/);
+  assert.doesNotMatch(open,/postPosSaleOnline|createPosSale|saveDraftSnapshot|recordCreatedOneDriveInvoice/);
+  assert.match(pos,/if\(request.excelDraft\)\{/);
+  assert.match(pos,/setEditingPosInvoiceId\(null\)/);
+  assert.match(pos,/setInvoiceSeqNumber\(''\)/);
+  assert.match(pos,/excelDraftToCashierLines\(draft,inventory\)/);
 });
 
-test('all three approve-and-edit buttons are explicitly labeled pre-posting review',()=>{
- assert.equal((view.match(/onClick=\{\(\) => handleApproveDraft\((?:currentDraft|draft), (?:true|false), true\)\}/g)||[]).length,3);
- assert.equal((view.match(/مراجعة وتعديل قبل الاعتماد ➔/g)||[]).length,3);
- assert.doesNotMatch(view,/<span>اعتماد وتعديل (?:في )?الكاشير/);
+test('each draft has exactly two visible invoice actions and no extra picker',()=>{
+  assert.equal((view.match(/<span>تعديل في الكاشير<\/span>/g)||[]).length,1);
+  assert.equal((view.match(/<span>اعتماد مباشر<\/span>/g)||[]).length,1);
+  assert.doesNotMatch(view,/مراجعة وتعديل قبل الاعتماد ➔/);
+  assert.doesNotMatch(view,/handleApproveDraft\(draft, false, true\)/);
+  assert.doesNotMatch(view,/aria-label="اقتراحات مطابقة الزبون"/);
+  assert.match(view,/onChangeCustomerName=\{name => \{/);
+  assert.match(view,/autoMatchDraftEntities\(\{/);
 });
 
-test('posting is a different explicit action with a visible warning and original draft is preserved during review',()=>{
- assert.match(view,/عملية بيع رسمية عند الضغط على «اعتماد وحفظ» فقط/);
- assert.match(view,/لم تُنشأ فاتورة ولم يتغيّر المخزون أو رصيد العميل/);
- assert.match(view,/onClick=\{\(\) => handleApproveDraft\(currentDraft, true, false\)\}/);
- assert.match(approve,/const postingResult=await postPosSaleOnline\(/);
- assert.match(approve,/posDraftId: draft.id/);
- assert.doesNotMatch(approve,/createPosSale\(/);
- assert.match(approve,/await saveDraftSnapshot\(next,updatedLedger\)/);
- assert.match(approve,/recordCreatedOneDriveInvoice\(/);
+test('direct approval still uses one atomic posting and durable source receipt',()=>{
+  assert.ok(start>=0&&until>start);
+  assert.match(direct,/const postingResult=await postPosSaleOnline\(/);
+  assert.match(direct,/posDraftId: draft.id/);
+  assert.doesNotMatch(direct,/createPosSale\(/);
+  assert.match(direct,/await saveDraftSnapshot\(next,updatedLedger\)/);
+  assert.match(direct,/recordCreatedOneDriveInvoice\(/);
+});
+
+test('POS save acknowledges Excel only after successful accounting posting and resumes sequence',()=>{
+  const save=pos.slice(pos.indexOf('  const handleSaveInvoice = async ('),pos.indexOf('  // Direct Pay Cash'));
+  const post=save.indexOf('postRes = await postPosSaleOnline(');
+  const proof=save.indexOf('if (!postRes.success || !postRes.invoice)');
+  const ack=save.indexOf('await acknowledgeExcelDraftCashierSale(');
+  const nav=save.indexOf("await completeCashierDeparture('excel_drafts')");
+  assert.ok(post>=0&&post<proof&&proof<ack&&ack<nav);
+  assert.match(save,/if\(excelCashierOrigin\?\.committedInvoiceId\)/);
+  assert.match(save,/posDraftId: draftIdRef.current/);
+  assert.match(save,/writeExcelPreference\('accounting_drafts_open_dedicated','true'\)/);
+  assert.match(pos,/تخطي والانتقال للمسودة التالية/);
+  assert.match(pos,/handleClearInvoiceDirect\(true\)/);
 });

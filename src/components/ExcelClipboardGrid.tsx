@@ -2,7 +2,7 @@ import React, {useMemo, useRef, useState} from 'react';
 import type {SheetInvoiceRow} from '../services/liveSheetService';
 import {
   GRID_FIELDS, GRID_MAX_COLS, GRID_MAX_ROWS, gridMatrixFromCells,
-  prepareClipboardGridRows, prepareSelectedClipboardGridRow, suggestGridFieldMapping,
+  prepareClipboardGridRows, suggestGridFieldMapping,
   type GridField, type GridFieldMapping, type GridCellValues
 } from '../services/excelGridImport';
 
@@ -23,6 +23,9 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
   const [columnRoles,setColumnRoles]=useState<GridFieldMapping>({});
   const [rolesEdited,setRolesEdited]=useState(false);
   const [firstRowHasHeaders,setFirstRowHasHeaders]=useState(false);
+  // One pasted table is one import batch; the same table cannot be posted twice
+  // by clicking Convert again. A different paste starts a new review batch.
+  const [pasteBatchId,setPasteBatchId]=useState(()=>crypto.randomUUID());
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState<Notice|null>(null);
   const [virtualStart,setVirtualStart]=useState(0);
@@ -72,6 +75,9 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
       const key=(r+ri)+':'+(c+ci);
       if(value)next[key]=value;else delete next[key];
     }));
+    const changed=Object.keys(next).some(key=>next[key]!==cells[key])||
+      Object.keys(cells).some(key=>next[key]!==cells[key]);
+    if(changed)setPasteBatchId(crypto.randomUUID());
     setCells(next);
     setDimensions(prev=>({
       rows:Math.max(prev.rows,INITIAL_ROWS,r+pasted.length+2),
@@ -98,24 +104,16 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
     });
     setNotice(null);
   };
-  const convert=async(selectedOnly=false,freshBatch=false)=>{
+  const convert=async()=>{
     if(busy)return;
     if(disabled){setNotice({kind:'error',text:'مخزن المسودات غير جاهز للحفظ. راجع رسالة حالة التخزين أعلى الصفحة.'});return;}
     if(!source.trim()){setNotice({kind:'error',text:'اكتب اسم مصدر ثابت للورقة قبل تحويلها.'});return;}
     try{
-      const matrix=gridMatrixFromCells(cells);
-      const rows=selectedOnly
-        ?prepareSelectedClipboardGridRow(matrix,columnRoles,firstRowHasHeaders,selection.r)
-        :prepareClipboardGridRows(matrix,columnRoles,firstRowHasHeaders);
+      const rows=prepareClipboardGridRows(gridMatrixFromCells(cells),columnRoles,firstRowHasHeaders);
       if(!rows.length){setNotice({kind:'error',text:'لا توجد بيانات قابلة للتحويل.'});return;}
       setBusy(true);
       setNotice({kind:'info',text:'جارٍ حفظ المسودات في المخزن الآمن...' });
-      // A new batch is only created after the user's explicit confirmation.
-      // No existing receipt is deleted and no invoice is approved here.
-      const importSource=freshBatch
-        ?source.trim()+' · دفعة مستقلة '+new Date().toISOString()+' '+crypto.randomUUID()
-        :source.trim();
-      const outcome=await onImport(rows,importSource);
+      const outcome=await onImport(rows,source.trim()+'|clipboard-batch:'+pasteBatchId);
       setNotice({kind:'success',text:outcome});
     }catch(err){
       setNotice({kind:'error',text:String(err instanceof Error?err.message:err)});
@@ -146,6 +144,7 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
             onClick={()=>{
               if(window.confirm('مسح خلايا الورقة فقط؟ لن تُحذف أي مسودات سبق حفظها.')){
                 setCells({});setColumnRoles({});setRolesEdited(false);setFirstRowHasHeaders(false);
+                setPasteBatchId(crypto.randomUUID());
                 setNotice({kind:'info',text:'تم مسح الخلايا فقط، دون تغيير المسودات المحفوظة.'});
               }
             }}
@@ -210,23 +209,11 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
       <div className="flex shrink-0 flex-col gap-1 border-t border-slate-200 bg-white pt-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] text-slate-600">الخلية: {columnName(selection.c)}{selection.r+1} —
-            التحويل يحفظ مسودات للمراجعة فقط ولا يعتمد فواتير.</span>
+            سيحوَّل الجدول كاملًا إلى مسودات (مع استثناء الصف الأول فقط عند تفعيل خيار العناوين).</span>
           <button type="button" disabled={disabled||busy||!populated} onClick={()=>void convert()}
             className="shrink-0 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
             {busy?'جارٍ حفظ المسودات...':'تحويل الخلايا إلى مسودات'}
           </button>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" disabled={disabled||busy||!populated}
-            onClick={()=>{
-              if(window.confirm('إنشاء مسودة مستقلة من السطر '+(selection.r+1)+'؟ قد تكون بيانات هذا السطر مستوردة أو معتمدة سابقاً. لن يتم إنشاء فاتورة أو قيد محاسبي، وستحتاج المسودة إلى مراجعة واعتماد يدوي.')) void convert(true,true);
-            }}
-            className="rounded-lg border border-amber-400 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 disabled:opacity-50">
-            تحويل السطر {selection.r+1} إلى مسودة جديدة مستقلة
-          </button>
-          <span className="text-[11px] text-slate-600">
-            إذا ظهر صفر مسودات جديدة مع «تحتاج مراجعة»، فالسطر مرتبط باستيراد سابق بالاسم ورقم السطر. استخدم هذا الزر فقط إذا كانت معاملة جديدة فعلًا.
-          </span>
         </div>
         {notice&&<p role="status" className={'rounded px-2 py-1 text-xs '+
           (notice.kind==='error'?'bg-rose-50 text-rose-900':notice.kind==='success'?'bg-emerald-50 text-emerald-900':'bg-blue-50 text-slate-800')}>

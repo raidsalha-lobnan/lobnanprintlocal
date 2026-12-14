@@ -31,6 +31,8 @@ import { HeldInvoicesModal, type HeldInvoiceData } from './pos/HeldInvoicesModal
 import {listCentralHeldInvoices,saveCentralHeldInvoice,deleteCentralHeldInvoice} from '../services/heldPosInvoices';
 import { DraftInvoicesQueueModal } from './pos/DraftInvoicesQueueModal';
 import { SheetInvoiceRow } from '../services/liveSheetService';
+import {excelDraftToCashierLines,acknowledgeExcelDraftCashierSale} from '../services/excelDraftCashierBridge';
+import {writeExcelPreference} from '../services/excelStoragePreferences';
 import { onlineInvoicePostingService } from '../services/onlineInvoicePostingService';
 import { ItemSearchModal } from './pos/ItemSearchModal';
 import { QuickAddPartyModal } from './pos/QuickAddPartyModal';
@@ -337,7 +339,17 @@ const CashierSession:React.FC<{ownerId:string}>=({ownerId})=>{
 
   const [POS_FULL_DRAFT_KEY] = useState(() => posDraftStorageKey('pos_active_full_draft', ownerId));
 
+type ExcelCashierOrigin={
+  draftId:string;
+  index:number;
+  total:number;
+  sourceAmount?:number;
+  originalCustomerName?:string;
+  matchedPartyStatus?:string;
+  committedInvoiceId?:string;
+};
 interface PosFullDraftData {
+  excelCashierOrigin?:ExcelCashierOrigin|null;
   operation?:CashierOperation;
   returnSourceId?:string;
   revisionTarget?:CashierRevisionTarget|null;
@@ -456,6 +468,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   // Load persistent draft on initialization (لضمان بقاء كافة الإدخالات والبيانات عند التحديث F5)
   const savedPosDraft = useMemo(() => getInitialPosDraft(currentUser?.id), [currentUser?.id]);
   const [operation,setOperation]=useState<CashierOperation>(savedPosDraft.operation||'sale');
+  // Track an imported, UNPOSTED Excel invoice through POS save and resume.
+  // This identity is not an official invoice number.
+  const [excelCashierOrigin,setExcelCashierOrigin]=useState<ExcelCashierOrigin|null>(
+    savedPosDraft.excelCashierOrigin||null
+  );
   const [revisionTarget,setRevisionTarget]=useState<CashierRevisionTarget|null>(savedPosDraft.revisionTarget||null);
   const [returnSourceId,setReturnSourceId]=useState(savedPosDraft.returnSourceId||'');
   const allowedOperations=new Set<CashierOperation>(['sale']);
@@ -921,6 +938,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     try {
       const draft: PosFullDraftData = {
         draftId:draftIdRef.current, ownerId,operation,returnSourceId,revisionTarget,
+        excelCashierOrigin,
         resumedHeldId:resumedHeldInvoiceIdRef.current,aggregateDuplicateItems,useLastCustomerPrice,
         editingInvoiceId:currentEditingInvoiceIdRef.current,
         editingSignature:openedInvoiceSignatureRef.current,
@@ -962,7 +980,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       console.warn('Failed to persist the active cashier form', error);
     }
   }, [
-    POS_FULL_DRAFT_KEY, ownerId, operation,returnSourceId,revisionTarget,aggregateDuplicateItems,useLastCustomerPrice,selectedCurrencyCode, customExchangeRate,
+    POS_FULL_DRAFT_KEY, ownerId, operation,returnSourceId,revisionTarget,excelCashierOrigin,aggregateDuplicateItems,useLastCustomerPrice,selectedCurrencyCode, customExchangeRate,
     cashCurrencyCode, bankCurrencyCode, cashExchangeRate, bankExchangeRate,
     bankTreasuryCode, paymentMethod, invoiceWorkflowStatus, tableLines,
     posTargetType,
@@ -2810,6 +2828,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       alert('لم تكتمل تهيئة مستودع الفواتير على هذا الجهاز بعد. لا تزال ملاحظاتك وكل مدخلاتك في شاشة الكاشير، ولم يُرسل أي حفظ إلى PostgreSQL. ستُعاد محاولة الاتصال تلقائياً؛ لا تُنشئ فاتورة جديدة ولا تمسح بيانات المتصفح.');
       return;
     }
+    if(excelCashierOrigin?.committedInvoiceId){
+      alert('سبق حفظ فاتورة الكاشير لهذه المسودة، لكن تعذّر تثبيت إيصال Excel. لا تحفظها ثانيةً؛ راجع رقم الفاتورة الموجود وحالة المسودات.');
+      return false;
+    }
     // Capture the invoice identity synchronously at the start of the click.
     // A sync/event render while awaiting PostgreSQL must never convert an edit
     // into a new sale or skip verification of the edited source invoice.
@@ -2994,6 +3016,22 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       }
     }
 
+    if(excelCashierOrigin){
+      if(!selectedCustomerId||!customers.some(c=>c.id===selectedCustomerId)){
+        alert('هذه مسودة Excel؛ يجب أن تختار حساب زبون مسجّل في خانة الاسم قبل الاعتماد.');
+        return false;
+      }
+      if(excelCashierOrigin.matchedPartyStatus==='fuzzy' &&
+        !window.confirm('تأكد من حساب الزبون المستورد من Excel: «'+
+          (excelCashierOrigin.originalCustomerName||'')+'» ← «'+customerName+
+          '». هل هذا هو الزبون الصحيح؟'))return false;
+      if(Number(excelCashierOrigin.sourceAmount)>0 &&
+        Math.abs(calculatedTotalAmount-Number(excelCashierOrigin.sourceAmount))>0.01 &&
+        !window.confirm('إجمالي Excel الأصلي '+excelCashierOrigin.sourceAmount+
+          ' يختلف عن الإجمالي الحالي في الكاشير '+calculatedTotalAmount+
+          '. هل راجعت الأسعار والكميات وتريد حفظ هذه القيم الجديدة؟'))return false;
+    }
+
     posSaveUiInFlightRef.current = true;
     setIsPostingCloudInvoice(true);
     try {
@@ -3102,6 +3140,21 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
     const savedInvoice = postRes.invoice;
     const editingId=intendedEditingInvoiceId;
+    let nextExcelDraftIndex:number|null=null;
+    if(excelCashierOrigin&&!editingId){
+      try{
+        const receipt=await acknowledgeExcelDraftCashierSale(
+          excelCashierOrigin.draftId,savedInvoice.id);
+        nextExcelDraftIndex=receipt.nextIndex;
+      }catch(error){
+        // The sale has already been posted. Never reset this form or allow
+        // another Save if the Excel receipt failed to commit atomically.
+        setExcelCashierOrigin({...excelCashierOrigin,committedInvoiceId:savedInvoice.id});
+        alert('الفاتورة حُفظت فعليًا برقم '+savedInvoice.invoiceNumber+
+          '، لكن تعذّر تثبيت حذف المسودة من المخزن. لا تضغط حفظ ثانية ولا تحذف بيانات البرنامج. راجع سجل المبيعات وإيصال المسودة.\\n'+String(error));
+        return false;
+      }
+    }
     if(editingId){
       const mismatch=verifyPosEditReceipt(
         savedInvoice,editingId,activeLines,invoiceNotes,paymentNotes,invoiceDate
@@ -3186,6 +3239,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     resumedHeldInvoiceIdRef.current=null;
     // Applies to both a confirmed edit and a newly approved POS sale.
     setInvoiceSeqNumber('');
+    setExcelCashierOrigin(null);
 
     setTableLines([
       {
@@ -3261,6 +3315,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       setSelectedCustomerId('');
       setCustomerName('زبون نقدي');
       setCustomerCode('');
+    }
+    if(nextExcelDraftIndex!==null){
+      writeExcelPreference('accounting_drafts_open_dedicated','true');
+      writeExcelPreference('accounting_drafts_active_index',String(nextExcelDraftIndex));
+      await completeCashierDeparture('excel_drafts');
     }
     return true;
   };
@@ -3648,6 +3707,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   const [editOpenRetry,setEditOpenRetry]=useState(0);
 
   const loadInvoiceToScreen = (inv: Invoice,revision?:CashierRevisionTarget) => {
+    setExcelCashierOrigin(null);
     if(!revision&&revisionTarget){alert('احفظ التعديل الحالي أو ألغِه قبل فتح مستند آخر.');return;}
     if(!revision&&operation!=='sale'){printOperationDocument(inv.id);return;}
     resumedHeldInvoiceIdRef.current=null;
@@ -3962,6 +4022,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   };
 
   const handleClearInvoiceDirect = (silent = false) => {
+    setExcelCashierOrigin(null);
     setRevisionTarget(null);
     draftIdRef.current = crypto.randomUUID();
     // Avoid reusing a held ID after abandoning a resumed invoice.
@@ -4186,7 +4247,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   const isPhone = useIsMobile(768);
   const [forceDesktopMode, setForceDesktopMode] = useState<boolean>(() => {
-    return !!peekCashierRequest()?.documentId||!!editingPosInvoiceId||!!savedPosDraft.revisionTarget||(typeof sessionStorage !== 'undefined' && sessionStorage.getItem('pos_force_desktop') === 'true');
+    return !!peekCashierRequest()?.documentId||!!peekCashierRequest()?.excelDraft||!!editingPosInvoiceId||!!savedPosDraft.revisionTarget||(typeof sessionStorage !== 'undefined' && sessionStorage.getItem('pos_force_desktop') === 'true');
   });
 
   // Register before paint so rapid navigation cannot race a recently edited form.
@@ -4302,6 +4363,65 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     if(!allowedOperations.has(request.operation)&&!canOpenRevision){alert('لا تملك صلاحية العملية المطلوبة.');return;}
     const dirty=!!revisionTarget||!!editingPosInvoiceId||!!currentEditingInvoiceIdRef.current||tableLines.some(l=>!!l.itemName?.trim()||Number(l.unitPrice||0)>0||Number(l.total||0)>0)||!!invoiceNotes.trim()||!!paymentNotes.trim()||!!subCustomerName.trim()||!!subCustomerId||!!customCustomerText.trim()||Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0||Number(overallDiscount||0)!==0||Number(additionalCharges||0)!==0||!!returnSourceId||!!resumedHeldInvoiceIdRef.current||(!!selectedCustomerId&&!isCashSupplier({id:selectedCustomerId})&&!customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1')));
     if(dirty||posSaveUiInFlightRef.current||heldOperationRef.current){alert('توجد مسودة في الكاشير. احفظها أو علّقها أولًا؛ لم تُستبدل بياناتها.');return;}
+    if(request.excelDraft){
+      try{
+        const draft=request.excelDraft;
+        // Open a NEW invoice in the genuine POS editor, without an invoice ID,
+        // accounting command, stock movement or source-draft deletion.
+        const lines=excelDraftToCashierLines(draft,inventory);
+        handleClearInvoiceDirect(true);
+        setOperation('sale');
+        setRevisionTarget(null);
+        setEditingPosInvoiceId(null);
+        currentEditingInvoiceIdRef.current=null;
+        lastLoadedInvoiceIdRef.current=null;
+        openedInvoiceSignatureRef.current=null;
+        setInvoiceSeqNumber('');
+        draftIdRef.current=draft.id;
+        setExcelCashierOrigin({
+          draftId:draft.id,
+          index:Math.max(0,request.excelDraftIndex||0),
+          total:Math.max(1,request.excelDraftTotal||1),
+          sourceAmount:draft.sourceTotalAmount,
+          originalCustomerName:draft.originalCustomerName||draft.customerName,
+          matchedPartyStatus:draft.matchedPartyStatus
+        });
+        setTableLines(lines);
+        setActiveRowId(lines[0]?.id||null);
+        setPosTargetType('customer');
+        setCustomerName(draft.customerName||'');
+        setSelectedCustomerId(draft.customerId||'');
+        setCustomerCode(parties.find(p=>p.id===draft.customerId)?.code||'');
+        setCustomCustomerText('');
+        setSubCustomerId(draft.subCustomerId||'');
+        setSubCustomerName(draft.subCustomerName||'');
+        setSubCustomerPhone(draft.subCustomerPhone||'');
+        setInvoiceNotes(draft.notes||'');
+        setPaymentNotes(draft.paymentNotes||'');
+        setInvoiceDate(draft.date);
+        setPaymentMethod(draft.paymentMethod||'credit');
+        setInvoiceWorkflowStatus('new');
+        setOverallDiscount(draft.discount||0);
+        setDiscountType(draft.discountType||'amount');
+        setAdditionalCharges(0);
+        setTaxRate(0);
+        setTaxEnabled(false);
+        setCashAmountInput(draft.cashAmount||'0');
+        setBankAmountInput(draft.bankAmount||'0');
+        setBankTreasuryCode(draft.bankTreasuryCode||'');
+        setSelectedCurrencyCode(draft.currency||'ILS');
+        setCustomExchangeRate(draft.exchangeRate||1);
+        setCashCurrencyCode(draft.cashCurrency||draft.currency||'ILS');
+        setCashExchangeRate(draft.cashExchangeRate||1);
+        setBankCurrencyCode(draft.bankCurrency||draft.currency||'ILS');
+        setBankExchangeRate(draft.bankExchangeRate||1);
+        setDailyFocusRequest(value=>value+1);
+      }catch(error){
+        alert('تعذّر تجهيز مسودة Excel في الكاشير. لا تزال المسودة محفوظة ولم يُنشأ أي رقم فاتورة.\\n'+String(error));
+        // Do not navigate away from a pre-existing cashier form on a failed handoff.
+      }
+      return;
+    }
     if(request.documentId){
       const entity=revisionEntity(request.operation);if(!entity||!canOpenRevision||!unifiedRepository){alert('لا يمكن فتح التعديل قبل اتصال قاعدة البيانات.');return;}
       posSaveUiInFlightRef.current=true;setIsPostingCloudInvoice(true);
@@ -4335,6 +4455,26 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   return (
     <div className="flex flex-col h-full w-full bg-[#dbe4ef] text-slate-800 text-xs font-sans select-none relative overflow-hidden" dir="rtl">
+      {excelCashierOrigin&&(
+        <div role="status" className="shrink-0 bg-amber-50 border-b border-amber-400 px-3 py-2 flex items-center justify-between gap-3 text-xs">
+          <span className="font-bold text-amber-950">
+            مسودة Excel داخل الكاشير — فاتورة جديدة بلا رقم معتمد. لا تُرحَّل إلا عند الحفظ.
+            {excelCashierOrigin.committedInvoiceId&&' تم حفظ الفاتورة؛ يلزم معالجة إيصال المسودة قبل متابعة العمل.'}
+          </span>
+          <button type="button" disabled={Boolean(excelCashierOrigin.committedInvoiceId)||isPostingCloudInvoice}
+            className="shrink-0 rounded border border-amber-500 bg-white px-3 py-1.5 font-bold text-amber-900 disabled:opacity-50"
+            onClick={()=>{
+              if(!window.confirm('تخطي هذه المسودة؟ ستبقى محفوظة في مسودات Excel؛ أي تغييرات لم تحفظها في الكاشير لن تعتمد.'))return;
+              const next=(excelCashierOrigin.index+1)%Math.max(1,excelCashierOrigin.total);
+              writeExcelPreference('accounting_drafts_open_dedicated','true');
+              writeExcelPreference('accounting_drafts_active_index',String(next));
+              handleClearInvoiceDirect(true);
+              void completeCashierDeparture('excel_drafts');
+            }}>
+            تخطي والانتقال للمسودة التالية
+          </button>
+        </div>
+      )}
       {editOpenStatus&&editingPosInvoiceId===editOpenStatus.id&&(
         <div role="alert" className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-amber-400 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-950">
           <span>{editOpenStatus.message}</span>
