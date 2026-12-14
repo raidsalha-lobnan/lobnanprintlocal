@@ -14,13 +14,13 @@ function fixture(){
     discount:0,tax:0,hasDimensions:false,notes:''}
  ];
  const original={id,invoiceNumber:'INV-00001178',customerId:'customer-1',
-  date:'2026-12-09',warehouse:'MAIN',type:'pos',isOfficial:true,
+  date:'2026-12-09',warehouse:'MAIN',branch:'الفرع الرئيسي',type:'pos',isOfficial:true,
   isAccountingPosted:true,workflowStatus:'new',paymentMethod:'credit',
   currency:'ILS',exchangeRate:1,items,subtotal:210090,discountTotal:0,
   taxRate:0,taxAmount:0,additionalCharges:0,totalAmount:210090,
   baseTotalAmount:210090,paidAmount:0,basePaidAmount:0,
   remainingAmount:210090,baseRemainingAmount:210090};
- const proposed={...original,items:items.map(x=>x.itemId==='poster'
+ const proposed={...original,branchId:'br-1',items:items.map(x=>x.itemId==='poster'
    ?{...x,quantity:15,total:450,hasDimensions:false,length:0,width:0}:x),
   subtotal:540,totalAmount:540,baseTotalAmount:540,
   remainingAmount:540,baseRemainingAmount:540};
