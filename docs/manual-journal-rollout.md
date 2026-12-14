@@ -1,0 +1,27 @@
+# Manual journals: central-posting staging contract
+
+Status: **DRAFT ONLY — not approved for production rollout**.
+
+## Supported workflow
+For an authorized user, a manual journal is one operation with a stable `manual-journal-mj-<UUID>` command ID. The client builds one balanced `journalEntries` record plus affected `accounts` balances in the same IndexedDB transaction, then sends only this command via the existing SyncCoordinator. PostgreSQL recomputes the EXACT expected effect from its current journal/accounts records under the workspace transaction lock and checks versions and every changed record. Retry of an acknowledged command is idempotent.
+
+The UI must distinguish **saved on device** from **approved on PostgreSQL**. Never show a server confirmation before ACK. Failure keeps the form open; no screen may maintain independent account balances or send a second journal snapshot.
+
+## Not supported by this route
+Manual journals may not directly touch cash/bank GL controls (1101/1102), customer/supplier ledgers (1201/2101), stock/inventory controls, cheque suspense, opening equity, FX adjustments, or any `isSystem` GL account. Route cash/bank through approved receipt/payment/treasury workflows and inventory through approved invoice/stock workflows. Posted journals are immutable and require a documented reversal contract, not deletion.
+
+This restriction is intentional to prevent a manual journal from changing the chart of accounts without the corresponding cash, stock, supplier or customer subsidiary ledger.
+
+## Safety checks before any merge or rollout
+1. **Offline legacy pending queues**: inventory legacy manual entries on *each relevant client*. Old commands without a paired account adjustment are rejected with `MANUAL_JOURNAL_LEGACY_COMMAND_REQUIRES_RECONCILIATION`. They must be reviewed and migrated explicitly; never delete the outbox, silently replay as new journals, or mark them synced.
+2. **Historical ledger baseline**: audit all affected accounts against their posted journals. Where inconsistent, block new manual posting and ask for a verified correction. Do not auto-rewrite historical balances.
+3. **Identity/numbering policy**: review whether `JV-mj-UUID` is acceptable as a permanent unique entry reference or whether server-side sequential display numbers need an additional zero-risk migration before release.
+4. Run TS + browser + Windows SQLite/staging + isolated PostgreSQL tests on final SHA and verify old workflows aren't broken.
+5. Perform a controlled single-device staging smoke test, backup/restore rehearsal, and explicit release approval. No production database writes from development.
+
+## Accounting guarantees
+- One logical action = one local IndexedDB command = one versioned PostgreSQL transaction.
+- Exactly one new journal; affected GL account balances are adjusted in that same atomic batch.
+- Duplicate command IDs do not create additional entries or balance effects.
+- Stale account versions reject the whole batch without partial writes.
+- No auxiliary cash/bank/party/stock ledger can be changed by this route.

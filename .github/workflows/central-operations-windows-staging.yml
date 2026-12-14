@@ -24,6 +24,8 @@ on:
       - 'tests/employee-durable-central-operations.test.ts'
       - 'tests/party-delete-durable.test.ts'
       - 'tests/treasury-durable-master.test.ts'
+      - 'tests/manual-journal-posting.test.ts'
+      - 'src/sync-next/manualJournalPosting.mjs'
       - 'tests/sync-traffic-guard.test.ts'
       - 'tests/phase5-device-traffic-acceptance.test.ts'
       - 'tests/phase5-backup-preservation.test.ts'
@@ -104,6 +106,7 @@ jobs:
           tests/employee-durable-central-operations.test.ts
           tests/party-delete-durable.test.ts
           tests/treasury-durable-master.test.ts
+          tests/manual-journal-posting.test.ts
           tests/automatic-sync-recovery.test.ts
       - name: Verify safety of backup script and PowerShell syntax
         shell: pwsh

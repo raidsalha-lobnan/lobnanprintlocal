@@ -10,6 +10,7 @@ import {validateNativeTreasuryTransition} from './native-currency-transition.mjs
 import {validateExpensePostingCommand} from './expense-posting-validation.mjs';
 import {validateTreasuryTransferCommand} from './treasury-transfer-validation.mjs';
 import {validateEmployeeFinancialCommand} from './employee-financial-validation.mjs';
+import {validateManualJournalCommand} from './manual-journal-validation.mjs';
 import {prepareRegistryEdit,applyRegistryItemChanges,bindRegisteredUnitForWrite} from './catalog-unit-registry.mjs';
 import {InputError, fingerprint, makeNumber, makeCursor, validateCommand,isTrustedDeletion} from './sync-domain.mjs';
 import {preserveOfficialInvoiceFields} from './invoice-amendments.mjs';
@@ -202,6 +203,7 @@ export class SyncService {
       await validateTreasuryTransferCommand(client,workspace,command);
       await validatePartyOpeningCommand(client,workspace,command);
       await validateFinancialOpeningCommand(client,workspace,command);
+      await validateManualJournalCommand(client,workspace,command);
       const employeeFinancial=await validateEmployeeFinancialCommand(client,workspace,command);
       if(!expenseFinancial&&!employeeFinancial&&command.changes.some(c=>c.entity==='vouchers'&&c.expectedVersion===0&&c.value?.type==='receipt'&&!internalReceipt(c)) && command.changes.length!==1)
         throw new InputError('RECEIPT_SERVER_ATOMIC_POSTING_REQUIRES_SINGLE_VOUCHER',422);

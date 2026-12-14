@@ -56,14 +56,23 @@ export const AccountingView: React.FC = () => {
   const chartRowsByCode=React.useMemo(()=>new Map(chartTrial.rows.map(row=>[row.code,row])),[chartTrial]);
   const [showNewEntryModal, setShowNewEntryModal] = useState(false);
   const [entryError, setEntryError] = useState('');
+  const [postingEntry,setPostingEntry]=useState(false);
+  const manualEntryInFlight=React.useRef(false);
+  const controlledManualCodes=React.useMemo(()=>new Set([
+    '1101','1102','1104','1201','1301','1302','2101','2190','3190',
+    '4198','5298','4299','5299','1135','1136','1137','2185','2186'
+  ]),[]);
+  const manualEntryAccounts=React.useMemo(()=>accounts.filter(a=>
+    !a.isSystem&&!controlledManualCodes.has(a.code)
+  ),[accounts,controlledManualCodes]);
   const [showNewAccountModal, setShowNewAccountModal] = useState(false);
 
   // New Journal Entry Form State
   const [entryDate, setEntryDate] = useState(new Date().toISOString().split('T')[0]);
   const [entryDesc, setEntryDesc] = useState('');
   const [entryLines, setEntryLines] = useState<Array<{ accountCode: string; debit: number; credit: number; desc: string }>>([
-    { accountCode: '1101', debit: 0, credit: 0, desc: '' },
-    { accountCode: '4101', debit: 0, credit: 0, desc: '' }
+    { accountCode: '', debit: 0, credit: 0, desc: '' },
+    { accountCode: '', debit: 0, credit: 0, desc: '' }
   ]);
 
   // New Account Form State
@@ -81,14 +90,14 @@ export const AccountingView: React.FC = () => {
     Number(n) >= 0 && Number.isSafeInteger(Math.round(Number(n)*100)) &&
     Math.abs(Number(n)*100-Math.round(Number(n)*100))<1e-6;
   const entryLinesValid=entryLines.length>=2&&entryLines.every(l=>
-    accounts.some(a=>a.code===l.accountCode) &&
+    manualEntryAccounts.some(a=>a.code===l.accountCode) &&
     validAmount(l.debit) && validAmount(l.credit) &&
     ((Number(l.debit)>0&&Number(l.credit)===0)||(Number(l.credit)>0&&Number(l.debit)===0))
   );
   const isBalanced = entryLinesValid&&Math.round(totalDebit*100)===Math.round(totalCredit*100)&&totalDebit>0;
 
   const handleAddLine = () => {
-    setEntryLines([...entryLines, { accountCode: '1101', debit: 0, credit: 0, desc: '' }]);
+    setEntryLines([...entryLines, { accountCode: '', debit: 0, credit: 0, desc: '' }]);
   };
 
   const handleRemoveLine = (index: number) => {
@@ -105,39 +114,43 @@ export const AccountingView: React.FC = () => {
     });
   };
 
-  const handleSubmitEntry = (e: React.FormEvent) => {
+  const handleSubmitEntry=async(e:React.FormEvent)=>{
     e.preventDefault();
-    if (!isBalanced || !entryDesc.trim()) {
-      setEntryError("أكمل البيان وكل طرف حساب، ويجب أن يتساوى المدين والدائن حتى أصغر وحدة نقدية.");
+    if(manualEntryInFlight.current)return;
+    if(!isBalanced||!entryDesc.trim()){
+      setEntryError('أكمل البيان وحدد حسابين مسموحين على الأقل، ويجب أن يتساوى المدين والدائن.');
       return;
     }
-    setEntryError("");
-    try {
-    addJournalEntry({
-      date: entryDate,
-      description: entryDesc,
-      referenceType: 'manual',
-      lines: entryLines.map(l => {
-        const acc = accounts.find(a => a.code === l.accountCode);
-        return {
-          accountCode: l.accountCode,
-          accountName: acc?.name || '',
-          debit: Number(l.debit) || 0,
-          credit: Number(l.credit) || 0,
-          description: l.desc || entryDesc
-        };
-      })
-    });
-    } catch (error) {
-      setEntryError(error instanceof Error ? error.message : "فشل حفظ القيد؛ لم يتم تأكيده.");
-      return;
+    manualEntryInFlight.current=true;
+    setPostingEntry(true);
+    setEntryError('');
+    try{
+      await addJournalEntry({
+        date:entryDate,description:entryDesc,referenceType:'manual',
+        lines:entryLines.map(l=>{
+          const acc=manualEntryAccounts.find(a=>a.code===l.accountCode);
+          return {accountCode:l.accountCode,accountName:acc?.name||'',
+            debit:Number(l.debit)||0,credit:Number(l.credit)||0,
+            description:l.desc||entryDesc};
+        })
+      });
+      setShowNewEntryModal(false);
+      setEntryDesc('');
+      setEntryLines([
+        {accountCode:'',debit:0,credit:0,desc:''},
+        {accountCode:'',debit:0,credit:0,desc:''}
+      ]);
+    }catch(error){
+      const message=error instanceof Error?error.message:String(error);
+      setEntryError(message.includes('MANUAL_JOURNAL_LEDGER_BASELINE_REVIEW')
+        ?'رصيد الحساب لا يطابق قيوده التاريخية؛ يلزم فحص محاسبي قبل إنشاء القيد. لم يتغير شيء.'
+        :message.includes('MANUAL_JOURNAL_CONTROL_ACCOUNT')
+        ?'حسابات الصناديق والبنوك والذمم والمخزون تتطلب سندًا أو إجراءً ماليًا مخصصًا، ولا تقبل قيدًا يدويًا مباشرًا.'
+        :'فشل الحفظ المحلي، وبقي القيد غير معتمد. '+message);
+    }finally{
+      manualEntryInFlight.current=false;
+      setPostingEntry(false);
     }
-    setShowNewEntryModal(false);
-    setEntryDesc('');
-    setEntryLines([
-      { accountCode: '1101', debit: 0, credit: 0, desc: '' },
-      { accountCode: '4101', debit: 0, credit: 0, desc: '' }
-    ]);
   };
 
   const handleSaveAccount = async (e: React.FormEvent) => {
@@ -349,7 +362,8 @@ export const AccountingView: React.FC = () => {
                           onChange={e => handleLineChange(idx, 'accountCode', e.target.value)}
                           className="w-full bg-white border border-slate-200 rounded p-1.5 font-medium text-xs"
                         >
-                          {accounts.map(a => (
+                          <option value="">اختر حسابًا غير محمي...</option>
+                          {manualEntryAccounts.map(a => (
                             <option key={a.code} value={a.code}>
                               {a.code} - {a.name}
                             </option>
@@ -418,17 +432,17 @@ export const AccountingView: React.FC = () => {
               <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowNewEntryModal(false)}
+                  onClick={() => {if(!postingEntry)setShowNewEntryModal(false);}} disabled={postingEntry}
                   className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md cursor-pointer text-xs"
                 >
                   إلغاء
                 </button>
                 <button
                   type="submit"
-                  disabled={!isBalanced || !entryDesc}
+                  disabled={postingEntry || !isBalanced || !entryDesc}
                   className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white font-bold rounded-md shadow-xs cursor-pointer text-xs"
                 >
-                  ترحيل القيد لدفتر الأستاذ
+                  {postingEntry?'جارٍ الحفظ محليًا...':'حفظ القيد محليًا للمزامنة'}
                 </button>
               </div>
             </form>
