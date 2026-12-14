@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { Party } from '../../types';
+import {rankWorkNameCandidates} from '../../services/smartExcelDraftParser';
 import { sortPartiesByCode, comparePartiesByCode } from '../../utils/partyUtils';
 import {
   Search,
@@ -27,6 +28,8 @@ export interface PosCustomerSearchInputProps {
   placeholder?: string;
   className?: string;
   clearOnFocus?: boolean;
+  /** Include ranked near-name candidates when text has a small typo (draft review). */
+  enableNearestSuggestions?:boolean;
 }
 
 // Helper: Normalize Arabic & English text for flexible keyword search
@@ -53,7 +56,8 @@ export const PosCustomerSearchInput: React.FC<PosCustomerSearchInputProps> = ({
   onChangeCustomerName,
   onQuickAddCustomer,
   placeholder = 'ابحث باسم العميل، رقمه، هاتفه، أو مدينته...',
-  className = ''
+  className = '',
+  enableNearestSuggestions=false
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [inputText, setInputText] = useState(customerName || '');
@@ -135,8 +139,17 @@ export const PosCustomerSearchInput: React.FC<PosCustomerSearchInputProps> = ({
       .sort((a, b) => b.score - a.score || comparePartiesByCode(a.customer, b.customer))
       .map(item => item.customer);
 
+    // Keep the cashier's exact token matches first. In Excel draft mode
+    // only, show nearby registered names if the operator typed an alias or
+    // spelling that is not a literal substring. These are suggestions; Enter
+    // does not silently select from several candidates.
+    if(enableNearestSuggestions&&scoredList.length===0){
+      return rankWorkNameCandidates(rawQuery,sanitizedCustomers,15)
+        .map(row=>sanitizedCustomers.find(p=>p.id===row.id))
+        .filter((p):p is Party=>Boolean(p));
+    }
     return scoredList;
-  }, [customers, inputText]);
+  }, [sanitizedCustomers, inputText, enableNearestSuggestions]);
 
   // Update floating dropdown coordinates to avoid clipping
   const updatePosition = useCallback(() => {
