@@ -44,7 +44,9 @@ export function validateConfirmedQuantityProposal(invoice,proposed,{unchanged=fa
     (invoice.counterpartyType||'customer')===(proposed.counterpartyType||'customer') &&
     !invoice.subCustomerId&&!proposed.subCustomerId &&
     invoice.date===proposed.date && invoice.warehouse===proposed.warehouse &&
-    invoice.branchId===proposed.branchId &&
+    (invoice.branchId===proposed.branchId ||
+      (!invoice.branchId && !!proposed.branchId &&
+        !!invoice.branch && invoice.branch===proposed.branch)) &&
     (invoice.currency||'ILS')===(proposed.currency||'ILS') &&
     Number(invoice.exchangeRate||1)===Number(proposed.exchangeRate||1) &&
     invoice.paymentMethod===proposed.paymentMethod &&
