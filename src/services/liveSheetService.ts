@@ -504,7 +504,7 @@ export function autoMatchDraftEntities(
   const updated: MultiItemDraftInvoice = { ...draft };
   const rawCustTrim = (draft.originalCustomerName || draft.customerName || '').trim();
   const rawCustNorm = normalizeArabicText(rawCustTrim);
-  const importedFromExcel=Boolean(draft.rawRowCells?.length);
+  const importedFromExcel=Boolean(draft.rawRowCells?.length||draft.sourceDescription);
   updated.originalCustomerName=rawCustTrim;
   const availableCustomers=parties.filter(p=>p.type==='customer'||p.type==='both');
   const rankedCustomers=rankWorkNameCandidates(rawCustTrim,availableCustomers,4);
@@ -522,9 +522,10 @@ export function autoMatchDraftEntities(
     updated.subCustomerName='';
     updated.matchedPartyStatus='exact';
   }else{
-    const exact=availableCustomers.find(p=>
+    const exactMatches=availableCustomers.filter(p=>
       normalizeArabicText(p.name)===rawCustNorm||
       Boolean(p.code&&normalizeArabicText(p.code)===rawCustNorm));
+    const exact=exactMatches.length===1?exactMatches[0]:undefined;
     // An exact, unique registered surname (e.g. الشنطي -> عبد العزيز الشنطي)
     // is a provisional customer match, not proof for accounting posting.
     const surnameMatch=exact?undefined:uniqueCustomerSurnameMatch(rawCustTrim,availableCustomers);
@@ -722,17 +723,49 @@ export function autoMatchDraftEntities(
  * Resolve references only; NEVER alter entered prices, totals, quantities,
  * dimensions, manually selected item IDs, or the original Excel description.
  */
+type ExcelMatchSuggestion={id:string;name:string;score:number};
+function sameExcelSuggestions(
+  a:ReadonlyArray<ExcelMatchSuggestion>|undefined,
+  b:ReadonlyArray<ExcelMatchSuggestion>|undefined
+):boolean{
+  if((a?.length||0)!==(b?.length||0))return false;
+  return (a||[]).every((x,i)=>x.id===b?.[i]?.id&&x.name===b[i].name&&x.score===b[i].score);
+}
+function sameExcelWarnings(a:ReadonlyArray<string>|undefined,b:ReadonlyArray<string>|undefined):boolean{
+  return (a?.length||0)===(b?.length||0)&&
+    (a||[]).every((w,i)=>w===b?.[i]);
+}
 export function refreshExistingExcelDraftMatches(
   draft:MultiItemDraftInvoice,parties:Party[],inventory:InventoryItem[]
 ):MultiItemDraftInvoice{
-  if(!draft.sourceDescription)return draft;
+  if(!draft.sourceDescription||draft.isApproved)return draft;
+  // Do not reinterpret a customer's manually edited name as the imported one.
+  const rawName=(draft.originalCustomerName||draft.customerName||'').trim();
+  const customerWasNotEdited=normalizeArabicText(draft.customerName)===normalizeArabicText(rawName);
   const suggestedCustomer=autoMatchDraftEntities({...draft,items:[]},parties,[],[]);
-  const canApplyCustomer=!draft.customerId&&Boolean(suggestedCustomer.customerId);
+  const canApplyCustomer=!draft.customerId&&customerWasNotEdited&&
+    Boolean(suggestedCustomer.customerId);
+  let changed=false;
   const items=draft.items.map(item=>{
-    if(item.matchedInventoryId)return item; // a manual or prior match is authoritative
+    // Manually linked catalog items are authoritative and cannot be remapped.
+    if(item.matchedInventoryId)return item;
     const ranked=rankWorkNameCandidates(item.itemName,inventory,4);
-    const confirmed=confidentlyMatched(ranked);
-    const catalog=confirmed?inventory.find(i=>i.id===confirmed.id):undefined;
+    const confident=confidentlyMatched(ranked);
+    const catalog=confident?inventory.find(i=>i.id===confident.id):undefined;
+    const candidates=ranked.map(p=>({id:p.id,name:p.name,score:p.score}));
+    const warnings=catalog
+      ?item.parseWarnings?.filter(w=>w!=='لم تُؤكد مطابقة بطاقة الصنف؛ راجع الاقتراحات')
+      :item.parseWarnings;
+    // Stable unchanged drafts are essential: entity hydrations should never
+    // trigger a write loop or repeatedly rewrite offline financial records.
+    if(item.itemName===(catalog?.name||item.itemName)&&
+      item.itemCode===(catalog?.code||item.itemCode)&&
+      item.unit===(catalog?.unit||item.unit)&&
+      item.matchedInventoryId===catalog?.id&&
+      item.matchedInventoryName===catalog?.name&&
+      sameExcelSuggestions(item.catalogCandidates,candidates)&&
+      sameExcelWarnings(item.parseWarnings,warnings))return item;
+    changed=true;
     return {
       ...item,
       itemName:catalog?.name||item.itemName,
@@ -740,27 +773,45 @@ export function refreshExistingExcelDraftMatches(
       unit:catalog?.unit||item.unit,
       matchedInventoryId:catalog?.id,
       matchedInventoryName:catalog?.name,
-      catalogCandidates:ranked.map(p=>({id:p.id,name:p.name,score:p.score})),
-      parseWarnings:catalog
-        ?item.parseWarnings?.filter(w=>w!=='لم تُؤكد مطابقة بطاقة الصنف؛ راجع الاقتراحات')
-        :item.parseWarnings
+      catalogCandidates:candidates,
+      parseWarnings:warnings
     };
   });
+  const newCustomer=canApplyCustomer?{
+    customerId:suggestedCustomer.customerId,
+    customerName:suggestedCustomer.customerName,
+    customerPhone:suggestedCustomer.customerPhone,
+    subCustomerId:suggestedCustomer.subCustomerId,
+    subCustomerName:suggestedCustomer.subCustomerName,
+    subCustomerPhone:suggestedCustomer.subCustomerPhone,
+    originalCustomerName:suggestedCustomer.originalCustomerName,
+    matchedPartyStatus:suggestedCustomer.matchedPartyStatus
+  }:{};
+  if(canApplyCustomer)changed=true;
+  const suggestions=customerWasNotEdited?suggestedCustomer.customerMatchCandidates:undefined;
+  const updateSuggestions=customerWasNotEdited&&
+    !sameExcelSuggestions(draft.customerMatchCandidates,suggestions);
+  if(updateSuggestions)changed=true;
+  if(!changed)return draft;
   return {
     ...draft,
-    ...(canApplyCustomer?{
-      customerId:suggestedCustomer.customerId,
-      customerName:suggestedCustomer.customerName,
-      customerPhone:suggestedCustomer.customerPhone,
-      subCustomerId:suggestedCustomer.subCustomerId,
-      subCustomerName:suggestedCustomer.subCustomerName,
-      subCustomerPhone:suggestedCustomer.subCustomerPhone,
-      originalCustomerName:suggestedCustomer.originalCustomerName,
-      matchedPartyStatus:suggestedCustomer.matchedPartyStatus
-    }:{}),
-    customerMatchCandidates:suggestedCustomer.customerMatchCandidates,
+    ...newCustomer,
+    ...(updateSuggestions?{customerMatchCandidates:suggestions}:{}),
     items
   };
+}
+
+/** Re-check saved drafts automatically as the accounting catalog hydrates. */
+export function refreshExcelDraftQueueMatches(
+  drafts:ReadonlyArray<MultiItemDraftInvoice>,parties:Party[],inventory:InventoryItem[]
+):MultiItemDraftInvoice[]{
+  let changed=false;
+  const next=drafts.map(draft=>{
+    const updated=refreshExistingExcelDraftMatches(draft,parties,inventory);
+    if(updated!==draft)changed=true;
+    return updated;
+  });
+  return changed?next:drafts as MultiItemDraftInvoice[];
 }
 
 /**
