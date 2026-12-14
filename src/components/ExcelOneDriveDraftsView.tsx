@@ -1470,38 +1470,6 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     }
   };
 
-  // Approve all selected drafts
-  const handleApproveSelected = async () => {
-    if (selectedDrafts.length === 0) {
-      setStatusMessage({ type: 'error', text: 'يرجى تحديد مسودة واحدة على الأقل للاعتماد.' });
-      return;
-    }
-
-    const count = selectedDrafts.length;
-    let succeeded=0;
-    let lastSavedInv: any = null;
-    for(const draft of selectedDrafts){
-      const res=await handleApproveDraft(draft,false,false);
-      if(res){lastSavedInv=res;succeeded++;}
-      if(postingPersistenceFaultRef.current)return;
-    }
-
-    setStatusMessage({
-      type: succeeded===count?'success':'info',
-      text: `تم اعتماد ${succeeded} من أصل ${count} مسودة. ${count-succeeded} مسودة بقيت للمراجعة ولم تُرحَّل.`,
-      action: lastSavedInv ? {
-        label: 'تعديل آخر فاتورة في الكاشير ➔',
-        onClick: () => {
-          setEditingPosInvoiceId(lastSavedInv.id);
-          setActiveTab('pos');
-        }
-      } : {
-        label: 'عرض فواتير المبيعات ➔',
-        onClick: () => setActiveTab('invoices')
-      }
-    });
-  };
-
   // Keyboard shortcut listener for Ctrl+Enter
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -2793,17 +2761,6 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>بدء المراجعة والاعتماد المتتابع ➔</span>
                 </button>
-
-                {selectedDrafts.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleApproveSelected}
-                    className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>اعتماد وحفظ المحدد ({selectedDrafts.length})</span>
-                  </button>
-                )}
 
                 <button
                   type="button"
