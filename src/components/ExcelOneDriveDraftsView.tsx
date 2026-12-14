@@ -800,7 +800,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     const merged=mergeOneDriveDraftRows({
       fileId:'clipboard-grid:'+source,
       fileEtag:'manual',
-      rows:parsedRows,
+      // The registry prepends each row. Reverse input so the queue follows
+      // Excel's visible top-to-bottom order when reviewing one by one.
+      rows:[...parsedRows].reverse(),
       previous:currentDraftsRef.current,
       ledger:vaultLedger.current,
       parties,inventory,treasuries
@@ -808,6 +810,10 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     await saveDraftSnapshot(merged.drafts,merged.ledger);
     currentDraftsRef.current=merged.drafts;
     setDraftInvoices(merged.drafts);
+    if(merged.added>0){
+      setActiveDraftIndex(0);
+      setViewMode('dedicated_invoice');
+    }
     window.dispatchEvent(new CustomEvent('accounting_drafts_updated'));
     return 'تم حفظ '+merged.added+' مسودة جديدة؛ '+merged.unchanged+
       ' بدون تغيير، '+merged.changedForReview+' معدلة تحتاج مراجعة، و'+
@@ -2263,7 +2269,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
               <div className="flex items-center gap-2">
                 <span className="text-slate-300">طريقة الاعتماد:</span>
                 <span className="px-2.5 py-1 bg-blue-600 text-white rounded font-bold">
-                  عملية بيع رسمية عند الضغط على «اعتماد وحفظ» فقط
+                  عملية بيع رسمية عند الضغط على «اعتماد مباشر» فقط
                 </span>
               </div>
               <span className="text-amber-200">تعديل الكاشير لا يحجز رقم فاتورة ولا يرحّل قيدًا؛ الرقم عند الحفظ الفعلي فقط.</span>
@@ -2760,7 +2766,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                   title="فتح أول فاتورة ومراجعتها واعتمادها بالتتابع سطر بسطر"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>بدء المراجعة والاعتماد المتتابع ➔</span>
+                  <span>فتح المسودات بالتتابع ➔</span>
                 </button>
 
                 <button
