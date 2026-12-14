@@ -1166,6 +1166,10 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
               merged.matchedInventoryId = matchedInv.id;
               merged.matchedInventoryName = matchedInv.name;
               merged.unit = matchedInv.unit;
+              if(it.matchedInventoryId!==matchedInv.id||
+                (itemUpdates.matchedInventoryId!==undefined&&!it.dimensionsExpanded)){
+                Object.assign(merged,planExcelDraftMeasurements(merged,matchedInv));
+              }
               // Imported Excel line prices must remain exactly as entered;
               // catalog price is only a display suggestion in the dropdown.
               if(itemUpdates.unitPrice===undefined&&isCatalogPricedDraftItem(it)){
@@ -1177,6 +1181,13 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
               merged.matchedInventoryId = undefined;
               merged.matchedInventoryName = undefined;
               merged.unit = undefined;
+              merged.hasDimensions=false;
+              merged.measurementsConfirmed=false;
+              merged.measurementNeedsConfirmation=false;
+              if(isCatalogPricedDraftItem(it)&&it.matchedInventoryId){
+                merged.unitPrice=0;
+                merged.priceOrigin='catalog';
+              }
             }
           }
 
@@ -1263,10 +1274,13 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     const existing=targetDraft?.items.find(i=>i.id===itemId);
     const selectedSame=existing?.matchedInventoryId===invItem.id;
     const explicitPrice=selectedSame&&existing&&!isCatalogPricedDraftItem(existing);
+    if(!existing)return;
+    const dimensionPlan=planExcelDraftMeasurements(existing,invItem);
     handleUpdateItem(draftId,itemId,{
       itemCode:invItem.code,
       itemName:invItem.name,
       unit:invItem.unit,
+      ...dimensionPlan,
       ...(!explicitPrice?{unitPrice:price,priceOrigin:'catalog' as const}:{}),
       matchedInventoryId:invItem.id,
       matchedInventoryName:invItem.name
@@ -1279,14 +1293,36 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   // piece measurements remain descriptive and cannot inflate stock.
   const handleToggleDraftDimensions=(draftId:string,item:DraftInvoiceItem)=>{
     const catalog=inventory.find(i=>i.id===item.matchedInventoryId);
-    const isArea=catalog?isSquareMeterUnit(catalog.unit,catalog.unitCalculationType):
-      isSquareMeterUnit(item.unit);
     const open=!(item.dimensionsExpanded||item.hasDimensions);
-    handleUpdateItem(draftId,item.id,{
-      dimensionsExpanded:open,
-      hasDimensions:open&&isArea,
-      length:1,width:1,count:Number(item.quantity)||1
-    });
+    if(!open){
+      handleUpdateItem(draftId,item.id,{
+        dimensionsExpanded:false,hasDimensions:false,
+        measurementNeedsConfirmation:false,measurementsConfirmed:false
+      });
+      return;
+    }
+    if(!catalog){
+      handleUpdateItem(draftId,item.id,{
+        dimensionsExpanded:true,hasDimensions:false,
+        measurementNeedsConfirmation:false,measurementsConfirmed:false
+      });
+      return;
+    }
+    handleUpdateItem(draftId,item.id,planExcelDraftMeasurements(item,catalog));
+  };
+
+  const handleConfirmDraftDimensions=(draftId:string,item:DraftInvoiceItem)=>{
+    const catalog=inventory.find(i=>i.id===item.matchedInventoryId);
+    if(!catalog){
+      setStatusMessage({type:'error',text:'اختر بطاقة الصنف المسجل قبل تأكيد مقاسه.'});
+      return;
+    }
+    try{
+      handleUpdateItem(draftId,item.id,
+        confirmExcelDraftAreaMeasurements(item,catalog));
+    }catch(error){
+      setStatusMessage({type:'error',text:String(error)});
+    }
   };
 
   // Save attachments for an item
