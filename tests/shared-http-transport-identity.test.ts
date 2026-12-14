@@ -24,6 +24,8 @@ test('attachment cleanup, voucher posting and receipt amendment share one runtim
  assert.match(context,/resolve:keys=>remote\.fetchRecordsById\(keys\)/);
  assert.match(context,/const receipt=await transport\.push\(command\)/);
  assert.match(context,/const receipt=await remote\.push\(command\)/);
+ assert.match(context,/id:commandId,workspaceId:remote\.workspaceId/);
+ assert.match(read('src/sync-next/httpTransport.ts'),/readonly workspaceId:string/);
 });
 
 test('financial persistence remains in the existing canonical outbox/receipt code',()=>{
