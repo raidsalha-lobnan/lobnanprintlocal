@@ -184,3 +184,53 @@ test('quotations allocate their own durable sequence without advancing sales, an
  assert.equal(pool.state.workspaces.get(ws).next_invoice,2);
  assert.deepEqual(await svc.push(ws,doc('quotation-first',true)),quote1);
 });
+
+test('treasury and linked account profile are committed together; retry idempotent and stale write atomic',async()=>{
+ const pool=new FakePostgres(),svc=new SyncService(pool),ws='lobnan_main';
+ const treasuryId='treasury-test-atomic',accountId='account-test-atomic';
+ const treasury=(name)=>({id:treasuryId,name,type:'bank',accountCode:'CASH-2031',
+  status:'active',balance:0,currencyBalances:{ILS:0},transactions:[]});
+ const account=(name)=>({code:'CASH-2031',name,type:'asset',balance:0});
+ await svc.push(ws,make('treasury-seed',[
+  record('treasuries',treasuryId,treasury('Original')),
+  record('accounts',accountId,account('Original'))
+ ]));
+ const update=make('treasury-rename-once',[
+  record('treasuries',treasuryId,treasury('Renamed'),1),
+  record('accounts',accountId,account('Renamed'),1)
+ ]);
+ const receipt=await svc.push(ws,update);
+ assert.deepEqual(await svc.push(ws,update),receipt);
+ assert.equal(receipt.changes.length,2);
+ const snapshot=await svc.bootstrap(ws);
+ assert.equal(snapshot.records.find(x=>x.entity==='treasuries'&&x.id===treasuryId).value.name,'Renamed');
+ assert.equal(snapshot.records.find(x=>x.entity==='accounts'&&x.id===accountId).value.name,'Renamed');
+ await assert.rejects(svc.push(ws,make('treasury-stale-rename',[
+  record('treasuries',treasuryId,treasury('Stale'),1),
+  record('accounts',accountId,account('Stale'),1)
+ ])),e=>e instanceof InputError&&e.message==='VERSION_CONFLICT');
+ const after=await svc.bootstrap(ws);
+ assert.equal(after.records.find(x=>x.id===treasuryId).value.name,'Renamed');
+ assert.equal(after.records.find(x=>x.id===accountId).value.name,'Renamed');
+ assert.equal(await svc.head(ws),2);
+});
+
+test('two-record treasury and account tombstone replay is idempotent in the generic sync protocol',async()=>{
+ const pool=new FakePostgres(),svc=new SyncService(pool),ws='lobnan_main';
+ const treasuryId='treasury-test-delete',accountId='account-test-delete';
+ await svc.push(ws,make('new-treasury',[
+  record('treasuries',treasuryId,{id:treasuryId,name:'Temporary',type:'bank',
+   accountCode:'CASH-2077',status:'active',balance:0}),
+  record('accounts',accountId,{code:'CASH-2077',name:'Temporary',type:'asset',balance:0})
+ ]));
+ const command=make('delete-treasury-once',[
+  record('treasuries',treasuryId,null,1),
+  record('accounts',accountId,null,1)
+ ]);
+ const receipt=await svc.push(ws,command);
+ assert.deepEqual(await svc.push(ws,command),receipt);
+ const snapshot=await svc.bootstrap(ws);
+ assert.equal(snapshot.records.find(x=>x.entity==='treasuries'&&x.id===treasuryId)?.value??null,null);
+ assert.equal(snapshot.records.find(x=>x.entity==='accounts'&&x.id===accountId)?.value??null,null);
+ assert.equal(await svc.head(ws),2);
+});
