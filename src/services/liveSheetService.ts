@@ -14,6 +14,10 @@ export interface DraftInvoiceItem {
   quantity: number;
   unitPrice: number;
   totalAmount: number;
+  /** Distinguish an explicit Excel/manual price from automatic catalog pricing. */
+  priceOrigin?:'excel'|'catalog'|'manual';
+  discount?:number;
+  tax?:number;
   notes?: string;
   attachments?: LineAttachment[];
   matchedInventoryId?: string;
@@ -46,6 +50,12 @@ export interface MultiItemDraftInvoice {
   paymentMethod: PaymentMethod;
   notes?: string;
   paymentNotes?: string;
+  /** Cashier-only draft editor fields, not posting instructions. */
+  additionalCharges?:number;
+  taxRate?:number;
+  taxEnabled?:boolean;
+  pricingTier?:'retail'|'wholesale'|'special';
+  useLastCustomerPrice?:boolean;
   items: DraftInvoiceItem[];
   totalAmount: number;
   selected: boolean;
