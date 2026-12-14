@@ -31,7 +31,7 @@ export function resolveExcelDraftCashierPrice(
   const key=party.name.trim().toLowerCase();
   // Invoices are ordered newest-first in the same accounting source as POS.
   for(const invoice of invoices){
-    if(invoice.status==='deleted'||invoice.status==='cancelled')continue;
+    if(['deleted','cancelled'].includes(String(invoice.status)))continue;
     const same=(invoice.customerId===party.id||
       invoice.counterpartyId===party.id||
       invoice.customerName?.trim().toLowerCase()===key);
