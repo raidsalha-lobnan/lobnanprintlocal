@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
-  gridMatrixFromCells, prepareClipboardGridRows, suggestGridFieldMapping
+  gridMatrixFromCells, prepareClipboardGridRows, prepareSelectedClipboardGridRow, suggestGridFieldMapping
 } from '../src/services/excelGridImport';
 import {mergeOneDriveDraftRows,recordCreatedOneDriveInvoice,cleanOneDriveRegistry} from '../src/services/oneDriveDraftImport';
 
@@ -100,4 +100,43 @@ test('Excel grid UI exposes RTL/LTR and a visible non-scrolling conversion foote
   assert.match(source,/onImport\(rows,source\.trim\(\)\)/);
   assert.match(source,/role="status"/);
   assert.doesNotMatch(source,/max-h-\[60vh\]/);
+});
+
+
+test('selected first data row is importable without a header row',()=>{
+  const roles={1:'date' as const,3:'item' as const,7:'customer' as const};
+  const rows=prepareSelectedClipboardGridRow(excelSample,roles,false,0);
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].rawRowIndex,0);
+  assert.equal(rows[0].customerName,'أم مجد');
+  assert.match(rows[0].sourceDescription||'',/قص ستارة/);
+});
+
+test('selected later clipboard row retains its original physical row number',()=>{
+  const roles={1:'date' as const,3:'item' as const,7:'customer' as const};
+  const rows=prepareSelectedClipboardGridRow(excelSample,roles,false,1);
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].rawRowIndex,1);
+  assert.match(rows[0].sourceDescription||'',/طباعة بنر/);
+});
+
+test('header and blank selections are never imported as draft invoices',()=>{
+  const matrix=[
+    ['تاريخ','اسم العميل','البيان'],
+    ['09/12/2026','أم مجد','طباعة بنر'],
+    []
+  ];
+  const roles={0:'date' as const,1:'customer' as const,2:'item' as const};
+  assert.throws(()=>prepareSelectedClipboardGridRow(matrix,roles,true,0),/عناوين/);
+  const row=prepareSelectedClipboardGridRow(matrix,roles,true,1);
+  assert.equal(row[0].rawRowIndex,1);
+  assert.throws(()=>prepareSelectedClipboardGridRow(matrix,roles,true,2),/فارغ/);
+});
+
+test('UI makes deliberate single-row new-batch import a separate confirmed action',()=>{
+  const source=readFileSync(new URL('../src/components/ExcelClipboardGrid.tsx',import.meta.url),'utf8');
+  assert.match(source,/prepareSelectedClipboardGridRow\(matrix,columnRoles,firstRowHasHeaders,selection\.r\)/);
+  assert.match(source,/window\.confirm\('إنشاء مسودة مستقلة/);
+  assert.match(source,/crypto\.randomUUID\(\)/);
+  assert.match(source,/convert\(true,true\)/);
 });
