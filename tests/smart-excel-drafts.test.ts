@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  splitWorkDescription,rankWorkNameCandidates,confidentlyMatched
+  splitWorkDescription,rankWorkNameCandidates,confidentlyMatched,normalizeWorkName,uniqueCustomerSurnameMatch
 } from '../src/services/smartExcelDraftParser';
 import {
   parseRawTableToDraftRows,convertSingleRowsToMultiDrafts
@@ -99,4 +99,73 @@ test('one unambiguous source work item can carry the full Excel row total withou
   assert.equal(d.items.length,1);
   assert.equal(d.items[0].unitPrice,125);
   assert.equal(d.totalAmount,250);
+});
+
+test('unique full surname in Excel matches the registered customer provisionally',()=>{
+  const customers=[
+    {id:'c-shanti',name:'عبد العزيز الشنطي',type:'customer'},
+    {id:'c-other',name:'محمد صالح',type:'customer'}
+  ] as Party[];
+  const inventory=[
+    {id:'i-a4',name:'مقوى اي فور',code:'CARD-A4',unit:'قطعة',sellingPrice:9},
+    {id:'i-poster',name:'بوستر',code:'POSTER',unit:'قطعة',sellingPrice:17}
+  ] as InventoryItem[];
+  const rows=parseRawTableToDraftRows([
+    ['التاريخ','الزبون','البيان','المبلغ'],
+    ['2026-12-14','الشنطي','1 مقوى أي فور + 2 بوستر 70*100',0]
+  ]);
+  const draft=convertSingleRowsToMultiDrafts(rows,false,customers,inventory,[])[0];
+  assert.equal(draft.customerId,'c-shanti');
+  assert.equal(draft.customerName,'عبد العزيز الشنطي');
+  assert.equal(draft.originalCustomerName,'الشنطي');
+  assert.equal(draft.matchedPartyStatus,'fuzzy','a shortened surname must be clearly marked for final review');
+  assert.equal(draft.items.length,2);
+  assert.deepEqual(draft.items.map(x=>x.matchedInventoryId),['i-a4','i-poster']);
+  assert.deepEqual(draft.items.map(x=>x.quantity),[1,2]);
+  assert.equal(draft.items[0].itemName,'مقوى اي فور');
+  assert.equal(draft.totalAmount,0,'never invent a financial amount from catalog prices');
+});
+
+test('A4 aliases in Arabic/English match only a unique catalog item',()=>{
+  assert.equal(normalizeWorkName('مقوى أي فور'),normalizeWorkName('مقوى اي فور'));
+  assert.equal(normalizeWorkName('مقوى A4'),normalizeWorkName('مقوى أي فور'));
+  assert.equal(normalizeWorkName('مقوى A-4'),normalizeWorkName('مقوى اي ٤'));
+  const one=[{id:'a4',name:'مقوى اي فور'}];
+  assert.equal(confidentlyMatched(rankWorkNameCandidates('مقوى A4',one))?.id,'a4');
+  const ambiguous=[...one,{id:'a4-duplicate',name:'مقوى A4'}];
+  assert.equal(confidentlyMatched(rankWorkNameCandidates('مقوى A4',ambiguous)),undefined);
+});
+
+test('duplicate surnames and common first names are never auto-assigned',()=>{
+  const customers=[
+    {id:'c1',name:'عبد العزيز الشنطي'},
+    {id:'c2',name:'محمد الشنطي'}
+  ];
+  assert.equal(uniqueCustomerSurnameMatch('الشنطي',customers),undefined);
+  assert.equal(uniqueCustomerSurnameMatch('عبد',customers),undefined);
+  assert.equal(uniqueCustomerSurnameMatch('العزيز',customers),undefined);
+  const raw=parseRawTableToDraftRows([
+    ['الزبون','البيان'],
+    ['الشنطي','مقوى اي فور']
+  ]);
+  const draft=convertSingleRowsToMultiDrafts(raw,false,
+    customers.map(x=>({...x,type:'customer'})) as Party[],[],[])[0];
+  assert.equal(draft.customerId,undefined);
+  assert.equal(draft.matchedPartyStatus,'none');
+  assert.ok(draft.customerMatchCandidates?.length);
+});
+
+test('imported catalog suggestions do not overwrite the supplied Excel price',()=>{
+  const raw=parseRawTableToDraftRows([
+    ['الزبون','البيان','الإجمالي'],
+    ['عبد العزيز الشنطي','1 مقوى A4',18]
+  ]);
+  const draft=convertSingleRowsToMultiDrafts(raw,false,[
+    {id:'c1',name:'عبد العزيز الشنطي',type:'customer'} as Party
+  ],[
+    {id:'a4',name:'مقوى اي فور',sellingPrice:50,code:'A4',unit:'قطعة'} as InventoryItem
+  ],[])[0];
+  assert.equal(draft.items[0].matchedInventoryId,'a4');
+  assert.equal(draft.items[0].unitPrice,18);
+  assert.equal(draft.totalAmount,18);
 });
