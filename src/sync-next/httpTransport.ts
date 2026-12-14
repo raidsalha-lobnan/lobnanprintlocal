@@ -19,7 +19,7 @@ export {URL_KEY,TOKEN_KEY,WORKSPACE_KEY,getLocalSyncConfig} from '../data/active
 export class LocalHttpSyncTransport implements SyncTransport {
   private stopped=false;
   private gzipPushCapability:Promise<boolean>|null=null;
-  constructor(private url:string, private token:string, private workspaceId:string){}
+  constructor(private url:string, private token:string, readonly workspaceId:string){}
   private async request<T>(path:string, options:RequestInit={}):Promise<T> {
     const response=await fetchWithSyncDeadline(`${this.url}/api/v1/${path}`,{
       ...options, headers:{...authHeaders(this.url,secureLoginEnabled()?getCurrentSessionToken():this.token),'Content-Type':'application/json',...options.headers},cache:'no-store'
