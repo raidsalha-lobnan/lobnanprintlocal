@@ -124,15 +124,20 @@ export const BarcodeBankModal: React.FC<BarcodeBankModalProps> = ({
   };
 
   // Save generated barcode to the item
-  const handleSaveToItem = () => {
-    if (!selectedItem) return;
-    updateInventoryItem(selectedItem.id, {
-      barcode: barcodeValue,
-      barcodeType: barcodeFormat
-    });
-    setSaveSuccess(true);
-    posSound.playSuccessBeep();
-    setTimeout(() => setSaveSuccess(false), 2500);
+  const handleSaveToItem=async()=>{
+    if(!selectedItem)return;
+    try{
+      await updateInventoryItem(selectedItem.id,{
+        barcode:barcodeValue,barcodeType:barcodeFormat
+      });
+      setSaveSuccess(true);
+      posSound.playSuccessBeep();
+      setTimeout(()=>setSaveSuccess(false),2500);
+    }catch(error){
+      setSaveSuccess(false);
+      posSound.playErrorBeep();
+      window.alert('تعذر حفظ الباركود محليًا؛ بقي الرمز السابق. '+String(error));
+    }
   };
 
   // Copy barcode to clipboard
@@ -451,7 +456,7 @@ export const BarcodeBankModal: React.FC<BarcodeBankModalProps> = ({
                 title="حفظ الباركود كرمز رئيسي لهذا الصنف"
               >
                 {saveSuccess ? <Check className="w-4 h-4 text-yellow-300" /> : <RefreshCw className="w-4 h-4" />}
-                {saveSuccess ? 'تم الحفظ بالصنف!' : 'حفظ بالصنف'}
+                {saveSuccess ? 'حُفظ محليًا' : 'حفظ بالصنف'}
               </button>
             </div>
           </div>
