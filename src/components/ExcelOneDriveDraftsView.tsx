@@ -1250,7 +1250,6 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       // Build PosSaleItems
       const posItems = safeItems.map((it, idx) => {
         const finalName = (it.itemName || '').trim() || it.matchedInventoryName || (it.notes || '').trim() || `بند مطبوعات #${idx + 1}`;
-        const finalCode = (it.itemCode || '').trim() || `PRI-${String(idx + 1).padStart(4, '0')}`;
 
         let invItem = inventory.find(
           i =>
@@ -1318,7 +1317,6 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         customerParty.id,
         draft.notes || '',
         {
-          invoiceNumber: registeredInvoiceNumber,
           date: finalInvoiceDate,
           overallDiscount: discountVal,
           paidAmount: isZeroPayment ? 0 : totalPaid,
