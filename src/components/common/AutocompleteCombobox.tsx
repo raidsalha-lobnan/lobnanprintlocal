@@ -134,6 +134,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
   const activeInputRef = externalInputRef || internalInputRef;
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const employeeQuickAddInFlight = useRef(false);
+  const quickAddInFlight=useRef(false);
 
   // Sync internal inputText when value or selectedId changes
   useEffect(() => {
@@ -300,7 +301,9 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
   // Perform quick addition directly in place
   const handlePerformQuickAdd = async () => {
     const trimmed = inputText.trim();
-    if (!trimmed || !allowQuickAdd) return;
+    if (!trimmed || !allowQuickAdd || quickAddInFlight.current) return;
+    quickAddInFlight.current=true;
+    try{
 
     if (onQuickAdd) {
       await onQuickAdd(trimmed);
@@ -311,7 +314,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
     // Default context-based quick creation
     try {
       if (entityType === 'customer' || entityType === 'party') {
-        const created = addParty({
+        const created = await addParty({
           name: trimmed,
           type: 'customer',
           phone: '',
@@ -327,7 +330,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
         };
         handleSelect(option);
       } else if (entityType === 'supplier') {
-        const created = addParty({
+        const created = await addParty({
           name: trimmed,
           type: 'supplier',
           phone: '',
@@ -389,14 +392,16 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
           employeeQuickAddInFlight.current=false;
         }
       }
-    } catch (err) {
-      console.error('Error during quick add in combobox:', err);
-      if(entityType==='item'||entityType==='employee'){
-        window.alert('تعذر حفظ السجل في قاعدة الجهاز؛ بقي الاسم لإعادة المحاولة. '+String(err));
-        return;
-      }
+    } catch(err){
+      console.error('Error during quick add in combobox:',err);
+      throw err;
     }
     setIsOpen(false);
+    }catch(error){
+      window.alert('تعذر حفظ السجل محليًا؛ بقي الاسم لإعادة المحاولة. '+String(error));
+    }finally{
+      quickAddInFlight.current=false;
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
