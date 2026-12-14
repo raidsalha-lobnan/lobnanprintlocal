@@ -8,7 +8,7 @@ import {verifyInvoiceRevisionBaseline} from './invoice-revision-baseline.mjs';
 import {fingerprint} from './sync-domain.mjs';
 
 const apply=process.argv.includes('--apply');
-const permitted=process.argv.every(arg=>['--apply','--dry-run'].includes(arg));
+const permitted=process.argv.slice(2).every(arg=>['--apply','--dry-run'].includes(arg));
 if(!permitted||!process.env.DATABASE_URL){
   console.error('Usage: DATABASE_URL=<private> node local-server/run-invoice-1178-repair.mjs --dry-run');
   process.exitCode=2;
