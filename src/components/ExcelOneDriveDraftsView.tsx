@@ -2971,9 +2971,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                                                i.name.trim().toLowerCase() === item.itemName.trim().toLowerCase()
                                         );
                                         const isDim=Boolean(item.dimensionsExpanded||item.hasDimensions);
-                                        const computeArea=isDim&&item.hasDimensions===true&&
-                                          (invItem?isSquareMeterUnit(invItem.unit,invItem.unitCalculationType):
-                                            isSquareMeterUnit(item.unit));
+
 
                                         if (!isDim) {
                                           return (
@@ -3045,8 +3043,11 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                                       <td className="p-1 border-l border-[#d4e4f4]">
                                         <input
                                           type="number"
-                                          readOnly={computeArea}
-                                          title={computeArea?'الكمية محسوبة من المقاسات':'الكمية قابلة للكتابة مباشرة'}
+                                          readOnly={item.hasDimensions===true&&
+                                            (item.dimensionsExpanded??item.hasDimensions)===true&&
+                                            isSquareMeterUnit(item.unit)}
+                                          title={item.hasDimensions&&isSquareMeterUnit(item.unit)
+                                            ?'الكمية محسوبة من المقاسات':'الكمية قابلة للكتابة مباشرة'}
                                           step="0.01"
                                           value={item.quantity}
                                           onChange={e => handleUpdateItem(draft.id, item.id, { quantity: parseFloat(e.target.value) || 0 })}
