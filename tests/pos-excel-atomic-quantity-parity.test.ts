@@ -96,7 +96,7 @@ test('legacy createPosSale and new atomic builder both call the same strict cano
 test('Excel approval uses ONE secure outbox posting, exact draft ID, and never invents inventory',()=>{
   const ui=readFileSync(new URL('../src/components/ExcelOneDriveDraftsView.tsx',import.meta.url),'utf8');
   const start=ui.indexOf('  const handleApproveDraft = async (');
-  const end=ui.indexOf('  // Approve all selected drafts',start);
+  const end=ui.indexOf('  // Keyboard shortcut listener for Ctrl+Enter',start);
   const handler=ui.slice(start,end);
   assert.ok(start>0&&end>start);
   assert.match(handler,/const postingResult=await postPosSaleOnline\(/);
