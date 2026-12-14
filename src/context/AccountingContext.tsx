@@ -5103,9 +5103,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const existing=inventory.find(it=>it.id===id);
     if(!existing)throw Error('INVENTORY_ITEM_NOT_FOUND');
     // Immutable identity and category survive even an old screen's full patch.
-    const {code:_ignored,category:_ignoredCategory,...allowedUpdates}=updated;
+    const { code: _ignored, category: _ignoredCategory, ...allowedUpdates } = updated;
     let merged:InventoryItem={...existing,...allowedUpdates,
-      code:existing.code,category:existing.category};
+      code: existing.code, category: existing.category };
     if(Object.prototype.hasOwnProperty.call(updated,'unit'))
       merged=bindInventoryUnit(merged,settings.unitsOfMeasure||[]);
     const hasPriceEdit=Object.prototype.hasOwnProperty.call(updated,'customerSpecialPrices');
