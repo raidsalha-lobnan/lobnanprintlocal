@@ -718,6 +718,52 @@ export function autoMatchDraftEntities(
 }
 
 /**
+ * Safely re-check already-saved Excel drafts after customer/catalog data loads.
+ * Resolve references only; NEVER alter entered prices, totals, quantities,
+ * dimensions, manually selected item IDs, or the original Excel description.
+ */
+export function refreshExistingExcelDraftMatches(
+  draft:MultiItemDraftInvoice,parties:Party[],inventory:InventoryItem[]
+):MultiItemDraftInvoice{
+  if(!draft.sourceDescription)return draft;
+  const suggestedCustomer=autoMatchDraftEntities({...draft,items:[]},parties,[],[]);
+  const canApplyCustomer=!draft.customerId&&Boolean(suggestedCustomer.customerId);
+  const items=draft.items.map(item=>{
+    if(item.matchedInventoryId)return item; // a manual or prior match is authoritative
+    const ranked=rankWorkNameCandidates(item.itemName,inventory,4);
+    const confirmed=confidentlyMatched(ranked);
+    const catalog=confirmed?inventory.find(i=>i.id===confirmed.id):undefined;
+    return {
+      ...item,
+      itemName:catalog?.name||item.itemName,
+      itemCode:catalog?.code||item.itemCode,
+      unit:catalog?.unit||item.unit,
+      matchedInventoryId:catalog?.id,
+      matchedInventoryName:catalog?.name,
+      catalogCandidates:ranked.map(p=>({id:p.id,name:p.name,score:p.score})),
+      parseWarnings:catalog
+        ?item.parseWarnings?.filter(w=>w!=='لم تُؤكد مطابقة بطاقة الصنف؛ راجع الاقتراحات')
+        :item.parseWarnings
+    };
+  });
+  return {
+    ...draft,
+    ...(canApplyCustomer?{
+      customerId:suggestedCustomer.customerId,
+      customerName:suggestedCustomer.customerName,
+      customerPhone:suggestedCustomer.customerPhone,
+      subCustomerId:suggestedCustomer.subCustomerId,
+      subCustomerName:suggestedCustomer.subCustomerName,
+      subCustomerPhone:suggestedCustomer.subCustomerPhone,
+      originalCustomerName:suggestedCustomer.originalCustomerName,
+      matchedPartyStatus:suggestedCustomer.matchedPartyStatus
+    }:{}),
+    customerMatchCandidates:suggestedCustomer.customerMatchCandidates,
+    items
+  };
+}
+
+/**
  * تحويل صفوف الإكسل الفردية إلى فواتير متعددة البنود مع خيار التجميع ومطابقة الكيانات
  */
 export function convertSingleRowsToMultiDrafts(
