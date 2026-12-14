@@ -70,6 +70,9 @@ test('employee master and adjustment screens wait for durable local saves',()=>{
   assert.match(employees,/await addEmployee\(empData\)/);
   assert.match(employees,/await updateEmployee\(editingEmployee\.id,empData\)/);
   assert.match(employees,/await deleteEmployee\(emp\.id\)/);
+  const autocomplete=source('components/common/AutocompleteCombobox.tsx');
+  assert.match(autocomplete,/const saved=await addEmployee\(created\)/);
+  assert.doesNotMatch(autocomplete,/unifiedRepository\.put\('employees'/);
   const view=source('components/EmployeeAdjustmentsView.tsx');
   assert.match(view,/await cancelEmployeeDeduction\(/);
   assert.match(view,/await cancelEmployeeIncentive\(/);
