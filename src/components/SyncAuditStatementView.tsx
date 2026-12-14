@@ -3,6 +3,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAccounting } from '../context/AccountingContext';
 import {LegacyInvoiceAuditPanel} from './LegacyInvoiceAuditPanel';
 import {OperationalHealthPanel} from './OperationalHealthPanel';
+import {SyncTrafficMeterPanel} from './SyncTrafficMeterPanel';
 import { syncAuditService, auditCommandId, effectiveAuditProof, type AuditProof, SyncAuditItem, SyncConnectionIssue, ENTITY_ARABIC_NAMES } from '../services/syncAuditService';
 
 // Inlined self-contained reconciliation helpers to eliminate external module resolution issues in remote CI/CD builds
@@ -755,6 +756,7 @@ export const SyncAuditStatementView: React.FC = () => {
                 className="font-bold text-blue-700 underline">اضغط هنا للتنزيل</a>
             </p>
           )}
+          <SyncTrafficMeterPanel />
           <OperationalHealthPanel />
           <LegacyInvoiceAuditPanel />
         </section>

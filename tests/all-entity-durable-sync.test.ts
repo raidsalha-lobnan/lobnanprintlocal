@@ -129,7 +129,7 @@ test('critical master-data and financial create flows refuse optimistic saves be
   }
   const expense=context.slice(context.indexOf('const runExpensePosting='),context.indexOf('const addStockMovement ='));
   assert.match(expense,/if\(!repo\)throw Error\('LOCAL_REPOSITORY_NOT_INITIALIZED'\)/);
-  assert.match(expense,/await repo\.commit\(changes,expenseCommandId\(op\)/);
+  assert.match(expense,/await queueCanonicalChanges\(changes,expenseCommandId\(op\)/);
   assert.match(expense,/const addExpense:AccountingContextType/);
   assert.match(expense,/const deleteExpense:AccountingContextType/);
   assert.doesNotMatch(expense,/setExpenses\(|adjustTreasuryBalance\(/);

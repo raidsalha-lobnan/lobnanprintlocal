@@ -70,6 +70,24 @@ CREATE TABLE IF NOT EXISTS invoice_claims (
   UNIQUE(workspace,invoice_id)
 );
 
+-- Additive-only permanent workshop serial reservation. Retain claims even
+-- after a workshop card is hidden or deleted, so a second device cannot
+-- accidentally recycle a previously displayed JOB number. No sales,
+-- stock, treasury or customer balance is stored in these registry tables.
+CREATE TABLE IF NOT EXISTS print_order_sequences (
+  workspace text NOT NULL REFERENCES sync_workspaces(id),
+  year integer NOT NULL CHECK (year BETWEEN 2000 AND 9999),
+  last_number bigint NOT NULL CHECK (last_number BETWEEN 0 AND 999999999999),
+  PRIMARY KEY(workspace,year)
+);
+CREATE TABLE IF NOT EXISTS print_order_claims (
+  workspace text NOT NULL REFERENCES sync_workspaces(id),
+  order_number text NOT NULL,
+  order_id text NOT NULL,
+  PRIMARY KEY(workspace,order_number),
+  UNIQUE(workspace,order_id)
+);
+
 -- New individually authenticated accounts, independent of legacy Firebase records.
 -- No plaintext passwords or browser-shared device credentials belong here.
 CREATE TABLE IF NOT EXISTS sync_auth_users (

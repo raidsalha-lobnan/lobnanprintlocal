@@ -325,6 +325,8 @@ export interface PrintJobOrder {
   createdAtTime?: string;
   deliveryDate: string;
   associatedInvoiceId?: string;
+  /** Server-issued cross-reference after a verified workshop advance allocation. */
+  workshopAdvanceAllocationId?: string;
   items?: InvoiceItem[];
   subCustomerName?: string;
   attachments?: LineAttachment[];
@@ -430,6 +432,9 @@ export interface Invoice {
   createdAt?: string;
   updatedAt?: string;
   printJobId?: string;
+  /** A separately posted workshop receipt allocated without new cash or journal. */
+  workshopAdvanceVoucherId?: string;
+  workshopAdvanceAllocationId?: string;
   additionalCharges?: number;
   representative?: string;
   employeeId?: string; // معرف الموظف المرتبط بالفاتورة
@@ -455,6 +460,8 @@ export interface Invoice {
   exchangeRate?: number;      // rate against base currency (ILS), e.g. 3.70 for USD, 1 for ILS
   baseTotalAmount?: number;   // Total converted to Palestinian Shekels (₪ ILS)
   basePaidAmount?: number;    // Paid amount converted to Palestinian Shekels (₪ ILS)
+  /** Amount settled by separately posted customer receipts (avoids duplicate report credit). */
+  receiptVoucherTotalBase?: number;
   paymentNotes?: string;      // ملاحظة إيصال السداد / الدفعة (منفصلة تماماً عن ملاحظات الفاتورة)
   /** Operator confirmation for a correction reversing/reallocating prior real cash/bank receipts. */
   revisionSettlementEvidence?: { kind: 'operator_verified_correction'; reason: string; confirmedAt: string };
@@ -481,6 +488,8 @@ export interface Invoice {
     source: 'atomic_pos_stock_movements' | 'verified_legacy_stock_movements';
     recovery?: {proofHash:string;costJournalId:string;movementIds:string[];recoveredAt:string};
   };
+  /** PostgreSQL-assigned status, not a client-side serial allocation. */
+  isOfficial?: boolean;
   isAccountingPosted?: boolean; // هل تم ترحيل القيود وحركات المخزون؟
   postedAt?: string;
   deletedAt?: string;          // وقت وتاريخ الحذف (في سلة المحذوفات)
@@ -687,6 +696,13 @@ export interface Party {
 }
 
 export interface PaymentVoucher {
+  /** Server-authorized cancellation retains the original voucher for audit. */
+  status?: 'active'|'reversed';
+  reversedAt?:string;
+  reversedBy?:string;
+  reversalCommandId?:string;
+  reversalExpectedVersion?:number;
+  reversalReason?:string;
   expensePaymentOrigin?: "initial"|"settlement";
   id: string;
   voucherNumber: string;
@@ -705,6 +721,12 @@ export interface PaymentVoucher {
   accountCode: string; // الحساب المقابل (الصندوق / البنك)
   description: string;
   referenceInvoiceId?: string;
+  /** Server-verified receipt provenance; never a second payment on allocation. */
+  workshopOrderId?: string;
+  workshopAdvanceVersion?: 1;
+  workshopAdvanceAllocationId?: string;
+  workshopAdvanceAllocationProof?: string;
+  workshopAdvanceAppliedAt?: string;
   fxLinkedReceiptVersion?:1;
   fxLinkedPaymentVersion?:1;
   payableReliefBase?:number;

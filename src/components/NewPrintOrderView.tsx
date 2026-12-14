@@ -30,6 +30,7 @@ import { PrintJobOrder, PrintOrderStatus, InvoiceItem, LineAttachment } from '..
 import { isSquareMeterUnit } from '../utils/unitsOfMeasure';
 import { matchKeyboardShortcut } from '../utils/keyboardShortcuts';
 import { posSound } from '../utils/audio';
+import {secureLoginEnabled} from '../services/secureAuth';
 import { LineAttachmentsModal } from './pos/LineAttachmentsModal';
 import { QuickAddPartyModal } from './pos/QuickAddPartyModal';
 
@@ -664,8 +665,15 @@ export const NewPrintOrderView: React.FC<NewPrintOrderViewProps> = ({
     }
   };
 
+  // One in-flight durable action per form, including button, Ctrl+S and F9.
+  // A double click while IndexedDB is writing must not enqueue a second
+  // official printing job with a different UUID.
+  const printSaveInFlight=React.useRef(false);
   // Save the Print Order (Without any Cashier / Accounting / Inventory effect!)
-  const handleSaveOrder = (andPrint: boolean = false) => {
+  const handleSaveOrder = async (andPrint: boolean = false) => {
+    if(printSaveInFlight.current)return;
+    printSaveInFlight.current=true;
+    try{
     const validLines = tableLines.filter(l => l.itemName.trim());
     if (validLines.length === 0) {
       posSound.error();
@@ -707,7 +715,9 @@ export const NewPrintOrderView: React.FC<NewPrintOrderViewProps> = ({
     });
 
     // Create the PrintJobOrder with ZERO financial values:
-    const createdOrderId = createPrintOrder({
+    let createdOrderId:string;
+    try{
+      createdOrderId = await createPrintOrder({
       customerId: selectedCustomerId || (targetType === 'employee' ? 'emp-selected' : targetType === 'supplier' ? 'supp-selected' : 'cust-registered'),
       customerName: customerName.trim(),
       customerPhone: customerPhone.trim(),
@@ -728,7 +738,13 @@ export const NewPrintOrderView: React.FC<NewPrintOrderViewProps> = ({
       deliveryDate: deliveryDate || new Date().toISOString().split('T')[0],
       isExternalPrint: orderStatus === 'print_external',
       items: mappedItems
-    });
+      });
+    }catch(error){
+      posSound.error();
+      alert('لم يُحفظ أمر الطباعة في قاعدة الجهاز المحلية. بقيت المسودة محفوظة: '+
+        String(error instanceof Error?error.message:error));
+      return;
+    }
 
     try {
       localStorage.removeItem(PRINT_ORDER_DRAFT_KEY);
@@ -754,7 +770,8 @@ export const NewPrintOrderView: React.FC<NewPrintOrderViewProps> = ({
 
     const fullOrderObj: PrintJobOrder = {
       id: createdOrderId,
-      orderNumber: finalOrderNumber,
+      orderNumber: secureLoginEnabled()
+        ? 'TEMP-JOB-'+createdOrderId : finalOrderNumber,
       customerId: selectedCustomerId || 'cust-registered',
       customerName: customerName.trim(),
       customerPhone: customerPhone.trim(),
@@ -785,6 +802,9 @@ export const NewPrintOrderView: React.FC<NewPrintOrderViewProps> = ({
         onOrderCreated(createdOrderId);
       }
       handleNavigateBack();
+    }
+    }finally{
+      printSaveInFlight.current=false;
     }
   };
 
@@ -1606,6 +1626,11 @@ export const NewPrintOrderView: React.FC<NewPrintOrderViewProps> = ({
                 </div>
                 <div className="text-left font-mono">
                   <div className="text-sm font-black text-blue-700">{savedOrderData.orderNumber}</div>
+                  {savedOrderData.orderNumber.startsWith('TEMP-JOB-') && (
+                    <div className="text-[10px] font-semibold text-amber-700">
+                      رقم مؤقت محفوظ على الجهاز؛ الرقم الرسمي يُعتمد عند المزامنة مع السيرفر.
+                    </div>
+                  )}
                   <div className="text-[11px] text-slate-500">{savedOrderData.createdAt}</div>
                 </div>
               </div>

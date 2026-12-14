@@ -9,7 +9,7 @@ export function verifiedProductionProjection(invoice){
   return p;
  }catch(error){fail('PRODUCTION_POSTING_INVALID_EVIDENCE:'+error.message)}
 }
-export async function validateProductionSaleFromCatalog(client,workspace,command){
+export async function validateProductionSaleFromCatalog(client,workspace,command,authorizedInitialPostingId=null){
  if(!command.atomicInvoiceId)return;
  const invoice=command.changes.find(c=>c.entity==='invoices'&&c.id===command.atomicInvoiceId)?.value;
  if(!invoice?.isAccountingPosted)return;
@@ -20,7 +20,8 @@ export async function validateProductionSaleFromCatalog(client,workspace,command
  const materialIds=[...new Set(sold.flatMap(r=>(r.productionCostVersions||[]).flatMap(v=>v.components.map(c=>c.itemId))))].filter(id=>!ids.includes(id));
  const catalog=[...sold,...(materialIds.length?await fetch(materialIds):[])];
  let expected;
- try{expected=captureProductionSaleBasis(invoice.items,catalog,invoice.createdAt);}
+ try{expected=captureProductionSaleBasis(invoice.items,catalog,
+   authorizedInitialPostingId===invoice.id?invoice.postedAt:invoice.createdAt);}
  catch(e){fail('PRODUCTION_POSTING_CATALOG_REVIEW:'+e.message,409)}
  if(!sameProductionEvidence(expected,invoice.productionCostBasis))fail('PRODUCTION_POSTING_SNAPSHOT_MISMATCH_REFRESH_SALE',409);
 }

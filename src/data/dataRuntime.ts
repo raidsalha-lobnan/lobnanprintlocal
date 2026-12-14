@@ -4,6 +4,7 @@ import {LocalHttpSyncTransport} from '../sync-next/httpTransport';
 import {SyncCoordinator} from '../sync-next/coordinator';
 import {UnifiedRepository} from '../sync-next/repository';
 import {BusinessCommandBus} from '../business/businessCommandBus';
+import {CentralBusinessOperations} from '../business/centralBusinessOperations';
 import {secureLoginEnabled} from '../services/secureAuth';
 
 /**
@@ -24,5 +25,6 @@ export function createCanonicalDataRuntime(workspaceId:string){
   const repository=new UnifiedRepository(local,coordinator);
   // One command entry point, using the same durable repository and coordinator.
   const commandBus=new BusinessCommandBus(repository,secureLoginEnabled);
-  return {source,local,remote,coordinator,repository,commandBus};
+  const operations=new CentralBusinessOperations(workspaceId,remote,commandBus,repository);
+  return {source,local,remote,coordinator,repository,commandBus,operations};
 }

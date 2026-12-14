@@ -84,7 +84,7 @@ test('new stock item with opening quantity is queued atomically and auto-generat
  assert.match(section,/automaticallySuggested/);
  assert.match(section,/proposedAutoCode/);
  assert.match(section,/_serverAutoCode = true/);
- assert.match(section,/repo\.commit\(\[/);
+ assert.match(section,/queueCanonicalChanges\(\[/);
  assert.match(section,/entity: 'inventory', id, value: newItem/);
  assert.match(section,/entity: 'stockMovements', id: openingMovement.id/);
  assert.doesNotMatch(section,/addStockMovement\(/);
@@ -122,7 +122,10 @@ test('reconnection resets only transient network retry delays, not rejected acco
 });
 test('local revision enqueue does not trigger the hazardous unbootstrapped migration gate',()=>{
  const boot=readFileSync(new URL('../src/sync-next/boot.ts',import.meta.url),'utf8');
- assert.match(context,/await repo\.getLocalDb\(\)\.enqueue\(/);
+ assert.match(context,/await operations\.queuePostedInvoiceRevision\(/);
+ const center=readFileSync(new URL('../src/business/centralBusinessOperations.ts',import.meta.url),'utf8');
+ assert.match(center,/const command=await local\.enqueue\(\[/);
+ assert.match(center,/this\.repository\.requestSync\(\)/);
  assert.doesNotMatch(context,/setItem\('lobnan_postgres_reconciliation_required'/);
  assert.match(boot,/confirmedCursor/);
  assert.match(boot,/localStorage\.removeItem\('lobnan_postgres_reconciliation_required'\)/);

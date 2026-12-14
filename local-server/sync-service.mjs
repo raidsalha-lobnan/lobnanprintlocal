@@ -40,8 +40,42 @@ import {guardCashCustomerCreation} from './permanent-cash-parties.mjs';
 import {synchronizeAtomicSaleAccountCards} from './atomic-pos-account-cache.mjs';
 import {settleAtomicPosPaymentTreasuries} from './atomic-pos-treasury-settlement.mjs';
 import {forbidRetiredLegacyPrintResurrection} from './retired-legacy-print-guard.mjs';
+import {assertPrintOrderAccountingIsolation} from './print-order-accounting-guard.mjs';
+import {claimPrintOrderNumber} from './print-order-numbering.mjs';
 import {assertNoLegacyStockResurrection} from './legacy-stock-history-guard.mjs';
 function parseRows(rows) { return rows.map(r=>({key:r.entity+'\u001f'+r.record_id,entity:r.entity,id:r.record_id,version:Number(r.version),value:r.value})); }
+// Financial allocation is exclusively server-authorized and has NO new
+// journal, treasury, party, inventory or revenue effects. Only these precise
+// document links/settlement counters may change; an old device cannot forge
+// an identical-looking trusted command through public /push.
+const workshopAllocationFields={
+ vouchers:['referenceInvoiceId','workshopAdvanceAllocationId',
+   'workshopAdvanceAllocationProof','workshopAdvanceAppliedAt'],
+ printOrders:['associatedInvoiceId','workshopAdvanceAllocationId'],
+ invoices:['paidAmount','basePaidAmount','receiptVoucherTotalBase',
+   'remainingAmount','baseRemainingAmount','status','paymentStatus',
+   'workshopAdvanceVoucherId','workshopAdvanceAllocationId']
+};
+const verifiedWorkshopAllocationDelta=(entity,id,before,after,scope)=>{
+ if(!scope?.approved||!before||!after||typeof after!=='object')return false;
+ const expected={vouchers:scope.voucherId,printOrders:scope.orderId,
+  invoices:scope.invoiceId}[entity];
+ if(!expected||id!==expected||before.id!==id||after.id!==id)return false;
+ const strip=v=>Object.fromEntries(Object.entries(v).filter(
+  ([key])=>!workshopAllocationFields[entity].includes(key)));
+ if(!isDeepStrictEqual(strip(before),strip(after)))return false;
+ if(entity==='vouchers')return before.workshopAdvanceVersion===1&&
+   !before.referenceInvoiceId&&after.referenceInvoiceId===scope.invoiceId&&
+   after.workshopAdvanceAllocationId===scope.commandId&&
+   after.workshopAdvanceAllocationProof===scope.proof&&
+   typeof after.workshopAdvanceAppliedAt==='string';
+ if(entity==='printOrders')return !before.associatedInvoiceId&&
+   after.associatedInvoiceId===scope.invoiceId&&
+   after.workshopAdvanceAllocationId===scope.commandId;
+ return after.workshopAdvanceVoucherId===scope.voucherId&&
+   after.workshopAdvanceAllocationId===scope.commandId;
+};
+
 export class SyncService {
   constructor(pool) {this.pool=pool;}
   async withTx(fn, isolation='READ COMMITTED') {
@@ -108,9 +142,34 @@ export class SyncService {
     return this.withTx(client=>this.pushInTx(workspace,command,actorId,client));
   }
   // Internal only: must be called inside an open PostgreSQL transaction.
-  async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null,trustedCashierRevision=null,trustedMiniSale=false,trustedCashPartySeed=false) {
+  async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null,trustedCashierRevision=null,trustedMiniSale=false,trustedCashPartySeed=false,authorizedInitialPostingId=null,authorizedVoucherReversalId=null,
+    authorizedVoucherReversalInvoiceId=null,authorizedWorkshopAllocation=null) {
     validateCommand(command,workspace,trustedInvoiceDeletion);
-    validateAtomicInvoicePosting(command);
+    if(authorizedInitialPostingId!==null &&
+       (authorizedRevisionInvoiceId!==authorizedInitialPostingId||
+        command.atomicInvoiceId!==authorizedInitialPostingId))
+      throw new InputError('INVOICE_INITIAL_POSTING_SERVER_ONLY',403);
+    if(authorizedVoucherReversalInvoiceId!==null &&
+       (!authorizedVoucherReversalId||
+        !command.changes.some(c=>c.entity==='vouchers'&&
+          c.id===authorizedVoucherReversalId&&
+          c.value?.referenceInvoiceId===authorizedVoucherReversalInvoiceId&&
+          c.value?.status==='reversed'&&
+          c.value?.reversalCommandId===command.id)))
+      throw new InputError('VOUCHER_REVERSAL_LINKED_INVOICE_SERVER_ONLY',403);
+    if(authorizedWorkshopAllocation!==null){
+      const s=authorizedWorkshopAllocation;
+      const expected={vouchers:s.voucherId,printOrders:s.orderId,
+        invoices:s.invoiceId};
+      if(s.approved!==true||s.actorId!==actorId||s.commandId!==command.id||
+         !/^[a-f0-9]{64}$/.test(String(s.proof||''))||
+         command.changes.length!==3||
+         Object.keys(expected).some(entity=>!command.changes.some(
+           c=>c.entity===entity&&c.id===expected[entity]))||
+         command.changes.some(c=>expected[c.entity]!==c.id))
+        throw new InputError('WORKSHOP_ALLOCATION_TRUST_SCOPE_INVALID',403);
+    }
+    validateAtomicInvoicePosting(command,authorizedInitialPostingId);
     if(command.miniSaleSettlement===true&&trustedMiniSale!==true)throw new InputError('MINI_SALE_SETTLEMENT_REQUIRES_SERVER',403);
     const internalReceipt=c=>c?.entity==='vouchers'&&((trustedMiniSale===true&&command.miniSaleSettlement===true&&invoiceVoucherOrigin(c.value)==='sale'&&c.value.relatedDocId===command.atomicInvoiceId)||(authorizedRevisionInvoiceId&&invoiceVoucherOrigin(c.value)==='revision'&&c.value.relatedDocId===authorizedRevisionInvoiceId));
     if(command.changes.some(c=>c.entity==='chequeActions')&&
@@ -138,7 +197,7 @@ export class SyncService {
       // Legacy browser balance auto-reconciliation used to send ALL 71 party
       // snapshots as independent writes. Never let stale bulk snapshots replace
       // authoritative party balances, even if their versions still match.
-      await validateProductionSaleFromCatalog(client,workspace,command);
+      await validateProductionSaleFromCatalog(client,workspace,command,authorizedInitialPostingId);
       const expenseFinancial=await validateExpensePostingCommand(client,workspace,command,{trustedMiniPurchase:trustedMiniExpense,authorizedAccountTransferId});
       await validateTreasuryTransferCommand(client,workspace,command);
       await validatePartyOpeningCommand(client,workspace,command);
@@ -160,17 +219,57 @@ export class SyncService {
       const applied=[];
       const hasInventoryUpdate=command.changes.some(change=>change.entity==='inventory');
       const warehouses=hasInventoryUpdate?(await client.query(
-        "SELECT record_id AS id,value->>'name' AS name FROM sync_records WHERE workspace=$1 AND entity='warehouses'",
+        "SELECT record_id AS id,value->>'name' AS name,value->>'branchId' AS branch_id,value->>'status' AS status FROM sync_records WHERE workspace=$1 AND entity='warehouses' AND value IS NOT NULL",
         [workspace])).rows:[];
       const singleWarehouseId=warehouses.length===1?warehouses[0].id:null;
+      // This context exists ONLY for the server-validated transition of
+      // an already saved invoice. New POS sales retain their tested behavior.
+      const initialWarehouseDirectory=authorizedInitialPostingId!==null &&
+        authorizedInitialPostingId===command.atomicInvoiceId&&warehouses.length>1
+        ?warehouses.map(w=>({id:w.id,name:w.name,
+          branchId:w.branch_id,status:w.status})):null;
       for(const change of command.changes) {
         const previous=await client.query('SELECT version,value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',[workspace,change.entity,change.id]);
         const old=previous.rows[0]; const actual=old?Number(old.version):0;
+        const verifiedWorkshopAllocation=verifiedWorkshopAllocationDelta(
+          change.entity,change.id,old?.value,change.value,
+          authorizedWorkshopAllocation);
+        if(authorizedWorkshopAllocation&&!verifiedWorkshopAllocation)
+          throw new InputError('WORKSHOP_ALLOCATION_UNVERIFIED_CHANGE',403);
         if(change.entity==='journalEntries'&&old?.value?.referenceType==='cheque')
           throw new InputError('CHEQUE_JOURNAL_SERVER_ONLY',403);
+        if(change.entity==='journalEntries'&&change.value?.referenceType==='voucher_reversal'&&
+           (authorizedVoucherReversalId!==change.value.referenceId||
+            change.id!=='je-voucher-reversal-'+authorizedVoucherReversalId))
+          throw new InputError('VOUCHER_REVERSAL_JOURNAL_SERVER_ONLY',403);
         if(change.entity==='accounts'&&['1135','1136','1137','2185','2186'].includes(old?.value?.code))
           throw new InputError('CHEQUE_SUSPENSE_ACCOUNT_SERVER_ONLY',403);
         if(change.entity==='vouchers'){
+          // A print-order advance cannot be forged by a payment, an internal
+          // purchase/sale voucher or a later edit of an unrelated receipt.
+          const tagged=change.value?.workshopOrderId!==undefined||
+            change.value?.workshopAdvanceVersion!==undefined;
+          if(tagged&&(actual===0&&(change.value?.type!=='receipt'||
+             expenseFinancial||employeeFinancial||internalReceipt(change))||
+             actual>0&&old?.value?.workshopAdvanceVersion!==1))
+            throw new InputError('WORKSHOP_ADVANCE_RECEIPT_ORIGIN_INVALID',409);
+          // Preserve authenticated workshop-advance receipt provenance. A
+          // generic browser snapshot must not remove its link to the job.
+          if(actual>0&&old?.value?.workshopAdvanceVersion===1&&
+             !isDeepStrictEqual(old.value,change.value)&&
+             authorizedVoucherReversalId!==change.id&&
+             !verifiedWorkshopAllocation)
+            throw new InputError('WORKSHOP_ADVANCE_VOUCHER_IMMUTABLE',409);
+          // Committed voucher reversals are audit evidence. A generic sync
+          // snapshot must never fabricate or undo a server reversal marker.
+          if(actual>0&&old?.value?.reversalCommandId &&
+             !isDeepStrictEqual(old.value,change.value))
+            throw new InputError('REVERSED_VOUCHER_IMMUTABLE',409);
+          if(actual>0&&change.value?.reversalCommandId&&
+             (authorizedVoucherReversalId!==change.id||
+              change.value.reversalCommandId!==command.id||
+              change.value.status!=='reversed'))
+            throw new InputError('VOUCHER_REVERSAL_SERVER_ONLY',403);
           if(actual>0&&isInvoicePaymentEvidence(old?.value)&&!isDeepStrictEqual(old.value,change.value)&&!isTrustedDeletion(trustedInvoiceDeletion,change))throw new InputError('INVOICE_PAYMENT_EVIDENCE_REQUIRES_SOURCE_DOCUMENT',409);
           const origin=invoiceVoucherOrigin(change.value);
           if(actual>0&&origin&&!isInvoicePaymentEvidence(old?.value))throw new InputError('VOUCHER_ORIGIN_IMMUTABLE',409);
@@ -194,6 +293,29 @@ export class SyncService {
           throw new InputError('ACCOUNT_TRANSFER_JOURNAL_REQUIRES_ATOMIC_ENDPOINT',403);
         if(['journalEntries','printOrders','debtClearings'].includes(change.entity))
           await forbidRetiredLegacyPrintResurrection(client,workspace,change,authorizedAccountTransferId);
+        if(change.entity==='printOrders'){
+          assertPrintOrderAccountingIsolation(old?.value??null,change.value,
+            change.id,verifiedWorkshopAllocation?{
+              allowInvoiceLink:authorizedWorkshopAllocation}:undefined);
+          if(old?.value&&(change.value===null||
+             (change.value?.status==='cancelled'&&old.value.status!=='cancelled'))){
+            // A zero-amount workshop note may still have a separate verified
+            // advance receipt. Never erase or cancel its anchor before the
+            // advance is explicitly settled or reversed by a verified route.
+            const advances=await client.query(
+              "SELECT record_id FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND value->>'workshopOrderId'=$2 AND value IS NOT NULL LIMIT 1",
+              [workspace,change.id]);
+            if(advances.rows.length)
+              throw new InputError('WORKSHOP_ORDER_HAS_ADVANCE_REQUIRES_RECONCILIATION',409);
+          }
+          if(actual===0&&change.value){
+            const duplicate=await client.query(
+              "SELECT record_id FROM sync_records WHERE workspace=$1 AND entity='printOrders' AND value->>'orderNumber'=$2 AND record_id<>$3 LIMIT 1",
+              [workspace,change.value.orderNumber,change.id]);
+            if(duplicate.rows.length)
+              throw new InputError('PRINT_ORDER_NUMBER_CONFLICT_REVIEW_REQUIRED',409);
+          }
+        }
         if(!expenseFinancial&&['journalEntries','vouchers'].includes(change.entity)&&old?.value?.expensePostingVersion===1&&JSON.stringify(old.value)!==JSON.stringify(change.value))throw new InputError('EXPENSE_POSTING_EVIDENCE_IMMUTABLE',409);
         if(!expenseFinancial&&!employeeFinancial&&['journalEntries','vouchers'].includes(change.entity)&&old?.value?.employeePostingVersion===3&&JSON.stringify(old.value)!==JSON.stringify(change.value))
           throw new InputError('EMPLOYEE_POSTING_EVIDENCE_IMMUTABLE',409);
@@ -227,6 +349,13 @@ export class SyncService {
           if(change.entity==='expenses'&&Array.isArray(val.settlements)){const settlements=val.settlements.map(x=>expenseSerials.has(x.id)?{...x,voucherNumber:expenseSerials.get(x.id)}:x);const last=settlements.at(-1);val={...val,settlements,...(last&&expenseSerials.has(last.id)?{voucherNumber:last.voucherNumber}:{})};}
           if(change.entity==='treasuries'&&Array.isArray(val.transactions))val={...val,transactions:val.transactions.map(x=>expenseSerials.has(x.referenceId)?{...x,voucherNumber:expenseSerials.get(x.referenceId)}:x)};
         }
+        if(change.entity==='printOrders'&&actual===0&&val){
+          // The original offline ticket ID and sync fingerprint are preserved.
+          // Only PostgreSQL assigns the globally claimed JOB serial while
+          // holding the workspace lock. The resulting official number is
+          // delivered in the ordinary one-record event/receipt.
+          val=await claimPrintOrderNumber(client,workspace,change.id,val);
+        }
         val=applyPurchaseClaim(change,val,purchaseClaim);
         if(change.entity==="expenses"&&expenseClaim?.id===change.id&&val)val={...val,invoiceNumber:expenseClaim.number};
         if(change.entity==="expenses"&&expenseFinancial&&old?.value?.invoiceNumber&&val&&val.invoiceNumber===undefined)val={...val,invoiceNumber:old.value.invoiceNumber};
@@ -242,6 +371,22 @@ export class SyncService {
           if(priorChequeTransactions.some(t=>!proposedChequeTransactions.some(x=>x.id===t.id&&isDeepStrictEqual(x,t)))||
              proposedChequeTransactions.some(t=>!priorChequeTransactions.some(x=>x.id===t.id&&isDeepStrictEqual(x,t))))
             throw new InputError('CHEQUE_BANK_EVIDENCE_SERVER_ONLY',403);
+          // Once a receipt/payment reversal is approved, its treasury
+          // evidence must never be removed OR edited by another device's
+          // generic snapshot. The only permitted new reversal event is the
+          // exact server-derived document in this transaction.
+          const reversalBefore=(old?.value?.transactions||[]).filter(t=>
+            t.referenceType==='voucher_reversal');
+          const reversalAfter=(val?.transactions||[]).filter(t=>
+            t.referenceType==='voucher_reversal');
+          if(reversalBefore.some(t=>!reversalAfter.some(next=>
+               next.id===t.id&&isDeepStrictEqual(next,t))))
+            throw new InputError('VOUCHER_REVERSAL_TREASURY_HISTORY_IMMUTABLE',409);
+          if(reversalAfter.some(t=>
+            !reversalBefore.some(prior=>prior.id===t.id)&&
+            (authorizedVoucherReversalId!==t.referenceId||
+             t.id!=='tx-voucher-reversal-'+authorizedVoucherReversalId)))
+            throw new InputError('VOUCHER_REVERSAL_TREASURY_SERVER_ONLY',403);
           val=preserveConfirmedPurchaseTransactionNumbers(old?.value,val);
           const revisionBefore=(old?.value?.transactions||[]).filter(t=>t.cashierRevisionId);
           const revisionAfter=(val?.transactions||[]).filter(t=>t.cashierRevisionId);
@@ -260,14 +405,16 @@ export class SyncService {
           val={...val,purchaseInvoiceNumber:source.rows[0].value.invoiceNumber};
         }
         if(command.atomicInvoiceId && ['parties','inventory'].includes(change.entity))
-          val=authoritativeAtomicSaleEffect(command,change,old?.value||null);
+          val=authoritativeAtomicSaleEffect(command,change,old?.value||null,
+            initialWarehouseDirectory);
         if(command.atomicInvoiceId && change.entity==='stockMovements'){
           const itemId=String(change.value?.itemId||'');
           if(!itemId)throw new InputError('ATOMIC_POS_STOCK_ITEM_REQUIRED',422);
           const stock=await client.query(
             "SELECT value FROM sync_records WHERE workspace=$1 AND entity='inventory' AND record_id=$2",
             [workspace,itemId]);
-          val=authoritativeAtomicStockMovement(command,change,stock.rows[0]?.value||null);
+          val=authoritativeAtomicStockMovement(command,change,stock.rows[0]?.value||null,
+            initialWarehouseDirectory);
         }
         val=await validateProductionCatalogChange(client,workspace,change,old?.value,val);
         assertNoLegacyStockResurrection({
@@ -452,10 +599,14 @@ export class SyncService {
             if(official && val.invoiceNumber!==official) throw new InputError('OFFICIAL_NUMBER_IMMUTABLE');
             // Enforce immutable posted fields in the commit transaction too:
             // even trusted/internal writers cannot bypass the access-policy check.
-            if(authorizedRevisionInvoiceId===change.id && old?.value?.id===change.id &&
+            if((authorizedRevisionInvoiceId===change.id||
+                authorizedVoucherReversalInvoiceId===change.id||
+                (verifiedWorkshopAllocation&&change.entity==='invoices')) &&
+              old?.value?.id===change.id &&
               val?.invoiceNumber===old.value.invoiceNumber) {
               val={...val,id:old.value.id,invoiceNumber:old.value.invoiceNumber,
-                isOfficial:old.value.isOfficial===true,postedAt:old.value.postedAt};
+                isOfficial:old.value.isOfficial===true,
+                postedAt:authorizedInitialPostingId===change.id?val.postedAt:old.value.postedAt};
             } else val=preserveOfficialInvoiceFields(old?.value,val);
           }
         }
@@ -463,14 +614,15 @@ export class SyncService {
           if(val.voucherNumber==='AUTO-PAYMENT'&&command.changes.length!==1)throw new InputError('PAYMENT_SINGLE_DOCUMENT_REQUIRED',409);
           if(val.voucherNumber!=='AUTO-PAYMENT'&&(Number(val.discountAmount||0)!==0||Number(val.baseDiscountAmount||0)!==0))throw new InputError('PAYMENT_DISCOUNT_REQUIRES_ATOMIC_POSTING',409);
         }
-        if(change.entity==='vouchers'&&old?.value?.type==='payment'&&old.value.postingVersion===2&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_PAYMENT_REQUIRES_LEDGER_REVISION',409);
+        if(change.entity==='vouchers'&&old?.value?.type==='payment'&&old.value.postingVersion===2&&authorizedVoucherReversalId!==change.id&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_PAYMENT_REQUIRES_LEDGER_REVISION',409);
         if(change.entity==='vouchers' && old?.value?.type==='receipt' &&
           ['amount','baseAmount','discountAmount','baseDiscountAmount','currency','exchangeRate','partyId','subCustomerId','subCustomerName','treasuryAccountCode','accountCode','referenceInvoiceId','fxLinkedReceiptVersion','receivableReliefBase','fxRealizedAmount'].some(key=>
             JSON.stringify(old.value[key]??null)!==JSON.stringify(val?.[key]??null))){
           const posted=await client.query(
             "SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=$2 LIMIT 1",
             [workspace,change.id]);
-          if(posted.rows.length)throw new InputError('RECEIPT_FINANCIAL_AMEND_REQUIRES_SERVER_LEDGER_REVISION',409);
+          if(posted.rows.length&&!verifiedWorkshopAllocation)
+            throw new InputError('RECEIPT_FINANCIAL_AMEND_REQUIRES_SERVER_LEDGER_REVISION',409);
         }
         // Enforce selected CASH-#### on every newly posted financial document,
         // regardless of device/browser version. Cash is always CASH-1101;
@@ -495,7 +647,7 @@ export class SyncService {
       // Project the four (or more) GL account cards from authoritative posted
       // journal lines before recording the one atomic sync event.
       // This also repairs proven cached-account lag from earlier POS saves.
-      await synchronizeAtomicSaleAccountCards(client,workspace,command,applied,authorizedRevisionInvoiceId,trustedInvoiceDeletion?.posted===true,trustedInvoiceDeletion?.entity||'invoices',trustedCashierRevision);
+      await synchronizeAtomicSaleAccountCards(client,workspace,command,applied,authorizedRevisionInvoiceId,trustedInvoiceDeletion?.posted===true,trustedInvoiceDeletion?.entity||'invoices',trustedCashierRevision,authorizedInitialPostingId);
       // A POS journal that already debits 1101/1102 must also have matching
       // cash/bank treasury movement(s). No second revenue/receipt journal.
       await settleAtomicPosPaymentTreasuries(client,workspace,command,applied);

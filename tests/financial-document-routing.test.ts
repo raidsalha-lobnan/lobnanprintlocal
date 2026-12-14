@@ -26,7 +26,9 @@ test('expense form creates only one financial disbursement', () => {
   assert.match(expenses, /\baddExpense\(\{/);
   assert.doesNotMatch(expenses, /\bcreatePaymentVoucher\s*\(/);
   assert.match(context, /const addExpense:AccountingContextType\['addExpense'\]=async/);
-  assert.match(context, /await repo\.commit\(changes,expenseCommandId\(op\),undefined,expected\)/);
+  assert.match(context, /await queueCanonicalChanges\(changes,expenseCommandId\(op\),undefined,expected\)/);
+  const center=readFileSync('src/business/centralBusinessOperations.ts','utf8');
+  assert.match(center,/return this\.repository\.commit\(changes,commandId,atomicInvoiceId,expectedValues\)/);
   assert.match(server, /validateExpensePostingCommand\(client,workspace,command/);
 });
 

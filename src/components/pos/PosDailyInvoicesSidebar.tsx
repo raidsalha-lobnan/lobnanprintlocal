@@ -349,14 +349,15 @@ export const PosDailyInvoicesSidebar: React.FC<PosDailyInvoicesSidebarProps> = (
   ),[filteredInvoices,currentPage]);
 
   // Handle Changing Workflow Status
-  const handleChangeStatus = (inv: Invoice, newStatus: PosInvoiceWorkflowStatus) => {
+  const handleChangeStatus = async (inv: Invoice, newStatus: PosInvoiceWorkflowStatus) => {
     if(readOnlyMode)return;
     if(newStatus==='quotation'){
       alert('لا يمكن تحويل فاتورة محفوظة إلى عرض سعر من قائمة الحالات. أنشئ عرض سعر مستقلًا.');return;
     }
-    updateInvoice(inv.id, {
+    const saved=await updateInvoice(inv.id, {
       workflowStatus: newStatus
     });
+    if(!saved){posSound.error();return;}
     posSound.playSuccessBeep();
     setStatusChangingInvoice(null);
   };

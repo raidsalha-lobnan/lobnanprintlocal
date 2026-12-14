@@ -250,6 +250,9 @@ export const PrintOrdersView: React.FC = () => {
     if (!isSuperAdminOrMgr && !hasPermission('edit') && !hasPermission('view_invoices') && (inv.workflowStatus === 'delivered' || inv.status === 'delivered' || inv.workflowStatus === 'completed')) {
       return false;
     }
+    // Workshop visibility is presentation metadata, NOT an invoice delivery
+    // or payment-status mutation. A hidden invoice remains in the ledger.
+    if(inv.isWorkshopVisible===false)return false;
     const normalized = normalizeWorkflowStatus(inv.workflowStatus);
     // Strict requirement: Only show active work statuses (design, pending_approval, print_external, print_internal, ready)
     if (!normalized) return false;
@@ -304,18 +307,20 @@ export const PrintOrdersView: React.FC = () => {
     finishInvoicePrinting(inv.id);
   };
   
-  const handleDirectStatusChange = (invoice: Invoice, newStatus: PosInvoiceWorkflowStatus) => {
+  const handleDirectStatusChange = async (invoice: Invoice, newStatus: PosInvoiceWorkflowStatus) => {
     if (!canChangeStatus) {
       posSound.error();
       return;
     }
     posSound.click();
     const isDelivered = newStatus === 'delivered';
-    updateInvoice(
+    const saved=await updateInvoice(
       invoice.id,
-      { 
+      {
         workflowStatus: newStatus,
-        ...(isDelivered ? { status: 'delivered', deliveredAt: new Date().toISOString() } : {})
+        // The payment 'status' is immutable on approved invoices. Delivery
+        // is represented by workflowStatus, not a second accounting posting.
+        ...(isDelivered ? { deliveredAt: new Date().toISOString() } : {})
       },
       {
         notes: isDelivered
@@ -325,6 +330,7 @@ export const PrintOrdersView: React.FC = () => {
         userId: currentUser?.id
       }
     );
+    if(!saved)posSound.error();
   };
 
   // Helper to open status history modal
@@ -341,14 +347,15 @@ export const PrintOrdersView: React.FC = () => {
     }
   };
 
-  const handleDeleteSingle = (inv: Invoice) => {
+  const handleDeleteSingle = async (inv: Invoice) => {
     if (
       window.confirm(
-        `هل أنت متأكد من حذف أمر الطباعة/التشغيل رقم (${inv.invoiceNumber}) نهائياً؟\n\nتنبيه: سيتم إزالة أمر الشغيل فقط ولن يتم التأثير إطلاقاً على فواتير المبيعات المسجلة.`
+        `هل تريد إزالة أمر الطباعة/التشغيل رقم (${inv.invoiceNumber}) من قائمة الورشة؟\n\nسيبقى سجل الفاتورة وقيودها وأي مستندات مالية محفوظة، ولن يتغير وضع التسليم أو السداد بسبب الإخفاء.`
       )
     ) {
       posSound.click();
-      deletePrintOrder(inv.id);
+      const result=await deletePrintOrder(inv.id);
+      if(!result.success){alert(result.message||'لم يتم حفظ إزالة الأمر.');return;}
       setSelectedOrderIds((prev) => {
         const next = new Set(prev);
         next.delete(inv.id);
@@ -357,28 +364,36 @@ export const PrintOrdersView: React.FC = () => {
     }
   };
 
-  const handleDeleteSelected = () => {
+  const handleDeleteSelected = async () => {
     if (selectedOrderIds.size === 0) return;
     if (
       window.confirm(
-        `هل أنت متأكد من حذف ${selectedOrderIds.size} من أوامر الطباعة والتشغيل المحددة نهائياً؟\n\nتنبيه: لن يتم التأثير على أي فواتير مبيعات مسجلة حالياً.`
+        `هل تريد إزالة ${selectedOrderIds.size} من بطاقات الورشة المحددة؟\n\nلا يجوز حذف أي قيد محاسبي أو فاتورة مالية نتيجة إزالة بطاقة تشغيل.`
       )
     ) {
       posSound.click();
-      deleteMultiplePrintOrders(Array.from(selectedOrderIds));
+      const outcome=await deleteMultiplePrintOrders(Array.from(selectedOrderIds));
+      if(!outcome.success){
+        alert('تم حفظ '+outcome.count+' أمرًا محليًا، وتوقّف الإجراء قبل بقية الأوامر. راجع المزامنة أو صلاحيات الأمر المتعذر.');
+        return;
+      }
       setSelectedOrderIds(new Set());
     }
   };
 
-  const handleZeroAll = () => {
+  const handleZeroAll = async () => {
     if (workshopInvoices.length === 0 && printOrders.length === 0) {
       alert('لا توجد أوامر طباعة أو تشغيل لتصفيرها.');
       return;
     }
-    const confirmMsg = `تأكيد هام ومؤكد:\n\nهل أنت متأكد من تصفير وتطهير كافة أوامر الطباعة والتشغيل والورشة نهائياً؟\n\n- سيتم حذف وتصفير جميع أوامر الشغيل الحالية نهائياً وعدم استرجاعها.\n- نؤكد لك أنه لن يتم المساس أو التأثير على أي من فواتير المبيعات أو المبالغ الحسابية المسجلة إطلاقاً.`;
+    const confirmMsg = `تأكيد هام:\n\nهل تريد إزالة بطاقات أوامر الطباعة والتشغيل من قائمة الورشة؟\n\nفي وضع PostgreSQL المحمي، تظل الفواتير والقيود والمرفقات المالية محفوظة، وتُحفظ طلبات الإخفاء محلياً إلى حين المزامنة. قد تتطلب الأوامر المرتبطة بمبالغ مالية مراجعة مستقلة.`;
     if (window.confirm(confirmMsg)) {
       posSound.beep();
-      deleteAllPrintOrders();
+      const outcome=await deleteAllPrintOrders();
+      if(!outcome.success){
+        alert('لم يكتمل إخفاء أوامر التشغيل؛ تم حفظ '+outcome.count+' أمرًا محليًا فقط. راجع المزامنة.');
+        return;
+      }
       setSelectedOrderIds(new Set());
     }
   };

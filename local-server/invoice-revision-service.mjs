@@ -12,6 +12,7 @@ import {proveInvoiceOnlyPartyBalance} from './invoice-party-balance.mjs';
 import {buildVerifiedInvoiceDeletionPayments} from './invoice-deletion-payments.mjs';
 import {validateInvoiceCounterparty} from './invoice-counterparty.mjs';
 import {normalizeInvoicePaymentStatus} from './invoice-revision-tender-routing.mjs';
+import {buildVerifiedInitialInvoicePosting} from './initial-invoice-posting.mjs';
 
 /**
  * Authenticated server-side invoice correction. There are no client-provided
@@ -141,6 +142,25 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
    const command={id:request.commandId,workspaceId:workspace,changes:[{entity:'invoices',id:invoice.id,expectedVersion:actual,value:amended}]};
    const receipt=await service.pushInTx(workspace,command,actorId,client,invoice.id);
    await client.query('INSERT INTO sync_invoice_revision_requests(workspace,request_id,invoice_id,request_fingerprint,actor_id,receipt) VALUES($1,$2,$3,$4,$5,$6)',
+    [workspace,request.commandId,invoice.id,hash,actorId,JSON.stringify(receipt)]);
+   return receipt;
+  }
+  // An existing UNPOSTED invoice has no sales journal to reverse. Reuse the
+  // existing durable revision command ID; build a complete initial posting
+  // from PostgreSQL records in this SAME locked transaction, never a second
+  // invoice or an isolated React stock/ledger write.
+  if(!deleteConfirmed && invoice.isAccountingPosted===false &&
+     ['ready','delivered'].includes(proposed.workflowStatus) &&
+     proposed.workflowStatus!==invoice.workflowStatus){
+   const changes=await buildVerifiedInitialInvoicePosting(
+     client,workspace,invoice,proposed,actual,request.commandId,
+     actorId,access.profile?.fullName||access.profile?.username||actorId);
+   const command={id:request.commandId,workspaceId:workspace,
+     atomicInvoiceId:invoice.id,changes};
+   const receipt=await service.pushInTx(workspace,command,actorId,client,
+     invoice.id,false,null,null,null,false,false,invoice.id);
+   await client.query(
+    'INSERT INTO sync_invoice_revision_requests(workspace,request_id,invoice_id,request_fingerprint,actor_id,receipt) VALUES($1,$2,$3,$4,$5,$6)',
     [workspace,request.commandId,invoice.id,hash,actorId,JSON.stringify(receipt)]);
    return receipt;
   }

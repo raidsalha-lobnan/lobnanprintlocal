@@ -3,6 +3,7 @@ import {linkedReceiptAllocation} from './linked-receipt-fx.mjs';
 import {nativeBalances} from './treasury-currency-book.compiled.mjs';
 import {InputError} from './sync-domain.mjs';
 import {proveCustomerBalanceBeforeReceipt} from './verified-receipt-balance.mjs';
+import {verifyWorkshopAdvanceEvidence} from './workshop-advance-evidence.mjs';
 
 const round=(n)=>Math.round(n*100)/100;
 function cents(value,field){
@@ -56,6 +57,24 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
     voucher.partyType==='employee'||voucher.accountCode!=='1201'||
     voucher.relatedDocId||voucher.relatedDocType)
    throw new InputError('RECEIPT_ONLY_CUSTOMER_ON_ACCOUNT_USE_SETTLEMENT_FOR_INVOICE',422);
+ // A tagged standalone workshop advance must prove the exact saved workshop
+ // customer, original job identity and absence of legacy financial effects.
+ // This is a strict opt-in validation ONLY; ordinary receipts are unchanged.
+ const workshopTagged=voucher.workshopOrderId!==undefined||
+   voucher.workshopAdvanceVersion!==undefined;
+ if(workshopTagged){
+  const jobRows=await client.query(
+   "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='printOrders' AND record_id=$2 FOR UPDATE",
+   [workspace,voucher.workshopOrderId]);
+  verifyWorkshopAdvanceEvidence(voucher,jobRows.rows.length===1?jobRows.rows[0]:null);
+  // Until the original advance-to-invoice settlement/reversal contract exists,
+  // accept at most one tagged advance per workshop order. Historical vouchers,
+  // including reversed ones, require explicit review, never an inferred refund.
+  const prior=await client.query(
+   "SELECT record_id FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND record_id<>$3 AND value->>'workshopOrderId'=$2 AND value IS NOT NULL LIMIT 1",
+   [workspace,voucher.workshopOrderId,voucher.id]);
+  if(prior.rows.length)throw new InputError('WORKSHOP_ADVANCE_ALREADY_RECORDED_REVIEW_REQUIRED',409);
+ }
  const code=String(voucher.treasuryAccountCode||'');
  const cash=code==='CASH-1101';
  if(!/^CASH-\d{4,}$/.test(code)||
