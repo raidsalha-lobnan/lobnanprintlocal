@@ -13,6 +13,18 @@ const voids=new Set(['img','input','br','hr','col']);
 const svgNames={clippath:'clipPath',lineargradient:'linearGradient',radialgradient:'radialGradient'};
 const attrs=/^(?:id|class|style|dir|lang|role|title|alt|width|height|colspan|rowspan|span|type|value|checked|selected|disabled|readonly|hidden|name|xmlns|viewbox|preserveaspectratio|x|y|x1|y1|x2|y2|cx|cy|r|rx|ry|d|points|fill|fill-rule|fill-opacity|stroke|stroke-width|stroke-linecap|stroke-linejoin|stroke-opacity|opacity|transform|clip-path|offset|stop-color|stop-opacity|gradientunits|gradienttransform|font-size|text-anchor|dominant-baseline|data-[a-z0-9_-]+|aria-[a-z0-9_-]+)$/i;
 const esc=v=>String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+/**
+ * The shared GitHub Windows runner can be heavily loaded just after
+ * electron-builder finishes. Give only CDP's first Chrome handshake a
+ * longer bounded startup budget in CI. Keep production's normal 15-second
+ * failure detection and retain every real browser/PDF assertion.
+ */
+export function printCdpTimeoutMs(method,env=process.env){
+ if(method==='Page.printToPDF')return 60000;
+ if(method==='Runtime.evaluate')return 25000;
+ if(method==='Target.getTargets'&&env.GITHUB_ACTIONS==='true')return 45000;
+ return 15000;
+}
 const imageData=/^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=\r\n]+$/i;
 export function buildInertPrintHtml(payload){
  if(!payload||typeof payload.css!=='string'||payload.css.length>5_000_000||/<\/style/i.test(payload.css))throw Error('PRINT_CSS_INVALID');
@@ -106,7 +118,7 @@ export async function renderTrustedPrintHtml(html,{trustedScripts=false,waitForR
    if(failure)return Promise.reject(failure);
    return new Promise((resolve,reject)=>{
     const key=++id;
-    const timer=setTimeout(()=>{pending.delete(key);reject(Error('PRINT_CDP_TIMEOUT_'+method));},method==='Page.printToPDF'?60000:method==='Runtime.evaluate'?25000:15000);
+    const timer=setTimeout(()=>{pending.delete(key);reject(Error('PRINT_CDP_TIMEOUT_'+method));},printCdpTimeoutMs(method));
     pending.set(key,{resolve,reject,timer,method});
     child.stdio[3].write(JSON.stringify({id:key,method,params,...(sessionId?{sessionId}:{})})+'\0');
    });
