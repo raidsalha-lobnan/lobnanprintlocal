@@ -2870,9 +2870,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       handleClearInvoiceDirect(true);posSound.success();return true;
     }catch(error){alert('تعذر الحفظ: '+String(error));return false;}finally{posSaveUiInFlightRef.current=false;setIsPostingCloudInvoice(false);}
   };
-  // Native POS draft mode. All normal cashier Save/Print shortcuts save to
-  // the local durable Excel draft vault ONLY. A separate Approve control is
-  // required to invoke the atomic financial posting path.
+  // Explicit Save Draft/Skip stores only an unposted Excel draft. Ordinary
+  // cashier Save, Save+Print and payment shortcuts must post a REAL POS sale.
   const saveNativeExcelDraft=async():Promise<boolean>=>{
     if(!excelCashierOrigin)return false;
     if(excelCashierOrigin.committedInvoiceId){
@@ -2925,11 +2924,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       cashAmount?: number;
       bankAmount?: number;
       treasuryCode?: string;
-    },
-    approveExcelDraft=false
+    }
   ) => {
-    if(excelCashierOrigin&&!approveExcelDraft)
-      return saveNativeExcelDraft();
+    // Imported drafts use the SAME atomic invoice posting path as any new POS sale.
+    // The explicit Save Draft button alone invokes saveNativeExcelDraft().
     if(revisionTarget&&operation==='sale'){alert('وضع التعديل لا يسمح بحفظ فاتورة مبيعات جديدة.');return false;}
     if(operation!=='sale')return handleNonSaleSave(printMode,forcedPayment);
     if(pendingGalleryUploadsRef.current>0){
@@ -3450,10 +3448,6 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Direct Pay Cash (زر دفع وسداد الفاتورة نقداً بصندوق النقدية وحفظها)
   const handleQuickPayCash = (printMode: 'none' | 'prompt' | 'thermal-direct' | 'a4-direct' | 'a4-custom-direct' = 'none') => {
-    if(excelCashierOrigin){
-      alert('أنت في وضع مسودة: لا يتم تنفيذ دفع نقدي. استخدم حفظ المسودة أو زر الاعتماد الصريح.');
-      return;
-    }
     const validLines = tableLines.filter(
       l => (l.itemName && l.itemName.trim() !== '') || l.unitPrice > 0 || l.total > 0
     );
@@ -3488,10 +3482,6 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Direct Pay Visa / Card
   const handleQuickPayCard = (printMode: 'none' | 'prompt' | 'thermal-direct' | 'a4-direct' | 'a4-custom-direct' = 'prompt') => {
-    if(excelCashierOrigin){
-      alert('أنت في وضع مسودة: لا يتم تنفيذ دفع بنكي. استخدم حفظ المسودة أو زر الاعتماد الصريح.');
-      return;
-    }
     setPaymentMethod('card');
     const rate = numBankRate;
     const req = Number((calculatedTotalBase / rate).toFixed(2));
@@ -4617,7 +4607,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="font-bold text-amber-950">
               وضع مسودة Excel داخل الكاشير نفسه — {excelCashierOrigin.index+1} من {excelCashierOrigin.total}.
-              الحفظ لا ينشئ رقم فاتورة ولا قيودًا ولا حركات مخزون.
+              زر حفظ الكاشير ينشئ فاتورة مبيعات فعلية بقيودها وحركة مخزونها. للاحتفاظ دون اعتماد استخدم «حفظ مسودة والتالي».
               {excelCashierOrigin.committedInvoiceId&&' تم اعتماد الفاتورة، لكن إيصال المسودة يحتاج مراجعة؛ لا تكرر الاعتماد.'}
             </span>
             {excelCashierOrigin.sourceDescription&&(
@@ -4638,9 +4628,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
               className="rounded bg-emerald-700 px-3 py-1.5 font-bold text-white disabled:opacity-50"
               onClick={()=>{
                 if(!window.confirm('اعتماد هذه المسودة كفاتورة فعلية؟ سيتم إنشاء رقم فاتورة وقيد محاسبي وحركة مخزون بعد نجاح الحفظ.'))return;
-                void handleSaveInvoice('none',true,undefined,true);
+                void handleSaveInvoice('none',true);
               }}
-              title="وحده هذا الإجراء يعتمِد فاتورة مالية فعلية">
+              title="ينفذ اعتمادًا ماليًا فعليًا؛ زر حفظ الكاشير العادي يفعل الشيء نفسه">
               اعتماد الفاتورة
             </button>
             <button type="button" disabled={Boolean(excelCashierOrigin.committedInvoiceId)||isPostingCloudInvoice}
@@ -4659,6 +4649,19 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
             onClick={()=>setEditOpenRetry(v=>v+1)}
             className="shrink-0 rounded border border-amber-600 bg-white px-3 py-1.5 disabled:opacity-50">
             {editOpenStatus.loading?'جارٍ التحقق…':'إعادة التحقق وفتح النسخة المعتمدة'}
+          </button>
+          <button type="button" disabled={isPostingCloudInvoice}
+            onClick={()=>{
+              // Cancelling a pending read-only open never creates a financial entry.
+              currentEditingInvoiceIdRef.current=null;
+              lastLoadedInvoiceIdRef.current=null;
+              openedInvoiceSignatureRef.current=null;
+              setEditingPosInvoiceId(null);
+              setEditOpenStatus(null);
+              requestEditorFocus();
+            }}
+            className="shrink-0 rounded border border-slate-400 bg-white px-3 py-1.5">
+            إلغاء فتح الفاتورة والعودة للكتابة
           </button>
         </div>
       )}
