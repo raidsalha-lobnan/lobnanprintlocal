@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx';
 import { Invoice, InvoiceItem, PaymentMethod, Party, InventoryItem, TreasuryAccount, LineAttachment } from '../types';
 import { isSquareMeterUnit } from '../utils/unitsOfMeasure';
-import {splitWorkDescription,rankWorkNameCandidates,confidentlyMatched,uniqueCustomerSurnameMatch} from './smartExcelDraftParser';
+import {splitWorkDescription,rankWorkNameCandidates,confidentlyMatched,singleRelevantNameMatch,uniqueCustomerSurnameMatch} from './smartExcelDraftParser';
 
 export interface DraftInvoiceItem {
   id: string;
@@ -547,7 +547,8 @@ export function autoMatchDraftEntities(
     // An exact, unique registered surname (e.g. الشنطي -> عبد العزيز الشنطي)
     // is a provisional customer match, not proof for accounting posting.
     const surnameMatch=exact?undefined:uniqueCustomerSurnameMatch(rawCustTrim,availableCustomers);
-    const confirmed=exact||confidentlyMatched(rankedCustomers)||surnameMatch;
+    const confirmed=exact||confidentlyMatched(rankedCustomers)||
+      singleRelevantNameMatch(rawCustTrim,rankedCustomers)||surnameMatch;
     if(confirmed){
       const matched=availableCustomers.find(p=>p.id===confirmed.id);
       const parent=matched?.isSubCustomer&&matched.parentPartyId
@@ -593,7 +594,8 @@ export function autoMatchDraftEntities(
       // or matched against the whole free-text row.
       const ranked=rankWorkNameCandidates(item.itemName,inventory,3);
       const confident=confidentlyMatched(ranked);
-      const catalog=confident?inventory.find(p=>p.id===confident.id):undefined;
+      const selected=confident||singleRelevantNameMatch(item.itemName,ranked);
+      const catalog=selected?inventory.find(p=>p.id===selected.id):undefined;
       expandedItems.push({
         ...item,
         itemName:catalog?.name||item.itemName,
@@ -772,7 +774,8 @@ export function refreshExistingExcelDraftMatches(
     if(item.matchedInventoryId)return item;
     const ranked=rankWorkNameCandidates(item.itemName,inventory,4);
     const confident=confidentlyMatched(ranked);
-    const catalog=confident?inventory.find(i=>i.id===confident.id):undefined;
+    const selected=confident||singleRelevantNameMatch(item.itemName,ranked);
+    const catalog=selected?inventory.find(i=>i.id===selected.id):undefined;
     const candidates=ranked.map(p=>({id:p.id,name:p.name,score:p.score}));
     const warnings=catalog
       ?item.parseWarnings?.filter(w=>w!=='لم تُؤكد مطابقة بطاقة الصنف؛ راجع الاقتراحات')
