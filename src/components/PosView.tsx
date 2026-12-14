@@ -351,6 +351,7 @@ type ExcelCashierOrigin={
   sourceAmount?:number;
   originalCustomerName?:string;
   matchedPartyStatus?:string;
+  sourceDescription?:string;
   committedInvoiceId?:string;
 };
 interface PosFullDraftData {
@@ -4505,6 +4506,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     setExcelCashierOrigin({
       draftId:draft.id,index:Math.max(0,index),total:Math.max(1,total),
       sourceAmount:draft.sourceTotalAmount,
+      sourceDescription:draft.sourceDescription,
       originalCustomerName:draft.originalCustomerName||draft.customerName,
       matchedPartyStatus:draft.matchedPartyStatus
     });
@@ -4598,11 +4600,19 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       {excelCashierOrigin&&(
         <div role="status" data-excel-native-draft-mode="true"
           className="shrink-0 bg-amber-50 border-b border-amber-400 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-bold text-amber-950">
-            وضع مسودة Excel داخل الكاشير نفسه — {excelCashierOrigin.index+1} من {excelCashierOrigin.total}.
-            الحفظ لا ينشئ رقم فاتورة ولا قيودًا ولا حركات مخزون.
-            {excelCashierOrigin.committedInvoiceId&&' تم اعتماد الفاتورة، لكن إيصال المسودة يحتاج مراجعة؛ لا تكرر الاعتماد.'}
-          </span>
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="font-bold text-amber-950">
+              وضع مسودة Excel داخل الكاشير نفسه — {excelCashierOrigin.index+1} من {excelCashierOrigin.total}.
+              الحفظ لا ينشئ رقم فاتورة ولا قيودًا ولا حركات مخزون.
+              {excelCashierOrigin.committedInvoiceId&&' تم اعتماد الفاتورة، لكن إيصال المسودة يحتاج مراجعة؛ لا تكرر الاعتماد.'}
+            </span>
+            {excelCashierOrigin.sourceDescription&&(
+              <span className="max-w-[800px] truncate text-[11px] text-amber-900"
+                title={excelCashierOrigin.sourceDescription}>
+                بيان Excel الأصلي: {excelCashierOrigin.sourceDescription}
+              </span>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" disabled={Boolean(excelCashierOrigin.committedInvoiceId)||isPostingCloudInvoice}
               className="rounded bg-blue-700 px-3 py-1.5 font-bold text-white disabled:opacity-50"
