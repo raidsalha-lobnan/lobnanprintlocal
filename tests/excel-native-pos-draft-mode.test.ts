@@ -19,7 +19,7 @@ const source:MultiItemDraftInvoice={
   id:'excel-source-001',date:'2026-12-14',
   customerId:'customer-1',customerName:'عبد العزيز الشنطي',
   sourceDescription:'2 مقوى أي فور + 1 بوستر',sourceTotalAmount:100,
-  sourceOneDriveRowKey:'od:row001',sourceOneDriveFingerprint:'abc',
+  sourceOneDriveRowKey:'od:1111111111111111',sourceOneDriveFingerprint:'abc',
   originalCustomerName:'الشنطي',
   counterpartyType:'customer',
   paymentMethod:'credit',selected:false,isApproved:false,totalAmount:9,
@@ -36,7 +36,7 @@ function createVault(drafts:MultiItemDraftInvoice[]=[structuredClone(source)]){
   let snapshot:ExcelVaultSnapshot={
     schema:1,revision:5,drafts,
     ledger:cleanOneDriveRegistry({schema:1,rows:{
-      'od:row001':{rowKey:'od:row001',fingerprint:'abc',stage:'draft',updatedAt:1}
+      'od:1111111111111111':{rowKey:'od:1111111111111111',fingerprint:'abc',stage:'draft',updatedAt:1}
     }})
   };
   let writes=0;
@@ -125,8 +125,8 @@ test('saving and skipping in native POS edits only the Excel vault, preserving r
   assert.equal(state.snapshot.drafts[0].items[0].unitPrice,14);
   assert.equal(state.snapshot.drafts[0].totalAmount,37);
   assert.equal(state.snapshot.drafts[0].sourceTotalAmount,100);
-  assert.equal(state.snapshot.drafts[0].sourceOneDriveRowKey,'od:row001');
-  assert.equal(state.snapshot.ledger.rows['od:row001'].stage,'draft',
+  assert.equal(state.snapshot.drafts[0].sourceOneDriveRowKey,'od:1111111111111111');
+  assert.equal(state.snapshot.ledger.rows['od:1111111111111111'].stage,'draft',
     'there must be no financial post or converted receipt on Save Draft');
 });
 
@@ -138,8 +138,8 @@ test('repeated same native draft save is idempotent; approved receipts cannot be
   assert.equal(first.changed,true);
   assert.equal(second.changed,false);
   assert.equal(state.writes,1);
-  state.snapshot.ledger.rows['od:row001']={
-    rowKey:'od:row001',stage:'invoice_created',fingerprint:'abc',
+  state.snapshot.ledger.rows['od:1111111111111111']={
+    rowKey:'od:1111111111111111',stage:'invoice_created',fingerprint:'abc',
     invoiceId:'invoice-approved',updatedAt:2};
   await assert.rejects(saveExcelCashierDraft(source.id,info,state.vault),
     /EXCEL_POS_DRAFT_ALREADY_APPROVED/);
