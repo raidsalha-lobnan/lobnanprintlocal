@@ -78,3 +78,16 @@ test('treasury write paths wait for local outbox and never issue duplicate delet
  assert.match(ui,/await deleteTreasury\(t\.id\)/);
  assert.match(ui,/treasuryDeleteInFlightRef\.current=true/);
 });
+
+test('account-only profile changes cannot bypass the treasury mirror or ledger guards',()=>{
+ const source=context();
+ const from=source.indexOf('  const accountMasterWriteInFlight=');
+ const to=source.indexOf('  const addTreasury=',from);
+ assert.ok(from>=0&&to>from);
+ const section=source.slice(from,to);
+ assert.match(section,/ACCOUNT_FINANCIAL_FIELDS_REQUIRE_DOCUMENTED_POSTING/);
+ assert.match(section,/await queueCatalogBundle\('accounts',changes/);
+ assert.ok(section.indexOf("await queueCatalogBundle('accounts',changes")<section.indexOf('setAccounts(prev=>'));
+ assert.match(section,/entity:'treasuries'/);
+ assert.doesNotMatch(section,/persistLocalRecord\(|pushDeltaToServer\(|registerDeletedDoc\(|removeLocalRecord\(/);
+});

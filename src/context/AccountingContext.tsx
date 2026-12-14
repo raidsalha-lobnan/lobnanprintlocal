@@ -167,7 +167,7 @@ interface AccountingContextType {
   
   accounts: Account[];
   addAccount: (account: Omit<Account, 'balance'> & { initialBalance?: number }) => Promise<void>;
-  updateAccount: (code: string, updated: Partial<Account>) => void;
+  updateAccount: (code: string, updated: Partial<Account>) => Promise<void>;
   
   // Treasuries & Bank Apps (بند الخزنات والصناديق والتطبيقات البنكية)
   treasuries: Treasury[];
@@ -3962,10 +3962,53 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const addAccount=async(accountData:Omit<Account,'balance'>&{initialBalance?:number})=>{
     await commitFinancialOpening('account',{code:accountData.code.trim(),name:accountData.name.trim(),type:accountData.type,description:accountData.description},accountData.initialBalance??0);
   };
-  const updateAccount=(code:string,updated:Partial<Account>)=>{
-    if(updated.balance!==undefined||updated.code!==undefined||updated.type!==undefined)throw Error('ACCOUNT_BALANCE_REQUIRES_JOURNAL');
-    setAccounts(prev=>prev.map(a=>a.code===code?{...a,...updated}:a));
+  // Chart-of-accounts metadata changes are durable before UI success.
+  // Posting, account type, balance and identity are not editable here.
+  const accountMasterWriteInFlight=React.useRef(false);
+  const updateAccount:AccountingContextType['updateAccount']=async(code,updated)=>{
+    if(accountMasterWriteInFlight.current)throw Error('ACCOUNT_PROFILE_SAVE_IN_PROGRESS');
+    accountMasterWriteInFlight.current=true;
+    try{
+      const repo=unifiedRepoRef.current;
+      if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+      const allowed=new Set(['name','nameEn','description']);
+      if(Object.keys(updated).some(k=>!allowed.has(k)))
+        throw Error('ACCOUNT_FINANCIAL_FIELDS_REQUIRE_DOCUMENTED_POSTING');
+      const rows=await repo.getLocalDb().listVisibleGrouped(['accounts','treasuries']);
+      const matches=rows.accounts.filter(r=>r.value?.code===code);
+      if(matches.length!==1)throw Error('ACCOUNT_PROFILE_NOT_FOUND_OR_DUPLICATE');
+      const account=matches[0];
+      if(account.value?.isSystem)throw Error('SYSTEM_ACCOUNT_PROFILE_PROTECTED');
+      const old=account.value as unknown as Account;
+      const name=updated.name!==undefined?updated.name.trim():old.name;
+      if(!name)throw Error('ACCOUNT_NAME_REQUIRED');
+      const next:Account={...old,...updated,name,code:old.code,type:old.type,balance:old.balance};
+      const changes:ProposedChange[]=[{entity:'accounts',id:account.id,
+        value:sanitizeLocalAccountingRecord(next) as unknown as JsonObject}];
+      const expected=new Map<string,JsonObject|null>([
+        [recordKey('accounts',account.id),account.value]
+      ]);
+      let treasuryId:string|undefined,treasuryNext:Treasury|undefined;
+      if(name!==old.name){
+        const treasuryRows=rows.treasuries.filter(t=>t.value?.accountCode===code);
+        if(treasuryRows.length>1)throw Error('ACCOUNT_MULTIPLE_TREASURIES_LINKED');
+        const target=treasuryRows[0];
+        if(target){
+          treasuryId=target.id;
+          treasuryNext={...(target.value as unknown as Treasury),name};
+          changes.push({entity:'treasuries',id:target.id,
+            value:sanitizeLocalAccountingRecord(treasuryNext) as unknown as JsonObject});
+          expected.set(recordKey('treasuries',target.id),target.value);
+        }
+      }
+      await queueCatalogBundle('accounts',changes,
+        'account-profile-'+crypto.randomUUID(),expected);
+      setAccounts(prev=>prev.map(a=>a.code===code?next:a));
+      if(treasuryId&&treasuryNext)
+        setTreasuries(prev=>prev.map(t=>t.id===treasuryId?treasuryNext!:t));
+    }finally{accountMasterWriteInFlight.current=false;}
   };
+
   const addTreasury=async(treasuryData:Omit<Treasury,'id'|'createdAt'>,openingCurrency='ILS',openingRate=1):Promise<{success:boolean;treasury?:Treasury;message?:string}>=>{
     try{
       let accountCode=String(treasuryData.accountCode||'').trim();
