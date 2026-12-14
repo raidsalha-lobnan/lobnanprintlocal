@@ -11,6 +11,10 @@ export type SyncTrafficKind='head'|'pull'|'push'|'bootstrap'|
   'targetedRead'|'receiptCheck'|'other';
 export interface SyncTrafficCount {
  requests:number;
+ /** Existing HTTP transport requests by endpoint intent, not SQL query counts. */
+ readOnlyRequests:number;
+ writeIntentRequests:number;
+ unclassifiedRequests:number;
  successes:number;
  errors:number;
  uploadedJsonBytes:number;
@@ -32,7 +36,8 @@ const kinds:SyncTrafficKind[]=[
  'head','pull','push','bootstrap','targetedRead','receiptCheck','other'
 ];
 const empty=():SyncTrafficCount=>({
- requests:0,successes:0,errors:0,uploadedJsonBytes:0,downloadedJsonBytes:0,
+ requests:0,readOnlyRequests:0,writeIntentRequests:0,unclassifiedRequests:0,
+ successes:0,errors:0,uploadedJsonBytes:0,downloadedJsonBytes:0,
  reportedHttpBodyBytes:0,responsesWithHttpBodyLength:0,gzipResponses:0
 });
 const emptyBreakdown=():Record<SyncTrafficKind,SyncTrafficCount>=>
@@ -78,6 +83,9 @@ export function recordSyncTraffic(input:{
  const kind=syncTrafficKind(input.path),item=breakdown[kind];
  for(const count of [totals,item]){
   count.requests++;
+  if(kind==='push')count.writeIntentRequests++;
+  else if(kind==='other')count.unclassifiedRequests++;
+  else count.readOnlyRequests++;
   if(input.status>=200&&input.status<300)count.successes++;
   else count.errors++;
   count.uploadedJsonBytes+=uploaded;
