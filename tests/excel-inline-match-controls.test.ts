@@ -77,7 +77,7 @@ test('item search is inline, keyboard navigable and quantity is safe when dimens
   assert.match(view,/isCatalogPricedDraftItem\(it\)/);
   assert.doesNotMatch(view,/aria-label="مطابقة الصنف المقترحة"/);
   const pos=readFileSync(new URL('../src/components/PosView.tsx',import.meta.url),'utf8');
-  assert.match(pos,/const accountType=draft\.counterpartyType\|\|'customer'/);
+  assert.match(pos,/const targetType=draft\.counterpartyType\|\|'customer'/);
 });
 
 test('direct accounting posts the correct registered account type, never creates a phantom customer',()=>{
