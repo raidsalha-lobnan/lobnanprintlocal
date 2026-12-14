@@ -12,8 +12,8 @@ const round3=(value:number)=>Number(value.toFixed(3));
 /** Read only a SINGLE already-split work line. The source description's
  * physical dimensions are a print size, NOT inventory quantities.
  * If the source explicitly says cm/metres, convert to POS metres. If it
- * lacks a unit, display the plausible cm interpretation without silently
- * changing the original stock quantity; it needs an explicit confirmation. */
+ * lacks a unit, show the expected area quantity and amount in the DRAFT
+ * preview only; it must still be explicitly confirmed before posting. */
 export function planExcelDraftMeasurements(
   line:DraftInvoiceItem,
   catalog:Pick<InventoryItem,'unit'|'unitCalculationType'>
@@ -36,27 +36,36 @@ export function planExcelDraftMeasurements(
       measurementNeedsConfirmation:false,measurementsConfirmed:false};
   }
   if(!hasSize){
+    // A manually entered square-metre quantity is valid even without a
+    // print-size description; avoid warning for information not supplied.
     return {length:1,width:1,count,
       quantity:originalQuantity,
-      hasDimensions:false,dimensionsExpanded:true,
-      measurementNeedsConfirmation:true,measurementsConfirmed:false};
+      hasDimensions:false,dimensionsExpanded:false,
+      measurementNeedsConfirmation:false,measurementsConfirmed:false};
   }
   // Unicode word boundaries: /\\b/ is ASCII-oriented and would not
   // distinguish Arabic «اسم» from the standalone centimetre unit «سم».
   const explicitCm=/(?:^|[^\p{L}])(?:سم|سنتيمتر|سنتي\s*متر|cm)(?!\p{L})/iu.test(source);
   const explicitMetre=/(?:^|[^\p{L}])(?:متر|meters?|metres?|m)(?!\p{L})/iu.test(source);
   const trusted=explicitCm||explicitMetre;
-  const factor=explicitMetre&&!explicitCm?1:0.01;
+  // With no written unit, show a *provisional* interpretation in the draft:
+  // 150x300 is normally centimetres, while 1.5x3 is normally metres.
+  // This visual guess is NEVER an authorization for financial posting.
+  const factor=explicitMetre&&!explicitCm?1:
+    explicitCm?0.01:
+    Math.max(length,width)>10?0.01:1;
   const l=round3(length*factor),w=round3(width*factor);
   const measuredQty=round3(l*w*count);
   return {length:l,width:w,count,
-    quantity:trusted?measuredQty:originalQuantity,
+    // A user needs to see the preview quantity/amount even BEFORE confirming
+    // the physical unit. The guarded posting path checks both flags.
+    quantity:measuredQty,
     hasDimensions:trusted,dimensionsExpanded:true,
     measurementNeedsConfirmation:!trusted,measurementsConfirmed:trusted};
 }
 
-/** The operator confirms the SIZE UNIT as metres in the visible POS fields;
- * until then there is no area multiplication or financial posting. */
+/** The operator confirms the SIZE UNIT as metres in the visible draft fields;
+ * provisional area totals are never financial postings. */
 export function confirmExcelDraftAreaMeasurements(
   line:DraftInvoiceItem,
   catalog:Pick<InventoryItem,'unit'|'unitCalculationType'>
