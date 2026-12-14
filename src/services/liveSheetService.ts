@@ -834,6 +834,13 @@ export function priceExcelDraftFromCatalog(
   resolvePrice:(item:InventoryItem,customerId?:string)=>number
 ):MultiItemDraftInvoice{
   if(draft.isApproved)return draft;
+  // A draft with complex tax/charges/line discounts is priced in the native
+  // POS calculator only, to avoid replacing its exact visible total with an
+  // incomplete simplified formula during background catalog hydration.
+  if(Number(draft.additionalCharges||0)!==0||
+    (draft.taxEnabled&&Number(draft.taxRate||0)>0)||
+    draft.items.some(it=>Number(it.discount||0)!==0||Number(it.tax||0)!==0))
+    return draft;
   let changed=false;
   const customerId=(!draft.counterpartyType||draft.counterpartyType==='customer')
     ?draft.customerId:undefined;
