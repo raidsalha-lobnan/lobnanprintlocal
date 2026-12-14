@@ -35,10 +35,10 @@ export const InvoiceRevisionReviewModal:React.FC<Props>=({
       if(event.key==='Escape'){event.preventDefault();onClose();}
       // The dialog should retain keyboard focus until the operator closes it.
       if(event.key!=='Tab')return;
-      const focusable=Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(
+      const focusable=dialogRef.current?.querySelectorAll<HTMLElement>(
         'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"]), input:not([disabled]), select:not([disabled])'
-      )||[]);
-      if(!focusable.length)return;
+      );
+      if(!focusable?.length)return;
       const first=focusable[0],last=focusable[focusable.length-1];
       if(event.shiftKey&&document.activeElement===first){
         event.preventDefault();last.focus();
