@@ -196,7 +196,7 @@ export async function saveExcelCashierDraft(
 export async function acknowledgeExcelDraftCashierSale(
   draftId:string,invoiceId:string,
   vault:ExcelVault=createExcelDraftRepository()
-):Promise<{nextIndex:number;remaining:number}>{
+):Promise<{nextIndex:number;remaining:number;nextDraft:MultiItemDraftInvoice|null}>{
   if(!draftId||!invoiceId)throw Error('EXCEL_POS_ACK_MISSING_ID');
   const snapshot=await vault.load();
   if(!snapshot)throw Error('EXCEL_POS_VAULT_UNAVAILABLE');
@@ -206,7 +206,8 @@ export async function acknowledgeExcelDraftCashierSale(
     // durable ledger. Never remove another invoice's pending draft.
     if(Object.values(snapshot.ledger.rows).some(r=>
       r.stage==='invoice_created'&&r.invoiceId===invoiceId))
-      return {nextIndex:0,remaining:snapshot.drafts.length};
+      return {nextIndex:0,remaining:snapshot.drafts.length,
+        nextDraft:snapshot.drafts[0]||null};
     throw Error('EXCEL_POS_SOURCE_DRAFT_MISSING');
   }
   const draft=snapshot.drafts[index];
@@ -224,5 +225,6 @@ export async function acknowledgeExcelDraftCashierSale(
   try{
     localStorage.setItem('accounting_onedrive_rows_v1',JSON.stringify(ledger));
   }catch{/* Same as above. */}
-  return {nextIndex:Math.min(index,Math.max(0,drafts.length-1)),remaining:drafts.length};
+  const nextIndex=Math.min(index,Math.max(0,drafts.length-1));
+  return {nextIndex,remaining:drafts.length,nextDraft:drafts[nextIndex]||null};
 }
