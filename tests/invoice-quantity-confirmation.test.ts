@@ -82,7 +82,8 @@ test('only exact rejected revision is archived atomically after server proof; un
  }finally{await db.close();}
 });
 test('stale queue or dependent invoice must not be silently removed',async()=>{
- const db=new LocalSyncDb('quantity-unsafe-'+crypto.randomUUID());
+ const workspace='quantity-unsafe-'+crypto.randomUUID();
+ const db=new LocalSyncDb(workspace);
  await db.initializeAuthoritativeSnapshot([{
   key:'invoices\u001f'+original.id,entity:'invoices',id:original.id,
   version:1,value:original
@@ -92,8 +93,26 @@ test('stale queue or dependent invoice must not be silently removed',async()=>{
     'command-confirm-1178',undefined,1);
   await db.markError(command.id,'rejected','INVOICE_REVISION_BASELINE_NEEDS_RECONCILIATION');
   const snapshot=(await db.pending())[0];
-  await db.enqueue([{entity:'invoices',id:original.id,value:changed}],
-    'dependent-invoice-edit',undefined,1);
+  // The ordinary API blocks adding a dependent invoice revision at source.
+  // Simulate a legacy/corrupted outbox containing one anyway and assert
+  // that archive still refuses to lose any dependent command.
+  await assert.rejects(()=>db.enqueue([
+    {entity:'invoices',id:original.id,value:changed}
+  ],'dependent-invoice-edit',undefined,1),/INVOICE_HAS_PENDING_LOCAL_CHANGES_REVIEW_FIRST/);
+  const raw=await new Promise<IDBDatabase>((resolve,reject)=>{
+    const open=indexedDB.open('lobnan-offline-v1-'+workspace);
+    open.onsuccess=()=>resolve(open.result);
+    open.onerror=()=>reject(open.error);
+  });
+  await new Promise<void>((resolve,reject)=>{
+    const tx=raw.transaction('outbox','readwrite');
+    tx.objectStore('outbox').add({...snapshot,id:'dependent-invoice-edit',
+      status:'pending',createdAt:snapshot.createdAt+1});
+    tx.oncomplete=()=>resolve();
+    tx.onerror=()=>reject(tx.error);
+    tx.onabort=()=>reject(tx.error);
+  });
+  raw.close();
   await assert.rejects(()=>db.archiveConfirmedQuantityCorrection(snapshot,proof(snapshot)),
     /QUANTITY_DEPENDENT_INVOICE_COMMAND_REQUIRES_REVIEW/);
   assert.equal((await db.pending()).length,2);
