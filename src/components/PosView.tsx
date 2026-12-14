@@ -32,7 +32,7 @@ import {listCentralHeldInvoices,saveCentralHeldInvoice,deleteCentralHeldInvoice}
 import { DraftInvoicesQueueModal } from './pos/DraftInvoicesQueueModal';
 import { SheetInvoiceRow } from '../services/liveSheetService';
 import {excelDraftToCashierLines,acknowledgeExcelDraftCashierSale,saveExcelCashierDraft} from '../services/excelDraftCashierBridge';
-import {resolveRegisteredNameInput} from '../services/smartExcelDraftParser';
+import {resolveRegisteredNameInput,normalizeWorkName} from '../services/smartExcelDraftParser';
 import {writeExcelPreference} from '../services/excelStoragePreferences';
 import { onlineInvoicePostingService } from '../services/onlineInvoicePostingService';
 import { ItemSearchModal } from './pos/ItemSearchModal';
@@ -2414,6 +2414,20 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         const updated = { ...line, [field]: value };
         if(excelCashierOrigin&&field==='unitPrice')
           updated.excelPriceOrigin='manual';
+        if(excelCashierOrigin&&field==='itemName'&&line.inventoryItemId){
+          const linked=inventory.find(i=>i.id===line.inventoryItemId);
+          if(!linked||normalizeWorkName(String(value))!==normalizeWorkName(linked.name)){
+            // Deleting/replacing an item name must never silently retain the
+            // OLD inventory ID, barcode or customer-specific catalog price.
+            updated.inventoryItemId=undefined;
+            updated.itemCode='';
+            updated.barcode='';
+            if(updated.excelPriceOrigin==='catalog'){
+              updated.unitPrice=0;
+              updated.total=0;
+            }
+          }
+        }
 
         // عند تعديل الوحدة: إذا كانت ليست متر مربع فتلقائياً تلغى وتغلق الأبعاد
         if (field === 'unit') {
