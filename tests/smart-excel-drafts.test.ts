@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {
   splitWorkDescription,rankWorkNameCandidates,confidentlyMatched,normalizeWorkName,uniqueCustomerSurnameMatch
 } from '../src/services/smartExcelDraftParser';
 import {
-  parseRawTableToDraftRows,convertSingleRowsToMultiDrafts
+  parseRawTableToDraftRows,convertSingleRowsToMultiDrafts,refreshExistingExcelDraftMatches
 } from '../src/services/liveSheetService';
 import type {InventoryItem,Party} from '../src/types';
 
@@ -168,4 +169,63 @@ test('imported catalog suggestions do not overwrite the supplied Excel price',()
   assert.equal(draft.items[0].matchedInventoryId,'a4');
   assert.equal(draft.items[0].unitPrice,18);
   assert.equal(draft.totalAmount,18);
+});
+
+test('re-matching a saved Excel draft fills links but preserves manually edited financial lines',()=>{
+  const rows=parseRawTableToDraftRows([
+    ['الزبون','البيان','الإجمالي'],
+    ['الشنطي','1 مقوى أي فور + 2 بوستر 70*100',250]
+  ]);
+  const old=convertSingleRowsToMultiDrafts(rows,false,[],[],[])[0];
+  const edited={
+    ...old,totalAmount:250,
+    items:old.items.map((it,index)=>index===0?
+      {...it,quantity:1,count:1,unitPrice:90,totalAmount:90}:
+      {...it,matchedInventoryId:'poster-manual',matchedInventoryName:'بوستر خاص',
+        itemName:'بوستر خاص',itemCode:'POST-MAN',unitPrice:80,totalAmount:160})
+  };
+  const result=refreshExistingExcelDraftMatches(edited,[
+    {id:'cust-shanti',name:'عبد العزيز الشنطي',type:'customer'} as Party
+  ],[
+    {id:'a4',name:'مقوى A4',sellingPrice:900,unit:'قطعة',code:'A4'} as InventoryItem,
+    {id:'poster-catalog',name:'بوستر',sellingPrice:100,unit:'قطعة',code:'POST'} as InventoryItem
+  ]);
+  assert.equal(result.customerId,'cust-shanti');
+  assert.equal(result.matchedPartyStatus,'fuzzy');
+  assert.equal(result.items[0].matchedInventoryId,'a4');
+  assert.equal(result.items[1].matchedInventoryId,'poster-manual');
+  assert.equal(result.items[1].itemCode,'POST-MAN');
+  assert.deepEqual(result.items.map(it=>[it.quantity,it.unitPrice,it.totalAmount]),
+    [[1,90,90],[2,80,160]]);
+  assert.equal(result.totalAmount,250);
+  assert.equal(result.sourceTotalAmount,250);
+  assert.equal(result.sourceDescription,old.sourceDescription);
+});
+
+test('re-matching keeps ambiguous names unlinked and non-Excel drafts untouched',()=>{
+  const rows=parseRawTableToDraftRows([
+    ['الزبون','البيان'],
+    ['الشنطي','1 مقوى أي فور']
+  ]);
+  const old=convertSingleRowsToMultiDrafts(rows,false,[],[],[])[0];
+  const ambiguous=refreshExistingExcelDraftMatches(old,[
+    {id:'p1',name:'عبد العزيز الشنطي',type:'customer'} as Party,
+    {id:'p2',name:'محمد الشنطي',type:'customer'} as Party
+  ],[
+    {id:'i1',name:'مقوى أي فور',unit:'قطعة'} as InventoryItem,
+    {id:'i2',name:'مقوى A4',unit:'قطعة'} as InventoryItem
+  ]);
+  assert.equal(ambiguous.customerId,undefined);
+  assert.equal(ambiguous.items[0].matchedInventoryId,undefined);
+  assert.equal(ambiguous.items[0].catalogCandidates?.length,2);
+  const noExcel={...old,sourceDescription:undefined};
+  assert.equal(refreshExistingExcelDraftMatches(noExcel,[],[]),noExcel);
+});
+
+test('Excel UI exposes a reference-only re-match action and confirms surname before posting',()=>{
+  const source=readFileSync(new URL('../src/components/ExcelOneDriveDraftsView.tsx',import.meta.url),'utf8');
+  assert.match(source,/refreshExistingExcelDraftMatches\(current,parties,inventory\)/);
+  assert.match(source,/مطابقة ذكية مجددًا/);
+  assert.match(source,/draft\.matchedPartyStatus==='fuzzy'/);
+  assert.match(source,/تأكيد مطابقة الزبون قبل اعتماد الفاتورة/);
 });
