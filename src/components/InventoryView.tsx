@@ -1250,7 +1250,8 @@ export const InventoryView: React.FC = () => {
                 <span>{editingItem ? 'تعديل بيانات الصنف' : 'إضافة صنف أو خامة جديدة مع تكويد تسلسلي'}</span>
               </h3>
               <button
-                onClick={() => setShowAddModal(false)}
+                onClick={() => {if(!itemSaveInFlight.current)setShowAddModal(false);}}
+                disabled={savingItem}
                 className="text-slate-400 hover:text-slate-600 text-base cursor-pointer px-1"
               >
                 &times;
@@ -1925,7 +1926,8 @@ export const InventoryView: React.FC = () => {
               <div className="pt-2.5 border-t border-slate-200 flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowAddModal(false)}
+                  onClick={() => {if(!itemSaveInFlight.current)setShowAddModal(false);}}
+                  disabled={savingItem}
                   className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-xs cursor-pointer"
                 >
                   إلغاء
