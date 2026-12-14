@@ -27,7 +27,9 @@ export function buildManualJournalPosting(rows,request){
     !Number.isFinite(Date.parse(request.date))||
     new Date(request.date).toISOString().slice(0,10)!==request.date||
     typeof request.now!=='string'||!Number.isFinite(Date.parse(request.now))||
-    request.date>request.now.slice(0,10)||
+    // UTC differs from the operator's local date by as much as 14 hours.
+    // Do not reject an otherwise valid local entry near midnight.
+    Date.parse(request.date)>Date.parse(request.now)+14*60*60*1000||
     typeof request.description!=='string'||!request.description.trim()||
     request.description.length>500||
     !Array.isArray(request.lines)||request.lines.length<2||request.lines.length>50)

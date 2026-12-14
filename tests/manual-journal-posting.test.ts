@@ -80,3 +80,13 @@ test('manual journal UI and context wait for local save before publishing projec
  assert.match(ui,/manualEntryInFlight\.current=true/);
  assert.match(ui,/حفظ القيد محليًا للمزامنة/);
 });
+
+test('manual journal accepts a valid next local date across the UTC midnight boundary',()=>{
+ const r=request();
+ r.now='2026-12-14T22:30:00.000Z';
+ r.date='2026-12-15';
+ assert.equal(buildManualJournalPosting({accounts:accounts(),journalEntries:[]},r).length,3);
+ r.date='2026-12-17';
+ assert.throws(()=>buildManualJournalPosting({accounts:accounts(),journalEntries:[]},r),
+   /MANUAL_JOURNAL_INVALID_REQUEST/);
+});
