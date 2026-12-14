@@ -830,6 +830,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   const handleImportGrid = async (parsedRows:SheetInvoiceRow[],source:string):Promise<string> => {
     if(!vaultReady||vaultProblem)throw Error('مخزن المسودات الآمن غير جاهز.');
     if(!parsedRows.length)throw Error('لا توجد بيانات صالحة للتحويل.');
+    const existingIds=new Set(currentDraftsRef.current.map(d=>d.id));
     const merged=mergeOneDriveDraftRows({
       fileId:'clipboard-grid:'+source,
       fileEtag:'manual',
@@ -844,8 +845,18 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     currentDraftsRef.current=merged.drafts;
     setDraftInvoices(merged.drafts);
     if(merged.added>0){
-      setActiveDraftIndex(0);
-      setViewMode('dedicated_invoice');
+      const index=merged.drafts.findIndex(d=>!existingIds.has(d.id));
+      const first=merged.drafts[index];
+      if(first&&hasPermission('view_pos')){
+        // The durable snapshot is committed before native POS navigation.
+        // Opening or editing this draft cannot approve/number it.
+        requestCashier({operation:'sale',excelDraft:first,
+          excelDraftIndex:index,excelDraftTotal:merged.drafts.length},
+          setActiveTab,true);
+      }else{
+        setActiveDraftIndex(index<0?0:index);
+        setViewMode('dedicated_invoice');
+      }
     }
     window.dispatchEvent(new CustomEvent('accounting_drafts_updated'));
     return 'تم حفظ '+merged.added+' مسودة جديدة؛ '+merged.unchanged+
