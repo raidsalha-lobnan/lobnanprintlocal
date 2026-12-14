@@ -47,7 +47,8 @@ test('on-demand invoice audit uses a single read-only transaction, no financial 
  assert.equal(report?.status,'historical_baseline_needs_review');
  assert.ok(report?.reason);
  assert.deepEqual(f.commands.map(cmd=>cmd.sql.trim().split(/\s+/)[0]),
-   ['BEGIN','SELECT','SELECT','SELECT','COMMIT']);
+   ['BEGIN','SELECT','SELECT','SELECT','SELECT','COMMIT']);
+ assert.equal(f.commands[4].values?.[1],invoice.customerId);
  assert.equal(f.commands[1].values?.[1],invoiceId);
  assert.equal(f.commands[2].values?.[1],invoiceId);
  assert.equal(f.commands[3].values?.[3],invoiceId);
