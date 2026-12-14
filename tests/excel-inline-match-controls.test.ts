@@ -74,7 +74,7 @@ test('item search is inline, keyboard navigable and quantity is safe when dimens
   assert.match(view,/handleToggleDraftDimensions\(currentDraft\.id,item\)/);
   assert.match(view,/handleToggleDraftDimensions\(draft\.id,item\)/);
   assert.match(view,/const isDim=isAreaUnit&&merged\.hasDimensions===true/);
-  assert.match(view,/if\(!d\.sourceDescription&&!it\.parsedFromDescription&&/);
+  assert.match(view,/isCatalogPricedDraftItem\(it\)/);
   assert.doesNotMatch(view,/aria-label="مطابقة الصنف المقترحة"/);
   const pos=readFileSync(new URL('../src/components/PosView.tsx',import.meta.url),'utf8');
   assert.match(pos,/const accountType=draft\.counterpartyType\|\|'customer'/);
