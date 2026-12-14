@@ -38,6 +38,13 @@ const STORAGE_KEY_AUDIT = 'lobnan_accounting_sync_audit_logs_v1';
 const STORAGE_KEY_ISSUES = 'lobnan_accounting_sync_connection_issues_v1';
 const MAX_LOG_COUNT = 300;
 
+const localAuditListeners=new Set<()=>void>();
+function notifyLocalAuditChange(){
+  for(const listener of localAuditListeners){
+    try{listener();}catch{/* A display subscriber must never fail a saved audit record. */}
+  }
+}
+
 const SYNC_COMMAND_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
 /** Older audit entries include the command UUID after the Arabic word "العملية".
@@ -92,6 +99,22 @@ export const ENTITY_ARABIC_NAMES: Record<string, string> = {
 };
 
 export const syncAuditService = {
+  /** Passive, local event-based updates for diagnostic screens.
+   * No second SyncCoordinator, polling timer, remote listener or financial
+   * acknowledgement is created by this subscription.
+   */
+  subscribe:(listener:()=>void):(()=>void)=>{
+    localAuditListeners.add(listener);
+    const onStorage=(event:StorageEvent)=>{
+      if(event.key===STORAGE_KEY_AUDIT||event.key===STORAGE_KEY_ISSUES)
+        listener();
+    };
+    if(typeof window!=='undefined')window.addEventListener('storage',onStorage);
+    return ()=>{
+      localAuditListeners.delete(listener);
+      if(typeof window!=='undefined')window.removeEventListener('storage',onStorage);
+    };
+  },
   // Get all recorded sync logs
   // This browser history must never infer server acknowledgement from a local
   // counter reaching zero: rejected/conflicted commands may still exist.
@@ -149,6 +172,7 @@ export const syncAuditService = {
       const existing = syncAuditService.getAuditLogs();
       const updated = [newEntry, ...existing].slice(0, MAX_LOG_COUNT);
       localStorage.setItem(STORAGE_KEY_AUDIT, JSON.stringify(updated));
+      notifyLocalAuditChange();
 
       // Local audit history; server acknowledgements are authoritative.
     } catch {}
@@ -207,6 +231,7 @@ export const syncAuditService = {
       const existing = syncAuditService.getConnectionIssues();
       const updated = [newIssue, ...existing].slice(0, MAX_LOG_COUNT);
       localStorage.setItem(STORAGE_KEY_ISSUES, JSON.stringify(updated));
+      notifyLocalAuditChange();
 
       // Connection issues are stored locally until confirmed by the server.
     } catch {}
@@ -235,6 +260,7 @@ export const syncAuditService = {
   clearAuditLogs: () => {
     try {
       localStorage.removeItem(STORAGE_KEY_AUDIT);
+      notifyLocalAuditChange();
     } catch {}
   },
 
@@ -242,6 +268,7 @@ export const syncAuditService = {
   clearConnectionIssues: () => {
     try {
       localStorage.removeItem(STORAGE_KEY_ISSUES);
+      notifyLocalAuditChange();
     } catch {}
   },
 
