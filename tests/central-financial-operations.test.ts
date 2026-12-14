@@ -252,7 +252,7 @@ test('architecture: secure invoice workflow and all voucher commands have exactl
   const center=read('src/business/centralBusinessOperations.ts');
   assert.equal((runtime.match(/new LocalHttpSyncTransport\(/g)||[]).length,1);
   assert.equal((runtime.match(/new CentralBusinessOperations\(/g)||[]).length,1);
-  assert.match(boot,/return \{repository,commandBus,operations,coordinator,local,stop/);
+  assert.match(boot,/return \{repository,commandBus,operations,coordinator,local,remote,stop/);
   assert.doesNotMatch(context,/new LocalHttpSyncTransport\(/);
   assert.doesNotMatch(context,/getLocalSyncConfig\(/);
   assert.match(context,/operations\.queuePostedInvoiceRevision\(/);
