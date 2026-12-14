@@ -180,6 +180,8 @@ export interface PosTableLine {
   excelSourceItemId?:string;
   /** Protect explicit source/manual prices when a customer changes. */
   excelPriceOrigin?:'excel'|'catalog'|'manual';
+  /** Imported area size without verified physical units: never post it as a plain piece count. */
+  excelMeasurementNeedsConfirmation?:boolean;
 }
 
 const generateUniqueLineId = () => `line-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
@@ -3131,8 +3133,15 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     }
 
     if(excelCashierOrigin){
-      if(!selectedCustomerId||!customers.some(c=>c.id===selectedCustomerId)){
-        alert('هذه مسودة Excel؛ يجب أن تختار حساب زبون مسجّل في خانة الاسم قبل الاعتماد.');
+      if(!selectedCustomerId||!selectedTarget){
+        alert('هذه مسودة Excel؛ يجب اختيار حساب مسجّل صحيح من نوع الطرف المحدد قبل الاعتماد.');
+        return false;
+      }
+      const unconfirmedArea=activeLines.find(line=>line.excelMeasurementNeedsConfirmation &&
+        isSquareMeterUnit(line.unit,inventory.find(i=>i.id===line.inventoryItemId)?.unitCalculationType));
+      if(unconfirmedArea){
+        alert('المقاس المساحي للبند «'+unconfirmedArea.itemName+'» غير مؤكد بوحدة متر مربع. افتح المسودة وأكّد الطول والعرض بالمتر والعدد قبل إنشاء فاتورة أو حركة مخزون.');
+        setActiveRowId(unconfirmedArea.id);
         return false;
       }
       if(excelCashierOrigin.matchedPartyStatus==='fuzzy' &&
