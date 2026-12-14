@@ -24,7 +24,6 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
   const [rolesEdited,setRolesEdited]=useState(false);
   const [firstRowHasHeaders,setFirstRowHasHeaders]=useState(false);
   const [busy,setBusy]=useState(false);
-  const [batchSerial,setBatchSerial]=useState(0);
   const [notice,setNotice]=useState<Notice|null>(null);
   const [virtualStart,setVirtualStart]=useState(0);
   const scroller=useRef<HTMLDivElement>(null);
@@ -117,7 +116,6 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
         ?source.trim()+' · دفعة مستقلة '+new Date().toISOString()+' '+crypto.randomUUID()
         :source.trim();
       const outcome=await onImport(rows,importSource);
-      if(freshBatch)setBatchSerial(n=>n+1);
       setNotice({kind:'success',text:outcome});
     }catch(err){
       setNotice({kind:'error',text:String(err instanceof Error?err.message:err)});
