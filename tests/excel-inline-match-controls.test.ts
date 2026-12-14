@@ -68,7 +68,7 @@ test('draft customer search is editable with code badge and per-draft type selec
 
 test('item search is inline, keyboard navigable and quantity is safe when dimensions expand',()=>{
   const view=readFileSync(new URL('../src/components/ExcelOneDriveDraftsView.tsx',import.meta.url),'utf8');
-  assert.match(view,/resolveRegisteredNameInput\(val,inventory\)/);
+  assert.match(view,/onUpdateItem\(draftId, itemId, \{ itemName: val \}\)/);
   assert.match(view,/onKeyDown=\{e=>\{/);
   assert.match(view,/matchedInventoryId=\{item\.matchedInventoryId\}/);
   assert.match(view,/handleToggleDraftDimensions\(currentDraft\.id,item\)/);
