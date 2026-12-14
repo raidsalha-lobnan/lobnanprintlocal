@@ -1,6 +1,6 @@
 import React from 'react';
 import {useAccounting} from '../context/AccountingContext';
-import {authHeaders,publicSyncApiUrl,secureLoginEnabled} from '../services/secureAuth';
+import {authHeaders,publicSyncApiUrl,secureLoginEnabled,getCurrentSessionActorId} from '../services/secureAuth';
 import type {SyncCommand} from '../sync-next/types';
 import {previewConfirmedQuantities,isVerifiedQuantityConfirmationReceipt}
   from '../sync-next/quantityConfirmationProof';
@@ -29,6 +29,9 @@ export const InvoiceQuantityConfirmationPanel:React.FC<Props>=({cmd,onResolved})
         .find(row=>row.id===cmd.id);
       if(!saved||JSON.stringify(saved)!==JSON.stringify(cmd))
         throw Error('تغيرت العملية المحلية. أغلق النافذة وأعد فتحها قبل التأكيد.');
+      if(!saved.actorId||saved.actorId!==getCurrentSessionActorId())
+        throw Error('تأكيد هذه الفاتورة متاح فقط للمستخدم الذي أنشأ التعديل المحلي. لم يُرسل أي تصحيح.');
+
       const api=publicSyncApiUrl();
       const response=await fetch(api+'/api/v1/invoices/confirm-quantities',{
         method:'POST',cache:'no-store',
