@@ -6,7 +6,8 @@ import {
   type GridField, type GridFieldMapping, type GridCellValues
 } from '../services/excelGridImport';
 
-type GridProps={onImport:(rows:SheetInvoiceRow[],source:string)=>Promise<string>;disabled?:boolean};
+export type ExcelGridReviewMode='cashier'|'separate';
+type GridProps={onImport:(rows:SheetInvoiceRow[],source:string,mode:ExcelGridReviewMode)=>Promise<string>;disabled?:boolean};
 type Notice={kind:'success'|'error'|'info';text:string};
 const INITIAL_ROWS=30,INITIAL_COLS=12,ROW_HEIGHT=29,VISIBLE_ROWS=52;
 function columnName(index:number):string{
@@ -104,7 +105,7 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
     });
     setNotice(null);
   };
-  const convert=async()=>{
+  const convert=async(mode:ExcelGridReviewMode)=>{
     if(busy)return;
     if(disabled){setNotice({kind:'error',text:'مخزن المسودات غير جاهز للحفظ. راجع رسالة حالة التخزين أعلى الصفحة.'});return;}
     if(!source.trim()){setNotice({kind:'error',text:'اكتب اسم مصدر ثابت للورقة قبل تحويلها.'});return;}
@@ -113,7 +114,7 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
       if(!rows.length){setNotice({kind:'error',text:'لا توجد بيانات قابلة للتحويل.'});return;}
       setBusy(true);
       setNotice({kind:'info',text:'جارٍ حفظ المسودات في المخزن الآمن...' });
-      const outcome=await onImport(rows,source.trim()+'|clipboard-batch:'+pasteBatchId);
+      const outcome=await onImport(rows,source.trim()+'|clipboard-batch:'+pasteBatchId,mode);
       setNotice({kind:'success',text:outcome});
     }catch(err){
       setNotice({kind:'error',text:String(err instanceof Error?err.message:err)});
@@ -210,10 +211,20 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] text-slate-600">الخلية: {columnName(selection.c)}{selection.r+1} —
             سيحوَّل الجدول كاملًا إلى مسودات (مع استثناء الصف الأول فقط عند تفعيل خيار العناوين).</span>
-          <button type="button" disabled={disabled||busy||!populated} onClick={()=>void convert()}
-            className="shrink-0 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
-            {busy?'جارٍ حفظ المسودات...':'تحويل الخلايا إلى مسودات'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2" aria-label="اختر طريقة مراجعة المسودات">
+            <button type="button" disabled={disabled||busy||!populated}
+              onClick={()=>void convert('cashier')}
+              className="shrink-0 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
+              title="حفظ كل أسطر Excel كمسودات وفتحها بالتتابع في شاشة الكاشير الحقيقية؛ لا تصدر أرقامًا قبل الاعتماد">
+              {busy?'جارٍ حفظ المسودات...':'تحويل إلى مسودات الكاشير المتتابعة'}
+            </button>
+            <button type="button" disabled={disabled||busy||!populated}
+              onClick={()=>void convert('separate')}
+              className="shrink-0 rounded-lg border border-indigo-600 bg-indigo-50 px-4 py-2 text-xs font-bold text-indigo-900 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50"
+              title="حفظ الأسطر نفسها كمراجعة مستقلة خارج الكاشير، مع البحث والمقاسات وأسعار الكاشير ودون اعتماد تلقائي">
+              {busy?'جارٍ حفظ المسودات...':'تحويل إلى مراجعة مستقلة خارج الكاشير'}
+            </button>
+          </div>
         </div>
         {notice&&<p role="status" className={'rounded px-2 py-1 text-xs '+
           (notice.kind==='error'?'bg-rose-50 text-rose-900':notice.kind==='success'?'bg-emerald-50 text-emerald-900':'bg-blue-50 text-slate-800')}>

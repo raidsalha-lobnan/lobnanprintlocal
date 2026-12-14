@@ -13,7 +13,7 @@ import {isSquareMeterUnit} from '../utils/unitsOfMeasure';
  * without silently assuming the source dimensions are metres.
  */
 export function prepareExcelDraftPosDimensions(
-  item:Pick<DraftInvoiceItem,'quantity'|'count'|'length'|'width'|'unit'|'hasDimensions'|'parsedFromDescription'|'sourceText'>,
+  item:Pick<DraftInvoiceItem,'quantity'|'count'|'length'|'width'|'unit'|'hasDimensions'|'parsedFromDescription'|'sourceText'|'measurementsConfirmed'|'measurementNeedsConfirmation'>,
   catalog:Pick<InventoryItem,'unit'|'unitCalculationType'>,
   importedFromExcel:boolean
 ):{quantity:number;count:number;length:number;width:number;hasDimensions?:boolean;unit?:string}{
@@ -24,6 +24,17 @@ export function prepareExcelDraftPosDimensions(
   const length=Number(item.length||0),width=Number(item.width||0);
   const areaUnit=isSquareMeterUnit(catalog.unit,catalog.unitCalculationType);
   if(importedFromExcel){
+    if(areaUnit&&item.hasDimensions&&item.measurementsConfirmed&&
+      !item.measurementNeedsConfirmation){
+      // The operator explicitly confirmed metric units in the draft editor.
+      // Compare against the *visible saved quantity*, never the source's
+      // print-piece count or the raw unconverted 70x100 centimetres.
+      const count=Number(item.count);
+      if(![length,width,count].every(n=>Number.isFinite(n)&&n>0)||
+        Math.abs(Number((length*width*count).toFixed(3))-quantity)>0.001)
+        throw Error('مقاسات المتر المربع المؤكدة لا تطابق كمية المسودة. راجع الطول والعرض والعدد.');
+      return {quantity,count,length,width,hasDimensions:true,unit:catalog.unit};
+    }
     if(areaUnit && (length>1||width>1||item.parsedFromDescription && length>0&&width>0)){
       throw Error('المقاس الوارد في وصف Excel ('+
         (item.sourceText||[length,width].join('×'))+

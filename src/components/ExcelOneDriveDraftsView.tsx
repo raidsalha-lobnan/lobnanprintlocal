@@ -80,7 +80,7 @@ import { LineAttachmentsModal } from './pos/LineAttachmentsModal';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
 import { PosBottomPaymentConsole } from './pos/PosBottomPaymentConsole';
 import {OneDrivePersonalImportPanel} from './OneDrivePersonalImportPanel';
-import {ExcelClipboardGrid} from './ExcelClipboardGrid';
+import {ExcelClipboardGrid,type ExcelGridReviewMode} from './ExcelClipboardGrid';
 import {OneDriveLocalImportPanel} from './OneDriveLocalImportPanel';
 import {createExcelDraftRepository} from '../services/excelDraftRepository';
 import {readExcelPreference,writeExcelPreference,EXCEL_QUOTA_WARNING}
@@ -93,6 +93,8 @@ import { CustomerSpecialPricesModal } from './pos/CustomerSpecialPricesModal';
 import { posSound } from '../utils/audio';
 import {secureLoginEnabled} from '../services/secureAuth';
 import {requestCashier} from '../utils/cashierNavigation';
+import {planExcelDraftMeasurements,confirmExcelDraftAreaMeasurements} from '../services/excelDraftMeasurementPlanner';
+import {resolveExcelDraftCashierPrice} from '../services/excelDraftPricing';
 
 const STORAGE_KEY_MULTI_DRAFTS = 'accounting_pending_multi_draft_invoices_v5';
 const STORAGE_KEY_URL = 'accounting_live_sheet_url';
@@ -138,6 +140,7 @@ const ItemNameCellInput: React.FC<{
   itemId: string;
   itemName: string;
   itemCode?:string;
+  itemUnit?:string;
   matchedInventoryId?:string;
   customerId?: string;
   inventory: InventoryItem[];
@@ -149,6 +152,7 @@ const ItemNameCellInput: React.FC<{
   itemId,
   itemName,
   itemCode,
+  itemUnit,
   matchedInventoryId,
   customerId,
   inventory,
@@ -239,7 +243,7 @@ const ItemNameCellInput: React.FC<{
 
       {matchedInventoryId&&itemCode&&(
         <span className="mt-0.5 inline-flex max-w-full truncate rounded bg-emerald-50 px-1.5 text-[10px] font-bold text-emerald-800"
-          title="تم اختيار الصنف المخزني المسجل">✓ {itemCode}</span>
+          title="تم اختيار بطاقة الصنف المخزني: الكود والوحدة المعتمدان">✓ {itemCode} • الوحدة: {itemUnit||'قطعة'}</span>
       )}
       {isOpen && coords && createPortal(
         <div
@@ -330,9 +334,15 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     markDailyEntryRowsApproved
   } = useAccounting();
 
+  const effectiveDraftPrice=(item:InventoryItem,draft:MultiItemDraftInvoice)=>
+    resolveExcelDraftCashierPrice(item,draft,getItemPriceForCustomer,parties,invoices);
+
   // Full Screen & View Modes
   // 'table' (كافة المسودات في قائمة عريضة) | 'dedicated_invoice' (شاشة الفاتورة الكاملة للمراجعة والاعتماد المتتابع)
   const [viewMode, setViewMode] = useState<'table' | 'dedicated_invoice'>('table');
+  // The old on-page review and native POS must remain separate intentional
+  // user choices. Never silently redirect the on-page review to the cashier.
+  const [reviewMode,setReviewMode]=useState<ExcelGridReviewMode>('cashier');
   const [activeDraftIndex, setActiveDraftIndex] = useState<number>(0);
 
   // Customer Special Prices Modal
@@ -593,7 +603,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       let priced=false;
       const next=matches.map(d=>{
         const updated=priceExcelDraftFromCatalog(d,inventory,
-          (item,customerId)=>getItemPriceForCustomer(item,customerId).price);
+          (item,customerId)=>effectiveDraftPrice(item,d).price);
         if(updated!==d)priced=true;
         return updated;
       });
@@ -646,13 +656,14 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       nativeDraftRoutingRef.current=null;
       return;
     }
-    if(!vaultReady||vaultProblem||!currentDraft||!hasPermission('view_pos'))return;
+    if(!vaultReady||vaultProblem||reviewMode==='separate'||
+      !currentDraft||!hasPermission('view_pos'))return;
     if(nativeDraftRoutingRef.current===currentDraft.id)return;
     nativeDraftRoutingRef.current=currentDraft.id;
     requestCashier({operation:'sale',excelDraft:currentDraft,
       excelDraftIndex:Math.max(0,activeDraftIndex),
       excelDraftTotal:draftInvoices.length},setActiveTab,true);
-  },[vaultReady,vaultProblem,viewMode,currentDraft,activeDraftIndex,
+  },[vaultReady,vaultProblem,viewMode,reviewMode,currentDraft,activeDraftIndex,
     draftInvoices.length,hasPermission,setActiveTab]);
 
   // Each draft owns its account type. Employee records live in their own
@@ -854,41 +865,60 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
 
   // Clipboard grid shares the same atomic durable vault and row receipt ledger.
   // A repeated import from the same named sheet/row position never creates another draft.
-  const handleImportGrid = async (parsedRows:SheetInvoiceRow[],source:string):Promise<string> => {
+  const handleImportGrid = async (
+    parsedRows:SheetInvoiceRow[],source:string,mode:ExcelGridReviewMode
+  ):Promise<string> => {
     if(!vaultReady||vaultProblem)throw Error('مخزن المسودات الآمن غير جاهز.');
     if(!parsedRows.length)throw Error('لا توجد بيانات صالحة للتحويل.');
+    const sourceFileId='clipboard-grid:'+source;
     const existingIds=new Set(currentDraftsRef.current.map(d=>d.id));
     const merged=mergeOneDriveDraftRows({
-      fileId:'clipboard-grid:'+source,
+      fileId:sourceFileId,
       fileEtag:'manual',
-      // The registry prepends each row. Reverse input so the queue follows
-      // Excel's visible top-to-bottom order when reviewing one by one.
+      // Ledger prepends each row; reverse the batch to keep Excel's order.
       rows:[...parsedRows].reverse(),
       previous:currentDraftsRef.current,
       ledger:vaultLedger.current,
       parties,inventory,treasuries
     });
-    await saveDraftSnapshot(merged.drafts,merged.ledger);
-    currentDraftsRef.current=merged.drafts;
-    setDraftInvoices(merged.drafts);
+    // Reopen the same imported rows in either review mode, never duplicate a
+    // draft or re-import an approved invoice when changing between buttons.
+    // Catalogs may already have loaded before a new paste: price its newly
+    // imported lines *now*, not only when an async catalog hydration occurs.
+    // Existing drafts, manual prices and historical source totals stay intact.
     if(merged.added>0){
-      const index=merged.drafts.findIndex(d=>!existingIds.has(d.id));
-      const first=merged.drafts[index];
-      if(first&&hasPermission('view_pos')){
-        // The durable snapshot is committed before native POS navigation.
-        // Opening or editing this draft cannot approve/number it.
+      merged.drafts=merged.drafts.map(d=>existingIds.has(d.id)?d:
+        priceExcelDraftFromCatalog(d,inventory,(item)=>
+          effectiveDraftPrice(item,d).price));
+      await saveDraftSnapshot(merged.drafts,merged.ledger);
+      currentDraftsRef.current=merged.drafts;
+      setDraftInvoices(merged.drafts);
+      window.dispatchEvent(new CustomEvent('accounting_drafts_updated'));
+    }
+    const newIndex=merged.drafts.findIndex(d=>!existingIds.has(d.id));
+    const priorIndex=merged.drafts.findIndex(d=>
+      d.sourceOneDriveFileId===sourceFileId&&!d.isApproved);
+    const index=newIndex>=0?newIndex:priorIndex;
+    const first=index>=0?merged.drafts[index]:undefined;
+    if(first){
+      if(mode==='cashier'&&hasPermission('view_pos')){
+        setReviewMode('cashier');
         requestCashier({operation:'sale',excelDraft:first,
           excelDraftIndex:index,excelDraftTotal:merged.drafts.length},
           setActiveTab,true);
       }else{
-        setActiveDraftIndex(index<0?0:index);
+        setReviewMode('separate');
+        setActiveDraftIndex(index);
         setViewMode('dedicated_invoice');
       }
     }
-    window.dispatchEvent(new CustomEvent('accounting_drafts_updated'));
     return 'تم حفظ '+merged.added+' مسودة جديدة؛ '+merged.unchanged+
-      ' بدون تغيير، '+merged.changedForReview+' معدلة تحتاج مراجعة، و'+
-      merged.skippedApproved+' فواتير معتمدة لم تتغير. لن يتم اعتماد أي فاتورة تلقائياً.';
+      ' موجودة سابقًا دون تكرار، '+merged.changedForReview+
+      ' تحتاج مراجعة، و'+merged.skippedApproved+
+      ' فواتير معتمدة لم تُستورد مجددًا. '+
+      (first?(mode==='cashier'&&hasPermission('view_pos')
+        ?'فُتحت المسودة في الكاشير المتتابع.':'فُتحت المراجعة المستقلة خارج الكاشير.')
+        :'لا توجد مسودة غير معتمدة لهذا النطاق؛ لم يُنشأ أي تكرار.');
   };
 
   // 4. Handle Import from Daily Entry Sheet (كشف الإدخال اليومي)
@@ -1015,7 +1045,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         // and manually typed prices remain immutable.
         if(updates.customerId && updates.customerId!==d.customerId)
           updated=priceExcelDraftFromCatalog(updated,inventory,
-            (item,customerId)=>getItemPriceForCustomer(item,customerId).price);
+            (item,customerId)=>effectiveDraftPrice(item,updated).price);
 
         const subtotal = (updated.items || []).reduce((sum, it) => sum + (Number(it.totalAmount) || 0), 0);
         let discountVal = 0;
@@ -1138,11 +1168,15 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
             const matchedInv = confirmed ? inventory.find(i => i.id === confirmed.id) : undefined;
             merged.catalogCandidates = ranked.map(x => ({id:x.id,name:x.name,score:x.score}));
             if (matchedInv) {
-              const { price } = getItemPriceForCustomer(matchedInv, targetDraft?.customerId);
+              const { price } = effectiveDraftPrice(matchedInv,d);
               merged.itemCode = matchedInv.code;
               merged.matchedInventoryId = matchedInv.id;
               merged.matchedInventoryName = matchedInv.name;
               merged.unit = matchedInv.unit;
+              if(it.matchedInventoryId!==matchedInv.id||
+                (itemUpdates.matchedInventoryId!==undefined&&!it.dimensionsExpanded)){
+                Object.assign(merged,planExcelDraftMeasurements(merged,matchedInv));
+              }
               // Imported Excel line prices must remain exactly as entered;
               // catalog price is only a display suggestion in the dropdown.
               if(itemUpdates.unitPrice===undefined&&isCatalogPricedDraftItem(it)){
@@ -1154,6 +1188,13 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
               merged.matchedInventoryId = undefined;
               merged.matchedInventoryName = undefined;
               merged.unit = undefined;
+              merged.hasDimensions=false;
+              merged.measurementsConfirmed=false;
+              merged.measurementNeedsConfirmation=false;
+              if(isCatalogPricedDraftItem(it)&&it.matchedInventoryId){
+                merged.unitPrice=0;
+                merged.priceOrigin='catalog';
+              }
             }
           }
 
@@ -1235,14 +1276,18 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     invItem: InventoryItem
   ) => {
     const targetDraft = draftInvoices.find(d => d.id === draftId);
-    const {price}=getItemPriceForCustomer(invItem,targetDraft?.customerId);
+    const {price}=targetDraft?effectiveDraftPrice(invItem,targetDraft)
+      :getItemPriceForCustomer(invItem);
     const existing=targetDraft?.items.find(i=>i.id===itemId);
     const selectedSame=existing?.matchedInventoryId===invItem.id;
     const explicitPrice=selectedSame&&existing&&!isCatalogPricedDraftItem(existing);
+    if(!existing)return;
+    const dimensionPlan=planExcelDraftMeasurements(existing,invItem);
     handleUpdateItem(draftId,itemId,{
       itemCode:invItem.code,
       itemName:invItem.name,
       unit:invItem.unit,
+      ...dimensionPlan,
       ...(!explicitPrice?{unitPrice:price,priceOrigin:'catalog' as const}:{}),
       matchedInventoryId:invItem.id,
       matchedInventoryName:invItem.name
@@ -1255,14 +1300,36 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   // piece measurements remain descriptive and cannot inflate stock.
   const handleToggleDraftDimensions=(draftId:string,item:DraftInvoiceItem)=>{
     const catalog=inventory.find(i=>i.id===item.matchedInventoryId);
-    const isArea=catalog?isSquareMeterUnit(catalog.unit,catalog.unitCalculationType):
-      isSquareMeterUnit(item.unit);
     const open=!(item.dimensionsExpanded||item.hasDimensions);
-    handleUpdateItem(draftId,item.id,{
-      dimensionsExpanded:open,
-      hasDimensions:open&&isArea,
-      length:1,width:1,count:Number(item.quantity)||1
-    });
+    if(!open){
+      handleUpdateItem(draftId,item.id,{
+        dimensionsExpanded:false,hasDimensions:false,
+        measurementNeedsConfirmation:false,measurementsConfirmed:false
+      });
+      return;
+    }
+    if(!catalog){
+      handleUpdateItem(draftId,item.id,{
+        dimensionsExpanded:true,hasDimensions:false,
+        measurementNeedsConfirmation:false,measurementsConfirmed:false
+      });
+      return;
+    }
+    handleUpdateItem(draftId,item.id,planExcelDraftMeasurements(item,catalog));
+  };
+
+  const handleConfirmDraftDimensions=(draftId:string,item:DraftInvoiceItem)=>{
+    const catalog=inventory.find(i=>i.id===item.matchedInventoryId);
+    if(!catalog){
+      setStatusMessage({type:'error',text:'اختر بطاقة الصنف المسجل قبل تأكيد مقاسه.'});
+      return;
+    }
+    try{
+      handleUpdateItem(draftId,item.id,
+        confirmExcelDraftAreaMeasurements(item,catalog));
+    }catch(error){
+      setStatusMessage({type:'error',text:String(error)});
+    }
   };
 
   // Save attachments for an item
@@ -2066,10 +2133,11 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                           itemId={item.id}
                           itemName={item.itemName}
                           itemCode={item.itemCode}
+                          itemUnit={item.unit}
                           matchedInventoryId={item.matchedInventoryId}
                           customerId={currentDraft.customerId}
                           inventory={inventory}
-                          getItemPriceForCustomer={getItemPriceForCustomer}
+                          getItemPriceForCustomer={(item)=>effectiveDraftPrice(item,currentDraft)}
                           onUpdateItem={handleUpdateItem}
                           onSelectItem={handleSelectItemFromInventory}
                         />
@@ -2081,6 +2149,14 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                             (isDim?'border-blue-400 bg-blue-50 text-blue-800':'border-slate-300 bg-white text-slate-600')}>
                           <Ruler className="w-3 h-3" />{isDim?'إغلاق المقاسات':'فتح المقاسات'}
                         </button>
+                        {item.measurementNeedsConfirmation&&(
+                          <div role="status" className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-amber-900">
+                            <span>مقاس البيان دون وحدة مؤكدة؛ الطول والعرض المعروضان بالمتر بافتراض السنتيمتر. راجع المقاس.</span>
+                            <button type="button" onClick={()=>handleConfirmDraftDimensions(currentDraft.id,item)}
+                              className="rounded border border-amber-600 bg-amber-50 px-1 py-0.5 font-bold"
+                              title="تأكيد أن الأبعاد المدخلة بالمتر وحساب كمية المتر المربع">تأكيد المقاس بالمتر</button>
+                          </div>
+                        )}
                         {item.parsedFromDescription&&(
                           <div className="mt-0.5 flex items-center gap-1 flex-wrap">
                             {item.inheritedFromPrior&&<span className="text-[10px] text-blue-700">الصنف موروث من المقاس السابق</span>}
@@ -2868,14 +2944,24 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
+                    setReviewMode('cashier');
                     setActiveDraftIndex(0);
                     setViewMode('dedicated_invoice');
                   }}
                   className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
-                  title="فتح أول فاتورة ومراجعتها واعتمادها بالتتابع سطر بسطر"
+                  title="فتح أول فاتورة داخل الكاشير الحقيقي بالتتابع"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>فتح المسودات بالتتابع ➔</span>
+                  <span>فتح مسودات الكاشير ➔</span>
+                </button>
+                <button type="button" onClick={()=>{
+                    setReviewMode('separate');
+                    setActiveDraftIndex(0);
+                    setViewMode('dedicated_invoice');
+                  }}
+                  className="px-3.5 py-1.5 bg-white border border-indigo-400 text-indigo-800 rounded-lg text-xs font-bold hover:bg-indigo-50"
+                  title="مراجعة مسودات Excel خارج الكاشير مع أدوات المطابقة والأسعار والمقاسات">
+                  مراجعة مستقلة خارج الكاشير
                 </button>
 
                 <button
@@ -2976,10 +3062,11 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                                           itemId={item.id}
                                           itemName={item.itemName}
                                           itemCode={item.itemCode}
+                                          itemUnit={item.unit}
                                           matchedInventoryId={item.matchedInventoryId}
                                           customerId={draft.customerId}
                                           inventory={inventory}
-                                          getItemPriceForCustomer={getItemPriceForCustomer}
+                                          getItemPriceForCustomer={(i)=>effectiveDraftPrice(i,draft)}
                                           onUpdateItem={handleUpdateItem}
                                           onSelectItem={handleSelectItemFromInventory}
                                         />
@@ -2990,6 +3077,15 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                                           <Ruler className="w-3 h-3" />
                                           {(item.dimensionsExpanded||item.hasDimensions)?'إغلاق المقاسات':'فتح المقاسات'}
                                         </button>
+                                        {item.measurementNeedsConfirmation&&(
+                                          <div role="status" className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-amber-900">
+                                            <span>تحقق من وحدة المقاس؛ الأبعاد معروضة بالمتر بافتراض السنتيمتر.</span>
+                                            <button type="button" onClick={()=>handleConfirmDraftDimensions(draft.id,item)}
+                                              className="rounded border border-amber-500 bg-amber-50 px-1 py-0.5 font-bold">
+                                              تأكيد المقاس بالمتر
+                                            </button>
+                                          </div>
+                                        )}
                                       </td>
                                       <td className="p-1 border-l border-[#d4e4f4]">
                                         <input

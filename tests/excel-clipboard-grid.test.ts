@@ -97,7 +97,7 @@ test('Excel grid UI exposes RTL/LTR and a visible non-scrolling conversion foote
   assert.match(source,/dir=\{direction\}/);
   assert.match(source,/flex-1 overflow-auto/);
   assert.match(source,/height:'min\(66dvh, 570px\)'/);
-  assert.match(source,/onImport\(rows,source\.trim\(\)\+'\|clipboard-batch:'\+pasteBatchId\)/);
+  assert.match(source,/onImport\(rows,source\.trim\(\)\+'\|clipboard-batch:'\+pasteBatchId,mode\)/);
   assert.match(source,/role="status"/);
   assert.doesNotMatch(source,/max-h-\[60vh\]/);
 });
@@ -143,5 +143,8 @@ test('the whole pasted table is converted and the first row is controlled only b
   assert.doesNotMatch(source,/prepareSelectedClipboardGridRow/);
   assert.doesNotMatch(source,/تحويل السطر \{selection.r\+1\} إلى مسودة/);
   assert.doesNotMatch(source,/convert\(true,true\)/);
-  assert.equal((source.match(/تحويل الخلايا إلى مسودات/g)||[]).length,1);
+  assert.match(source,/onClick=\{\(\)=>void convert\('cashier'\)\}/);
+  assert.match(source,/onClick=\{\(\)=>void convert\('separate'\)\}/);
+  assert.equal((source.match(/تحويل إلى مسودات الكاشير المتتابعة/g)||[]).length,1);
+  assert.equal((source.match(/تحويل إلى مراجعة مستقلة خارج الكاشير/g)||[]).length,1);
 });
