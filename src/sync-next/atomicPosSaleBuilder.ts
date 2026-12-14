@@ -7,6 +7,7 @@ import type {AtomicInvoicePosting} from './accountingBundle';
 import {findSubCustomerForSale,cleanSubCustomerName} from '../utils/subCustomerIdentity';
 import {isInvoiceAccountingEligible,computeInvoicePaymentStatus} from '../utils/invoiceStatusUtils';
 import {stablePosJournalId,stablePosStockMovementFromSale} from '../utils/posPostingIdentity';
+import {canonicalPosSaleQuantity} from '../utils/posSaleQuantity';
 
 type SaleLine = {
   item: InventoryItem; itemName?:string; quantity:number; unitPrice?:number;
@@ -97,10 +98,10 @@ export function buildNewAtomicPosSale(input:Inputs):{posting:AtomicInvoicePostin
   for(const line of items){
     const item=line?.item;
     if(!item?.id)throw new Error('POS_LINE_HAS_NO_IMMUTABLE_ITEM_ID');
-    const length=Number(line.length||0),width=Number(line.width||0),count=Number(line.count||1);
-    const dimensional=Boolean(line.hasDimensions??(length>0&&width>0&&(length!==1||width!==1||count>1)));
-    const qty=positive(dimensional&&length>0&&width>0
-      ?Number((length*width*count).toFixed(3)):Number(line.quantity),'QUANTITY');
+    const {quantity:qty,hasDimensions:dimensional,length,width,count}=
+      canonicalPosSaleQuantity(line);
+    // The same checked qty is used for the invoice line, stock issue,
+    // valued COGS and receivable in this single atomic commit.
     const price=nonnegative(Number(line.unitPrice??item.sellingPrice??0),'UNIT_PRICE');
     const discount=money(nonnegative(Number(line.discount??0),'LINE_DISCOUNT'),'LINE_DISCOUNT');
     const gross=money(qty*price,'LINE_GROSS');
