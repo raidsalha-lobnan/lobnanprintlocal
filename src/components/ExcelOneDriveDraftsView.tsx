@@ -923,7 +923,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   };
 
   // Add brand new empty draft invoice
-  const handleAddNewDraftInvoice = () => {
+  const handleAddNewDraftInvoice = async () => {
     const todayStr = new Date().toISOString().split('T')[0];
     const defaultCashCust = parties.find(p => p.code === 'CUST-0001' || p.name.includes('كاشير') || p.name.includes('نقدي')) || parties[0];
     const newDraft: MultiItemDraftInvoice = {
@@ -957,9 +957,23 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       bankTreasuryCode: ''
     };
 
-    setDraftInvoices(prev => [newDraft, ...prev]);
-    setActiveDraftIndex(0);
-    setViewMode('dedicated_invoice');
+    try{
+      const combined=[newDraft,...currentDraftsRef.current];
+      await saveDraftSnapshot(combined);
+      currentDraftsRef.current=combined;
+      setDraftInvoices(combined);
+      if(hasPermission('view_pos')){
+        requestCashier({operation:'sale',excelDraft:newDraft,
+          excelDraftIndex:0,excelDraftTotal:combined.length},
+          setActiveTab,true);
+      }else{
+        setActiveDraftIndex(0);
+        setViewMode('dedicated_invoice');
+      }
+    }catch(error){
+      setStatusMessage({type:'error',text:
+        'تعذّر إنشاء المسودة في التخزين الآمن؛ لم نستبدل المسودات الحالية. '+String(error)});
+    }
   };
 
   // Update specific draft in state
