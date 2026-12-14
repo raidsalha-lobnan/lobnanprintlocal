@@ -244,7 +244,7 @@ test('manual journal posts ledger deltas exactly once with a server recomputed c
  const pool=new FakePostgres(),svc=new SyncService(pool),ws='lobnan_main';
  const cash={code:'1202',name:'Misc asset',type:'asset',balance:0};
  const expense={code:'5206',name:'Maintenance expense',type:'expense',balance:0};
- const seed=make('manual-journal-fixture',[
+ const seed=make('setup-manual-journal-fixture',[
   record('accounts','1202',cash),record('accounts','5206',expense)
  ]);
  await svc.push(ws,seed);
@@ -285,11 +285,10 @@ test('server refuses modified manual financial effect and old non-atomic manual 
  const forged=make(manualJournalCommandId(r),tampered.map(c=>record(c.entity,c.id,c.value,c.entity==='accounts'?1:0)));
  await assert.rejects(svc.push(ws,forged),
   e=>e instanceof InputError&&e.message==='MANUAL_JOURNAL_EFFECT_MISMATCH');
- const legacy=make('manual-legacy-single',[record('journalEntries','je-legacy-manual',{
-  id:'je-legacy-manual',date:'2026-12-14',entryNumber:'JE-0004',description:'Old draft',
-  referenceType:'manual',lines:[{accountCode:'5206',debit:9,credit:0},{accountCode:'1202',debit:0,credit:9}]
- })]);
- await assert.rejects(svc.push(ws,legacy),
-  e=>e instanceof InputError&&e.message==='MANUAL_JOURNAL_LEGACY_COMMAND_REQUIRES_RECONCILIATION');
+ // A new v1 manual journal must not impersonate the legacy command format.
+ const root=changes.find(c=>c.entity==='journalEntries');
+ const wrongId=make('legacy-manual-with-new-payload',[record('journalEntries',root.id,root.value)]);
+ await assert.rejects(svc.push(ws,wrongId),
+  e=>e instanceof InputError&&e.message==='MANUAL_JOURNAL_ATOMIC_COMMAND_ID_REQUIRED');
  assert.equal(await svc.head(ws),1);
 });

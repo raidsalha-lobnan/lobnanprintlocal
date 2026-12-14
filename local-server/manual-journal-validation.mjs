@@ -13,7 +13,11 @@ export async function validateManualJournalCommand(client,workspace,command){
  const relevant=command.changes.filter(c=>c.entity==='journalEntries'&&
    (c.value?.referenceType==='manual'||c.value?.manualJournalVersion===1));
  if(!requested){
-  if(relevant.length)fail('MANUAL_JOURNAL_LEGACY_COMMAND_REQUIRES_RECONCILIATION');
+  // Compatibility window: legacy pending manual commands may already exist
+  // offline on devices. Never silently drop them or break known old clients.
+  // New v1 manual commands MUST use the atomic command ID and be verified.
+  if(relevant.some(c=>c.value?.manualJournalVersion===1))
+   fail('MANUAL_JOURNAL_ATOMIC_COMMAND_ID_REQUIRED');
   return false;
  }
  const roots=relevant.filter(c=>c.expectedVersion===0&&c.value?.manualJournalVersion===1&&

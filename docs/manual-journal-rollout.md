@@ -13,7 +13,7 @@ Manual journals may not directly touch cash/bank GL controls (1101/1102), custom
 This restriction is intentional to prevent a manual journal from changing the chart of accounts without the corresponding cash, stock, supplier or customer subsidiary ledger.
 
 ## Safety checks before any merge or rollout
-1. **Offline legacy pending queues**: inventory legacy manual entries on *each relevant client*. Old commands without a paired account adjustment are rejected with `MANUAL_JOURNAL_LEGACY_COMMAND_REQUIRES_RECONCILIATION`. They must be reviewed and migrated explicitly; never delete the outbox, silently replay as new journals, or mark them synced.
+1. **Offline legacy pending queues**: inventory legacy manual entries on *each relevant client*. For backward compatibility, old commands without a paired account adjustment are **still accepted by the legacy route** until an explicit production cutover. This is NOT yet a guarantee for every legacy action. First inventory, reconcile and drain each device's old pending manual commands; then enable server rejection of the legacy route with an approved, separately tested migration. Never delete the outbox or silently replay as a new journal.
 2. **Historical ledger baseline**: audit all affected accounts against their posted journals. Where inconsistent, block new manual posting and ask for a verified correction. Do not auto-rewrite historical balances.
 3. **Identity/numbering policy**: review whether `JV-mj-UUID` is acceptable as a permanent unique entry reference or whether server-side sequential display numbers need an additional zero-risk migration before release.
 4. Run TS + browser + Windows SQLite/staging + isolated PostgreSQL tests on final SHA and verify old workflows aren't broken.
