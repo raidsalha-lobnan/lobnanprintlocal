@@ -80,7 +80,7 @@ import { LineAttachmentsModal } from './pos/LineAttachmentsModal';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
 import { PosBottomPaymentConsole } from './pos/PosBottomPaymentConsole';
 import {OneDrivePersonalImportPanel} from './OneDrivePersonalImportPanel';
-import {ExcelClipboardGrid} from './ExcelClipboardGrid';
+import {ExcelClipboardGrid,type ExcelGridReviewMode} from './ExcelClipboardGrid';
 import {OneDriveLocalImportPanel} from './OneDriveLocalImportPanel';
 import {createExcelDraftRepository} from '../services/excelDraftRepository';
 import {readExcelPreference,writeExcelPreference,EXCEL_QUOTA_WARNING}
@@ -333,6 +333,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   // Full Screen & View Modes
   // 'table' (كافة المسودات في قائمة عريضة) | 'dedicated_invoice' (شاشة الفاتورة الكاملة للمراجعة والاعتماد المتتابع)
   const [viewMode, setViewMode] = useState<'table' | 'dedicated_invoice'>('table');
+  // The old on-page review and native POS must remain separate intentional
+  // user choices. Never silently redirect the on-page review to the cashier.
+  const [reviewMode,setReviewMode]=useState<ExcelGridReviewMode>('cashier');
   const [activeDraftIndex, setActiveDraftIndex] = useState<number>(0);
 
   // Customer Special Prices Modal
@@ -646,13 +649,14 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       nativeDraftRoutingRef.current=null;
       return;
     }
-    if(!vaultReady||vaultProblem||!currentDraft||!hasPermission('view_pos'))return;
+    if(!vaultReady||vaultProblem||reviewMode==='separate'||
+      !currentDraft||!hasPermission('view_pos'))return;
     if(nativeDraftRoutingRef.current===currentDraft.id)return;
     nativeDraftRoutingRef.current=currentDraft.id;
     requestCashier({operation:'sale',excelDraft:currentDraft,
       excelDraftIndex:Math.max(0,activeDraftIndex),
       excelDraftTotal:draftInvoices.length},setActiveTab,true);
-  },[vaultReady,vaultProblem,viewMode,currentDraft,activeDraftIndex,
+  },[vaultReady,vaultProblem,viewMode,reviewMode,currentDraft,activeDraftIndex,
     draftInvoices.length,hasPermission,setActiveTab]);
 
   // Each draft owns its account type. Employee records live in their own
@@ -854,41 +858,54 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
 
   // Clipboard grid shares the same atomic durable vault and row receipt ledger.
   // A repeated import from the same named sheet/row position never creates another draft.
-  const handleImportGrid = async (parsedRows:SheetInvoiceRow[],source:string):Promise<string> => {
+  const handleImportGrid = async (
+    parsedRows:SheetInvoiceRow[],source:string,mode:ExcelGridReviewMode
+  ):Promise<string> => {
     if(!vaultReady||vaultProblem)throw Error('مخزن المسودات الآمن غير جاهز.');
     if(!parsedRows.length)throw Error('لا توجد بيانات صالحة للتحويل.');
+    const sourceFileId='clipboard-grid:'+source;
     const existingIds=new Set(currentDraftsRef.current.map(d=>d.id));
     const merged=mergeOneDriveDraftRows({
-      fileId:'clipboard-grid:'+source,
+      fileId:sourceFileId,
       fileEtag:'manual',
-      // The registry prepends each row. Reverse input so the queue follows
-      // Excel's visible top-to-bottom order when reviewing one by one.
+      // Ledger prepends each row; reverse the batch to keep Excel's order.
       rows:[...parsedRows].reverse(),
       previous:currentDraftsRef.current,
       ledger:vaultLedger.current,
       parties,inventory,treasuries
     });
-    await saveDraftSnapshot(merged.drafts,merged.ledger);
-    currentDraftsRef.current=merged.drafts;
-    setDraftInvoices(merged.drafts);
+    // Reopen the same imported rows in either review mode, never duplicate a
+    // draft or re-import an approved invoice when changing between buttons.
     if(merged.added>0){
-      const index=merged.drafts.findIndex(d=>!existingIds.has(d.id));
-      const first=merged.drafts[index];
-      if(first&&hasPermission('view_pos')){
-        // The durable snapshot is committed before native POS navigation.
-        // Opening or editing this draft cannot approve/number it.
+      await saveDraftSnapshot(merged.drafts,merged.ledger);
+      currentDraftsRef.current=merged.drafts;
+      setDraftInvoices(merged.drafts);
+      window.dispatchEvent(new CustomEvent('accounting_drafts_updated'));
+    }
+    const newIndex=merged.drafts.findIndex(d=>!existingIds.has(d.id));
+    const priorIndex=merged.drafts.findIndex(d=>
+      d.sourceOneDriveFileId===sourceFileId&&!d.isApproved);
+    const index=newIndex>=0?newIndex:priorIndex;
+    const first=index>=0?merged.drafts[index]:undefined;
+    if(first){
+      if(mode==='cashier'&&hasPermission('view_pos')){
+        setReviewMode('cashier');
         requestCashier({operation:'sale',excelDraft:first,
           excelDraftIndex:index,excelDraftTotal:merged.drafts.length},
           setActiveTab,true);
       }else{
-        setActiveDraftIndex(index<0?0:index);
+        setReviewMode('separate');
+        setActiveDraftIndex(index);
         setViewMode('dedicated_invoice');
       }
     }
-    window.dispatchEvent(new CustomEvent('accounting_drafts_updated'));
     return 'تم حفظ '+merged.added+' مسودة جديدة؛ '+merged.unchanged+
-      ' بدون تغيير، '+merged.changedForReview+' معدلة تحتاج مراجعة، و'+
-      merged.skippedApproved+' فواتير معتمدة لم تتغير. لن يتم اعتماد أي فاتورة تلقائياً.';
+      ' موجودة سابقًا دون تكرار، '+merged.changedForReview+
+      ' تحتاج مراجعة، و'+merged.skippedApproved+
+      ' فواتير معتمدة لم تُستورد مجددًا. '+
+      (first?(mode==='cashier'&&hasPermission('view_pos')
+        ?'فُتحت المسودة في الكاشير المتتابع.':'فُتحت المراجعة المستقلة خارج الكاشير.')
+        :'لا توجد مسودة غير معتمدة لهذا النطاق؛ لم يُنشأ أي تكرار.');
   };
 
   // 4. Handle Import from Daily Entry Sheet (كشف الإدخال اليومي)
@@ -2868,14 +2885,24 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
+                    setReviewMode('cashier');
                     setActiveDraftIndex(0);
                     setViewMode('dedicated_invoice');
                   }}
                   className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
-                  title="فتح أول فاتورة ومراجعتها واعتمادها بالتتابع سطر بسطر"
+                  title="فتح أول فاتورة داخل الكاشير الحقيقي بالتتابع"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>فتح المسودات بالتتابع ➔</span>
+                  <span>فتح مسودات الكاشير ➔</span>
+                </button>
+                <button type="button" onClick={()=>{
+                    setReviewMode('separate');
+                    setActiveDraftIndex(0);
+                    setViewMode('dedicated_invoice');
+                  }}
+                  className="px-3.5 py-1.5 bg-white border border-indigo-400 text-indigo-800 rounded-lg text-xs font-bold hover:bg-indigo-50"
+                  title="مراجعة مسودات Excel خارج الكاشير مع أدوات المطابقة والأسعار والمقاسات">
+                  مراجعة مستقلة خارج الكاشير
                 </button>
 
                 <button
