@@ -43,6 +43,7 @@ export function excelDraftToCashierLines(
       id:'excel-pos-'+draft.id+'-'+index,
       excelSourceItemId:item.id,
       excelPriceOrigin:origin,
+      excelMeasurementNeedsConfirmation:Boolean(item.measurementNeedsConfirmation),
       itemCode:catalog?.code||item.itemCode||'',
       barcode:catalog?.barcode||'',
       inventoryItemId:catalog?.id||(service?'srv-delivery':undefined),

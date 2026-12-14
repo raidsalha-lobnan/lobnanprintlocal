@@ -146,15 +146,19 @@ test('repeated same native draft save is idempotent; approved receipts cannot be
   assert.equal(state.writes,1);
 });
 
-test('native POS Save is draft-only; actual financial post requires explicit approval',()=>{
+test('native POS Save posts a real sale while Save Draft remains vault-only',()=>{
   const pos=readFileSync(new URL('../src/components/PosView.tsx',import.meta.url),'utf8');
   const view=readFileSync(new URL('../src/components/ExcelOneDriveDraftsView.tsx',import.meta.url),'utf8');
-  const guard=pos.indexOf('if(excelCashierOrigin&&!approveExcelDraft)');
-  const accounting=pos.indexOf('postRes = await postPosSaleOnline(');
-  assert.ok(guard>0&&accounting>guard);
-  assert.match(pos,/return saveNativeExcelDraft\(\)/);
+  const posting=pos.indexOf('postRes = await postPosSaleOnline(');
+  const ack=pos.indexOf('await acknowledgeExcelDraftCashierSale(');
+  assert.ok(posting>0&&ack>posting);
+  assert.doesNotMatch(pos,/if\(excelCashierOrigin&&!approveExcelDraft\)/);
+  assert.match(pos,/if\(excelCashierOrigin\?\.committedInvoiceId\)/);
+  assert.match(pos,/posDraftId: draftIdRef.current/);
+  assert.match(pos,/if\s*\(!postRes\.success\s*\|\|\s*!postRes\.invoice\)/);
   assert.match(pos,/data-excel-native-draft-mode="true"/);
-  assert.match(pos,/handleSaveInvoice\('none',true,undefined,true\)/);
+  assert.match(pos,/handleSaveInvoice\('none',true\)/);
+  assert.match(pos,/onClick=\{\(\)=>void saveNativeExcelDraft\(\)\}/);
   assert.match(pos,/حفظ مسودة والتالي/);
   assert.match(pos,/تخطي مع حفظ المسودة/);
   assert.match(pos,/openExcelDraftInCashier\(result.nextDraft,result.nextIndex,result.remaining\)/);
@@ -179,4 +183,25 @@ test('backspacing a POS account name clears the stale account ID without replaci
   assert.match(change,/onUpdateItem\(draftId, itemId, \{ itemName: val \}\)/);
   assert.doesNotMatch(change,/onSelectItem\(/,
     'typing must not replace the caret text with a catalog name');
+});
+
+test('unconfirmed Excel area measurements remain unsafe in native POS',()=>{
+  const unconfirmed:MultiItemDraftInvoice={
+    ...structuredClone(source),
+    items:[{
+      ...source.items[0],matchedInventoryId:'area-1',
+      itemName:'بنر',quantity:4.5,count:1,length:1.5,width:3,
+      unit:'م²',hasDimensions:false,measurementNeedsConfirmation:true,
+      dimensionsExpanded:true
+    }]
+  };
+  const lines=excelDraftToCashierLines(unconfirmed,[{
+    id:'area-1',name:'بنر',code:'AREA',unit:'م²',unitCalculationType:'area'
+  } as InventoryItem]);
+  assert.equal(lines[0].excelMeasurementNeedsConfirmation,true);
+  assert.equal(lines[0].hasDimensions,false);
+  const pos=readFileSync(new URL('../src/components/PosView.tsx',import.meta.url),'utf8');
+  assert.match(pos,/const unconfirmedArea=activeLines.find/);
+  assert.match(pos,/if\(unconfirmedArea\)\{/);
+  assert.match(pos,/المقاس المساحي للبند/);
 });
