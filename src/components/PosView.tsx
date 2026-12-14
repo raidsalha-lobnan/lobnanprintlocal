@@ -2827,6 +2827,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       alert('لم تكتمل تهيئة مستودع الفواتير على هذا الجهاز بعد. لا تزال ملاحظاتك وكل مدخلاتك في شاشة الكاشير، ولم يُرسل أي حفظ إلى PostgreSQL. ستُعاد محاولة الاتصال تلقائياً؛ لا تُنشئ فاتورة جديدة ولا تمسح بيانات المتصفح.');
       return;
     }
+    if(excelCashierOrigin?.committedInvoiceId){
+      alert('سبق حفظ فاتورة الكاشير لهذه المسودة، لكن تعذّر تثبيت إيصال Excel. لا تحفظها ثانيةً؛ راجع رقم الفاتورة الموجود وحالة المسودات.');
+      return false;
+    }
     // Capture the invoice identity synchronously at the start of the click.
     // A sync/event render while awaiting PostgreSQL must never convert an edit
     // into a new sale or skip verification of the edited source invoice.
@@ -3011,6 +3015,22 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       }
     }
 
+    if(excelCashierOrigin){
+      if(!selectedCustomerId||!customers.some(c=>c.id===selectedCustomerId)){
+        alert('هذه مسودة Excel؛ يجب أن تختار حساب زبون مسجّل في خانة الاسم قبل الاعتماد.');
+        return false;
+      }
+      if(excelCashierOrigin.matchedPartyStatus==='fuzzy' &&
+        !window.confirm('تأكد من حساب الزبون المستورد من Excel: «'+
+          (excelCashierOrigin.originalCustomerName||'')+'» ← «'+customerName+
+          '». هل هذا هو الزبون الصحيح؟'))return false;
+      if(Number(excelCashierOrigin.sourceAmount)>0 &&
+        Math.abs(calculatedTotalAmount-Number(excelCashierOrigin.sourceAmount))>0.01 &&
+        !window.confirm('إجمالي Excel الأصلي '+excelCashierOrigin.sourceAmount+
+          ' يختلف عن الإجمالي الحالي في الكاشير '+calculatedTotalAmount+
+          '. هل راجعت الأسعار والكميات وتريد حفظ هذه القيم الجديدة؟'))return false;
+    }
+
     posSaveUiInFlightRef.current = true;
     setIsPostingCloudInvoice(true);
     try {
@@ -3119,6 +3139,21 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
     const savedInvoice = postRes.invoice;
     const editingId=intendedEditingInvoiceId;
+    let nextExcelDraftIndex:number|null=null;
+    if(excelCashierOrigin&&!editingId){
+      try{
+        const receipt=await acknowledgeExcelDraftCashierSale(
+          excelCashierOrigin.draftId,savedInvoice.id);
+        nextExcelDraftIndex=receipt.nextIndex;
+      }catch(error){
+        // The sale has already been posted. Never reset this form or allow
+        // another Save if the Excel receipt failed to commit atomically.
+        setExcelCashierOrigin({...excelCashierOrigin,committedInvoiceId:savedInvoice.id});
+        alert('الفاتورة حُفظت فعليًا برقم '+savedInvoice.invoiceNumber+
+          '، لكن تعذّر تثبيت حذف المسودة من المخزن. لا تضغط حفظ ثانية ولا تحذف بيانات البرنامج. راجع سجل المبيعات وإيصال المسودة.\\n'+String(error));
+        return false;
+      }
+    }
     if(editingId){
       const mismatch=verifyPosEditReceipt(
         savedInvoice,editingId,activeLines,invoiceNotes,paymentNotes,invoiceDate
@@ -3203,6 +3238,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     resumedHeldInvoiceIdRef.current=null;
     // Applies to both a confirmed edit and a newly approved POS sale.
     setInvoiceSeqNumber('');
+    setExcelCashierOrigin(null);
 
     setTableLines([
       {
@@ -3278,6 +3314,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       setSelectedCustomerId('');
       setCustomerName('زبون نقدي');
       setCustomerCode('');
+    }
+    if(nextExcelDraftIndex!==null){
+      writeExcelPreference('accounting_drafts_open_dedicated','true');
+      writeExcelPreference('accounting_drafts_active_index',String(nextExcelDraftIndex));
+      await completeCashierDeparture('excel_drafts');
     }
     return true;
   };
