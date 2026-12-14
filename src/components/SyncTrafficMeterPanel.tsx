@@ -52,6 +52,9 @@ export const SyncTrafficMeterPanel:React.FC=()=>{
    </p>
    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
     <div className="rounded bg-slate-100 p-2"><div>عدد الاتصالات</div><b>{sample.totals.requests}</b></div>
+    <div className="rounded bg-slate-100 p-2"><div>طلبات قراءة HTTP</div><b>{sample.totals.readOnlyRequests}</b></div>
+    <div className="rounded bg-slate-100 p-2"><div>طلبات كتابة محتملة HTTP</div><b>{sample.totals.writeIntentRequests}</b></div>
+    <div className="rounded bg-slate-100 p-2"><div>طلبات لم تُصنّف</div><b>{sample.totals.unclassifiedRequests}</b></div>
     <div className="rounded bg-slate-100 p-2"><div>اتصالات فاشلة</div><b>{sample.totals.errors}</b></div>
     <div className="rounded bg-slate-100 p-2"><div>JSON مرسل</div><b>{asKb(sample.totals.uploadedJsonBytes)}</b></div>
     <div className="rounded bg-slate-100 p-2"><div>JSON مستلم بعد فك الضغط</div><b>{asKb(sample.totals.downloadedJsonBytes)}</b></div>
@@ -87,6 +90,9 @@ export const SyncTrafficMeterPanel:React.FC=()=>{
    حجم JSON بعد فك ضغط الاستجابة. قد يتوفر حجم جسم HTTP الذي أبلغه
    الخادم لبعض الطلبات فقط؛ وهو ليس استهلاك الإنترنت الفعلي ولا يشمل
    ترويسات HTTP أو TLS أو الاتصالات الأخرى كالصور وTelegram وOneDrive.
+   هذه أعداد طلبات بوابة المزامنة حسب المسار، وليست عدد استعلامات SELECT أو
+   أوامر INSERT/UPDATE داخل PostgreSQL. وطلب الكتابة المحتمل لا يعني
+   اعتمادًا ماليًا ناجحًا؛ يجب الرجوع إلى وصل الخادم.
    لا تُحفظ أسماء العملاء أو محتويات الفواتير أو رموز الدخول.
   </p>
  </section>;
