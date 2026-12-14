@@ -270,7 +270,9 @@ export async function confirmInvoiceQuantities(service,workspace,request,actorId
       if(earlier.request_fingerprint!==hash||
          earlier.actor_id!==actorId)
         throw new InputError('CONFIRMED_QUANTITY_REPLAY_MISMATCH',409);
-      return earlier.receipt?.quantityConfirmationResult;
+      if(!earlier.receipt?.quantityConfirmationResult)
+        throw new InputError('CONFIRMED_QUANTITY_REPLAY_PROOF_MISSING',409);
+      return earlier.receipt.quantityConfirmationResult;
     }
     const journalRows=(await client.query(
       "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=$2 FOR UPDATE",
