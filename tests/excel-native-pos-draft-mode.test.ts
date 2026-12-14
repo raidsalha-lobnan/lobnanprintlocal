@@ -109,7 +109,7 @@ test('catalog pricing changes by selected customer, but source and manual prices
 
 test('saving and skipping in native POS edits only the Excel vault, preserving receipt as draft',async()=>{
   const next:MultiItemDraftInvoice={...structuredClone(source),id:'excel-next-002',
-    sourceOneDriveRowKey:'od:row002'};
+    sourceOneDriveRowKey:'od:2222222222222222'};
   const state=createVault([structuredClone(source),next]);
   const currentLines=excelDraftToCashierLines(source,catalog,()=>14);
   currentLines[0].unitPrice=14;
