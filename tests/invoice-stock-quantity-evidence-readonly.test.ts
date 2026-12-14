@@ -78,7 +78,7 @@ test('exclude services and unverified reference-only movement and preserve bound
   {record_id:'srv',value:{itemId:'service',
    type:'out_sale',quantity:300,sourceInvoiceId:invoice.id}}
  ],{maxItems:2,maxMovements:1});
- assert.equal(report.items.find(i=>i.itemId==='service'),undefined);
+ assert.equal(report.items.some(i=>i.itemId==='service'),false,'service is not expected as physical inventory, but foreign movements remain in diagnostic totals when truncated');
  assert.equal(report.totalCandidateMovements,2);
  assert.equal(report.candidateMovements.length,1);
  assert.equal(report.truncated,true);
