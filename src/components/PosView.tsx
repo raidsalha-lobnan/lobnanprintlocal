@@ -342,6 +342,7 @@ const CashierSession:React.FC<{ownerId:string}>=({ownerId})=>{
 type ExcelCashierOrigin={
   draftId:string;
   index:number;
+  total:number;
   sourceAmount?:number;
   originalCustomerName?:string;
   matchedPartyStatus?:string;
@@ -4380,6 +4381,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         setExcelCashierOrigin({
           draftId:draft.id,
           index:Math.max(0,request.excelDraftIndex||0),
+          total:Math.max(1,request.excelDraftTotal||1),
           sourceAmount:draft.sourceTotalAmount,
           originalCustomerName:draft.originalCustomerName||draft.customerName,
           matchedPartyStatus:draft.matchedPartyStatus
@@ -4453,6 +4455,26 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   return (
     <div className="flex flex-col h-full w-full bg-[#dbe4ef] text-slate-800 text-xs font-sans select-none relative overflow-hidden" dir="rtl">
+      {excelCashierOrigin&&(
+        <div role="status" className="shrink-0 bg-amber-50 border-b border-amber-400 px-3 py-2 flex items-center justify-between gap-3 text-xs">
+          <span className="font-bold text-amber-950">
+            مسودة Excel داخل الكاشير — فاتورة جديدة بلا رقم معتمد. لا تُرحَّل إلا عند الحفظ.
+            {excelCashierOrigin.committedInvoiceId&&' تم حفظ الفاتورة؛ يلزم معالجة إيصال المسودة قبل متابعة العمل.'}
+          </span>
+          <button type="button" disabled={Boolean(excelCashierOrigin.committedInvoiceId)||isPostingCloudInvoice}
+            className="shrink-0 rounded border border-amber-500 bg-white px-3 py-1.5 font-bold text-amber-900 disabled:opacity-50"
+            onClick={()=>{
+              if(!window.confirm('تخطي هذه المسودة؟ ستبقى محفوظة في مسودات Excel؛ أي تغييرات لم تحفظها في الكاشير لن تعتمد.'))return;
+              const next=(excelCashierOrigin.index+1)%Math.max(1,excelCashierOrigin.total);
+              writeExcelPreference('accounting_drafts_open_dedicated','true');
+              writeExcelPreference('accounting_drafts_active_index',String(next));
+              handleClearInvoiceDirect(true);
+              void completeCashierDeparture('excel_drafts');
+            }}>
+            تخطي والانتقال للمسودة التالية
+          </button>
+        </div>
+      )}
       {editOpenStatus&&editingPosInvoiceId===editOpenStatus.id&&(
         <div role="alert" className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-amber-400 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-950">
           <span>{editOpenStatus.message}</span>
