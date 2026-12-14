@@ -134,18 +134,22 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
   const activeInputRef = externalInputRef || internalInputRef;
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const employeeQuickAddInFlight = useRef(false);
-  const quickAddInFlight=useRef(false);
+  const quickAddInFlight = useRef(false);
 
-  // Sync internal inputText when value or selectedId changes
+  // The cashier supplies a controlled text value. Directory refreshes and
+  // clearing a stale selectedId must NEVER replay an old name over characters
+  // being typed. Only a change to the actual controlled value may replace it.
   useEffect(() => {
-    if (value !== undefined) {
-      setInputText(value);
-    } else if (selectedId) {
-      const match = items.find(i => i.id === selectedId);
-      if (match) {
-        setInputText(match.name);
-      }
-    }
+    if (value !== undefined) setInputText(value);
+  }, [value]);
+
+  // Uncontrolled consumers can still resolve a chosen ID from the directory.
+  // Keep this separate so frequent inventory/account updates cannot reset a
+  // controlled cashier input or steal the keyboard/caret during an edit.
+  useEffect(() => {
+    if (value !== undefined || !selectedId) return;
+    const match = items.find(i => i.id === selectedId);
+    if (match) setInputText(match.name);
   }, [value, selectedId, items]);
 
   // Labels and icons based on entityType

@@ -14,7 +14,8 @@ import {invoiceEditSignature} from '../utils/invoiceEditSignature';
 export async function verifiedPosInvoiceEditBaseline(
   repository:Pick<UnifiedRepository,'getLocalDb'|'getAuthoritativeInvoiceBaseline'>,
   invoiceId:string,
-  isOnline:boolean
+  isOnline:boolean,
+  verificationTimeoutMs=8000
 ):Promise<Invoice>{
   if(!invoiceId)throw Error('POS_EDIT_INVOICE_ID_REQUIRED');
   const local=repository.getLocalDb();
@@ -28,7 +29,17 @@ export async function verifiedPosInvoiceEditBaseline(
   if(!first?.value||!Number.isSafeInteger(first.version)||first.version<1)
     throw Error('POS_EDIT_AWAITING_OFFICIAL_INVOICE');
   if(isOnline){
-    const official=await repository.getAuthoritativeInvoiceBaseline(invoiceId);
+    // A stalled network request must not leave the cashier stuck forever
+    // with a disabled retry button. Timeout is a read-only failure: the local
+    // confirmed snapshot is NOT silently treated as a verified server edit.
+    let deadline:ReturnType<typeof setTimeout>|undefined;
+    const official=await Promise.race([
+      repository.getAuthoritativeInvoiceBaseline(invoiceId),
+      new Promise<never>((_,reject)=>{
+        deadline=setTimeout(()=>reject(Error('POS_EDIT_VERIFICATION_TIMEOUT')),
+          verificationTimeoutMs);
+      })
+    ]).finally(()=>{if(deadline)clearTimeout(deadline);});
     if(official.version!==first.version ||
        invoiceEditSignature(official.value as unknown as Invoice)!==
          invoiceEditSignature(first.value as unknown as Invoice))
@@ -55,6 +66,8 @@ export function posInvoiceEditOpeningMessage(error:unknown):string{
     return 'الفاتورة لم تظهر بعد كسجل معتمد قابل للتحرير. احتفظ بمدخلاتك وتحقق من سجل الفواتير، ثم أعد التحقق من المزامنة.';
   if(/POS_EDIT_WAIT_FOR_AUTHORITATIVE_SNAPSHOT|POS_EDIT_BASELINE_CHANGED_DURING_OPEN/.test(reason))
     return 'وصل تحديث للفاتورة أو رقمها الرسمي أثناء فتحها. منعنا تحرير نسخة قديمة؛ أعد التحقق لفتح النسخة المعتمدة الجديدة دون استبدال بيانات خادم آخر.';
+  if(/POS_EDIT_VERIFICATION_TIMEOUT/.test(reason))
+    return 'انتهت مهلة التحقق من نسخة PostgreSQL. لم يُجر أي تعديل أو قيد مالي. افحص الاتصال واضغط «إعادة التحقق»، أو ألغِ فتح الفاتورة لتعود الكتابة في الكاشير.';
   if(/LOCAL_REPOSITORY_NOT_INITIALIZED/.test(reason))
     return 'مستودع المزامنة المحلي غير جاهز. لن نفتـح فاتورة معتمدة للتعديل قبل فحص سلامة البيانات.';
   return 'تعذّر التحقق من نسخة الفاتورة المعتمدة في PostgreSQL. لم يُنفّذ أي تعديل أو إعادة ترحيل. افحص الاتصال وصلاحية الوصول ثم أعد التحقق. '+reason.slice(0,200);

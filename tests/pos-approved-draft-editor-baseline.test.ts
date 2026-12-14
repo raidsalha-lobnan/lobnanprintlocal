@@ -99,3 +99,32 @@ test('POS editing route uses verified invoice baseline, blocks save until loaded
  assert.match(posInvoiceEditOpeningMessage(Error('POS_EDIT_PENDING_INVOICE_SYNC')),
    /مزامنة/);
 });
+
+test('an unresponsive authoritative edit read times out read-only and remains retryable',async()=>{
+ const value=exampleInvoice();
+ let remoteStarted=0;
+ const repository={
+   getLocalDb:()=>({
+     confirmedInvoice:async()=>({version:1,value}),
+     pending:async()=>[]
+   }),
+   getAuthoritativeInvoiceBaseline:async()=>{
+     remoteStarted++;
+     return await new Promise<never>(()=>{});
+   }
+ } as any;
+ await assert.rejects(
+   verifiedPosInvoiceEditBaseline(repository,value.id,true,5),
+   /POS_EDIT_VERIFICATION_TIMEOUT/
+ );
+ assert.equal(remoteStarted,1);
+ assert.match(posInvoiceEditOpeningMessage(Error('POS_EDIT_VERIFICATION_TIMEOUT')),
+   /مهلة التحقق/);
+});
+
+test('failed verified open can be cancelled without changing any invoice',()=>{
+ const source=readFileSync(new URL('../src/components/PosView.tsx',import.meta.url),'utf8');
+ assert.match(source,/إلغاء فتح الفاتورة والعودة للكتابة/);
+ assert.match(source,/setEditingPosInvoiceId\(null\)/);
+ assert.match(source,/requestEditorFocus\(\)/);
+});
