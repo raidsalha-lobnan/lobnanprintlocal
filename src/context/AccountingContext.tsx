@@ -38,6 +38,7 @@ import {createWorkspaceSettingsPatch} from '../sync-next/settingsPatch';
 import {MAIN_CASH_TREASURY_CODE,canonicalTreasuryCode,requiredTreasury,ledgerAccountForTreasury} from '../utils/treasuryCodes';
 import type {LocalHttpSyncTransport} from '../sync-next/httpTransport';
 import {invoiceEditSignature} from '../utils/invoiceEditSignature';
+import {canonicalPosSaleQuantity} from '../utils/posSaleQuantity';
 import {preparePosDescriptionOnlyEdit} from '../utils/posDescriptionEdit';
 import {buildReceiptAmendment} from '../utils/receiptAmendment';
 import type {EditableReceipt} from '../utils/receiptAmendment';
@@ -5628,6 +5629,11 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       skipInvoiceAutoEnqueue?: boolean;
     }
   ): Invoice => {
+    // Canonical quantity must be fixed BEFORE updating inventory, invoices,
+    // journals, receipts or customer balances. Previously invoice items used
+    // length*width*count while physical stock used raw line.quantity.
+    // Reject any disagreement instead of posting an inconsistent history.
+    items=items.map(line=>({...line,...canonicalPosSaleQuantity(line)}));
     if(items.some(l=>l.item.productionCostVersions?.length))throw Error('PRODUCTION_POSTING_ATOMIC_REQUIRED');
     // ربط العميل النقدي برمز CUST-0001
     // Reject wrong treasury routes before creating any POS invoice effect.
@@ -5699,21 +5705,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const invoiceItems = items.map(line => {
       const unitP = line.unitPrice !== undefined ? line.unitPrice : line.item.sellingPrice;
-      const length = Number(line.length) || 0;
-      const width = Number(line.width) || 0;
-      const count = Number(line.count) || 1;
-      const hasDimensions = Boolean(
-        line.hasDimensions !== undefined
-          ? line.hasDimensions
-          : (length > 0 && width > 0 && (length !== 1 || width !== 1 || count > 1))
-      );
-
-      // حساب الأبعاد
-      // إذا كان الصنف يحتاج أبعاداً: الكمية = الطول × العرض × العدد
-      // أما الصنف العادي فيستخدم كمية مباشرة
-      const quantity = (hasDimensions && length > 0 && width > 0)
-        ? Number((length * width * count).toFixed(3))
-        : (Number(line.quantity) || 1);
+      const {quantity,hasDimensions,length,width,count}=canonicalPosSaleQuantity(line);
+      // Invoice, inventory, historical cost all use the same verified quantity.
 
       const lineSubtotal = quantity * unitP;
       const lineDiscount = Number(line.discount) || 0;
@@ -6254,7 +6247,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     let gross=0,lineDiscounts=0,lineTaxes=0;
     const taxRate=Number(extraOptions?.taxRate??settings.vatRate??0);
     const invItems=(items||[]).map((line,idx)=>{
-      const quantity=Number(line.quantity),unitPrice=Number(line.unitPrice??line.item?.sellingPrice??0);
+      const {quantity,hasDimensions,length,width,count}=canonicalPosSaleQuantity(line);
+      const unitPrice=Number(line.unitPrice??line.item?.sellingPrice??0);
       const discount=Number(line.discount||0),lineTaxRate=Number(line.taxRate??taxRate);
       const before=round(quantity*unitPrice),tax=lineTaxRate===0&&extraOptions?.editingInvoiceId
         ?round(Number(line.tax||0)):round(Math.max(0,before-discount)*lineTaxRate/100);
@@ -6264,8 +6258,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         category:line.item?.category,quantity,unitPrice,discount,tax,taxRate:lineTaxRate,
         total:round(before-discount+tax),notes:line.notes||'',
         description:line.description||'',unit:line.unit||line.item?.unit||'قطعة',
-        length:line.length,width:line.width,count:line.count,
-        hasDimensions:line.hasDimensions,barcode:line.item?.barcode,
+        length,width,count,
+        hasDimensions,barcode:line.item?.barcode,
         attachments:line.attachments||[],imageThumbnail:line.imageThumbnail||''};
     });
     const subtotal=round(gross);
