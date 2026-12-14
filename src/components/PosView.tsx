@@ -4112,14 +4112,13 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       return;
     }
     if(inv.id===lastLoadedInvoiceIdRef.current)return;
-    if(currentEditingInvoiceIdRef.current &&
-      currentEditingInvoiceIdRef.current!==inv.id &&
-      tableLines.some(line=>line.itemName.trim()) &&
-      !window.confirm('سيتم إغلاق تعديل الفاتورة الحالية دون حفظ تغييراتها. هل تريد فتح الفاتورة الأخرى؟'))return;
-    // A new sale with unsaved items must never be overwritten by a history row.
-    if(!currentEditingInvoiceIdRef.current &&
-      tableLines.some(line=>line.itemName.trim()||Number(line.total)>0) &&
-      !window.confirm('توجد بنود فاتورة جديدة غير محفوظة. هل تريد إلغاءها وفتح الفاتورة المحفوظة؟'))return;
+    const dirty=tableLines.some(line=>line.itemName.trim()||Number(line.total)>0)||
+      !!invoiceNotes.trim()||!!paymentNotes.trim()||
+      Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0;
+    if(dirty && !window.confirm('سيتم إلغاء بيانات الفاتورة المفتوحة غير المحفوظة قبل فحص الفاتورة المطلوبة. هل تريد المتابعة؟'))return;
+    // Never leave old edit lines under the new invoice ID: cancelling or
+    // timing out verification must not turn the old invoice into a NEW sale.
+    handleClearInvoiceDirect(true);
     currentEditingInvoiceIdRef.current=inv.id;
     lastLoadedInvoiceIdRef.current=null;
     openedInvoiceSignatureRef.current=null;
@@ -5143,7 +5142,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
             <div data-pos-daily-invoices onPointerDownCapture={()=>{sidebarInteractionRef.current=true;}} onFocusCapture={()=>{sidebarInteractionRef.current=true;}} className={`shrink-0 w-full ${isDailyInvoicesExpanded ? 'lg:w-[48%] xl:w-[42%] lg:min-w-[560px]' : 'lg:w-[32%] xl:w-[28%] lg:min-w-[400px]'} min-w-[320px] overflow-hidden order-first flex flex-col lg:h-full min-h-[500px] lg:min-h-0 border border-slate-300 rounded-xl shadow-2xs z-10 bg-white transition-all duration-200`}>
               {dailyListMode==='quotes'&&operation==='sale'?<PosQuotationsSidebar
                 onClose={()=>setIsDailyInvoicesOpen(false)}
-                onOpen={inv=>{requestVerifiedSalesInvoiceOpen(inv);setIsDailyInvoicesOpen(false);setDailyFocusRequest(value=>value+1);}}
+                onOpen={inv=>{loadInvoiceToScreen(inv);setIsDailyInvoicesOpen(false);setDailyFocusRequest(value=>value+1);}}
                 onPrint={inv=>{setDirectPrintOptions(null);setSelectedInvoiceForPrint(inv);}}/>
               :<PosDailyInvoicesSidebar
                 documents={operation==='sale'?undefined:operationHistory}
