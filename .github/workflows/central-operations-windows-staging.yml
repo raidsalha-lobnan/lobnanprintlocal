@@ -21,6 +21,7 @@ on:
       - 'tests/print-order-central-policy.test.ts'
       - 'src/types/index.ts'
       - 'tests/central-ui-data-boundary.test.ts'
+      - 'tests/employee-durable-central-operations.test.ts'
       - 'tests/sync-traffic-guard.test.ts'
       - 'tests/phase5-device-traffic-acceptance.test.ts'
       - 'tests/phase5-backup-preservation.test.ts'
@@ -98,6 +99,7 @@ jobs:
           tests/local-repository-writer.test.ts
           tests/all-entity-durable-sync.test.ts
           tests/accountingContextProviderContract.test.ts
+          tests/employee-durable-central-operations.test.ts
           tests/automatic-sync-recovery.test.ts
       - name: Verify safety of backup script and PowerShell syntax
         shell: pwsh

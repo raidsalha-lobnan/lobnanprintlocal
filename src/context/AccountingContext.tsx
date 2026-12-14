@@ -274,9 +274,9 @@ interface AccountingContextType {
   deleteExpense: (id: string,reason:string,kind:'refund'|'entry_error',date:string,confirmed:boolean,actualRate?:number) => Promise<void>;
 
   employees: Employee[];
-  addEmployee: (emp: Omit<Employee, 'id'>) => Employee;
-  updateEmployee: (id: string, updated: Partial<Employee>) => void;
-  deleteEmployee: (id: string) => void;
+  addEmployee: (emp: Omit<Employee, 'id'>) => Promise<Employee>;
+  updateEmployee: (id: string, updated: Partial<Employee>) => Promise<void>;
+  deleteEmployee: (id: string) => Promise<void>;
   payEmployeeSalary: (
     employeeId: string,
     amount: number,
@@ -304,12 +304,12 @@ interface AccountingContextType {
   repayEmployeeAdvance:(id:string,amount:number,date:string,treasuryCode:string)=>Promise<void>;
 
   employeeDeductions: EmployeeDeduction[];
-  addEmployeeDeduction: (employeeId: string, amount: number, date: string, reason: string) => void;
-  cancelEmployeeDeduction: (id: string) => void;
+  addEmployeeDeduction: (employeeId: string, amount: number, date: string, reason: string) => Promise<void>;
+  cancelEmployeeDeduction: (id: string) => Promise<void>;
 
   employeeIncentives: EmployeeIncentive[];
-  addEmployeeIncentive: (employeeId: string, amount: number, date: string, reason: string) => void;
-  cancelEmployeeIncentive: (id: string) => void;
+  addEmployeeIncentive: (employeeId: string, amount: number, date: string, reason: string) => Promise<void>;
+  cancelEmployeeIncentive: (id: string) => Promise<void>;
 
   payrollSheets: PayrollSheet[];
   createDraftPayrollSheet: (
@@ -4429,125 +4429,23 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     message: 'يجب اعتماد المقاصة من شاشة المقاصة المتصلة بالخادم لضمان تسلسل CLR-00000001 دون تكرار.'
   });
 
-  const updateDebtClearing = (
-    id: string,
-    updated: Partial<DebtClearingRecord>
-  ): { success: boolean; message?: string } => {
-    const existing = debtClearings.find(c => c.id === id);
-    if (!existing) return { success: false, message: 'سند المقاصة غير موجود' };
-    if(existing.transferVersion===2) return {success:false,message:'السند المعتمد لا يعدل ولا يحذف؛ استخدم القيد العكسي.'};
-
-    // 1. Revert previous party balance impacts
-    const prevCust = parties.find(p => p.id === existing.customerId);
-    const prevSupp = parties.find(p => p.id === existing.supplierId);
-    if (prevCust) {
-      updateParty(prevCust.id, { balance: Number((prevCust.balance + existing.amount).toFixed(2)) });
-    }
-    if (prevSupp) {
-      updateParty(prevSupp.id, { balance: Number((prevSupp.balance - existing.amount).toFixed(2)) });
-    }
-
-    // 2. Determine target customer, supplier, amount, date, notes
-    const targetCustId = updated.customerId || existing.customerId;
-    const targetSuppId = updated.supplierId || existing.supplierId;
-    const targetAmount = updated.amount !== undefined ? updated.amount : existing.amount;
-    const targetDate = updated.date || existing.date;
-    const targetReason = updated.reason || existing.reason;
-    const targetNotes = updated.notes !== undefined ? updated.notes : existing.notes;
-
-    const newCust = parties.find(p => p.id === targetCustId);
-    const newSupp = parties.find(p => p.id === targetSuppId);
-    if (!newCust || !newSupp) {
-      return { success: false, message: 'العميل أو المورد غير موجود' };
-    }
-
-    const custBaseBal = (newCust.id === prevCust?.id) ? (newCust.balance + existing.amount) : newCust.balance;
-    const suppBaseBal = (newSupp.id === prevSupp?.id) ? (newSupp.balance - existing.amount) : newSupp.balance;
-
-    const updatedCustBal = Number((custBaseBal - targetAmount).toFixed(2));
-    const updatedSuppBal = Number((suppBaseBal + targetAmount).toFixed(2));
-
-    updateParty(newCust.id, { balance: updatedCustBal });
-    updateParty(newSupp.id, { balance: updatedSuppBal });
-
-    // 3. Update general ledger journal entry
-    if (existing.journalEntryId) {
-      setJournalEntries(prev => prev.map(je => {
-        if (je.id === existing.journalEntryId) {
-          return {
-            ...je,
-            date: targetDate,
-            description: `مقاصة وتسوية ذمم بين العميل (${newCust.name}) والمورد (${newSupp.name}) - ${targetReason}`,
-            lines: [
-              {
-                accountCode: '2101',
-                accountName: 'الموردون والذمم الدائنة',
-                debit: targetAmount,
-                credit: 0,
-                description: `تسوية مقاصة لحساب المورد: ${newSupp.name} بموجب سند ${existing.clearingNumber}`
-              },
-              {
-                accountCode: '1201',
-                accountName: 'العملاء والذمم المدينة',
-                debit: 0,
-                credit: targetAmount,
-                description: `تسوية مقاصة لحساب العميل: ${newCust.name} بموجب سند ${existing.clearingNumber}`
-              }
-            ]
-          };
-        }
-        return je;
-      }));
-    }
-
-    // 4. Update the clearing record
-    setDebtClearings(prev => prev.map(c => {
-      if (c.id === id) {
-        return {
-          ...c,
-          customerId: newCust.id,
-          customerName: newCust.name,
-          supplierId: newSupp.id,
-          supplierName: newSupp.name,
-          amount: targetAmount,
-          date: targetDate,
-          reason: targetReason,
-          notes: targetNotes,
-          customerOldBalance: custBaseBal,
-          customerNewBalance: updatedCustBal,
-          supplierOldBalance: suppBaseBal,
-          supplierNewBalance: updatedSuppBal
-        };
-      }
-      return c;
-    }));
-
-    return { success: true, message: `تم تحديث سند المقاصة (${existing.clearingNumber}) بنجاح وإعادة احتساب الأرصدة والقيود المحاسبية.` };
+  // Historical clearing balance/journal rewrites were UI-first and not atomic.
+  // Fail closed until there is a verified server-side reversal/migration contract.
+  const updateDebtClearing=(
+    id:string,_updated:Partial<DebtClearingRecord>
+  ):{success:boolean;message?:string}=>{
+    const existing=debtClearings.find(c=>c.id===id);
+    if(!existing)return {success:false,message:'سند المقاصة غير موجود'};
+    return {success:false,message:existing.transferVersion===2
+      ? 'سند المقاصة المعتمد لا يعدل مباشرة؛ استخدم القيد العكسي المعتمد.'
+      : 'سند المقاصة التاريخي يحتاج مراجعة وتسوية مركزية قبل التعديل. لم تتغير الأرصدة أو القيود.'};
   };
-
-  const deleteDebtClearing = (id: string): { success: boolean; message?: string } => {
-    const existing = debtClearings.find(c => c.id === id);
-    if (!existing) return { success: false, message: 'سند المقاصة غير موجود' };
-    if(existing.transferVersion===2) return {success:false,message:'السند المعتمد لا يعدل ولا يحذف؛ استخدم القيد العكسي.'};
-
-    // 1. Restore balances
-    const cust = parties.find(p => p.id === existing.customerId);
-    const supp = parties.find(p => p.id === existing.supplierId);
-    if (cust) {
-      updateParty(cust.id, { balance: Number((cust.balance + existing.amount).toFixed(2)) });
-    }
-    if (supp) {
-      updateParty(supp.id, { balance: Number((supp.balance - existing.amount).toFixed(2)) });
-    }
-
-    // 2. Remove journal entry
-    if (existing.journalEntryId) {
-      setJournalEntries(prev => prev.filter(je => je.id !== existing.journalEntryId));
-    }
-
-    // 3. Remove clearing record
-    setDebtClearings(prev => prev.filter(c => c.id !== id));
-    return { success: true, message: `تم حذف سند المقاصة (${existing.clearingNumber}) واستعادة أرصدة العميل والمورد وإلغاء القيد المحاسبي بالكامل.` };
+  const deleteDebtClearing=(id:string):{success:boolean;message?:string}=>{
+    const existing=debtClearings.find(c=>c.id===id);
+    if(!existing)return {success:false,message:'سند المقاصة غير موجود'};
+    return {success:false,message:existing.transferVersion===2
+      ? 'سند المقاصة المعتمد لا يحذف؛ استخدم القيد العكسي المعتمد.'
+      : 'سند المقاصة التاريخي يحتاج عقد عكس مركزي مثبت قبل الحذف. لم تتغير الأرصدة أو القيود.'};
   };
 
   const adjustTreasuryBalance = (
@@ -5437,36 +5335,67 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return { success: true };
   };
 
-  // Employee management
-  const addEmployee = (employeeData: Omit<Employee, 'id'>) => {
-    const id = 'emp-' + Date.now();
-    const newEmp: Employee = {
-      ...employeeData,
-      id,
-      paymentHistory: employeeData.paymentHistory || []
-    };
-    setEmployees(prev => [newEmp, ...prev]);
-    persistLocalRecord(localRecordRef( 'employees', newEmp.id), sanitizeLocalAccountingRecord(newEmp)).catch(() => {});
+  // Master data is locally durable before any screen update. PostgreSQL
+  // acknowledgement is a separate stage of the existing sync coordinator.
+  const employeeMasterWriteInFlight=React.useRef(false);
+  const withEmployeeMasterWrite=async <T,>(write:()=>Promise<T>):Promise<T>=>{
+    if(employeeMasterWriteInFlight.current)throw Error('EMPLOYEE_PROFILE_SAVE_IN_PROGRESS');
+    employeeMasterWriteInFlight.current=true;
+    try{return await write();}finally{employeeMasterWriteInFlight.current=false;}
+  };
+
+  const addEmployee:AccountingContextType['addEmployee']=async data=>withEmployeeMasterWrite(async()=>{
+    if(!unifiedRepoRef.current)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    const id='emp-'+crypto.randomUUID();
+    const newEmp:Employee={...data,id,paymentHistory:data.paymentHistory||[]};
+    await queueCatalogBundle('employees',
+      [{entity:'employees',id,value:sanitizeLocalAccountingRecord(newEmp) as unknown as JsonObject}],
+      'employee-profile-create-'+id,new Map([[recordKey('employees',id),null]]));
+    setEmployees(prev=>[newEmp,...prev.filter(e=>e.id!==id)]);
     return newEmp;
-  };
+  });
 
-  const updateEmployee = (id: string, updated: Partial<Employee>) => {
-    const existing = employees.find(emp => emp.id === id);
-    const merged: Employee = existing ? { ...existing, ...updated } : ({ ...updated, id } as Employee);
-    setEmployees(prev => prev.map(emp => (emp.id === id ? merged : emp)));
-    try {
-      const next = employees.map(emp => (emp.id === id ? merged : emp));
-      localStorage.setItem(`${STORAGE_KEY}_employees`, JSON.stringify(next));
-    } catch {}
-    persistLocalRecord(localRecordRef( 'employees', id), sanitizeLocalAccountingRecord(merged), { merge: true }).catch(() => {});
-  };
+  const updateEmployee:AccountingContextType['updateEmployee']=async(id,updated)=>withEmployeeMasterWrite(async()=>{
+    const repo=unifiedRepoRef.current;
+    if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    const key=recordKey('employees',id);
+    const previous=(await repo.getVisibleByIds([{entity:'employees',id}]))[key]?.value;
+    if(!previous)throw Error('EMPLOYEE_PROFILE_NOT_FOUND_REOPEN');
+    const old=previous as unknown as Employee;
+    if(updated.id&&updated.id!==id)throw Error('EMPLOYEE_ID_IMMUTABLE');
+    if(updated.paymentHistory!==undefined&&
+      JSON.stringify(updated.paymentHistory)!==JSON.stringify(old.paymentHistory||[]))
+      throw Error('EMPLOYEE_PAYMENT_HISTORY_REQUIRES_FINANCIAL_POSTING');
+    const merged:Employee={...old,...updated,id,paymentHistory:old.paymentHistory||[]};
+    await queueCatalogBundle('employees',
+      [{entity:'employees',id,value:sanitizeLocalAccountingRecord(merged) as unknown as JsonObject}],
+      'employee-profile-update-'+crypto.randomUUID(),new Map([[key,previous]]));
+    setEmployees(prev=>prev.map(e=>e.id===id?merged:e));
+  });
 
-  const deleteEmployee = (id: string) => {
-    if(debtClearings.some(c=>(c.creditPartyType==='employee'&&c.customerId===id)||(c.debitPartyType==='employee'&&c.supplierId===id)))return;
-    setEmployees(prev => prev.filter(emp => emp.id !== id));
-    registerDeletedDoc('employees', id);
-    removeLocalRecord(localRecordRef( 'employees', id)).catch(() => {});
-  };
+  const deleteEmployee:AccountingContextType['deleteEmployee']=async id=>withEmployeeMasterWrite(async()=>{
+    const hasRelations=debtClearings.some(c=>(c.creditPartyType==='employee'&&c.customerId===id)||
+      (c.debitPartyType==='employee'&&c.supplierId===id))||
+      employeeAdvances.some(x=>x.employeeId===id)||
+      employeeDeductions.some(x=>x.employeeId===id)||
+      employeeIncentives.some(x=>x.employeeId===id)||
+      payrollSheets.some(x=>x.items?.some(item=>item.employeeId===id))||
+      invoices.some(x=>x.counterpartyType==='employee'&&x.counterpartyId===id)||
+      vouchers.some(x=>x.partyId===id)||
+      purchases.some(x=>x.supplierId===id);
+    if(hasRelations)throw Error('EMPLOYEE_HAS_LINKED_FINANCIAL_RECORDS');
+    const repo=unifiedRepoRef.current;
+    if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    const key=recordKey('employees',id);
+    const previous=(await repo.getVisibleByIds([{entity:'employees',id}]))[key]?.value;
+    if(!previous)throw Error('EMPLOYEE_PROFILE_NOT_FOUND_REOPEN');
+    const old=previous as unknown as Employee;
+    if(old.paymentHistory?.length)throw Error('EMPLOYEE_HAS_PAYMENT_HISTORY');
+    await queueCatalogBundle('employees',
+      [{entity:'employees',id,value:null}],
+      'employee-profile-delete-'+crypto.randomUUID(),new Map([[key,previous]]));
+    setEmployees(prev=>prev.filter(e=>e.id!==id));
+  });
 
   const employeePostingInFlight=React.useRef(false);
   const runEmployeePosting=async(op:EmployeeOperation)=>{
@@ -5499,63 +5428,73 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     throw Error('يرجى اعتماد الراتب من شاشة كشوف الرواتب حتى يتم استرداد السلف بصورة صحيحة.');
   };
 
-  const addEmployeeDeduction = (employeeId: string, amount: number, date: string, reason: string) => {
-    const emp = employees.find(e => e.id === employeeId);
-    if (!emp) return;
-
-    const newDed: EmployeeDeduction = {
-      id: 'ded-' + Date.now(),
-      employeeId,
-      employeeName: emp.name,
-      date,
-      amount,
-      reason,
-      status: 'pending'
-    };
-
-    setEmployeeDeductions(prev => [newDed, ...prev]);
-    persistLocalRecord(localRecordRef( 'employeeDeductions', newDed.id), sanitizeLocalAccountingRecord(newDed)).catch(() => {});
+  // Pending deductions/incentives are payroll inputs, not immediate ledger postings.
+  // CAS blocks cancellation after a simultaneous payroll-approval transition.
+  const employeeAdjustmentWriteInFlight=React.useRef(false);
+  const withEmployeeAdjustmentWrite=async(write:()=>Promise<void>):Promise<void>=>{
+    if(employeeAdjustmentWriteInFlight.current)throw Error('EMPLOYEE_ADJUSTMENT_SAVE_IN_PROGRESS');
+    employeeAdjustmentWriteInFlight.current=true;
+    try{await write();}finally{employeeAdjustmentWriteInFlight.current=false;}
   };
 
-  const cancelEmployeeDeduction = (id: string) => {
-    setEmployeeDeductions(prev => prev.map(d => {
-      if (d.id === id) {
-        const updated = { ...d, status: 'cancelled' as const };
-        persistLocalRecord(localRecordRef( 'employeeDeductions', id), sanitizeLocalAccountingRecord(updated)).catch(() => {});
-        return updated;
-      }
-      return d;
-    }));
+  const saveNewEmployeeAdjustment=async(
+    entity:'employeeDeductions'|'employeeIncentives',
+    employeeId:string,amount:number,date:string,reason:string
+  ):Promise<void>=>{
+    const repo=unifiedRepoRef.current;
+    if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    if(!Number.isFinite(amount)||amount<=0)throw Error('INVALID_EMPLOYEE_ADJUSTMENT_AMOUNT');
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!reason.trim())
+      throw Error('INVALID_EMPLOYEE_ADJUSTMENT_DETAILS');
+    const employeeKey=recordKey('employees',employeeId);
+    const employeeValue=(await repo.getVisibleByIds([{entity:'employees',id:employeeId}]))[employeeKey]?.value;
+    if(!employeeValue)throw Error('EMPLOYEE_NOT_FOUND_IN_DURABLE_REPOSITORY');
+    const employee=employeeValue as unknown as Employee;
+    const id=(entity==='employeeDeductions'?'ded-':'inc-')+crypto.randomUUID();
+    const record={id,employeeId,employeeName:employee.name,date,amount,reason:reason.trim(),status:'pending' as const};
+    await queueCatalogBundle(entity,
+      [{entity,id,value:sanitizeLocalAccountingRecord(record) as unknown as JsonObject}],
+      'employee-adjustment-create-'+id,new Map([[recordKey(entity,id),null]]));
+    if(entity==='employeeDeductions'){
+      setEmployeeDeductions(prev=>[record as EmployeeDeduction,...prev.filter(x=>x.id!==id)]);
+    }else{
+      setEmployeeIncentives(prev=>[record as EmployeeIncentive,...prev.filter(x=>x.id!==id)]);
+    }
   };
 
-  const addEmployeeIncentive = (employeeId: string, amount: number, date: string, reason: string) => {
-    const emp = employees.find(e => e.id === employeeId);
-    if (!emp) return;
-
-    const newInc: EmployeeIncentive = {
-      id: 'inc-' + Date.now(),
-      employeeId,
-      employeeName: emp.name,
-      date,
-      amount,
-      reason,
-      status: 'pending'
-    };
-
-    setEmployeeIncentives(prev => [newInc, ...prev]);
-    persistLocalRecord(localRecordRef( 'employeeIncentives', newInc.id), sanitizeLocalAccountingRecord(newInc)).catch(() => {});
+  const cancelEmployeeAdjustment=async(
+    entity:'employeeDeductions'|'employeeIncentives',id:string
+  ):Promise<void>=>{
+    const repo=unifiedRepoRef.current;
+    if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    const key=recordKey(entity,id);
+    const previous=(await repo.getVisibleByIds([{entity,id}]))[key]?.value;
+    if(!previous)throw Error('EMPLOYEE_ADJUSTMENT_NOT_FOUND_REOPEN');
+    if(previous.status==='cancelled')return;
+    if(previous.status!=='pending')throw Error('EMPLOYEE_ADJUSTMENT_ALREADY_POSTED');
+    const updated={...previous,status:'cancelled'};
+    await queueCatalogBundle(entity,
+      [{entity,id,value:updated}],
+      'employee-adjustment-cancel-'+crypto.randomUUID(),new Map([[key,previous]]));
+    if(entity==='employeeDeductions'){
+      setEmployeeDeductions(prev=>prev.map(x=>x.id===id?{...x,status:'cancelled'}:x));
+    }else{
+      setEmployeeIncentives(prev=>prev.map(x=>x.id===id?{...x,status:'cancelled'}:x));
+    }
   };
 
-  const cancelEmployeeIncentive = (id: string) => {
-    setEmployeeIncentives(prev => prev.map(i => {
-      if (i.id === id) {
-        const updated = { ...i, status: 'cancelled' as const };
-        persistLocalRecord(localRecordRef( 'employeeIncentives', id), sanitizeLocalAccountingRecord(updated)).catch(() => {});
-        return updated;
-      }
-      return i;
-    }));
-  };
+  const addEmployeeDeduction:AccountingContextType['addEmployeeDeduction']=
+    async(employeeId,amount,date,reason)=>withEmployeeAdjustmentWrite(()=>
+      saveNewEmployeeAdjustment('employeeDeductions',employeeId,amount,date,reason));
+  const cancelEmployeeDeduction:AccountingContextType['cancelEmployeeDeduction']=
+    async id=>withEmployeeAdjustmentWrite(()=>
+      cancelEmployeeAdjustment('employeeDeductions',id));
+  const addEmployeeIncentive:AccountingContextType['addEmployeeIncentive']=
+    async(employeeId,amount,date,reason)=>withEmployeeAdjustmentWrite(()=>
+      saveNewEmployeeAdjustment('employeeIncentives',employeeId,amount,date,reason));
+  const cancelEmployeeIncentive:AccountingContextType['cancelEmployeeIncentive']=
+    async id=>withEmployeeAdjustmentWrite(()=>
+      cancelEmployeeAdjustment('employeeIncentives',id));
 
   const createDraftPayrollSheet:AccountingContextType['createDraftPayrollSheet']=async sheetData=>{
     const repo=unifiedRepoRef.current;if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');

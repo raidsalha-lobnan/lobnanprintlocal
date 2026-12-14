@@ -2,7 +2,7 @@ import {EntitySelect} from './common/EntitySelect';
 import {AdvanceRecoveryFields} from './AdvanceRecoveryFields';
 import {flexibleRecovery,validateRecoveryPlan} from '../utils/employeeAdvanceRecovery';
 import type {AdvanceRecoveryPlan} from '../types';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { DateInput } from '../components/common/DateInput';
 import { useAccounting } from '../context/AccountingContext';
 import { Employee, Account } from '../types';
@@ -53,6 +53,7 @@ export const EmployeeAdjustmentsModal: React.FC<EmployeeAdjustmentsModalProps> =
 
   const [plan,setPlan]=useState<AdvanceRecoveryPlan>(flexibleRecovery(date));
   const [saving,setSaving]=useState(false);
+  const submissionInFlight=useRef(false);
   // Available treasuries
   const selectedTreasury = treasuries.find(t => t.accountCode === treasuryAccountCode) || accounts.find(a => a.code === treasuryAccountCode);
 
@@ -73,64 +74,36 @@ export const EmployeeAdjustmentsModal: React.FC<EmployeeAdjustmentsModalProps> =
 
   const currentEmployee = employees.find(e => e.id === selectedEmployeeId);
 
-  const handleSubmit = async(e: React.FormEvent) => {
+  const handleSubmit=async(e:React.FormEvent)=>{
     e.preventDefault();
-
-    if (!selectedEmployeeId) {
-      alert('يرجى اختيار الموظف');
-      return;
-    }
-
-    if (amount <= 0) {
-      alert('يرجى إدخال مبلغ صحيح أكبر من الصفر');
-      return;
-    }
-
-    if (!reason.trim()) {
-      alert('يرجى تحديد السبب أو الملاحظات');
-      return;
-    }
-
-    if (activeType === 'advance') {
-      if (disburseImmediately && selectedTreasury && selectedTreasury.balance < amount) {
-        if (!window.confirm(`تنبيه: رصيد ${selectedTreasury.name} الحالي (${selectedTreasury.balance.toLocaleString()} ر.س) أقل من مبلغ السلفة (${amount.toLocaleString()} ر.س). هل ترغب في المتابعة على أية حال؟`)) {
-          return;
-        }
+    if(submissionInFlight.current)return;
+    if(!selectedEmployeeId){alert('يرجى اختيار الموظف');return;}
+    if(!Number.isFinite(amount)||amount<=0){alert('يرجى إدخال مبلغ صحيح أكبر من الصفر');return;}
+    if(!reason.trim()){alert('يرجى تحديد السبب أو الملاحظات');return;}
+    submissionInFlight.current=true;
+    setSaving(true);
+    try{
+      if(activeType==='advance'){
+        if(disburseImmediately&&selectedTreasury&&selectedTreasury.balance<amount &&
+          !window.confirm('رصيد الصندوق أقل من مبلغ السلفة. هل تريد المتابعة؟'))return;
+        validateRecoveryPlan(plan);
+        await addEmployeeAdvance(selectedEmployeeId,amount,date,treasuryAccountCode,reason.trim(),disburseImmediately,plan);
+        posSound.playCashBeep();
+      }else if(activeType==='deduction'){
+        await addEmployeeDeduction(selectedEmployeeId,amount,date,reason.trim());
+        posSound.playSuccessBeep();
+      }else{
+        await addEmployeeIncentive(selectedEmployeeId,amount,date,reason.trim());
+        posSound.playSuccessBeep();
       }
-
-      if(saving)return;
-      setSaving(true);
-      try{validateRecoveryPlan(plan);await addEmployeeAdvance(
-        selectedEmployeeId,
-        amount,
-        date,
-        treasuryAccountCode,
-        reason.trim(),
-        disburseImmediately,plan
-      );
-      posSound.playCashBeep();
-      }catch(error){alert(String(error));return;}finally{setSaving(false);}
-    } else if (activeType === 'deduction') {
-      addEmployeeDeduction(
-        selectedEmployeeId,
-        amount,
-        date,
-        reason.trim()
-      );
-      posSound.playSuccessBeep();
-    } else {
-      addEmployeeIncentive(
-        selectedEmployeeId,
-        amount,
-        date,
-        reason.trim()
-      );
-      posSound.playSuccessBeep();
+      onClose();
+    }catch(error){
+      alert('تعذر حفظ الحركة محليًا؛ بقي النموذج مفتوحًا دون اعتماد. '+String(error));
+    }finally{
+      submissionInFlight.current=false;
+      setSaving(false);
     }
-
-    onClose();
   };
-
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
       <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-slate-200 overflow-hidden my-auto" dir="rtl">
@@ -152,7 +125,7 @@ export const EmployeeAdjustmentsModal: React.FC<EmployeeAdjustmentsModalProps> =
           </div>
 
           <button
-            onClick={onClose}
+            onClick={()=>{if(!submissionInFlight.current)onClose();}} disabled={saving}
             className="p-1.5 text-slate-400 hover:text-white rounded-lg transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -346,7 +319,7 @@ export const EmployeeAdjustmentsModal: React.FC<EmployeeAdjustmentsModalProps> =
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
             <button
               type="button"
-              onClick={onClose}
+              onClick={()=>{if(!submissionInFlight.current)onClose();}} disabled={saving}
               className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
             >
               إلغاء
