@@ -8324,7 +8324,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     let receipt;
     try {
       receipt=await remote.push({
-      id:commandId,workspaceId:config.workspace,
+      id:commandId,workspaceId:remote.workspaceId,
       changes:[{entity:'vouchers',id,expectedVersion:0,
         value:JSON.parse(JSON.stringify(voucher)) as JsonObject}],
       createdAt:Date.now(),attempts:0,retryAt:0,status:'pending'
