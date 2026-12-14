@@ -317,7 +317,6 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     postPosSaleOnline,
     parties = [],
     employees = [],
-    invoices = [],
     inventory = [],
     currencies = [],
     treasuries = [],
