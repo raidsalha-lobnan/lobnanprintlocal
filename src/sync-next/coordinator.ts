@@ -8,6 +8,7 @@ import {canIndependentSaleBypassKey,isRecoverableRejectedAtomicSale,isNewAtomicP
 import {matchesCommittedAtomicPosReceipt} from './atomicReceiptProof';
 import {mayProcessForCurrentActor} from './actorAffinity';
 import {fingerprintSyncCommand,type SettingsReceiptProof,type VerifiedSettingsReceipt} from './settingsPatch';
+import {shouldRunPeriodicSync} from './backgroundSyncBudget';
 
 import {
   sleep, PermanentSyncError,
@@ -88,6 +89,7 @@ export class SyncCoordinator {
   private seenSettings:{id:string;version:number}|null=null;
   private seenSettingsActor:string|null=null;
 
+  private lastQuietPeriodicAuditAt=0;
   private timer: ReturnType<typeof setInterval> | null = null;
   private unsubscribe: (() => void) | null = null;
 
@@ -228,7 +230,7 @@ export class SyncCoordinator {
         async () => {
           this.report({ isLeader: true });
           this.timer = setInterval(
-            () => this.requestSync(),
+            () => this.periodicSync(),
             30000
           );
           this.unsubscribe = this.remote.watchLatest(
@@ -249,7 +251,7 @@ export class SyncCoordinator {
       // Environments without Web Locks (e.g. node:test or non-browser) act as direct leader
       this.report({ isLeader: true });
       this.timer = setInterval(
-        () => this.requestSync(),
+        () => this.periodicSync(),
         30000
       );
       this.unsubscribe = this.remote.watchLatest(
@@ -317,6 +319,18 @@ export class SyncCoordinator {
       if(this.busy)throw new Error('SYNC_IN_PROGRESS_RETRY_AFTER_IDLE');
       return await action();
     }finally{this.queueMaintenance=false;this.requestSync();}
+  }
+
+  private periodicSync(){
+    // This timer continues to wake every 30s but performs NO IndexedDB
+    // or PostgreSQL request while the application is merely idle.
+    // Local writes and /head changes already call requestSync immediately.
+    // Pending offline work must still retry on the established 30s cadence.
+    const now=Date.now();
+    if(!shouldRunPeriodicSync(this.state.pending,now-this.lastQuietPeriodicAuditAt))
+      return;
+    this.lastQuietPeriodicAuditAt=now;
+    this.requestSync();
   }
 
   requestSync() {

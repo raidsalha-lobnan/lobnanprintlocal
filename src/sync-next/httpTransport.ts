@@ -5,6 +5,7 @@ import type {SyncTransport} from './coordinator';
 import type {SettingsReceiptProof,VerifiedSettingsReceipt} from './settingsPatch';
 import {secureLoginEnabled,getCurrentSessionToken,authHeaders} from '../services/secureAuth';
 import {fetchWithSyncDeadline,deadlineForSyncPath} from './requestDeadline';
+import {headPollDelayMs} from './headPollBudget';
 
 /**
  * In-memory server capability negotiated through the EXISTING lightweight
@@ -419,24 +420,53 @@ export class LocalHttpSyncTransport implements SyncTransport {
     this.stopped=false;
     let lastSeen=-1;
     let busy=false;
+    let lastChangedAt=Date.now();
+    let lastProbeFailed=false;
+    let timer:ReturnType<typeof setTimeout>|null=null;
+    const hidden=()=>typeof document!=='undefined'&&document.visibilityState==='hidden';
+    const schedule=()=>{
+      if(this.stopped)return;
+      const delay=headPollDelayMs(Date.now()-lastChangedAt,hidden(),lastProbeFailed);
+      timer=setTimeout(()=>{timer=null;void probe();},delay);
+    };
     const probe=async()=>{
+      // Only the elected SyncCoordinator leader starts this watcher. No
+      // screen is allowed to open its own remote head loop.
       if(busy||this.stopped)return;
       busy=true;
-      try {
+      try{
         const head=await this.head();
-        // Coordinator.start() already performs the first incremental catch-up.
-        // Sampling the initial head is not a new remote change; do not schedule
-        // a second overlapping catch-up when the browser is first opened.
-        if(lastSeen<0){lastSeen=head;return;}
-        if(head!==lastSeen){lastSeen=head;onChanged();}
-      }
-      catch(err){onError(err);}
-      finally{busy=false;}
+        lastProbeFailed=false;
+        if(this.stopped)return;
+        if(lastSeen<0){
+          // Initial head is a baseline, not a new event to re-download.
+          lastSeen=head;
+          return;
+        }
+        if(head!==lastSeen){
+          lastSeen=head;
+          lastChangedAt=Date.now();
+          onChanged();
+        }
+      }catch(error){lastProbeFailed=true;onError(error);}
+      finally{busy=false;schedule();}
     };
-    // Check for newly committed PostgreSQL events frequently without
-    // reloading full tables when nothing changed across devices.
-    const interval=setInterval(()=>{void probe();},2500);
+    const onVisibilityChange=()=>{
+      if(this.stopped||hidden())return;
+      // A tab returning after absence needs immediate catch-up regardless
+      // of the idle budget. No cursor/outbox change is made here.
+      lastChangedAt=Date.now();
+      if(timer!==null){clearTimeout(timer);timer=null;}
+      void probe();
+    };
+    if(typeof document!=='undefined')
+      document.addEventListener('visibilitychange',onVisibilityChange);
     void probe();
-    return ()=>{this.stopped=true;clearInterval(interval);};
+    return ()=>{
+      this.stopped=true;
+      if(timer!==null)clearTimeout(timer);
+      if(typeof document!=='undefined')
+        document.removeEventListener('visibilitychange',onVisibilityChange);
+    };
   }
 }
