@@ -93,7 +93,7 @@ import { CustomerSpecialPricesModal } from './pos/CustomerSpecialPricesModal';
 import { posSound } from '../utils/audio';
 import {secureLoginEnabled} from '../services/secureAuth';
 import {requestCashier} from '../utils/cashierNavigation';
-import {planExcelDraftMeasurements,confirmExcelDraftAreaMeasurements} from '../services/excelDraftMeasurementPlanner';
+import {planExcelDraftMeasurements,confirmExcelDraftAreaMeasurements,refreshExcelDraftAreaPreviews} from '../services/excelDraftMeasurementPlanner';
 import {resolveExcelDraftCashierPrice} from '../services/excelDraftPricing';
 
 const STORAGE_KEY_MULTI_DRAFTS = 'accounting_pending_multi_draft_invoices_v5';
@@ -602,8 +602,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       const matches=refreshExcelDraftQueueMatches(prev,parties,inventory);
       let priced=false;
       const next=matches.map(d=>{
-        const updated=priceExcelDraftFromCatalog(d,inventory,
-          (item,customerId)=>effectiveDraftPrice(item,d).price);
+        const measured=refreshExcelDraftAreaPreviews(d,inventory);
+        const updated=priceExcelDraftFromCatalog(measured,inventory,
+          (item,customerId)=>effectiveDraftPrice(item,measured).price);
         if(updated!==d)priced=true;
         return updated;
       });
@@ -887,9 +888,12 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     // imported lines *now*, not only when an async catalog hydration occurs.
     // Existing drafts, manual prices and historical source totals stay intact.
     if(merged.added>0){
-      merged.drafts=merged.drafts.map(d=>existingIds.has(d.id)?d:
-        priceExcelDraftFromCatalog(d,inventory,(item)=>
-          effectiveDraftPrice(item,d).price));
+      merged.drafts=merged.drafts.map(d=>{
+        if(existingIds.has(d.id))return d;
+        const measured=refreshExcelDraftAreaPreviews(d,inventory);
+        return priceExcelDraftFromCatalog(measured,inventory,(item)=>
+          effectiveDraftPrice(item,measured).price);
+      });
       await saveDraftSnapshot(merged.drafts,merged.ledger);
       currentDraftsRef.current=merged.drafts;
       setDraftInvoices(merged.drafts);
@@ -1209,12 +1213,21 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
 
           if(!isDim){
             merged.hasDimensions=false;
-            if(!merged.dimensionsExpanded){
+            if(isAreaUnit&&merged.measurementNeedsConfirmation&&
+              merged.dimensionsExpanded&&
+              (itemUpdates.length!==undefined||itemUpdates.width!==undefined||
+                itemUpdates.count!==undefined||itemUpdates.quantity!==undefined)){
+              // Provisional area preview behaves like POS for the visible
+              // amount; the posting guard still refuses unconfirmed units.
+              const l=Number(merged.length),w=Number(merged.width);
+              const c=Number(merged.count);
+              if(l>0&&w>0&&c>0)
+                merged.quantity=Number((l*w*c).toFixed(3));
+            }else if(!merged.dimensionsExpanded){
               merged.length=1;merged.width=1;
               merged.count=Number(merged.quantity)||1;
-            }else if(itemUpdates.quantity!==undefined){
-              // Piece quantities stay explicitly entered, regardless of the
-              // descriptive size displayed in the expanded editor.
+            }else if(!isAreaUnit&&itemUpdates.quantity!==undefined){
+              // Piece quantities remain the explicitly entered stock count.
               merged.count=Number(merged.quantity)||1;
             }
           }else if(itemUpdates.hasDimensions!==undefined||
@@ -1302,8 +1315,12 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     const catalog=inventory.find(i=>i.id===item.matchedInventoryId);
     const open=!(item.dimensionsExpanded||item.hasDimensions);
     if(!open){
+      // Revert an UNCONFIRMED preview to its original piece/count amount.
+      // Do not leave a provisional area in the draft as if it were verified.
       handleUpdateItem(draftId,item.id,{
         dimensionsExpanded:false,hasDimensions:false,
+        ...(item.measurementNeedsConfirmation?
+          {quantity:Number(item.count)||1}:{}),
         measurementNeedsConfirmation:false,measurementsConfirmed:false
       });
       return;
