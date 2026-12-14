@@ -5143,7 +5143,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       broadcastEntityChange('inventory',next);
       return next;
     });
-    registerDeletedDoc('inventory',id);
+    // registerDeletedDoc is a retired compatibility helper that itself issues
+    // removeLocalRecord over the canonical writer. Do NOT call it here: that
+    // would enqueue a second tombstone for this same deletion.
     return {success:true,message:'حُفظ طلب حذف الصنف محليًا بانتظار اعتماد الخادم.'};
   };
 
