@@ -1278,12 +1278,17 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         setStatusMessage({ type: 'error', text: 'لا يمكن اعتماد فاتورة فارغة لا تحتوي على أي بنود أو أصناف.' });
         return null;
       }
+      const requestedType=draft.counterpartyType||'customer';
+      const registeredAccount=requestedType==='employee'
+        ?employees.find(e=>e.id===draft.customerId)
+        :parties.find(p=>p.id===draft.customerId&&!p.isSubCustomer&&
+          (requestedType==='customer'?(p.type==='customer'||p.type==='both'):
+            (p.type==='supplier'||p.type==='both')));
+      if(!registeredAccount){
+        setStatusMessage({type:'error',text:'لم يتم تحديد رقم حساب صحيح للعميل/المورد/الموظف. اختر حسابًا مسجلًا في خانة الاسم قبل اعتماد الفاتورة.'});
+        return null;
+      }
       if(draft.sourceDescription){
-        const registeredCustomer=draft.customerId&&parties.some(p=>p.id===draft.customerId);
-        if(!registeredCustomer){
-          setStatusMessage({type:'error',text:'اسم الزبون لم يُطابق بصورة مؤكدة. اختر الزبون الصحيح من القائمة قبل الاعتماد.'});
-          return null;
-        }
         if(draft.matchedPartyStatus==='fuzzy' &&
           normalizeArabicText(draft.originalCustomerName||'')!==normalizeArabicText(draft.customerName) &&
           !window.confirm('تأكيد مطابقة الزبون قبل اعتماد الفاتورة: اسم Excel «'+
@@ -1368,21 +1373,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         };
       });
 
-      const draftCustName = (draft.customerName || '').trim() || 'عميل كاشير نقدي';
-      let customerParty = parties.find(
-        p =>
-          (draft.customerId && p.id === draft.customerId) ||
-          ((p.name || '').trim().toLowerCase() === draftCustName.toLowerCase())
-      );
-
-      if (!customerParty) {
-        customerParty = {
-          id: draft.customerId || `party-cust-${Date.now()}`,
-          name: draftCustName,
-          type: 'customer',
-          balance: 0
-        };
-      }
+      // Never invent or silently reclassify an imported account. All three
+      // POS counterparty types must use the exact verified registered ID.
+      const customerParty=registeredAccount;
 
       // Local/offline drafts must use temporary numbers until confirmed and allocated by central cloud transaction
 
@@ -1421,6 +1414,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           userId: currentUser?.id,
           userName: currentUser?.name || currentUser?.fullName || 'مدير النظام',
           workflowStatus: 'new',
+          counterpartyType:requestedType,
+          counterpartyId:customerParty.id,
           posDraftId: draft.id
         }
       );
