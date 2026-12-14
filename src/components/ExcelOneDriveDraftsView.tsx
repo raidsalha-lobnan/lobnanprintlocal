@@ -136,6 +136,8 @@ const ItemNameCellInput: React.FC<{
   draftId: string;
   itemId: string;
   itemName: string;
+  itemCode?:string;
+  matchedInventoryId?:string;
   customerId?: string;
   inventory: InventoryItem[];
   getItemPriceForCustomer: (item: InventoryItem, custId?: string) => { price: number; isSpecialPrice: boolean };
@@ -145,6 +147,8 @@ const ItemNameCellInput: React.FC<{
   draftId,
   itemId,
   itemName,
+  itemCode,
+  matchedInventoryId,
   customerId,
   inventory,
   getItemPriceForCustomer,
@@ -152,6 +156,7 @@ const ItemNameCellInput: React.FC<{
   onSelectItem
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [highlightedIndex,setHighlightedIndex]=useState(-1);
   const [coords, setCoords] = useState<{ top: number; left: number; width: number } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -177,11 +182,16 @@ const ItemNameCellInput: React.FC<{
         (q.length >= 3 && nameNorm.includes(q)) ||
         (nameNorm.length >= 4 && q.includes(nameNorm));
     }).slice(0, 20);
-    if (direct.length) return direct;
-    // Present ranked suggestions when typing an abbreviated or misspelled
-    // product name, but never silently book an uncertain catalog item.
-    const suggestions = rankWorkNameCandidates(itemName, inventory, 20);
-    return suggestions.map(row => inventory.find(i => i.id === row.id)).filter((i):i is InventoryItem => Boolean(i));
+    // Exact-normalized and code matches appear first, then ranked near names.
+    // Even weak alternatives are selectable through the same POS-style field.
+    const ranked=rankWorkNameCandidates(itemName,inventory,20);
+    const all=[...direct.sort((a,b)=>{
+      const as=normalizeWorkName(a.name)===q||normalizeWorkName(a.code)===q?1:0;
+      const bs=normalizeWorkName(b.name)===q||normalizeWorkName(b.code)===q?1:0;
+      return bs-as;
+    }),...ranked.map(row=>inventory.find(i=>i.id===row.id))
+      .filter((i):i is InventoryItem=>Boolean(i))];
+    return all.filter((row,index)=>all.findIndex(item=>item.id===row.id)===index).slice(0,20);
   }, [inventory, itemName]);
 
   return (
@@ -190,8 +200,10 @@ const ItemNameCellInput: React.FC<{
         ref={inputRef}
         type="text"
         value={itemName}
-        onFocus={() => {
+        onFocus={e => {
+          e.currentTarget.select();
           updateCoords();
+          setHighlightedIndex(-1);
           setIsOpen(true);
         }}
         onBlur={() => {
@@ -200,13 +212,36 @@ const ItemNameCellInput: React.FC<{
         onChange={e => {
           const val = e.target.value;
           onUpdateItem(draftId, itemId, { itemName: val });
+          const resolved=resolveRegisteredNameInput(val,inventory);
+          if(resolved.match){
+            const registered=inventory.find(i=>i.id===resolved.match?.id);
+            if(registered)onSelectItem(draftId,itemId,registered);
+          }
+          setHighlightedIndex(-1);
           updateCoords();
           setIsOpen(true);
         }}
-        placeholder="ابحث او اكتب اسم الصنف..."
+        onKeyDown={e=>{
+          if(e.key==='ArrowDown'){
+            e.preventDefault();setIsOpen(true);
+            setHighlightedIndex(i=>(i+1)%Math.max(1,filteredItems.length));
+          }else if(e.key==='ArrowUp'){
+            e.preventDefault();setIsOpen(true);
+            setHighlightedIndex(i=>(i<=0?filteredItems.length-1:i-1));
+          }else if(e.key==='Enter'&&isOpen&&filteredItems.length){
+            e.preventDefault();
+            onSelectItem(draftId,itemId,filteredItems[Math.max(0,highlightedIndex)]);
+            setIsOpen(false);
+          }else if(e.key==='Escape'){setIsOpen(false);}
+        }}
+        placeholder="ابحث أو اكتب اسم الصنف/الباركود..."
         className="w-full p-1 bg-white border border-[#b8d3ec] hover:border-blue-400 focus:border-blue-600 rounded text-xs font-bold text-slate-900 outline-none placeholder:text-slate-400"
       />
 
+      {matchedInventoryId&&itemCode&&(
+        <span className="mt-0.5 inline-flex max-w-full truncate rounded bg-emerald-50 px-1.5 text-[10px] font-bold text-emerald-800"
+          title="تم اختيار الصنف المخزني المسجل">✓ {itemCode}</span>
+      )}
       {isOpen && coords && createPortal(
         <div
           style={{
@@ -238,7 +273,9 @@ const ItemNameCellInput: React.FC<{
                     onSelectItem(draftId, itemId, inv);
                     setIsOpen(false);
                   }}
-                  className="w-full text-right p-2 hover:bg-blue-50 rounded-lg flex items-center justify-between text-xs border-b border-slate-100 last:border-0 cursor-pointer transition-colors group"
+                  onMouseEnter={()=>setHighlightedIndex(idx)}
+                  className={"w-full text-right p-2 rounded-lg flex items-center justify-between text-xs border-b border-slate-100 last:border-0 cursor-pointer transition-colors group "+
+                    (idx===highlightedIndex?'bg-blue-100':'hover:bg-blue-50')}
                 >
                   <div className="min-w-0 flex-1 pl-2">
                     <span className="font-bold block text-slate-900 group-hover:text-blue-700 truncate">{inv.name}</span>
@@ -1971,6 +2008,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                           draftId={currentDraft.id}
                           itemId={item.id}
                           itemName={item.itemName}
+                          itemCode={item.itemCode}
+                          matchedInventoryId={item.matchedInventoryId}
                           customerId={currentDraft.customerId}
                           inventory={inventory}
                           getItemPriceForCustomer={getItemPriceForCustomer}
@@ -1983,19 +2022,6 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                             {Boolean(item.parseWarnings?.length)&&(
                               <span className="text-[10px] text-amber-700 cursor-help"
                                 title={(item.parseWarnings||[]).join('؛ ')}>⚠ يحتاج مراجعة</span>
-                            )}
-                            {!item.matchedInventoryId&&Boolean(item.catalogCandidates?.length)&&(
-                              <select value="" className="max-w-36 text-[10px] border border-amber-300 bg-white rounded"
-                                aria-label="مطابقة الصنف المقترحة"
-                                onChange={e=>{
-                                  const found=inventory.find(v=>v.id===e.target.value);
-                                  if(found)handleSelectItemFromInventory(currentDraft.id,item.id,found);
-                                }}>
-                                <option value="">أصناف مقترحة...</option>
-                                {(item.catalogCandidates||[]).map(p=>(
-                                  <option key={p.id} value={p.id}>{p.name} ({Math.round(p.score*100)}%)</option>
-                                ))}
-                              </select>
                             )}
                           </div>
                         )}
@@ -2882,6 +2908,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                                           draftId={draft.id}
                                           itemId={item.id}
                                           itemName={item.itemName}
+                                          itemCode={item.itemCode}
+                                          matchedInventoryId={item.matchedInventoryId}
                                           customerId={draft.customerId}
                                           inventory={inventory}
                                           getItemPriceForCustomer={getItemPriceForCustomer}
