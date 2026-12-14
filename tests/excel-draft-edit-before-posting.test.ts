@@ -27,7 +27,7 @@ test('each draft has exactly two visible invoice actions and no extra picker',()
   assert.doesNotMatch(view,/handleApproveDraft\(draft, false, true\)/);
   assert.doesNotMatch(view,/aria-label="اقتراحات مطابقة الزبون"/);
   assert.match(view,/onChangeCustomerName=\{name => \{/);
-  assert.match(view,/autoMatchDraftEntities\(\{/);
+  assert.match(view,/resolveRegisteredNameInput\(name,matchingAccounts,true\)/);
 });
 
 test('direct approval still uses one atomic posting and durable source receipt',()=>{
