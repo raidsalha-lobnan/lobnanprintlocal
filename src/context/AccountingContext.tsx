@@ -248,11 +248,11 @@ interface AccountingContextType {
   
   parties: Party[];
   addParty: (party: Omit<Party, 'id' | 'balance' | 'code'> & { initialBalance?: number; code?: string }) => Promise<Party>;
-  updateParty: (id: string, updated: Partial<Party>) => void;
+  updateParty: (id: string, updated: Partial<Party>) => Promise<Party>;
   reconcilePartyOpenings: () => Promise<void>;
   savePartyProfile:(id:string,updated:Partial<Party>)=>Promise<boolean>;
   correctPartyOpening: (id:string,amount:number,side:'debit'|'credit',sourceDate:string,reason:string) => Promise<boolean>;
-  deleteParty: (id: string) => { success: boolean; message?: string };
+  deleteParty: (id: string) => Promise<{ success: boolean; message?: string }>;
   selectedPartyForStatement: Party | null;
   setSelectedPartyForStatement: (party: Party | null) => void;
   reconcileAllPartyBalances: () => { updatedCount: number; mismatchedCount: number };
@@ -5244,95 +5244,80 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return newParty;
   };
 
-  const updateParty = (id: string, updated: Partial<Party>) => {
-    if(isCashSupplier(parties.find(p=>p.id===id||p.code===id)))throw Error('لا يمكن تعديل المورد النقدي العام.');
-    if (isCashCustomerParty(parties.find(p => p.id === id) || parties.find(p => p.code === id))) {
-      throw new Error('العميل النقدي CUST-0001 ثابت ولا يمكن تعديل بياناته.');
-    }
-    if (!unifiedRepoRef.current) throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
-    const exact = parties.find(p => p.id === id);
-    const matches = exact ? [] : parties.filter(p => p.code && p.code.toLowerCase() === id.toLowerCase());
-    const existing = exact || (matches.length === 1 ? matches[0] : undefined);
-    if (!existing) throw new Error('PARTY_NOT_FOUND_BY_STABLE_ID: ' + id);
-    const targetId = existing.id;
-    const { code: _ignored, ...allowedUpdates } = updated;
-    const finalMergedParty: Party = {...existing,...allowedUpdates,code:existing.code};
-    if (updated.balance !== undefined) finalMergedParty.balance=updated.balance;
-    else if (updated.openingBalance !== undefined) {
-      const signed = (p:Party) => (p.openingBalanceType === 'credit' || (!p.openingBalanceType && p.type === 'supplier'))
-        ? -Math.abs(p.openingBalance||0) : Math.abs(p.openingBalance||0);
-      finalMergedParty.balance=Number(((existing.balance||0)+signed(finalMergedParty)-signed(existing)).toFixed(2));
-    } else finalMergedParty.balance=existing.balance;
-    if(signedPartyOpening(existing)!==signedPartyOpening(finalMergedParty)||signedPartyOpening(existing)!==0&&(existing.type!==finalMergedParty.type||existing.openingBalanceDate!==finalMergedParty.openingBalanceDate))throw Error('PARTY_OPENING_REQUIRES_DOCUMENTED_CORRECTION');
-    if (isCashCustomerParty(finalMergedParty)) delete finalMergedParty.specialPrices;
-    if(Object.prototype.hasOwnProperty.call(updated,'specialPrices')){
-      finalMergedParty.specialPrices=updated.specialPrices||{};
-      const changedItems=mirrorPartyPrices(finalMergedParty,inventory,new Date().toISOString());
-      commitCustomerPriceMirrors(changedItems,[finalMergedParty]);
-      return finalMergedParty;
-    }
-    // Keep React updater pure, and commit exactly once outside it (StrictMode-safe).
-    setParties(prev => prev.map(p => p.id === targetId ? finalMergedParty : p));
-    try {
-      localStorage.setItem(STORAGE_KEY+'_parties',JSON.stringify(parties.map(p=>p.id===targetId?finalMergedParty:p)));
-      localStorage.setItem(STORAGE_KEY+'_has_unsynced','true');
-      const hashes=JSON.parse(localStorage.getItem('accounting_synced_hashes')||'{}');
-      delete hashes['parties_'+targetId];
-      safeSetSyncedHashes(hashes);
-    } catch {}
-    const merged = finalMergedParty;
-    pushToServerSync('parties', merged);
-    setHasUnsyncedChanges(true);
-    setPendingSyncCount(prev => prev + 1);
-
-    if (debouncedSyncRef.current) {
-      clearTimeout(debouncedSyncRef.current);
-    }
-    debouncedSyncRef.current = setTimeout(() => {
-      if (navigator.onLine && syncToServerRef.current) {
-        syncToServerRef.current(true);
-      }
-    }, 1500);
-
-    return finalMergedParty;
+  // Retired compatibility entrypoint. Do not mutate party balances or queue a
+  // second independent screen-level sync. All permitted profile changes use
+  // the single existing durable profile + price-mirror command.
+  const updateParty = async (id:string,updated:Partial<Party>):Promise<Party>=>{
+    if(Object.prototype.hasOwnProperty.call(updated,'balance')||
+       Object.prototype.hasOwnProperty.call(updated,'initialBalance'))
+      throw Error('PARTY_BALANCE_REQUIRES_DOCUMENTED_FINANCIAL_POSTING');
+    const existing=parties.find(p=>p.id===id)||
+      parties.find(p=>p.code?.toLowerCase()===id.toLowerCase());
+    if(!existing)throw Error('PARTY_NOT_FOUND_BY_STABLE_ID');
+    if(isCashSupplier(existing)||isCashCustomerParty(existing))
+      throw Error('PARTY_PROFILE_PROTECTED');
+    const saved=await savePartyProfile(existing.id,updated);
+    if(!saved)throw Error('PARTY_PROFILE_SAVE_CANCELLED');
+    const repo=unifiedRepoRef.current;
+    if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    const key=recordKey('parties',existing.id);
+    const visible=(await repo.getVisibleByIds([{entity:'parties',id:existing.id}]))[key]?.value;
+    if(!visible)throw Error('PARTY_PROFILE_DURABLE_PROJECTION_MISSING');
+    return visible as unknown as Party;
   };
 
-  const deleteParty = (id: string): { success: boolean; message?: string } => {
-    const target = parties.find(p => p.id === id);
-    if (!target) return {success:false,message:'العميل غير موجود في القائمة المعتمدة.'};
-    if(isCashSupplier(target))return {success:false,message:'لا يمكن حذف المورد النقدي العام.'};
-    if (isCashCustomerParty(target))
-      return {success:false,message:'الزبون النقدي CUST-0001 ثابت ولا يمكن حذفه.'};
-    const hasInvoices = invoices.some(i =>
-      i.customerId === id || i.subCustomerId === id ||
-      ((i as Invoice & { counterpartyId?: string }).counterpartyId === id));
-    const hasPurchases = purchases.some(p => p.counterpartyType!=='employee'&&(p.counterpartyId||p.supplierId) === id);
-    const hasReturns = purchaseReturns.some(r => r.counterpartyType!=='employee'&&(r.counterpartyId||r.supplierId) === id) ||
-      salesReturns.some(r => r.customerId === id);
-    const hasVouchers = vouchers.some(v => v.partyId === id);
-    const hasPrintOrders = printOrders.some(po => po.customerId === id);
-    const hasChildren = parties.some(p => p.parentPartyId === id);
-    const hasClearing = debtClearings.some(c => c.customerId === id || c.supplierId === id || c.creditSubCustomerId === id || c.debitSubCustomerId === id);
-    if (hasInvoices || hasPurchases || hasReturns || hasVouchers ||
-        hasPrintOrders || hasChildren || hasClearing) {
-      return {
-        success: false,
-        message: 'لا يمكن حذف العميل لارتباطه بفواتير أو حركات أو عملاء فرعيين. يمكن تعديل بياناته دون المساس بمراجعه المحاسبية.'
-      };
-    }
-
-    setParties(prev => {
-      const next = prev.filter(p => p.id !== id);
-      pushDeltaToServer('parties', 'delete', { id, _deleted: true });
-      broadcastEntityChange('parties', next);
-      return next;
-    });
-    registerDeletedDoc('parties', id);
-    removeLocalRecord(localRecordRef( 'parties', id)).catch(err => console.warn('Direct cloud delete party notice:', err));
-    if (selectedPartyForStatement?.id === id) {
-      setSelectedPartyForStatement(null);
-    }
-    return { success: true };
+  // A party tombstone is ONE atomic outbox command. Server-approved parties
+  // require a separate authenticated reference audit before permanent deletion.
+  const partyDeleteInFlight=React.useRef(false);
+  const deleteParty:AccountingContextType['deleteParty']=async id=>{
+    if(partyDeleteInFlight.current)
+      return {success:false,message:'جاري حفظ طلب حذف سابق؛ لم يُنشأ أمر إضافي.'};
+    partyDeleteInFlight.current=true;
+    try{
+      const target=parties.find(p=>p.id===id);
+      if(!target)return {success:false,message:'العميل أو المورد غير موجود في القائمة.'};
+      if(isCashSupplier(target)||isCashCustomerParty(target))
+        return {success:false,message:'السجل النقدي العام محمي ولا يمكن حذفه.'};
+      const hasInvoices=invoices.some(i=>i.customerId===id||i.subCustomerId===id||
+        ((i as Invoice & {counterpartyId?:string}).counterpartyId===id));
+      const hasPurchases=purchases.some(p=>p.counterpartyType!=='employee'&&
+        (p.counterpartyId||p.supplierId)===id);
+      const hasReturns=purchaseReturns.some(r=>r.counterpartyType!=='employee'&&
+        (r.counterpartyId||r.supplierId)===id)||
+        salesReturns.some(r=>r.customerId===id);
+      const hasVouchers=vouchers.some(v=>v.partyId===id);
+      const hasPrintOrders=printOrders.some(po=>po.customerId===id);
+      const hasChildren=parties.some(p=>p.parentPartyId===id);
+      const hasClearing=debtClearings.some(c=>c.customerId===id||c.supplierId===id||
+        c.creditSubCustomerId===id||c.debitSubCustomerId===id);
+      if(hasInvoices||hasPurchases||hasReturns||hasVouchers||hasPrintOrders||hasChildren||hasClearing)
+        return {success:false,message:'لا يمكن حذف عميل أو مورد له ارتباطات مالية؛ لم تتغير البيانات.'};
+      if(Math.abs(Number(target.balance)||0)>0.005||
+        Math.abs(signedPartyOpening(target))>0.005)
+        return {success:false,message:'لا يمكن حذف حساب له رصيد أو افتتاحية؛ يلزم تسوية محاسبية معتمدة.'};
+      if(target.specialPrices&&Object.keys(target.specialPrices).length)
+        return {success:false,message:'يجب مراجعة أسعار العميل الخاصة قبل حذف السجل.'};
+      const repo=unifiedRepoRef.current;
+      if(!repo)return {success:false,message:'قاعدة الجهاز المحلية لم تجهز؛ لم يتم حذف السجل.'};
+      const key=recordKey('parties',id);
+      const visible=(await repo.getVisibleByIds([{entity:'parties',id}]))[key];
+      if(!visible?.value)return {success:false,message:'السجل غير موجود في المستودع الموحد؛ يرجى تحديث القائمة.'};
+      // Local lists cannot prove that PostgreSQL has no hidden historical
+      // references. Never tombstone an already acknowledged party blindly.
+      if(visible.version>0)
+        return {success:false,message:'الحذف النهائي للسجل المعتمد يتطلب فحص ارتباطاته على PostgreSQL؛ لم تُرسل أي عملية حذف.'};
+      await queueCatalogBundle('parties',[{entity:'parties',id,value:null}],
+        'party-delete-'+crypto.randomUUID(),new Map([[key,visible.value]]));
+      setParties(prev=>{
+        const next=prev.filter(p=>p.id!==id);
+        broadcastEntityChange('parties',next);
+        return next;
+      });
+      if(selectedPartyForStatement?.id===id)setSelectedPartyForStatement(null);
+      return {success:true,message:'حُفظ طلب الحذف محليًا، بانتظار اعتماد PostgreSQL.'};
+    }catch(error){
+      return {success:false,message:'تعذر حفظ الحذف؛ بقي السجل دون تغيير. '+String(error)};
+    }finally{partyDeleteInFlight.current=false;}
   };
 
   // Master data is locally durable before any screen update. PostgreSQL

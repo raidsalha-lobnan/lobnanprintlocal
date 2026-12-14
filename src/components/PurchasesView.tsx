@@ -501,24 +501,30 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ initialTab = 'supp
     setShowSupplierModal(true);
   };
 
-  const handleDeleteSupplier = (supplier: Party) => {
+  const supplierDeleteInFlightRef=React.useRef(false);
+  const handleDeleteSupplier=async(supplier:Party)=>{
+    if(supplierDeleteInFlightRef.current)return;
     if(isCashSupplier(supplier)){alert('المورد النقدي العام محمي.');return;}
-    const hasPurchases = purchases.some(p => p.supplierId === supplier.id);
-    const hasReturns = purchaseReturns.some(r => r.supplierId === supplier.id);
-    const hasVouchers = vouchers.some(v => v.partyId === supplier.id);
-    const hasSales = invoices.some(inv => inv.customerId === supplier.id ||
-      inv.counterpartyId === supplier.id);
-    const hasOtherReferences = salesReturns.some(r => r.customerId === supplier.id) ||
-      printOrders.some(p => p.customerId === supplier.id) ||
-      debtClearings.some(r => r.supplierId === supplier.id || r.customerId === supplier.id);
-    if (hasPurchases || hasReturns || hasVouchers || hasSales || hasOtherReferences) {
-      alert(`لا يمكن حذف المورد (${supplier.name}) لوجود عمليات مالية مرتبطة بمعرّفه؛ يمكن تعديل بياناته.`);
+    const hasPurchases=purchases.some(p=>p.supplierId===supplier.id);
+    const hasReturns=purchaseReturns.some(r=>r.supplierId===supplier.id);
+    const hasVouchers=vouchers.some(v=>v.partyId===supplier.id);
+    const hasSales=invoices.some(inv=>inv.customerId===supplier.id||
+      inv.counterpartyId===supplier.id);
+    const hasOtherReferences=salesReturns.some(r=>r.customerId===supplier.id)||
+      printOrders.some(p=>p.customerId===supplier.id)||
+      debtClearings.some(r=>r.supplierId===supplier.id||r.customerId===supplier.id);
+    if(hasPurchases||hasReturns||hasVouchers||hasSales||hasOtherReferences){
+      alert('لا يمكن حذف المورد لوجود مراجع مالية؛ يمكن تعديل بياناته.');
       return;
     }
-    if (window.confirm(`هل أنت متأكد من حذف المورد (${supplier.name}) ذو الكود (${supplier.code})؟`)) {
-      const result = deleteParty(supplier.id);
-      if (!result.success) alert(result.message || 'تعذر حذف المورد لوجود مراجع محاسبية.');
-    }
+    if(!window.confirm('هل تريد حذف المورد ('+supplier.name+') ذو الكود ('+supplier.code+')؟'))return;
+    supplierDeleteInFlightRef.current=true;
+    try{
+      const result=await deleteParty(supplier.id);
+      if(!result.success)alert(result.message||'تعذر حفظ حذف المورد.');
+    }catch(error){
+      alert('تعذر حفظ الحذف محليًا؛ لم يتغير المورد. '+String(error));
+    }finally{supplierDeleteInFlightRef.current=false;}
   };
 
   // --- Filtered Data Collections ---

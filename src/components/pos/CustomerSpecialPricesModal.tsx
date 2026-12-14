@@ -19,11 +19,13 @@ export const CustomerSpecialPricesModal: React.FC<CustomerSpecialPricesModalProp
   onClose,
   onSavePrices
 }) => {
-  const { inventory, updateParty, settings } = useAccounting();
+  const { inventory, savePartyProfile, settings } = useAccounting();
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [tempPrices, setTempPrices] = useState<Record<string, number>>({});
   const [isSavedAlert, setIsSavedAlert] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const saveInFlightRef = React.useRef(false);
 
   // Sync state when modal opens, loading special prices from both customer profile and item cards
   React.useEffect(() => {
@@ -72,19 +74,28 @@ export const CustomerSpecialPricesModal: React.FC<CustomerSpecialPricesModalProp
     posSound.playSuccessBeep();
   };
 
-  const handleSave = () => {
-    updateParty(party.id, {
-      specialPrices: tempPrices
-    });
-    if (onSavePrices) {
-      onSavePrices(tempPrices);
-    }
-    posSound.playSuccessBeep();
-    setIsSavedAlert(true);
-    setTimeout(() => {
-      setIsSavedAlert(false);
+  const handleSave = async () => {
+    if(saveInFlightRef.current)return;
+    saveInFlightRef.current=true;
+    setIsSaving(true);
+    try{
+      // Save party and mirrored item prices as one atomic durable local command.
+      // This confirms local IndexedDB only; PostgreSQL ACK arrives by sync.
+      const locallySaved = await savePartyProfile(party.id, {specialPrices: tempPrices});
+      if(!locallySaved){
+        window.alert('لم يتم اعتماد حفظ الأسعار؛ بقيت التعديلات في النافذة.');
+        return;
+      }
+      if(onSavePrices)onSavePrices(tempPrices);
+      posSound.playSuccessBeep();
+      setIsSavedAlert(true);
       onClose();
-    }, 900);
+    }catch(error){
+      window.alert('تعذر حفظ الأسعار في قاعدة الجهاز؛ بقيت النافذة مفتوحة دون اعتماد. '+String(error));
+    }finally{
+      saveInFlightRef.current=false;
+      setIsSaving(false);
+    }
   };
 
   const activeSpecialCount = Object.keys(tempPrices).length;
@@ -112,7 +123,7 @@ export const CustomerSpecialPricesModal: React.FC<CustomerSpecialPricesModalProp
           </div>
 
           <button
-            onClick={onClose}
+            onClick={()=>{if(!saveInFlightRef.current)onClose();}} disabled={isSaving}
             className="p-1.5 text-blue-200 hover:text-white hover:bg-white/10 rounded-lg cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -264,7 +275,7 @@ export const CustomerSpecialPricesModal: React.FC<CustomerSpecialPricesModalProp
             {isSavedAlert && (
               <span className="text-emerald-700 font-bold flex items-center gap-1 text-xs bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200">
                 <Check className="w-4 h-4" />
-                <span>تم حفظ وتثبيت الأسعار الخاصة للعميل بنجاح!</span>
+                <span>حُفظت الأسعار محليًا بانتظار اعتماد PostgreSQL.</span>
               </span>
             )}
             <span className="text-slate-600 font-medium text-[11px]">
@@ -275,7 +286,7 @@ export const CustomerSpecialPricesModal: React.FC<CustomerSpecialPricesModalProp
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onClose}
+              onClick={()=>{if(!saveInFlightRef.current)onClose();}} disabled={isSaving}
               className="px-4 py-2 bg-white hover:bg-slate-100 border border-slate-300 rounded-xl text-slate-700 font-bold cursor-pointer transition-colors"
             >
               إلغاء
@@ -283,10 +294,11 @@ export const CustomerSpecialPricesModal: React.FC<CustomerSpecialPricesModalProp
             <button
               type="button"
               onClick={handleSave}
+              disabled={isSaving}
               className="px-5 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-bold flex items-center gap-1.5 shadow-sm cursor-pointer transition-colors"
             >
               <Save className="w-4 h-4" />
-              <span>حفظ واعتماد الأسعار</span>
+              <span>{isSaving?'جارٍ الحفظ محليًا...':'حفظ الأسعار الخاصة'}</span>
             </button>
           </div>
         </div>
