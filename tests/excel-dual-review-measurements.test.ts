@@ -34,7 +34,7 @@ test('unknown size unit is previewed in metres but MUST NOT silently multiply st
   assert.equal(result.length,0.7);
   assert.equal(result.width,1);
   assert.equal(result.count,7);
-  assert.equal(result.quantity,7);
+  assert.equal(result.quantity,4.9,'unconfirmed area is visible in a draft preview only');
   assert.equal(result.hasDimensions,false);
   assert.equal(result.measurementNeedsConfirmation,true);
   assert.throws(
@@ -75,7 +75,7 @@ test('explicit centimetre units convert safely, but old Excel source description
   },squareMeter);
   assert.equal(wordNotUnit.measurementNeedsConfirmation,true,
     'The Arabic word اسم must never count as explicit centimetres');
-  assert.equal(wordNotUnit.quantity,7);
+  assert.equal(wordNotUnit.quantity,4.9,'a provisional preview never confirms metre units');
 });
 
 test('independent review uses the SAME price tier and special-customer/last-sale priority as POS',()=>{

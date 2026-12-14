@@ -122,10 +122,21 @@ export function resolveRegisteredNameInput(
     const surname=uniqueCustomerSurnameMatch(text,catalog);
     if(surname)return {match:surname,status:'fuzzy',suggestions};
   }
-  const confident=confidentlyMatched(suggestions);
+  const confident=confidentlyMatched(suggestions)||
+    singleRelevantNameMatch(text,suggestions);
   return confident
     ? {match:confident,status:'fuzzy',suggestions}
     : {status:'none',suggestions};
+}
+/** A single meaningfully similar name can be chosen automatically,
+ * including imported Excel aliases. Do not promote arbitrary low-quality
+ * "only result" suggestions or short prefixes typed mid-word. */
+export function singleRelevantNameMatch<T extends RankedNameCandidate>(
+  input:string,options:ReadonlyArray<T>
+):T|undefined{
+  if(normalizeWorkName(input).length<4||options.length!==1)return;
+  const only=options[0];
+  return only.score>=0.67?only:undefined;
 }
 /** Only uniquely strong matches may set a registered catalog/customer ID. */
 export function confidentlyMatched<T extends RankedNameCandidate>(options:ReadonlyArray<T>):T|undefined{
