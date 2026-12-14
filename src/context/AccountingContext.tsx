@@ -36,7 +36,7 @@ import {mayNavigateAwayFromPos} from '../utils/posLeaveNavigation';
 import {selectWorkspaceSettings,applyWorkspaceSettings,mergeWorkspaceSettingsDraft} from '../utils/workspaceSettingsSync';
 import {createWorkspaceSettingsPatch} from '../sync-next/settingsPatch';
 import {MAIN_CASH_TREASURY_CODE,canonicalTreasuryCode,requiredTreasury,ledgerAccountForTreasury} from '../utils/treasuryCodes';
-import { LocalHttpSyncTransport, getLocalSyncConfig } from '../sync-next/httpTransport';
+import type {LocalHttpSyncTransport} from '../sync-next/httpTransport';
 import {invoiceEditSignature} from '../utils/invoiceEditSignature';
 import {preparePosDescriptionOnlyEdit} from '../utils/posDescriptionEdit';
 import {buildReceiptAmendment} from '../utils/receiptAmendment';
@@ -1297,6 +1297,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const openConflictModal = () => setIsConflictModalOpen(true);
   const closeConflictModal = () => setIsConflictModalOpen(false);
   const unifiedRepoRef = React.useRef<UnifiedRepository | null>(null);
+  // All screens and financial routes share the one transport created at boot.
+  const remoteTransportRef = React.useRef<LocalHttpSyncTransport | null>(null);
   // Keep the last rendered invoice count outside the asynchronous repository
   // callback, which otherwise captures only the initial React state.
   const employeeReadSequence = React.useRef(0);
@@ -1334,6 +1336,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           return;
         }
         unifiedRepoRef.current = layer.repository;
+        remoteTransportRef.current = layer.remote;
         setUnifiedRepository(layer.repository);
         stopFn = layer.stop;
         retries = 0;
@@ -1587,6 +1590,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (unsubscribeState) unsubscribeState();
       if (stopFn) stopFn();
       unifiedRepoRef.current = null;
+      remoteTransportRef.current = null;
     };
   }, []);
 
@@ -7649,8 +7653,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       try{
         const knownOriginals=await listBinaryAttachmentIds();
         if(!knownOriginals.size)return;
-        const config=getLocalSyncConfig();
-        const remote=new LocalHttpSyncTransport(config.url,config.token,config.workspace);
+        const remote=remoteTransportRef.current;
+        if(!remote)return; // No canonical runtime: keep originals locally.
         await cleanServerAcknowledgedOriginals({
           invoices,printOrders,
           resolve:keys=>remote.fetchRecordsById(keys),
@@ -8259,8 +8263,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   ):Promise<PaymentVoucher>=>{
     if(draft.type!==kind)throw Error('VOUCHER_KIND_MISMATCH');
     if(kind==='receipt'&&(draft.partyType==='supplier'||draft.partyType==='employee')||kind==='payment'&&!['supplier','customer'].includes(draft.partyType||''))throw Error('VOUCHER_PARTY_TYPE_INVALID');
-    const config=getLocalSyncConfig();
-    const remote=new LocalHttpSyncTransport(config.url,config.token,config.workspace);
+    const remote=remoteTransportRef.current;
+    if(!remote)throw Error('CENTRAL_SYNC_TRANSPORT_NOT_INITIALIZED');
     // The final serial is allocated by PostgreSQL in the voucher transaction.
     // Do not load the entire database snapshot before saving one receipt.
     const serial=kind==='receipt'?'AUTO-RECEIPT':'AUTO-PAYMENT';
@@ -8547,8 +8551,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   /** PostgreSQL-authoritative grouped receipt amendment (one transaction). */
   const amendReceiptVoucher = async (id:string,baseline:PaymentVoucher,updates:EditableReceipt):Promise<{success:boolean;message?:string}> => {
     try {
-      const config=getLocalSyncConfig();
-      const transport=new LocalHttpSyncTransport(config.url,config.token,config.workspace);
+      const transport=remoteTransportRef.current;
+      if(!transport)throw Error('CENTRAL_SYNC_TRANSPORT_NOT_INITIALIZED');
       const snapshot=await transport.fetchReceiptAmendmentContext(
         id,updates.partyId,updates.treasuryAccountCode);
       const command=buildReceiptAmendment(
