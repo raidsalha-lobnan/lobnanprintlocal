@@ -68,7 +68,7 @@ if(!permitted||!process.env.DATABASE_URL){
       "SELECT version,value FROM sync_records WHERE workspace=$1 AND entity='invoices' AND record_id=$2",
       [spec.workspace,spec.invoiceId])).rows;
     const original=expected.invoiceRow.value,now=invoiceRows[0];
-    if(now?.version!==2||now?.value?.totalAmount!==540||
+    if(Number(now?.version)!==2||now?.value?.totalAmount!==540||
        now?.value?.invoiceNumber!==spec.invoiceNumber)fail('POST_APPLY_INVOICE_MISMATCH');
     const journals=(await client.query(
       "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=$2",
