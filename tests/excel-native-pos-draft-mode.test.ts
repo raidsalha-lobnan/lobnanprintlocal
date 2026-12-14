@@ -155,7 +155,7 @@ test('native POS Save posts a real sale while Save Draft remains vault-only',()=
   assert.doesNotMatch(pos,/if\(excelCashierOrigin&&!approveExcelDraft\)/);
   assert.match(pos,/if\(excelCashierOrigin\?\.committedInvoiceId\)/);
   assert.match(pos,/posDraftId: draftIdRef.current/);
-  assert.match(pos,/if\(!postRes.success \|\| !postRes.invoice\)/);
+  assert.match(pos,/if\s*\(!postRes\.success\s*\|\|\s*!postRes\.invoice\)/);
   assert.match(pos,/data-excel-native-draft-mode="true"/);
   assert.match(pos,/handleSaveInvoice\('none',true\)/);
   assert.match(pos,/onClick=\{\(\)=>void saveNativeExcelDraft\(\)\}/);
