@@ -1166,6 +1166,26 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       return null;
     }
 
+    // "Approve and edit" used to CREATE a real sale (financial + inventory
+    // posting), delete the draft, and only THEN load the posted invoice
+    // editor. The operator could not fix an import quantity before posting.
+    // Opening for editing is now a PRE-POSTING review of the original draft;
+    // the green "اعتماد وحفظ" button is the explicit posting action.
+    if(openInPos){
+      const draftIndex=currentDraftsRef.current.findIndex(d=>d.id===draft.id);
+      if(draftIndex<0){
+        setStatusMessage({type:'error',text:'المسودة لم تعد في الطابور. تحقّق من قائمة الفواتير قبل أي اعتماد جديد.'});
+        return null;
+      }
+      setActiveDraftIndex(draftIndex);
+      setViewMode('dedicated_invoice');
+      setStatusMessage({
+        type:'success',
+        text:'فُتحت المسودة للمراجعة قبل الترحيل: تحقق من الكمية والمقاس والسعر والإجمالي، ثم اضغط «اعتماد وحفظ الفاتورة» بعد التصحيح. لم تُنشأ فاتورة ولم يتغيّر المخزون أو رصيد العميل.'
+      });
+      return null;
+    }
+
     if(postingDraftsRef.current.has(draft.id))return null;
     postingDraftsRef.current.add(draft.id);
     try {
@@ -1660,10 +1680,10 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                 type="button"
                 onClick={() => handleApproveDraft(draft, true, true)}
                 className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-black flex items-center gap-1 shadow-md transition cursor-pointer active:scale-95"
-                title="اعتماد الفاتورة تلقائياً كفاتورة كاشير وحذفها من المسودات وفتحها مباشرة للتعديل في شاشة الكاشير"
+                title="فتح مسودة الفاتورة للمراجعة وتعديل الكميات قبل الاعتماد؛ لا تُنشأ فاتورة ولا يتغير المخزون"
               >
                 <Edit3 className="w-3.5 h-3.5" />
-                <span>اعتماد وتعديل بالكاشير ➔</span>
+                <span>مراجعة وتعديل قبل الاعتماد ➔</span>
               </button>
 
               <button
@@ -1696,10 +1716,10 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                 type="button"
                 onClick={() => handleApproveDraft(draft, false, true)}
                 className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer shadow-xs"
-                title="اعتماد الفاتورة تلقائياً كفاتورة كاشير وحذفها من المسودات وفتحها فوراً للتعديل في شاشة الكاشير"
+                title="مراجعة المسودة وتعديلها أولاً قبل حفظ أي قيد مبيعات أو حركة مخزون"
               >
                 <Edit3 className="w-3.5 h-3.5" />
-                <span>اعتماد وتعديل بالكاشير ➔</span>
+                <span>مراجعة وتعديل قبل الاعتماد ➔</span>
               </button>
 
               <button
@@ -2312,11 +2332,14 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
 
           {/* Bottom Approval Footer Bar */}
           <div className="bg-slate-900 text-white p-3 rounded-xl flex flex-wrap items-center justify-between gap-3 shadow-md">
-            <div className="flex items-center gap-2 text-xs">
-              <span className="text-slate-300">طريقة الاعتماد:</span>
-              <span className="px-2.5 py-1 bg-blue-600 text-white rounded font-bold">
-                عملية بيع كاشير رسمية وحفظ فوري مع حذف المسودة
-              </span>
+            <div className="flex flex-col gap-1 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="text-slate-300">طريقة الاعتماد:</span>
+                <span className="px-2.5 py-1 bg-blue-600 text-white rounded font-bold">
+                  عملية بيع رسمية عند الضغط على «اعتماد وحفظ» فقط
+                </span>
+              </div>
+              <span className="text-amber-200">راجع الكمية والمقاس والسعر هنا أولاً؛ زر المراجعة لا يرحّل الفاتورة ولا يحذف المسودة.</span>
             </div>
 
             <div className="flex items-center gap-2">
@@ -2324,10 +2347,10 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                 type="button"
                 onClick={() => handleApproveDraft(currentDraft, true, true)}
                 className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-lg transition cursor-pointer active:scale-95"
-                title="اعتماد وحفظ الفاتورة وحذفها من المسودات وفتحها فوراً للتعديل في شاشة الكاشير"
+                title="فتح المسودة للمراجعة وتعديل الكمية والسعر قبل الاعتماد والترحيل"
               >
                 <Edit3 className="w-4 h-4" />
-                <span>اعتماد وتعديل في الكاشير ➔</span>
+                <span>مراجعة وتعديل قبل الاعتماد ➔</span>
               </button>
 
               <button
