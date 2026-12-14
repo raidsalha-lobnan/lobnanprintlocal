@@ -184,3 +184,57 @@ test('quotations allocate their own durable sequence without advancing sales, an
  assert.equal(pool.state.workspaces.get(ws).next_invoice,2);
  assert.deepEqual(await svc.push(ws,doc('quotation-first',true)),quote1);
 });
+
+test('treasury metadata rename is one server command, retries are idempotent and stale edits conflict',async()=>{
+ const pool=new FakePostgres(),svc=new SyncService(pool),ws='lobnan_main';
+ const treasuryId='treasury-test-atomic',accountId='1102';
+ const treasury=(name)=>({id:treasuryId,name,type:'bank_app',accountCode:'CASH-2031',
+  status:'active',balance:0,currencyBalances:{ILS:0},transactions:[]});
+ const account={code:'1102',name:'Shared bank control',type:'asset',balance:0};
+ await svc.push(ws,make('treasury-seed',[
+  record('accounts',accountId,account),
+  record('treasuries',treasuryId,treasury('Original'))
+ ]));
+ const update=make('treasury-rename-once',[record('treasuries',treasuryId,treasury('Renamed'),1)]);
+ const receipt=await svc.push(ws,update);
+ assert.deepEqual(await svc.push(ws,update),receipt);
+ assert.equal(receipt.changes.length,1);
+ const snapshot=await svc.bootstrap(ws);
+ assert.equal(snapshot.records.find(x=>x.entity==='treasuries'&&x.id===treasuryId).value.name,'Renamed');
+ assert.equal(snapshot.records.find(x=>x.entity==='accounts'&&x.id===accountId).value.name,'Shared bank control');
+ await assert.rejects(svc.push(ws,make('treasury-stale-rename',[
+  record('treasuries',treasuryId,treasury('Stale'),1)
+ ])),e=>e instanceof InputError&&e.message==='VERSION_CONFLICT');
+ assert.equal((await svc.bootstrap(ws)).records.find(x=>x.id===treasuryId).value.name,'Renamed');
+ assert.equal(await svc.head(ws),2);
+});
+
+test('treasury tombstone never deletes the shared ledger bank control account',async()=>{
+ const pool=new FakePostgres(),svc=new SyncService(pool),ws='lobnan_main';
+ const tid='treasury-test-delete',accountId='1102';
+ await svc.push(ws,make('new-treasury',[
+  record('accounts',accountId,{code:'1102',name:'Shared bank control',type:'asset',balance:0}),
+  record('treasuries',tid,{id:tid,name:'Temporary wallet',type:'bank_app',
+   accountCode:'CASH-2077',status:'active',balance:0})
+ ]));
+ const command=make('delete-treasury-once',[record('treasuries',tid,null,1)]);
+ const receipt=await svc.push(ws,command);
+ assert.deepEqual(await svc.push(ws,command),receipt);
+ const snapshot=await svc.bootstrap(ws);
+ assert.equal(snapshot.records.find(x=>x.entity==='treasuries'&&x.id===tid)?.value??null,null);
+ assert.equal(snapshot.records.find(x=>x.entity==='accounts'&&x.id===accountId).value.name,'Shared bank control');
+ assert.equal(await svc.head(ws),2);
+});
+
+test('custom GL account metadata rename is isolated from treasury sub-ledgers',async()=>{
+ const pool=new FakePostgres(),svc=new SyncService(pool),ws='lobnan_main';
+ const old={code:'1202',name:'Other receivables',type:'asset',balance:0};
+ await svc.push(ws,make('account-seed',[record('accounts','1202',old)]));
+ const changed={...old,name:'Current receivables'};
+ const request=make('account-rename',[record('accounts','1202',changed,1)]);
+ await svc.push(ws,request);
+ assert.deepEqual((await svc.push(ws,request)).changes[0].value,changed);
+ await assert.rejects(svc.push(ws,make('account-stale',[record('accounts','1202',{...old,name:'Stale'},1)])),
+  e=>e instanceof InputError&&e.message==='VERSION_CONFLICT');
+ assert.equal((await svc.bootstrap(ws)).records.find(x=>x.entity==='accounts'&&x.id==='1202').value.name,'Current receivables');
+});
