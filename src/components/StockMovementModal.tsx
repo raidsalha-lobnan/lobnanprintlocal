@@ -71,6 +71,8 @@ export const StockMovementModal: React.FC<StockMovementModalProps> = ({
   const [adjustReason, setAdjustReason] = useState<string>('فرق جرد دوري فعلي بالمستودع');
   const [adjustNotes, setAdjustNotes] = useState<string>('');
   const [adjustSuccess, setAdjustSuccess] = useState<boolean>(false);
+  const adjustmentSavingRef=React.useRef(false);
+  const [savingAdjustment,setSavingAdjustment]=useState(false);
 
   // Update adjustment counted input whenever selected item changes
   const handleSelectChange = (newId: string) => {
@@ -165,17 +167,23 @@ export const StockMovementModal: React.FC<StockMovementModalProps> = ({
   const diffVal = Math.abs(diffQty) * (selectedItem?.purchasePrice || 0);
 
   // Submit Adjustment
-  const handleApplyAdjustment = (e: React.FormEvent) => {
+  const handleApplyAdjustment=async(e:React.FormEvent)=>{
     e.preventDefault();
-    if (!selectedItem) return;
-
-    adjustStock(selectedItem.id, countedQtyNum, adjustReason, adjustNotes);
-    posSound.playSuccessBeep();
-    setAdjustSuccess(true);
-    setTimeout(() => {
-      setAdjustSuccess(false);
-      setActiveTab('card');
-    }, 1500);
+    if(!selectedItem||adjustmentSavingRef.current)return;
+    adjustmentSavingRef.current=true;
+    setSavingAdjustment(true);
+    try{
+      await adjustStock(selectedItem.id,countedQtyNum,adjustReason,adjustNotes);
+      posSound.playSuccessBeep();
+      setAdjustSuccess(true);
+      setTimeout(()=>{setAdjustSuccess(false);setActiveTab('card');},1500);
+    }catch(error){
+      posSound.playErrorBeep();
+      window.alert('لم تُحفظ تسوية المخزون؛ لم يتغير الرصيد أو كارتة الصنف. '+String(error));
+    }finally{
+      adjustmentSavingRef.current=false;
+      setSavingAdjustment(false);
+    }
   };
 
   // Export movement log to CSV
@@ -777,7 +785,7 @@ export const StockMovementModal: React.FC<StockMovementModalProps> = ({
                 <div className="pt-2">
                   <button
                     type="submit"
-                    disabled={diffQty === 0}
+                    disabled={diffQty === 0 || savingAdjustment}
                     className={`w-full py-3 px-4 rounded-xl text-xs font-black text-white shadow-md flex items-center justify-center gap-2 transition ${
                       diffQty === 0
                         ? 'bg-slate-400 cursor-not-allowed'
@@ -787,7 +795,7 @@ export const StockMovementModal: React.FC<StockMovementModalProps> = ({
                     {adjustSuccess ? (
                       <>
                         <CheckCircle2 className="w-5 h-5 text-yellow-300" />
-                        تم ترحيل التسوية وتحديث كارتة الصنف بنجاح!
+                        تم حفظ التسوية وكارتة الصنف محليًا؛ بانتظار اعتماد الخادم.
                       </>
                     ) : (
                       <>
