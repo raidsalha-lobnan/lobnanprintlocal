@@ -40,6 +40,7 @@ import {
   Printer,
   DollarSign,
   Lock,
+  Ruler,
   Truck,
   CalendarCheck
 } from 'lucide-react';
@@ -66,13 +67,12 @@ import {
   parseExcelBuffer,
   parseClipboardText,
   convertSingleRowsToMultiDrafts,
-  autoMatchDraftEntities,
   refreshExcelDraftQueueMatches,
   normalizeArabicText,
   parseAnyDate
 } from '../services/liveSheetService';
 import { isSquareMeterUnit } from '../utils/unitsOfMeasure';
-import { normalizeWorkName,rankWorkNameCandidates,confidentlyMatched } from '../services/smartExcelDraftParser';
+import { normalizeWorkName,rankWorkNameCandidates,confidentlyMatched,resolveRegisteredNameInput } from '../services/smartExcelDraftParser';
 import {prepareExcelDraftPosDimensions,checkExcelDraftLinePosting} from '../services/excelDraftPostingSafety';
 import { LineAttachmentsModal } from './pos/LineAttachmentsModal';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
@@ -135,6 +135,8 @@ const ItemNameCellInput: React.FC<{
   draftId: string;
   itemId: string;
   itemName: string;
+  itemCode?:string;
+  matchedInventoryId?:string;
   customerId?: string;
   inventory: InventoryItem[];
   getItemPriceForCustomer: (item: InventoryItem, custId?: string) => { price: number; isSpecialPrice: boolean };
@@ -144,6 +146,8 @@ const ItemNameCellInput: React.FC<{
   draftId,
   itemId,
   itemName,
+  itemCode,
+  matchedInventoryId,
   customerId,
   inventory,
   getItemPriceForCustomer,
@@ -151,6 +155,7 @@ const ItemNameCellInput: React.FC<{
   onSelectItem
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [highlightedIndex,setHighlightedIndex]=useState(-1);
   const [coords, setCoords] = useState<{ top: number; left: number; width: number } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -176,11 +181,16 @@ const ItemNameCellInput: React.FC<{
         (q.length >= 3 && nameNorm.includes(q)) ||
         (nameNorm.length >= 4 && q.includes(nameNorm));
     }).slice(0, 20);
-    if (direct.length) return direct;
-    // Present ranked suggestions when typing an abbreviated or misspelled
-    // product name, but never silently book an uncertain catalog item.
-    const suggestions = rankWorkNameCandidates(itemName, inventory, 20);
-    return suggestions.map(row => inventory.find(i => i.id === row.id)).filter((i):i is InventoryItem => Boolean(i));
+    // Exact-normalized and code matches appear first, then ranked near names.
+    // Even weak alternatives are selectable through the same POS-style field.
+    const ranked=rankWorkNameCandidates(itemName,inventory,20);
+    const all=[...direct.sort((a,b)=>{
+      const as=normalizeWorkName(a.name)===q||normalizeWorkName(a.code)===q?1:0;
+      const bs=normalizeWorkName(b.name)===q||normalizeWorkName(b.code)===q?1:0;
+      return bs-as;
+    }),...ranked.map(row=>inventory.find(i=>i.id===row.id))
+      .filter((i):i is InventoryItem=>Boolean(i))];
+    return all.filter((row,index)=>all.findIndex(item=>item.id===row.id)===index).slice(0,20);
   }, [inventory, itemName]);
 
   return (
@@ -189,8 +199,10 @@ const ItemNameCellInput: React.FC<{
         ref={inputRef}
         type="text"
         value={itemName}
-        onFocus={() => {
+        onFocus={e => {
+          e.currentTarget.select();
           updateCoords();
+          setHighlightedIndex(-1);
           setIsOpen(true);
         }}
         onBlur={() => {
@@ -199,13 +211,36 @@ const ItemNameCellInput: React.FC<{
         onChange={e => {
           const val = e.target.value;
           onUpdateItem(draftId, itemId, { itemName: val });
+          const resolved=resolveRegisteredNameInput(val,inventory);
+          if(resolved.match){
+            const registered=inventory.find(i=>i.id===resolved.match?.id);
+            if(registered)onSelectItem(draftId,itemId,registered);
+          }
+          setHighlightedIndex(-1);
           updateCoords();
           setIsOpen(true);
         }}
-        placeholder="ابحث او اكتب اسم الصنف..."
+        onKeyDown={e=>{
+          if(e.key==='ArrowDown'){
+            e.preventDefault();setIsOpen(true);
+            setHighlightedIndex(i=>(i+1)%Math.max(1,filteredItems.length));
+          }else if(e.key==='ArrowUp'){
+            e.preventDefault();setIsOpen(true);
+            setHighlightedIndex(i=>(i<=0?filteredItems.length-1:i-1));
+          }else if(e.key==='Enter'&&isOpen&&filteredItems.length){
+            e.preventDefault();
+            onSelectItem(draftId,itemId,filteredItems[Math.max(0,highlightedIndex)]);
+            setIsOpen(false);
+          }else if(e.key==='Escape'){setIsOpen(false);}
+        }}
+        placeholder="ابحث أو اكتب اسم الصنف/الباركود..."
         className="w-full p-1 bg-white border border-[#b8d3ec] hover:border-blue-400 focus:border-blue-600 rounded text-xs font-bold text-slate-900 outline-none placeholder:text-slate-400"
       />
 
+      {matchedInventoryId&&itemCode&&(
+        <span className="mt-0.5 inline-flex max-w-full truncate rounded bg-emerald-50 px-1.5 text-[10px] font-bold text-emerald-800"
+          title="تم اختيار الصنف المخزني المسجل">✓ {itemCode}</span>
+      )}
       {isOpen && coords && createPortal(
         <div
           style={{
@@ -237,7 +272,9 @@ const ItemNameCellInput: React.FC<{
                     onSelectItem(draftId, itemId, inv);
                     setIsOpen(false);
                   }}
-                  className="w-full text-right p-2 hover:bg-blue-50 rounded-lg flex items-center justify-between text-xs border-b border-slate-100 last:border-0 cursor-pointer transition-colors group"
+                  onMouseEnter={()=>setHighlightedIndex(idx)}
+                  className={"w-full text-right p-2 rounded-lg flex items-center justify-between text-xs border-b border-slate-100 last:border-0 cursor-pointer transition-colors group "+
+                    (idx===highlightedIndex?'bg-blue-100':'hover:bg-blue-50')}
                 >
                   <div className="min-w-0 flex-1 pl-2">
                     <span className="font-bold block text-slate-900 group-hover:text-blue-700 truncate">{inv.name}</span>
@@ -275,6 +312,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     invoices,
     postPosSaleOnline,
     parties = [],
+    employees = [],
     inventory = [],
     currencies = [],
     treasuries = [],
@@ -296,9 +334,6 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   // 'table' (كافة المسودات في قائمة عريضة) | 'dedicated_invoice' (شاشة الفاتورة الكاملة للمراجعة والاعتماد المتتابع)
   const [viewMode, setViewMode] = useState<'table' | 'dedicated_invoice'>('table');
   const [activeDraftIndex, setActiveDraftIndex] = useState<number>(0);
-
-  // Target Party Type Filter: 'customer' | 'supplier' | 'employee'
-  const [posTargetType, setPosTargetType] = useState<'customer' | 'supplier' | 'employee'>('customer');
 
   // Customer Special Prices Modal
   const [isSpecialPricesModalOpen, setIsSpecialPricesModalOpen] = useState(false);
@@ -593,25 +628,23 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     return draftInvoices[idx];
   }, [draftInvoices, activeDraftIndex]);
 
-  // Filtered parties based on current target type (عميل / مورد / موظف)
-  const filteredTargetParties = useMemo(() => {
-    if (posTargetType === 'customer') {
-      return parties.filter(p => (p.type === 'customer' || p.type === 'both') && !p.isSubCustomer);
-    }
-    if (posTargetType === 'supplier') {
-      return parties.filter(p => (p.type === 'supplier' || p.type === 'both') && !p.isSubCustomer);
-    }
-    return parties.filter(p => p.type === 'employee' && !p.isSubCustomer);
-  }, [parties, posTargetType]);
+  // Each draft owns its account type. Employee records live in their own
+  // directory; adapt them only for the shared search UI, never treat them as
+  // accounting customer records when posting.
+  const accountsForDraft=(kind:'customer'|'supplier'|'employee'):Party[]=>{
+    if(kind==='employee')return employees.map(e=>({
+      id:e.id,code:e.code,name:e.name,phone:e.phone||'',balance:0,type:'customer' as const
+    }));
+    return parties.filter(p=>!p.isSubCustomer&&
+      (kind==='customer'?(p.type==='customer'||p.type==='both'):
+        (p.type==='supplier'||p.type==='both')));
+  };
 
   // Currently selected party object for the active draft
   const currentSelectedParty = useMemo(() => {
-    if (!currentDraft) return null;
-    return parties.find(
-      p =>
-        (currentDraft.customerId && p.id === currentDraft.customerId) ||
-        (p.name && p.name.trim().toLowerCase() === currentDraft.customerName.trim().toLowerCase())
-    ) || null;
+    if (!currentDraft||currentDraft.counterpartyType&&currentDraft.counterpartyType!=='customer')return null;
+    return parties.find(p=>!p.isSubCustomer&&
+      (p.type==='customer'||p.type==='both')&&p.id===currentDraft.customerId)||null;
   }, [parties, currentDraft]);
 
   // Filtered drafts for list view
@@ -930,7 +963,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           updated.items = updated.items.map(it => {
             // Imported work lines have a source amount to reconcile against.
             // Never overwrite their prices merely because the customer changed.
-            if(it.parsedFromDescription)return it;
+            if(it.parsedFromDescription||d.sourceDescription)return it;
             const invItem = inventory.find(
               i =>
                 (it.itemCode && i.code?.toLowerCase() === it.itemCode.toLowerCase()) ||
@@ -1075,7 +1108,10 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
               merged.matchedInventoryId = matchedInv.id;
               merged.matchedInventoryName = matchedInv.name;
               merged.unit = matchedInv.unit;
-              if (!merged.unitPrice || merged.unitPrice === 0) merged.unitPrice = price;
+              // Imported Excel line prices must remain exactly as entered;
+              // catalog price is only a display suggestion in the dropdown.
+              if(!d.sourceDescription&&!it.parsedFromDescription&&
+                (!merged.unitPrice||merged.unitPrice===0))merged.unitPrice=price;
             } else {
               merged.itemCode = '';
               merged.matchedInventoryId = undefined;
@@ -1084,48 +1120,47 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
             }
           }
 
-          // Check if item requires length and width
-          const invItem = inventory.find(
-            i =>
-              (merged.itemCode && i.code?.toLowerCase() === merged.itemCode.toLowerCase()) ||
-              (merged.matchedInventoryId && i.id === merged.matchedInventoryId) ||
-              i.name.trim().toLowerCase() === merged.itemName.trim().toLowerCase()
-          );
-          const isDim = invItem
-            ? isSquareMeterUnit(invItem.unit, invItem.unitCalculationType)
-            : (merged.unit ? isSquareMeterUnit(merged.unit) : false);
+          // The dimension toggle is explicit (same as POS). A print-size
+          // description such as 70x100 is NOT a quantity in square metres.
+          const invItem=inventory.find(i=>i.id===merged.matchedInventoryId)||
+            inventory.find(i=>!!merged.itemCode&&i.code===merged.itemCode);
+          const isAreaUnit=invItem
+            ?isSquareMeterUnit(invItem.unit,invItem.unitCalculationType)
+            :isSquareMeterUnit(merged.unit);
+          const isDim=isAreaUnit&&merged.hasDimensions===true&&(merged.dimensionsExpanded??merged.hasDimensions)===true;
 
-          if (!isDim) {
-            // صنف لا يتطلب طول وعرض: يقفل الطول والعرض والعدد، والطول والعرض 1، والعدد مطابق للكمية دائماً
-            merged.length = 1;
-            merged.width = 1;
-            if (itemUpdates.quantity !== undefined) {
-              const q = parseFloat(String(itemUpdates.quantity)) || 0;
-              merged.quantity = q;
-              merged.count = q;
-            } else {
-              merged.count = merged.quantity || 1;
+          if(!isDim){
+            merged.hasDimensions=false;
+            if(!merged.dimensionsExpanded){
+              merged.length=1;merged.width=1;
+              merged.count=Number(merged.quantity)||1;
+            }else if(itemUpdates.quantity!==undefined){
+              // Piece quantities stay explicitly entered, regardless of the
+              // descriptive size displayed in the expanded editor.
+              merged.count=Number(merged.quantity)||1;
             }
-          } else {
-            // صنف يتطلب أبعاداً (متر مربع): الكمية = الطول × العرض × العدد
-            if (
-              itemUpdates.length !== undefined ||
-              itemUpdates.width !== undefined ||
-              itemUpdates.count !== undefined
-            ) {
-              const l = merged.length || 0;
-              const w = merged.width || 0;
-              const c = merged.count || 1;
-              if (l > 0 && w > 0) {
-                merged.quantity = Number((l * w * c).toFixed(3));
-              } else if (c > 0 && itemUpdates.quantity === undefined) {
-                merged.quantity = c;
-              }
-            }
+          }else if(itemUpdates.hasDimensions!==undefined||
+            itemUpdates.dimensionsExpanded!==undefined||
+            itemUpdates.length!==undefined||itemUpdates.width!==undefined||
+            itemUpdates.count!==undefined){
+            const length=Number(merged.length),width=Number(merged.width);
+            const count=Number(merged.count);
+            if(length>0&&width>0&&count>0)
+              merged.quantity=Number((length*width*count).toFixed(3));
           }
 
-          // Recalculate totalAmount
-          const qty = merged.quantity || 1;
+          if(itemUpdates.itemName!==undefined){
+            if(merged.matchedInventoryId){
+              merged.parseWarnings=(merged.parseWarnings||[]).filter(w=>
+                w!=='لم تُؤكد مطابقة بطاقة الصنف؛ راجع الاقتراحات');
+            }else if(merged.parsedFromDescription&&merged.itemName.trim()&&
+              !(merged.parseWarnings||[]).includes('لم تُؤكد مطابقة بطاقة الصنف؛ راجع الاقتراحات')){
+              merged.parseWarnings=[...(merged.parseWarnings||[]),
+                'لم تُؤكد مطابقة بطاقة الصنف؛ راجع الاقتراحات'];
+            }
+          }
+          // Recalculate totalAmount. Never infer a quantity of one from zero.
+          const qty = Number(merged.quantity)||0;
           const prc = merged.unitPrice || 0;
           merged.totalAmount = Number((qty * prc).toFixed(2));
 
@@ -1159,16 +1194,33 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     invItem: InventoryItem
   ) => {
     const targetDraft = draftInvoices.find(d => d.id === draftId);
-    const { price } = getItemPriceForCustomer(invItem, targetDraft?.customerId);
-
-    handleUpdateItem(draftId, itemId, {
-      itemCode: invItem.code,
-      itemName: invItem.name,
-      unitPrice: price,
-      matchedInventoryId: invItem.id,
-      matchedInventoryName: invItem.name
+    const {price}=getItemPriceForCustomer(invItem,targetDraft?.customerId);
+    const existing=targetDraft?.items.find(i=>i.id===itemId);
+    const imported=Boolean(targetDraft?.sourceDescription||existing?.parsedFromDescription);
+    handleUpdateItem(draftId,itemId,{
+      itemCode:invItem.code,
+      itemName:invItem.name,
+      unit:invItem.unit,
+      ...(imported?{}:{unitPrice:price}),
+      matchedInventoryId:invItem.id,
+      matchedInventoryName:invItem.name
     });
     setActiveItemAutocompleteIdx(null);
+  };
+
+  // Open/close measurements on the same draft line. Only confirmed
+  // square-metre units calculate quantity from dimensions; poster sizes and
+  // piece measurements remain descriptive and cannot inflate stock.
+  const handleToggleDraftDimensions=(draftId:string,item:DraftInvoiceItem)=>{
+    const catalog=inventory.find(i=>i.id===item.matchedInventoryId);
+    const isArea=catalog?isSquareMeterUnit(catalog.unit,catalog.unitCalculationType):
+      isSquareMeterUnit(item.unit);
+    const open=!(item.dimensionsExpanded||item.hasDimensions);
+    handleUpdateItem(draftId,item.id,{
+      dimensionsExpanded:open,
+      hasDimensions:open&&isArea,
+      length:1,width:1,count:Number(item.quantity)||1
+    });
   };
 
   // Save attachments for an item
@@ -1225,12 +1277,17 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         setStatusMessage({ type: 'error', text: 'لا يمكن اعتماد فاتورة فارغة لا تحتوي على أي بنود أو أصناف.' });
         return null;
       }
+      const requestedType=draft.counterpartyType||'customer';
+      const registeredAccount=requestedType==='employee'
+        ?employees.find(e=>e.id===draft.customerId)
+        :parties.find(p=>p.id===draft.customerId&&!p.isSubCustomer&&
+          (requestedType==='customer'?(p.type==='customer'||p.type==='both'):
+            (p.type==='supplier'||p.type==='both')));
+      if(!registeredAccount){
+        setStatusMessage({type:'error',text:'لم يتم تحديد رقم حساب صحيح للعميل/المورد/الموظف. اختر حسابًا مسجلًا في خانة الاسم قبل اعتماد الفاتورة.'});
+        return null;
+      }
       if(draft.sourceDescription){
-        const registeredCustomer=draft.customerId&&parties.some(p=>p.id===draft.customerId);
-        if(!registeredCustomer){
-          setStatusMessage({type:'error',text:'اسم الزبون لم يُطابق بصورة مؤكدة. اختر الزبون الصحيح من القائمة قبل الاعتماد.'});
-          return null;
-        }
         if(draft.matchedPartyStatus==='fuzzy' &&
           normalizeArabicText(draft.originalCustomerName||'')!==normalizeArabicText(draft.customerName) &&
           !window.confirm('تأكيد مطابقة الزبون قبل اعتماد الفاتورة: اسم Excel «'+
@@ -1315,21 +1372,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         };
       });
 
-      const draftCustName = (draft.customerName || '').trim() || 'عميل كاشير نقدي';
-      let customerParty = parties.find(
-        p =>
-          (draft.customerId && p.id === draft.customerId) ||
-          ((p.name || '').trim().toLowerCase() === draftCustName.toLowerCase())
-      );
-
-      if (!customerParty) {
-        customerParty = {
-          id: draft.customerId || `party-cust-${Date.now()}`,
-          name: draftCustName,
-          type: 'customer',
-          balance: 0
-        };
-      }
+      // Never invent or silently reclassify an imported account. All three
+      // POS counterparty types must use the exact verified registered ID.
+      const customerParty=registeredAccount;
 
       // Local/offline drafts must use temporary numbers until confirmed and allocated by central cloud transaction
 
@@ -1368,6 +1413,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           userId: currentUser?.id,
           userName: currentUser?.name || currentUser?.fullName || 'مدير النظام',
           workflowStatus: 'new',
+          counterpartyType:requestedType,
+          counterpartyId:customerParty.id,
           posDraftId: draft.id
         }
       );
@@ -1503,6 +1550,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     const isFromExcel = Boolean(draft.rawHeaders || draft.rawRowCells || draft.items[0]?.rawCells);
     const headerBgClass = customHeaderBg || 'bg-[#183457] text-white border border-[#0f2845]';
     const badgeBgClass = customBadgeBg || 'bg-blue-600 text-white';
+    const targetType=draft.counterpartyType||'customer';
+    const matchingAccounts=accountsForDraft(targetType);
+    const selectedAccount=matchingAccounts.find(p=>p.id===draft.customerId);
 
     return (
       <div className={`${headerBgClass} p-3 rounded-2xl flex flex-wrap items-center justify-between gap-3 sm:gap-4 shadow-md transition-all`}>
@@ -1558,54 +1608,71 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                const types: ('customer' | 'supplier' | 'employee')[] = ['customer', 'supplier', 'employee'];
-                const nextType = types[(types.indexOf(posTargetType) + 1) % types.length];
-                setPosTargetType(nextType);
+                const types:('customer'|'supplier'|'employee')[]=['customer','supplier','employee'];
+                const nextType=types[(types.indexOf(targetType)+1)%types.length];
+                handleUpdateDraft(draft.id,{
+                  counterpartyType:nextType,customerId:undefined,customerName:'',
+                  customerPhone:undefined,matchedPartyStatus:'none',
+                  customerMatchCandidates:[],
+                  subCustomerId:undefined,subCustomerName:'',subCustomerPhone:undefined
+                });
               }}
               className="bg-blue-600 hover:bg-blue-500 text-white rounded-xl p-1.5 transition flex items-center justify-center cursor-pointer shadow-2xs select-none active:scale-95"
-              title={`تبديل نوع الحساب (نوع الحساب الحالي: ${posTargetType === 'customer' ? 'عميل' : posTargetType === 'supplier' ? 'مورد' : 'موظف'})`}
+              title={`تبديل نوع الحساب (الحالي: ${targetType==='customer'?'عميل':targetType==='supplier'?'مورد':'موظف'})`}
             >
               <RefreshCw className="w-3.5 h-3.5 text-white" />
             </button>
+            <span className="px-1 text-[10px] font-black text-white">
+              {targetType==='customer'?'عميل':targetType==='supplier'?'مورد':'موظف'}
+            </span>
           </div>
 
           {/* 2. Main Customer Autocomplete Search Input (تكبير اسم الزبون الرئيسي) */}
           <div className="w-48 sm:w-60 min-w-[190px] shrink-0">
             <PosCustomerSearchInput
-              customers={filteredTargetParties}
+              customers={matchingAccounts}
               selectedCustomerId={draft.customerId || ''}
               customerName={draft.customerName || ''}
+              customerCode={selectedAccount?.code}
+              enableNearestSuggestions
               onSelectCustomer={party => {
                 handleUpdateDraft(draft.id, {
                   customerId: party.id,
                   customerName: party.name,
+                  counterpartyType:targetType,
                   matchedPartyStatus:'exact',
                   customerPhone: party.phone || draft.customerPhone
                 });
               }}
               onChangeCustomerName={name => {
-                // Match immediately inside the existing customer name field.
-                // An unresolved name stays editable here, not in a second picker.
-                const provisional=autoMatchDraftEntities({
-                  ...draft,customerName:name,originalCustomerName:name,
-                  matchedPartyStatus:undefined,customerId:undefined,items:[]
-                },filteredTargetParties,[],[]);
-                handleUpdateDraft(draft.id,provisional.customerId
-                  ? {customerId:provisional.customerId,customerName:provisional.customerName,
-                      customerPhone:provisional.customerPhone,matchedPartyStatus:provisional.matchedPartyStatus,
-                      originalCustomerName:draft.originalCustomerName||draft.customerName}
-                  : {customerName:name,customerId:undefined,matchedPartyStatus:'none'});
+                // The active input is the only selector: resolve unique full
+                // names, codes and family names while typing. Ambiguous values
+                // stay editable until a user picks a dropdown result.
+                const result=resolveRegisteredNameInput(name,matchingAccounts,true);
+                const match=result.match;
+                handleUpdateDraft(draft.id,match
+                  ? {customerId:match.id,customerName:match.name,
+                      customerPhone:matchingAccounts.find(p=>p.id===match.id)?.phone||'',
+                      matchedPartyStatus:result.status,
+                      counterpartyType:targetType}
+                  : {customerName:name,customerId:undefined,
+                      matchedPartyStatus:'none',counterpartyType:targetType,
+                      customerMatchCandidates:result.suggestions.map(p=>({id:p.id,name:p.name,score:p.score}))});
               }}
               placeholder={
-                posTargetType === 'customer'
+                targetType === 'customer'
                   ? "ابحث باسم الزبون الرئيسي..."
-                  : posTargetType === 'supplier'
+                  : targetType === 'supplier'
                   ? "ابحث باسم المورد الرئيسي..."
                   : "ابحث باسم الموظف الرئيسي..."
               }
               clearOnFocus={false}
             />
           </div>
+          <span className={"shrink-0 rounded-md px-2 py-1 font-mono text-[10px] font-bold "+(selectedAccount?"bg-emerald-100 text-emerald-900":"bg-amber-100 text-amber-900")}
+            title={selectedAccount?"رقم الحساب المسجل الذي ستُربط به الفاتورة":"لم يتم اختيار حساب مسجل"}>
+            {selectedAccount?('رقم '+(targetType==='customer'?'العميل':targetType==='supplier'?'المورد':'الموظف')+': '+selectedAccount.code):'لم يُحدد رقم حساب'}
+          </span>
 
           {draft.sourceDescription&&draft.matchedPartyStatus==='none'&&(
             <span className="text-[10px] text-amber-200" title="عدّل الاسم في نفس الخانة، أو اختر الاسم الصحيح من قائمة البحث فيها">
@@ -1637,7 +1704,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           </div>
 
           {/* 5. Special Prices Button */}
-          {currentSelectedParty && (
+          {targetType==='customer'&&selectedAccount&&currentSelectedParty && (
             <button
               type="button"
               onClick={() => setIsSpecialPricesModalOpen(true)}
@@ -1939,9 +2006,10 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                            (item.matchedInventoryId && i.id === item.matchedInventoryId) ||
                            i.name.trim().toLowerCase() === item.itemName.trim().toLowerCase()
                     );
-                    const isDim = invItem
-                      ? isSquareMeterUnit(invItem.unit, invItem.unitCalculationType)
-                      : isSquareMeterUnit(item.unit);
+                    const isDim=Boolean(item.dimensionsExpanded||item.hasDimensions);
+                    const computeArea=isDim&&item.hasDimensions===true&&
+                      (invItem?isSquareMeterUnit(invItem.unit,invItem.unitCalculationType):
+                        isSquareMeterUnit(item.unit));
 
                     return (
                     <tr key={`excel-it-${item.id || itIdx}-${itIdx}`} className="hover:bg-blue-50/50 transition-colors">
@@ -1955,31 +2023,28 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                           draftId={currentDraft.id}
                           itemId={item.id}
                           itemName={item.itemName}
+                          itemCode={item.itemCode}
+                          matchedInventoryId={item.matchedInventoryId}
                           customerId={currentDraft.customerId}
                           inventory={inventory}
                           getItemPriceForCustomer={getItemPriceForCustomer}
                           onUpdateItem={handleUpdateItem}
                           onSelectItem={handleSelectItemFromInventory}
                         />
+                        <button type="button"
+                          aria-label={(isDim?'إغلاق':'فتح')+' المقاسات للبند '+(itIdx+1)}
+                          title={isDim?'إغلاق الطول والعرض والعدد مع إبقاء الكمية':'فتح الطول والعرض والعدد؛ المقاسات بالقطعة وصف فقط'}
+                          onClick={()=>handleToggleDraftDimensions(currentDraft.id,item)}
+                          className={"mt-0.5 inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold "+
+                            (isDim?'border-blue-400 bg-blue-50 text-blue-800':'border-slate-300 bg-white text-slate-600')}>
+                          <Ruler className="w-3 h-3" />{isDim?'إغلاق المقاسات':'فتح المقاسات'}
+                        </button>
                         {item.parsedFromDescription&&(
                           <div className="mt-0.5 flex items-center gap-1 flex-wrap">
                             {item.inheritedFromPrior&&<span className="text-[10px] text-blue-700">الصنف موروث من المقاس السابق</span>}
                             {Boolean(item.parseWarnings?.length)&&(
                               <span className="text-[10px] text-amber-700 cursor-help"
                                 title={(item.parseWarnings||[]).join('؛ ')}>⚠ يحتاج مراجعة</span>
-                            )}
-                            {!item.matchedInventoryId&&Boolean(item.catalogCandidates?.length)&&(
-                              <select value="" className="max-w-36 text-[10px] border border-amber-300 bg-white rounded"
-                                aria-label="مطابقة الصنف المقترحة"
-                                onChange={e=>{
-                                  const found=inventory.find(v=>v.id===e.target.value);
-                                  if(found)handleSelectItemFromInventory(currentDraft.id,item.id,found);
-                                }}>
-                                <option value="">أصناف مقترحة...</option>
-                                {(item.catalogCandidates||[]).map(p=>(
-                                  <option key={p.id} value={p.id}>{p.name} ({Math.round(p.score*100)}%)</option>
-                                ))}
-                              </select>
                             )}
                           </div>
                         )}
@@ -2074,10 +2139,12 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                         )}
                       </td>
 
-                      {/* Quantity */}
+                      {/* Quantity: read-only for explicit area calculations. */}
                       <td className="p-1 border-l border-[#d4e4f4]">
                         <input
                           type="number"
+                          readOnly={computeArea}
+                          title={computeArea?'الكمية محسوبة من الطول × العرض × العدد':'الكمية قابلة للكتابة مباشرة'}
                           step="0.01"
                           value={item.quantity}
                           onChange={e =>
@@ -2866,12 +2933,21 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                                           draftId={draft.id}
                                           itemId={item.id}
                                           itemName={item.itemName}
+                                          itemCode={item.itemCode}
+                                          matchedInventoryId={item.matchedInventoryId}
                                           customerId={draft.customerId}
                                           inventory={inventory}
                                           getItemPriceForCustomer={getItemPriceForCustomer}
                                           onUpdateItem={handleUpdateItem}
                                           onSelectItem={handleSelectItemFromInventory}
                                         />
+                                        <button type="button"
+                                          onClick={()=>handleToggleDraftDimensions(draft.id,item)}
+                                          className="mt-0.5 inline-flex items-center gap-1 rounded border border-blue-300 bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-800"
+                                          title="فتح/إغلاق أعمدة المقاسات لهذا الصنف دون تغيير كمية القطع">
+                                          <Ruler className="w-3 h-3" />
+                                          {(item.dimensionsExpanded||item.hasDimensions)?'إغلاق المقاسات':'فتح المقاسات'}
+                                        </button>
                                       </td>
                                       <td className="p-1 border-l border-[#d4e4f4]">
                                         <input
@@ -2889,9 +2965,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                                                (item.matchedInventoryId && i.id === item.matchedInventoryId) ||
                                                i.name.trim().toLowerCase() === item.itemName.trim().toLowerCase()
                                         );
-                                        const isDim = invItem
-                                          ? isSquareMeterUnit(invItem.unit, invItem.unitCalculationType)
-                                          : isSquareMeterUnit(item.unit);
+                                        const isDim=Boolean(item.dimensionsExpanded||item.hasDimensions);
+
 
                                         if (!isDim) {
                                           return (
@@ -2963,6 +3038,11 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                                       <td className="p-1 border-l border-[#d4e4f4]">
                                         <input
                                           type="number"
+                                          readOnly={item.hasDimensions===true&&
+                                            (item.dimensionsExpanded??item.hasDimensions)===true&&
+                                            isSquareMeterUnit(item.unit)}
+                                          title={item.hasDimensions&&isSquareMeterUnit(item.unit)
+                                            ?'الكمية محسوبة من المقاسات':'الكمية قابلة للكتابة مباشرة'}
                                           step="0.01"
                                           value={item.quantity}
                                           onChange={e => handleUpdateItem(draft.id, item.id, { quantity: parseFloat(e.target.value) || 0 })}

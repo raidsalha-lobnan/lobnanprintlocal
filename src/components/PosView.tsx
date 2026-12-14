@@ -4388,10 +4388,13 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         });
         setTableLines(lines);
         setActiveRowId(lines[0]?.id||null);
-        setPosTargetType('customer');
+        const accountType=draft.counterpartyType||'customer';
+        setPosTargetType(accountType);
         setCustomerName(draft.customerName||'');
         setSelectedCustomerId(draft.customerId||'');
-        setCustomerCode(parties.find(p=>p.id===draft.customerId)?.code||'');
+        setCustomerCode((accountType==='employee'
+          ?employees.find(e=>e.id===draft.customerId)?.code
+          :parties.find(p=>p.id===draft.customerId)?.code)||'');
         setCustomCustomerText('');
         setSubCustomerId(draft.subCustomerId||'');
         setSubCustomerName(draft.subCustomerName||'');
