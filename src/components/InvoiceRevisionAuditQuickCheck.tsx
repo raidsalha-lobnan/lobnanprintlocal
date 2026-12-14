@@ -98,7 +98,7 @@ export const InvoiceRevisionAuditQuickCheck:React.FC<{invoiceId:string}>=({invoi
       {result.reason&&<p dir="ltr" className="break-all rounded bg-slate-100 p-1 font-mono text-slate-700">
        {result.reason}
       </p>}
-      {result.stockQuantityEvidence?.items?.length>0&&
+      {(result.stockQuantityEvidence?.items?.length??0)>0&&
         <div className="space-y-1 border-t border-slate-200 pt-2">
           <p className="font-extrabold text-slate-900">مطابقة كميات الأصناف — قراءة فقط</p>
           <p className="text-amber-900">مجاميع الحركات أولية وقد تتضمن سجلات قديمة مكررة؛ لا يجوز تصحيح الرصيد بناءً عليها وحدها.</p>
