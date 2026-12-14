@@ -4,6 +4,7 @@ import {canArchiveHistoricalSyncEvent} from './historicalSyncAuditReview';
 import {compareQueueWithAuthoritativeRecords} from './queueDiagnostics';
 import {compareDeviceQueueWithPostgresV2} from './deviceQueueReviewV2';
 import { SyncCoordinator } from './coordinator';
+import {countAuthorizedRecordManifest} from './manifestCounts';
 
 import {
   EntityName,
@@ -336,6 +337,19 @@ export class UnifiedRepository {
       initiallyMissing,stillMissing,onlyOnDevice,legacyOnly,unresolved,
       employeeProjectionHistory:audit
     };
+  }
+
+  /** A lightweight count check through the SAME coordinator transport.
+   * No second HTTP client, full bootstrap, cursor mutation or SQL writes.
+   * A count difference is diagnostic only; equal counts do not prove
+   * financial equality or server acknowledgement of a local command.
+   */
+  async getAuthoritativeEntityCounts():Promise<Readonly<Record<string,number>>>{
+    const remote=(this.sync as any).remote;
+    if(!remote||typeof remote.fetchRecordManifest!=='function')
+      throw new Error('POSTGRES_RECORD_MANIFEST_UNAVAILABLE');
+    const manifest=await remote.fetchRecordManifest();
+    return countAuthorizedRecordManifest(manifest.records);
   }
 
   async getCloudSnapshot(): Promise<Record<string, any[]>> {
