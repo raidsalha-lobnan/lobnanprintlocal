@@ -126,7 +126,7 @@ export const ItemSearchModal: React.FC<ItemSearchModalProps> = ({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                updateInventoryItem(it.id, { isFavorite: !it.isFavorite });
+                                void updateInventoryItem(it.id,{isFavorite:!it.isFavorite}).catch(error=>window.alert('تعذر حفظ المفضلة: '+String(error)));
                               }}
                               className={`absolute -top-1 -right-1 rounded-full p-0.5 shadow-xs transition-transform hover:scale-125 cursor-pointer ${
                                 it.isFavorite ? 'bg-amber-400 text-amber-950' : 'bg-slate-200/80 text-slate-400 hover:text-amber-500'
