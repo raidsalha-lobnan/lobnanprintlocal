@@ -17,7 +17,8 @@ test('cashier edit requests an unposted sale with original source draft and no a
   assert.match(pos,/if\(request.excelDraft\)\{/);
   assert.match(pos,/setEditingPosInvoiceId\(null\)/);
   assert.match(pos,/setInvoiceSeqNumber\(''\)/);
-  assert.match(pos,/excelDraftToCashierLines\(draft,inventory\)/);
+  assert.match(pos,/openExcelDraftInCashier\(request\.excelDraft,/);
+  assert.match(pos,/excelDraftToCashierLines\(draft,inventory,/);
 });
 
 test('each draft has exactly two visible invoice actions and no extra picker',()=>{
