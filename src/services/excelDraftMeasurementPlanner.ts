@@ -1,4 +1,4 @@
-import type {DraftInvoiceItem} from './liveSheetService';
+import type {DraftInvoiceItem,MultiItemDraftInvoice} from './liveSheetService';
 import type {InventoryItem} from '../types';
 import {splitWorkDescription} from './smartExcelDraftParser';
 import {isSquareMeterUnit} from '../utils/unitsOfMeasure';
@@ -80,4 +80,56 @@ export function confirmExcelDraftAreaMeasurements(
   return {length,width,count,quantity,
     hasDimensions:true,dimensionsExpanded:true,
     measurementNeedsConfirmation:false,measurementsConfirmed:true};
+}
+
+/** Bring existing, unapproved Excel drafts in line with the preview formula.
+ * This does not approve unknown units or touch approved financial records.
+ * Runs on catalog hydration as well as after a new import, and is idempotent. */
+export function refreshExcelDraftAreaPreviews(
+  draft:MultiItemDraftInvoice,
+  inventory:ReadonlyArray<InventoryItem>
+):MultiItemDraftInvoice{
+  if(draft.isApproved)return draft;
+  let changed=false;
+  const items=draft.items.map(item=>{
+    if(item.measurementsConfirmed)return item;
+    const catalog=inventory.find(p=>p.id===item.matchedInventoryId);
+    if(!catalog||!isSquareMeterUnit(catalog.unit,catalog.unitCalculationType))
+      return item;
+    let planned:DraftMeasurementPlan|undefined;
+    // Previously stored drafts may already show metres but still hold the
+    // old piece-count as quantity (1×120 instead of 1.5×3×120).
+    if(item.measurementNeedsConfirmation&&item.dimensionsExpanded){
+      const l=Number(item.length),w=Number(item.width),c=Number(item.count);
+      if([l,w,c].every(n=>Number.isFinite(n)&&n>0)){
+        planned={
+          length:l,width:w,count:c,
+          quantity:round3(l*w*c),
+          hasDimensions:false,dimensionsExpanded:true,
+          measurementNeedsConfirmation:true,measurementsConfirmed:false
+        };
+      }
+    }else if(!item.dimensionsExpanded&&item.parsedFromDescription&&
+      (item.sourceText||item.notes)){
+      planned=planExcelDraftMeasurements(item,catalog);
+    }
+    if(!planned)return item;
+    const total=Number((planned.quantity*(Number(item.unitPrice)||0)).toFixed(2));
+    if(item.length===planned.length&&item.width===planned.width&&
+      item.count===planned.count&&item.quantity===planned.quantity&&
+      item.hasDimensions===planned.hasDimensions&&
+      item.dimensionsExpanded===planned.dimensionsExpanded&&
+      item.measurementNeedsConfirmation===planned.measurementNeedsConfirmation&&
+      item.measurementsConfirmed===planned.measurementsConfirmed&&
+      item.totalAmount===total)return item;
+    changed=true;
+    return {...item,...planned,totalAmount:total};
+  });
+  if(!changed)return draft;
+  const subtotal=items.reduce((sum,item)=>sum+(Number(item.totalAmount)||0),0);
+  const discount=Number(draft.discount)||0;
+  const discountTotal=draft.discountType==='percent'?subtotal*discount/100:
+    Math.min(subtotal,discount);
+  return {...draft,items,totalAmount:Math.max(0,
+    Number((subtotal-discountTotal).toFixed(2)))};
 }
