@@ -67,7 +67,6 @@ import {
   parseExcelBuffer,
   parseClipboardText,
   convertSingleRowsToMultiDrafts,
-  autoMatchDraftEntities,
   refreshExcelDraftQueueMatches,
   normalizeArabicText,
   parseAnyDate
