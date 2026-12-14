@@ -818,6 +818,47 @@ export function refreshExistingExcelDraftMatches(
   };
 }
 
+/** True only for values the catalog is permitted to price automatically.
+ * Historical/Excel-provided and manually edited prices are never overwritten. */
+export function isCatalogPricedDraftItem(item:DraftInvoiceItem):boolean{
+  const origin=item.priceOrigin||(Number(item.unitPrice)>0?'excel':'catalog');
+  return origin==='catalog';
+}
+
+/** Reuse the very same customer special-price resolver used by POS.
+ * A zero-price Excel import means an unspecified price, not an agreement
+ * to invoice at zero. No invoice/ledger operation occurs here. */
+export function priceExcelDraftFromCatalog(
+  draft:MultiItemDraftInvoice,
+  inventory:ReadonlyArray<InventoryItem>,
+  resolvePrice:(item:InventoryItem,customerId?:string)=>number
+):MultiItemDraftInvoice{
+  if(draft.isApproved)return draft;
+  let changed=false;
+  const customerId=(!draft.counterpartyType||draft.counterpartyType==='customer')
+    ?draft.customerId:undefined;
+  const items=draft.items.map(item=>{
+    if(!isCatalogPricedDraftItem(item))return item;
+    const catalog=inventory.find(i=>i.id===item.matchedInventoryId)||
+      inventory.find(i=>Boolean(item.itemCode)&&i.code===item.itemCode);
+    if(!catalog)return item;
+    const price=Number(resolvePrice(catalog,customerId));
+    if(!Number.isFinite(price)||price<0)return item;
+    const total=Number((Number(item.quantity||0)*price).toFixed(2));
+    if(item.unitPrice===price&&item.totalAmount===total&&
+      item.priceOrigin==='catalog')return item;
+    changed=true;
+    return {...item,unitPrice:price,totalAmount:total,priceOrigin:'catalog' as const};
+  });
+  if(!changed)return draft;
+  const subtotal=items.reduce((sum,it)=>sum+(Number(it.totalAmount)||0),0);
+  const discount=Number(draft.discount)||0;
+  const discountAmount=draft.discountType==='percent'
+    ?subtotal*discount/100:Math.min(subtotal,discount);
+  return {...draft,items,totalAmount:Math.max(0,
+    Number((subtotal-discountAmount).toFixed(2)))};
+}
+
 /** Re-check saved drafts automatically as the accounting catalog hydrates. */
 export function refreshExcelDraftQueueMatches(
   drafts:ReadonlyArray<MultiItemDraftInvoice>,parties:Party[],inventory:InventoryItem[]
