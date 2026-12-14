@@ -9,6 +9,7 @@ import {projectLocalVisibleRecords} from './localVisibleProjection';
 import {getCurrentSessionActorId,secureLoginEnabled} from '../services/secureAuth';
 import {isProtectedRejectedBulkPartySnapshot,isVerifiedRejectedBulkBystander,rejectedBulkBystanderKey} from './rejectedBulkBystanders';
 import {planBlockedCommandQuarantine} from './blockedQueueQuarantine';
+import {previewConfirmedQuantities,isVerifiedQuantityConfirmationReceipt,type ConfirmedQuantityServerProof} from './quantityConfirmationProof';
 import {planExactReceiptReplay} from './safeQueueRecovery';
 import {canIndependentSaleBypassKey,isNewAtomicPosSale} from './atomicRecoveryPolicy';
 import {hydrateFromPinnedSqlite,mirrorCompletedTransaction} from './desktopSqliteMirror';
@@ -513,6 +514,62 @@ export class LocalSyncDb {
       await done;
       this.changed(true,current.quarantined.flatMap(cmd=>cmd.changes));
       return {archiveId,archivedAt,counts:current.counts};
+    }catch(error){try{tx.abort()}catch{}await done.catch(()=>{});throw error;}
+  }
+
+  /** Archive ONE old rejected revision only after a trusted, exact invoice
+   * confirmation receipt from PostgreSQL. The local original remains in the
+   * durable RECEIPTS audit; independent queue entries are never touched.
+   * This is not an ACK of the original rejected POST, nor another GL entry.
+   */
+  async archiveConfirmedQuantityCorrection(
+    snapshot:SyncCommand,proof:ConfirmedQuantityServerProof
+  ):Promise<void>{
+    const preview=previewConfirmedQuantities(snapshot);
+    if(!preview||!isVerifiedQuantityConfirmationReceipt(proof,preview))
+      throw new Error('QUANTITY_RECEIPT_DOES_NOT_MATCH_SAVED_REQUEST');
+    if(secureLoginEnabled()&&(!snapshot.actorId||
+        snapshot.actorId!==getCurrentSessionActorId()))
+      throw new Error('QUANTITY_REPAIR_REQUIRES_ORIGINAL_USER');
+    const db=await this.getDb();
+    const tx=durableWriteTransaction(db,[OUTBOX,RECEIPTS,RECORDS]);
+    const done=completed(tx);
+    try{
+      const outbox=tx.objectStore(OUTBOX);
+      const current=await request(outbox.get(snapshot.id)) as SyncCommand|undefined;
+      if(!current||JSON.stringify(current)!==JSON.stringify(snapshot))
+        throw new Error('QUANTITY_OUTBOX_CHANGED_REVIEW_BEFORE_ARCHIVE');
+      const others=await request(outbox.getAll()) as SyncCommand[];
+      if(others.some(cmd=>cmd.id!==snapshot.id&&cmd.changes.some(change=>
+        change.entity==='invoices'&&change.id===preview.invoiceId)))
+        throw new Error('QUANTITY_DEPENDENT_INVOICE_COMMAND_REQUIRES_REVIEW');
+      const records=tx.objectStore(RECORDS);
+      const key=recordKey('invoices',preview.invoiceId);
+      const before=await request(records.get(key)) as StoredRecord|undefined;
+      if(before&&before.version>proof.record.version)
+        throw new Error('QUANTITY_LOCAL_RECORD_NEWER_THAN_SERVER_PROOF');
+      if(before&&before.version===proof.record.version&&
+         JSON.stringify(before.value)!==JSON.stringify(proof.record.value))
+        throw new Error('QUANTITY_LOCAL_VERSION_CONTENT_MISMATCH');
+      if(!before||before.version<proof.record.version)
+        records.put({key,entity:'invoices',id:preview.invoiceId,
+          version:proof.record.version,value:proof.record.value});
+      tx.objectStore(RECEIPTS).add({
+        id:'quantity-confirmed-'+snapshot.id,
+        resolution:'SERVER_VERIFIED_QUANTITY_CORRECTION',
+        originalCommand:snapshot,
+        invoiceId:preview.invoiceId,
+        sourceVersion:preview.expectedVersion,
+        invoiceVersion:proof.invoiceVersion,
+        serverStatus:proof.status,
+        confirmedQuantities:preview.lines.map(x=>({itemId:x.itemId,
+          quantity:x.confirmed,unitPrice:x.unitPrice,total:x.confirmedTotal})),
+        archivedAt:new Date().toISOString(),
+        warning:'Original rejected edit was archived after separate authenticated PostgreSQL correction proof. Not a replay.'
+      });
+      outbox.delete(snapshot.id);
+      await done;
+      this.changed(true,[{entity:'invoices',id:preview.invoiceId}]);
     }catch(error){try{tx.abort()}catch{}await done.catch(()=>{});throw error;}
   }
 
