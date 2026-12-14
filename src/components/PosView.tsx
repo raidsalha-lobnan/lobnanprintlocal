@@ -4546,23 +4546,36 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   return (
     <div className="flex flex-col h-full w-full bg-[#dbe4ef] text-slate-800 text-xs font-sans select-none relative overflow-hidden" dir="rtl">
       {excelCashierOrigin&&(
-        <div role="status" className="shrink-0 bg-amber-50 border-b border-amber-400 px-3 py-2 flex items-center justify-between gap-3 text-xs">
+        <div role="status" data-excel-native-draft-mode="true"
+          className="shrink-0 bg-amber-50 border-b border-amber-400 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-bold text-amber-950">
-            مسودة Excel داخل الكاشير — فاتورة جديدة بلا رقم معتمد. لا تُرحَّل إلا عند الحفظ.
-            {excelCashierOrigin.committedInvoiceId&&' تم حفظ الفاتورة؛ يلزم معالجة إيصال المسودة قبل متابعة العمل.'}
+            وضع مسودة Excel داخل الكاشير نفسه — {excelCashierOrigin.index+1} من {excelCashierOrigin.total}.
+            الحفظ لا ينشئ رقم فاتورة ولا قيودًا ولا حركات مخزون.
+            {excelCashierOrigin.committedInvoiceId&&' تم اعتماد الفاتورة، لكن إيصال المسودة يحتاج مراجعة؛ لا تكرر الاعتماد.'}
           </span>
-          <button type="button" disabled={Boolean(excelCashierOrigin.committedInvoiceId)||isPostingCloudInvoice}
-            className="shrink-0 rounded border border-amber-500 bg-white px-3 py-1.5 font-bold text-amber-900 disabled:opacity-50"
-            onClick={()=>{
-              if(!window.confirm('تخطي هذه المسودة؟ ستبقى محفوظة في مسودات Excel؛ أي تغييرات لم تحفظها في الكاشير لن تعتمد.'))return;
-              const next=(excelCashierOrigin.index+1)%Math.max(1,excelCashierOrigin.total);
-              writeExcelPreference('accounting_drafts_open_dedicated','true');
-              writeExcelPreference('accounting_drafts_active_index',String(next));
-              handleClearInvoiceDirect(true);
-              void completeCashierDeparture('excel_drafts');
-            }}>
-            تخطي والانتقال للمسودة التالية
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" disabled={Boolean(excelCashierOrigin.committedInvoiceId)||isPostingCloudInvoice}
+              className="rounded bg-blue-700 px-3 py-1.5 font-bold text-white disabled:opacity-50"
+              onClick={()=>void saveNativeExcelDraft()}
+              title="حفظ جميع التعديلات في مخزن المسودات فقط ثم فتح المسودة التالية">
+              حفظ مسودة والتالي
+            </button>
+            <button type="button" disabled={Boolean(excelCashierOrigin.committedInvoiceId)||isPostingCloudInvoice}
+              className="rounded bg-emerald-700 px-3 py-1.5 font-bold text-white disabled:opacity-50"
+              onClick={()=>{
+                if(!window.confirm('اعتماد هذه المسودة كفاتورة فعلية؟ سيتم إنشاء رقم فاتورة وقيد محاسبي وحركة مخزون بعد نجاح الحفظ.'))return;
+                void handleSaveInvoice('none',true,undefined,true);
+              }}
+              title="وحده هذا الإجراء يعتمِد فاتورة مالية فعلية">
+              اعتماد الفاتورة
+            </button>
+            <button type="button" disabled={Boolean(excelCashierOrigin.committedInvoiceId)||isPostingCloudInvoice}
+              className="rounded border border-amber-500 bg-white px-3 py-1.5 font-bold text-amber-900 disabled:opacity-50"
+              onClick={()=>void saveNativeExcelDraft()}
+              title="تخطي المسودة بعد حفظ أي تغييرات حالية، دون اعتمادها أو حذفها">
+              تخطي مع حفظ المسودة
+            </button>
+          </div>
         </div>
       )}
       {editOpenStatus&&editingPosInvoiceId===editOpenStatus.id&&(
