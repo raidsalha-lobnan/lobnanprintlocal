@@ -56,6 +56,12 @@ if(!permitted||!process.env.DATABASE_URL){
     const s=fs.statSync(path);
     if(!s.isFile()||s.size<1000000||Date.now()-s.mtimeMs>24*60*60*1000)
       fail('BACKUP_NOT_RECENT_OR_TOO_SMALL');
+    const fd=fs.openSync(path,'r');
+    try{
+      const magic=Buffer.alloc(5);
+      if(fs.readSync(fd,magic,0,5,0)!==5||magic.toString('ascii')!=='PGDMP')
+        fail('BACKUP_IS_NOT_POSTGRES_CUSTOM_FORMAT');
+    }finally{fs.closeSync(fd);}
   };
   const verifyAfter=async(client,expected)=>{
     const invoiceRows=(await client.query(
