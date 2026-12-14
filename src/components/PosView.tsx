@@ -31,7 +31,7 @@ import { HeldInvoicesModal, type HeldInvoiceData } from './pos/HeldInvoicesModal
 import {listCentralHeldInvoices,saveCentralHeldInvoice,deleteCentralHeldInvoice} from '../services/heldPosInvoices';
 import { DraftInvoicesQueueModal } from './pos/DraftInvoicesQueueModal';
 import { SheetInvoiceRow } from '../services/liveSheetService';
-import {excelDraftToCashierLines,acknowledgeExcelDraftCashierSale} from '../services/excelDraftCashierBridge';
+import {excelDraftToCashierLines,acknowledgeExcelDraftCashierSale,saveExcelCashierDraft} from '../services/excelDraftCashierBridge';
 import {writeExcelPreference} from '../services/excelStoragePreferences';
 import { onlineInvoicePostingService } from '../services/onlineInvoicePostingService';
 import { ItemSearchModal } from './pos/ItemSearchModal';
@@ -2166,6 +2166,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         i.name === line.itemName
       );
       if (!item) return line;
+      // Source or manually agreed prices survive customer switches. Only
+      // catalog-generated prices are recalculated for a new customer.
+      if(excelCashierOrigin&&
+        (line.excelPriceOrigin==='excel'||line.excelPriceOrigin==='manual'))return line;
 
       let effectivePrice = item.sellingPrice;
       if (isCustomerCash) {
@@ -2197,6 +2201,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         ...line,
         inventoryItemId: item.id,
         unitPrice: effectivePrice,
+        ...(excelCashierOrigin?{excelPriceOrigin:'catalog' as const}:{}),
         quantity: calc.quantity,
         tax: calc.tax,
         total: calc.total
@@ -2373,6 +2378,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         }
 
         const updated = { ...line, [field]: value };
+        if(excelCashierOrigin&&field==='unitPrice')
+          updated.excelPriceOrigin='manual';
 
         // عند تعديل الوحدة: إذا كانت ليست متر مربع فتلقائياً تلغى وتغلق الأبعاد
         if (field === 'unit') {
@@ -2637,6 +2644,12 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         if (row.id !== lineId) return row;
         // Re-selecting the same historical item cannot replace its saved price.
         if (preserveInvoicePrices() && row.inventoryItemId === item.id) return row;
+        // Selecting a different registered item in a draft intentionally
+        // starts using that item's current customer price. Reselecting the
+        // same original item keeps a nonzero Excel/manual price intact.
+        const keepPrice=Boolean(excelCashierOrigin)&&row.inventoryItemId===item.id&&
+          (row.excelPriceOrigin==='excel'||row.excelPriceOrigin==='manual');
+        const selectedPrice=keepPrice?row.unitPrice:price;
         const hasDims = isDimensionItem;
         const l = hasDims ? (row.length > 0 ? row.length : 1) : 0;
         const w = hasDims ? (row.width > 0 ? row.width : 1) : 0;
@@ -2647,7 +2660,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
           w,
           c,
           row.quantity || 1,
-          price,
+          selectedPrice,
           row.discount,
           (taxEnabled && taxRate > 0) ? undefined : row.tax
         );
@@ -2658,7 +2671,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
           inventoryItemId: item.id,
           itemName: item.name,
           barcode: item.barcode || '',
-          unitPrice: price,
+          unitPrice: selectedPrice,
+          ...(excelCashierOrigin?{excelPriceOrigin:keepPrice?row.excelPriceOrigin:'catalog' as const}:{}),
           hasDimensions: hasDims,
           length: l,
           width: w,
