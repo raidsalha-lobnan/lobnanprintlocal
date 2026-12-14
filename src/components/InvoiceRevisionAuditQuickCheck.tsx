@@ -11,6 +11,21 @@ type CaseReport={
     stockMovementCandidateCount:number;suspiciousStockMovementCount:number;
   };
   linkedJournalIds:string[];linkedMovementIds:string[];
+  stockQuantityEvidence?:{
+    mode:string;accountingRepairAuthorized:false;truncated:boolean;
+    items:Array<{
+      itemId:string;expectedInvoiceQuantity:number;explicitQuantity:number;
+      legacyCandidateQuantity:number;rawCandidateQuantity:number;
+      matchesRawCandidates:boolean;candidateCount:number;
+      unverifiedMovementCount:number;invalidQuantityCount:number;
+      possibleDuplicateCount:number
+    }>;
+    candidateMovements:Array<{
+      movementId:string;itemId:string;movementType:string;date:string;
+      referenceNumber:string;quantity:number|null;ownership:string;
+      candidate:boolean;candidateSignedQuantity:number|null;
+    }>
+  };
 };
 const reasonAr=(raw:string)=>{
  if(raw.includes('REVISION_STOCK_BASELINE_MISMATCH'))
@@ -83,6 +98,54 @@ export const InvoiceRevisionAuditQuickCheck:React.FC<{invoiceId:string}>=({invoi
       {result.reason&&<p dir="ltr" className="break-all rounded bg-slate-100 p-1 font-mono text-slate-700">
        {result.reason}
       </p>}
+      {(result.stockQuantityEvidence?.items?.length??0)>0&&
+        <div className="space-y-1 border-t border-slate-200 pt-2">
+          <p className="font-extrabold text-slate-900">مطابقة كميات الأصناف — قراءة فقط</p>
+          <p className="text-amber-900">مجاميع الحركات أولية وقد تتضمن سجلات قديمة مكررة؛ لا يجوز تصحيح الرصيد بناءً عليها وحدها.</p>
+          <div className="max-w-full overflow-x-auto">
+            <table className="w-full min-w-[460px] border-collapse text-[11px] text-right">
+              <thead><tr className="bg-slate-100">
+                <th className="border p-1">معرّف الصنف</th>
+                <th className="border p-1">كمية الفاتورة</th>
+                <th className="border p-1">حركات بمعرّف صريح</th>
+                <th className="border p-1">حركات مرشحة برقم وتاريخ</th>
+                <th className="border p-1">المجموع الأولي</th>
+              </tr></thead>
+              <tbody>{result.stockQuantityEvidence.items.map(item=>
+                <tr key={item.itemId} className={item.matchesRawCandidates?'bg-white':'bg-amber-50'}>
+                  <td className="border p-1 font-mono" dir="ltr">{item.itemId}</td>
+                  <td className="border p-1 text-center" dir="ltr">{item.expectedInvoiceQuantity}</td>
+                  <td className="border p-1 text-center" dir="ltr">{item.explicitQuantity}</td>
+                  <td className="border p-1 text-center" dir="ltr">{item.legacyCandidateQuantity}</td>
+                  <td className="border p-1 text-center" dir="ltr">{item.rawCandidateQuantity}</td>
+                </tr>)}</tbody>
+            </table>
+          </div>
+          {result.stockQuantityEvidence.items.some(item=>item.possibleDuplicateCount>0)&&
+            <p className="font-bold text-amber-900">تحذير: توجد حركات تاريخية مرشحة للتكرار. لا تجمع الكميات دون إثبات ملكية كل حركة.</p>}
+          {result.stockQuantityEvidence.truncated&&
+            <p className="font-bold text-rose-900">تم اختصار بعض الأدلة. لا تعتمد الأرقام كجرد كامل.</p>}
+          <details><summary className="cursor-pointer font-semibold text-indigo-800">تفاصيل كميات حركات المخزون لكل صنف</summary>
+            <div className="max-h-60 overflow-x-auto overflow-y-auto">
+              <table className="min-w-[640px] w-full border-collapse text-[10px]">
+                <thead><tr className="bg-slate-100">
+                  <th className="border p-1">الحركة</th><th className="border p-1">الصنف</th>
+                  <th className="border p-1">النوع</th><th className="border p-1">الكمية</th>
+                  <th className="border p-1">التاريخ</th><th className="border p-1">نوع الربط</th>
+                </tr></thead>
+                <tbody>{result.stockQuantityEvidence.candidateMovements.map(row=>
+                  <tr key={row.movementId}>
+                    <td dir="ltr" className="border p-1 font-mono">{row.movementId}</td>
+                    <td dir="ltr" className="border p-1 font-mono">{row.itemId}</td>
+                    <td className="border p-1">{row.movementType}</td>
+                    <td dir="ltr" className="border p-1 text-center">{row.quantity??'—'}</td>
+                    <td className="border p-1">{row.date}</td>
+                    <td className="border p-1">{row.ownership}</td>
+                  </tr>)}</tbody>
+              </table>
+            </div>
+          </details>
+        </div>}
       <details><summary className="cursor-pointer font-semibold text-indigo-800">معرّفات القيود وحركات المخزون المرتبطة للمراجعة</summary>
         <p className="break-all">القيود: {result.linkedJournalIds.join('، ')||'لا يوجد'}</p>
         <p className="break-all">الحركات: {result.linkedMovementIds.join('، ')||'لا يوجد'}</p>

@@ -1,4 +1,5 @@
 import {verifyInvoiceRevisionBaseline} from './invoice-revision-baseline.mjs';
+import {summarizeInvoiceStockQuantityEvidence} from './invoice-stock-quantity-evidence.mjs';
 
 // Inspect ONE immutable invoice ID, not every invoice and not a public invoice
 // number that could have been reused historically. This is strictly read-only.
@@ -61,6 +62,7 @@ export async function auditInvoiceRevisionCaseReadOnly(pool,workspace,invoiceId)
    },
    linkedJournalIds:journals.map(r=>r.record_id).slice(0,40),
    linkedMovementIds:movements.map(r=>r.record_id).slice(0,60),
+   stockQuantityEvidence:summarizeInvoiceStockQuantityEvidence(invoice,movements),
    proposedEditVerified:false,automaticFinancialRepair:false,readOnly:true
   };
   await client.query('COMMIT');began=false;
