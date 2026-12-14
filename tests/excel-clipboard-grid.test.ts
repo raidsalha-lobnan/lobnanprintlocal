@@ -97,7 +97,7 @@ test('Excel grid UI exposes RTL/LTR and a visible non-scrolling conversion foote
   assert.match(source,/dir=\{direction\}/);
   assert.match(source,/flex-1 overflow-auto/);
   assert.match(source,/height:'min\(66dvh, 570px\)'/);
-  assert.match(source,/onImport\(rows,source\.trim\(\)\)/);
+  assert.match(source,/onImport\(rows,importSource\)/);
   assert.match(source,/role="status"/);
   assert.doesNotMatch(source,/max-h-\[60vh\]/);
 });
