@@ -343,7 +343,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
         };
         handleSelect(option);
       } else if (entityType === 'item') {
-        const created = addInventoryItem({
+        const created = await addInventoryItem({
           name: trimmed,
           code: '',
           category: 'خامات ومستلزمات عامة',
@@ -391,8 +391,8 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
       }
     } catch (err) {
       console.error('Error during quick add in combobox:', err);
-      if(entityType==='employee'){
-        window.alert('تعذر حفظ الموظف في قاعدة الجهاز، ولم يُنشأ سجل معتمد. '+String(err));
+      if(entityType==='item'||entityType==='employee'){
+        window.alert('تعذر حفظ السجل في قاعدة الجهاز؛ بقي الاسم لإعادة المحاولة. '+String(err));
         return;
       }
     }
