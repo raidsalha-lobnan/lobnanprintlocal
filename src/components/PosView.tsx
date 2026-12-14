@@ -31,6 +31,8 @@ import { HeldInvoicesModal, type HeldInvoiceData } from './pos/HeldInvoicesModal
 import {listCentralHeldInvoices,saveCentralHeldInvoice,deleteCentralHeldInvoice} from '../services/heldPosInvoices';
 import { DraftInvoicesQueueModal } from './pos/DraftInvoicesQueueModal';
 import { SheetInvoiceRow } from '../services/liveSheetService';
+import {excelDraftToCashierLines,acknowledgeExcelDraftCashierSale} from '../services/excelDraftCashierBridge';
+import {writeExcelPreference} from '../services/excelStoragePreferences';
 import { onlineInvoicePostingService } from '../services/onlineInvoicePostingService';
 import { ItemSearchModal } from './pos/ItemSearchModal';
 import { QuickAddPartyModal } from './pos/QuickAddPartyModal';
@@ -337,7 +339,16 @@ const CashierSession:React.FC<{ownerId:string}>=({ownerId})=>{
 
   const [POS_FULL_DRAFT_KEY] = useState(() => posDraftStorageKey('pos_active_full_draft', ownerId));
 
+type ExcelCashierOrigin={
+  draftId:string;
+  index:number;
+  sourceAmount?:number;
+  originalCustomerName?:string;
+  matchedPartyStatus?:string;
+  committedInvoiceId?:string;
+};
 interface PosFullDraftData {
+  excelCashierOrigin?:ExcelCashierOrigin|null;
   operation?:CashierOperation;
   returnSourceId?:string;
   revisionTarget?:CashierRevisionTarget|null;
@@ -456,6 +467,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   // Load persistent draft on initialization (لضمان بقاء كافة الإدخالات والبيانات عند التحديث F5)
   const savedPosDraft = useMemo(() => getInitialPosDraft(currentUser?.id), [currentUser?.id]);
   const [operation,setOperation]=useState<CashierOperation>(savedPosDraft.operation||'sale');
+  // Track an imported, UNPOSTED Excel invoice through POS save and resume.
+  // This identity is not an official invoice number.
+  const [excelCashierOrigin,setExcelCashierOrigin]=useState<ExcelCashierOrigin|null>(
+    savedPosDraft.excelCashierOrigin||null
+  );
   const [revisionTarget,setRevisionTarget]=useState<CashierRevisionTarget|null>(savedPosDraft.revisionTarget||null);
   const [returnSourceId,setReturnSourceId]=useState(savedPosDraft.returnSourceId||'');
   const allowedOperations=new Set<CashierOperation>(['sale']);
@@ -921,6 +937,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     try {
       const draft: PosFullDraftData = {
         draftId:draftIdRef.current, ownerId,operation,returnSourceId,revisionTarget,
+        excelCashierOrigin,
         resumedHeldId:resumedHeldInvoiceIdRef.current,aggregateDuplicateItems,useLastCustomerPrice,
         editingInvoiceId:currentEditingInvoiceIdRef.current,
         editingSignature:openedInvoiceSignatureRef.current,
@@ -962,7 +979,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       console.warn('Failed to persist the active cashier form', error);
     }
   }, [
-    POS_FULL_DRAFT_KEY, ownerId, operation,returnSourceId,revisionTarget,aggregateDuplicateItems,useLastCustomerPrice,selectedCurrencyCode, customExchangeRate,
+    POS_FULL_DRAFT_KEY, ownerId, operation,returnSourceId,revisionTarget,excelCashierOrigin,aggregateDuplicateItems,useLastCustomerPrice,selectedCurrencyCode, customExchangeRate,
     cashCurrencyCode, bankCurrencyCode, cashExchangeRate, bankExchangeRate,
     bankTreasuryCode, paymentMethod, invoiceWorkflowStatus, tableLines,
     posTargetType,
@@ -3648,6 +3665,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   const [editOpenRetry,setEditOpenRetry]=useState(0);
 
   const loadInvoiceToScreen = (inv: Invoice,revision?:CashierRevisionTarget) => {
+    setExcelCashierOrigin(null);
     if(!revision&&revisionTarget){alert('احفظ التعديل الحالي أو ألغِه قبل فتح مستند آخر.');return;}
     if(!revision&&operation!=='sale'){printOperationDocument(inv.id);return;}
     resumedHeldInvoiceIdRef.current=null;
@@ -3962,6 +3980,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   };
 
   const handleClearInvoiceDirect = (silent = false) => {
+    setExcelCashierOrigin(null);
     setRevisionTarget(null);
     draftIdRef.current = crypto.randomUUID();
     // Avoid reusing a held ID after abandoning a resumed invoice.
@@ -4186,7 +4205,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   const isPhone = useIsMobile(768);
   const [forceDesktopMode, setForceDesktopMode] = useState<boolean>(() => {
-    return !!peekCashierRequest()?.documentId||!!editingPosInvoiceId||!!savedPosDraft.revisionTarget||(typeof sessionStorage !== 'undefined' && sessionStorage.getItem('pos_force_desktop') === 'true');
+    return !!peekCashierRequest()?.documentId||!!peekCashierRequest()?.excelDraft||!!editingPosInvoiceId||!!savedPosDraft.revisionTarget||(typeof sessionStorage !== 'undefined' && sessionStorage.getItem('pos_force_desktop') === 'true');
   });
 
   // Register before paint so rapid navigation cannot race a recently edited form.
