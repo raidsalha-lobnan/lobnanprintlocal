@@ -2,7 +2,7 @@ import React, {useMemo, useRef, useState} from 'react';
 import type {SheetInvoiceRow} from '../services/liveSheetService';
 import {
   GRID_FIELDS, GRID_MAX_COLS, GRID_MAX_ROWS, gridMatrixFromCells,
-  prepareClipboardGridRows, suggestGridFieldMapping,
+  prepareClipboardGridRows, prepareSelectedClipboardGridRow, suggestGridFieldMapping,
   type GridField, type GridFieldMapping, type GridCellValues
 } from '../services/excelGridImport';
 
@@ -98,16 +98,24 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
     });
     setNotice(null);
   };
-  const convert=async()=>{
+  const convert=async(selectedOnly=false,freshBatch=false)=>{
     if(busy)return;
     if(disabled){setNotice({kind:'error',text:'مخزن المسودات غير جاهز للحفظ. راجع رسالة حالة التخزين أعلى الصفحة.'});return;}
     if(!source.trim()){setNotice({kind:'error',text:'اكتب اسم مصدر ثابت للورقة قبل تحويلها.'});return;}
     try{
-      const rows=prepareClipboardGridRows(gridMatrixFromCells(cells),columnRoles,firstRowHasHeaders);
+      const matrix=gridMatrixFromCells(cells);
+      const rows=selectedOnly
+        ?prepareSelectedClipboardGridRow(matrix,columnRoles,firstRowHasHeaders,selection.r)
+        :prepareClipboardGridRows(matrix,columnRoles,firstRowHasHeaders);
       if(!rows.length){setNotice({kind:'error',text:'لا توجد بيانات قابلة للتحويل.'});return;}
       setBusy(true);
       setNotice({kind:'info',text:'جارٍ حفظ المسودات في المخزن الآمن...' });
-      const outcome=await onImport(rows,source.trim());
+      // A new batch is only created after the user's explicit confirmation.
+      // No existing receipt is deleted and no invoice is approved here.
+      const importSource=freshBatch
+        ?source.trim()+' · دفعة مستقلة '+new Date().toISOString()+' '+crypto.randomUUID()
+        :source.trim();
+      const outcome=await onImport(rows,importSource);
       setNotice({kind:'success',text:outcome});
     }catch(err){
       setNotice({kind:'error',text:String(err instanceof Error?err.message:err)});
@@ -207,6 +215,18 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
             className="shrink-0 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
             {busy?'جارٍ حفظ المسودات...':'تحويل الخلايا إلى مسودات'}
           </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" disabled={disabled||busy||!populated}
+            onClick={()=>{
+              if(window.confirm('إنشاء مسودة مستقلة من السطر '+(selection.r+1)+'؟ قد تكون بيانات هذا السطر مستوردة أو معتمدة سابقاً. لن يتم إنشاء فاتورة أو قيد محاسبي، وستحتاج المسودة إلى مراجعة واعتماد يدوي.')) void convert(true,true);
+            }}
+            className="rounded-lg border border-amber-400 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 disabled:opacity-50">
+            تحويل السطر {selection.r+1} إلى مسودة جديدة مستقلة
+          </button>
+          <span className="text-[11px] text-slate-600">
+            إذا ظهر صفر مسودات جديدة مع «تحتاج مراجعة»، فالسطر مرتبط باستيراد سابق بالاسم ورقم السطر. استخدم هذا الزر فقط إذا كانت معاملة جديدة فعلًا.
+          </span>
         </div>
         {notice&&<p role="status" className={'rounded px-2 py-1 text-xs '+
           (notice.kind==='error'?'bg-rose-50 text-rose-900':notice.kind==='success'?'bg-emerald-50 text-emerald-900':'bg-blue-50 text-slate-800')}>

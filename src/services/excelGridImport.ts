@@ -152,3 +152,26 @@ export function prepareClipboardGridRows(
     rawRowIndex:Math.max(0,(row.rawRowIndex??1)-(firstRowHasHeaders?0:1))
   }));
 }
+
+/**
+ * Import just the selected physical Excel row without shifting its row number.
+ * Empty/unselected rows remain gaps, so receipt keys still refer to the
+ * original source row; this never posts an invoice or accounting entry.
+ */
+export function prepareSelectedClipboardGridRow(
+  matrix:string[][],roles:GridFieldMapping,firstRowHasHeaders:boolean,rowIndex:number
+):SheetInvoiceRow[]{
+  if(!Number.isSafeInteger(rowIndex)||rowIndex<0||rowIndex>=matrix.length)
+    throw Error('حدد سطراً يحتوي على بيانات ثم أعد التحويل.');
+  if(firstRowHasHeaders&&rowIndex===0)
+    throw Error('الصف الأول محدد كعناوين أعمدة؛ اختر صف بيانات آخر.');
+  if(!matrix[rowIndex]?.some(nonempty))
+    throw Error('السطر المحدد فارغ؛ اضغط على خلية من السطر الذي تريد تحويله.');
+  const scoped=matrix.map((row,index)=>
+    index===rowIndex||(firstRowHasHeaders&&index===0)?row:[]
+  );
+  const rows=prepareClipboardGridRows(scoped,roles,firstRowHasHeaders);
+  if(rows.length!==1||rows[0].rawRowIndex!==rowIndex)
+    throw Error('تعذّر مطابقة رقم السطر المحدد. لم تُحفظ أي مسودة.');
+  return rows;
+}
