@@ -537,8 +537,12 @@ const MainLayout: React.FC = () => {
       // Entity search pickers must select existing names even inside native-editing
       // dialogs; a typed name replaces the selected text on the first keystroke.
       if (target instanceof HTMLInputElement && isEntityPickerTextInput(target)) {
+        const originalName = target.value;
+        // Focus selects the existing customer name, but never re-select text
+        // typed in the milliseconds before this deferred callback executes.
         setTimeout(() => {
-          if (target.isConnected && document.activeElement === target) target.select();
+          if (target.isConnected && document.activeElement === target &&
+              target.value === originalName) target.select();
         }, 15);
         return;
       }
@@ -566,8 +570,10 @@ const MainLayout: React.FC = () => {
       // current name, including inside print dialogs with native editing.
       const target = e.target;
       if (target instanceof HTMLInputElement && isEntityPickerTextInput(target)) {
+        const originalName = target.value;
         setTimeout(() => {
-          if (target.isConnected && document.activeElement === target) target.select();
+          if (target.isConnected && document.activeElement === target &&
+              target.value === originalName) target.select();
         }, 0);
         activeMouseDownTarget = null;
         return;
