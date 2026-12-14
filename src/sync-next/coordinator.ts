@@ -74,6 +74,9 @@ export class SyncCoordinator {
   // rejected/conflicting commands and the authoritative event cursor are unchanged.
   private lastReviewedConflictSignature: string | null = null;
   private forceConflictReview = false;
+  // Older gateways may not provide records/resolve. Only one scoped
+  // attempt is ever made before falling back to their existing bootstrap.
+  private scopedConflictReadsUnsupported=false;
   // IDs changed by authenticated incremental events since the previous
   // conflict check. Unrelated invoices must not trigger a huge SQL bootstrap.
   private recentlyPulledKeys = new Set<string>();
@@ -443,13 +446,45 @@ export class SyncCoordinator {
         // Authentication + exact command fingerprint + owner + committed receipt
         // are verified on PostgreSQL BEFORE the browser removes anything.
         const verified=await this.remote.checkSettingsReceipts(proofs);
-        if(verified.length && this.remote.fetchAuthoritativeBootstrap){
-          const authoritative=await this.remote.fetchAuthoritativeBootstrap();
-          // The local event cursor may be ahead of a missed ACK. Apply only
-          // the authenticated, higher-version settings record before clearing
-          // its matching, server-committed command receipt.
-          await this.local.installAuthoritativeSettingsRows(authoritative.records);
+        if(verified.length){
+          // A lost settings ACK does not justify downloading every invoice,
+          // stock movement, attachment and journal in the workspace.
+          // Resolve only the exact settings IDs from server-verified receipts.
+          // Multiple receipts may share one ID: the latest authoritative
+          // version must cover every acknowledged operation.
+          if(this.remote.fetchRecordsById){
+            const versions=new Map<string,number>();
+            for(const proof of verified){
+              for(const change of proof.changes||[]){
+                if(change.entity!=='settings'||
+                   !['global','workspace-settings'].includes(change.id)||
+                   !Number.isSafeInteger(change.version)||change.version<1)
+                  continue;
+                versions.set(change.id,Math.max(versions.get(change.id)||0,change.version));
+              }
+            }
+            if(versions.size){
+              const records=await this.remote.fetchRecordsById(
+                [...versions].map(([id,version])=>({entity:'settings',id,version}))
+              );
+              // Missing, inaccessible or stale records must NEVER clear the
+              // durable outbox, even if the original receipt was found.
+              for(const [id,version] of versions){
+                if(!records.some(row=>row.entity==='settings'&&row.id===id&&
+                  row.value!==null&&row.version>=version))
+                  throw new Error('SETTINGS_VERIFIED_RECEIPT_TARGET_NOT_VISIBLE');
+              }
+              await this.local.installAuthoritativeSettingsRows(records);
+            }
+          }else if(this.remote.fetchAuthoritativeBootstrap){
+            // Compatibility only for older transport mocks. The production
+            // HTTP transport exposes the scoped records/resolve API.
+            const snapshot=await this.remote.fetchAuthoritativeBootstrap();
+            await this.local.installAuthoritativeSettingsRows(snapshot.records);
+          }
         }
+        // This IndexedDB transaction independently checks that the proven
+        // authoritative versions were installed before removing each command.
         await this.local.acknowledgeVerifiedSettingsReceipts(verified);
       }
     }catch(error){
@@ -544,7 +579,8 @@ export class SyncCoordinator {
     const unresolved=queued.filter(c=>!c.invoiceRevision && (c.status==='conflict'||c.status==='rejected'));
     const pulledKeys=this.recentlyPulledKeys;
     this.recentlyPulledKeys=new Set<string>();
-    if(!unresolved.length||!this.remote.fetchAuthoritativeBootstrap)return;
+    if(!unresolved.length||
+       (!this.remote.fetchAuthoritativeBootstrap&&!this.remote.fetchRecordsById))return;
     // Recheck only a new/changed blocked operation, an authenticated event
     // affecting one of its record IDs, or an explicit manual review. A daily
     // sale on an unrelated invoice must NEVER download the whole SQL workspace.
@@ -569,13 +605,63 @@ export class SyncCoordinator {
     }
     if(previouslyReviewed && !this.forceConflictReview && !relevantServerChange)return;
     this.forceConflictReview=false;
-    const snapshot=await this.remote.fetchAuthoritativeBootstrap();
-    const index=new Map(snapshot.records.map(r=>[recordKey(r.entity,r.id),r]));
+    // A conflict on a known record needs only the IDs in the blocked
+    // command, not every financial document and attachment in PostgreSQL.
+    // Preserve the full-bootstrap behavior for new records, tombstones,
+    // oversized batches and legacy gateways: those situations require
+    // stronger proof that a record ID is genuinely absent.
+    const requested=new Map<string,RecordVersion>();
+    for(const cmd of unresolved){
+      for(const change of cmd.changes){
+        const key=recordKey(change.entity,change.id);
+        const earlier=requested.get(key);
+        if(!earlier||earlier.version<change.expectedVersion)
+          requested.set(key,{entity:change.entity,id:change.id,
+            version:change.expectedVersion});
+      }
+    }
+    const scoped=!!this.remote.fetchRecordsById &&
+      !this.scopedConflictReadsUnsupported &&
+      requested.size>0&&requested.size<=80 &&
+      unresolved.every(cmd=>cmd.changes.length>0&&cmd.changes.every(c=>
+        c.expectedVersion>=1&&c.value!==null));
+    let authoritative:StoredRecord[];
+    if(scoped&&this.remote.fetchRecordsById){
+      try{
+        const rows=await this.remote.fetchRecordsById([...requested.values()]);
+        const byKey=new Map(rows.map(r=>[recordKey(r.entity,r.id),r]));
+        // records/resolve omits deleted or unauthorized rows. Absence must
+        // NEVER mean server-confirmed deletion or permission to retry an ID.
+        if(byKey.size!==rows.length||[...requested].some(([key,ref])=>{
+          const row=byKey.get(key);
+          return !row||row.value===null||row.version<ref.version;
+        })){
+          this.report({lastError:'CONFLICT_SCOPED_RECORD_NOT_PROVEN_KEEP_OUTBOX'});
+          this.lastReviewedConflictSignature=identity;
+          if(typeof sessionStorage!=='undefined'){
+            try{sessionStorage.setItem(storageKey,identity);}catch{}
+          }
+          return;
+        }
+        authoritative=rows;
+      }catch(error){
+        if(!/LOCAL_SYNC_HTTP_(404|405|501)/.test(String(error))||
+           !this.remote.fetchAuthoritativeBootstrap)throw error;
+        // Compatibility with an older SQL server: subsequent reviews use
+        // the historical one-bootstrap path with no repeated failing probe.
+        this.scopedConflictReadsUnsupported=true;
+        authoritative=(await this.remote.fetchAuthoritativeBootstrap()).records;
+      }
+    }else{
+      if(!this.remote.fetchAuthoritativeBootstrap)return;
+      authoritative=(await this.remote.fetchAuthoritativeBootstrap()).records;
+    }
+    const index=new Map(authoritative.map(r=>[recordKey(r.entity,r.id),r]));
     let reviewFailed=false;
     let supportsRepairedAtomicPos:boolean|null=null;
     // Verify every harmless bystander in a rejected historical bulk snapshot
     // against authenticated PostgreSQL. Preserve the original queued command.
-    try{await this.local.recordVerifiedRejectedBulkBystanders(unresolved,snapshot.records);}
+    try{await this.local.recordVerifiedRejectedBulkBystanders(unresolved,authoritative);}
     catch(error){reviewFailed=true;this.report({lastError:'BULK_BYSTANDER_PROOF_UNAVAILABLE: '+String(error)});}
     for(const cmd of unresolved){
       try{

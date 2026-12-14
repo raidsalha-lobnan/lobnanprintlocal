@@ -19,7 +19,7 @@ const qty=(value,label)=>{
  * and before granting narrow POS-only permission for the generated evidence.
  * All changes are applied in SyncService.pushInTx within one SQL transaction.
  */
-export function validateAtomicInvoicePosting(command){
+export function validateAtomicInvoicePosting(command,authorizedInitialPostingId=null){
   const invoiceId=command?.atomicInvoiceId;
   if(!invoiceId)return false; // Legacy commands use their existing guardrails.
   const allChanges=command.changes||[];
@@ -32,7 +32,12 @@ export function validateAtomicInvoicePosting(command){
   const allowed=new Set(['invoices','journalEntries','stockMovements','inventory','parties']);
   if(changes.some(c=>!allowed.has(c?.entity)))fail('ATOMIC_POSTING_UNRELATED_EFFECT');
   const invoices=changes.filter(c=>c.entity==='invoices');
-  if(invoices.length!==1||invoices[0].id!==invoiceId||invoices[0].expectedVersion!==0)
+  // An EXISTING invoice may be posted only when the trusted SQL revision
+  // service authorizes this exact ID. Public /push never supplies that scope.
+  const initial=authorizedInitialPostingId===invoiceId;
+  if(invoices.length!==1||invoices[0].id!==invoiceId||
+    !(invoices[0].expectedVersion===0&&!initial ||
+      initial&&invoices[0].expectedVersion>=1))
     fail('ATOMIC_POSTING_NEW_INVOICE_REQUIRED');
   const invoice=invoices[0].value;
   if(!invoice||invoice.id!==invoiceId||!Array.isArray(invoice.items)||!invoice.items.length)

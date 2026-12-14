@@ -22,7 +22,7 @@ export const businessPayrolls=(rows:readonly PayrollSheet[])=>rows.filter(s=>s.s
 export function businessVouchers(rows:readonly PaymentVoucher[],expenses:readonly ExpenseItem[]=[],payrolls:readonly PayrollSheet[]=[]){
  const cancelledPayroll=new Set(payrolls.filter(s=>s.status==='reversed').map(s=>s.id));
  const correctedExpense=new Set(expenses.filter(e=>e.status==='reversed'&&e.reversalKind==='entry_error').map(e=>e.id));
- return rows.filter(v=>v.relatedDocType!=='invoice_revision'&&
+ return rows.filter(v=>v.status!=='reversed'&&v.relatedDocType!=='invoice_revision'&&
   !(v.relatedDocType==='payroll_reversal'||v.relatedDocType==='payroll'&&cancelledPayroll.has(v.relatedDocId||''))&&
   !(v.relatedDocType==='expense_error_reversal'||v.relatedDocType==='expense_settlement'&&correctedExpense.has(v.relatedDocId||'')));
 }
@@ -38,7 +38,7 @@ const native=(t:TreasuryTransaction)=>Math.abs(Number(t.actualAmount??t.amount))
 const curr=(t:TreasuryTransaction)=>t.currency||t.actualCurrency||'ILS';
 const base=(t:TreasuryTransaction)=>Math.abs(Number(t.baseAmount??native(t)*(t.exchangeRate||1)));
 const sameEffect=(a:Tx,b:Tx)=>a.treasuryId===b.treasuryId&&curr(a)===curr(b)&&direction(a)===-direction(b)&&close(native(a),native(b))&&close(base(a),base(b));
-const correctionTypes=new Set(['invoice_delete','purchase_delete','purchase_correction','sales_return_correction','purchase_return_correction']);
+const correctionTypes=new Set(['invoice_delete','purchase_delete','purchase_correction','sales_return_correction','purchase_return_correction','voucher_reversal']);
 export function projectBusinessTreasury(t:Treasury,vouchers:readonly PaymentVoucher[]=[],expenses:readonly ExpenseItem[]=[],payrolls:readonly PayrollSheet[]=[]){
  const raw=(t.transactions||[]) as Tx[],hidden=new Set<string>(),replaced=new Map<string,Tx>();
  // Only suppress exact immutable reversal pairs, not real returns or transfers.

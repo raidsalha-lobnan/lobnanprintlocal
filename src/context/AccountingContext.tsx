@@ -1,3 +1,4 @@
+import {prepareLinkedPrintOrderCashReceipt} from '../business/linkedPrintOrderReceipt';
 import {confirmInPage} from '../utils/confirmInPage';
 import {nextVoucherNumber} from '../utils/voucherNumbering';
 import {isInvoicePaymentEvidence} from '../utils/invoicePaymentEvidence';
@@ -28,9 +29,9 @@ import { uploadCentralAttachment } from '../services/centralAttachmentApi';
 import {directDriveConnected,isDirectOwnerUploadEnabled,restoreDirectOwnerConnection} from '../services/googleDriveDirect';
 import { prepareSecureInvoiceDescriptionEdit } from '../sync-next/invoiceEdits';
 import { UnifiedRepository } from '../sync-next/repository';
+import type {CentralBusinessOperations} from '../business/centralBusinessOperations';
 import {appendProductionVersion} from '../sync-next/productionStandardCost';
 import {buildNewAtomicPosSale} from '../sync-next/atomicPosSaleBuilder';
-import {enqueueAtomicInvoicePosting} from '../sync-next/accountingBundle';
 import {readPosAttempt,writePosAttempt,removePosAttempt} from '../sync-next/posAttemptStore';
 import {mayNavigateAwayFromPos} from '../utils/posLeaveNavigation';
 import {selectWorkspaceSettings,applyWorkspaceSettings,mergeWorkspaceSettingsDraft} from '../utils/workspaceSettingsSync';
@@ -40,7 +41,6 @@ import type {LocalHttpSyncTransport} from '../sync-next/httpTransport';
 import {invoiceEditSignature} from '../utils/invoiceEditSignature';
 import {canonicalPosSaleQuantity} from '../utils/posSaleQuantity';
 import {preparePosDescriptionOnlyEdit} from '../utils/posDescriptionEdit';
-import {buildReceiptAmendment} from '../utils/receiptAmendment';
 import type {EditableReceipt} from '../utils/receiptAmendment';
 import { SyncCoordinator, SyncState } from '../sync-next/coordinator';
 import { ProposedChange, EntityName, JsonObject, recordKey } from '../sync-next/types';
@@ -323,13 +323,13 @@ interface AccountingContextType {
   setSelectedPayrollSheetForPrint: (sheet: PayrollSheet | null) => void;
   
   printOrders: PrintJobOrder[];
-  createPrintOrder: (order: Omit<PrintJobOrder, 'id' | 'orderNumber' | 'createdAt'>) => string;
+  createPrintOrder: (order: Omit<PrintJobOrder, 'id' | 'orderNumber' | 'createdAt'>) => Promise<string>;
   updatePrintOrderStatus: (id: string, newStatus: PrintJobOrder['status']) => void;
-  updatePrintOrder: (id: string, updates: Partial<PrintJobOrder>) => void;
-  collectPrintOrderPayment: (id: string, amount: number, paymentMethod: PaymentMethod) => void;
-  deletePrintOrder: (id: string) => { success: boolean; message?: string };
-  deleteMultiplePrintOrders: (ids: string[]) => { success: boolean; count: number };
-  deleteAllPrintOrders: () => { success: boolean; count: number };
+  updatePrintOrder: (id: string, updates: Partial<PrintJobOrder>) => Promise<void>;
+  collectPrintOrderPayment: (id: string, amount: number, paymentMethod: PaymentMethod) => Promise<void>;
+  deletePrintOrder: (id: string) => Promise<{ success: boolean; message?: string }>;
+  deleteMultiplePrintOrders: (ids: string[]) => Promise<{ success: boolean; count: number }>;
+  deleteAllPrintOrders: () => Promise<{ success: boolean; count: number }>;
   
   invoices: Invoice[];
   createPosSale: (
@@ -457,7 +457,7 @@ interface AccountingContextType {
     id: string,
     updates: Partial<Invoice>,
     statusMeta?: { notes?: string; userName?: string; userId?: string }
-  ) => void;
+  ) => Promise<boolean>;
   deleteInvoice: (id: string, reason?: string) => Promise<boolean>;
   deleteAllSalesInvoicesAndRelatedData: (options?: DeleteAllSalesInvoicesOptions) => DeleteAllSalesInvoicesResult;
   resetInvoicesAndKeepTreasury1101: () => { success: boolean; message: string };
@@ -1298,6 +1298,14 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const openConflictModal = () => setIsConflictModalOpen(true);
   const closeConflictModal = () => setIsConflictModalOpen(false);
   const unifiedRepoRef = React.useRef<UnifiedRepository | null>(null);
+  const operationsRef = React.useRef<CentralBusinessOperations | null>(null);
+  // All durable accounting bundles and remote financial commands use the
+  // single runtime created at boot, with unchanged IDs and versions.
+  const queueCanonicalChanges=(...args:Parameters<UnifiedRepository['commit']>):Promise<string>=>{
+    const center=operationsRef.current;
+    if(!center)return Promise.reject(new Error('CENTRAL_OPERATIONS_NOT_READY'));
+    return center.queueDurableChanges(...args);
+  };
   // All screens and financial routes share the one transport created at boot.
   const remoteTransportRef = React.useRef<LocalHttpSyncTransport | null>(null);
   // Keep the last rendered invoice count outside the asynchronous repository
@@ -1337,6 +1345,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           return;
         }
         unifiedRepoRef.current = layer.repository;
+        operationsRef.current = layer.operations;
         remoteTransportRef.current = layer.remote;
         setUnifiedRepository(layer.repository);
         stopFn = layer.stop;
@@ -1591,6 +1600,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (unsubscribeState) unsubscribeState();
       if (stopFn) stopFn();
       unifiedRepoRef.current = null;
+      operationsRef.current = null;
       remoteTransportRef.current = null;
     };
   }, []);
@@ -2294,7 +2304,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (operations.length > 80) {
         throw new Error('Bulk legacy upsert requires explicit migration, not operational sync');
       }
-      const commandId = await repo.commit(operations);
+      const commandId = await queueCanonicalChanges(operations);
       syncAuditService.logEvent({
         direction: 'push', entity, op, status: 'pending',
         commandId,
@@ -3802,7 +3812,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const next=mergeWorkspaceSettingsDraft(base,newSettings,recordId);
         // Send only changed fields and their expected hashes. PostgreSQL
         // validates same-field concurrency and merges unrelated device edits.
-        await repo.commit([{entity:'settings',id:recordId,value:fieldPatch as unknown as JsonObject}]);
+        await queueCanonicalChanges([{entity:'settings',id:recordId,value:fieldPatch as unknown as JsonObject}]);
         setSettings(prev => applyWorkspaceSettings(prev,next));
         return true;
       } catch (error) {
@@ -3946,7 +3956,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const now=new Date().toISOString(),request:FinancialOpeningRequest={kind,id:crypto.randomUUID(),date:now.slice(0,10),now,amount,currency,rate,record:JSON.parse(JSON.stringify(record))};
     const changes=buildFinancialOpening(rows,request);
     const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
-    await repo.commit(changes,financialOpeningCommandId(request),undefined,expected);
+    await queueCanonicalChanges(changes,financialOpeningCommandId(request),undefined,expected);
     return changes;
   };
   const addAccount=async(accountData:Omit<Account,'balance'>&{initialBalance?:number})=>{
@@ -4023,7 +4033,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const request:TreasuryTransferRequest={...params,id:'trf-'+crypto.randomUUID(),currencyCode:curr,exchangeRate:rate,date:params.date||now.slice(0,10),now};
       const changes=buildTreasuryTransferPosting(rows,request);
       const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
-      await repo.commit(changes,treasuryTransferCommandId(request),undefined,expected);
+      await queueCanonicalChanges(changes,treasuryTransferCommandId(request),undefined,expected);
       return {success:true,message:'\u062a\u0645 \u062d\u0641\u0638 \u0627\u0644\u062a\u062d\u0648\u064a\u0644 \u0648\u0627\u0644\u0642\u064a\u062f \u0648\u062d\u0631\u0643\u062a\u064a \u0627\u0644\u0635\u0646\u062f\u0648\u0642 \u0645\u0639\u0627\u064b \u0641\u064a \u0633\u062c\u0644 \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629.'};
     }catch(e){return {success:false,message:e instanceof Error?e.message:String(e)}}finally{treasuryTransferInFlight.current=false;}
   };
@@ -4914,7 +4924,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const rows=await repo.getLocalDb().listVisibleGrouped(['expenses','accounts','treasuries','journalEntries','vouchers']);
       const changes=buildExpensePosting(rows,op,new Date().toISOString());
       const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
-      await repo.commit(changes,expenseCommandId(op),undefined,expected);
+      await queueCanonicalChanges(changes,expenseCommandId(op),undefined,expected);
     }finally{expensePostingInFlight.current=false;}
   };
   const addExpense:AccountingContextType['addExpense']=async data=>{
@@ -5016,10 +5026,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
       const repo = unifiedRepoRef.current;
       if (repo) {
-        void repo.commit([
+        void queueCanonicalChanges([
           { entity: 'inventory', id, value: newItem as unknown as JsonObject },
           { entity: 'stockMovements', id: openingMovement.id, value: openingMovement as unknown as JsonObject },
-          ...priceParties.map(value=>({entity:'parties',id:value.id,value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject}))
+          ...priceParties.map(value=>({entity:'parties' as const,id:value.id,value:sanitizeLocalAccountingRecord(value) as unknown as JsonObject}))
         ]).then(()=>{
           if(priceParties.length)setParties(prev=>prev.map(row=>priceParties.find(p=>p.id===row.id)||row));
         }).catch(error => {
@@ -5176,7 +5186,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const details=result.sources.map(p=>p.name+': '+(p.signedMinor/100).toFixed(2)+' ILS').join('\n');
     if(!window.confirm('\u0627\u0639\u062a\u0645\u0627\u062f \u062a\u0631\u062d\u064a\u0644 \u0627\u0644\u0623\u0631\u0635\u062f\u0629 \u0627\u0644\u0627\u0641\u062a\u062a\u0627\u062d\u064a\u0629 \u0627\u0644\u0646\u0627\u0642\u0635\u0629 \u0625\u0644\u0649 \u0627\u0644\u0623\u0633\u062a\u0627\u0630 \u062f\u0648\u0646 \u062a\u063a\u064a\u064a\u0631 \u0623\u0631\u0635\u062f\u0629 \u0627\u0644\u0639\u0645\u0644\u0627\u0621?\n'+details+'\n\u0635\u0627\u0641\u064a \u062d\u0642\u0648\u0642 \u0627\u0644\u0645\u0644\u0643\u064a\u0629: '+result.equityDelta.toFixed(2)))return;
     const expected=new Map(result.changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
-    await repo.commit(result.changes,partyOpeningCommandId(request),undefined,expected);
+    await queueCanonicalChanges(result.changes,partyOpeningCommandId(request),undefined,expected);
     alert('\u062a\u0645 \u062d\u0641\u0638 \u0637\u0644\u0628 \u0627\u0644\u062a\u0631\u062d\u064a\u0644 \u0645\u062d\u0644\u064a\u0627\u064b. \u064a\u062c\u0628 \u0627\u0644\u062a\u0623\u0643\u062f \u0645\u0646 \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629 \u0645\u0639 \u0627\u0644\u062e\u0627\u062f\u0645.');
   };
 
@@ -5206,8 +5216,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }else{
       changes=partyProfileChanges(existing,patch,rows.inventory.map(x=>x.value as unknown as InventoryItem),now);
     }
-    const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
-    await repo.commit(changes,commandId,undefined,expected);
+    const expected=new Map<string,JsonObject|null>(changes.map((c:ProposedChange):[string,JsonObject|null]=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
+    await queueCanonicalChanges(changes,commandId,undefined,expected);
     return true;
   };
 
@@ -5222,7 +5232,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const result=buildPartyOpeningPosting(rows,request),source=result.sources[0];
     if(!window.confirm('اعتماد تصحيح الرصيد الافتتاحي فقط?\n'+source.name+'\n'+(source.beforeMinor!/100).toFixed(2)+' -> '+(source.afterMinor!/100).toFixed(2)+' ILS\n'+reason))return false;
     const expected=new Map(result.changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
-    await repo.commit(result.changes,partyOpeningCommandId(request),undefined,expected);
+    await queueCanonicalChanges(result.changes,partyOpeningCommandId(request),undefined,expected);
     return true;
   };
 
@@ -5439,7 +5449,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const snapshot=await repo.getLocalDb().listVisibleGrouped([...EMPLOYEE_POSTING_ENTITIES]);
       const now=new Date().toISOString(),changes=buildEmployeeFinancialPosting(snapshot,op,now);
       const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),snapshot[c.entity]?.find(row=>row.id===c.id)?.value??null]));
-      await repo.commit(changes,employeePostingCommandId(op,now),undefined,expected);
+      await queueCanonicalChanges(changes,employeePostingCommandId(op,now),undefined,expected);
     }finally{employeePostingInFlight.current=false;}
   };
   const addEmployeeAdvance:AccountingContextType['addEmployeeAdvance']=async(employeeId,amount,date,treasuryCode,reason,disburse,plan)=>{
@@ -5523,7 +5533,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const snapshot=await repo.getLocalDb().listVisibleGrouped(['payrollSheets']);
     const id='prs-'+crypto.randomUUID(),now=new Date().toISOString(),year=now.slice(0,4);
     const newSheet:PayrollSheet={...sheetData,id,sheetNumber:'PR-'+year+'-'+id.slice(4,12),createdAt:now,status:'draft'};
-    await repo.commit([{entity:'payrollSheets',id,value:sanitizeLocalAccountingRecord(newSheet) as unknown as JsonObject}],'payroll-draft-'+id,undefined,new Map([[recordKey('payrollSheets',id),null]]));
+    await queueCanonicalChanges([{entity:'payrollSheets',id,value:sanitizeLocalAccountingRecord(newSheet) as unknown as JsonObject}],'payroll-draft-'+id,undefined,new Map([[recordKey('payrollSheets',id),null]]));
     return newSheet;
   };
   const updateDraftPayrollSheet:AccountingContextType['updateDraftPayrollSheet']=async(id,updated)=>{
@@ -5532,13 +5542,13 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const old=snapshot.payrollSheets.find(row=>row.id===id)?.value;
     if(!old||old.status!=='draft')throw Error('PAYROLL_NOT_DRAFT');
     const next={...old,...updated,id,status:'draft',sheetNumber:old.sheetNumber,createdAt:old.createdAt};
-    await repo.commit([{entity:'payrollSheets',id,value:sanitizeLocalAccountingRecord(next) as unknown as JsonObject}],undefined,undefined,new Map([[recordKey('payrollSheets',id),old]]));
+    await queueCanonicalChanges([{entity:'payrollSheets',id,value:sanitizeLocalAccountingRecord(next) as unknown as JsonObject}],undefined,undefined,new Map([[recordKey('payrollSheets',id),old]]));
   };
   const deleteDraftPayrollSheet:AccountingContextType['deleteDraftPayrollSheet']=async id=>{
     const repo=unifiedRepoRef.current;if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
     const snapshot=await repo.getLocalDb().listVisibleGrouped(['payrollSheets']);const old=snapshot.payrollSheets.find(row=>row.id===id)?.value;
     if(!old||old.status!=='draft')throw Error('PAYROLL_NOT_DRAFT');
-    await repo.commit([{entity:'payrollSheets',id,value:null}],undefined,undefined,new Map([[recordKey('payrollSheets',id),old]]));
+    await queueCanonicalChanges([{entity:'payrollSheets',id,value:null}],undefined,undefined,new Map([[recordKey('payrollSheets',id),old]]));
   };
   const approveAndDisbursePayrollSheet:AccountingContextType['approveAndDisbursePayrollSheet']=async(id,treasuryCode)=>{
     try{await runEmployeePosting({kind:'approvePayroll',id,treasuryCode:treasuryCode||MAIN_CASH_TREASURY_CODE});return {success:true,message:'تم حفظ اعتماد الرواتب كعملية واحدة في سجل المزامنة.'};}
@@ -6411,10 +6421,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           // an older revision or inferred from the historical payment note.
           revisionSettlementEvidence:extraOptions.revisionSettlementEvidence
         } as Invoice;
-        await repo.getLocalDb().enqueue([{
-          entity: 'invoices', id: original.id, value: proposed as unknown as JsonObject
-        }], crypto.randomUUID(), undefined, visible.version);
-        repo.requestSync();
+        const operations=operationsRef.current;
+        if(!operations)throw new Error('CENTRAL_OPERATIONS_NOT_READY');
+        await operations.queuePostedInvoiceRevision(original.id,visible.version,proposed);
         return {success:true,invoice:proposed};
       }catch(error){
         const raw=String(error);
@@ -6496,7 +6505,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           inventory:stock,parties:partiesSnapshot
         });
         if(!pending)await writePosAttempt(pendingKey,{invoiceId,commandId,createdAt,signature});
-        const savedCommandId = await enqueueAtomicInvoicePosting(repo,posting);
+        const operations=operationsRef.current;
+        if(!operations)throw new Error('CENTRAL_OPERATIONS_NOT_READY');
+        const savedCommandId = await operations.queueAtomicPosSale(posting);
         // Verify the postcondition before claiming even a local save. The
         // command must still exist in the durable outbox OR have received an
         // acknowledged server record. If storage vanished during a refresh,
@@ -6533,7 +6544,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       // Exactly one awaited local invoice enqueue. This confirms IndexedDB
       // durability only; PostgreSQL acceptance is a separate cloud ACK.
       // Ledger, stock and party posting still requires atomic integration.
-      await repo.put('invoices', localInvoice.id, localInvoice as unknown as JsonObject);
+      const operations=operationsRef.current;
+        if(!operations)throw new Error('CENTRAL_OPERATIONS_NOT_READY');
+        await operations.queueRecordSave('invoices',localInvoice.id,
+          localInvoice as unknown as JsonObject);
       return { success: true, invoice: localInvoice };
     } catch (error) {
       return {
@@ -6681,14 +6695,37 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     );
   };
 
-  const updateInvoice = (
+  const updateInvoice = async (
     id: string,
     updates: Partial<Invoice>,
     statusMeta?: { notes?: string; userName?: string; userId?: string }
-  ) => {
+  ):Promise<boolean> => {
+    // The secured program does NOT post, renumber or change stock from React.
+    // All edits go through the same durable business operation boundary.
+    // The repository subscription refreshes the UI only after local durability.
+    if(secureLoginEnabled()){
+      const operations=operationsRef.current;
+      if(!operations){
+        alert('مركز العمليات غير جاهز، لم يتم تعديل الفاتورة.');return false;
+      }
+      try{
+        await operations.updateInvoiceWorkflow(id,updates,{
+          userId:statusMeta?.userId||currentUser?.id,
+          userName:statusMeta?.userName||currentUser?.fullName||currentUser?.username,
+          notes:statusMeta?.notes
+        });
+        // A locally durable operation is not yet a cloud acknowledgement.
+        return true;
+      }catch(error){
+        console.warn('CENTRAL_INVOICE_WORKFLOW_REJECTED',error);
+        alert('لم يتم حفظ تعديل الفاتورة: '+String(error instanceof Error?error.message:error)+
+          '. احتفظ بتعديلاتك وراجع حالة المزامنة.');
+        return false;
+      }
+    }
     const oldInv = invoices.find(inv => inv.id === id);
     if(oldInv&&updates.workflowStatus&&((oldInv.workflowStatus==='quotation')!==(updates.workflowStatus==='quotation'))){
-      alert('تغيير عرض السعر إلى فاتورة أو العكس يحتاج عملية اعتماد مستقلة.');return;
+      alert('تغيير عرض السعر إلى فاتورة أو العكس يحتاج عملية اعتماد مستقلة.');return false;
     }
     if (oldInv) {
       const updatedInv = { ...oldInv, ...updates };
@@ -6924,6 +6961,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         });
       }
     }, 100);
+    return true;
   };
 
   const invoiceDeletionInFlight = React.useRef(new Set<string>());
@@ -7446,8 +7484,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if(!current)throw new Error('INVOICE_ATTACHMENT_LOCAL_INVOICE_MISSING');
       const next=patchInvoiceAttachment(current,{...patch,itemIndexOrId});
       if(next===current)return;
-      await repo.put('invoices',invoiceId,
-        sanitizeLocalAccountingRecord(next) as JsonObject);
+      const operations=operationsRef.current;
+       if(!operations)throw new Error('CENTRAL_OPERATIONS_NOT_READY');
+       await operations.queueRecordSave('invoices',invoiceId,
+         sanitizeLocalAccountingRecord(next) as JsonObject);
     });
     attachmentMetadataQueueRef.current.set(invoiceId,work);
     void work.finally(()=>{
@@ -7647,11 +7687,11 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       try{
         const knownOriginals=await listBinaryAttachmentIds();
         if(!knownOriginals.size)return;
-        const remote=remoteTransportRef.current;
-        if(!remote)return; // No canonical runtime: keep originals locally.
+        const operations=operationsRef.current;
+        if(!operations)return; // No canonical runtime: keep originals locally.
         await cleanServerAcknowledgedOriginals({
           invoices,printOrders,
-          resolve:keys=>remote.fetchRecordsById(keys),
+          resolve:keys=>operations.fetchAuthoritativeAttachmentReferences(keys),
           localExists:async id=>knownOriginals.has(id),
           removeLocal:id=>deleteBinaryAttachment(id)
         });
@@ -7750,9 +7790,15 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   // Create Print Order
-  const createPrintOrder = (orderData: Omit<PrintJobOrder, 'id' | 'orderNumber' | 'createdAt'>): string => {
-    const id = 'job-' + Date.now();
-    const orderNumber = `JOB-${new Date().getFullYear()}-${String(printOrders.length + 1).padStart(4, '0')}`;
+  const createPrintOrder = async (orderData: Omit<PrintJobOrder, 'id' | 'orderNumber' | 'createdAt'>): Promise<string> => {
+    const id = secureLoginEnabled()
+      ? 'job-'+crypto.randomUUID() : 'job-' + Date.now();
+    // Multiple offline devices do not share a counter. Only PostgreSQL
+    // allocates the permanent JOB serial; locally keep the same immutable
+    // ticket ID in a clearly marked temporary number until its ACK arrives.
+    const orderNumber = secureLoginEnabled()
+      ? 'TEMP-JOB-'+id
+      : `JOB-${new Date().getFullYear()}-${String(printOrders.length + 1).padStart(4, '0')}`;
     const today = new Date().toISOString().split('T')[0];
 
     const newOrder: PrintJobOrder = {
@@ -7762,6 +7808,17 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       createdAt: today
     };
 
+    if(secureLoginEnabled()){
+      // Workshop tickets are always metadata-only in secure mode. This
+      // durable central save is awaited BEFORE success, printing, clearing
+      // the draft, or returning the order ID to the caller.
+      const operations=operationsRef.current;
+      if(!operations)throw new Error('CENTRAL_OPERATIONS_NOT_READY');
+      await operations.queueStandalonePrintOrder(newOrder);
+      setPrintOrders(prev=>prev.some(row=>row.id===id)?prev:
+        [newOrder,...prev]);
+      return id;
+    }
     setPrintOrders(prev => {
       const next = [newOrder, ...prev];
       broadcastEntityChange('printOrders', next);
@@ -7808,7 +7865,24 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return id;
   };
 
-  const updatePrintOrder = (id: string, updates: Partial<PrintJobOrder>) => {
+  const updatePrintOrder = async (id: string, updates: Partial<PrintJobOrder>):Promise<void> => {
+    if(secureLoginEnabled()){
+      const operations=operationsRef.current;
+      if(!operations){
+        alert('مركز العمليات غير جاهز؛ لم يتم تحديث أمر الطباعة.');return;
+      }
+      try{
+        await operations.queuePrintOrderMetadata(id,updates);
+        // Only the fields saved in the durable local command may be
+        // published in React. Never mutate an invoice's posting status here.
+        setPrintOrders(prev=>prev.map(job=>job.id===id?{...job,...updates}:job));
+      }catch(error){
+        console.warn('CENTRAL_PRINT_ORDER_METADATA_REJECTED',error);
+        alert('لم يُحفظ تعديل أمر الطباعة أو أي مبلغ مالي: '+
+          String(error instanceof Error?error.message:error));
+      }
+      return;
+    }
     setPrintOrders(prev => prev.map(job => {
       if (job.id !== id) return job;
       const updated = { ...job, ...updates };
@@ -7868,10 +7942,40 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const updatePrintOrderStatus = (id: string, newStatus: PrintJobOrder['status']) => {
-    updatePrintOrder(id, { status: newStatus });
+    void updatePrintOrder(id, { status: newStatus });
   };
 
-  const collectPrintOrderPayment = (id: string, amount: number, paymentMethod: PaymentMethod) => {
+  const collectPrintOrderPayment = async (id: string, amount: number, paymentMethod: PaymentMethod):Promise<void> => {
+    if(secureLoginEnabled()){
+      // A workshop ticket cannot independently recognize a sale or customer
+      // cash. Reuse the existing authenticated, SQL-atomic invoice receipt
+      // ONLY for a confirmed ILS invoice-linked ticket with no legacy money.
+      // Any other collection remains blocked, rather than creating an
+      // unbalanced journal or guessing a bank treasury.
+      if(!hasPermission('create_receipt')||!hasPermission('view_accounting')){
+        alert('ليست لديك صلاحية قبض أو الوصول للمحاسبة.');
+        return;
+      }
+      try{
+        const order=printOrders.find(job=>job.id===id);
+        if(!order)throw Error('PRINT_ORDER_NOT_FOUND');
+        const invoice=invoices.find(inv=>inv.id===order.associatedInvoiceId);
+        if(!invoice)throw Error('PRINT_ORDER_LINKED_POSTED_INVOICE_REQUIRED');
+        const receiptDraft=prepareLinkedPrintOrderCashReceipt(
+          order,invoice,amount,paymentMethod,new Date().toISOString().slice(0,10)
+        );
+        if(!confirm('تأكيد قبض '+amount+' ₪ عن الفاتورة '+invoice.invoiceNumber+
+          ' وأمر الطباعة '+order.orderNumber+
+          '؟ لا يُسجل التحصيل إلا عند اعتماد سند القبض والقيد والخزينة من PostgreSQL.'))
+          return;
+        await postSettlementVoucherAtomic(receiptDraft,'receipt');
+      }catch(error){
+        console.warn('PRINT_ORDER_LINKED_CASH_RECEIPT_NOT_APPROVED',error);
+        alert('لم يُثبت تحصيل أمر الطباعة ولا تغيّر أي رصيد من هذا الإجراء. '+
+          String(error instanceof Error?error.message:error));
+      }
+      return;
+    }
     setPrintOrders(prev => prev.map(job => {
       if (job.id === id) {
         const newPaid = job.depositPaid + amount;
@@ -7920,7 +8024,35 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }));
   };
 
-  const deletePrintOrder = (id: string): { success: boolean; message?: string } => {
+  const deletePrintOrder = async (id: string): Promise<{ success: boolean; message?: string }> => {
+    if(secureLoginEnabled()){
+      const operations=operationsRef.current;
+      if(!operations)return {success:false,message:'مركز العمليات غير جاهز؛ لم تُحذف أي بيانات.'};
+      try{
+        const order=printOrders.find(po=>po.id===id);
+        if(order){
+          // Only non-financial standalone orders may be retired; their
+          // history/financial references are never changed from React.
+          await operations.queueStandalonePrintOrderDelete(order);
+          setPrintOrders(prev=>prev.filter(po=>po.id!==id));
+          return {success:true,message:'تم حفظ طلب إخفاء أمر التشغيل محليًا بانتظار المزامنة.'};
+        }
+        const invoice=invoices.find(inv=>inv.id===id);
+        if(!invoice)return {success:false,message:'أمر التشغيل غير موجود.'};
+        // An invoice-backed workshop task must never be marked DELIVERED
+        // just to remove its card: that could post a financial invoice.
+        await operations.updateInvoiceWorkflow(id,{
+          isWorkshopVisible:false
+        },{userId:currentUser?.id,
+          userName:currentUser?.fullName||currentUser?.username,
+          notes:'إخفاء بطاقة أمر التشغيل فقط؛ بدون تعديل حالة الفاتورة المالية'});
+        return {success:true,message:'حُفظ طلب إخفاء بطاقة الورشة دون تغيير الفاتورة أو حساباتها.'};
+      }catch(error){
+        console.warn('CENTRAL_PRINT_ORDER_HIDE_REJECTED',error);
+        return {success:false,message:'لم يُحفظ الإجراء ولم تُغيّر البيانات: '+
+          String(error instanceof Error?error.message:error)};
+      }
+    }
     const isStandalone = printOrders.some(po => po.id === id);
     if (isStandalone) {
       setPrintOrders(prev => {
@@ -7949,8 +8081,19 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return { success: true, message: 'تم حذف أمر الطباعة والتشغيل بنجاح دون التأثير على فواتير المبيعات' };
   };
 
-  const deleteMultiplePrintOrders = (ids: string[]): { success: boolean; count: number } => {
+  const deleteMultiplePrintOrders = async (ids: string[]): Promise<{ success: boolean; count: number }> => {
     if (!Array.isArray(ids) || ids.length === 0) return { success: false, count: 0 };
+    if(secureLoginEnabled()){
+      // Each central command is independently durable. Never claim that a
+      // failed later item was saved or silently discard a pending invoice.
+      let count=0;
+      for(const id of new Set(ids)){
+        const saved=await deletePrintOrder(id);
+        if(!saved.success)return {success:false,count};
+        count++;
+      }
+      return {success:true,count};
+    }
     const idSet = new Set(ids);
 
     setPrintOrders(prev => {
@@ -7980,7 +8123,18 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return { success: true, count: ids.length };
   };
 
-  const deleteAllPrintOrders = (): { success: boolean; count: number } => {
+  const deleteAllPrintOrders = async (): Promise<{ success: boolean; count: number }> => {
+    if(secureLoginEnabled()){
+      const ids=[
+        ...printOrders.map(order=>order.id),
+        ...invoices.filter(inv=>inv.isWorkshopVisible!==false&&
+          ['design','designing','pending_approval','print_external',
+           'in_progress_external','print_internal','in_progress_internal',
+           'printing','finishing','ready'].includes(String(inv.workflowStatus||'')))
+          .map(inv=>inv.id)
+      ];
+      return deleteMultiplePrintOrders(ids);
+    }
     const count = printOrders.length;
 
     // 1. Purge state & localStorage
@@ -8240,7 +8394,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     // the command, so a second browser tab cannot silently overwrite a purchase.
     const expectedValues=new Map(changes.map(change=>[recordKey(change.entity,change.id),
       snapshot[change.entity]?.find(row=>row.id===change.id)?.value??null]));
-    await repo.commit(changes,'purchase-'+id,undefined,expectedValues);
+    const operations=operationsRef.current;
+    if(!operations)throw new Error('CENTRAL_OPERATIONS_NOT_READY');
+    await operations.queueAtomicPurchase(changes,'purchase-'+id,expectedValues);
     // The canonical repository subscription publishes the durable local snapshot.
     return newPur;
     }finally{purchaseSubmissionInFlightRef.current=false;}
@@ -8257,8 +8413,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   ):Promise<PaymentVoucher>=>{
     if(draft.type!==kind)throw Error('VOUCHER_KIND_MISMATCH');
     if(kind==='receipt'&&(draft.partyType==='supplier'||draft.partyType==='employee')||kind==='payment'&&!['supplier','customer'].includes(draft.partyType||''))throw Error('VOUCHER_PARTY_TYPE_INVALID');
-    const remote=remoteTransportRef.current;
-    if(!remote)throw Error('CENTRAL_SYNC_TRANSPORT_NOT_INITIALIZED');
+    const operations=operationsRef.current;
+    if(!operations)throw Error('CENTRAL_OPERATIONS_NOT_READY');
     // The final serial is allocated by PostgreSQL in the voucher transaction.
     // Do not load the entire database snapshot before saving one receipt.
     const serial=kind==='receipt'?'AUTO-RECEIPT':'AUTO-PAYMENT';
@@ -8317,8 +8473,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
     let receipt;
     try {
-      receipt=await remote.push({
-      id:commandId,workspaceId:remote.workspaceId,
+      receipt=await operations.postVoucherAtomic({
+      id:commandId,workspaceId:operations.workspaceId,
       changes:[{entity:'vouchers',id,expectedVersion:0,
         value:JSON.parse(JSON.stringify(voucher)) as JsonObject}],
       createdAt:Date.now(),attempts:0,retryAt:0,status:'pending'
@@ -8363,6 +8519,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const createSupplierPaymentAtomic=(draft:Omit<PaymentVoucher,'id'|'voucherNumber'>)=>postSettlementVoucherAtomic(draft,'payment');
 
   const createPaymentVoucher = (voucherData: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => {
+    if(secureLoginEnabled())
+      throw new Error('VOUCHER_REQUIRES_CENTRAL_ATOMIC_POSTING: استخدم مسار سندات الصرف الذري المعتمد، ولا تنشئ سندًا وقيوده في الواجهة.');
     // Never show an optimistic new سندات الصرف record as saved if the local
     // durable repository has not been opened and verified.
     if(!unifiedRepoRef.current)throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED: لا يمكن حفظ سندات الصرف قبل جاهزية قاعدة الجهاز المحلية.');
@@ -8528,6 +8686,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const updatePaymentVoucher = (id: string, updates: Partial<PaymentVoucher>) => {
+    if(secureLoginEnabled()){
+      alert('تعديل سند محاسبي معتمد يتطلب المسار المركزي للتحقق من القيود والإصدارات. لم يتم تغيير السند أو الرصيد.');
+      return;
+    }
     if(vouchers.some(v=>v.id===id&&isInvoicePaymentEvidence(v))){alert('هذه دفعة داخل الفاتورة، يتم تعديلها من الفاتورة نفسها.');return;}
     let finalVoucher: PaymentVoucher | null = null;
     setVouchers(prev => prev.map(v => {
@@ -8545,14 +8707,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   /** PostgreSQL-authoritative grouped receipt amendment (one transaction). */
   const amendReceiptVoucher = async (id:string,baseline:PaymentVoucher,updates:EditableReceipt):Promise<{success:boolean;message?:string}> => {
     try {
-      const transport=remoteTransportRef.current;
-      if(!transport)throw Error('CENTRAL_SYNC_TRANSPORT_NOT_INITIALIZED');
-      const snapshot=await transport.fetchReceiptAmendmentContext(
-        id,updates.partyId,updates.treasuryAccountCode);
-      const command=buildReceiptAmendment(
-        snapshot.records,id,baseline,updates,'receipt-amend-'+crypto.randomUUID(),
-        snapshot.linkedJournal);
-      const receipt=await transport.push(command);
+      const operations=operationsRef.current;
+      if(!operations)throw Error('CENTRAL_OPERATIONS_NOT_READY');
+      const receipt=await operations.amendReceiptAtomic(
+        id,baseline,updates,'receipt-amend-'+crypto.randomUUID());
       if(!Array.isArray(receipt.changes)||!receipt.changes.some(row=>row.entity==='vouchers'&&row.id===id))
         throw Error('لم يؤكد الخادم تحديث سند القبض.');
       for(const row of receipt.changes){
@@ -8576,7 +8734,54 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return {success:false,message:error instanceof Error?error.message:'تعذّر حفظ سند القبض؛ لم تُعدّل أي أرصدة.'};
     }
   };
-  const deletePaymentVoucher = (id: string) => {
+  const deletePaymentVoucher = async (id: string):Promise<void> => {
+    if(secureLoginEnabled()){
+      // Reversal is ONLINE-ONLY until the server proves a complete financial
+      // transaction. Never hide the voucher, remove its local bytes, or show
+      // a successful cancellation before the authenticated SQL receipt.
+      try{
+        const operations=operationsRef.current;
+        if(!operations)throw new Error('CENTRAL_OPERATIONS_NOT_READY');
+        const target=vouchers.find(row=>row.id===id);
+        if(!target)throw new Error('VOUCHER_NOT_FOUND_LOCALLY');
+        const receipt=await operations.reverseVoucherAtomic(id,
+          'إلغاء سند مالي معتمد بعد تأكيد المستخدم: '+target.voucherNumber);
+        const applied=receipt.changes||[];
+        for(const change of applied){
+          if(change.value===null)continue;
+          if(change.entity==='vouchers'){
+            const updated=change.value as unknown as PaymentVoucher;
+            setVouchers(prev=>prev.map(v=>v.id===change.id?updated:v));
+          }else if(change.entity==='invoices'){
+            // Linked receipt reversal also restores the original invoice's
+            // paid/outstanding amounts. Only apply the server-committed row.
+            const updated=change.value as unknown as Invoice;
+            setInvoices(prev=>prev.map(inv=>inv.id===change.id?updated:inv));
+          }else if(change.entity==='parties'){
+            const updated=change.value as unknown as Party;
+            setParties(prev=>prev.map(p=>p.id===change.id?updated:p));
+          }else if(change.entity==='treasuries'){
+            const updated=change.value as unknown as Treasury;
+            setTreasuries(prev=>prev.map(t=>t.id===change.id?updated:t));
+          }else if(change.entity==='accounts'){
+            const updated=change.value as unknown as Account;
+            setAccounts(prev=>prev.map(a=>a.id===change.id?updated:a));
+          }
+        }
+      }catch(error){
+        console.warn('VOUCHER_REVERSAL_NOT_APPROVED',error);
+        const raw=String(error);
+        alert(raw.includes('SPECIAL_SETTLEMENT')||
+          raw.includes('HISTORICAL_BALANCE')||
+          raw.includes('EVIDENCE_MISMATCH')||
+          raw.includes('ACCOUNT_MISSING')||
+          raw.includes('REVIEW')
+          ?'لم يتم عكس السند؛ يحتاج تدقيقًا محاسبيًا للدفعات المرتبطة أو أرصدة الصندوق. بقي السند وقيوده دون تغيير.':
+          raw.includes('PERMISSION_DENIED')?'ليس لديك صلاحية العكس المحاسبي.':
+          'لم يؤكد الخادم عكس السند. لم نحذفه ولم نغير رصيده محليًا. '+raw);
+      }
+      return;
+    }
     if(vouchers.some(v=>v.id===id&&isInvoicePaymentEvidence(v))){alert('هذه دفعة داخل الفاتورة، لا يمكن حذفها كسند مستقل.');return;}
     if(vouchers.some(v=>v.id===id&&v.type==='payment'&&(v as PaymentVoucher&{postingVersion?:number}).postingVersion===2)){alert('يتطلب إلغاء سند الصرف المعتمد قيد عكس محاسبي؛ لا يمكن حذفه مباشرة.');return;}
     let remainingVouchers: PaymentVoucher[] = [];
@@ -8667,7 +8872,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const accountIds=new Map<string,string>(snapshot.accounts.map(row=>[String(row.value?.code),String(row.id)]));
       const changes=buildLinkedPurchaseReturn({original,newReturn:r,previous,inventory:values<InventoryItem>('inventory'),warehouses,accounts,accountIds,parties:values<Party>('parties'),treasury,currencies,now});
       const expectedValues=new Map(changes.map(change=>[recordKey(change.entity,change.id),snapshot[change.entity]?.find(row=>row.id===change.id)?.value??null]));
-      await repo.commit(changes,'purchase-return-'+r.id,undefined,expectedValues);
+      await queueCanonicalChanges(changes,'purchase-return-'+r.id,undefined,expectedValues);
       return r;
     }finally{purchaseSubmissionInFlightRef.current=false;}
   };
@@ -8689,7 +8894,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if(values<SalesReturn>('salesReturns').some(r=>r.id==='srn-'+requestId))throw Error('RETURN_REQUEST_ALREADY_SAVED');
       const result=buildAtomicLinkedSalesReturn({original,previous:values<SalesReturn>('salesReturns'),movements:values<StockMovement>('stockMovements'),inventory:values<InventoryItem>('inventory'),warehouses:values<Warehouse>('warehouses'),accounts:values<Account>('accounts'),accountIds:new Map(snapshot.accounts.map(row=>[String(row.value?.code),String(row.id)])),parties:values<Party>('parties'),treasuries:values<Treasury>('treasuries'),currencies,allowedBranchIds:values<Branch>('branches').filter(b=>b.status==='active'&&canAccessBranch(b.id)).map(b=>b.id),id:'srn-'+requestId,date:request.date,now:new Date().toISOString(),items:request.items,settlementType:request.settlementType,treasuryAccountCode:request.treasuryAccountCode,notes:request.notes});
       const expectedValues=new Map(result.changes.map(change=>[recordKey(change.entity,change.id),snapshot[change.entity]?.find(row=>row.id===change.id)?.value??null]));
-      await repo.commit(result.changes,'sales-return-'+result.document.id,undefined,expectedValues);
+      await queueCanonicalChanges(result.changes,'sales-return-'+result.document.id,undefined,expectedValues);
       return result.document;
     }finally{purchaseSubmissionInFlightRef.current=false;}
   };

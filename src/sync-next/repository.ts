@@ -9,7 +9,8 @@ import {
   EntityName,
   JsonObject,
   LocalView,
-  ProposedChange
+  ProposedChange,
+  recordKey
 } from './types';
 
 export class UnifiedRepository {
@@ -63,9 +64,17 @@ export class UnifiedRepository {
   async put(
     entity: EntityName,
     id: string,
-    value: JsonObject
+    value: JsonObject,
+    expectedVisibleValue?: JsonObject | null
   ): Promise<string> {
-    return this.commit([{ entity, id, value }]);
+    // An optional compare-and-set baseline is checked inside the SAME
+    // IndexedDB transaction that writes the command. It protects read/merge/
+    // write UI flows against concurrent edits from another tab or window.
+    // No extra HTTP request, queue, or second local transaction is created.
+    const expectedValues = expectedVisibleValue === undefined
+      ? undefined
+      : new Map([[recordKey(entity,id),expectedVisibleValue]]);
+    return this.commit([{ entity, id, value }],undefined,undefined,expectedValues);
   }
 
   async tombstone(

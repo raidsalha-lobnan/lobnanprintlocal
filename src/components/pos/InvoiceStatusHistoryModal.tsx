@@ -76,7 +76,7 @@ export const InvoiceStatusHistoryModal: React.FC<InvoiceStatusHistoryModalProps>
         }
       ];
 
-  const handleSaveStatusChange = (e: React.FormEvent) => {
+  const handleSaveStatusChange = async (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedStatus === currentWf && !changeNote.trim()) {
       alert('الرجاء اختيار حالة جديدة أو كتابة ملاحظة لتسجيلها في سجل الفاتورة.');
@@ -85,7 +85,7 @@ export const InvoiceStatusHistoryModal: React.FC<InvoiceStatusHistoryModalProps>
 
     setIsSubmitting(true);
     try {
-      updateInvoice(
+      const saved=await updateInvoice(
         invoice.id,
         {
           workflowStatus: selectedStatus
@@ -97,6 +97,8 @@ export const InvoiceStatusHistoryModal: React.FC<InvoiceStatusHistoryModalProps>
         }
       );
 
+      if(!saved)return;
+      // The state is durable on the device, not yet a PostgreSQL ACK.
       posSound.playSuccessBeep();
       setChangeNote('');
       setActiveTab('history');

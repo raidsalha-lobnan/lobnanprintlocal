@@ -5,7 +5,7 @@ import {secureLoginEnabled,getCurrentSessionActorId} from '../services/secureAut
 
 /** New database is intentionally isolated from historical old cloud IndexedDB queues. */
 export async function createUnifiedDataLayer(workspaceId:string){
-  const {local,remote,coordinator,repository,commandBus}=createCanonicalDataRuntime(workspaceId);
+  const {local,remote,coordinator,repository,commandBus,operations}=createCanonicalDataRuntime(workspaceId);
   // Best-effort protection against browser quota eviction. This does not
   // override private-mode deletion or explicit clearing of site storage.
   if(typeof navigator!=='undefined' && navigator.storage?.persist){
@@ -137,7 +137,7 @@ export async function createUnifiedDataLayer(workspaceId:string){
     console.error('Local server initialization failed; no hidden legacy cloud fallback',error);
     throw error;
   }
-  return {repository,commandBus,coordinator,local,remote,stop:()=>{
+  return {repository,commandBus,operations,coordinator,local,remote,stop:()=>{
     stopped=true;
     unregister();
     coordinator.stop();

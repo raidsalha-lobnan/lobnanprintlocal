@@ -4,7 +4,8 @@
 const safeTopLevel=new Set([
   'notes','representative','customerName','customCustomerText','userName',
   'paymentNotes','statusHistory','workflowStatus','printStartedAt','printStartedBy',
-  'printFinishedAt','printFinishedBy','deliveredAt','deliveredBy'
+  'printFinishedAt','printFinishedBy','deliveredAt','deliveredBy',
+  'isWorkshopVisible'
 ]);
 const safeItemFields=new Set(['itemName','notes','description','imageThumbnail','attachments']);
 const immutableServerFields=new Set(['isOfficial','tempInvoiceNumber','postedAt']);

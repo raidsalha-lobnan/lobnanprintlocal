@@ -5,6 +5,7 @@ import type {SyncTransport} from './coordinator';
 import type {SettingsReceiptProof,VerifiedSettingsReceipt} from './settingsPatch';
 import {secureLoginEnabled,getCurrentSessionToken,authHeaders} from '../services/secureAuth';
 import {fetchWithSyncDeadline,deadlineForSyncPath} from './requestDeadline';
+import {isSyncTrafficMeasurementActive,recordSyncTraffic} from './syncTrafficMeter';
 import {headPollDelayMs} from './headPollBudget';
 
 /**
@@ -21,15 +22,45 @@ export class LocalHttpSyncTransport implements SyncTransport {
   private gzipPushCapability:Promise<boolean>|null=null;
   constructor(private url:string, private token:string, readonly workspaceId:string){}
   private async request<T>(path:string, options:RequestInit={}):Promise<T> {
-    const response=await fetchWithSyncDeadline(`${this.url}/api/v1/${path}`,{
-      ...options, headers:{...authHeaders(this.url,secureLoginEnabled()?getCurrentSessionToken():this.token),'Content-Type':'application/json',...options.headers},cache:'no-store'
-    },deadlineForSyncPath(path));
+    // In-memory measurement is OFF until explicitly started in the sync audit
+    // screen. No extra request, full-database download, device storage, queue
+    // or customer-identifying payload is created by this observer.
+    const measuring=isSyncTrafficMeasurementActive();
+    const uploadBytes=measuring&&typeof options.body==='string'
+      ?new TextEncoder().encode(options.body).byteLength:0;
+    const measure=(status:number,data?:unknown,responseHeaders?:Headers)=>{
+      if(!measuring)return;
+      let downloadedJsonBytes=0;
+      if(data!==undefined){
+        try{downloadedJsonBytes=new TextEncoder().encode(JSON.stringify(data)).byteLength;}
+        catch{/* Malformed response is counted as an error without payload bytes. */}
+      }
+      // Content-Length is CORS-safelisted when supplied. Fetch has ALREADY
+      // decoded gzip, so decoded JSON bytes and reported HTTP body bytes
+      // are deliberately separate counters. Missing headers are NOT guessed.
+      const declared=responseHeaders?.get('content-length');
+      const size=declared!==null&&declared!==undefined&&
+        /^(0|[1-9][0-9]*)$/.test(declared)?Number(declared):NaN;
+      const hasBodyLength=Number.isSafeInteger(size)&&size>=0;
+      const isGzip=String(responseHeaders?.get('content-encoding')||'')
+        .trim().toLowerCase()==='gzip';
+      recordSyncTraffic({path,status,uploadedJsonBytes:uploadBytes,
+        downloadedJsonBytes,
+        ...(hasBodyLength?{reportedHttpBodyBytes:size,gzipEncoded:isGzip}:{})});
+    };
+    let response:Response;
+    try{
+      response=await fetchWithSyncDeadline(`${this.url}/api/v1/${path}`,{
+        ...options, headers:{...authHeaders(this.url,secureLoginEnabled()?getCurrentSessionToken():this.token),'Content-Type':'application/json',...options.headers},cache:'no-store'
+      },deadlineForSyncPath(path));
+    }catch(error){measure(0);throw error;}
     // A tunnel/proxy can return HTML instead of JSON for HTTP 413.
     // Preserve that exact status so push() can choose chunked transport
     // rather than mislabeling the error as INVALID_SERVER_REPLY.
-    if(!response.ok&&response.status===413)throw new Error('LOCAL_SYNC_HTTP_413');
+    if(!response.ok&&response.status===413){measure(413,undefined,response.headers);throw new Error('LOCAL_SYNC_HTTP_413');}
     let data:any;
-    try {data=await response.json();} catch {throw new Error('INVALID_SERVER_REPLY');}
+    try {data=await response.json();} catch {measure(response.status,undefined,response.headers);throw new Error('INVALID_SERVER_REPLY');}
+    measure(response.status,data,response.headers);
     if(!response.ok){
       if(response.status===409 && data.code==='VERSION_CONFLICT' && data.detail){
         const d=data.detail;
@@ -211,6 +242,17 @@ export class LocalHttpSyncTransport implements SyncTransport {
 
     if (cmd.invoiceRevision) {
       const [change] = cmd.changes;
+      // Old PostgreSQL gateways cannot atomically post a PREVIOUSLY saved
+      // unposted invoice. Do NOT let them reject the durable command as a
+      // permanent financial error; retry the SAME original ID after upgrade.
+      // One lightweight capability read is needed only for this rare transition.
+      if(change?.entity==='invoices'&&change.value?.isAccountingPosted===false&&
+         ['ready','delivered'].includes(String(change.value.workflowStatus||''))){
+        const head=await this.request<{invoiceInitialPostingVersion?:number}>(
+          'head?workspace='+encodeURIComponent(this.workspaceId));
+        if(head.invoiceInitialPostingVersion!==1)
+          throw new Error('INVOICE_INITIAL_POSTING_SERVER_UPDATE_REQUIRED: بقي طلب الاعتماد محفوظًا محليًا بنفس معرّفه. يلزم تحديث خادم PostgreSQL دون إنشاء فاتورة جديدة أو حذف الأمر المعلّق.');
+      }
       if (cmd.changes.length !== 1 || change.entity !== 'invoices' || !change.value ||
           change.value.id !== change.id || change.expectedVersion < 1) {
         throw new PermanentSyncError('INVALID_INVOICE_REVISION_REQUEST');
@@ -281,6 +323,15 @@ export class LocalHttpSyncTransport implements SyncTransport {
     }
     return this.request('invoices/revise?workspace='+encodeURIComponent(this.workspaceId),{
       method:'POST',body
+    });
+  }
+  /** A voucher reversal is an authenticated, ONLINE-ONLY PostgreSQL
+   * transaction. It does not erase the original voucher/journal/treasury
+   * history or forge a local financial approval while offline. */
+  async reverseVoucher(request:{voucherId:string;expectedVersion:number;
+    confirmed:true;reason:string}):Promise<CommitReceipt>{
+    return this.request('vouchers/reverse?workspace='+encodeURIComponent(this.workspaceId),{
+      method:'POST',body:JSON.stringify(request)
     });
   }
   async pull(cursor:ServerCursor|null,pageSize=100):Promise<ServerEvent[]> {

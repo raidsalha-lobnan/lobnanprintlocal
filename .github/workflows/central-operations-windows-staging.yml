@@ -9,17 +9,42 @@ on:
       - 'src/business/**'
       - 'src/data/**'
       - 'src/sync-next/boot.ts'
+      - 'src/sync-next/coordinator.ts'
+      - 'tests/scoped-conflict-review.test.ts'
+      - 'tests/targeted-settings-receipt-recovery.test.ts'
       - 'src/sync-next/repository.ts'
       - 'src/sync-next/localDb.ts'
       - 'src/context/AccountingContext.tsx'
       - 'tests/business-command-bus*.test.ts'
+      - 'tests/central-financial-operations.test.ts'
+      - 'src/business/printOrderPolicy.ts'
+      - 'tests/print-order-central-policy.test.ts'
+      - 'src/types/index.ts'
       - 'tests/central-ui-data-boundary.test.ts'
       - 'tests/sync-traffic-guard.test.ts'
+      - 'tests/phase5-device-traffic-acceptance.test.ts'
+      - 'tests/phase5-backup-preservation.test.ts'
+      - 'scripts/backup-local-db.ps1'
+      - 'scripts/test-backup-restore-windows.ps1'
+      - 'scripts/audit-sync-gzip-estimate.ps1'
       - 'src/sync-next/httpTransport.ts'
       - 'src/utils/receiptAmendment.ts'
       - 'src/utils/receiptAmendment.test.ts'
       - 'tests/targeted-receipt-context-transport.test.ts'
       - 'local-server/receipt-amendment-context.mjs'
+      - 'local-server/initial-invoice-posting.mjs'
+      - 'local-server/standalone-voucher-reversal.mjs'
+      - 'local-server/tests/standalone-voucher-reversal.test.mjs'
+      - 'local-server/tests/voucher-reversal.postgres.integration.test.mjs'
+      - 'local-server/multi-warehouse-initial-sale.mjs'
+      - 'local-server/tests/multi-warehouse-initial-sale.test.mjs'
+      - 'local-server/atomic-pos-ledger-scope.mjs'
+      - 'local-server/atomic-invoice-posting.mjs'
+      - 'local-server/sync-service.mjs'
+      - 'local-server/invoice-revision-service.mjs'
+      - 'local-server/atomic-pos-account-cache.mjs'
+      - 'local-server/production-sale-validation.mjs'
+      - 'local-server/tests/initial-invoice-posting.test.mjs'
       - 'local-server/tests/receipt-amendment-context.test.mjs'
       - 'local-server/server.mjs'
       - 'src/sync-next/localVisibleProjection.ts'
@@ -53,6 +78,13 @@ jobs:
           node --import tsx --test
           tests/business-command-bus.test.ts
           tests/business-command-bus-parity.test.ts
+          tests/targeted-settings-receipt-recovery.test.ts
+          tests/scoped-conflict-review.test.ts
+          tests/central-financial-operations.test.ts
+          tests/print-order-central-policy.test.ts
+          tests/pos-durable-revisions.test.ts
+          tests/recovered-draft-duplicate-guard.test.ts
+          tests/sales-awaiting-central-ack.test.ts
           tests/targeted-receipt-context-transport.test.ts
           src/utils/receiptAmendment.test.ts
           tests/central-ui-data-boundary.test.ts
@@ -61,13 +93,36 @@ jobs:
           tests/multi-device-sync.test.ts
           tests/sync-regressions.test.ts
           tests/sync-traffic-guard.test.ts
+          tests/phase5-device-traffic-acceptance.test.ts
           tests/central-data-source-runtime.test.ts
           tests/local-repository-writer.test.ts
           tests/all-entity-durable-sync.test.ts
           tests/accountingContextProviderContract.test.ts
           tests/automatic-sync-recovery.test.ts
+      - name: Verify safety of backup script and PowerShell syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          $source = (Resolve-Path 'scripts/backup-local-db.ps1').Path
+          [System.Management.Automation.Language.Parser]::ParseFile($source, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { throw 'BACKUP_SCRIPT_POWERSHELL_SYNTAX_ERROR' }
+          $tokens = $null
+          $errors = $null
+          $restoreSource = (Resolve-Path 'scripts/test-backup-restore-windows.ps1').Path
+          [System.Management.Automation.Language.Parser]::ParseFile($restoreSource, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { throw 'RESTORE_SCRIPT_POWERSHELL_SYNTAX_ERROR' }
+          $tokens = $null
+          $errors = $null
+          $auditSource = (Resolve-Path 'scripts/audit-sync-gzip-estimate.ps1').Path
+          [System.Management.Automation.Language.Parser]::ParseFile($auditSource, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { throw 'SYNC_TRAFFIC_AUDIT_SCRIPT_SYNTAX_ERROR' }
+          node --import tsx --test tests/phase5-backup-preservation.test.ts
+          if ($LASTEXITCODE -ne 0) { throw 'BACKUP_PRESERVATION_TEST_FAILED' }
       - name: Scoped read-only receipt SQL and permission regressions
         run: node --test local-server/tests/receipt-amendment-context.test.mjs
+      - name: Initial invoice server posting regressions
+        run: node --test local-server/tests/initial-invoice-posting.test.mjs local-server/tests/multi-warehouse-initial-sale.test.mjs local-server/tests/standalone-voucher-reversal.test.mjs
       - name: Windows SQLite and offline restart regressions
         run: >-
           node --import tsx --test

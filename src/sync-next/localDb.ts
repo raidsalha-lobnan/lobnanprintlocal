@@ -283,6 +283,14 @@ export class LocalSyncDb {
         const matching = queued.filter(
           op => op.changes.some(change => recordKey(change.entity, change.id) === key)
         );
+        // A financial invoice revision has a separate authoritative
+        // PostgreSQL contract. Its pending/rejected command must not be
+        // followed by a generic invoice snapshot write, which could
+        // overwrite monetary changes once the revision is approved.
+        // This check uses the outbox already loaded in this transaction.
+        if(c.entity==='invoices' && revisionVersion===undefined &&
+           matching.some(op=>op.invoiceRevision))
+          throw new Error('INVOICE_HAS_PENDING_FINANCIAL_REVISION_REVIEW_FIRST');
         if (revisionVersion !== undefined) {
           if (matching.length) throw new Error('INVOICE_HAS_PENDING_LOCAL_CHANGES_REVIEW_FIRST');
           if (row?.version !== revisionVersion) throw new Error('INVOICE_CONCURRENT_MODIFICATION_REOPEN');

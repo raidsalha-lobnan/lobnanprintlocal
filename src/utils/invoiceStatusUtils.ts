@@ -118,6 +118,24 @@ export interface InvoiceTreasuryDisplay {
  * دالة موحدة لعرض الصندوق / الخزينة المرتبطة بالفاتورة بشكل متطابق في كافة الشاشات والتقارير
  */
 export function getInvoiceTreasuryDisplay(inv: Invoice, treasuries: Treasury[] = []): InvoiceTreasuryDisplay {
+  // A credit sale can subsequently receive a separately posted receipt.
+  // The receipt keeps its OWN actual cash/bank treasury, so the invoice-only
+  // label must not guess that treasury or pretend the sale is still unpaid.
+  // This branch also covers a previously allocated workshop advance, without
+  // counting or collecting it again. A reversed receipt restores paid=0.
+  const linkedPaid=Number(inv.receiptVoucherTotalBase||0);
+  if(inv.paymentMethod==='credit'&&
+     Number(inv.paidAmount||0)>0&&linkedPaid>0){
+    const remaining=Number(inv.remainingAmount??inv.totalAmount-Number(inv.paidAmount));
+    return {
+      label:'سداد بسندات قبض مرتبطة — مدفوع '+
+        Number(inv.paidAmount).toFixed(2)+' ₪'+
+        (remaining>0?'، متبقٍ '+remaining.toFixed(2)+' ₪':'، مكتمل السداد'),
+      badgeClass:'bg-sky-50 text-sky-800 border-sky-200',
+      iconType:'credit',
+      accountCode:'credit'
+    };
+  }
   const isCredit = inv.paymentMethod === 'credit' || (!inv.paidAmount && (inv.remainingAmount ?? inv.totalAmount) === inv.totalAmount);
 
   if (isCredit) {

@@ -8,6 +8,10 @@ import {fileURLToPath} from 'node:url';
 import pg from 'pg';
 import {SyncService} from './sync-service.mjs';
 import {readReceiptAmendmentContext} from './receipt-amendment-context.mjs';
+import {reverseStandaloneVoucher} from './standalone-voucher-reversal.mjs';
+import {applyWorkshopAdvanceToInvoice} from './workshop-advance-application-service.mjs';
+import {readCentralFinancialReadiness} from './central-financial-readiness.mjs';
+import {sendSyncTransportJson} from './optional-sync-json-gzip.mjs';
 import {ensurePermanentCashParties} from './permanent-cash-parties.mjs';
 import {revisePostedInvoice} from './invoice-revision-service.mjs';
 import {confirmInvoiceQuantities} from './invoice-quantity-confirmation.mjs';
@@ -60,6 +64,8 @@ const TOKEN=process.env.SYNC_DEVICE_TOKEN||'';
 const DATABASE_URL=process.env.DATABASE_URL||'';
 const WORKSPACE=process.env.SYNC_WORKSPACE||'lobnan_main';
 const STRICT_AUTH=process.env.SYNC_AUTH_MODE==='users';
+// Staging opt-in only; a normal production launch does not enable read gzip.
+const SYNC_GZIP_READS=process.env.SYNC_ENABLE_GZIP_READS==='1';
 // Staging opt-in only. A normal production deployment does NOT enable gzip.
 const GZIP_PUSH_ENABLED=process.env.SYNC_GZIP_PUSH_ENABLED==='1';
 const ADMIN_USER_ID=process.env.SYNC_ADMIN_USER_ID||'';
@@ -661,6 +667,10 @@ const srv=http.createServer(async(req,res)=>{
       const report=await runWorkspaceReadOnlyAudit(pool,workspace);
       return json(res,200,report,cors);
     }
+    if(STRICT_AUTH&&req.method==='GET'&&url.pathname==='/api/v1/admin/central-financial-readiness'){
+      if(!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
+      return json(res,200,await readCentralFinancialReadiness(pool,workspace),cors);
+    }
     if(STRICT_AUTH&&req.method==='GET'&&url.pathname==='/api/v1/admin/invoices/reconciliation'){
       if(!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
       // Optional exact-ID diagnostic is intentionally read-only, indexed and
@@ -829,7 +839,7 @@ const srv=http.createServer(async(req,res)=>{
       return;
     }
     if(req.method==='GET' && url.pathname==='/api/v1/head')
-      return json(res,200,{sequence:await service.head(workspace),posTenderCurrencyVersion:1,productionCostPostingVersion:1,...(STRICT_AUTH?{receiptAmendmentContextVersion:1}:{})},cors);
+      return json(res,200,{sequence:await service.head(workspace),posTenderCurrencyVersion:1,productionCostPostingVersion:1,invoiceInitialPostingVersion:1,...(STRICT_AUTH?{receiptAmendmentContextVersion:1}:{})},cors);
     if(req.method==='GET' && url.pathname==='/api/v1/settings/current'){
       // Never deliver private settings or letterhead assets anonymously.
       // A version match returns only metadata, avoiding a full image payload.
@@ -842,11 +852,11 @@ const srv=http.createServer(async(req,res)=>{
         throw new InputError('INVALID_SETTINGS_VERSION',400);
       const current=await currentWorkspaceSettings(pool,workspace,access,
         {id:knownId,version:knownVersion});
-      return json(res,200,current,cors);
+      return await sendSyncTransportJson(res,200,current,cors,req,{enabled:SYNC_GZIP_READS});
     }
     if(req.method==='GET' && url.pathname==='/api/v1/bootstrap'){
       const snapshot=await service.bootstrap(workspace);
-      return json(res,200,STRICT_AUTH?safeSnapshot(filterSnapshot(snapshot,access),access):snapshot,cors);
+      return await sendSyncTransportJson(res,200,STRICT_AUTH?safeSnapshot(filterSnapshot(snapshot,access),access):snapshot,cors,req,{enabled:SYNC_GZIP_READS});
     }
     if(req.method==='GET' && url.pathname==='/api/v1/records/manifest'){
       // Identity + version only; never expose unauthorised records or payload.
@@ -863,8 +873,8 @@ const srv=http.createServer(async(req,res)=>{
       const body=await parseBody(req,16000);
       const records=await service.resolveRecords(workspace,body?.keys);
       const visible=STRICT_AUTH?filterSnapshot({records},access).records:records;
-      return json(res,200,{records:STRICT_AUTH
-        ?safeSnapshot({records:visible},access).records:visible},cors);
+      return await sendSyncTransportJson(res,200,{records:STRICT_AUTH
+        ?safeSnapshot({records:visible},access).records:visible},cors,req,{enabled:SYNC_GZIP_READS});
     }
     if(req.method==='POST' && url.pathname==='/api/v1/receipts/amendment-context'){
       // This server-side capability is advertised by /head. The existing
@@ -881,7 +891,7 @@ const srv=http.createServer(async(req,res)=>{
     if(req.method==='GET' && url.pathname==='/api/v1/events'){
       const pulled=await service.pull(workspace,Number(url.searchParams.get('after')||0),
         Math.min(500,Number(url.searchParams.get('limit')||100)));
-      return json(res,200,{events:STRICT_AUTH?filterEvents(pulled,access).map(event=>safeEvent(event,access)):pulled},cors);
+      return await sendSyncTransportJson(res,200,{events:STRICT_AUTH?filterEvents(pulled,access).map(event=>safeEvent(event,access)):pulled},cors,req,{enabled:SYNC_GZIP_READS});
     }
     if(req.method==='GET' && url.pathname==='/api/v1/invoices/record'){
       // Read one versioned invoice instead of sending the whole workspace.
@@ -898,7 +908,7 @@ const srv=http.createServer(async(req,res)=>{
         throw new InputError('INVOICE_NOT_VISIBLE_IN_POSTGRES_SNAPSHOT',404);
       const row={key:'invoices:'+id,entity:'invoices',id,
         version:Number(result.rows[0].version),value};
-      return json(res,200,{record:safeSnapshot({records:[row]},access).records[0]},cors);
+      return await sendSyncTransportJson(res,200,{record:safeSnapshot({records:[row]},access).records[0]},cors,req,{enabled:SYNC_GZIP_READS});
     }
     if(url.pathname==='/api/v1/tax-print-archive'){
       if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
@@ -955,6 +965,48 @@ const srv=http.createServer(async(req,res)=>{
       const request=await parseBody(req,16000);
       const receipt=await revisePostedInvoice(service,workspace,request,user.id,access,{deleteConfirmed:true});
       return json(res,200,{commandId:receipt.commandId,changes:safeEvent(filterEvents([{changes:receipt.changes}],access)[0],access).changes},cors);
+    }
+    if(req.method==='POST' && url.pathname==='/api/v1/vouchers/reverse'){
+      if(process.env.SYNC_ENABLE_INVOICE_REVISIONS==='0')
+        throw new InputError('FINANCIAL_REVERSALS_MAINTENANCE_MODE',503);
+      if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
+      const request=await parseBody(req,4096);
+      const receipt=await reverseStandaloneVoucher(service,workspace,
+        request,user.id,access);
+      return json(res,200,{
+        commandId:receipt.commandId,
+        changes:safeEvent(filterEvents([{changes:receipt.changes}],access)[0],access).changes
+      },cors);
+    }
+    if(req.method==='POST' && url.pathname==='/api/v1/workshop/advance/reverse'){
+      // Disabled by default. Reversal must prove the original receipt, cash
+      // journal, treasury funds, verified workshop and optional posted invoice.
+      if(process.env.SYNC_ENABLE_WORKSHOP_ADVANCE_REVERSAL!=='1')
+        throw new InputError('WORKSHOP_ADVANCE_REVERSAL_NOT_ENABLED',503);
+      if(process.env.SYNC_ENABLE_INVOICE_REVISIONS==='0')
+        throw new InputError('FINANCIAL_REVERSALS_MAINTENANCE_MODE',503);
+      if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
+      const request=await parseBody(req,4096);
+      const receipt=await reverseStandaloneVoucher(
+        service,workspace,request,user.id,access,{allowWorkshopAdvance:true});
+      return json(res,200,{
+        commandId:receipt.commandId,
+        changes:safeEvent(filterEvents([{changes:receipt.changes}],access)[0],access).changes
+      },cors);
+    }
+    if(req.method==='POST' && url.pathname==='/api/v1/workshop/advance/allocate'){
+      // Always disabled by default. Enable ONLY for controlled staging after
+      // the complete refund/reversal and customer-credit presentation gates.
+      if(process.env.SYNC_ENABLE_WORKSHOP_ADVANCE_ALLOCATION!=='1')
+        throw new InputError('WORKSHOP_ADVANCE_ALLOCATION_NOT_ENABLED',503);
+      if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
+      const request=await parseBody(req,8192);
+      const receipt=await applyWorkshopAdvanceToInvoice(
+        service,workspace,request,user.id,access);
+      return json(res,200,{
+        commandId:receipt.commandId,
+        changes:safeEvent(filterEvents([{changes:receipt.changes}],access)[0],access).changes
+      },cors);
     }
     if(req.method==='POST' && url.pathname==='/api/v1/invoices/revise'){
       // Financial amendments are routed through the authenticated, auditable

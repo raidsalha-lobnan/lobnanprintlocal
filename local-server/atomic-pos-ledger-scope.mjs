@@ -1,5 +1,6 @@
 import {productionMovementExpectation} from './production-sale-validation.mjs';
 import {InputError} from './sync-domain.mjs';
+import {planInitialSaleWarehouseStock} from './multi-warehouse-initial-sale.mjs';
 const fail=(msg,code=422)=>{throw new InputError(msg,code);};
 const rounded=(v,scale=100)=>Math.round(v*scale)/scale;
 /**
@@ -7,7 +8,8 @@ const rounded=(v,scale=100)=>Math.round(v*scale)/scale;
  * Other metadata remains PostgreSQL-authoritative, even if the client
  * browser had stale cached names, codes or purchase prices.
  */
-export function authoritativeAtomicSaleEffect(command,change,oldValue){
+export function authoritativeAtomicSaleEffect(command,change,oldValue,
+  initialWarehouseDirectory=null){
   if(!command?.atomicInvoiceId || !['parties','inventory'].includes(change?.entity))
     return change.value;
   const invoice=command.changes.find(c=>
@@ -32,7 +34,14 @@ export function authoritativeAtomicSaleEffect(command,change,oldValue){
     if(!Number.isFinite(newQty))fail('ATOMIC_POS_SERVER_STOCK_BALANCE_INVALID',409);
     // Only authoritative PostgreSQL metadata is persisted; browser item snapshots
     // may have changed while an offline invoice was waiting for sync.
+    const multi=initialWarehouseDirectory
+      ?planInitialSaleWarehouseStock(invoice,initialWarehouseDirectory,oldValue,qty)
+      :null;
+    if(multi && Math.abs(multi.stockQuantity-newQty)>0.000001)
+      fail('INITIAL_POSTING_WAREHOUSE_AGGREGATE_MISMATCH',409);
     return {...oldValue,stockQuantity:newQty,
+      ...(multi?{warehouseStock:multi.warehouseStock,
+        warehouseStocks:multi.warehouseStocks}:{}),
       ...(invoice.date?{lastMovementDate:invoice.date}:{})};
   }
   const due=rounded(Number(invoice.baseTotalAmount)-Number(invoice.basePaidAmount||0));
@@ -65,7 +74,8 @@ export function authoritativeAtomicSaleEffect(command,change,oldValue){
  * Rebase inside the locked SQL transaction, without changing the original
  * signed command/fingerprint or posting a second movement.
  */
-export function authoritativeAtomicStockMovement(command,change,authoritativeItem){
+export function authoritativeAtomicStockMovement(command,change,authoritativeItem,
+  initialWarehouseDirectory=null){
   if(!command?.atomicInvoiceId || change?.entity!=='stockMovements')
     return change.value;
   const movement=change.value;
@@ -90,7 +100,21 @@ export function authoritativeAtomicStockMovement(command,change,authoritativeIte
   const actualIsService=['services','copy_scan'].includes(String(authoritativeItem.category||''));
   if(sourceIsService!==actualIsService)
     fail('ATOMIC_POS_STOCK_CLASSIFICATION_CHANGED_REFRESH_SALE',409);
+  const invoice=command.changes.find(c=>c.entity==='invoices'&&
+    c.id===command.atomicInvoiceId)?.value;
+  const multi=initialWarehouseDirectory
+    ?planInitialSaleWarehouseStock(invoice,initialWarehouseDirectory,
+      authoritativeItem,qty):null;
+  if(multi && (movement.warehouseId!==multi.warehouseId ||
+    movement.warehouseName!==multi.warehouseName ||
+    Math.abs(multi.stockQuantity-after)>0.000001))
+    fail('INITIAL_POSTING_WAREHOUSE_MOVEMENT_MISMATCH',409);
   return {...movement,balanceBefore:before,balanceAfter:after,
+    ...(multi?{
+      warehouseId:multi.warehouseId,warehouseName:multi.warehouseName,
+      warehouseBalanceBefore:multi.warehouseBalanceBefore,
+      warehouseBalanceAfter:multi.warehouseBalanceAfter
+    }:{}),
     ...(authoritativeItem.code!=null?{itemCode:authoritativeItem.code}:{}),
     ...(authoritativeItem.name!=null?{itemName:authoritativeItem.name}:{}),
     ...(authoritativeItem.category!=null?{category:authoritativeItem.category}:{})};

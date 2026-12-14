@@ -300,7 +300,7 @@ export const PaymentVouchersView: React.FC<{
                           </button>
                           <button
                             onClick={() => {
-                              if (window.confirm(`هل أنت متأكد من حذف سند الصرف ${v.voucherNumber}؟`)) {
+                              if (window.confirm(`هل تؤكد عكس سند الصرف ${v.voucherNumber} محاسبيًا؟ تأكد من استعادة النقد فعليًا عند الضرورة. ستُحفظ القيود الأصلية وسينشأ قيد عكسي، ولا يجوز اعتبار هذه العملية حذفًا للسند.`)) {
                                 deletePaymentVoucher(v.id);
                               }
                             }}

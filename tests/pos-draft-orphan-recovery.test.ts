@@ -98,7 +98,7 @@ test('new offline sale confirms a durable outbox or acknowledged record before r
   const begin = context.indexOf('  const postPosSaleOnlineCore = async');
   const end = context.indexOf('  const postPosSaleOnline = async', begin);
   const sale = context.slice(begin,end);
-  const queued = sale.indexOf('const savedCommandId = await enqueueAtomicInvoicePosting(repo,posting)');
+  const queued = sale.indexOf('const savedCommandId = await operations.queueAtomicPosSale(posting)');
   const proof = sale.indexOf("throw new Error('LOCAL_INVOICE_SAVE_RECEIPT_MISSING')");
   const success = sale.indexOf('return {success:true,invoice,isOffline:',queued);
   assert.ok(queued >= 0 && proof > queued && success > proof);

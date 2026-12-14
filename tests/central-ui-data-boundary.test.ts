@@ -4,7 +4,7 @@ import {readdirSync,readFileSync} from 'node:fs';
 import {join,relative,resolve} from 'node:path';
 
 /**
- * Architecture guard, phase 2: UI files cannot wire their own database
+ * Architecture guard, phase 5: UI files cannot wire their own database
  * or synchronization engines.  This deliberately does not ban fetch() or
  * domain service calls yet: those must be inventoried and migrated safely.
  * Run with: npx tsx --test tests/central-ui-data-boundary.test.ts

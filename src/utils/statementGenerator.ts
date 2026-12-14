@@ -21,6 +21,7 @@ import { isInvoiceAccountingEligible } from './invoiceStatusUtils';
 import {invoiceParentCustomerId, getInvoiceSubCustomerName, normalizeSubCustomerName, subCustomerParentId} from './subCustomerIdentity';
 import { isDimensionalInvoiceItem } from './invoiceDimensions';
 import { isConfirmedSalesInvoice } from './invoiceConfirmation';
+import {workshopAdvanceStatementInfo} from './workshopAdvanceStatement';
 import {compareStatementChronology} from './statementChronology';
 
 export interface StatementItemDetail {
@@ -514,6 +515,14 @@ export function generateAccountStatement(params: {
 
     if (isTarget) {
       const vchNote = (vch as any).notes || vch.description;
+      const workshopAdvanceLabel=workshopAdvanceStatementInfo(vch,printOrders,invoices);
+      // The A4 statement layout displays voucherNotes ahead of description:
+      // put the verified workshop-to-invoice label in BOTH fields, never as a
+      // second credit/debit row or an extra invoice payment.
+      const workshopReceiptNote=workshopAdvanceLabel
+        ? workshopAdvanceLabel.description+
+          (vchNote ? ' — '+String(vchNote) : '')
+        : vchNote;
       const treasuryCode = vch.treasuryAccountCode || vch.accountCode;
       const treasury = treasuries.find(t => t.accountCode === treasuryCode || t.id === treasuryCode);
       const treasuryName = String(treasury?.name || '').trim();
@@ -548,9 +557,11 @@ export function generateAccountStatement(params: {
           createdAt: (vch as PaymentVoucher & {createdAt?:string}).createdAt,
           type: 'receipt',
           category: 'receipt',
-          typeLabel: 'سند قبض',
-          description: vch.description || 'سند قبض وتحصيل دفعة من العميل',
-          voucherNotes: vchNote,
+          typeLabel: workshopAdvanceLabel?.typeLabel || 'سند قبض',
+          description: workshopAdvanceLabel
+            ? workshopReceiptNote
+            : (vch.description || 'سند قبض وتحصيل دفعة من العميل'),
+          voucherNotes: workshopReceiptNote,
           paymentNotes: vch.paymentNotes || vch.transferReference || '',
           paymentMethod: vch.paymentMethod,
           paymentMethodLabel,

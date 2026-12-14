@@ -67,7 +67,10 @@ test('atomic receipt callback has one implementation and is wired as that same f
  assert.doesNotMatch(statements,/fetchAuthoritativeBootstrap/);
  assert.match(statements,/receipt\.changes/);
  assert.match(statements,/saved.*journal.*treasuryChanged.*partyChanged/s);
- assert.match(statements,/remote\.push/);
+ assert.match(statements,/operations\.postVoucherAtomic/);
+ const center=readFileSync(new URL('../src/business/centralBusinessOperations.ts',import.meta.url),'utf8');
+ assert.match(center,/async postVoucherAtomic\(/);
+ assert.match(center,/return this\.remote\.push\(command\)/);
  assert.match(statements,/journalEntries/);
  assert.match(statements,/treasuries/);
  assert.match(statements,/parties/);
