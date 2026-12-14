@@ -2,6 +2,7 @@ import React from 'react';
 import {AlertTriangle, ClipboardCopy, ShieldAlert, X} from 'lucide-react';
 import type {SyncCommand, StoredRecord} from '../sync-next/types';
 import {InvoiceRevisionAuditQuickCheck} from './InvoiceRevisionAuditQuickCheck';
+import {InvoiceQuantityConfirmationPanel} from './InvoiceQuantityConfirmationPanel';
 
 type Props={
   cmd:SyncCommand;
@@ -10,6 +11,7 @@ type Props={
   onClose:()=>void;
   onResolveRevision:(cmd:SyncCommand,version:number,useLocal:boolean)=>void;
   onRetryQuotation:(cmd:SyncCommand)=>Promise<void>;
+  onQuantityResolved:()=>void;
 };
 
 /**
@@ -18,7 +20,7 @@ type Props={
  * just by opening or closing the dialog.
  */
 export const InvoiceRevisionReviewModal:React.FC<Props>=({
-  cmd,server,isQuote,onClose,onResolveRevision,onRetryQuotation
+  cmd,server,isQuote,onClose,onResolveRevision,onRetryQuotation,onQuantityResolved
 })=>{
   const dialogRef=React.useRef<HTMLDivElement|null>(null);
   const [copyStatus,setCopyStatus]=React.useState('');
@@ -110,6 +112,9 @@ export const InvoiceRevisionReviewModal:React.FC<Props>=({
             {error||'لا توجد رسالة خطأ مسجلة لهذه العملية. يمكن متابعة حالتها من طابور المزامنة.'}
           </p>
         </section>
+
+        {hasReconciliation&&!isQuote&&
+          <InvoiceQuantityConfirmationPanel cmd={cmd} onResolved={onQuantityResolved}/>}
 
         {hasReconciliation&&
           <section className="rounded-xl border border-blue-200 bg-blue-50/50 p-3 sm:p-4">
