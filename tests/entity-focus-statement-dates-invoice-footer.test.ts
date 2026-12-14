@@ -37,6 +37,31 @@ test('main entity autocomplete, cashier customer, item and sub-customer fields u
   assert.match(item,/onClick=\{\(\) => \{[\s\S]*?setIsOpen\(true\)/);
 });
 
+test('cashier customer name remains editable while directory and selected ID change',()=>{
+  const combo=src('src/components/common/AutocompleteCombobox.tsx');
+  const pos=src('src/components/PosView.tsx');
+  const controlled=combo.slice(combo.indexOf('  // The cashier supplies a controlled text value.'),
+    combo.indexOf('  // Labels and icons based on entityType'));
+  assert.match(controlled,/useEffect\(\(\) => \{\s*if \(value !== undefined\) setInputText\(value\);\s*\}, \[value\]\);/);
+  assert.match(controlled,/if \(value !== undefined \|\| !selectedId\) return;/);
+  assert.doesNotMatch(controlled,/\}, \[value, selectedId, items\]\);\s*\n\s*\/\/ Labels/);
+  assert.match(pos,/clearOnFocus=\{false\}/);
+  assert.match(pos,/onChangeText=\{name => \{[\s\S]*?setCustomerName\(name\)/);
+  assert.match(pos,/if\(!selected\|\|name!==selected.name\)\{\s*setSelectedCustomerId\(''\)/);
+});
+
+test('select all on cashier customer focus never erases characters already typed',()=>{
+  const app=src('src/App.tsx');
+  const combo=src('src/components/common/AutocompleteCombobox.tsx');
+  assert.match(combo,/onFocus=\{\(e\) => \{[\s\S]*?e\.currentTarget\.select\(\)/);
+  const focus=app.slice(app.indexOf('const handleFocusIn ='),app.indexOf('const handleMouseUp ='));
+  const mouse=app.slice(app.indexOf('const handleMouseUp ='),app.indexOf('const handleBeforeUnload ='));
+  assert.match(focus,/const originalName = target.value;/);
+  assert.match(focus,/target\.value === originalName\) target\.select\(\)/);
+  assert.match(mouse,/const originalName = target.value;/);
+  assert.match(mouse,/target\.value === originalName\) target\.select\(\)/);
+});
+
 test('each detailed account statement opens from today to today in numeric local ISO format',()=>{
   const s=src('src/components/AccountStatementModal.tsx');
   assert.match(s,/const \[fromDate, setFromDate\] = useState<string>\(todayForStatement\)/);
