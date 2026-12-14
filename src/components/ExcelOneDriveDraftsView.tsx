@@ -74,7 +74,7 @@ import {
   parseAnyDate
 } from '../services/liveSheetService';
 import { isSquareMeterUnit } from '../utils/unitsOfMeasure';
-import { normalizeWorkName,rankWorkNameCandidates,confidentlyMatched,resolveRegisteredNameInput } from '../services/smartExcelDraftParser';
+import { normalizeWorkName,rankWorkNameCandidates,confidentlyMatched,singleRelevantNameMatch,resolveRegisteredNameInput } from '../services/smartExcelDraftParser';
 import {prepareExcelDraftPosDimensions,checkExcelDraftLinePosting} from '../services/excelDraftPostingSafety';
 import { LineAttachmentsModal } from './pos/LineAttachmentsModal';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
@@ -93,7 +93,7 @@ import { CustomerSpecialPricesModal } from './pos/CustomerSpecialPricesModal';
 import { posSound } from '../utils/audio';
 import {secureLoginEnabled} from '../services/secureAuth';
 import {requestCashier} from '../utils/cashierNavigation';
-import {planExcelDraftMeasurements,confirmExcelDraftAreaMeasurements,refreshExcelDraftAreaPreviews} from '../services/excelDraftMeasurementPlanner';
+import {planExcelDraftMeasurements,confirmExcelDraftAreaMeasurements,refreshExcelDraftAreaPreviews,getExcelDraftActionableReview} from '../services/excelDraftMeasurementPlanner';
 import {resolveExcelDraftCashierPrice} from '../services/excelDraftPricing';
 
 const STORAGE_KEY_MULTI_DRAFTS = 'accounting_pending_multi_draft_invoices_v5';
@@ -1168,7 +1168,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
             const ranked = rankWorkNameCandidates(itemUpdates.itemName, inventory, 4);
             const confirmed = itemUpdates.matchedInventoryId
               ? inventory.find(i => i.id === itemUpdates.matchedInventoryId)
-              : confidentlyMatched(ranked);
+              : confidentlyMatched(ranked)||
+                singleRelevantNameMatch(itemUpdates.itemName,ranked);
             const matchedInv = confirmed ? inventory.find(i => i.id === confirmed.id) : undefined;
             merged.catalogCandidates = ranked.map(x => ({id:x.id,name:x.name,score:x.score}));
             if (matchedInv) {
@@ -1240,6 +1241,10 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
               merged.quantity=Number((length*width*count).toFixed(3));
           }
 
+          if(itemUpdates.count!==undefined||itemUpdates.quantity!==undefined){
+            merged.parseWarnings=(merged.parseWarnings||[]).filter(w=>
+              !w.includes('العدد غير مذكور'));
+          }
           if(itemUpdates.itemName!==undefined){
             if(merged.matchedInventoryId){
               merged.parseWarnings=(merged.parseWarnings||[]).filter(w=>
@@ -1425,10 +1430,17 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
             text:`مبلغ Excel الأصلي ${original.toFixed(2)} لا يساوي مجموع البنود ${draft.totalAmount.toFixed(2)}. وزّع المبلغ وراجع الأسعار أولاً.`});
           return null;
         }
-        const uncertain=safeItems.filter(it=>it.parsedFromDescription&&
-          (!it.matchedInventoryId||Boolean(it.parseWarnings?.length)));
+        // Unconfirmed area units are not approvable with a generic yes/no:
+        // they require the explicit item-level metre confirmation first.
+        if(safeItems.some(it=>getExcelDraftActionableReview(it)==='measure')){
+          setStatusMessage({type:'error',text:
+            'يوجد مقاس مساحي غير مؤكد. راجع الطول والعرض بالمتر واضغط «تأكيد بالمتر» قبل اعتماد الفاتورة.'});
+          return null;
+        }
+        const uncertain=safeItems.filter(it=>
+          ['item','count'].includes(getExcelDraftActionableReview(it)||''));
         if(uncertain.length&&!window.confirm(
-          `يوجد ${uncertain.length} بند مستورد يحتاج مراجعة المقاسات أو الصنف. هل راجعت كل البنود وتريد اعتمادها الآن؟`
+          `يوجد ${uncertain.length} بند يحتاج اختيار صنف أو تأكيد عدد. هل راجعته وتريد المتابعة؟`
         ))return null;
       }
 
@@ -2166,22 +2178,21 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                             (isDim?'border-blue-400 bg-blue-50 text-blue-800':'border-slate-300 bg-white text-slate-600')}>
                           <Ruler className="w-3 h-3" />{isDim?'إغلاق المقاسات':'فتح المقاسات'}
                         </button>
-                        {item.measurementNeedsConfirmation&&(
-                          <div role="status" className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-amber-900">
-                            <span>مقاس البيان دون وحدة مؤكدة؛ الطول والعرض المعروضان بالمتر بافتراض السنتيمتر. راجع المقاس.</span>
+                        {getExcelDraftActionableReview(item)==='measure'&&(
+                          <div role="status" className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-amber-900">
+                            <span title="كمية المسودة وإجماليها محسوبان مؤقتًا. تأكد أن الطول والعرض بالمتر قبل اعتماد الفاتورة.">⚠ وحدة المقاس</span>
                             <button type="button" onClick={()=>handleConfirmDraftDimensions(currentDraft.id,item)}
                               className="rounded border border-amber-600 bg-amber-50 px-1 py-0.5 font-bold"
-                              title="تأكيد أن الأبعاد المدخلة بالمتر وحساب كمية المتر المربع">تأكيد المقاس بالمتر</button>
+                              title="اعتماد الأبعاد الحالية بالمتر؛ يمنع الاعتماد المحاسبي قبل تأكيدها">تأكيد بالمتر</button>
                           </div>
                         )}
-                        {item.parsedFromDescription&&(
-                          <div className="mt-0.5 flex items-center gap-1 flex-wrap">
-                            {item.inheritedFromPrior&&<span className="text-[10px] text-blue-700">الصنف موروث من المقاس السابق</span>}
-                            {Boolean(item.parseWarnings?.length)&&(
-                              <span className="text-[10px] text-amber-700 cursor-help"
-                                title={(item.parseWarnings||[]).join('؛ ')}>⚠ يحتاج مراجعة</span>
-                            )}
-                          </div>
+                        {getExcelDraftActionableReview(item)==='item'&&(
+                          <span className="text-[10px] text-amber-700"
+                            title="اختر صنفًا مسجلاً من القائمة قبل الاعتماد">⚠ اختر الصنف</span>
+                        )}
+                        {getExcelDraftActionableReview(item)==='count'&&(
+                          <span className="text-[10px] text-amber-700"
+                            title="العدد غير موجود في البيان الأصلي؛ راجع العدد">⚠ راجع العدد</span>
                         )}
                       </td>
 
@@ -3094,14 +3105,20 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                                           <Ruler className="w-3 h-3" />
                                           {(item.dimensionsExpanded||item.hasDimensions)?'إغلاق المقاسات':'فتح المقاسات'}
                                         </button>
-                                        {item.measurementNeedsConfirmation&&(
-                                          <div role="status" className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-amber-900">
-                                            <span>تحقق من وحدة المقاس؛ الأبعاد معروضة بالمتر بافتراض السنتيمتر.</span>
+                                        {getExcelDraftActionableReview(item)==='measure'&&(
+                                          <div role="status" className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-amber-900">
+                                            <span title="الإجمالي معاينة مؤقتة؛ راجع الأبعاد بالمتر">⚠ وحدة المقاس</span>
                                             <button type="button" onClick={()=>handleConfirmDraftDimensions(draft.id,item)}
                                               className="rounded border border-amber-500 bg-amber-50 px-1 py-0.5 font-bold">
-                                              تأكيد المقاس بالمتر
+                                              تأكيد بالمتر
                                             </button>
                                           </div>
+                                        )}
+                                        {getExcelDraftActionableReview(item)==='item'&&(
+                                          <span className="text-[10px] text-amber-700">⚠ اختر الصنف</span>
+                                        )}
+                                        {getExcelDraftActionableReview(item)==='count'&&(
+                                          <span className="text-[10px] text-amber-700">⚠ راجع العدد</span>
                                         )}
                                       </td>
                                       <td className="p-1 border-l border-[#d4e4f4]">
