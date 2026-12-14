@@ -112,8 +112,8 @@ test('saving and skipping in native POS edits only the Excel vault, preserving r
     sourceOneDriveRowKey:'od:row002'};
   const state=createVault([structuredClone(source),next]);
   const currentLines=excelDraftToCashierLines(source,catalog,()=>14);
-  currentLines[0].unitPrice=17;
-  currentLines[0].total=34;
+  currentLines[0].unitPrice=14;
+  currentLines[0].total=28;
   currentLines[0].excelPriceOrigin='manual';
   const outcome=await saveExcelCashierDraft(source.id,fields(currentLines),state.vault);
   assert.equal(outcome.changed,true);
@@ -122,7 +122,7 @@ test('saving and skipping in native POS edits only the Excel vault, preserving r
   assert.equal(outcome.nextIndex,1);
   assert.equal(state.writes,1);
   assert.equal(state.snapshot.drafts[0].items[0].priceOrigin,'manual');
-  assert.equal(state.snapshot.drafts[0].items[0].unitPrice,17);
+  assert.equal(state.snapshot.drafts[0].items[0].unitPrice,14);
   assert.equal(state.snapshot.drafts[0].totalAmount,37);
   assert.equal(state.snapshot.drafts[0].sourceTotalAmount,100);
   assert.equal(state.snapshot.drafts[0].sourceOneDriveRowKey,'od:row001');
