@@ -140,6 +140,7 @@ const ItemNameCellInput: React.FC<{
   itemId: string;
   itemName: string;
   itemCode?:string;
+  itemUnit?:string;
   matchedInventoryId?:string;
   customerId?: string;
   inventory: InventoryItem[];
@@ -151,6 +152,7 @@ const ItemNameCellInput: React.FC<{
   itemId,
   itemName,
   itemCode,
+  itemUnit,
   matchedInventoryId,
   customerId,
   inventory,
@@ -241,7 +243,7 @@ const ItemNameCellInput: React.FC<{
 
       {matchedInventoryId&&itemCode&&(
         <span className="mt-0.5 inline-flex max-w-full truncate rounded bg-emerald-50 px-1.5 text-[10px] font-bold text-emerald-800"
-          title="تم اختيار الصنف المخزني المسجل">✓ {itemCode}</span>
+          title="تم اختيار بطاقة الصنف المخزني: الكود والوحدة المعتمدان">✓ {itemCode} • الوحدة: {itemUnit||'قطعة'}</span>
       )}
       {isOpen && coords && createPortal(
         <div
@@ -2126,6 +2128,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                           itemId={item.id}
                           itemName={item.itemName}
                           itemCode={item.itemCode}
+                          itemUnit={item.unit}
                           matchedInventoryId={item.matchedInventoryId}
                           customerId={currentDraft.customerId}
                           inventory={inventory}
@@ -2141,6 +2144,14 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                             (isDim?'border-blue-400 bg-blue-50 text-blue-800':'border-slate-300 bg-white text-slate-600')}>
                           <Ruler className="w-3 h-3" />{isDim?'إغلاق المقاسات':'فتح المقاسات'}
                         </button>
+                        {item.measurementNeedsConfirmation&&(
+                          <div role="status" className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-amber-900">
+                            <span>مقاس البيان دون وحدة مؤكدة؛ الطول والعرض المعروضان بالمتر بافتراض السنتيمتر. راجع المقاس.</span>
+                            <button type="button" onClick={()=>handleConfirmDraftDimensions(currentDraft.id,item)}
+                              className="rounded border border-amber-600 bg-amber-50 px-1 py-0.5 font-bold"
+                              title="تأكيد أن الأبعاد المدخلة بالمتر وحساب كمية المتر المربع">تأكيد المقاس بالمتر</button>
+                          </div>
+                        )}
                         {item.parsedFromDescription&&(
                           <div className="mt-0.5 flex items-center gap-1 flex-wrap">
                             {item.inheritedFromPrior&&<span className="text-[10px] text-blue-700">الصنف موروث من المقاس السابق</span>}
@@ -3046,6 +3057,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                                           itemId={item.id}
                                           itemName={item.itemName}
                                           itemCode={item.itemCode}
+                                          itemUnit={item.unit}
                                           matchedInventoryId={item.matchedInventoryId}
                                           customerId={draft.customerId}
                                           inventory={inventory}
@@ -3060,6 +3072,15 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                                           <Ruler className="w-3 h-3" />
                                           {(item.dimensionsExpanded||item.hasDimensions)?'إغلاق المقاسات':'فتح المقاسات'}
                                         </button>
+                                        {item.measurementNeedsConfirmation&&(
+                                          <div role="status" className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-amber-900">
+                                            <span>تحقق من وحدة المقاس؛ الأبعاد معروضة بالمتر بافتراض السنتيمتر.</span>
+                                            <button type="button" onClick={()=>handleConfirmDraftDimensions(draft.id,item)}
+                                              className="rounded border border-amber-500 bg-amber-50 px-1 py-0.5 font-bold">
+                                              تأكيد المقاس بالمتر
+                                            </button>
+                                          </div>
+                                        )}
                                       </td>
                                       <td className="p-1 border-l border-[#d4e4f4]">
                                         <input
