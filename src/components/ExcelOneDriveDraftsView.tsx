@@ -1128,7 +1128,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           const isAreaUnit=invItem
             ?isSquareMeterUnit(invItem.unit,invItem.unitCalculationType)
             :isSquareMeterUnit(merged.unit);
-          const isDim=isAreaUnit&&merged.hasDimensions===true&&merged.dimensionsExpanded===true;
+          const isDim=isAreaUnit&&merged.hasDimensions===true&&(merged.dimensionsExpanded??merged.hasDimensions)===true;
 
           if(!isDim){
             merged.hasDimensions=false;
@@ -2011,9 +2011,10 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                            (item.matchedInventoryId && i.id === item.matchedInventoryId) ||
                            i.name.trim().toLowerCase() === item.itemName.trim().toLowerCase()
                     );
-                    const isDim = invItem
-                      ? isSquareMeterUnit(invItem.unit, invItem.unitCalculationType)
-                      : isSquareMeterUnit(item.unit);
+                    const isDim=Boolean(item.dimensionsExpanded||item.hasDimensions);
+                    const computeArea=isDim&&item.hasDimensions===true&&
+                      (invItem?isSquareMeterUnit(invItem.unit,invItem.unitCalculationType):
+                        isSquareMeterUnit(item.unit));
 
                     return (
                     <tr key={`excel-it-${item.id || itIdx}-${itIdx}`} className="hover:bg-blue-50/50 transition-colors">
@@ -2035,6 +2036,14 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                           onUpdateItem={handleUpdateItem}
                           onSelectItem={handleSelectItemFromInventory}
                         />
+                        <button type="button"
+                          aria-label={(isDim?'إغلاق':'فتح')+' المقاسات للبند '+(itIdx+1)}
+                          title={isDim?'إغلاق الطول والعرض والعدد مع إبقاء الكمية':'فتح الطول والعرض والعدد؛ المقاسات بالقطعة وصف فقط'}
+                          onClick={()=>handleToggleDraftDimensions(currentDraft.id,item)}
+                          className={"mt-0.5 inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold "+
+                            (isDim?'border-blue-400 bg-blue-50 text-blue-800':'border-slate-300 bg-white text-slate-600')}>
+                          <Ruler className="w-3 h-3" />{isDim?'إغلاق المقاسات':'فتح المقاسات'}
+                        </button>
                         {item.parsedFromDescription&&(
                           <div className="mt-0.5 flex items-center gap-1 flex-wrap">
                             {item.inheritedFromPrior&&<span className="text-[10px] text-blue-700">الصنف موروث من المقاس السابق</span>}
@@ -2135,10 +2144,12 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                         )}
                       </td>
 
-                      {/* Quantity */}
+                      {/* Quantity: read-only for explicit area calculations. */}
                       <td className="p-1 border-l border-[#d4e4f4]">
                         <input
                           type="number"
+                          readOnly={computeArea}
+                          title={computeArea?'الكمية محسوبة من الطول × العرض × العدد':'الكمية قابلة للكتابة مباشرة'}
                           step="0.01"
                           value={item.quantity}
                           onChange={e =>
@@ -2935,6 +2946,13 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                                           onUpdateItem={handleUpdateItem}
                                           onSelectItem={handleSelectItemFromInventory}
                                         />
+                                        <button type="button"
+                                          onClick={()=>handleToggleDraftDimensions(draft.id,item)}
+                                          className="mt-0.5 inline-flex items-center gap-1 rounded border border-blue-300 bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-800"
+                                          title="فتح/إغلاق أعمدة المقاسات لهذا الصنف دون تغيير كمية القطع">
+                                          <Ruler className="w-3 h-3" />
+                                          {(item.dimensionsExpanded||item.hasDimensions)?'إغلاق المقاسات':'فتح المقاسات'}
+                                        </button>
                                       </td>
                                       <td className="p-1 border-l border-[#d4e4f4]">
                                         <input
@@ -2952,9 +2970,10 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                                                (item.matchedInventoryId && i.id === item.matchedInventoryId) ||
                                                i.name.trim().toLowerCase() === item.itemName.trim().toLowerCase()
                                         );
-                                        const isDim = invItem
-                                          ? isSquareMeterUnit(invItem.unit, invItem.unitCalculationType)
-                                          : isSquareMeterUnit(item.unit);
+                                        const isDim=Boolean(item.dimensionsExpanded||item.hasDimensions);
+                                        const computeArea=isDim&&item.hasDimensions===true&&
+                                          (invItem?isSquareMeterUnit(invItem.unit,invItem.unitCalculationType):
+                                            isSquareMeterUnit(item.unit));
 
                                         if (!isDim) {
                                           return (
@@ -3026,6 +3045,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                                       <td className="p-1 border-l border-[#d4e4f4]">
                                         <input
                                           type="number"
+                                          readOnly={computeArea}
+                                          title={computeArea?'الكمية محسوبة من المقاسات':'الكمية قابلة للكتابة مباشرة'}
                                           step="0.01"
                                           value={item.quantity}
                                           onChange={e => handleUpdateItem(draft.id, item.id, { quantity: parseFloat(e.target.value) || 0 })}
