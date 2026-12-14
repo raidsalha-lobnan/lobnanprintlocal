@@ -175,6 +175,10 @@ export interface PosTableLine {
   inventoryItemId?: string;
   sourceInvoiceLineIndex?: number;
   imageThumbnail?: string; // الصورة المصغرة للبند
+  /** Source draft item identity, not an invoice/stock movement identity. */
+  excelSourceItemId?:string;
+  /** Protect explicit source/manual prices when a customer changes. */
+  excelPriceOrigin?:'excel'|'catalog'|'manual';
 }
 
 const generateUniqueLineId = () => `line-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
