@@ -883,7 +883,13 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     });
     // Reopen the same imported rows in either review mode, never duplicate a
     // draft or re-import an approved invoice when changing between buttons.
+    // Catalogs may already have loaded before a new paste: price its newly
+    // imported lines *now*, not only when an async catalog hydration occurs.
+    // Existing drafts, manual prices and historical source totals stay intact.
     if(merged.added>0){
+      merged.drafts=merged.drafts.map(d=>existingIds.has(d.id)?d:
+        priceExcelDraftFromCatalog(d,inventory,(item)=>
+          effectiveDraftPrice(item,d).price));
       await saveDraftSnapshot(merged.drafts,merged.ledger);
       currentDraftsRef.current=merged.drafts;
       setDraftInvoices(merged.drafts);
