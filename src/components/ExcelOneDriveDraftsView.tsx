@@ -40,6 +40,7 @@ import {
   Printer,
   DollarSign,
   Lock,
+  Ruler,
   Truck,
   CalendarCheck
 } from 'lucide-react';
@@ -72,7 +73,7 @@ import {
   parseAnyDate
 } from '../services/liveSheetService';
 import { isSquareMeterUnit } from '../utils/unitsOfMeasure';
-import { normalizeWorkName,rankWorkNameCandidates,confidentlyMatched } from '../services/smartExcelDraftParser';
+import { normalizeWorkName,rankWorkNameCandidates,confidentlyMatched,resolveRegisteredNameInput } from '../services/smartExcelDraftParser';
 import {prepareExcelDraftPosDimensions,checkExcelDraftLinePosting} from '../services/excelDraftPostingSafety';
 import { LineAttachmentsModal } from './pos/LineAttachmentsModal';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
@@ -275,6 +276,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     invoices,
     postPosSaleOnline,
     parties = [],
+    employees = [],
     inventory = [],
     currencies = [],
     treasuries = [],
@@ -296,9 +298,6 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   // 'table' (كافة المسودات في قائمة عريضة) | 'dedicated_invoice' (شاشة الفاتورة الكاملة للمراجعة والاعتماد المتتابع)
   const [viewMode, setViewMode] = useState<'table' | 'dedicated_invoice'>('table');
   const [activeDraftIndex, setActiveDraftIndex] = useState<number>(0);
-
-  // Target Party Type Filter: 'customer' | 'supplier' | 'employee'
-  const [posTargetType, setPosTargetType] = useState<'customer' | 'supplier' | 'employee'>('customer');
 
   // Customer Special Prices Modal
   const [isSpecialPricesModalOpen, setIsSpecialPricesModalOpen] = useState(false);
@@ -593,25 +592,23 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     return draftInvoices[idx];
   }, [draftInvoices, activeDraftIndex]);
 
-  // Filtered parties based on current target type (عميل / مورد / موظف)
-  const filteredTargetParties = useMemo(() => {
-    if (posTargetType === 'customer') {
-      return parties.filter(p => (p.type === 'customer' || p.type === 'both') && !p.isSubCustomer);
-    }
-    if (posTargetType === 'supplier') {
-      return parties.filter(p => (p.type === 'supplier' || p.type === 'both') && !p.isSubCustomer);
-    }
-    return parties.filter(p => p.type === 'employee' && !p.isSubCustomer);
-  }, [parties, posTargetType]);
+  // Each draft owns its account type. Employee records live in their own
+  // directory; adapt them only for the shared search UI, never treat them as
+  // accounting customer records when posting.
+  const accountsForDraft=(kind:'customer'|'supplier'|'employee'):Party[]=>{
+    if(kind==='employee')return employees.map(e=>({
+      id:e.id,code:e.code,name:e.name,phone:e.phone||'',balance:0,type:'customer' as const
+    }));
+    return parties.filter(p=>!p.isSubCustomer&&
+      (kind==='customer'?(p.type==='customer'||p.type==='both'):
+        (p.type==='supplier'||p.type==='both')));
+  };
 
   // Currently selected party object for the active draft
   const currentSelectedParty = useMemo(() => {
-    if (!currentDraft) return null;
-    return parties.find(
-      p =>
-        (currentDraft.customerId && p.id === currentDraft.customerId) ||
-        (p.name && p.name.trim().toLowerCase() === currentDraft.customerName.trim().toLowerCase())
-    ) || null;
+    if (!currentDraft||currentDraft.counterpartyType&&currentDraft.counterpartyType!=='customer')return null;
+    return parties.find(p=>!p.isSubCustomer&&
+      (p.type==='customer'||p.type==='both')&&p.id===currentDraft.customerId)||null;
   }, [parties, currentDraft]);
 
   // Filtered drafts for list view
@@ -930,7 +927,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           updated.items = updated.items.map(it => {
             // Imported work lines have a source amount to reconcile against.
             // Never overwrite their prices merely because the customer changed.
-            if(it.parsedFromDescription)return it;
+            if(it.parsedFromDescription||d.sourceDescription)return it;
             const invItem = inventory.find(
               i =>
                 (it.itemCode && i.code?.toLowerCase() === it.itemCode.toLowerCase()) ||
