@@ -22,6 +22,7 @@ import {buildSafeQueueDiagnostic} from '../sync-next/syncOutboxDiagnosis';
 import {planBlockedCommandQuarantine} from '../sync-next/blockedQueueQuarantine';
 import { assessLocalStorageHealth } from '../sync-next/storageHealth';
 import { useAccounting } from '../context/AccountingContext';
+import {InvoiceRevisionAuditQuickCheck} from './InvoiceRevisionAuditQuickCheck';
 
 interface SyncConflictModalProps {
   isOpen: boolean;
@@ -562,6 +563,17 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
                                 {classifyQueueSafety(cmd).advice}
                               </div>
                             )}
+                            {/* The rejected invoice is in the durable outbox, not
+                                necessarily in InvoicesView. The independent
+                                admin-only audit performs GET/READ ONLY and
+                                never acknowledges, retries or alters it. */}
+                            {cmd.status==='rejected'&&cmd.changes
+                              .filter(change=>change.entity==='invoices'&&
+                                change.value?.isAccountingPosted===true)
+                              .map(change=>
+                                <InvoiceRevisionAuditQuickCheck
+                                  key={change.id} invoiceId={change.id}/>
+                              )}
                           </div>
 
                           <div className="flex items-center gap-2 ml-auto">
