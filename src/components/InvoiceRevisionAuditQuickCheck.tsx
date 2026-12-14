@@ -11,6 +11,22 @@ type CaseReport={
     stockMovementCandidateCount:number;suspiciousStockMovementCount:number;
   };
   linkedJournalIds:string[];linkedMovementIds:string[];
+  financialEvidence?:{
+    readOnly:true;correctionAuthorized:false;
+    sourceInvoiceTotal:number|null;sourceInvoiceOutstanding:number|null;
+    linkedAccountEvidence:{
+      receivable1201NetDebit:number|null;sales4101NetCredit:number|null;
+      cost5101NetDebit:number|null;inventory1301NetCredit:number|null;
+      tax2103NetCredit:number|null;delivery2104NetCredit:number|null;
+    };
+    exactOwnedStock:{
+      movementCount:number;totalCostOfPhysicalIssues:number|null;
+      invalidMovementCost:boolean;perItemQuantities:Array<{itemId:string;quantity:number}>;
+    };
+    differenceBetweenPostedCOGSAndPhysicalIssues:number|null;
+    party:{id:string;version:number|null;cachedBalance:number|null;evidenceForOtherPartyDocuments:string};
+    invalidJournalLine:boolean;
+  };
   stockQuantityEvidence?:{
     mode:string;accountingRepairAuthorized:false;truncated:boolean;
     items:Array<{
@@ -98,6 +114,32 @@ export const InvoiceRevisionAuditQuickCheck:React.FC<{invoiceId:string}>=({invoi
       {result.reason&&<p dir="ltr" className="break-all rounded bg-slate-100 p-1 font-mono text-slate-700">
        {result.reason}
       </p>}
+      {result.financialEvidence&&
+        <div className="space-y-2 border-t border-slate-200 pt-2">
+          <p className="font-extrabold text-slate-900">مطابقة القيد المالي وتكلفة المخزون — قراءة فقط</p>
+          <p className="text-amber-900">وجود حركة مخزون بكمية 15 لا يثبت أن قيد تكلفة المبيعات صحيح؛ قد يكون قيد التكلفة محسوباً على 7000.</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+            {([
+              ['إجمالي الفاتورة الأصلية',result.financialEvidence.sourceInvoiceTotal],
+              ['المتبقي الأصلي على العميل',result.financialEvidence.sourceInvoiceOutstanding],
+              ['صافي الذمة المدين 1201',result.financialEvidence.linkedAccountEvidence.receivable1201NetDebit],
+              ['صافي إيراد المبيعات 4101',result.financialEvidence.linkedAccountEvidence.sales4101NetCredit],
+              ['صافي تكلفة المبيعات 5101',result.financialEvidence.linkedAccountEvidence.cost5101NetDebit],
+              ['صافي تخفيض مخزون الدفاتر 1301',result.financialEvidence.linkedAccountEvidence.inventory1301NetCredit],
+              ['تكلفة حركات المخزون الفعلية المرتبطة بالمعرّف',result.financialEvidence.exactOwnedStock.totalCostOfPhysicalIssues],
+              ['فرق قيد التكلفة عن الحركات الفعلية',result.financialEvidence.differenceBetweenPostedCOGSAndPhysicalIssues],
+              ['الرصيد المخزن لحساب العميل (ليس إثباتاً للمطابقة)',result.financialEvidence.party.cachedBalance]
+            ] as Array<[string,number|null]>).map(([label,value])=>
+              <div key={label} className="flex flex-wrap justify-between gap-2 rounded bg-slate-100 p-1">
+                <span>{label}</span><strong dir="ltr">{value===null?'غير موثق':value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₪'}</strong>
+              </div>)}
+          </div>
+          {(result.financialEvidence.invalidJournalLine||result.financialEvidence.exactOwnedStock.invalidMovementCost)&&
+           <p className="font-bold text-rose-800">بعض مبالغ القيود أو حركات المخزون غير صالحة؛ أوقف أي تسوية حتى فحص المستندات.</p>}
+          <p className="font-bold text-rose-800">
+            هذا ملخص للقيود المرتبطة بالفاتورة فقط. لا يثبت صحة رصيد العميل الشامل أو عدم وجود سندات أخرى. ممنوع اعتماد تسوية أو إعادة ترحيل تلقائية من التقرير.
+          </p>
+        </div>}
       {(result.stockQuantityEvidence?.items?.length??0)>0&&
         <div className="space-y-1 border-t border-slate-200 pt-2">
           <p className="font-extrabold text-slate-900">مطابقة كميات الأصناف — قراءة فقط</p>
