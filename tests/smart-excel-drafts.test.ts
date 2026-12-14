@@ -224,7 +224,8 @@ test('re-matching keeps ambiguous names unlinked and non-Excel drafts untouched'
 
 test('Excel UI rematches automatically once catalog is ready without a manual trigger',()=>{
   const source=readFileSync(new URL('../src/components/ExcelOneDriveDraftsView.tsx',import.meta.url),'utf8');
-  assert.match(source,/setDraftInvoices\(prev=>refreshExcelDraftQueueMatches\(prev,parties,inventory\)\)/);
+  assert.match(source,/const matches=refreshExcelDraftQueueMatches\(prev,parties,inventory\)/);
+  assert.match(source,/priceExcelDraftFromCatalog\(d,inventory,/);
   assert.match(source,/\[vaultReady,vaultProblem,parties,inventory\]/);
   assert.doesNotMatch(source,/مطابقة ذكية مجددًا/);
   assert.doesNotMatch(source,/handleRefreshExistingDraftMatches/);
