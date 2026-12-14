@@ -71,6 +71,7 @@ import {
   parseAnyDate
 } from '../services/liveSheetService';
 import { isSquareMeterUnit } from '../utils/unitsOfMeasure';
+import { normalizeWorkName,rankWorkNameCandidates,confidentlyMatched } from '../services/smartExcelDraftParser';
 import {prepareExcelDraftPosDimensions,checkExcelDraftLinePosting} from '../services/excelDraftPostingSafety';
 import { LineAttachmentsModal } from './pos/LineAttachmentsModal';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
@@ -163,16 +164,21 @@ const ItemNameCellInput: React.FC<{
   };
 
   const filteredItems = useMemo(() => {
-    const q = normalizeArabicText(itemName);
+    const q = normalizeWorkName(itemName);
     if (!q) return inventory.slice(0, 20);
-    return inventory
-      .filter(i => {
-        const nameNorm = normalizeArabicText(i.name);
-        const codeNorm = normalizeArabicText(i.code);
-        const barcodeNorm = normalizeArabicText(i.barcode || '');
-        return nameNorm.includes(q) || codeNorm.includes(q) || barcodeNorm.includes(q) || q.includes(nameNorm);
-      })
-      .slice(0, 20);
+    const direct = inventory.filter(i => {
+      const nameNorm = normalizeWorkName(i.name);
+      const codeNorm = normalizeWorkName(i.code);
+      const barcodeNorm = normalizeWorkName(i.barcode || '');
+      return nameNorm === q || codeNorm === q || barcodeNorm === q ||
+        (q.length >= 3 && nameNorm.includes(q)) ||
+        (nameNorm.length >= 4 && q.includes(nameNorm));
+    }).slice(0, 20);
+    if (direct.length) return direct;
+    // Present ranked suggestions when typing an abbreviated or misspelled
+    // product name, but never silently book an uncertain catalog item.
+    const suggestions = rankWorkNameCandidates(itemName, inventory, 20);
+    return suggestions.map(row => inventory.find(i => i.id === row.id)).filter((i):i is InventoryItem => Boolean(i));
   }, [inventory, itemName]);
 
   return (
@@ -1035,24 +1041,27 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           if (it.id !== itemId) return it;
           const merged = { ...it, ...itemUpdates };
 
-          // Live Inventory Match on typing itemName
-          if (itemUpdates.itemName !== undefined && itemUpdates.itemName.trim()) {
-            const normNew = normalizeArabicText(itemUpdates.itemName);
-            const matchedInv = inventory.find(i => {
-              const normI = normalizeArabicText(i.name);
-              const codeI = i.code.toLowerCase().trim();
-              return normNew && (normI === normNew || normI.includes(normNew) || codeI === itemUpdates.itemName?.trim().toLowerCase());
-            });
-
+          // Only a unique high-confidence match may change the catalog ID.
+          // Typing an uncertain name must also clear a stale prior catalog ID.
+          if (itemUpdates.itemName !== undefined) {
+            const ranked = rankWorkNameCandidates(itemUpdates.itemName, inventory, 4);
+            const confirmed = itemUpdates.matchedInventoryId
+              ? inventory.find(i => i.id === itemUpdates.matchedInventoryId)
+              : confidentlyMatched(ranked);
+            const matchedInv = confirmed ? inventory.find(i => i.id === confirmed.id) : undefined;
+            merged.catalogCandidates = ranked.map(x => ({id:x.id,name:x.name,score:x.score}));
             if (matchedInv) {
               const { price } = getItemPriceForCustomer(matchedInv, targetDraft?.customerId);
               merged.itemCode = matchedInv.code;
               merged.matchedInventoryId = matchedInv.id;
               merged.matchedInventoryName = matchedInv.name;
               merged.unit = matchedInv.unit;
-              if (!merged.unitPrice || merged.unitPrice === 0) {
-                merged.unitPrice = price;
-              }
+              if (!merged.unitPrice || merged.unitPrice === 0) merged.unitPrice = price;
+            } else {
+              merged.itemCode = '';
+              merged.matchedInventoryId = undefined;
+              merged.matchedInventoryName = undefined;
+              merged.unit = undefined;
             }
           }
 
@@ -1206,6 +1215,11 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           setStatusMessage({type:'error',text:'اسم الزبون لم يُطابق بصورة مؤكدة. اختر الزبون الصحيح من القائمة قبل الاعتماد.'});
           return null;
         }
+        if(draft.matchedPartyStatus==='fuzzy' &&
+          normalizeArabicText(draft.originalCustomerName||'')!==normalizeArabicText(draft.customerName) &&
+          !window.confirm('تأكيد مطابقة الزبون قبل اعتماد الفاتورة: اسم Excel «'+
+            (draft.originalCustomerName||'')+'» تمت مطابقته مع الحساب «'+draft.customerName+
+            '». هل تأكدت أنه الزبون الصحيح؟'))return null;
         const original=draft.sourceTotalAmount;
         if(original!==undefined&&original>0&&Math.abs((Number(draft.totalAmount)||0)-original)>0.01){
           setStatusMessage({type:'error',
@@ -1538,7 +1552,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           {draft.sourceDescription&&draft.matchedPartyStatus==='fuzzy'&&(
             <span className="px-2 py-1 bg-amber-100 text-amber-900 rounded-md text-xs"
               title={`الاسم الأصلي: ${draft.originalCustomerName||draft.customerName}`}>
-              زبون مطابق تقريبيًا
+              زبون مطابق جزئيًا — تأكيد عند الاعتماد
             </span>
           )}
 
