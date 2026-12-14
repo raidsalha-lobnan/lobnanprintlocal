@@ -89,8 +89,11 @@ test('admin route rejects nonadmins and preserves pre-existing full reconciliati
 
 test('rejected revision has an explicit on-demand read-only diagnostic, not a retry',()=>{
  const ui=readFileSync(new URL('../src/components/InvoicesView.tsx',import.meta.url),'utf8');
+ const dialog=readFileSync(new URL('../src/components/InvoiceRevisionReviewModal.tsx',import.meta.url),'utf8');
  const widget=readFileSync(new URL('../src/components/InvoiceRevisionAuditQuickCheck.tsx',import.meta.url),'utf8');
- assert.match(ui,/InvoiceRevisionAuditQuickCheck invoiceId=\{change\.id\}/);
+ assert.match(ui,/InvoiceRevisionReviewModal/);
+ assert.match(dialog,/InvoiceRevisionAuditQuickCheck invoiceId=\{change\.id\}/);
+ assert.match(dialog,/role="dialog" aria-modal="true"/);
  assert.match(widget,/method:'GET'/);
  assert.match(widget,/!report\.readOnly!==true|report\.readOnly!==true/);
  assert.doesNotMatch(widget,/method:'POST'/);
