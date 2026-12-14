@@ -63,6 +63,19 @@ test('explicit centimetre units convert safely, but old Excel source description
   assert.equal(result.measurementNeedsConfirmation,false);
   assert.equal(input.sourceText,'7 بوسترات 70×100 سم');
   assert.equal(input.quantity,7);
+  const arabicMetre=planExcelDraftMeasurements({
+    ...imported,sourceText:'2 بنر 1×2 متر',quantity:2,count:2
+  },squareMeter);
+  assert.equal(arabicMetre.length,1);
+  assert.equal(arabicMetre.width,2);
+  assert.equal(arabicMetre.quantity,4);
+  assert.equal(arabicMetre.measurementsConfirmed,true);
+  const wordNotUnit=planExcelDraftMeasurements({
+    ...imported,sourceText:'7 بوسترات اسم العميل 70×100'
+  },squareMeter);
+  assert.equal(wordNotUnit.measurementNeedsConfirmation,true,
+    'The Arabic word اسم must never count as explicit centimetres');
+  assert.equal(wordNotUnit.quantity,7);
 });
 
 test('independent review uses the SAME price tier and special-customer/last-sale priority as POS',()=>{
