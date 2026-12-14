@@ -642,8 +642,11 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
   // second imitation table. This also upgrades old saved review links.
   const nativeDraftRoutingRef=useRef<string|null>(null);
   useEffect(()=>{
-    if(!vaultReady||vaultProblem||viewMode!=='dedicated_invoice'||
-      !currentDraft||!hasPermission('view_pos'))return;
+    if(viewMode!=='dedicated_invoice'){
+      nativeDraftRoutingRef.current=null;
+      return;
+    }
+    if(!vaultReady||vaultProblem||!currentDraft||!hasPermission('view_pos'))return;
     if(nativeDraftRoutingRef.current===currentDraft.id)return;
     nativeDraftRoutingRef.current=currentDraft.id;
     requestCashier({operation:'sale',excelDraft:currentDraft,
