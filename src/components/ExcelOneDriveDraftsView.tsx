@@ -90,6 +90,7 @@ import {mergeOneDriveDraftRows,cleanOneDriveRegistry,recordCreatedOneDriveInvoic
 import { CustomerSpecialPricesModal } from './pos/CustomerSpecialPricesModal';
 import { posSound } from '../utils/audio';
 import {secureLoginEnabled} from '../services/secureAuth';
+import {requestCashier} from '../utils/cashierNavigation';
 
 const STORAGE_KEY_MULTI_DRAFTS = 'accounting_pending_multi_draft_invoices_v5';
 const STORAGE_KEY_URL = 'accounting_live_sheet_url';
@@ -285,6 +286,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     setEditingPosInvoiceId,
     setSelectedInvoiceForPrint,
     getItemPriceForCustomer,
+    hasPermission,
     getDailyEntrySheet,
     getAllDailyEntryDates,
     markDailyEntryRowsApproved
@@ -1172,11 +1174,27 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     setActiveItemForAttachments(null);
   };
 
+  const handleEditDraftInCashier=(draft:MultiItemDraftInvoice)=>{
+    if(!vaultReady||vaultProblem){
+      setStatusMessage({type:'error',text:'مخزن المسودات غير جاهز؛ لم نفتح فاتورة جديدة.'});
+      return;
+    }
+    const current=currentDraftsRef.current.find(d=>d.id===draft.id);
+    if(!current){
+      setStatusMessage({type:'error',text:'المسودة لم تعد موجودة. أعد فتح قائمة المسودات.'});
+      return;
+    }
+    requestCashier({
+      operation:'sale',excelDraft:current,
+      excelDraftIndex:currentDraftsRef.current.findIndex(d=>d.id===current.id)
+    },setActiveTab,hasPermission('view_pos'));
+  };
+
   // Approve single draft invoice as real POS Sale (updates inventory, treasuries, journal, party balance, next invoice sequence, removes from drafts)
   const postingDraftsRef=useRef(new Set<string>());
   const postingPersistenceFaultRef=useRef(false);
   const handleApproveDraft = async (
-    draft: MultiItemDraftInvoice, moveToNext = true, openInPos = false
+    draft: MultiItemDraftInvoice, moveToNext = true
   ) => {
     if(!vaultReady||vaultProblem||postingPersistenceFaultRef.current){
       setStatusMessage({type:'error',text:'الحفظ المحلي للمسودات غير جاهز. لا يمكن اعتماد فاتورة قبل تأمين المسودات.'});
@@ -1184,26 +1202,6 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     }
     if (!draft) {
       setStatusMessage({ type: 'error', text: 'خطأ: لم يتم العثور على بيانات المسودة.' });
-      return null;
-    }
-
-    // "Approve and edit" used to CREATE a real sale (financial + inventory
-    // posting), delete the draft, and only THEN load the posted invoice
-    // editor. The operator could not fix an import quantity before posting.
-    // Opening for editing is now a PRE-POSTING review of the original draft;
-    // the green "اعتماد وحفظ" button is the explicit posting action.
-    if(openInPos){
-      const draftIndex=currentDraftsRef.current.findIndex(d=>d.id===draft.id);
-      if(draftIndex<0){
-        setStatusMessage({type:'error',text:'المسودة لم تعد في الطابور. تحقّق من قائمة الفواتير قبل أي اعتماد جديد.'});
-        return null;
-      }
-      setActiveDraftIndex(draftIndex);
-      setViewMode('dedicated_invoice');
-      setStatusMessage({
-        type:'success',
-        text:'فُتحت المسودة للمراجعة قبل الترحيل: تحقق من الكمية والمقاس والسعر والإجمالي، ثم اضغط «اعتماد وحفظ الفاتورة» بعد التصحيح. لم تُنشأ فاتورة ولم يتغيّر المخزون أو رصيد العميل.'
-      });
       return null;
     }
 
@@ -1610,10 +1608,19 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                   customerPhone: party.phone || draft.customerPhone
                 });
               }}
-              onChangeCustomerName={name => handleUpdateDraft(draft.id,
-                draft.sourceDescription
-                  ? {customerName:name,customerId:undefined,matchedPartyStatus:'none'}
-                  : {customerName:name})}
+              onChangeCustomerName={name => {
+                // Match immediately inside the existing customer name field.
+                // An unresolved name stays editable here, not in a second picker.
+                const provisional=autoMatchDraftEntities({
+                  ...draft,customerName:name,originalCustomerName:name,
+                  matchedPartyStatus:undefined,customerId:undefined,items:[]
+                },filteredTargetParties,[],[]);
+                handleUpdateDraft(draft.id,provisional.customerId
+                  ? {customerId:provisional.customerId,customerName:provisional.customerName,
+                      customerPhone:provisional.customerPhone,matchedPartyStatus:provisional.matchedPartyStatus,
+                      originalCustomerName:draft.originalCustomerName||draft.customerName}
+                  : {customerName:name,customerId:undefined,matchedPartyStatus:'none'});
+              }}
               placeholder={
                 posTargetType === 'customer'
                   ? "ابحث باسم الزبون الرئيسي..."
@@ -1626,21 +1633,9 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           </div>
 
           {draft.sourceDescription&&draft.matchedPartyStatus==='none'&&(
-            <div className="flex flex-col gap-1 rounded-lg border border-amber-300 bg-amber-50 p-1 text-amber-900">
-              <span className="font-bold text-[10px]">الزبون غير مؤكد — اختر المطابقة الأقرب</span>
-              <select value="" className="w-44 text-xs bg-white border rounded p-1"
-                aria-label="اقتراحات مطابقة الزبون"
-                onChange={e=>{
-                  const party=parties.find(p=>p.id===e.target.value);
-                  if(party)handleUpdateDraft(draft.id,{customerId:party.id,customerName:party.name,
-                    customerPhone:party.phone,matchedPartyStatus:'exact'});
-                }}>
-                <option value="">اختر من الاقتراحات</option>
-                {(draft.customerMatchCandidates||[]).map(p=>(
-                  <option key={p.id} value={p.id}>{p.name} ({Math.round(p.score*100)}%)</option>
-                ))}
-              </select>
-            </div>
+            <span className="text-[10px] text-amber-200" title="عدّل الاسم في نفس الخانة، أو اختر الاسم الصحيح من قائمة البحث فيها">
+              الزبون غير مطابق — عدّل الاسم في الخانة أعلاه
+            </span>
           )}
 
           {/* 3. Sub-Customer Name Input (تكبير اسم الزبون الفرعي) */}
@@ -1680,67 +1675,22 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
           )}
         </div>
 
-        {/* Right Side: Direct Action Buttons + Collapsible Toggle */}
+        {/* Two invoice actions, both use the same source draft. */}
         <div className="flex items-center gap-2 shrink-0">
-          {viewMode === 'dedicated_invoice' ? (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => handleApproveDraft(draft, true, true)}
-                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-black flex items-center gap-1 shadow-md transition cursor-pointer active:scale-95"
-                title="فتح مسودة الفاتورة للمراجعة وتعديل الكميات قبل الاعتماد؛ لا تُنشأ فاتورة ولا يتغير المخزون"
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-                <span>مراجعة وتعديل قبل الاعتماد ➔</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleApproveDraft(draft, true, false)}
-                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-black flex items-center gap-1.5 shadow-md transition cursor-pointer active:scale-95"
-                title="اعتماد الفاتورة تلقائياً كفاتورة كاشير فعلية وحذفها من المسودات والانتقال للتالية"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>✔ اعتماد كاشير والتالية</span>
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  const realIdx = draftInvoices.findIndex(d => d.id === draft.id);
-                  setActiveDraftIndex(realIdx !== -1 ? realIdx : indexDisplay - 1);
-                  setViewMode('dedicated_invoice');
-                }}
-                className="px-2.5 py-1 bg-slate-700 hover:bg-slate-600 text-white rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer"
-                title="مراجعة الفاتورة في الشاشة الكاملة"
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-                <span>مراجعة</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleApproveDraft(draft, false, true)}
-                className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer shadow-xs"
-                title="مراجعة المسودة وتعديلها أولاً قبل حفظ أي قيد مبيعات أو حركة مخزون"
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-                <span>مراجعة وتعديل قبل الاعتماد ➔</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleApproveDraft(draft, false, false)}
-                className="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer shadow-xs"
-                title="اعتماد الفاتورة تلقائياً كفاتورة كاشير فعلية وحذفها نهائياً من المسودات"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>اعتماد وحفظ</span>
-              </button>
-            </div>
-          )}
+          <button type="button"
+            onClick={()=>handleEditDraftInCashier(draft)}
+            className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold flex items-center gap-1"
+            title="فتح مسودة في الكاشير كفاتورة جديدة بلا رقم، تُرقّم فقط بعد الحفظ">
+            <Edit3 className="w-3.5 h-3.5" />
+            <span>تعديل في الكاشير</span>
+          </button>
+          <button type="button"
+            onClick={()=>void handleApproveDraft(draft,true)}
+            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold flex items-center gap-1"
+            title="اعتماد مباشر عبر المسار المالي الذري ثم الانتقال للمسودة التالية">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>اعتماد مباشر</span>
+          </button>
 
           {/* Delete Button */}
           <button
@@ -1933,7 +1883,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                 disabled={activeDraftIndex >= draftInvoices.length - 1}
                 className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer border border-slate-700"
               >
-                <span>الفاتورة التالية</span>
+                <span>تخطي المسودة (تبقى محفوظة)</span>
                 <ChevronLeft className="w-4 h-4" />
               </button>
 
@@ -2347,30 +2297,12 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                   عملية بيع رسمية عند الضغط على «اعتماد وحفظ» فقط
                 </span>
               </div>
-              <span className="text-amber-200">راجع الكمية والمقاس والسعر هنا أولاً؛ زر المراجعة لا يرحّل الفاتورة ولا يحذف المسودة.</span>
+              <span className="text-amber-200">تعديل الكاشير لا يحجز رقم فاتورة ولا يرحّل قيدًا؛ الرقم عند الحفظ الفعلي فقط.</span>
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleApproveDraft(currentDraft, true, true)}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-lg transition cursor-pointer active:scale-95"
-                title="فتح المسودة للمراجعة وتعديل الكمية والسعر قبل الاعتماد والترحيل"
-              >
-                <Edit3 className="w-4 h-4" />
-                <span>مراجعة وتعديل قبل الاعتماد ➔</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleApproveDraft(currentDraft, true, false)}
-                className="px-6 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black flex items-center gap-2 shadow-lg transition cursor-pointer active:scale-95"
-                title="اعتماد الفاتورة تلقائياً كفاتورة كاشير فعلية وحذفها من المسودات والانتقال للتالية"
-              >
-                <CheckCircle2 className="w-5 h-5" />
-                <span>[ ✔ اعتماد وحفظ الفاتورة (Ctrl+Enter) ]</span>
-              </button>
-            </div>
+            <span className="text-xs font-bold text-white">
+              «اعتماد مباشر» أو «تعديل في الكاشير» في شريط المسودة أعلاه، أو تخطَّها دون حذفها.
+            </span>
           </div>
         </div>
       ) : (
