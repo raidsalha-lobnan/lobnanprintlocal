@@ -39,6 +39,9 @@ export function normalizeWorkName(text:string):string{
     // A4/أي فور/اي 4 are the same paper size, including Arabic numerals.
     .replace(/(^|\s)اي\s*(?:فور|4)(?=\s|$)/g,'$1a4')
     .replace(/(^|\s)a\s+4(?=\s|$)/g,'$1a4')
+    // Common print-shop Arabic plurals: بوسترات -> بوستر, ملصقات -> ملصق.
+    // Require a full token and a long stem to avoid partial-name guesses.
+    .replace(/(^|\s)([\p{L}]{4,})ات(?=\s|$)/gu,'$1$2')
     .replace(/\s+/g,' ').trim();
 }
 const wordSet=(s:string)=>new Set(s.split(' ').filter(Boolean));
@@ -99,6 +102,30 @@ export function uniqueCustomerSurnameMatch(
     return words.length>=2&&words[words.length-1]===normalized;
   });
   return matches.length===1?matches[0]:undefined;
+}
+/** Exact ID/name or unambiguous family name first; only then a unique
+ * high-confidence fuzzy candidate. Used by editable invoice fields as well
+ * as background matching, never to authorize posting by itself. */
+export function resolveRegisteredNameInput(
+  text:string,catalog:ReadonlyArray<NameCandidate>,
+  allowUniqueSurname=false
+):{match?:NameCandidate;status:'exact'|'fuzzy'|'none';suggestions:RankedNameCandidate[]}{
+  const normalized=normalizeWorkName(text);
+  const suggestions=rankWorkNameCandidates(text,catalog,10);
+  if(!normalized)return {status:'none',suggestions};
+  const exact=catalog.filter(row=>
+    normalizeWorkName(row.name)===normalized||
+    Boolean(row.code&&normalizeWorkName(row.code)===normalized));
+  if(exact.length===1)return {match:exact[0],status:'exact',suggestions};
+  if(exact.length>1)return {status:'none',suggestions};
+  if(allowUniqueSurname){
+    const surname=uniqueCustomerSurnameMatch(text,catalog);
+    if(surname)return {match:surname,status:'fuzzy',suggestions};
+  }
+  const confident=confidentlyMatched(suggestions);
+  return confident
+    ? {match:confident,status:'fuzzy',suggestions}
+    : {status:'none',suggestions};
 }
 /** Only uniquely strong matches may set a registered catalog/customer ID. */
 export function confidentlyMatched<T extends RankedNameCandidate>(options:ReadonlyArray<T>):T|undefined{
