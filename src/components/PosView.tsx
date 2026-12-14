@@ -32,6 +32,7 @@ import {listCentralHeldInvoices,saveCentralHeldInvoice,deleteCentralHeldInvoice}
 import { DraftInvoicesQueueModal } from './pos/DraftInvoicesQueueModal';
 import { SheetInvoiceRow } from '../services/liveSheetService';
 import {excelDraftToCashierLines,acknowledgeExcelDraftCashierSale,saveExcelCashierDraft} from '../services/excelDraftCashierBridge';
+import {resolveRegisteredNameInput} from '../services/smartExcelDraftParser';
 import {writeExcelPreference} from '../services/excelStoragePreferences';
 import { onlineInvoicePostingService } from '../services/onlineInvoicePostingService';
 import { ItemSearchModal } from './pos/ItemSearchModal';
@@ -2224,6 +2225,38 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       }
     }
   }, [effectivePricingCustomerId, effectivePricingCustomerObj, applyCustomerPricingToLines, tableLines.length, editingPosInvoiceId]);
+
+  // Catalogs can arrive AFTER Excel's draft editor opens. Resolve a unique
+  // registered item and its customer-specific price without replacing text in
+  // the focused input or changing any manually/source-priced line.
+  useEffect(()=>{
+    if(!excelCashierOrigin||!inventory.length)return;
+    setTableLines(prev=>{
+      let changed=false;
+      const next=prev.map(line=>{
+        if(!line.itemName.trim()||line.excelPriceOrigin!=='catalog')return line;
+        const match=inventory.find(i=>i.id===line.inventoryItemId)||
+          inventory.find(i=>Boolean(line.itemCode)&&i.code===line.itemCode)||
+          resolveRegisteredNameInput(line.itemName,inventory).match;
+        if(!match)return line;
+        const item=inventory.find(i=>i.id===match.id);
+        if(!item)return line;
+        const newPrice=getItemEffectivePrice(item);
+        if(!Number.isFinite(newPrice)||newPrice<0)return line;
+        if(line.inventoryItemId===item.id&&line.unitPrice===newPrice)return line;
+        changed=true;
+        const calc=calculateLineValues(line.hasDimensions,
+          Number(line.length)||0,Number(line.width)||0,
+          Number(line.count)||1,Number(line.quantity)||1,
+          newPrice,Number(line.discount)||0,line.tax);
+        return {...line,inventoryItemId:item.id,itemCode:item.code||line.itemCode,
+          barcode:item.barcode||line.barcode,
+          unit:item.unit||line.unit,unitPrice:newPrice,
+          quantity:calc.quantity,total:calc.total,tax:calc.tax};
+      });
+      return changed?next:prev;
+    });
+  },[excelCashierOrigin?.draftId,inventory,getItemEffectivePrice,calculateLineValues]);
 
   // All cashier overlays share the same focus and scanner lifecycle.
   const cashierOverlayOpen=Boolean(selectedInvoiceForPrint || leaveTargetTab || newInvoiceConfirmation || draftRestoreCandidate || partyDialog ||
