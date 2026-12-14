@@ -1186,7 +1186,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     }
     requestCashier({
       operation:'sale',excelDraft:current,
-      excelDraftIndex:currentDraftsRef.current.findIndex(d=>d.id===current.id)
+      excelDraftIndex:currentDraftsRef.current.findIndex(d=>d.id===current.id),
+      excelDraftTotal:currentDraftsRef.current.length
     },setActiveTab,hasPermission('view_pos'));
   };
 
