@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx';
 import { Invoice, InvoiceItem, PaymentMethod, Party, InventoryItem, TreasuryAccount, LineAttachment } from '../types';
 import { isSquareMeterUnit } from '../utils/unitsOfMeasure';
-import {splitWorkDescription,rankWorkNameCandidates,confidentlyMatched} from './smartExcelDraftParser';
+import {splitWorkDescription,rankWorkNameCandidates,confidentlyMatched,uniqueCustomerSurnameMatch} from './smartExcelDraftParser';
 
 export interface DraftInvoiceItem {
   id: string;
@@ -525,7 +525,10 @@ export function autoMatchDraftEntities(
     const exact=availableCustomers.find(p=>
       normalizeArabicText(p.name)===rawCustNorm||
       Boolean(p.code&&normalizeArabicText(p.code)===rawCustNorm));
-    const confirmed=exact||confidentlyMatched(rankedCustomers);
+    // An exact, unique registered surname (e.g. الشنطي -> عبد العزيز الشنطي)
+    // is a provisional customer match, not proof for accounting posting.
+    const surnameMatch=exact?undefined:uniqueCustomerSurnameMatch(rawCustTrim,availableCustomers);
+    const confirmed=exact||confidentlyMatched(rankedCustomers)||surnameMatch;
     if(confirmed){
       const matched=availableCustomers.find(p=>p.id===confirmed.id);
       const parent=matched?.isSubCustomer&&matched.parentPartyId
