@@ -10,6 +10,7 @@ import {SyncService} from './sync-service.mjs';
 import {readReceiptAmendmentContext} from './receipt-amendment-context.mjs';
 import {ensurePermanentCashParties} from './permanent-cash-parties.mjs';
 import {revisePostedInvoice} from './invoice-revision-service.mjs';
+import {confirmInvoiceQuantities} from './invoice-quantity-confirmation.mjs';
 import {deletePostedPurchase} from './purchase-deletion-service.mjs';
 import {generateOfficialReportPdf,generateOfficialDocumentPdf} from './official-report-renderer.mjs';
 import {InvoiceQrPublicationService,prepareInvoiceQrTable} from './invoice-qr-publications.mjs';
@@ -928,6 +929,25 @@ const srv=http.createServer(async(req,res)=>{
       const request=await parseBody(req,16000);
       const receipt=await deletePostedPurchase(service,workspace,request,user.id,access);
       return json(res,200,{commandId:receipt.commandId,changes:safeEvent(filterEvents([{changes:receipt.changes}],access)[0],access).changes},cors);
+    }
+    // One-click confirmation for an already persisted, failed invoice
+    // quantity edit. The server refuses all unproved accounting history.
+    if(req.method==='POST' && url.pathname==='/api/v1/invoices/confirm-quantities'){
+      if(process.env.SYNC_ENABLE_INVOICE_REVISIONS==='0')
+        throw new InputError('INVOICE_REVISION_MAINTENANCE_MODE',503);
+      if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
+      const request=await parseBody(req,180000);
+      const result=await confirmInvoiceQuantities(service,workspace,request,user.id,access);
+      // Expose only the approved versioned invoice; never leak journal lines
+      // or unrelated party balances to staff without ledger privileges.
+      const authorized=safeSnapshot(filterSnapshot({records:[{
+        key:'invoices\u001f'+result.record.id,...result.record
+      }]},access),access).records[0];
+      if(!authorized)throw new InputError('CONFIRMED_QUANTITY_INVOICE_NOT_VISIBLE',403);
+      return json(res,200,{...result,record:{
+        entity:authorized.entity,id:authorized.id,
+        version:authorized.version,value:authorized.value
+      }},cors);
     }
     if(req.method==='POST' && url.pathname==='/api/v1/invoices/delete'){
       if(process.env.SYNC_ENABLE_INVOICE_REVISIONS==='0')throw new InputError('INVOICE_REVISION_MAINTENANCE_MODE',503);
