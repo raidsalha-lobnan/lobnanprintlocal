@@ -508,7 +508,6 @@ export const InvoicesView: React.FC<{ mode?: 'sales' | 'quotations' }> = ({mode=
         </section>
       )}
 
-      </div>
       {/* Only this table fills the remaining screen height. The footer never scrolls away. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xs" data-testid="sales-invoices-table-panel">
         <div ref={tableViewportRef} className="min-h-0 flex-1 overflow-x-auto overflow-y-hidden">
