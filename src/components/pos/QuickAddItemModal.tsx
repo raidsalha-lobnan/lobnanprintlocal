@@ -115,6 +115,7 @@ export const QuickAddItemModal: React.FC<QuickAddItemModalProps> = ({
           </div>
           <button
             onClick={onClose}
+            disabled={saving}
             className="text-purple-100 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -328,6 +329,7 @@ export const QuickAddItemModal: React.FC<QuickAddItemModalProps> = ({
             <button
               type="button"
               onClick={onClose}
+              disabled={saving}
               className="px-6 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl cursor-pointer transition text-xs sm:text-sm"
             >
               إلغاء
