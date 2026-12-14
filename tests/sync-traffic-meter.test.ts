@@ -33,13 +33,18 @@ test('explicit one-tab measurement counts reads, writes, failures and decoded JS
  assert.equal(result.active,true);
  assert.equal(result.elapsedMs,30_000);
  assert.deepEqual(result.totals,{
-  requests:5,successes:3,errors:2,
+  requests:5,readOnlyRequests:3,writeIntentRequests:2,unclassifiedRequests:0,
+  successes:3,errors:2,
   uploadedJsonBytes:492,downloadedJsonBytes:670,
   reportedHttpBodyBytes:0,responsesWithHttpBodyLength:0,gzipResponses:0
  });
  assert.equal(result.breakdown.head.requests,1);
  assert.equal(result.breakdown.pull.downloadedJsonBytes,240);
  assert.equal(result.breakdown.push.requests,2);
+ assert.equal(result.breakdown.push.writeIntentRequests,2);
+ assert.equal(result.breakdown.pull.readOnlyRequests,1);
+ assert.equal(result.totals.readOnlyRequests+result.totals.writeIntentRequests+
+   result.totals.unclassifiedRequests,result.totals.requests);
  assert.equal(result.breakdown.push.errors,1);
  assert.equal(result.breakdown.receiptCheck.errors,1);
  assert.equal(result.breakdown.bootstrap.requests,0);
@@ -117,6 +122,9 @@ test('real LocalHttpSyncTransport observes its EXISTING HEAD and PUSH requests o
   const sample=readSyncTrafficMeasurement(11_000);
   assert.deepEqual(paths,['/api/v1/head','/api/v1/push']);
   assert.equal(sample.totals.requests,2);
+  assert.equal(sample.totals.readOnlyRequests,1);
+  assert.equal(sample.totals.writeIntentRequests,1);
+  assert.equal(sample.totals.unclassifiedRequests,0);
   assert.equal(sample.breakdown.head.requests,1);
   assert.equal(sample.breakdown.push.requests,1);
   assert.equal(sample.totals.errors,0);
@@ -150,4 +158,22 @@ test('meter never invents compressed HTTP body size when header is absent or inv
  assert.equal(counts.responsesWithHttpBodyLength,0);
  assert.equal(counts.gzipResponses,0);
  stopSyncTrafficMeasurement(201);
+});
+
+test('meter never confuses unknown transport endpoints with confirmed PostgreSQL writes',()=>{
+ beginSyncTrafficMeasurement(10);
+ recordSyncTraffic({path:'auth/directory',status:200,
+  uploadedJsonBytes:0,downloadedJsonBytes:12});
+ recordSyncTraffic({path:'receipts/check',status:200,
+  uploadedJsonBytes:20,downloadedJsonBytes:25});
+ recordSyncTraffic({path:'push',status:409,
+  uploadedJsonBytes:90,downloadedJsonBytes:30});
+ const {totals}=readSyncTrafficMeasurement(100);
+ assert.equal(totals.requests,3);
+ assert.equal(totals.unclassifiedRequests,1);
+ assert.equal(totals.readOnlyRequests,1);
+ assert.equal(totals.writeIntentRequests,1);
+ assert.equal(totals.errors,1);
+ // An HTTP write attempt is not evidence of a successful SQL transaction.
+ stopSyncTrafficMeasurement();
 });
