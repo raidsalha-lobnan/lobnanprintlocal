@@ -36,6 +36,9 @@ export function normalizeWorkName(text:string):string{
     .replace(/[إأآ]/g,'ا').replace(/[ى]/g,'ي')
     .replace(/[ة]/g,'ه').replace(/[ؤ]/g,'و').replace(/[ئ]/g,'ي')
     .replace(/[^\p{L}\p{N}\s]/gu,' ')
+    // A4/أي فور/اي 4 are the same paper size, including Arabic numerals.
+    .replace(/(^|\s)اي\s*(?:فور|4)(?=\s|$)/g,'$1a4')
+    .replace(/(^|\s)a\s+4(?=\s|$)/g,'$1a4')
     .replace(/\s+/g,' ').trim();
 }
 const wordSet=(s:string)=>new Set(s.split(' ').filter(Boolean));
@@ -79,6 +82,23 @@ export function rankWorkNameCandidates(
   }).filter(x=>x.score>=0.45)
     .sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id))
     .slice(0,limit);
+}
+/**
+ * A shortened family name may identify an existing customer only when it is
+ * the complete final surname token of exactly one registered customer.
+ * Never guess from a common given name, fragments or duplicated surnames.
+ * The resulting draft still needs operator review before financial posting.
+ */
+export function uniqueCustomerSurnameMatch(
+  sourceName:string,catalog:ReadonlyArray<NameCandidate>
+):NameCandidate|undefined{
+  const normalized=normalizeWorkName(sourceName);
+  if(!/^ال[\p{L}]{3,}$/u.test(normalized))return;
+  const matches=catalog.filter(candidate=>{
+    const words=normalizeWorkName(candidate.name).split(' ').filter(Boolean);
+    return words.length>=2&&words[words.length-1]===normalized;
+  });
+  return matches.length===1?matches[0]:undefined;
 }
 /** Only uniquely strong matches may set a registered catalog/customer ID. */
 export function confidentlyMatched<T extends RankedNameCandidate>(options:ReadonlyArray<T>):T|undefined{
