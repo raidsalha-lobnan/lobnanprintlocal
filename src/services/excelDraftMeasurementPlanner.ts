@@ -41,8 +41,10 @@ export function planExcelDraftMeasurements(
       hasDimensions:false,dimensionsExpanded:true,
       measurementNeedsConfirmation:true,measurementsConfirmed:false};
   }
-  const explicitCm=/(?:سم|سنتيمتر|سنتي\s*متر|\bcm\b)/i.test(source);
-  const explicitMetre=/(?:\bmeters?\b|\bmetres?\b|\bمتر(?:\s|$)|\bm\b)/i.test(source);
+  // Unicode word boundaries: /\\b/ is ASCII-oriented and would not
+  // distinguish Arabic «اسم» from the standalone centimetre unit «سم».
+  const explicitCm=/(?:^|[^\p{L}])(?:سم|سنتيمتر|سنتي\s*متر|cm)(?!\p{L})/iu.test(source);
+  const explicitMetre=/(?:^|[^\p{L}])(?:متر|meters?|metres?|m)(?!\p{L})/iu.test(source);
   const trusted=explicitCm||explicitMetre;
   const factor=explicitMetre&&!explicitCm?1:0.01;
   const l=round3(length*factor),w=round3(width*factor);
