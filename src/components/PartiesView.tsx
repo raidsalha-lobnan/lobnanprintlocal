@@ -354,21 +354,27 @@ export const PartiesView: React.FC = () => {
     }
   };
 
-  const handleDeleteParty = (id: string, partyName: string) => {
-    const party = parties.find(p => p.id === id);
-    if (!party || isCashCustomerParty(party)) return;
-    if (invoices.some(inv => inv.customerId === id || inv.subCustomerId === id ||
-      (inv as typeof inv & {counterpartyId?:string}).counterpartyId === id)) {
-      setToastMsg({text:'لا يمكن حذف عميل له فواتير بيع مرتبطة به. يمكنك تعديل بياناته فقط.',type:'error'});
+  const partyDeleteInFlightRef=React.useRef(false);
+  const handleDeleteParty=async(id:string,partyName:string)=>{
+    if(partyDeleteInFlightRef.current)return;
+    const party=parties.find(p=>p.id===id);
+    if(!party||isCashCustomerParty(party))return;
+    if(invoices.some(inv=>inv.customerId===id||inv.subCustomerId===id||
+      (inv as typeof inv & {counterpartyId?:string}).counterpartyId===id)){
+      setToastMsg({text:'لا يمكن حذف عميل له فواتير مرتبطة به.',type:'error'});
       return;
     }
-    if (window.confirm(`هل تريد حذف العميل "${partyName}"؟ سيتم التحقق من عدم وجود أي ارتباط محاسبي.`)) {
-      const result = deleteParty(id);
+    if(!window.confirm('هل تريد حذف العميل "'+partyName+'". ستتم حماية الأرصدة والمراجع المحاسبية.'))return;
+    partyDeleteInFlightRef.current=true;
+    try{
+      const result=await deleteParty(id);
       setToastMsg({
         type:result.success?'success':'error',
-        text:result.success?'تم حذف العميل غير المرتبط بأي حركات.':result.message||'تعذر حذف العميل.'
+        text:result.message||'تعذر حفظ طلب الحذف.'
       });
-    }
+    }catch(error){
+      setToastMsg({type:'error',text:'تعذر حفظ طلب الحذف محليًا. '+String(error)});
+    }finally{partyDeleteInFlightRef.current=false;}
   };
 
   // The customer directory only selects an existing official document route.
