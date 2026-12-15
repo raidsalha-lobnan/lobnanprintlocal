@@ -15,6 +15,9 @@ on:
       - 'src/sync-next/repository.ts'
       - 'src/sync-next/localDb.ts'
       - 'tests/local-outbox-order-durable.test.ts'
+      - 'tests/manual-journal-ledger-readiness.test.ts'
+      - 'src/sync-next/manualJournalLedgerReadiness.ts'
+      - 'local-server/manual-journal-ledger-readiness.mjs'
       - 'src/context/AccountingContext.tsx'
       - 'tests/business-command-bus*.test.ts'
       - 'tests/central-financial-operations.test.ts'
@@ -103,6 +106,7 @@ jobs:
           tests/central-data-source-runtime.test.ts
           tests/local-repository-writer.test.ts
           tests/local-outbox-order-durable.test.ts
+          tests/manual-journal-ledger-readiness.test.ts
           tests/all-entity-durable-sync.test.ts
           tests/accountingContextProviderContract.test.ts
           tests/employee-durable-central-operations.test.ts

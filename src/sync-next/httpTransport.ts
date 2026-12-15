@@ -2,6 +2,7 @@ import {VersionConflict, PermanentSyncError, type ServerCursor, type ServerEvent
 import type {Invoice} from '../types';
 import {verifyPosEditReceipt} from '../utils/posEditReceiptVerification';
 import type {SyncTransport} from './coordinator';
+import type {ManualJournalLedgerReadinessReport} from './manualJournalLedgerReadiness';
 import type {SettingsReceiptProof,VerifiedSettingsReceipt} from './settingsPatch';
 import {secureLoginEnabled,getCurrentSessionToken,authHeaders} from '../services/secureAuth';
 import {fetchWithSyncDeadline,deadlineForSyncPath} from './requestDeadline';
@@ -380,6 +381,13 @@ export class LocalHttpSyncTransport implements SyncTransport {
     }
     return data;
   }
+  /** Admin-only counts. One explicit HTTP read, not a full sync bootstrap. */
+  async fetchManualJournalLedgerReadiness():Promise<ManualJournalLedgerReadinessReport>{
+    return this.request<ManualJournalLedgerReadinessReport>(
+      'admin/manual-journal-ledger-readiness?workspace='+encodeURIComponent(this.workspaceId)
+    );
+  }
+
   async fetchAuthoritativeBootstrap():Promise<{records:StoredRecord[];cursor:ServerCursor}> {
     return this.request(`bootstrap?workspace=${encodeURIComponent(this.workspaceId)}`);
   }
