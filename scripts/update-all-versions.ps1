@@ -27,7 +27,6 @@ npm.cmd run prepare:tax-font
 Assert-Exit 'FONT_PREPARATION_FAILED'
 $env:VITE_SYNC_LOGIN_MODE='users'
 $env:VITE_SYNC_BACKEND='local-postgres'
-$env:VITE_PUBLIC_SYNC_API_URL='https://lobnan-api.shares.zrok.io'
 & node.exe '.\node_modules\vite\bin\vite.js' build
 Assert-Exit 'FRONTEND_BUILD_FAILED'
 & node.exe '.\local-server\build-report-runtime.mjs'
