@@ -1,4 +1,5 @@
 import {pathToFileURL} from 'node:url';
+import {assessInvoiceCardProjection} from './invoice-card-projection-readonly.mjs';
 
 /**
  * One immutable production snapshot. The result contains only boolean/count
@@ -201,6 +202,34 @@ export async function auditInvoicePartyHistoryReadOnly(pool,workspace,invoiceNum
    const report=summarizeInvoicePartyHistory({
      invoiceRow,partyRow:parties[0],journals,revisionRequests,events,
      allCustomers,arAccounts,vouchers,voucherJournals
+   });
+   // A separate candidate-only customer projection. It cannot authorize
+   // an adjustment: unknown legacy documents and card-only updates still
+   // require human accounting review.
+   const ownedInvoices=(await client.query(
+     "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='invoices' AND value->>'customerId'=$2 AND value IS NOT NULL",
+     [workspace,pid])).rows;
+   const ownedIds=ownedInvoices.map(x=>x.record_id);
+   const ownedJournals=ownedIds.length?(await client.query(
+     "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=ANY($2::text[]) AND value IS NOT NULL",
+     [workspace,ownedIds])).rows:[];
+   const allPartyVouchers=(await client.query(
+     "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND value IS NOT NULL AND (value->>'partyId'=$2 OR value->>'subCustomerId'=$2 OR value->>'referenceInvoiceId'=ANY($3::text[]) OR value->>'relatedDocId'=ANY($3::text[]) OR value->>'invoiceId'=ANY($3::text[]) OR value->>'sourceInvoiceId'=ANY($3::text[]))",
+     [workspace,pid,ownedIds])).rows;
+   const voucherIds=allPartyVouchers.map(x=>x.record_id);
+   const childPartyCount=Number((await client.query(
+     "SELECT count(*)::int AS n FROM sync_records WHERE workspace=$1 AND entity='parties' AND value IS NOT NULL AND value->>'_deleted' IS DISTINCT FROM 'true' AND value->>'deletedAt' IS NULL AND (value->>'parentPartyId'=$2 OR value->>'parentCustomerId'=$2)",
+     [workspace,pid])).rows[0]?.n??0);
+   const otherDocumentCount=Number((await client.query(
+     "SELECT count(*)::int AS n FROM sync_records WHERE workspace=$1 AND entity=ANY($2::text[]) AND value IS NOT NULL AND value->>'_deleted' IS DISTINCT FROM 'true' AND (value->>'partyId'=$3 OR value->>'customerId'=$3 OR value->>'counterpartyId'=$3 OR value->>'supplierId'=$3 OR value->>'invoiceId'=ANY($4::text[]) OR value->>'referenceInvoiceId'=ANY($4::text[]) OR value->>'relatedDocId'=ANY($4::text[]) OR value->>'sourceInvoiceId'=ANY($4::text[]) OR value->>'associatedInvoiceId'=ANY($4::text[]))",
+     [workspace,['salesReturns','purchaseReturns','purchases','debtClearings','printOrders','treasuryTransactions','cheques'],pid,ownedIds])).rows[0]?.n??0);
+   const directPartyJournalCount=Number((await client.query(
+     "SELECT count(*)::int AS n FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value IS NOT NULL AND value->>'_deleted' IS DISTINCT FROM 'true' AND (value->>'referenceId'=$2 OR value->>'counterpartyId'=$2 OR EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(value->'lines')='array' THEN value->'lines' ELSE '[]'::jsonb END) line WHERE line->>'accountCode'='1201' AND line->>'counterpartyId'=$2)) AND COALESCE(value->>'referenceId','')<>ALL($3::text[]) AND COALESCE(value->>'referenceId','')<>ALL($4::text[])",
+     [workspace,pid,ownedIds,voucherIds])).rows[0]?.n??0);
+   report.customerCardProjection=assessInvoiceCardProjection({
+     invoiceRow,partyRow:parties[0],ownedInvoices,ownedJournals,
+     vouchers:allPartyVouchers,childPartyCount,otherDocumentCount,
+     directPartyJournalCount
    });
    await client.query('COMMIT');begun=false;
    return report;
