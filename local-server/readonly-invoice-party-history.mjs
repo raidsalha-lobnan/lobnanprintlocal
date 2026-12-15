@@ -1,5 +1,6 @@
 import {pathToFileURL} from 'node:url';
 import {assessInvoiceCardProjection} from './invoice-card-projection-readonly.mjs';
+import {classifyExcludedCustomerSources} from './readonly-excluded-customer-sources.mjs';
 
 /**
  * One immutable production snapshot. The result contains only boolean/count
@@ -230,6 +231,28 @@ export async function auditInvoicePartyHistoryReadOnly(pool,workspace,invoiceNum
      invoiceRow,partyRow:parties[0],ownedInvoices,ownedJournals,
      vouchers:allPartyVouchers,childPartyCount,otherDocumentCount,
      directPartyJournalCount
+   });
+   const otherDocuments=(await client.query(
+     "SELECT entity,record_id,value FROM sync_records WHERE workspace=$1 AND entity=ANY($2::text[]) AND value IS NOT NULL AND value->>'_deleted' IS DISTINCT FROM 'true' AND (value->>'partyId'=$3 OR value->>'customerId'=$3 OR value->>'counterpartyId'=$3 OR value->>'supplierId'=$3 OR value->>'invoiceId'=ANY($4::text[]) OR value->>'referenceInvoiceId'=ANY($4::text[]) OR value->>'relatedDocId'=ANY($4::text[]) OR value->>'sourceInvoiceId'=ANY($4::text[]) OR value->>'associatedInvoiceId'=ANY($4::text[]))",
+     [workspace,['salesReturns','purchaseReturns','purchases','debtClearings','printOrders','treasuryTransactions','cheques'],pid,ownedIds])).rows;
+   const directPartyJournals=(await client.query(
+     "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value IS NOT NULL AND value->>'_deleted' IS DISTINCT FROM 'true' AND (value->>'referenceId'=$2 OR value->>'counterpartyId'=$2 OR EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(value->'lines')='array' THEN value->'lines' ELSE '[]'::jsonb END) line WHERE line->>'accountCode'='1201' AND line->>'counterpartyId'=$2)) AND COALESCE(value->>'referenceId','')<>ALL($3::text[]) AND COALESCE(value->>'referenceId','')<>ALL($4::text[])",
+     [workspace,pid,ownedIds,voucherIds])).rows;
+   if(otherDocuments.length!==otherDocumentCount||
+      directPartyJournals.length!==directPartyJournalCount)
+      throw Error('AUDIT_EXCLUDED_SOURCE_COUNT_CHANGED_IN_READONLY_SNAPSHOT');
+   const otherDocIds=otherDocuments.map(x=>x.record_id);
+   const documentJournals=otherDocIds.length?(await client.query(
+     "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=ANY($2::text[]) AND value IS NOT NULL",
+     [workspace,otherDocIds])).rows:[];
+   const p=parties[0].value;
+   const rawOpening=Number(p.openingBalance??p.initialBalance??0);
+   const signedOpening=Number.isFinite(rawOpening)?
+      (rawOpening<0?rawOpening:p.openingBalanceType==='credit'?-rawOpening:rawOpening):null;
+   report.excludedCustomerSources=classifyExcludedCustomerSources({
+     partyId:pid,ownedInvoiceIds:ownedIds,
+     targetInvoiceAmount:invoiceRow.value.baseTotalAmount??invoiceRow.value.totalAmount,
+     signedOpening,otherDocuments,directPartyJournals,documentJournals
    });
    await client.query('COMMIT');begun=false;
    return report;

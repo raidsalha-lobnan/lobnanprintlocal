@@ -124,6 +124,8 @@ test('driver uses one repeatable read-only snapshot and only SELECT queries',asy
      if(sql.startsWith('BEGIN'))return {rows:[]};
      if(sql.startsWith('COMMIT'))return {rows:[]};
      if(sql.includes('count(*)::int AS n'))return {rows:[{n:0}]};
+     if(sql.includes('SELECT entity,record_id,value FROM sync_records'))return {rows:[]};
+     if(sql.includes("AND COALESCE(value->>'referenceId'"))return {rows:[]};
      if(sql.includes("entity='invoices'"))return {rows:[invoiceRow]};
      if(sql.includes("entity='parties' AND record_id"))return {rows:[partyRow]};
      if(sql.includes("entity='vouchers'"))return {rows:[]};
