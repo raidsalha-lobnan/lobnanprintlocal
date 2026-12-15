@@ -1,12 +1,12 @@
 import type {SystemUser} from '../types';
 import {fetchWithSyncDeadline} from '../sync-next/requestDeadline';
+import activeServer from '../../config/active-server.json';
 
 const STORED_LOGIN_KEY='lobnan_offline_encrypted_login_v1';
 export const AUTH_TOKEN_KEY='lobnan_postgres_user_session';
 const TOKEN_EXPIRY_KEY='lobnan_postgres_user_session_expires';
 const SESSION_ACTOR_KEY='lobnan_postgres_session_actor_id';
 const SESSION_PROFILE_KEY='lobnan_postgres_session_profile_v1';
-const FALLBACK_API='https://lobnan-api.shares.zrok.io';
 const LOCAL_CREDENTIAL_MAX_AGE=30*24*60*60*1000;
 const encode=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes)));
 const decode=value=>Uint8Array.from(atob(value),c=>c.charCodeAt(0));
@@ -21,8 +21,9 @@ export function secureLoginEnabled():boolean {
   return import.meta.env?.VITE_SYNC_LOGIN_MODE==='users';
 }
 export function publicSyncApiUrl():string {
-  const configured=String(import.meta.env?.VITE_PUBLIC_SYNC_API_URL||'').trim();
-  const url=(configured||FALLBACK_API).replace(/\/+$/,'');
+  // The address is owned by one reviewed config file; screens and installers
+  // never choose independent backends or fallback to a second hostname.
+  const url=String(activeServer.apiOrigin||'');
   if(!/^https:\/\//.test(url))throw new Error('SECURE_SYNC_API_MUST_USE_HTTPS');
   return url;
 }
