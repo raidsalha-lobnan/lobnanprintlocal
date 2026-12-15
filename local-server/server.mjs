@@ -50,6 +50,7 @@ import {adminDirectoryCommand} from './admin-directory.mjs';
 import {auditLegacyInvoicesReadOnly} from './legacy-invoice-reconciliation.mjs';
 import {auditInvoiceRevisionCaseReadOnly} from './invoice-revision-case-audit.mjs';
 import {runWorkspaceReadOnlyAudit} from './operational-health-audit.mjs';
+import {readSubledgerAuditCountsReadOnly} from './subledger-audit-counts.mjs';
 import {DriveStorage,readAttachmentBody,prepareAttachmentTable,recordUploadedAttachment,findUploadedAttachment,startBackupScheduler,safeName,safeMime} from './drive-storage.mjs';
 import {RcloneDriveStorage,useRcloneDrive} from './rclone-drive-storage.mjs';
 import {RcloneOwnerWebOAuth} from './rclone-owner-web-oauth.mjs';
@@ -667,6 +668,11 @@ const srv=http.createServer(async(req,res)=>{
       if(!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
       const report=await runWorkspaceReadOnlyAudit(pool,workspace);
       return json(res,200,report,cors);
+    }
+    if(STRICT_AUTH&&req.method==='GET'&&url.pathname==='/api/v1/admin/subledger-audit-counts'){
+      if(!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
+      // One user-initiated read-only audit; response contains counts, never records.
+      return json(res,200,await readSubledgerAuditCountsReadOnly(pool,workspace),cors);
     }
     if(STRICT_AUTH&&req.method==='GET'&&url.pathname==='/api/v1/admin/central-financial-readiness'){
       if(!access?.admin)throw new InputError('ADMIN_REQUIRED',403);

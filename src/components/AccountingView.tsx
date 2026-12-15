@@ -4,6 +4,7 @@ import {bookMoney,makeTrialBalance} from '../utils/accountingBooks';
 import {isManualJournalAccountEligible} from '../sync-next/manualJournalPosting.mjs';
 import type {ManualJournalQueueAudit} from '../sync-next/manualJournalQueueAudit';
 import {describeManualJournalLedgerReadiness, type ManualJournalLedgerReadinessReport} from '../sync-next/manualJournalLedgerReadiness';
+import type {SubledgerAuditCountReport} from '../sync-next/subledgerAuditCounts';
 import { DateInput } from '../components/common/DateInput';
 import { useAccounting } from '../context/AccountingContext';
 import { Account, AccountType, JournalEntry } from '../types';
@@ -106,6 +107,28 @@ export const AccountingView: React.FC = () => {
     }finally{
       ledgerAuditInFlight.current=false;
       setManualLedgerAuditing(false);
+    }
+  };
+
+  const [subledgerReport,setSubledgerReport]=useState<SubledgerAuditCountReport|null>(null);
+  const [subledgerError,setSubledgerError]=useState('');
+  const [subledgerAuditing,setSubledgerAuditing]=useState(false);
+  const subledgerAuditInFlight=React.useRef(false);
+  const inspectSubledger=async()=>{
+    if(subledgerAuditInFlight.current)return;
+    subledgerAuditInFlight.current=true;
+    setSubledgerAuditing(true);
+    setSubledgerError('');
+    try{
+      if(!unifiedRepository)throw Error('قاعدة الجهاز غير جاهزة.');
+      const result=await unifiedRepository.inspectPostgresSubledgerCountsReadOnly();
+      setSubledgerReport(result);
+    }catch(error){
+      setSubledgerReport(null);
+      setSubledgerError('تعذر فحص الدفاتر الفرعية (يتطلب صلاحية المدير): '+String(error));
+    }finally{
+      subledgerAuditInFlight.current=false;
+      setSubledgerAuditing(false);
     }
   };
 
@@ -294,6 +317,12 @@ export const AccountingView: React.FC = () => {
             >
               {manualLedgerAuditing?'جارٍ تدقيق الأستاذ...':'مطابقة أستاذ PostgreSQL (قراءة فقط)'}
             </button>
+            <button type="button" onClick={inspectSubledger}
+              disabled={subledgerAuditing}
+              title="فحص أولي لملاحظات ربط الدفاتر الفرعية؛ قراءة فقط دون أسماء أو مبالغ"
+              className="px-3 py-1.5 text-xs rounded-md border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+              {subledgerAuditing?'جارٍ فحص الدفاتر الفرعية...':'فحص ترابط الدفاتر الفرعية (قراءة فقط)'}
+            </button>
           <button
             onClick={() => setShowNewEntryModal(true)}
             disabled={manualEntryAccounts.length===0}
@@ -374,6 +403,45 @@ export const AccountingView: React.FC = () => {
       )}
       {activeTab==='journal'&&manualLedgerError&&(
         <div className="text-xs text-rose-700" role="alert">{manualLedgerError}</div>
+      )}
+
+      {activeTab==='journal'&&subledgerReport&&(
+        <div className="border border-slate-200 rounded-md p-3 text-xs text-slate-700" role="status">
+          <strong>فحص أولي لترابط الدفاتر الفرعية على PostgreSQL — قراءة فقط:</strong>
+          {' '}سجلات حسابات: {subledgerReport.counts.accounts}،
+          عملاء وموردون: {subledgerReport.counts.parties}،
+          قيود يومية: {subledgerReport.counts.journalEntries}،
+          فواتير: {subledgerReport.counts.invoices}،
+          سندات: {subledgerReport.counts.vouchers}،
+          خزائن: {subledgerReport.counts.treasuries}،
+          أصناف: {subledgerReport.counts.inventory}،
+          حركات مخزون: {subledgerReport.counts.stockMovements}.
+          <div className="mt-1">
+            ملاحظات العلاقات المالية: {subledgerReport.counts.financialChainFindings}،
+            عالية الأهمية: {subledgerReport.counts.highFinancialFindings}،
+            تحتاج مراجعة: {subledgerReport.counts.reviewFinancialFindings}،
+            ملاحظات التشغيل الإضافية: {subledgerReport.counts.operationalFindings}.
+          </div>
+          <div className="mt-1">
+            <strong>توزيع الملاحظات حسب مصدر السجل:</strong>
+            {' '}الحسابات: {subledgerReport.counts.findingsByEntity.accounts}،
+            العملاء والموردون: {subledgerReport.counts.findingsByEntity.parties}،
+            السندات: {subledgerReport.counts.findingsByEntity.vouchers}،
+            الخزائن: {subledgerReport.counts.findingsByEntity.treasuries}،
+            الأصناف وحركات المخزون: {subledgerReport.counts.findingsByEntity.inventory+subledgerReport.counts.findingsByEntity.stockMovements}،
+            الفواتير والمشتريات: {subledgerReport.counts.findingsByEntity.invoices+subledgerReport.counts.findingsByEntity.purchases}،
+            المصروفات والرواتب: {subledgerReport.counts.findingsByEntity.expenses+subledgerReport.counts.findingsByEntity.payrollSheets}،
+            أخرى: {subledgerReport.counts.findingsByEntity.other}.
+          </div>
+          <div className="mt-1 text-slate-500">
+            هذه أعداد ملاحظات التدقيق الحالية وليست شهادة مطابقة لكل رصيد أو حركة،
+            وقد توجد حالات تاريخية لا تغطيها القواعد الحالية. لا تغيّر أرصدة أو قيودًا.
+            PR #198 غير معتمد للإنتاج بمجرد هذه النتائج، ولو كانت كل الأعداد صفرًا.
+          </div>
+        </div>
+      )}
+      {activeTab==='journal'&&subledgerError&&(
+        <div className="text-xs text-rose-700" role="alert">{subledgerError}</div>
       )}
 
       {activeTab === 'journal' && <AccountingBooksPanels mode="journal" entries={journalEntries} accounts={accounts} currency={settings.currency} selectedAccount={selectedLedgerAccount} onAccount={setSelectedLedgerAccount} />}
