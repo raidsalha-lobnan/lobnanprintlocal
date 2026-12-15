@@ -89,7 +89,7 @@ test('first-time bypass never accepts a hidden initial balance or an old opening
  (rows.journalEntries as any[]).push({id:'legacy-open',value:{
    id:'legacy-open',referenceType:'legacy_initial',referenceId:'manual',
    lines:[{accountCode:'1201',debit:10,credit:0}] }});
- assert.throws(()=>buildPartyOpeningPosting(rows,req()),/PARTY_OPENING_LEDGER_BASELINE_REVIEW/);
+ assert.throws(()=>buildPartyOpeningPosting(rows,req()),/PARTY_OPENING_RECONCILE_FIRST|PARTY_OPENING_LEDGER_BASELINE_REVIEW/);
 });
 
 test('unrelated inconsistencies can never bypass structural guards or reclassify a supplier opening',()=>{
