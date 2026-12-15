@@ -1,6 +1,6 @@
 import {EntitySelect} from './common/EntitySelect';
 import {customerSpecialPriceMap} from '../utils/customerItemPricing';
-import {parsePartyMoneyInput,describePartySaveFailure} from '../utils/partyProfileSaveFeedback';
+import {parsePartyMoneyInput,describePartySaveFailure,partySaveFailureCode} from '../utils/partyProfileSaveFeedback';
 import {diagnosePartyOpeningCorrection,type PartyOpeningDiagnosis} from '../sync-next/partyOpeningDiagnosis';
 import {signedPartyOpening} from '../sync-next/partyOpeningPosting';
 import React, { useMemo, useState, useEffect } from 'react';
@@ -270,7 +270,7 @@ export const PartiesView: React.FC = () => {
     return()=>{generation++;off()};
   },[unifiedRepository,currentUser?.id]);
 
-  const handleDiagnoseOpening=async()=>{
+  const handleDiagnoseOpening=async(preserveOriginalError=false)=>{
     if(!editingPartyId||!unifiedRepository||isOpeningDiagnosing)return;
     setIsOpeningDiagnosing(true);
     try{
@@ -288,7 +288,8 @@ export const PartiesView: React.FC = () => {
         rows,editingPartyId,requested,openingBalanceType,sourceDate,new Date().toISOString()));
     }catch(error){
       setOpeningDiagnosis(null);
-      setToastMsg({type:'error',text:describePartySaveFailure(error)});
+      // Automatic diagnosis must never overwrite the actual save error.
+      if(!preserveOriginalError)setToastMsg({type:'error',text:describePartySaveFailure(error)});
     }finally{setIsOpeningDiagnosing(false)}
   };
 
@@ -426,6 +427,11 @@ export const PartiesView: React.FC = () => {
         text: describePartySaveFailure(err),
         type: 'error'
       });
+      // A known accounting rejection triggers an automatic READ-ONLY preview
+      // so its source can be compared without clicking through other screens.
+      if(editingPartyId&&partySaveFailureCode(err)?.startsWith('PARTY_OPENING_')){
+        void handleDiagnoseOpening(true);
+      }
     } finally {
       partySaveInFlightRef.current=false;
       setIsPartySaving(false);
@@ -876,7 +882,11 @@ export const PartiesView: React.FC = () => {
             {openingDiagnosis && (
               <div data-testid="party-opening-diagnosis" role="region" aria-label="فحص الرصيد الافتتاحي قراءة فقط"
                 className="mb-2 max-h-[31vh] shrink-0 overflow-y-auto rounded-lg border border-amber-300 bg-amber-50 p-2 text-[12px] font-semibold text-slate-800">
-                <div className="font-black">نتيجة فحص الرصيد الافتتاحي (قراءة فقط — دون أي ترحيل)</div>
+                <div className="font-black">نتيجة فحص الرصيد الافتتاحي المحلي (قراءة فقط — دون أي ترحيل)</div>
+                <div className="my-1 rounded border border-amber-400 bg-white p-1 font-mono text-[12px] font-black" dir="ltr">
+                  {openingDiagnosis.code}
+                </div>
+                <p className="text-amber-950">هذا رمز فحص النسخة المحلية، وقد يختلف عن رمز رفض الخادم الظاهر في التنبيه الأحمر.</p>
                 <p className={openingDiagnosis.canPost?'text-emerald-800':'text-rose-800'}>
                   {openingDiagnosis.canPost
                     ? 'فحص الإدخال الجديد مكتمل مبدئيًا. الحفظ النهائي يحتاج تأكيدك وصلاحياتك ومطابقة النسخة على الخادم. لم يُعتمد أي قيد.'
@@ -908,7 +918,7 @@ export const PartiesView: React.FC = () => {
                   {' | '}فرق أرصدة الموردين مع حساب 2101: {openingDiagnosis.supplierGap===null?'غير متاح':openingDiagnosis.supplierGap.toFixed(2)} ₪
                 </div>
                 <div>عدد السجلات المعلقة الظاهرة في الفحص: {openingDiagnosis.pendingRecords}</div>
-                <div className="font-mono text-[10px]">رمز سبب الرفض: {openingDiagnosis.code}</div>
+
                 <p className="text-amber-900">إذا ظهر فرق، تُراجع القيود المصدرية أولاً. لا تنشئ قيد موازنة أو فاتورة جديدة لمعالجة هذا الفرق.</p>
               </div>
             )}
