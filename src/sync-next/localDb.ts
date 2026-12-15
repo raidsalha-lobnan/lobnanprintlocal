@@ -259,6 +259,16 @@ export class LocalSyncDb {
       const queued = [...outbox].sort(
         (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)
       );
+      // IndexedDB write transactions serialize enqueues, but Date.now()
+      // has millisecond resolution. Two accepted commands in the same ms
+      // must NOT be reordered later by their random UUIDs. Advance this
+      // locally persisted timestamp within the existing atomic transaction.
+      const lastQueuedAt = queued.length ? queued[queued.length-1].createdAt : 0;
+      if(!Number.isSafeInteger(lastQueuedAt)||lastQueuedAt<0)
+        throw new Error('LOCAL_OUTBOX_TIMESTAMP_INVALID_REVIEW');
+      const nextCreatedAt=Math.max(Date.now(),lastQueuedAt+1);
+      if(!Number.isSafeInteger(nextCreatedAt))
+        throw new Error('LOCAL_OUTBOX_TIMESTAMP_OVERFLOW');
       const earlier = queued.find(c => c.id === commandId);
       if (earlier) {
         const prior = earlier.changes.map(({ expectedVersion, ...rest }) => rest);
@@ -344,7 +354,7 @@ export class LocalSyncDb {
         ...(atomicInvoiceId ? { atomicInvoiceId } : {}),
         changes: versioned,
         baseRecords: safeChanges.map(change=>bases.get(recordKey(change.entity,change.id))??null),
-        createdAt: Date.now(),
+        createdAt: nextCreatedAt,
         attempts: 0,
         retryAt: 0,
         status: 'pending'
