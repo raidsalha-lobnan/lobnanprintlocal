@@ -198,12 +198,31 @@ export function assessFinancialChains(data){
   if(n===null||n<=0||signed===null||v.currency!=='ILS'||Number(v.exchangeRate??1)!==1||cents(v.amount)!==n)continue;
   const legs=(treasuryMovements.get(iid)||[]).filter(({treasury,movement:m})=>val(treasury).accountCode===v.treasuryAccountCode&&m.id==='tt-'+command+suffix&&m.referenceType==='invoice'&&m.notes===group);
   const js=(journalsByReference.get(iid)||[]).filter(x=>val(x).referenceType==='invoice_correction'&&val(x).correctionGroupId===group&&val(x).correctionKind==='financial'&&val(x).approvedRevision===true&&val(x).internalCorrection===true);
-  if(legs.length!==1||js.length!==1)continue;
+  // A cross-party revision may have TWO authorized financial journals:
+  // the debtor transfer and the settlement. The transfer is not a second
+  // receipt. Require exact identities, debtor sides and party ownership.
+  const settlements=js.filter(x=>!val(x).counterpartyTransfer);
+  const transfers=js.filter(x=>!!val(x).counterpartyTransfer);
+  if(legs.length!==1||settlements.length!==1||transfers.length>1)continue;
+  if(transfers.length){
+   const transfer=transfers[0],meta=val(transfer).counterpartyTransfer;
+   const debtorCodes={customer:'1201',supplier:'2101',employee:'1104'};
+   const from=debtorCodes[meta?.fromType],to=debtorCodes[meta?.toType],nTransfer=cents(meta?.outstandingTransferred);
+   const transferLines=lines(transfer);
+   if(id(transfer)!=='je-'+command+'-counterparty'||
+      id(settlements[0])!=='je-'+command+'-financial'||
+      !from||!to||from===to||nTransfer===null||nTransfer<=0||
+      !meta?.fromId||!meta?.toId||v.partyId!==meta.toId||
+      v.partyType!==meta.toType||v.accountCode!==to||
+      transferLines.length!==2||
+      transferLines.filter(l=>l.accountCode===to&&cents(l.debit??0)===nTransfer&&cents(l.credit??0)===0).length!==1||
+      transferLines.filter(l=>l.accountCode===from&&cents(l.debit??0)===0&&cents(l.credit??0)===nTransfer).length!==1)continue;
+  }
   const {treasury,movement:m}=legs[0],code=val(treasury).type==='cash_box'?'1101':'1102';
   if(m.type!==(signed>0?'deposit':'withdrawal')||cents(m.amount)!==n||Math.abs(cents(m.baseAmount))!==n||m.currency!=='ILS')continue;
   const siblings=vouchers.filter(x=>val(x).relatedDocType==='invoice_revision'&&val(x).relatedDocId===iid&&id(x).startsWith('vch-revision-'+command+'-')&&val(x).treasuryAccountCode===v.treasuryAccountCode);
   if(siblings.length!==1)continue;
-  const ledger=lines(js[0]).filter(l=>l.accountCode===code).reduce((a,l)=>a+(cents(l.debit??0)||0)-(cents(l.credit??0)||0),0);
+  const ledger=lines(settlements[0]).filter(l=>l.accountCode===code).reduce((a,l)=>a+(cents(l.debit??0)||0)-(cents(l.credit??0)||0),0);
   if(ledger===signed)embedded.add(vid);
  }
  for(const vrow of vouchers){
