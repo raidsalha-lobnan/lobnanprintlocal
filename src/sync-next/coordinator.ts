@@ -125,7 +125,9 @@ export class SyncCoordinator {
       if (typeof localStorage !== 'undefined' && localStorage.getItem(import.meta.env.VITE_SYNC_BACKEND === 'local-postgres' ? 'lobnan_postgres_reconciliation_required' : 'lobnan_sync_reconciliation_required') === 'true') {
         return false;
       }
-      if (import.meta.env.VITE_SYNC_BACKEND === 'local-postgres') return true;
+      // Local-only is an explicit operator preference, not a side effect of
+      // navigator.onLine. Respect it even when the central source is PostgreSQL.
+      // No pending, rejected, or conflicted command is discarded.
       return typeof localStorage === 'undefined' ||
         localStorage.getItem('accounting_is_local_only_mode') !== 'true';
     } catch { return true; }
