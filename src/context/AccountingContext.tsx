@@ -5187,7 +5187,20 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if(updated.type!==undefined&&updated.type!==existing.type)throw Error('PARTY_TYPE_IMMUTABLE');
     const {type:_type,openingBalance,openingBalanceType,openingBalanceDate,...profile}=updated;
     const patch=profile as PartyProfilePatch;
-    const before=signedPartyOpening(existing),now=new Date().toISOString();
+    const now=new Date().toISOString();
+    // A deliberate "profile only" request must not depend on unrelated legacy
+    // opening journal reconciliation. It cannot change any opening/initial
+    // balance, customer balance, AR/AP or journal entry.
+    if(openingBalance===undefined && openingBalanceType===undefined && openingBalanceDate===undefined){
+      const changes=partyProfileChanges(existing,patch,
+        rows.inventory.map(x=>x.value as unknown as InventoryItem),now);
+      const expected=new Map<string,JsonObject|null>(changes.map((c:ProposedChange):[string,JsonObject|null]=>[
+        recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null
+      ]));
+      await queueCanonicalChanges(changes,undefined,undefined,expected);
+      return true;
+    }
+    const before=signedPartyOpening(existing);
     const amount=openingBalance??Math.abs(before)/100,side=openingBalanceType??existing.openingBalanceType??(existing.type==='supplier'?'credit':'debit');
     const sourceDate=before!==0?existing.openingBalanceDate!:openingBalanceDate||existing.openingBalanceDate||now.slice(0,10);
     const after=signedPartyOpening({...existing,openingBalance:amount,openingBalanceType:side,openingBalanceDate:sourceDate});
