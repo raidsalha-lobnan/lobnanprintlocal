@@ -171,3 +171,130 @@ export function verifyOneCaseCustomerCardCacheEvidence({
   approved:true
  };
 }
+
+
+/** The preview issues SELECTs only. Apply locks the workspace first and
+ * builds the SAME proof from the currently committed PostgreSQL records.
+ * A sync command then advances one party version and publishes one sync event.
+ */
+async function loadOneCase(client,workspace){
+ const invoiceRows=(await client.query(
+  "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='invoices' AND value->>'invoiceNumber'=$2 AND value IS NOT NULL",
+  [workspace,CASE.invoiceNumber])).rows;
+ if(invoiceRows.length!==1)fail('INVOICE_UNIQUE_REQUIRED');
+ const invoiceRow=invoiceRows[0],pid=invoiceRow.value?.customerId;
+ if(typeof pid!=='string'||!pid)fail('CUSTOMER_ID_UNAVAILABLE');
+ const partyRows=(await client.query(
+  "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='parties' AND record_id=$2",
+  [workspace,pid])).rows;
+ if(partyRows.length!==1)fail('PARTY_UNIQUE_REQUIRED');
+ const partyRow=partyRows[0];
+ const ownedInvoices=(await client.query(
+  "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='invoices' AND value->>'customerId'=$2 AND value IS NOT NULL",
+  [workspace,pid])).rows;
+ const invIds=ownedInvoices.map(x=>x.record_id);
+ const invoiceJournals=(await client.query(
+  "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=ANY($2::text[]) AND value IS NOT NULL",
+  [workspace,invIds])).rows;
+ const allVouchers=(await client.query(
+  "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND value IS NOT NULL AND (value->>'partyId'=$2 OR value->>'subCustomerId'=$2 OR value->>'referenceInvoiceId'=ANY($3::text[]) OR value->>'relatedDocId'=ANY($3::text[]) OR value->>'invoiceId'=ANY($3::text[]) OR value->>'sourceInvoiceId'=ANY($3::text[]))",
+  [workspace,pid,invIds])).rows;
+ const voucherIds=allVouchers.map(x=>x.record_id);
+ const otherDocuments=(await client.query(
+  "SELECT entity,record_id,value FROM sync_records WHERE workspace=$1 AND entity=ANY($2::text[]) AND value IS NOT NULL AND value->>'_deleted' IS DISTINCT FROM 'true' AND (value->>'partyId'=$3 OR value->>'customerId'=$3 OR value->>'counterpartyId'=$3 OR value->>'supplierId'=$3 OR value->>'invoiceId'=ANY($4::text[]) OR value->>'referenceInvoiceId'=ANY($4::text[]) OR value->>'relatedDocId'=ANY($4::text[]) OR value->>'sourceInvoiceId'=ANY($4::text[]) OR value->>'associatedInvoiceId'=ANY($4::text[]))",
+  [workspace,['salesReturns','purchaseReturns','purchases','debtClearings','printOrders','treasuryTransactions','cheques'],pid,invIds])).rows;
+ const extraJournals=(await client.query(
+  "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value IS NOT NULL AND value->>'_deleted' IS DISTINCT FROM 'true' AND (value->>'referenceId'=$2 OR value->>'counterpartyId'=$2 OR EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(value->'lines')='array' THEN value->'lines' ELSE '[]'::jsonb END) line WHERE line->>'accountCode'='1201' AND line->>'counterpartyId'=$2)) AND COALESCE(value->>'referenceId','')<>ALL($3::text[]) AND COALESCE(value->>'referenceId','')<>ALL($4::text[])",
+  [workspace,pid,invIds,voucherIds])).rows;
+ const invMarker=JSON.stringify([{entity:'invoices',id:invoiceRow.record_id}]);
+ const partyMarker=JSON.stringify([{entity:'parties',id:pid}]);
+ const events=(await client.query(
+  "SELECT sequence,changes FROM sync_events WHERE workspace=$1 AND (changes @> $2::jsonb OR changes @> $3::jsonb) ORDER BY sequence",
+  [workspace,invMarker,partyMarker])).rows;
+ const arAccounts=(await client.query(
+  "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='accounts' AND value->>'code'='1201'",
+  [workspace])).rows;
+ const allParties=(await client.query(
+  "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='parties' AND value IS NOT NULL",
+  [workspace])).rows;
+ return {
+  invoiceRow,partyRow,ownedInvoices,invoiceJournals,otherDocuments,
+  extraJournals,allVouchers,events,arAccounts,allParties
+ };
+}
+const status=(p,kind)=>({
+ status:kind,readOnly:kind==='PREVIEW',
+ invoiceNumber:CASE.invoiceNumber,
+ invoiceCount:p.invoiceCount,postedInvoiceTotal:CASE.invoiceNetCents/100,
+ signedOpening:CASE.openingCents/100,clearingAmount:CASE.clearanceCents/100,
+ currentCard:p.beforeCents/100,provenLedgerCard:p.afterCents/100,
+ cardOnlyDelta:p.adjustmentCents/100,
+ noInvoiceJournalTreasuryStockOrAccount1201Write:true,
+ localAdminApprovalRequired:kind==='PREVIEW'
+});
+
+export async function runOneCaseCustomerCardRepair(pool,{workspace='lobnan_main',apply=false}={}){
+ if(workspace!=='lobnan_main')fail('WORKSPACE_NOT_ALLOWED');
+ if(apply && (process.env.CARD_CORRECTION_APPROVAL!=='APPROVE-INV-00001178-540'||
+              process.env.CARD_CORRECTION_ALL_DEVICES_SYNCED!=='YES'))
+   fail('LOCAL_OPERATOR_APPROVAL_REQUIRED');
+ const service=new SyncService(pool);
+ if(!apply){
+  const client=await pool.connect();
+  try{
+   await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+   const proof=verifyOneCaseCustomerCardCacheEvidence(await loadOneCase(client,workspace));
+   await client.query('COMMIT');
+   return status(proof,'PREVIEW');
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e}
+  finally{client.release()}
+ }
+ return service.withTx(async client=>{
+  // Global workspace serialization prevents races with sales, receipts and
+  // offline clients arriving on the shared synchronization server.
+  const locked=(await client.query(
+   'SELECT next_sequence FROM sync_workspaces WHERE id=$1 FOR UPDATE',[workspace])).rows;
+  if(locked.length!==1)fail('WORKSPACE_NOT_FOUND');
+  const previous=(await client.query(
+   'SELECT receipt FROM sync_commands WHERE workspace=$1 AND command_id=$2',
+   [workspace,COMMAND_ID])).rows;
+  if(previous.length){
+   if(previous.length!==1)fail('DUPLICATE_RECONCILIATION_COMMAND');
+   const old=previous[0].receipt?.changes||[];
+   if(old.length!==1||old[0].entity!=='parties'||
+      minor(old[0].value?.balance)!==CASE.expectedCents||
+      old[0].value?.balanceReconciliations?.some?.(x=>x.id===COMMAND_ID)!==true)
+    fail('RECONCILIATION_RECEIPT_CONFLICT');
+   return {
+    status:'ALREADY_APPLIED',invoiceNumber:CASE.invoiceNumber,
+    balance:CASE.expectedCents/100,repeatWritePrevented:true
+   };
+  }
+  const data=await loadOneCase(client,workspace);
+  const p=verifyOneCaseCustomerCardCacheEvidence(data);
+  const now=new Date().toISOString();
+  const previousHistory=Array.isArray(data.partyRow.value.balanceReconciliations)
+   ?data.partyRow.value.balanceReconciliations:[];
+  const updated={...data.partyRow.value,balance:p.afterCents/100,
+   balanceReconciliations:[...previousHistory,{
+    id:COMMAND_ID,at:now,source:'VERIFIED_HISTORICAL_INVOICE_CARD_CACHE_LAG',
+    sourceInvoiceId:p.sourceInvoiceId,
+    previousBalance:p.beforeCents/100,correctedBalance:p.afterCents/100,
+    adjustment:p.adjustmentCents/100,invoiceCount:p.invoiceCount,
+    postedToGeneralLedger:false,originalDocumentsUnchanged:true,
+    noAdditionalJournal:true,operatorApproved:true
+   }]
+  };
+  const command={
+   id:COMMAND_ID,workspaceId:workspace,
+   changes:[{entity:'parties',id:p.partyId,expectedVersion:p.partyVersion,value:updated}]
+  };
+  const receipt=await service.pushInTx(workspace,command,null,client);
+  if(receipt.changes.length!==1||receipt.changes[0].entity!=='parties'||
+     receipt.changes[0].id!==p.partyId||
+     minor(receipt.changes[0].value?.balance)!==p.afterCents)
+    fail('UNEXPECTED_SYNC_CHANGES');
+  return {...status(p,'APPLIED'),syncEventPublished:true,
+   idempotencyKey:COMMAND_ID};
+ });
+}
