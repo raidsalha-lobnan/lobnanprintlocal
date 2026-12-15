@@ -28,7 +28,7 @@ const voucher=(id:string,partyId:string,amount:number,subCustomerId?:string)=>({
 } as PaymentVoucher);
 
 test('cash parent read-only reconciliation includes direct child receipt once, never repeats child invoices',()=>{
- const invoices=[invoice('i1','cash',100,'child'),invoice('i2','other',40,'foreign')];
+ const invoices=[invoice('INV-0000101','cash',100,'child'),invoice('INV-0000102','other',40,'foreign')];
  const vouchers=[
   voucher('v1','cash',20,'child'),
   voucher('v2','child',30),
@@ -54,7 +54,7 @@ test('cash parent read-only reconciliation includes direct child receipt once, n
 });
 
 test('no child voucher leaks into other parent or plain reconciliation',()=>{
- const invoices=[invoice('one','cash',50,'child')];
+ const invoices=[invoice('INV-0000103','cash',50,'child')];
  const vouchers=[voucher('child-receipt','child',10)];
  const index=indexedSubCustomers([parent,child,other,foreign],invoices);
  const cash=getPartyBalanceReconciliation(parent,invoices,vouchers,[],[],[],[],[],[],'all',index);
