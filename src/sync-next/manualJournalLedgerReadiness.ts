@@ -11,6 +11,11 @@ export interface ManualJournalLedgerReadinessReport {
     mismatchedEligibleAccounts:number;
     invalidBalanceAccounts:number;
     protectedAccounts:number;
+    protectedMatchedJournalNet:number;
+    protectedDifferentFromJournalNet:number;
+    protectedWithoutJournalEvidence:number;
+    protectedInvalidBalanceAccounts:number;
+    protectedDuplicateCodeRecords:number;
     duplicateAccountCodes:number;
     invalidAccountRecords:number;
     malformedJournalEntries:number;
