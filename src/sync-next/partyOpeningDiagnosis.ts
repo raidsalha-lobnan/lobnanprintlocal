@@ -66,7 +66,9 @@ export function diagnosePartyOpeningCorrection(
   let currentOpening:number|null=null,code='PARTY_OPENING_DIAGNOSIS_FAILED',canPost=false;
   try {
     if(!party)throw Error('PARTY_NOT_FOUND_BY_STABLE_ID');
-    currentOpening=money(cents(signedPartyOpening(party)/1));
+    // signedPartyOpening already returns minor currency units (agorot).
+    // Converting it through cents() again multiplies the display by 100.
+    currentOpening=money(signedPartyOpening(party));
     if(pendingRecords)throw Error('PARTY_OPENING_WAIT_FOR_SYNC');
     const now=at,date=at.slice(0,10);
     const request:OpeningRequest={
