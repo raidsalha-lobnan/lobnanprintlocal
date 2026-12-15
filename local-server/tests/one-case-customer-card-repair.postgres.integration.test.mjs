@@ -108,7 +108,7 @@ test('real PostgreSQL: one versioned card-only sync correction, immutable ledger
   const last=(await pool.query(
    'SELECT sequence,changes FROM sync_events WHERE workspace=$1 ORDER BY sequence DESC LIMIT 1',
    [workspace])).rows[0];
-  assert.equal(last.sequence,6);
+  assert.equal(Number(last.sequence),6);
   assert.equal(last.changes.length,1);
   assert.equal(last.changes[0].entity,'parties');
   assert.equal(last.changes[0].value.balance,5258);
