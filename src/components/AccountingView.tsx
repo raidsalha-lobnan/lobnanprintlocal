@@ -392,6 +392,7 @@ export const AccountingView: React.FC = () => {
           {' '}سجلات حسابات: {subledgerReport.counts.accounts}،
           عملاء وموردون: {subledgerReport.counts.parties}،
           قيود يومية: {subledgerReport.counts.journalEntries}،
+          فواتير محذوفة ثبتت سلامة عكس قيودها وحركاتها: {subledgerReport.counts.verifiedDeletedInvoices}،
           فواتير: {subledgerReport.counts.invoices}،
           سندات: {subledgerReport.counts.vouchers}،
           خزائن: {subledgerReport.counts.treasuries}،
