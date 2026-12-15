@@ -882,6 +882,12 @@ export const PartiesView: React.FC = () => {
                     ? 'نجح التحقق على النسخة المحلية الحالية، لكن لم يُعتمد أي تعديل أو قيد.'
                     : describePartySaveFailure(Error(openingDiagnosis.code))}
                 </p>
+                <div className="my-2 rounded border border-amber-200 bg-white p-2 font-mono">
+                  <div>الرصيد الافتتاحي المحفوظ في بيانات العميل المحلية: {openingDiagnosis.currentOpening===null?'غير قابل للتحقق':openingDiagnosis.currentOpening.toFixed(2)} ₪</div>
+                  <div>الرصيد الافتتاحي المطلوب تسجيله: {openingDiagnosis.requestedOpening.toFixed(2)} ₪</div>
+                  <div>الفرق المطلوب إثباته: {openingDiagnosis.currentOpening===null?'غير قابل للتحقق':(openingDiagnosis.requestedOpening-openingDiagnosis.currentOpening).toFixed(2)} ₪</div>
+                  <p className="font-sans text-amber-900">هذه مقارنة تشخيصية لا تُثبت أن الرصيد رُحّل في الأستاذ؛ يلزم التحقق من القيود المرتبطة به قبل اعتماد أي تصحيح.</p>
+                </div>
                 <div className="mt-1 grid grid-cols-1 md:grid-cols-2 gap-1 font-mono">
                   {openingDiagnosis.accountChecks.map(check=><div key={check.code} className="rounded border border-amber-200 bg-white p-1.5">
                     <b>حساب {check.code} — {check.code==='1201'?'ذمم العملاء':'ذمم الموردين'}</b>
