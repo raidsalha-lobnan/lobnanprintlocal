@@ -48,9 +48,13 @@ export function buildPartyOpeningPosting(rows:OpeningRows,r:OpeningRequest,newPa
  const net=(code:string)=>journals.flatMap(j=>j.lines||[]).filter(l=>l.accountCode===code).reduce((n,l)=>n+cents(l.debit??0)-cents(l.credit??0),0);
  const account=(code:string,type:string)=>{const a=ac.filter(x=>x.value.code===code);if(a.length!==1||a[0].value.type!==type)fail('PARTY_OPENING_LEDGER_MISSING:'+code);return a[0]};
  const ar=account('1201','asset'),ap=account('2101','liability');
- if(cents(ar.value.balance)!==net('1201')||cents(ap.value.balance)!==-net('2101'))fail('PARTY_OPENING_LEDGER_BASELINE_REVIEW');
+ // A manually entered correction for ONE party is an isolated, balanced delta.
+ // Historical account-vs-journal drift is preserved, never silently patched.
+ // Full reconciliation/new-account imports retain the strict global baseline.
+ if(r.kind!=='correct'&&(cents(ar.value.balance)!==net('1201')||cents(ap.value.balance)!==-net('2101')))fail('PARTY_OPENING_LEDGER_BASELINE_REVIEW');
  const equityRows=ac.filter(x=>x.value.code===OPENING_EQUITY_CODE);
- if(equityRows.length>1||equityRows.some(x=>x.value.type!=='equity'||x.value.name!==OPENING_EQUITY_NAME||cents(x.value.balance)!==-net(OPENING_EQUITY_CODE)))fail('PARTY_OPENING_EQUITY_CONFLICT');
+ if(equityRows.length>1||equityRows.some(x=>x.value.type!=='equity'||x.value.name!==OPENING_EQUITY_NAME||
+   r.kind!=='correct'&&cents(x.value.balance)!==-net(OPENING_EQUITY_CODE)))fail('PARTY_OPENING_EQUITY_CONFLICT');
  if(!equityRows.length&&((rows.accounts||[]).some(x=>x.id==='account-opening-equity-3190')||net(OPENING_EQUITY_CODE)!==0))fail('PARTY_OPENING_EQUITY_CONFLICT');
  const equity=equityRows[0]||{id:'account-opening-equity-3190',value:{code:OPENING_EQUITY_CODE,name:OPENING_EQUITY_NAME,type:'equity',balance:0,isSystem:true}};
  const jid='je-party-opening-'+r.id;
@@ -104,16 +108,18 @@ export function buildPartyOpeningPosting(rows:OpeningRows,r:OpeningRequest,newPa
  }else if(r.kind==='correct'){
   const p=ps.find(x=>x.id===r.partyId),c=r.correction;
   if(!p||!c||newParty!==undefined||typeof c.reason!=='string'||c.reason.trim().length<3||c.reason.length>500||!['debit','credit'].includes(c.side)||!validDate(c.sourceDate)||c.sourceDate>r.date||isCashSupplier(p.value)||isCashCustomerParty(p.value)||!['customer','supplier'].includes(p.value.type))fail('PARTY_OPENING_CORRECTION_INVALID');
-  // Existing openings must have been reconciled first. No correction can
-  // absorb an unrelated control-account discrepancy or relabel a cash party.
-  for(const x of ps){
-   if(x.value.type==='both'&&cents(x.value.balance)!==0)fail('PARTY_OPENING_CLASSIFICATION_REQUIRED');
-   if((previouslyPosted.get(x.id)||0)!==signedPartyOpening(x.value))fail('PARTY_OPENING_RECONCILE_FIRST');
-  }
-  const customerTotal=ps.filter(x=>x.value.type==='customer').reduce((n,x)=>n+cents(x.value.balance),0);
-  const supplierTotal=ps.filter(x=>x.value.type==='supplier').reduce((n,x)=>n+cents(x.value.balance),0);
-  if(customerTotal!==cents(ar.value.balance)||supplierTotal!==-cents(ap.value.balance))fail('PARTY_OPENING_CONTROL_GAP_NOT_EXACT');
-  const before=signedPartyOpening(p.value),amount=cents(c.amount);
+  // A user typing an opening amount on this customer must not be blocked by
+  // UNRELATED historic customer/supplier gaps. Never absorb those gaps into
+  // this party's entry: update only this party, its AR/AP control account and
+  // opening equity, by the EXACT same signed amount in one atomic command.
+  // The requested party must itself have a fully proven posting history.
+  const before=signedPartyOpening(p.value);
+  if((previouslyPosted.get(p.id)||0)!==before)fail('PARTY_OPENING_RECONCILE_FIRST');
+  if(journals.some(j=>j.referenceType!=='party_opening'&&
+    /open|initial|migration/i.test(j.referenceType||'')&&
+    (j.referenceId===p.id||j.lines?.some(l=>l.counterpartyId===p.id||l.partyId===p.id))))
+    fail('PARTY_OPENING_LEGACY_EVIDENCE_REVIEW');
+  const amount=cents(c.amount);
   if(amount<0||before!==0&&c.sourceDate!==p.value.openingBalanceDate)fail('PARTY_OPENING_CORRECTION_DATE_OR_AMOUNT_INVALID');
   const after=c.side==='credit'?-amount:amount,delta=after-before;
   if(!delta)fail('PARTY_OPENING_NOTHING_TO_POST');
