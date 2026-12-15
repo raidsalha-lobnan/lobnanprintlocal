@@ -1,5 +1,6 @@
 import {assessSalesDiscounts} from './sales-discount-audit.mjs';
 import {assessFinancialChains} from './financial-chain-audit.mjs';
+import {loadDeletedInvoiceAuditProof} from './deleted-invoice-audit-proof.mjs';
 /**
  * Read-only preflight of the accounting workspace.
  * Never auto-fix financial postings, delete pending commands, or derive ownership
@@ -109,6 +110,42 @@ export function assessWorkspaceRecords(entities){
     counts:Object.fromEntries(Object.entries(entities).map(([name,rows])=>[name,rows.length])),
     issueCount:issues.length,bySeverity,byType,issues,salesDiscountReview:assessSalesDiscounts(invoices)};
 }
+/**
+ * Count-only classification of missing invoice references, with no IDs in
+ * the result. A tombstone is not proof of a balanced reversal.
+ */
+export function classifyMissingInvoiceReferenceEvidence(entities,proofs=[]){
+  const invoices=entities.invoices||[];
+  const active=new Set(invoices.filter(r=>r.value&&!r.value._deleted).map(r=>r.record_id));
+  const tombstones=new Set(invoices.filter(r=>r.value===null).map(r=>r.record_id));
+  const softDeleted=new Set(invoices.filter(r=>r.value?._deleted===true).map(r=>r.record_id));
+  const proven=new Set(proofs.map(p=>p.invoiceId));
+  const refs=new Set();
+  for(const row of entities.journalEntries||[]){
+    const j=row.value;
+    if(j&&!j._deleted&&['pos_invoice','cogs'].includes(j.referenceType)&&
+      typeof j.referenceId==='string'&&j.referenceId&&!active.has(j.referenceId))
+      refs.add(j.referenceId);
+  }
+  for(const row of entities.stockMovements||[]){
+    const m=row.value;
+    if(m&&!m._deleted&&typeof m.sourceInvoiceId==='string'&&
+      m.sourceInvoiceId&&!active.has(m.sourceInvoiceId))
+      refs.add(m.sourceInvoiceId);
+  }
+  const counts={
+    unverifiedTombstoneRefs:0,unverifiedSoftDeletedRefs:0,
+    noInvoiceRecordRefs:0
+  };
+  for(const ref of refs){
+    if(proven.has(ref))continue;
+    if(tombstones.has(ref))counts.unverifiedTombstoneRefs++;
+    else if(softDeleted.has(ref))counts.unverifiedSoftDeletedRefs++;
+    else counts.noInvoiceRecordRefs++;
+  }
+  return counts;
+}
+
 export async function runWorkspaceReadOnlyAudit(pool,workspace){
   const client=await pool.connect();
   try{
@@ -117,11 +154,24 @@ export async function runWorkspaceReadOnlyAudit(pool,workspace){
     for(const entity of ['invoices','journalEntries','stockMovements','parties','inventory','printOrders','employees','accounts','treasuries','vouchers','users','roles','settings','warehouses','payrollSheets','employeeAdvances','employeeDeductions','employeeIncentives','purchases','expenses','purchaseReturns','salesReturns','debtClearings']){
       entities[entity]=(await client.query('SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity=$2',[workspace,entity])).rows;
     }
+    // Only a documented deletion with an immutable tombstone, original
+    // financial lines and exact reversing evidence may be classified as
+    // verified. The proof loader is read-only and stays in this snapshot.
+    // Exclude tombstoned invoices from its "present invoice" identity set.
+    const proofInput={...entities,
+      invoices:(entities.invoices||[]).filter(r=>r.value&&!r.value._deleted)};
+    const verifiedDeletedInvoices=await loadDeletedInvoiceAuditProof(
+      client,workspace,proofInput);
+    entities.verifiedDeletedInvoices=verifiedDeletedInvoices;
+    const missingInvoiceEvidence=classifyMissingInvoiceReferenceEvidence(
+      entities,verifiedDeletedInvoices);
     const records=assessWorkspaceRecords(entities);
     const commandStats=(await client.query("SELECT count(*)::int AS committed_commands, count(DISTINCT command_id)::int AS distinct_commands FROM sync_commands WHERE workspace=$1",[workspace])).rows[0];
     const eventStats=(await client.query("SELECT count(*)::bigint AS count, max(sequence)::bigint AS max_sequence FROM sync_events WHERE workspace=$1",[workspace])).rows[0];
     await client.query('COMMIT');
-    return {...records,financialChains:assessFinancialChains(entities),commandStats,eventStats};
+    return {...records,financialChains:assessFinancialChains(entities),
+      verifiedDeletedInvoiceCount:verifiedDeletedInvoices.length,
+      missingInvoiceEvidence,commandStats,eventStats};
   }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error}
   finally{client.release()}
 }
