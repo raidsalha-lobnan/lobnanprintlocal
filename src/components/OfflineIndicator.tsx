@@ -16,6 +16,7 @@ export const OfflineIndicator: React.FC = () => {
   } = useAccounting();
   const [isRetrying, setIsRetrying] = useState(false);
   const [showRestoredNotice, setShowRestoredNotice] = useState(false);
+  const [networkRestoredAt, setNetworkRestoredAt] = useState<number | null>(null);
   const prevOnlineRef = useRef(isOnline);
   const [storageHealth,setStorageHealth]=useState<Awaited<ReturnType<typeof assessLocalStorageHealth>>|null>(null);
   useEffect(()=>{
@@ -40,6 +41,8 @@ export const OfflineIndicator: React.FC = () => {
 
   useEffect(() => {
     if (!prevOnlineRef.current && isOnline) {
+      // navigator.onLine is not proof of a PostgreSQL round-trip.
+      setNetworkRestoredAt(Date.now());
       setShowRestoredNotice(true);
       const timer = setTimeout(() => setShowRestoredNotice(false), 4500);
       return () => clearTimeout(timer);
@@ -57,6 +60,12 @@ export const OfflineIndicator: React.FC = () => {
   };
 
   const hasConflicts = syncCoordinatorState.conflict > 0;
+  const justConfirmed = networkRestoredAt !== null &&
+    syncCoordinatorState.lastSuccessAt !== null &&
+    syncCoordinatorState.lastSuccessAt >= networkRestoredAt &&
+    syncCoordinatorState.pending === 0 &&
+    syncCoordinatorState.conflict === 0 &&
+    !syncCoordinatorState.archived;
 
   return (
     <>
@@ -70,10 +79,12 @@ export const OfflineIndicator: React.FC = () => {
           className="shrink-0 print:hidden flex flex-wrap items-center gap-2 bg-emerald-700 px-2 py-1 text-xs font-bold text-white border-t border-emerald-400/40"
         >
           <Wifi className="w-4 h-4 text-emerald-100 shrink-0" />
-          <span>{syncCoordinatorState.pending===0 && syncCoordinatorState.conflict===0 && !syncCoordinatorState.archived && syncCoordinatorState.lastSuccessAt
-            ? 'تمت استعادة الاتصال وتأكيد مزامنة العمليات الحالية.'
-            : 'استُعيد الاتصال ويجري فحص العمليات المعلقة والمتعارضة؛ لا تُعد المحاولة ناجحة حتى يؤكد الخادم.'}</span>
-          <CheckCircle2 className="w-4 h-4 text-emerald-200" />
+          <span>{justConfirmed
+            ? 'تم تأكيد المزامنة مع PostgreSQL بعد عودة الشبكة.'
+            : 'عاد مؤشر الشبكة؛ المزامنة لم يؤكدها PostgreSQL بعد. العمليات المحلية والإعدادات محفوظة.'}</span>
+          {justConfirmed
+            ? <CheckCircle2 className="w-4 h-4 text-emerald-200" />
+            : <RefreshCw className="w-4 h-4 text-amber-200" />}
         </div>
       )}
 
@@ -109,11 +120,11 @@ export const OfflineIndicator: React.FC = () => {
         >
           <div className="flex items-center gap-2 text-amber-400 font-bold shrink-0">
             <WifiOff className="w-4 h-4 shrink-0" />
-            <span>وضع عدم الاتصال (Offline)</span>
+            <span>إشارة الإنترنت غير متاحة (قد تعمل الشبكة المحلية)</span>
           </div>
 
           <span className="text-slate-300 text-[11px] hidden sm:inline">
-            العمليات المؤكدة محلياً تنتظر المزامنة. لا تغلق الشاشة إذا ظهر خطأ حفظ.
+            يستمر الحفظ المحلي؛ لا تُعد الحركة مُرحّلة إلا بإقرار PostgreSQL. لا تمسح بيانات الموقع.
           </span>
 
           {pendingSyncCount > 0 && (
