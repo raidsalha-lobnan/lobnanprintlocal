@@ -255,7 +255,11 @@ export class UnifiedRepository {
     if(!Array.isArray(report.counts.financialFindingTypes)||
        !Array.isArray(report.counts.operationalFindingTypes)||
        !Number.isSafeInteger(report.counts.verifiedDeletedInvoices)||
-       report.counts.verifiedDeletedInvoices<0)
+       report.counts.verifiedDeletedInvoices<0||
+       ![report.counts.unverifiedTombstoneRefs,
+         report.counts.unverifiedSoftDeletedRefs,
+         report.counts.noInvoiceRecordRefs].every(
+           n=>Number.isSafeInteger(n)&&n>=0))
       throw Error('SUBLEDGER_AUDIT_API_UPDATE_REQUIRED');
     const safeKinds=(rows:Array<{kind:string;count:number}>)=>
       rows.length<=200&&rows.every(x=>x&&
