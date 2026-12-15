@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import {checkSyncHealth,type SyncHealthStatus} from '../../services/syncHealthCheck';
+import {getActiveDataSourceProfile} from '../../data/activeDataSource';
+import {inspectServerCandidate} from '../../services/serverLocationPreflight';
 import { AlertTriangle, CheckCircle2, Database, History, RefreshCw, Server, ShieldAlert } from 'lucide-react';
 
 type ServerCheck = 'checking' | SyncHealthStatus;
@@ -16,6 +18,31 @@ export const OfflineSqlSettings: React.FC = () => {
   const [checking, setChecking] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [notice, setNotice] = useState<SyncNotice | null>(null);
+  // Candidate checks are read-only. Never persist a candidate to an active
+  // connection profile, session, IndexedDB, or PostgreSQL without a verified
+  // same-database migration and clean outboxes on every device.
+  const [candidateUrl,setCandidateUrl]=useState('');
+  const [candidateChecking,setCandidateChecking]=useState(false);
+  const [candidateResult,setCandidateResult]=useState<{ok:boolean;message:string}|null>(null);
+  const activeSource=getActiveDataSourceProfile();
+  const testCandidate=async()=>{
+    if(candidateChecking)return;
+    setCandidateChecking(true);
+    setCandidateResult(null);
+    try{
+      const result=await inspectServerCandidate(candidateUrl);
+      if(result.status==='healthy'){
+        setCandidateResult({ok:true,message:
+          'نجح الاتصال مبدئيًا بخادم PostgreSQL ومساحة العمل lobnan_main. لم يتغير السيرفر المعتمد؛ لا يزال إثبات تطابق قاعدة البيانات ومراجعة طوابير الأجهزة مطلوبين قبل النقل.'});
+      }else{
+        setCandidateResult({ok:false,message:
+          'لم ينجح فحص الخادم المقترح: '+result.status+'. لم يتغير أي إعداد.'});
+      }
+    }catch{
+      setCandidateResult({ok:false,message:
+        'عنوان غير صالح. أدخل نطاق HTTPS فقط، دون مسار أو كلمة مرور أو معلومات إضافية. لم يتغير أي إعداد.'});
+    }finally{setCandidateChecking(false);}
+  };
 
   const checkServer = useCallback(async () => {
     setChecking(true);
@@ -90,6 +117,43 @@ export const OfflineSqlSettings: React.FC = () => {
         {serverCheck === 'wrong_workspace' && (
           <p role="alert" className="mt-1 font-bold text-rose-700">لا تستخدم هذا الاتصال للترحيل؛ مساحة العمل لا تطابق المشروع.</p>
         )}
+      </section>
+
+      <section className="rounded-lg border border-slate-200 bg-white p-3">
+        <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+          <Server className="h-4 w-4 text-indigo-700"/> إدارة موقع السيرفر
+        </h3>
+        <p className="mt-2 text-slate-700">عنوان API المعتمد حاليًا (لا يتغير عند ضعف الإنترنت):</p>
+        <code dir="ltr" className="mt-1 block break-all rounded border border-slate-200 bg-slate-50 px-2 py-2 text-xs">
+          {activeSource.url}
+        </code>
+        <p className="mt-2 text-slate-600">
+          لنقل البرنامج إلى جهاز أو استضافة جديدة، الأسهل إبقاء هذا العنوان ثابتًا
+          وتغيير توجيهه من بوابة الاستضافة فقط؛ تبقى إعدادات الأجهزة كما هي.
+        </p>
+        <label htmlFor="candidate-server-location" className="mt-3 block font-bold text-slate-800">
+          عنوان السيرفر المقترح (فحص فقط، دون تفعيل)
+        </label>
+        <div className="mt-1 flex flex-wrap gap-2">
+          <input id="candidate-server-location" dir="ltr" type="url" autoComplete="off"
+            value={candidateUrl}
+            onChange={e=>{setCandidateUrl(e.target.value);setCandidateResult(null);}}
+            placeholder="https://api.example.com"
+            className="min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-2 text-xs text-slate-900"/>
+          <button type="button" onClick={()=>void testCandidate()} disabled={candidateChecking||!candidateUrl.trim()}
+            className="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 font-bold text-indigo-800 disabled:opacity-50">
+            {candidateChecking?'جاري الفحص...':'فحص السيرفر المقترح'}
+          </button>
+        </div>
+        {candidateResult && <p role={candidateResult.ok?'status':'alert'}
+          className={'mt-2 font-semibold '+(candidateResult.ok?'text-emerald-800':'text-amber-900')}>
+          {candidateResult.message}
+        </p>}
+        <p className="mt-2 text-amber-900">
+          لا يحوّل هذا الفحص الاتصال ولا ينقل قاعدة البيانات، ولا يرسل رموز تسجيل الدخول
+          إلى العنوان المقترح. اعتماد نقل السيرفر يتطلب التحقق من هوية قاعدة البيانات
+          والمزامنة والنسخ الاحتياطي أولًا.
+        </p>
       </section>
 
       <section className="rounded-lg border border-slate-200 bg-white p-3">
