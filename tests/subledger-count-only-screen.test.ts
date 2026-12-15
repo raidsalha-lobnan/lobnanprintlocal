@@ -67,12 +67,12 @@ test('new audit screen fails closed on previous API payload without type arrays'
  const j=repo.indexOf('async inspectPendingAgainstServer()',i);
  assert.ok(i>=0&&j>i);
  const section=repo.slice(i,j);
- assert.match(section,/Array\\.isArray\\(report\\.counts\\.financialFindingTypes\\)/);
- assert.match(section,/Array\\.isArray\\(report\\.counts\\.operationalFindingTypes\\)/);
+ assert.match(section,/Array\.isArray\(report\.counts\.financialFindingTypes\)/);
+ assert.match(section,/Array\.isArray\(report\.counts\.operationalFindingTypes\)/);
  assert.match(section,/SUBLEDGER_AUDIT_API_UPDATE_REQUIRED/);
- assert.match(section,/Number\\.isSafeInteger\\(x\\.count\\)/);
+ assert.match(section,/Number\.isSafeInteger\(x\.count\)/);
  assert.match(section,/SUBLEDGER_AUDIT_INVALID_KIND_COUNTS/);
  assert.match(ui,/نسخة خدمة API لا تتضمن تصنيف الملاحظات الجديد/);
  assert.match(ui,/SUBLEDGER_AUDIT_API_UPDATE_REQUIRED/);
- assert.doesNotMatch(section,/requestSync\\(|push\\(|pending\\(|enqueue\\(|fetchAuthoritativeBootstrap/);
+ assert.doesNotMatch(section,/requestSync\(|push\(|pending\(|enqueue\(|fetchAuthoritativeBootstrap/);
 });
