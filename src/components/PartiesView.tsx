@@ -851,10 +851,36 @@ export const PartiesView: React.FC = () => {
               </button>
             </div>
 
-            {toastMsg?.type==='error' && (
-              <div role="alert" aria-live="assertive" data-testid="party-save-error"
-                className="mb-2 shrink-0 rounded-md border border-rose-400 bg-rose-50 px-3 py-2 text-sm font-bold text-rose-900">
+            {toastMsg && (
+              <div role={toastMsg.type==='error'?'alert':'status'} aria-live="polite" data-testid="party-save-error"
+                className={`mb-2 shrink-0 rounded-md border px-3 py-2 text-sm font-bold ${toastMsg.type==='error'?'border-rose-400 bg-rose-50 text-rose-900':'border-emerald-400 bg-emerald-50 text-emerald-900'}`}>
                 {toastMsg.text}
+              </div>
+            )}
+            {openingDiagnosis && (
+              <div data-testid="party-opening-diagnosis" role="region" aria-label="فحص الرصيد الافتتاحي قراءة فقط"
+                className="mb-2 max-h-[31vh] shrink-0 overflow-y-auto rounded-lg border border-amber-300 bg-amber-50 p-2 text-[12px] font-semibold text-slate-800">
+                <div className="font-black">نتيجة فحص الرصيد الافتتاحي (قراءة فقط — دون أي ترحيل)</div>
+                <p className={openingDiagnosis.canPost?'text-emerald-800':'text-rose-800'}>
+                  {openingDiagnosis.canPost
+                    ? 'نجح التحقق على النسخة المحلية الحالية، لكن لم يُعتمد أي تعديل أو قيد.'
+                    : describePartySaveFailure(Error(openingDiagnosis.code))}
+                </p>
+                <div className="mt-1 grid grid-cols-1 md:grid-cols-2 gap-1 font-mono">
+                  {openingDiagnosis.accountChecks.map(check=><div key={check.code} className="rounded border border-amber-200 bg-white p-1.5">
+                    <b>حساب {check.code} — {check.code==='1201'?'ذمم العملاء':'ذمم الموردين'}</b>
+                    <div>رصيد الأستاذ: {check.accountBalance===null?'غير متاح':check.accountBalance.toFixed(2)} ₪</div>
+                    <div>صافي القيود: {check.journalBalance===null?'غير متاح':check.journalBalance.toFixed(2)} ₪</div>
+                    <div>الفرق: {check.difference===null?'غير متاح':check.difference.toFixed(2)} ₪</div>
+                  </div>)}
+                </div>
+                <div className="mt-1">
+                  فرق أرصدة العملاء مع حساب 1201: {openingDiagnosis.customerGap===null?'غير متاح':openingDiagnosis.customerGap.toFixed(2)} ₪
+                  {' | '}فرق أرصدة الموردين مع حساب 2101: {openingDiagnosis.supplierGap===null?'غير متاح':openingDiagnosis.supplierGap.toFixed(2)} ₪
+                </div>
+                <div>عدد السجلات المعلقة الظاهرة في الفحص: {openingDiagnosis.pendingRecords}</div>
+                <div className="font-mono text-[10px]">رمز سبب الرفض: {openingDiagnosis.code}</div>
+                <p className="text-amber-900">إذا ظهر فرق، تُراجع القيود المصدرية أولاً. لا تنشئ قيد موازنة أو فاتورة جديدة لمعالجة هذا الفرق.</p>
               </div>
             )}
             <form onSubmit={handleSaveParty} noValidate className="space-y-2 overflow-y-auto pr-1 flex-1">
@@ -1291,6 +1317,22 @@ export const PartiesView: React.FC = () => {
                 >
                   إلغاء
                 </button>
+                {editingPartyId && toastMsg?.type==='error' && (
+                  <>
+                    <button type="button" disabled={isPartySaving||isOpeningDiagnosing}
+                      onClick={()=>void handleDiagnoseOpening()}
+                      data-testid="diagnose-party-opening"
+                      className="px-2 py-1.5 rounded border border-amber-400 bg-amber-50 text-amber-900 font-bold disabled:opacity-50">
+                      {isOpeningDiagnosing?'جارٍ فحص الأرقام…':'فحص فروقات الرصيد (قراءة فقط)'}
+                    </button>
+                    <button type="button" disabled={isPartySaving}
+                      onClick={()=>void handleSaveProfileOnly()}
+                      data-testid="save-party-profile-only"
+                      className="px-2 py-1.5 rounded border border-slate-400 bg-slate-100 text-slate-800 font-bold disabled:opacity-50">
+                      حفظ البيانات والأسعار دون تعديل الرصيد
+                    </button>
+                  </>
+                )}
                 <button
                   type="submit"
                   disabled={isPartySaving}
