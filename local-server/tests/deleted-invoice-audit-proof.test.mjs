@@ -38,3 +38,90 @@ test('embedded purchase voucher requires original invoice journal and exact trea
  assert.equal(assessFinancialChains({...data,treasuries:[]}).byType.VOUCHER_JOURNAL_CARDINALITY,1);
  assert.equal(assessFinancialChains({...data,journalEntries:[{...j,value:{...j.value,lines:[{accountCode:'1301',debit:3000,credit:0},{accountCode:'1102',debit:0,credit:3000}]}}]}).byType.VOUCHER_JOURNAL_CARDINALITY,1);
 });
+
+
+test('read-only operational snapshot verifies documentary invoice deletion before suppressing orphan errors',async()=>{
+ const {runWorkspaceReadOnlyAudit}=await import('../operational-health-audit.mjs');
+ const iid='inv1',original=row('out1',{
+   type:'out_sale',itemId:'item',quantity:1,totalValue:90,
+   balanceBefore:5,balanceAfter:4,referenceType:'pos_invoice',referenceNumber:'TEMP-'+iid
+ });
+ const correction=row('back1',{
+   type:'in_adjustment',itemId:'item',quantity:1,totalValue:90,balanceBefore:4,
+   balanceAfter:5,referenceType:'invoice_correction',sourceInvoiceId:iid,
+   approvedRevision:true,internalCorrection:true
+ });
+ const line=(accountCode,debit,credit)=>({accountCode,debit,credit});
+ const sales=row('sales1',{referenceType:'pos_invoice',referenceId:iid,
+   lines:[line('1201',100,0),line('4101',0,100)]});
+ const cogs=row('cost1',{referenceType:'cogs',referenceId:iid,
+   lines:[line('5101',90,0),line('1301',0,90)]});
+ const reversal=row('reversal1',{referenceType:'invoice_correction',referenceId:iid,
+   lines:[line('1201',0,100),line('4101',100,0),line('5101',0,90),line('1301',90,0)]});
+ const receipt={deletionAudit:{
+   actorId:'actor',invoice:{id:iid,invoiceNumber:'INVOICE-EXAMPLE',
+     costPostingEvidence:{source:'verified_legacy_stock_movements',
+     physicalItemCount:1,totalCost:90,recovery:{movementIds:['out1'],costJournalId:'cost1'}}}
+ },changes:[
+   {entity:'invoices',id:iid,value:null},
+   {entity:'stockMovements',id:'back1',value:correction.value},
+   {entity:'journalEntries',id:'reversal1',value:reversal.value}
+ ]};
+ const data={
+   invoices:[{record_id:iid,version:2,value:null}],
+   journalEntries:[sales,cogs,reversal],
+   stockMovements:[original,correction],
+   inventory:[row('item',{name:'test'})]
+ };
+ const before=JSON.stringify(data);
+ const inspect=async(hasProof)=>{
+   const sqls=[];let released=false;
+   const pool={async connect(){return{
+     async query(sql,params=[]){
+       sqls.push(sql);
+       if(sql.startsWith('SELECT record_id,version,value FROM sync_records'))
+         return {rows:data[params[1]]||[]};
+       if(sql.startsWith('SELECT receipt FROM sync_invoice_revision_requests'))
+         return {rows:hasProof?[{receipt}]:[]};
+       if(sql.startsWith('SELECT value IS NULL AS deleted'))
+         return {rows:[{deleted:true}]};
+       if(sql.startsWith('SELECT count(*)::int AS committed_commands'))
+         return {rows:[{committed_commands:0,distinct_commands:0}]};
+       if(sql.startsWith('SELECT count(*)::bigint AS count'))
+         return {rows:[{count:0,max_sequence:0}]};
+       return {rows:[]};
+     },release(){released=true;}
+   }}};
+   const result=await runWorkspaceReadOnlyAudit(pool,'w1');
+   assert.equal(released,true);
+   assert.match(sqls[0],/REPEATABLE READ READ ONLY/);
+   assert.ok(sqls.every(s=>/^(BEGIN|SELECT|COMMIT)\b/.test(s)));
+   return result;
+ };
+ const proved=await inspect(true);
+ assert.equal(proved.verifiedDeletedInvoiceCount,1);
+ assert.deepEqual(proved.missingInvoiceEvidence,{
+   unverifiedTombstoneRefs:0,unverifiedSoftDeletedRefs:0,noInvoiceRecordRefs:0
+ });
+ assert.equal(proved.financialChains.byType.STOCK_SOURCE_INVOICE_MISSING,undefined);
+ assert.equal(proved.byType.EXPLICIT_STOCK_INVOICE_REFERENCE_MISSING,undefined);
+ assert.equal(proved.byType.JOURNAL_INVOICE_ID_NOT_FOUND,undefined);
+ const unproved=await inspect(false);
+ assert.equal(unproved.verifiedDeletedInvoiceCount,0);
+ assert.deepEqual(unproved.missingInvoiceEvidence,{
+   unverifiedTombstoneRefs:1,unverifiedSoftDeletedRefs:0,noInvoiceRecordRefs:0
+ });
+ assert.equal(unproved.financialChains.byType.STOCK_SOURCE_INVOICE_MISSING,1);
+ assert.equal(unproved.byType.EXPLICIT_STOCK_INVOICE_REFERENCE_MISSING,1);
+ assert.equal(unproved.byType.JOURNAL_INVOICE_ID_NOT_FOUND,2);
+ const {classifyMissingInvoiceReferenceEvidence}=await import('../operational-health-audit.mjs');
+ assert.deepEqual(classifyMissingInvoiceReferenceEvidence({...data,invoices:[]},[]),{
+   unverifiedTombstoneRefs:0,unverifiedSoftDeletedRefs:0,noInvoiceRecordRefs:1
+ });
+ assert.deepEqual(classifyMissingInvoiceReferenceEvidence({
+   ...data,invoices:[row(iid,{_deleted:true})]
+ },[]),{
+   unverifiedTombstoneRefs:0,unverifiedSoftDeletedRefs:1,noInvoiceRecordRefs:0
+ });
+ assert.equal(JSON.stringify(data),before,'audit must not modify any records');
+});

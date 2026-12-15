@@ -76,3 +76,21 @@ test('new audit screen fails closed on previous API payload without type arrays'
  assert.match(ui,/SUBLEDGER_AUDIT_API_UPDATE_REQUIRED/);
  assert.doesNotMatch(section,/requestSync\(|push\(|pending\(|enqueue\(|fetchAuthoritativeBootstrap/);
 });
+
+test('subledger preview indicates count of strictly proven reversals and requires compatible API',()=>{
+ const ui=read('src/components/AccountingView.tsx');
+ const model=read('src/sync-next/subledgerAuditCounts.ts');
+ const repository=read('src/sync-next/repository.ts');
+ const audit=read('local-server/operational-health-audit.mjs');
+ assert.match(ui,/counts\.verifiedDeletedInvoices/);
+ assert.match(ui,/counts\.unverifiedTombstoneRefs/);
+ assert.match(ui,/counts\.unverifiedSoftDeletedRefs/);
+ assert.match(ui,/counts\.noInvoiceRecordRefs/);
+ assert.match(repository,/report\.counts\.unverifiedTombstoneRefs/);
+ assert.match(model,/verifiedDeletedInvoices:number/);
+ assert.match(repository,/Number\.isSafeInteger\(report\.counts\.verifiedDeletedInvoices\)/);
+ assert.match(repository,/SUBLEDGER_AUDIT_API_UPDATE_REQUIRED/);
+ assert.match(audit,/loadDeletedInvoiceAuditProof\(/);
+ assert.match(audit,/verifiedDeletedInvoiceCount:verifiedDeletedInvoices\.length/);
+ assert.match(audit,/BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY/);
+});
