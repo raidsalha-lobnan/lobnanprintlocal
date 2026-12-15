@@ -250,6 +250,18 @@ export class UnifiedRepository {
        report.reconciledAllSubsidiaryBalances!==false||
        !report.counts||!report.counts.findingsByEntity)
       throw Error('SUBLEDGER_AUDIT_INVALID_REPORT');
+    // A new desktop may temporarily connect to the previous API. Reject the
+    // legacy payload before React tries to render the missing type arrays.
+    if(!Array.isArray(report.counts.financialFindingTypes)||
+       !Array.isArray(report.counts.operationalFindingTypes))
+      throw Error('SUBLEDGER_AUDIT_API_UPDATE_REQUIRED');
+    const safeKinds=(rows:Array<{kind:string;count:number}>)=>
+      rows.length<=200&&rows.every(x=>x&&
+        typeof x.kind==='string'&&/^[A-Z0-9_]{3,85}$/.test(x.kind)&&
+        Number.isSafeInteger(x.count)&&x.count>=0);
+    if(!safeKinds(report.counts.financialFindingTypes)||
+       !safeKinds(report.counts.operationalFindingTypes))
+      throw Error('SUBLEDGER_AUDIT_INVALID_KIND_COUNTS');
     return report as SubledgerAuditCountReport;
   }
 
