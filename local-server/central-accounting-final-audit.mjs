@@ -53,7 +53,7 @@ export function summarizeCentralAccountingGate({
  return {
   audit:'UNIFIED_CENTRAL_ACCOUNTING_GATE_READ_ONLY',
   readOnly:true,
-  snapshotStableAcrossSubAudits:eventCursorStable,
+  workspaceEventCursorStableAcrossSubAudits:eventCursorStable,
   eventHeadMatchesWorkspaceCursor,
   previousOneCaseRepairEventPreserved:!!repaired,
   counts:{
