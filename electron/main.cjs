@@ -19,7 +19,7 @@ const {requestPublicExcel}=require('./onedrive-public-share.cjs');
 const {filterSyncApiRequestHeaders}=require('./sync-api-headers.cjs');
 const GOOGLE_DESKTOP_PUBLIC_CLIENT_ID=require('./owner-google-public-client.cjs');
 
-const API_ORIGIN='https://lobnan-api.shares.zrok.io';
+const API_ORIGIN=require('../config/serverLocation.cjs').apiOrigin;
 const MAX_API_BYTES=48*1024*1024;
 // OAuth credentials and crypt keys remain on the designated server, not in this app.
 const DRIVE_SERVER_HOST='DESKTOP-DFLR51F';
