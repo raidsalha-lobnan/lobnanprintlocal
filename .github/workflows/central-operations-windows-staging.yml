@@ -32,6 +32,7 @@ on:
       - 'src/sync-next/manualJournalQueueAudit.ts'
       - 'tests/sync-traffic-guard.test.ts'
       - 'tests/phase5-device-traffic-acceptance.test.ts'
+      - 'tests/cross-device-card-only-reconciliation.test.ts'
       - 'tests/phase5-backup-preservation.test.ts'
       - 'scripts/backup-local-db.ps1'
       - 'scripts/test-backup-restore-windows.ps1'
@@ -113,6 +114,7 @@ jobs:
           tests/sync-regressions.test.ts
           tests/sync-traffic-guard.test.ts
           tests/phase5-device-traffic-acceptance.test.ts
+          tests/cross-device-card-only-reconciliation.test.ts
           tests/central-data-source-runtime.test.ts
           tests/local-repository-writer.test.ts
           tests/local-outbox-order-durable.test.ts
