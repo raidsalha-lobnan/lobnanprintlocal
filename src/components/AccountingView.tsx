@@ -393,6 +393,9 @@ export const AccountingView: React.FC = () => {
           عملاء وموردون: {subledgerReport.counts.parties}،
           قيود يومية: {subledgerReport.counts.journalEntries}،
           فواتير محذوفة ثبتت سلامة عكس قيودها وحركاتها: {subledgerReport.counts.verifiedDeletedInvoices}،
+          مراجع فواتير لها سجل حذف دون إثبات عكس مكتمل: {subledgerReport.counts.unverifiedTombstoneRefs}،
+          مراجع فواتير عليها علامة حذف دون إثبات: {subledgerReport.counts.unverifiedSoftDeletedRefs}،
+          مراجع فواتير بلا سجل في PostgreSQL: {subledgerReport.counts.noInvoiceRecordRefs}،
           فواتير: {subledgerReport.counts.invoices}،
           سندات: {subledgerReport.counts.vouchers}،
           خزائن: {subledgerReport.counts.treasuries}،
