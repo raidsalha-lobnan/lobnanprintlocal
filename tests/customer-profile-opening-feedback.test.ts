@@ -46,7 +46,7 @@ test('errors appear inside customer modal, input keeps in-progress decimal, save
   assert.match(src,/data-testid="party-save-error"/);
   assert.match(src,/role=\{toastMsg\.type==='error'\?'alert':'status'\} aria-live=\{toastMsg\.type==='error'\?'assertive':'polite'\}/);
   assert.match(src,/\{!showPartyModal && toastMsg && \(/);
-  assert.match(src,/value=\{openingBalance\}\s+onChange=\{e => setOpeningBalance\(e.target.value\)\}/);
+  assert.match(src,/value=\{openingBalance\}\s+onChange=\{e => \{setOpeningBalance\(e.target.value\);setOpeningDiagnosis\(null\);\}\}/);
   assert.match(src,/value=\{creditLimit\}\s+onChange=\{e => setCreditLimit\(e.target.value\)\}/);
   assert.doesNotMatch(src,/openingBalance: Number\(openingBalance\) \|\| 0/);
   assert.doesNotMatch(src,/creditLimit: Number\(creditLimit\) \|\| 0/);
