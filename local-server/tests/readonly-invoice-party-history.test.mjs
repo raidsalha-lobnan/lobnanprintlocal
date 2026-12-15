@@ -117,6 +117,16 @@ test('driver uses one repeatable read-only snapshot and only SELECT queries',asy
 
 test('launcher never logs secret and calls the fixed no-write script',()=>{
  const ps=readFileSync(new URL('../../scripts/audit-invoice-party-history.ps1',import.meta.url),'utf8');
+ assert.equal((ps.match(/^param\(/gm)||[]).length,1,'one parameter header');
+ assert.ok(ps.includes("[ValidatePattern('^INV-[0-9]+
+ assert.match(ps,/readonly-invoice-party-history\.mjs/);
+ assert.match(ps,/Remove-Item Env:PGPASSWORD/);
+ assert.doesNotMatch(ps,/Invoke-RestMethod|git reset|git push|DELETE FROM|UPDATE sync_records/);
+});
+)]"),'full validation pattern');
+ assert.ok(ps.includes('[string] $InvoiceNumber'),'invoice number parameter kept');
+ assert.equal((ps.match(/\bPush-Location\b/g)||[]).length,1);
+ assert.equal((ps.match(/\bPop-Location\b/g)||[]).length,1);
  assert.match(ps,/ConvertTo-SecureString/);
  assert.match(ps,/readonly-invoice-party-history\.mjs/);
  assert.match(ps,/Remove-Item Env:PGPASSWORD/);
