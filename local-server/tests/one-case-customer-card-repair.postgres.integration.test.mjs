@@ -72,7 +72,7 @@ test('real PostgreSQL: one versioned card-only sync correction, immutable ledger
   }));
   for(const e of events)await pool.query(
    'INSERT INTO sync_events(workspace,sequence,command_id,changes) VALUES($1,$2,$3,$4)',
-   [workspace,e.sequence,e.commandId,e.changes]);
+   [workspace,e.sequence,e.commandId,JSON.stringify(e.changes)]);
   const initial=await runOneCaseCustomerCardRepair(pool,{workspace,apply:false});
   assert.deepEqual({
    status:initial.status,old:initial.currentCard,after:initial.provenLedgerCard,
