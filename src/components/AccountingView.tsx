@@ -335,6 +335,18 @@ export const AccountingView: React.FC = () => {
           أرصدة غير صالحة: {manualLedgerReport.counts.invalidBalanceAccounts}.
           </div>
           <div className="mt-1">
+            <strong>مقارنة أولية للحسابات المحمية مع أسطر القيود الصالحة فقط:</strong>
+            {' '}مطابقة حسابيًا: {manualLedgerReport.counts.protectedMatchedJournalNet}،
+            بها اختلاف أولي: {manualLedgerReport.counts.protectedDifferentFromJournalNet}،
+            بلا حركة قيد قابلة للمقارنة: {manualLedgerReport.counts.protectedWithoutJournalEvidence}،
+            رصيد غير صالح: {manualLedgerReport.counts.protectedInvalidBalanceAccounts}،
+            مستبعدة لتكرار كود الحساب: {manualLedgerReport.counts.protectedDuplicateCodeRecords}.
+          </div>
+          <div className="mt-1 text-slate-500">
+            المقارنة الأولية لا تثبت سلامة أرصدة العملاء أو الموردين أو الخزائن أو المخزون،
+            ولا تصلح وحدها لاعتماد مركزية المحاسبة أو تصحيح القيود التاريخية.
+          </div>
+          <div className="mt-1">
             القيود غير المتوازنة: {manualLedgerReport.counts.unbalancedJournalEntries}،
             قيود غير مكتملة: {manualLedgerReport.counts.malformedJournalEntries}،
             حسابات مكررة: {manualLedgerReport.counts.duplicateAccountCodes}،
