@@ -62,3 +62,42 @@ test('admin-only read-only endpoint and no secret return payload',()=>{
   const audit=readFileSync(new URL('../subledger-audit-counts.mjs',import.meta.url),'utf8');
   assert.doesNotMatch(audit,/UPDATE sync_records|DELETE FROM sync_records|INSERT INTO sync_records/);
 });
+
+
+test('subledger findings disclose only allowlisted diagnostic kinds with aggregate counts',()=>{
+ const report={
+   counts:{accounts:28,parties:110,journalEntries:2694},
+   issueCount:3,
+   issues:[
+     {type:'UNBALANCED_JOURNAL',id:'private-j1',difference:32951},
+     {type:'INVALID_STOCK_QUANTITY',id:'private-stock',quantity:17},
+     {type:'sensitive-account-PRIVATE-KIND',id:'private-extra'}
+   ],
+   financialChains:{
+     issueCount:4,byLevel:{high:3,review:1},
+     problems:[
+       {kind:'GL_CARD_DISCREPANCY',entity:'accounts',recordId:'secret-account',detail:{balance:100}},
+       {kind:'VOUCHER_JOURNAL_CARDINALITY',entity:'vouchers',recordId:'secret-voucher',detail:{amount:25}},
+       {kind:'STOCK_SOURCE_INVOICE_MISSING',entity:'stockMovements',recordId:'secret-stock',detail:{quantity:2}},
+       {kind:'PRIVATE-CUSTOMER-REF-32951',entity:'parties',recordId:'secret-party',detail:'PRIVATE OWNER'}
+     ]
+   }
+ };
+ const before=JSON.stringify(report),summary=summarizeSubledgerAuditCounts(report);
+ assert.equal(JSON.stringify(report),before);
+ assert.deepEqual(summary.counts.financialFindingTypes,[
+   {kind:'GL_CARD_DISCREPANCY',count:1},
+   {kind:'OTHER_FINANCIAL_FINDING',count:1},
+   {kind:'STOCK_SOURCE_INVOICE_MISSING',count:1},
+   {kind:'VOUCHER_JOURNAL_CARDINALITY',count:1}
+ ]);
+ assert.deepEqual(summary.counts.operationalFindingTypes,[
+   {kind:'INVALID_STOCK_QUANTITY',count:1},
+   {kind:'OTHER_OPERATIONAL_FINDING',count:1},
+   {kind:'UNBALANCED_JOURNAL',count:1}
+ ]);
+ assert.equal(summary.counts.financialFindingTypes.reduce((n,x)=>n+x.count,0),4);
+ assert.equal(summary.counts.operationalFindingTypes.reduce((n,x)=>n+x.count,0),3);
+ assert.equal(summary.readyForProduction,false);
+ assert.doesNotMatch(JSON.stringify(summary),/PRIVATE|secret-|32951|balance|quantity|OWNER|amount|customer-private/);
+});
