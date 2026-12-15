@@ -91,7 +91,7 @@ export function summarizeInvoicePartyHistory({
   const arGapValid=totalCards!==null&&control!==null&&currentInvoiceAmount!==null;
   const someHistoricalPartyEventHasInvalidBalance=partyTimeline.some(x=>x.balance===null);
   const subId=typeof invoice.subCustomerId==='string'?invoice.subCustomerId:'';
-  const liveVouchers=vouchers.filter(active);
+  const liveVouchers=vouchers.filter(r=>active(r)&&!r.value.deletedAt);
   const tiedToInvoice=v=>[v.referenceInvoiceId,v.relatedDocId,v.invoiceId,v.sourceInvoiceId]
     .some(x=>x===invoiceId);
   const inPartyScope=v=>v.partyId===partyId||!!subId&&
@@ -99,7 +99,7 @@ export function summarizeInvoicePartyHistory({
   const linked=liveVouchers.filter(r=>tiedToInvoice(r.value));
   const receipts=liveVouchers.filter(r=>r.value.type==='receipt'&&
     (inPartyScope(r.value)||tiedToInvoice(r.value)));
-  const currentReceipts=receipts.filter(r=>r.value.status!=='reversed');
+  const currentReceipts=receipts.filter(r=>!['reversed','cancelled','void'].includes(r.value.status));
   const linkedReceipts=currentReceipts.filter(r=>tiedToInvoice(r.value));
   const otherPartyReceipts=currentReceipts.filter(r=>inPartyScope(r.value)&&
     !tiedToInvoice(r.value));
