@@ -3,6 +3,7 @@ import type {Invoice} from '../types';
 import {verifyPosEditReceipt} from '../utils/posEditReceiptVerification';
 import type {SyncTransport} from './coordinator';
 import type {ManualJournalLedgerReadinessReport} from './manualJournalLedgerReadiness';
+import type {SubledgerAuditCountReport} from './subledgerAuditCounts';
 import type {SettingsReceiptProof,VerifiedSettingsReceipt} from './settingsPatch';
 import {secureLoginEnabled,getCurrentSessionToken,authHeaders} from '../services/secureAuth';
 import {fetchWithSyncDeadline,deadlineForSyncPath} from './requestDeadline';
@@ -385,6 +386,12 @@ export class LocalHttpSyncTransport implements SyncTransport {
   async fetchManualJournalLedgerReadiness():Promise<ManualJournalLedgerReadinessReport>{
     return this.request<ManualJournalLedgerReadinessReport>(
       'admin/manual-journal-ledger-readiness?workspace='+encodeURIComponent(this.workspaceId)
+    );
+  }
+  /** Explicit admin-only, counts-only diagnostic; never a background bootstrap. */
+  async fetchSubledgerAuditCounts():Promise<SubledgerAuditCountReport>{
+    return this.request<SubledgerAuditCountReport>(
+      'admin/subledger-audit-counts?workspace='+encodeURIComponent(this.workspaceId)
     );
   }
 

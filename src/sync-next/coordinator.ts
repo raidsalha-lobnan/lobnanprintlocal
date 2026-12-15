@@ -1,5 +1,6 @@
 import { LocalSyncDb } from './localDb';
 import type {ManualJournalLedgerReadinessReport} from './manualJournalLedgerReadiness';
+import type {SubledgerAuditCountReport} from './subledgerAuditCounts';
 import {planConflictResolution,planAtomicCommandAlreadyConfirmed} from './conflictResolution';
 import {isLegacyInvoiceDelete,planExactReceiptReplay} from './safeQueueRecovery';
 import {recordKey,type StoredRecord,type RecordVersion} from './types';
@@ -36,6 +37,7 @@ export interface SyncTransport {
   deleteConfirmedInvoice?(request:{commandId:string;invoiceId:string;expectedVersion:number;confirmed:true;recoverLegacy?:true},entity?:'invoices'|'purchases'):Promise<{commandId:string;changes:AppliedChange[]}>;
   fetchAuthoritativeBootstrap?():Promise<{records:StoredRecord[];cursor:ServerCursor}>;
   fetchManualJournalLedgerReadiness?():Promise<ManualJournalLedgerReadinessReport>;
+  fetchSubledgerAuditCounts?():Promise<SubledgerAuditCountReport>;
   /** Read-only PostgreSQL identity/version audit (NOT a full bootstrap). */
   fetchRecordManifest?():Promise<{records:RecordVersion[];cursor:ServerCursor}>;
   fetchRecordsById?(keys:readonly RecordVersion[]):Promise<StoredRecord[]>;

@@ -5,6 +5,7 @@ import {compareQueueWithAuthoritativeRecords} from './queueDiagnostics';
 import {compareDeviceQueueWithPostgresV2} from './deviceQueueReviewV2';
 import {reviewManualJournalQueueReadOnly} from './manualJournalQueueAudit';
 import type {ManualJournalLedgerReadinessReport} from './manualJournalLedgerReadiness';
+import type {SubledgerAuditCountReport} from './subledgerAuditCounts';
 import { SyncCoordinator } from './coordinator';
 import {countAuthorizedRecordManifest} from './manifestCounts';
 
@@ -235,6 +236,21 @@ export class UnifiedRepository {
        !report.counts||report.readyForProduction!==false)
       throw Error('MANUAL_JOURNAL_SERVER_READINESS_INVALID');
     return report as ManualJournalLedgerReadinessReport;
+  }
+
+  /** One user-requested PostgreSQL count-only financial chain audit. */
+  async inspectPostgresSubledgerCountsReadOnly():Promise<SubledgerAuditCountReport>{
+    const remote=(this.sync as any).remote;
+    if(typeof remote?.fetchSubledgerAuditCounts!=='function')
+      throw Error('SUBLEDGER_AUDIT_SERVER_UNAVAILABLE');
+    const report=await remote.fetchSubledgerAuditCounts();
+    if(report?.ok!==true||report?.readOnly!==true||
+       report.readyForProduction!==false||
+       report.noFinancialRecordPayloadReturned!==true||
+       report.reconciledAllSubsidiaryBalances!==false||
+       !report.counts||!report.counts.findingsByEntity)
+      throw Error('SUBLEDGER_AUDIT_INVALID_REPORT');
+    return report as SubledgerAuditCountReport;
   }
 
   /** Read-only comparison; does not retry, discard, merge, or publish data. */
