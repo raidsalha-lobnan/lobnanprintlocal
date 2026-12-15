@@ -4,6 +4,7 @@ import {canArchiveHistoricalSyncEvent} from './historicalSyncAuditReview';
 import {compareQueueWithAuthoritativeRecords} from './queueDiagnostics';
 import {compareDeviceQueueWithPostgresV2} from './deviceQueueReviewV2';
 import {reviewManualJournalQueueReadOnly} from './manualJournalQueueAudit';
+import type {ManualJournalLedgerReadinessReport} from './manualJournalLedgerReadiness';
 import { SyncCoordinator } from './coordinator';
 import {countAuthorizedRecordManifest} from './manifestCounts';
 
@@ -222,6 +223,18 @@ export class UnifiedRepository {
    */
   async inspectManualJournalQueueReadOnly(){
     return reviewManualJournalQueueReadOnly(await this.local.pending());
+  }
+
+  /** On-demand authenticated PostgreSQL counts; does not inspect or change outbox. */
+  async inspectPostgresManualJournalLedgerReadinessReadOnly():Promise<ManualJournalLedgerReadinessReport>{
+    const remote=(this.sync as any).remote;
+    if(typeof remote?.fetchManualJournalLedgerReadiness!=='function')
+      throw Error('MANUAL_JOURNAL_SERVER_READINESS_UNAVAILABLE');
+    const report=await remote.fetchManualJournalLedgerReadiness();
+    if(report?.readOnly!==true||report?.ok!==true||
+       !report.counts||report.readyForProduction!==false)
+      throw Error('MANUAL_JOURNAL_SERVER_READINESS_INVALID');
+    return report as ManualJournalLedgerReadinessReport;
   }
 
   /** Read-only comparison; does not retry, discard, merge, or publish data. */

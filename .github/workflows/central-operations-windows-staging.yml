@@ -25,6 +25,9 @@ on:
       - 'tests/party-delete-durable.test.ts'
       - 'tests/treasury-durable-master.test.ts'
       - 'tests/manual-journal-queue-audit.test.ts'
+      - 'tests/manual-journal-ledger-readiness.test.ts'
+      - 'src/sync-next/manualJournalLedgerReadiness.ts'
+      - 'local-server/manual-journal-ledger-readiness.mjs'
       - 'src/sync-next/manualJournalQueueAudit.ts'
       - 'tests/sync-traffic-guard.test.ts'
       - 'tests/phase5-device-traffic-acceptance.test.ts'
@@ -107,6 +110,7 @@ jobs:
           tests/party-delete-durable.test.ts
           tests/treasury-durable-master.test.ts
           tests/manual-journal-queue-audit.test.ts
+          tests/manual-journal-ledger-readiness.test.ts
           tests/automatic-sync-recovery.test.ts
       - name: Verify safety of backup script and PowerShell syntax
         shell: pwsh

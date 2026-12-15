@@ -11,6 +11,7 @@ import {readReceiptAmendmentContext} from './receipt-amendment-context.mjs';
 import {reverseStandaloneVoucher} from './standalone-voucher-reversal.mjs';
 import {applyWorkshopAdvanceToInvoice} from './workshop-advance-application-service.mjs';
 import {readCentralFinancialReadiness} from './central-financial-readiness.mjs';
+import {readManualJournalLedgerReadiness} from './manual-journal-ledger-readiness.mjs';
 import {sendSyncTransportJson} from './optional-sync-json-gzip.mjs';
 import {ensurePermanentCashParties} from './permanent-cash-parties.mjs';
 import {revisePostedInvoice} from './invoice-revision-service.mjs';
@@ -670,6 +671,11 @@ const srv=http.createServer(async(req,res)=>{
     if(STRICT_AUTH&&req.method==='GET'&&url.pathname==='/api/v1/admin/central-financial-readiness'){
       if(!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
       return json(res,200,await readCentralFinancialReadiness(pool,workspace),cors);
+    }
+    if(STRICT_AUTH&&req.method==='GET'&&url.pathname==='/api/v1/admin/manual-journal-ledger-readiness'){
+      if(!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
+      // Single explicitly requested count-only audit; no sync command, no write.
+      return json(res,200,await readManualJournalLedgerReadiness(pool,workspace),cors);
     }
     if(STRICT_AUTH&&req.method==='GET'&&url.pathname==='/api/v1/admin/invoices/reconciliation'){
       if(!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
