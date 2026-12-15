@@ -3,6 +3,7 @@ import { LocalSyncDb, type SyncRecordRef } from './localDb';
 import {canArchiveHistoricalSyncEvent} from './historicalSyncAuditReview';
 import {compareQueueWithAuthoritativeRecords} from './queueDiagnostics';
 import {compareDeviceQueueWithPostgresV2} from './deviceQueueReviewV2';
+import {reviewManualJournalQueueReadOnly} from './manualJournalQueueAudit';
 import { SyncCoordinator } from './coordinator';
 import {countAuthorizedRecordManifest} from './manifestCounts';
 
@@ -214,6 +215,13 @@ export class UnifiedRepository {
 
   requestSync() {
     this.sync.requestSync();
+  }
+
+  /** Read only THIS device's pending manual journal migration state.
+   * No server request and no outbox write: safe while offline.
+   */
+  async inspectManualJournalQueueReadOnly(){
+    return reviewManualJournalQueueReadOnly(await this.local.pending());
   }
 
   /** Read-only comparison; does not retry, discard, merge, or publish data. */

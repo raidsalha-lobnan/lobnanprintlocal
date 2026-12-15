@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {AccountingBooksPanels} from './AccountingBooksPanels';
 import {bookMoney,makeTrialBalance} from '../utils/accountingBooks';
+import type {ManualJournalQueueAudit} from '../sync-next/manualJournalQueueAudit';
 import { DateInput } from '../components/common/DateInput';
 import { useAccounting } from '../context/AccountingContext';
 import { Account, AccountType, JournalEntry } from '../types';
@@ -20,7 +21,7 @@ import {
 } from 'lucide-react';
 
 export const AccountingView: React.FC = () => {
-  const { accounts, journalEntries, addJournalEntry, addAccount, settings } = useAccounting();
+  const { accounts, journalEntries, addJournalEntry, addAccount, settings, unifiedRepository } = useAccounting();
 
   const [activeTab, setActiveTabState] = useState<'chart' | 'journal' | 'ledger' | 'trial'>(() => {
     try {
@@ -56,6 +57,28 @@ export const AccountingView: React.FC = () => {
   const chartRowsByCode=React.useMemo(()=>new Map(chartTrial.rows.map(row=>[row.code,row])),[chartTrial]);
   const [showNewEntryModal, setShowNewEntryModal] = useState(false);
   const [entryError, setEntryError] = useState('');
+  const [manualQueueAudit,setManualQueueAudit]=useState<ManualJournalQueueAudit|null>(null);
+  const [manualQueueAuditError,setManualQueueAuditError]=useState('');
+  const [manualQueueAuditing,setManualQueueAuditing]=useState(false);
+  const manualAuditInFlight=React.useRef(false);
+  const inspectManualQueue=async()=>{
+    if(manualAuditInFlight.current)return;
+    manualAuditInFlight.current=true;
+    setManualQueueAuditing(true);
+    setManualQueueAuditError('');
+    try{
+      if(!unifiedRepository)throw Error('لم تجهز قاعدة البيانات المحلية بعد.');
+      // Reads local outbox only. No network or financial write is issued.
+      const audit=await unifiedRepository.inspectManualJournalQueueReadOnly();
+      setManualQueueAudit(audit);
+    }catch(error){
+      setManualQueueAudit(null);
+      setManualQueueAuditError('تعذر فحص طابور هذا الجهاز: '+String(error));
+    }finally{
+      manualAuditInFlight.current=false;
+      setManualQueueAuditing(false);
+    }
+  };
   const [showNewAccountModal, setShowNewAccountModal] = useState(false);
 
   // New Journal Entry Form State
@@ -218,6 +241,16 @@ export const AccountingView: React.FC = () => {
             </button>
           </div>
 
+          <div className="flex items-center flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={inspectManualQueue}
+              disabled={manualQueueAuditing}
+              title="قراءة طابور القيود على الجهاز الحالي فقط؛ لا حذف ولا تعديل ولا إرسال للشبكة"
+              className="px-3 py-1.5 text-xs rounded-md border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              {manualQueueAuditing?'جارٍ فحص الطابور...':'فحص القيود القديمة على هذا الجهاز'}
+            </button>
           <button
             onClick={() => setShowNewEntryModal(true)}
             className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-1.5 rounded-md shadow-xs transition-colors cursor-pointer"
@@ -225,8 +258,25 @@ export const AccountingView: React.FC = () => {
             <Plus className="w-3.5 h-3.5" />
             <span>قيد يومية يدوي</span>
           </button>
+          </div>
         </div>
       </div>
+
+      {activeTab==='journal'&&manualQueueAudit&&(
+        <div className="border border-slate-200 rounded-md p-2.5 text-xs text-slate-700">
+          <strong>فحص قراءة فقط لطابور هذا الجهاز:</strong>
+          {' '}أوامر قيود يدوية قديمة: {manualQueueAudit.legacyManualCount}
+          {' '} (معلقة: {manualQueueAudit.legacyPendingCount}،
+          متعارضة أو مرفوضة: {manualQueueAudit.legacyBlockedCount}).
+          {' '}أوامر بالصيغة المركزية: {manualQueueAudit.atomicV1Count}.
+          <div className="text-slate-500 mt-1">
+            لم يتغير أي قيد أو رصيد أو أمر مزامنة. هذا الفحص لا يشمل الأجهزة الأخرى ولا يؤكد اعتماد PostgreSQL.
+          </div>
+        </div>
+      )}
+      {activeTab==='journal'&&manualQueueAuditError&&(
+        <div className="text-xs text-rose-700" role="alert">{manualQueueAuditError}</div>
+      )}
 
       {activeTab === 'journal' && <AccountingBooksPanels mode="journal" entries={journalEntries} accounts={accounts} currency={settings.currency} selectedAccount={selectedLedgerAccount} onAccount={setSelectedLedgerAccount} />}
 
