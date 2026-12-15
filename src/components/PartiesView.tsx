@@ -852,7 +852,7 @@ export const PartiesView: React.FC = () => {
             </div>
 
             {toastMsg && (
-              <div role={toastMsg.type==='error'?'alert':'status'} aria-live="polite" data-testid="party-save-error"
+              <div role={toastMsg.type==='error'?'alert':'status'} aria-live={toastMsg.type==='error'?'assertive':'polite'} data-testid="party-save-error"
                 className={`mb-2 shrink-0 rounded-md border px-3 py-2 text-sm font-bold ${toastMsg.type==='error'?'border-rose-400 bg-rose-50 text-rose-900':'border-emerald-400 bg-emerald-50 text-emerald-900'}`}>
                 {toastMsg.text}
                 {editingPartyId && toastMsg.type==='error' && (
