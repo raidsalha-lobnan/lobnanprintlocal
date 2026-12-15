@@ -27,6 +27,22 @@ test('opening diagnostic is read-only and never bypasses correct atomic posting'
  assert.ok(!Object.hasOwn(preview,'changes')&&!Object.hasOwn(preview,'commandId'));
 });
 
+test('diagnostic displays previously entered opening in shekels, not 100 times larger',()=>{
+ const rows=zeroRows(),original=structuredClone(rows);
+ (rows.parties as any[])[0].value.openingBalance=123.45;
+ (rows.parties as any[])[0].value.balance=123.45;
+ const preview=diagnosePartyOpeningCorrection(rows,'party-a',16066.50,'debit','2026-12-01',now);
+ assert.equal(preview.currentOpening,123.45);
+ assert.equal(preview.requestedOpening,16066.50);
+ assert.equal(preview.canPost,false,'historical unposted amounts must not bypass reconciliation');
+ const view=readFileSync(new URL('../src/components/PartiesView.tsx',import.meta.url),'utf8');
+ assert.match(view,/openingDiagnosis\.currentOpening\.toFixed\(2\)/);
+ assert.match(view,/openingDiagnosis\.requestedOpening\.toFixed\(2\)/);
+ assert.match(view,/openingDiagnosis\.requestedOpening-openingDiagnosis\.currentOpening/);
+ assert.equal(original.parties[0].value.openingBalance,0);
+ assert.equal((rows.parties as any[])[0].value.openingBalance,123.45);
+});
+
 test('opening diagnostic identifies a ledger versus journal mismatch without modifying it',()=>{
  const rows=zeroRows();
  (rows.accounts as any[])[0].value.balance=100;
