@@ -16,7 +16,8 @@ test('creating a new customer never closes the editor or plays success before aw
   const successBeep=handler.indexOf('posSound.playSuccessBeep();',awaitAt);
   assert.ok(handler.includes('const handleSaveParty = async'),'customer form must await storage');
   assert.ok(awaitAt>=0&&successBeep>awaitAt&&finished>awaitAt);
-  assert.match(handler,/catch \(err: any\)[\s\S]*لم يُحفظ العميل على هذا الجهاز/);
+  assert.match(handler,/catch \(err: any\)[\s\S]*text: describePartySaveFailure\(err\)/);
+  assert.match(partiesView,/data-testid="party-save-error"/);
   assert.match(partiesView,/disabled=\{isPartySaving\}/);
 });
 
