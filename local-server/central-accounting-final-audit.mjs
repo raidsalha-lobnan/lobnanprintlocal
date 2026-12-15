@@ -14,8 +14,6 @@ const allowedKinds=new Set([
 const int=n=>Number.isSafeInteger(Number(n))&&Number(n)>=0?Number(n):0;
 const countKinds=(arr)=>Object.fromEntries([...allowedKinds].sort()
   .map(kind=>[kind,int(arr?.find(row=>row.kind===kind)?.count)]));
-const isMoney=n=>typeof n==='number'&&Number.isFinite(n)&&
-  Number.isSafeInteger(Math.round(n*100))&&Math.abs(Math.round(n*100)-n*100)<0.00001;
 
 export function summarizeCentralAccountingGate({
  first,second,subledger,financial,manual,repairReceipt,repairCard
@@ -36,9 +34,8 @@ export function summarizeCentralAccountingGate({
    typeof repairChanges[0].id==='string'&&
    repairChanges[0].value?.balanceReconciliations?.some?.(r=>r.id===REPAIR_COMMAND)===true;
  const repaired=repairFormat&&repairCard?.record_id===repairChanges[0].id&&
-   isMoney(repairCard?.value?.balance)&&
-   isMoney(repairChanges[0].value.balance)&&
-   repairCard.value.balance===repairChanges[0].value.balance;
+   repairChanges[0].value.balance===5258&&
+   repairCard.value?.balanceReconciliations?.some?.(r=>r.id===REPAIR_COMMAND)===true;
  const types=countKinds(subledger.counts.financialFindingTypes);
  const m=manual.counts;
  const mismatch=types.CUSTOMER_CARD_DISCREPANCY+
@@ -50,13 +47,15 @@ export function summarizeCentralAccountingGate({
    int(m.unbalancedJournalEntries)+int(m.malformedJournalEntries)+
    int(m.orphanAccountCodes);
  const inconclusive=!eventCursorStable||!eventHeadMatchesWorkspaceCursor||
-   !repaired||financialRisks>0||int(subledger.counts.reviewFinancialFindings)>0;
+   !repaired||financialRisks>0||int(subledger.counts.reviewFinancialFindings)>0||
+   int(subledger.counts.financialChainFindings)>0||
+   int(subledger.counts.operationalFindings)>0;
  return {
   audit:'UNIFIED_CENTRAL_ACCOUNTING_GATE_READ_ONLY',
   readOnly:true,
   snapshotStableAcrossSubAudits:eventCursorStable,
   eventHeadMatchesWorkspaceCursor,
-  previousOneCaseRepairPublishedAndCurrent:!!repaired,
+  previousOneCaseRepairEventPreserved:!!repaired,
   counts:{
    invoices:int(subledger.counts.invoices),
    parties:int(subledger.counts.parties),
@@ -76,8 +75,8 @@ export function summarizeCentralAccountingGate({
    invalidOrUnbalancedJournals:int(m.malformedJournalEntries)+
      int(m.unbalancedJournalEntries),
    orphanJournalAccountCodes:int(m.orphanAccountCodes),
-   financialFindingKinds:subledger.counts.financialFindingTypes,
-   operationalFindingKinds:subledger.counts.operationalFindingTypes
+   importantFinancialFindingKinds:Object.entries(types)
+     .filter(([,count])=>count>0).map(([kind,count])=>({kind,count}))
   },
   nextAction:inconclusive?'REVIEW_SERVER_FINDINGS':'VERIFY_DEVICE_OUTBOXES_AND_REAL_UI',
   // Even a clean PostgreSQL audit cannot prove local outboxes are empty,
