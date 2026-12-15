@@ -26,7 +26,7 @@ test('accounting UI runs audit on click only, preserves manual posting path',()=
  assert.match(ui,/onClick=\{inspectManualLedger\}/);
  assert.match(ui,/await unifiedRepository\.inspectPostgresManualJournalLedgerReadinessReadOnly\(\)/);
  assert.match(ui,/مطابقة أستاذ PostgreSQL \(قراءة فقط\)/);
- assert.match(ui,/readyForProduction/);
+ assert.match(ui,/ledgerBaselinesMatch/);
  assert.doesNotMatch(ui,/manualJournalPosting|fetchAuthoritativeBootstrap/);
  assert.match(ui,/const handleSubmitEntry = \(e: React\.FormEvent\) => \{/);
 });
