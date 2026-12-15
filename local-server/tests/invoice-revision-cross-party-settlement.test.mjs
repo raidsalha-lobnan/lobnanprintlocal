@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {revisePostedInvoice} from '../invoice-revision-service.mjs';
 import {verifyInvoiceRevisionBaseline} from '../invoice-revision-baseline.mjs';
+import {assessFinancialChains} from '../financial-chain-audit.mjs';
 
 const original=(type,paid)=>({
   id:'inv-pos-example-920',invoiceNumber:'INV-00000920',date:'2026-12-01',
@@ -149,6 +150,37 @@ test('original rejected 920: card wallet paid 100 with stale credit badge normal
   assert.equal(receipt.changes.find(c=>c.entity==='treasuries').value.balance,350);
   assert.equal(receipt.changes.filter(c=>c.entity==='stockMovements').length,0);
   assert.equal(receipt.changes.filter(c=>c.entity==='inventory').length,0);
+  // The real authorized revision has one debtor-transfer journal AND one
+  // settlement journal, but only ONE internal voucher and treasury movement.
+  // The audit must not misclassify it as a missing independent receipt.
+  const records=entity=>receipt.changes.filter(x=>x.entity===entity)
+    .map(x=>({record_id:x.id,value:x.value}));
+  const auditData={
+    invoices:records('invoices'),vouchers:records('vouchers'),
+    journalEntries:records('journalEntries'),treasuries:records('treasuries')
+  };
+  const audit=d=>assessFinancialChains(d).byType.VOUCHER_JOURNAL_CARDINALITY;
+  assert.equal(audit(auditData),undefined,
+    'exact approved transfer and collection must count as one source-backed revision');
+  const transfer=records('journalEntries').find(x=>x.value.counterpartyTransfer);
+  assert.ok(transfer);
+  const brokenTransfer={...transfer,value:{...transfer.value,
+    counterpartyTransfer:{...transfer.value.counterpartyTransfer,
+      outstandingTransferred:transfer.value.counterpartyTransfer.outstandingTransferred+1}}};
+  const duplicate=records('journalEntries').find(x=>!x.value.counterpartyTransfer);
+  for(const bad of [
+    {...auditData,journalEntries:[brokenTransfer,duplicate]},
+    {...auditData,journalEntries:[{...transfer,record_id:'unproven-transfer'},duplicate]},
+    {...auditData,journalEntries:[transfer,duplicate,{...duplicate,record_id:'unexpected-financial'}]},
+    {...auditData,journalEntries:[transfer]},
+    {...auditData,treasuries:records('treasuries').map(t=>({...t,value:{
+      ...t.value,transactions:[]}}))},
+    {...auditData,journalEntries:[transfer,{...duplicate,value:{
+      ...duplicate.value,lines:duplicate.value.lines.map(l=>
+        l.accountCode==='1102'?{...l,debit:99}:l)}}]}
+  ])assert.equal(audit(bad),1,
+    'missing, duplicated, misposted or unverified evidence must remain flagged');
+
 });
 
 test('later revisions preserve the verifiable historical employee reclassification',async()=>{
