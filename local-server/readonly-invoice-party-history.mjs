@@ -21,7 +21,7 @@ const same = (a,b) => a!==null&&b!==null&&a===b;
 
 export function summarizeInvoicePartyHistory({
  invoiceRow,partyRow,journals=[],revisionRequests=[],events=[],
- allCustomers=[],arAccounts=[]
+ allCustomers=[],arAccounts=[],vouchers=[],voucherJournals=[]
 }){
   if(!active(invoiceRow)||!active(partyRow))throw Error('AUDIT_CASE_INCOMPLETE');
   const invoice=invoiceRow.value,party=partyRow.value;
@@ -36,7 +36,10 @@ export function summarizeInvoicePartyHistory({
   );
 
   const ordered=[...events].sort((a,b)=>Number(a.sequence)-Number(b.sequence));
+  const arRows=arAccounts.filter(active).filter(r=>String(r.value.code)==='1201');
+  const arId=arRows.length===1?arRows[0].record_id:null;
   let invoiceEventCount=0,partyEventCount=0,originalInvoiceEvent=null,repairEvent=null;
+  let invoiceEventPartyChangeCount=0,invoiceEventArControlChangeCount=0;
   const partyTimeline=[];
   for(const event of ordered){
     const changes=changesOf(event);
@@ -44,6 +47,9 @@ export function summarizeInvoicePartyHistory({
     const partyChange=changes.find(x=>x.entity==='parties'&&x.id===partyId);
     if(invoiceChange){
       invoiceEventCount++;
+      if(partyChange)invoiceEventPartyChangeCount++;
+      if(arId&&changes.some(x=>x.entity==='accounts'&&x.id===arId))
+        invoiceEventArControlChangeCount++;
       if(!originalInvoiceEvent&&invoiceChange.version===1)
         originalInvoiceEvent={sequence:Number(event.sequence),
           originalAmount:minor(invoiceChange.value?.baseTotalAmount??invoiceChange.value?.totalAmount),
@@ -76,7 +82,7 @@ export function summarizeInvoicePartyHistory({
     partyTimeline.filter(x=>x.sequence>repairEvent.sequence):[];
   const currentCard=minor(party.balance);
   const latestPartyBalance=partyTimeline.length?partyTimeline.at(-1).balance:null;
-  const ar=arAccounts.filter(active).filter(r=>String(r.value.code)==='1201');
+  const ar=arRows;
   const allCardBalances=allCustomers.filter(r=>active(r)&&r.value.type==='customer')
     .map(r=>minor(r.value.balance));
   const totalCards=allCardBalances.every(x=>x!==null)?
@@ -84,10 +90,35 @@ export function summarizeInvoicePartyHistory({
   const control=ar.length===1?minor(ar[0].value.balance):null;
   const arGapValid=totalCards!==null&&control!==null&&currentInvoiceAmount!==null;
   const someHistoricalPartyEventHasInvalidBalance=partyTimeline.some(x=>x.balance===null);
+  const subId=typeof invoice.subCustomerId==='string'?invoice.subCustomerId:'';
+  const liveVouchers=vouchers.filter(active);
+  const tiedToInvoice=v=>[v.referenceInvoiceId,v.relatedDocId,v.invoiceId,v.sourceInvoiceId]
+    .some(x=>x===invoiceId);
+  const inPartyScope=v=>v.partyId===partyId||!!subId&&
+    (v.partyId===subId||v.subCustomerId===subId);
+  const linked=liveVouchers.filter(r=>tiedToInvoice(r.value));
+  const receipts=liveVouchers.filter(r=>r.value.type==='receipt'&&
+    (inPartyScope(r.value)||tiedToInvoice(r.value)));
+  const currentReceipts=receipts.filter(r=>r.value.status!=='reversed');
+  const linkedReceipts=currentReceipts.filter(r=>tiedToInvoice(r.value));
+  const otherPartyReceipts=currentReceipts.filter(r=>inPartyScope(r.value)&&
+    !tiedToInvoice(r.value));
+  const activeReceiptJournals=voucherJournals.filter(active).filter(r=>
+    r.value.referenceType==='receipt');
+  const journalCountFor=receipt=>activeReceiptJournals.filter(r=>
+    r.value.referenceId===receipt.record_id).length;
+  const receiptStandaloneJournalCount=currentReceipts.filter(r=>
+    journalCountFor(r)===1).length;
+  const receiptNoStandaloneJournalCount=currentReceipts.filter(r=>
+    journalCountFor(r)===0).length;
+  const receiptMultipleStandaloneJournalsCount=currentReceipts.filter(r=>
+    journalCountFor(r)>1).length;
   return {
     audit:'READ_ONLY_INVOICE_PARTY_HISTORY',
     immutableInvoiceEventCount:invoiceEventCount,
     historicalPartyEventCount:partyEventCount,
+    invoiceEventsIncludingCustomerCardChange:invoiceEventPartyChangeCount,
+    invoiceEventsIncluding1201ControlChange:invoiceEventArControlChangeCount,
     originalInvoiceEventPresent:!!originalInvoiceEvent,
     originalInvoiceEventIncludedPartyChange:originalInvoiceEvent?
       originalInvoiceEvent.hasParty:null,
@@ -102,6 +133,19 @@ export function summarizeInvoicePartyHistory({
     currentCardMatchesLastRecordedEvent:same(currentCard,latestPartyBalance),
     invalidHistoricalPartyBalances:someHistoricalPartyEventHasInvalidBalance?1:0,
     partyEventsAfterRepair:repairEvent?eventsAfterRepair.length:null,
+    // Voucher presence is a lead, not a complete receipt/treasury/AR proof.
+    invoiceHasSubCustomer:!!subId,
+    invoiceHasRecordedPayment:['paidAmount','basePaidAmount','cashPaidAmount','bankPaidAmount']
+      .some(k=>Number(invoice[k]||0)>0),
+    invoiceRelatedVoucherCount:linked.length,
+    invoiceRelatedActiveReceiptCount:linkedReceipts.length,
+    otherCustomerActiveReceiptCount:otherPartyReceipts.length,
+    relevantReversedReceiptCount:receipts.length-currentReceipts.length,
+    receiptWithOneStandaloneJournalCount:receiptStandaloneJournalCount,
+    receiptWithoutStandaloneJournalCount:receiptNoStandaloneJournalCount,
+    receiptWithMultipleStandaloneJournalsCount:receiptMultipleStandaloneJournalsCount,
+    invoiceRelatedVoucherWithDifferentParty:linked.some(r=>
+      !!r.value.partyId&&!inPartyScope(r.value)),
     cashOrOtherReceiptMightExplainDifference:'not_assessed',
     arControlGapHasValidInputs:arGapValid,
     addingExactlyOneCurrentInvoiceAmountToCustomerCardWouldClose1201Gap:
@@ -146,9 +190,17 @@ export async function auditInvoicePartyHistoryReadOnly(pool,workspace,invoiceNum
    const arAccounts=(await client.query(
      "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='accounts' AND value->>'code'='1201'",
      [workspace])).rows;
+   const subId=typeof invoiceRow.value?.subCustomerId==='string'?invoiceRow.value.subCustomerId:'';
+   const vouchers=(await client.query(
+     "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND value IS NOT NULL AND (value->>'partyId'=$2 OR value->>'referenceInvoiceId'=$3 OR value->>'relatedDocId'=$3 OR value->>'invoiceId'=$3 OR value->>'sourceInvoiceId'=$3 OR ($4<>'' AND (value->>'partyId'=$4 OR value->>'subCustomerId'=$4)))",
+     [workspace,pid,iid,subId])).rows;
+   const ids=vouchers.map(v=>v.record_id);
+   const voucherJournals=ids.length?(await client.query(
+     "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=ANY($2::text[])",
+     [workspace,ids])).rows:[];
    const report=summarizeInvoicePartyHistory({
      invoiceRow,partyRow:parties[0],journals,revisionRequests,events,
-     allCustomers,arAccounts
+     allCustomers,arAccounts,vouchers,voucherJournals
    });
    await client.query('COMMIT');begun=false;
    return report;
