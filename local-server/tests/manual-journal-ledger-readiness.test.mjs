@@ -97,3 +97,32 @@ test('HTTP endpoint requires authenticated admin access and never accepts a writ
  assert.match(server,/if\(!access\?\.admin\)throw new InputError\('ADMIN_REQUIRED',403\)/);
  assert.match(server,/await readManualJournalLedgerReadiness\(pool,workspace\)/);
 });
+
+
+test('protected accounts are classified by eligible journal evidence without exposing balances',()=>{
+ const rows=[
+  account('matched-cash','1101','asset',50,true),
+  account('matched-liability','2101','liability',60,true),
+  account('drift-bank','1102','asset',9,true),
+  account('no-evidence-stock','1301','asset',0,true),
+  account('invalid-account','1104','asset','not-a-number',true),
+  account('dup-one','1135','asset',7,true),
+  account('dup-two','1135','asset',7,true),
+  journal('j1',[leg('1101',50),leg('2101',0,50)]),
+  journal('j2',[leg('1102',10),leg('2101',0,10)])
+ ];
+ const before=JSON.stringify(rows);
+ const report=summarizeManualJournalLedgerReadiness(rows);
+ assert.equal(report.counts.protectedAccounts,7);
+ assert.equal(report.counts.protectedMatchedJournalNet,2);
+ assert.equal(report.counts.protectedDifferentFromJournalNet,1);
+ assert.equal(report.counts.protectedWithoutJournalEvidence,1);
+ assert.equal(report.counts.protectedInvalidBalanceAccounts,1);
+ assert.equal(report.counts.protectedDuplicateCodeRecords,2);
+ assert.equal(report.counts.eligibleAccounts,0);
+ assert.equal(report.ledgerBaselinesMatch,false);
+ assert.equal(report.readyForProduction,false);
+ assert.equal(report.readOnly,true);
+ assert.equal(JSON.stringify(rows),before);
+ assert.doesNotMatch(JSON.stringify(report),/not-a-number|matched-cash|drift-bank|PRIVATE|1101|2101|1135/);
+});
