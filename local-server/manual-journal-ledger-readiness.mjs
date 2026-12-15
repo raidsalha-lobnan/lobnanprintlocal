@@ -25,6 +25,9 @@ export function summarizeManualJournalLedgerReadiness(records){
     accountRecords:accounts.length,journalRecords:journals.length,
     eligibleAccounts:0,verifiedEligibleAccounts:0,mismatchedEligibleAccounts:0,
     invalidBalanceAccounts:0,protectedAccounts:0,duplicateAccountCodes:0,
+    protectedMatchedJournalNet:0,protectedDifferentFromJournalNet:0,
+    protectedWithoutJournalEvidence:0,protectedInvalidBalanceAccounts:0,
+    protectedDuplicateCodeRecords:0,
     invalidAccountRecords:0,malformedJournalEntries:0,
     unbalancedJournalEntries:0,orphanAccountCodes:0
   };
@@ -72,9 +75,24 @@ export function summarizeManualJournalLedgerReadiness(records){
   }
   counts.orphanAccountCodes=orphanCodes.size;
   for(const [code,list] of codeAccounts.entries()){
-    if(list.length!==1)continue;
+    if(list.length!==1){
+      counts.protectedDuplicateCodeRecords+=list.filter(protectedAccount).length;
+      continue;
+    }
     const account=list[0];
-    if(protectedAccount(account))continue;
+    if(protectedAccount(account)){
+      // Snapshot-only; this does not validate subordinate cash/party/stock ledgers.
+      const actual=cents(account.balance,true);
+      if(actual===null)counts.protectedInvalidBalanceAccounts++;
+      else if(!journalNet.has(code))counts.protectedWithoutJournalEvidence++;
+      else{
+        const sign=account.type==='asset'||account.type==='expense'?1:-1;
+        if(actual===sign*journalNet.get(code))
+          counts.protectedMatchedJournalNet++;
+        else counts.protectedDifferentFromJournalNet++;
+      }
+      continue;
+    }
     counts.eligibleAccounts++;
     const actual=cents(account.balance,true);
     if(actual===null){counts.invalidBalanceAccounts++;continue;}

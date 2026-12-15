@@ -48,7 +48,10 @@ test('zero-eligible diagnostics distinguish empty data from protected accounts w
  const counts={
    accountRecords:0,journalRecords:0,eligibleAccounts:0,verifiedEligibleAccounts:0,
    mismatchedEligibleAccounts:0,invalidBalanceAccounts:0,protectedAccounts:0,
-   duplicateAccountCodes:0,invalidAccountRecords:0,malformedJournalEntries:0,
+   protectedMatchedJournalNet:0,protectedDifferentFromJournalNet:0,
+   protectedWithoutJournalEvidence:0,protectedInvalidBalanceAccounts:0,
+   protectedDuplicateCodeRecords:0,duplicateAccountCodes:0,invalidAccountRecords:0,
+   malformedJournalEntries:0,
    unbalancedJournalEntries:0,orphanAccountCodes:0
  };
  const report={
@@ -67,4 +70,23 @@ test('zero-eligible diagnostics distinguish empty data from protected accounts w
  assert.match(ui,/manualLedgerReport\.counts\.protectedAccounts/);
  assert.match(ui,/manualLedgerReport\.counts\.invalidAccountRecords/);
  assert.match(ui,/describeManualJournalLedgerReadiness\(manualLedgerReport\)/);
+});
+
+
+test('protected GL snapshot preview remains aggregate, read-only and explicitly preliminary',()=>{
+ const ui=src('src/components/AccountingView.tsx');
+ const validator=src('local-server/manual-journal-ledger-readiness.mjs');
+ const model=src('src/sync-next/manualJournalLedgerReadiness.ts');
+ for(const key of ['protectedMatchedJournalNet','protectedDifferentFromJournalNet',
+                   'protectedWithoutJournalEvidence','protectedInvalidBalanceAccounts',
+                   'protectedDuplicateCodeRecords']){
+   assert.match(ui,new RegExp('counts\\.'+key));
+   assert.match(model,new RegExp(key+':number'));
+   assert.match(validator,new RegExp(key));
+ }
+ assert.match(ui,/مقارنة أولية للحسابات المحمية/);
+ assert.match(ui,/لا تثبت سلامة أرصدة العملاء أو الموردين أو الخزائن أو المخزون/);
+ assert.match(validator,/readyForProduction:false/);
+ assert.match(validator,/BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY/);
+ assert.doesNotMatch(validator,/UPDATE sync_records|DELETE FROM sync_records|INSERT INTO sync_records/);
 });
