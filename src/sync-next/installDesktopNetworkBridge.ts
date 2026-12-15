@@ -1,3 +1,5 @@
+import {publicSyncApiUrl} from '../services/secureAuth';
+
 /**
  * Windows Electron only: HTTPS transport to the private Node API.
  * Browser fetch is untouched. The server's strict Origin policy stays enabled
@@ -13,9 +15,9 @@ type DesktopBridge={
  })=>Promise<DesktopResponse>;
 };
 const bridge=(globalThis as unknown as {electronAPI?:DesktopBridge}).electronAPI;
-const allowedApi=String(import.meta.env.VITE_PUBLIC_SYNC_API_URL||'').replace(/\/+$/,'');
+const allowedApi=publicSyncApiUrl();
 if(bridge?.sqliteLocalStorage && typeof bridge.syncApiFetch==='function' &&
-   allowedApi==='https://lobnan-api.shares.zrok.io'){
+   allowedApi.startsWith('https://')){
  const originalFetch=globalThis.fetch.bind(globalThis);
  globalThis.fetch=async (input:RequestInfo|URL,init?:RequestInit):Promise<Response>=>{
   let target:string;
