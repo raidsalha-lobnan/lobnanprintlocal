@@ -25,3 +25,10 @@ This restriction is intentional to prevent a manual journal from changing the ch
 - Duplicate command IDs do not create additional entries or balance effects.
 - Stale account versions reject the whole batch without partial writes.
 - No auxiliary cash/bank/party/stock ledger can be changed by this route.
+
+## Read-only device preflight (added to the accounting screen)
+The **فحص القيود القديمة على هذا الجهاز** control scans the current device's local outbox, counts legacy manual commands, reports pending and blocked commands, and counts version-1 atomic journal commands. It does **not** read private journal contents, fetch other computers, retry, acknowledge, discard, clear, reconcile, or rewrite any local/server financial record. A zero count on one device never proves the other devices are clean.
+
+Before permitting a production cutover, collect the read-only count from every active device and reconcile all outstanding historical manual journals with their authoritative PostgreSQL versions and account balances. If any device is inaccessible or still contains an unresolved command, leave the compatibility mode enabled and this PR unmerged.
+
+The dropdown now uses the *same* eligibility helper as the posting builder; protected GL control accounts cannot accidentally appear as valid manual posting targets.
