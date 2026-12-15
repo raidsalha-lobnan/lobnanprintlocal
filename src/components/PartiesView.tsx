@@ -855,6 +855,22 @@ export const PartiesView: React.FC = () => {
               <div role={toastMsg.type==='error'?'alert':'status'} aria-live="polite" data-testid="party-save-error"
                 className={`mb-2 shrink-0 rounded-md border px-3 py-2 text-sm font-bold ${toastMsg.type==='error'?'border-rose-400 bg-rose-50 text-rose-900':'border-emerald-400 bg-emerald-50 text-emerald-900'}`}>
                 {toastMsg.text}
+                {editingPartyId && toastMsg.type==='error' && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button type="button" disabled={isPartySaving||isOpeningDiagnosing}
+                      onClick={()=>void handleDiagnoseOpening()}
+                      data-testid="diagnose-party-opening"
+                      className="rounded border border-amber-500 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-950 disabled:opacity-50">
+                      {isOpeningDiagnosing?'جارٍ فحص الأرقام…':'فحص سبب تعارض الرصيد (قراءة فقط)'}
+                    </button>
+                    <button type="button" disabled={isPartySaving}
+                      onClick={()=>void handleSaveProfileOnly()}
+                      data-testid="save-party-profile-only"
+                      className="rounded border border-slate-400 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 disabled:opacity-50">
+                      حفظ بيانات العميل والأسعار دون تعديل الرصيد
+                    </button>
+                  </div>
+                )}
               </div>
             )}
             {openingDiagnosis && (
@@ -1317,22 +1333,6 @@ export const PartiesView: React.FC = () => {
                 >
                   إلغاء
                 </button>
-                {editingPartyId && toastMsg?.type==='error' && (
-                  <>
-                    <button type="button" disabled={isPartySaving||isOpeningDiagnosing}
-                      onClick={()=>void handleDiagnoseOpening()}
-                      data-testid="diagnose-party-opening"
-                      className="px-2 py-1.5 rounded border border-amber-400 bg-amber-50 text-amber-900 font-bold disabled:opacity-50">
-                      {isOpeningDiagnosing?'جارٍ فحص الأرقام…':'فحص فروقات الرصيد (قراءة فقط)'}
-                    </button>
-                    <button type="button" disabled={isPartySaving}
-                      onClick={()=>void handleSaveProfileOnly()}
-                      data-testid="save-party-profile-only"
-                      className="px-2 py-1.5 rounded border border-slate-400 bg-slate-100 text-slate-800 font-bold disabled:opacity-50">
-                      حفظ البيانات والأسعار دون تعديل الرصيد
-                    </button>
-                  </>
-                )}
                 <button
                   type="submit"
                   disabled={isPartySaving}
