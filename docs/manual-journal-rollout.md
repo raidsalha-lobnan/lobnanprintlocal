@@ -66,3 +66,15 @@ The operator executed the authenticated **read-only** `GET /api/v1/admin/subledg
 The 3 operational findings are `EXPLICIT_STOCK_INVOICE_REFERENCE_MISSING` (1) and `JOURNAL_INVOICE_ID_NOT_FOUND` (2). These may overlap the stock issue or represent distinct deleted/missing invoice references; do **not** add the 3 financial and 3 operational counts as six independent transactions.
 
 **Next diagnostic must be read-only and privacy-safe**: classify the control discrepancy by customer/supplier without amounts, voucher as zero/multiple matching journals, missing stock invoice as live/deleted/missing provenance, orphan journal entries by `pos_invoice` vs `cogs`, and count whether references overlap. Prefer the existing `assessFinancialChains` / `assessWorkspaceRecords` functions so the targeted diagnostic matches the UI; never print row IDs, names, invoice/voucher numbers, reference strings, amounts, or entire findings. Cross-device outbox reviews, isolated restore test, and subsidiary-ledger certification remain outstanding. Keep PR #198 draft, and do not automatically fix any history.
+
+
+## Count-only subdiagnosis, deletion-proof audit integration (15 Dec 2026)
+
+On local PostgreSQL `lobnan_main`, a read-only operator check narrowed the original six overlapping findings to:
+- one `PARTY_CONTROL_ACCOUNT_MISMATCH` **customer** control (not supplier);
+- one **receipt** `VOUCHER_JOURNAL_CARDINALITY` with **zero matching voucher-type journals** (not duplicate journals);
+- one stock movement referring to a missing invoice, which is the **same movement** reported operationally; **one `pos_invoice`** journal and **one `cogs`** journal also point to the **same missing invoice ID**.
+
+All counts were returned without record IDs, names or amounts. This points to **three review clusters**, not six independent affected transactions. The missing invoice MAY have an authenticated deletion tombstone and a valid historical reversal, but its status is not yet verified. The read-only audit in main (PR #212) now consults the existing **strict deleted-invoice proof**, suppressing orphan status ONLY for proven tombstone+balanced correction; it also displays aggregate categories for unproved tombstones, soft-deleted references and missing records. Await a fresh production read-only audit result after API+Windows update before changing conclusions.
+
+The **customer** control mismatch requires investigation of opening/legacy party evidence and the **receipt** needs independent cash/ledger chain investigation. Do not add a balancing journal, copy a receipt, restore/delete an invoice, or rewrite stock solely because these reports have nonzero counts. Keep PR #198 draft, preserve historical postings and local queues, and require separate review of all devices, isolated backup restore, and approved numbering/reversal policy.
