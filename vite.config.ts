@@ -573,8 +573,8 @@ import approvedServerLocation from './config/serverLocation.cjs';
 // This is NOT a runtime endpoint selector or a second source of truth.
 const telegramConfigPath=path.resolve(__dirname,'public/active-server-config.js');
 const generatedTelegramConfig=
-  "'use strict';\\nwindow.LOBNAN_ACTIVE_SERVER = Object.freeze("+
-  JSON.stringify(approvedServerLocation)+");\\n";
+  "'use strict';\nwindow.LOBNAN_ACTIVE_SERVER = Object.freeze("+
+  JSON.stringify(approvedServerLocation)+");\n";
 if(!fs.existsSync(telegramConfigPath)||
    fs.readFileSync(telegramConfigPath,'utf8')!==generatedTelegramConfig)
   fs.writeFileSync(telegramConfigPath,generatedTelegramConfig,'utf8');
