@@ -3,6 +3,7 @@ import {AccountingBooksPanels} from './AccountingBooksPanels';
 import {bookMoney,makeTrialBalance} from '../utils/accountingBooks';
 import {isManualJournalAccountEligible} from '../sync-next/manualJournalPosting.mjs';
 import type {ManualJournalQueueAudit} from '../sync-next/manualJournalQueueAudit';
+import type {ManualJournalLedgerReadinessReport} from '../sync-next/manualJournalLedgerReadiness';
 import { DateInput } from '../components/common/DateInput';
 import { useAccounting } from '../context/AccountingContext';
 import { Account, AccountType, JournalEntry } from '../types';
@@ -84,6 +85,30 @@ export const AccountingView: React.FC = () => {
       setManualQueueAuditing(false);
     }
   };
+  const [manualLedgerReport,setManualLedgerReport]=useState<ManualJournalLedgerReadinessReport|null>(null);
+  const [manualLedgerError,setManualLedgerError]=useState('');
+  const [manualLedgerAuditing,setManualLedgerAuditing]=useState(false);
+  const ledgerAuditInFlight=React.useRef(false);
+  const inspectManualLedger=async()=>{
+    if(ledgerAuditInFlight.current)return;
+    ledgerAuditInFlight.current=true;
+    setManualLedgerAuditing(true);
+    setManualLedgerError('');
+    try{
+      if(!unifiedRepository)throw Error('قاعدة الجهاز غير جاهزة.');
+      // Exactly one authenticated admin GET; PostgreSQL uses a READ ONLY snapshot.
+      // Never request a full invoice/bootstrap download or submit a sync command.
+      const report=await unifiedRepository.inspectPostgresManualJournalLedgerReadinessReadOnly();
+      setManualLedgerReport(report);
+    }catch(error){
+      setManualLedgerReport(null);
+      setManualLedgerError('تعذر تدقيق أستاذ PostgreSQL (قد يتطلب صلاحية المدير): '+String(error));
+    }finally{
+      ledgerAuditInFlight.current=false;
+      setManualLedgerAuditing(false);
+    }
+  };
+
   const [showNewAccountModal, setShowNewAccountModal] = useState(false);
 
   // New Journal Entry Form State
@@ -260,6 +285,15 @@ export const AccountingView: React.FC = () => {
             >
               {manualQueueAuditing?'جارٍ فحص الطابور...':'فحص القيود القديمة على هذا الجهاز'}
             </button>
+            <button
+              type="button"
+              onClick={inspectManualLedger}
+              disabled={manualLedgerAuditing}
+              title="مقارنة أرصدة حسابات الأستاذ مع القيود المعتمدة في PostgreSQL؛ قراءة فقط دون بيانات مالية"
+              className="px-3 py-1.5 text-xs rounded-md border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              {manualLedgerAuditing?'جارٍ تدقيق الأستاذ...':'مطابقة أستاذ PostgreSQL (قراءة فقط)'}
+            </button>
           <button
             onClick={() => setShowNewEntryModal(true)}
             className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-1.5 rounded-md shadow-xs transition-colors cursor-pointer"
@@ -285,6 +319,33 @@ export const AccountingView: React.FC = () => {
       )}
       {activeTab==='journal'&&manualQueueAuditError&&(
         <div className="text-xs text-rose-700" role="alert">{manualQueueAuditError}</div>
+      )}
+
+      {activeTab==='journal'&&manualLedgerReport&&(
+        <div className="border border-slate-200 rounded-md p-3 text-xs text-slate-700" role="status">
+          <strong>فحص أرصدة الأستاذ على PostgreSQL (قراءة فقط):</strong>
+          {' '}الحسابات المؤهلة: {manualLedgerReport.counts.eligibleAccounts}،
+          متطابقة: {manualLedgerReport.counts.verifiedEligibleAccounts}،
+          بها فروقات: {manualLedgerReport.counts.mismatchedEligibleAccounts}،
+          أرصدة غير صالحة: {manualLedgerReport.counts.invalidBalanceAccounts}.
+          <div className="mt-1">
+            القيود غير المتوازنة: {manualLedgerReport.counts.unbalancedJournalEntries}،
+            قيود غير مكتملة: {manualLedgerReport.counts.malformedJournalEntries}،
+            حسابات مكررة: {manualLedgerReport.counts.duplicateAccountCodes}،
+            أكواد غير موجودة: {manualLedgerReport.counts.orphanAccountCodes}.
+          </div>
+          <div className="mt-1 text-slate-500">
+            {manualLedgerReport.ledgerBaselinesMatch
+              ?'الأرصدة التي أمكن تدقيقها متطابقة في لقطة PostgreSQL. لا يعني ذلك اعتماد الانتقال الإنتاجي قبل فحص بقية الأجهزة.'
+              :'توجد حسابات أو قيود تحتاج مراجعة قبل تفعيل القيد المركزي؛ لم يتم تصحيح أي مبلغ.'}
+          </div>
+          <div className="text-slate-500 mt-1">
+            هذا الفحص لا يرسل قيودًا جديدة ولا يعيد المزامنة ولا يغيّر أي حساب أو طابور.
+          </div>
+        </div>
+      )}
+      {activeTab==='journal'&&manualLedgerError&&(
+        <div className="text-xs text-rose-700" role="alert">{manualLedgerError}</div>
       )}
 
       {activeTab === 'journal' && <AccountingBooksPanels mode="journal" entries={journalEntries} accounts={accounts} currency={settings.currency} selectedAccount={selectedLedgerAccount} onAccount={setSelectedLedgerAccount} />}

@@ -48,7 +48,10 @@ export function buildPartyOpeningPosting(rows:OpeningRows,r:OpeningRequest,newPa
  const net=(code:string)=>journals.flatMap(j=>j.lines||[]).filter(l=>l.accountCode===code).reduce((n,l)=>n+cents(l.debit??0)-cents(l.credit??0),0);
  const account=(code:string,type:string)=>{const a=ac.filter(x=>x.value.code===code);if(a.length!==1||a[0].value.type!==type)fail('PARTY_OPENING_LEDGER_MISSING:'+code);return a[0]};
  const ar=account('1201','asset'),ap=account('2101','liability');
- if(cents(ar.value.balance)!==net('1201')||cents(ap.value.balance)!==-net('2101'))fail('PARTY_OPENING_LEDGER_BASELINE_REVIEW');
+ // Historical AR/AP-to-journal differences are not caused by a new, verified
+ // customer opening entry. Preserve their exact value instead of forcing a
+ // reconciliation of unrelated older customers before a first-time save.
+ const priorLedgerMismatch=cents(ar.value.balance)!==net('1201')||cents(ap.value.balance)!==-net('2101');
  const equityRows=ac.filter(x=>x.value.code===OPENING_EQUITY_CODE);
  if(equityRows.length>1||equityRows.some(x=>x.value.type!=='equity'||x.value.name!==OPENING_EQUITY_NAME||cents(x.value.balance)!==-net(OPENING_EQUITY_CODE)))fail('PARTY_OPENING_EQUITY_CONFLICT');
  if(!equityRows.length&&((rows.accounts||[]).some(x=>x.id==='account-opening-equity-3190')||net(OPENING_EQUITY_CODE)!==0))fail('PARTY_OPENING_EQUITY_CONFLICT');
@@ -71,6 +74,24 @@ export function buildPartyOpeningPosting(rows:OpeningRows,r:OpeningRequest,newPa
    previouslyPosted.set(s.partyId,cumulative);
   }
  }
+ // Narrow exception: the operator is saving a genuinely FIRST opening debit
+ // for this customer. Reject if any target opening was already posted, if a
+ // legacy initial amount exists, or if a different opening journal has evidence
+ // for the same customer. All other opening corrections keep global guards.
+ const candidate=r.kind==='correct'?ps.find(x=>x.id===r.partyId):undefined;
+ const candidateCorrection=r.kind==='correct'?r.correction:undefined;
+ const firstManualCustomerOpening=Boolean(
+   candidate?.value.type==='customer'&&candidateCorrection?.side==='debit'&&
+   typeof candidateCorrection.amount==='number'&&cents(candidateCorrection.amount)>0&&
+   signedPartyOpening(candidate.value)===0&&
+   cents(candidate.value.initialBalance??0)===0&&
+   (previouslyPosted.get(candidate.id)||0)===0&&
+   !journals.some(j=>j.referenceType!=='party_opening'&&
+     /open|initial|migration/i.test(j.referenceType||'')&&
+     (j.referenceId===candidate.id||j.lines?.some((l:any)=>
+       l.counterpartyId===candidate.id||l.partyId===candidate.id)))
+ );
+ if(priorLedgerMismatch&&!firstManualCustomerOpening)fail('PARTY_OPENING_LEDGER_BASELINE_REVIEW');
  const sources:{partyId:string;type:string;sourceDate:string;signedMinor:number;name:string;beforeMinor?:number;afterMinor?:number}[]=[];
  let correctedParty:any;
  let profileChanges:ProposedChange[]=[];
@@ -104,15 +125,19 @@ export function buildPartyOpeningPosting(rows:OpeningRows,r:OpeningRequest,newPa
  }else if(r.kind==='correct'){
   const p=ps.find(x=>x.id===r.partyId),c=r.correction;
   if(!p||!c||newParty!==undefined||typeof c.reason!=='string'||c.reason.trim().length<3||c.reason.length>500||!['debit','credit'].includes(c.side)||!validDate(c.sourceDate)||c.sourceDate>r.date||isCashSupplier(p.value)||isCashCustomerParty(p.value)||!['customer','supplier'].includes(p.value.type))fail('PARTY_OPENING_CORRECTION_INVALID');
-  // Existing openings must have been reconciled first. No correction can
-  // absorb an unrelated control-account discrepancy or relabel a cash party.
-  for(const x of ps){
-   if(x.value.type==='both'&&cents(x.value.balance)!==0)fail('PARTY_OPENING_CLASSIFICATION_REQUIRED');
-   if((previouslyPosted.get(x.id)||0)!==signedPartyOpening(x.value))fail('PARTY_OPENING_RECONCILE_FIRST');
+  // A first-time CUSTOMER opening is an independently balanced new event:
+  // credit the opening-equity account and debit AR by exactly the same delta.
+  // This leaves ALL pre-existing unrelated control gaps unchanged.
+  // Repeated or nonzero opening edits still require the strict full baseline.
+  if(!firstManualCustomerOpening){
+   for(const x of ps){
+    if(x.value.type==='both'&&cents(x.value.balance)!==0)fail('PARTY_OPENING_CLASSIFICATION_REQUIRED');
+    if((previouslyPosted.get(x.id)||0)!==signedPartyOpening(x.value))fail('PARTY_OPENING_RECONCILE_FIRST');
+   }
+   const customerTotal=ps.filter(x=>x.value.type==='customer').reduce((n,x)=>n+cents(x.value.balance),0);
+   const supplierTotal=ps.filter(x=>x.value.type==='supplier').reduce((n,x)=>n+cents(x.value.balance),0);
+   if(customerTotal!==cents(ar.value.balance)||supplierTotal!==-cents(ap.value.balance))fail('PARTY_OPENING_CONTROL_GAP_NOT_EXACT');
   }
-  const customerTotal=ps.filter(x=>x.value.type==='customer').reduce((n,x)=>n+cents(x.value.balance),0);
-  const supplierTotal=ps.filter(x=>x.value.type==='supplier').reduce((n,x)=>n+cents(x.value.balance),0);
-  if(customerTotal!==cents(ar.value.balance)||supplierTotal!==-cents(ap.value.balance))fail('PARTY_OPENING_CONTROL_GAP_NOT_EXACT');
   const before=signedPartyOpening(p.value),amount=cents(c.amount);
   if(amount<0||before!==0&&c.sourceDate!==p.value.openingBalanceDate)fail('PARTY_OPENING_CORRECTION_DATE_OR_AMOUNT_INVALID');
   const after=c.side==='credit'?-amount:amount,delta=after-before;

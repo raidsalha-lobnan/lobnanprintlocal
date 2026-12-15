@@ -161,7 +161,7 @@ function buildPartyOpeningPosting(rows, r, newParty) {
     return a[0];
   };
   const ar = account("1201", "asset"), ap = account("2101", "liability");
-  if (cents(ar.value.balance) !== net("1201") || cents(ap.value.balance) !== -net("2101")) fail("PARTY_OPENING_LEDGER_BASELINE_REVIEW");
+  const priorLedgerMismatch = cents(ar.value.balance) !== net("1201") || cents(ap.value.balance) !== -net("2101");
   const equityRows = ac.filter((x) => x.value.code === OPENING_EQUITY_CODE);
   if (equityRows.length > 1 || equityRows.some((x) => x.value.type !== "equity" || x.value.name !== OPENING_EQUITY_NAME || cents(x.value.balance) !== -net(OPENING_EQUITY_CODE))) fail("PARTY_OPENING_EQUITY_CONFLICT");
   if (!equityRows.length && ((rows.accounts || []).some((x) => x.id === "account-opening-equity-3190") || net(OPENING_EQUITY_CODE) !== 0)) fail("PARTY_OPENING_EQUITY_CONFLICT");
@@ -186,6 +186,20 @@ function buildPartyOpeningPosting(rows, r, newParty) {
       previouslyPosted.set(s.partyId, cumulative);
     }
   }
+  const candidate = r.kind === "correct" ? ps.find((x) => x.id === r.partyId) : void 0;
+  const candidateCorrection = r.kind === "correct" ? r.correction : void 0;
+  const firstManualCustomerOpening = Boolean(
+    candidate?.value.type === "customer" && candidateCorrection?.side === "debit" &&
+    typeof candidateCorrection.amount === "number" && cents(candidateCorrection.amount) > 0 &&
+    signedPartyOpening(candidate.value) === 0 &&
+    cents(candidate.value.initialBalance ?? 0) === 0 &&
+    (previouslyPosted.get(candidate.id) || 0) === 0 &&
+    !journals.some((j) => j.referenceType !== "party_opening" &&
+      /open|initial|migration/i.test(j.referenceType || "") &&
+      (j.referenceId === candidate.id || j.lines?.some((l) =>
+        l.counterpartyId === candidate.id || l.partyId === candidate.id)))
+  );
+  if (priorLedgerMismatch && !firstManualCustomerOpening) fail("PARTY_OPENING_LEDGER_BASELINE_REVIEW");
   const sources = [];
   let correctedParty;
   let profileChanges = [];
@@ -217,13 +231,15 @@ function buildPartyOpeningPosting(rows, r, newParty) {
   } else if (r.kind === "correct") {
     const p = ps.find((x) => x.id === r.partyId), c = r.correction;
     if (!p || !c || newParty !== void 0 || typeof c.reason !== "string" || c.reason.trim().length < 3 || c.reason.length > 500 || !["debit", "credit"].includes(c.side) || !validDate(c.sourceDate) || c.sourceDate > r.date || isCashSupplier(p.value) || isCashCustomerParty(p.value) || !["customer", "supplier"].includes(p.value.type)) fail("PARTY_OPENING_CORRECTION_INVALID");
-    for (const x of ps) {
-      if (x.value.type === "both" && cents(x.value.balance) !== 0) fail("PARTY_OPENING_CLASSIFICATION_REQUIRED");
-      if ((previouslyPosted.get(x.id) || 0) !== signedPartyOpening(x.value)) fail("PARTY_OPENING_RECONCILE_FIRST");
+    if (!firstManualCustomerOpening) {
+      for (const x of ps) {
+        if (x.value.type === "both" && cents(x.value.balance) !== 0) fail("PARTY_OPENING_CLASSIFICATION_REQUIRED");
+        if ((previouslyPosted.get(x.id) || 0) !== signedPartyOpening(x.value)) fail("PARTY_OPENING_RECONCILE_FIRST");
+      }
+      const customerTotal = ps.filter((x) => x.value.type === "customer").reduce((n, x) => n + cents(x.value.balance), 0);
+      const supplierTotal = ps.filter((x) => x.value.type === "supplier").reduce((n, x) => n + cents(x.value.balance), 0);
+      if (customerTotal !== cents(ar.value.balance) || supplierTotal !== -cents(ap.value.balance)) fail("PARTY_OPENING_CONTROL_GAP_NOT_EXACT");
     }
-    const customerTotal = ps.filter((x) => x.value.type === "customer").reduce((n, x) => n + cents(x.value.balance), 0);
-    const supplierTotal = ps.filter((x) => x.value.type === "supplier").reduce((n, x) => n + cents(x.value.balance), 0);
-    if (customerTotal !== cents(ar.value.balance) || supplierTotal !== -cents(ap.value.balance)) fail("PARTY_OPENING_CONTROL_GAP_NOT_EXACT");
     const before = signedPartyOpening(p.value), amount = cents(c.amount);
     if (amount < 0 || before !== 0 && c.sourceDate !== p.value.openingBalanceDate) fail("PARTY_OPENING_CORRECTION_DATE_OR_AMOUNT_INVALID");
     const after = c.side === "credit" ? -amount : amount, delta2 = after - before;

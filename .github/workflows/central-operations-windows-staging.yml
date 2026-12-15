@@ -14,6 +14,12 @@ on:
       - 'tests/targeted-settings-receipt-recovery.test.ts'
       - 'src/sync-next/repository.ts'
       - 'src/sync-next/localDb.ts'
+      - 'tests/local-outbox-order-durable.test.ts'
+      - 'tests/manual-journal-ledger-readiness.test.ts'
+      - 'tests/manual-journal-posting.test.ts'
+      - 'src/sync-next/manualJournalPosting.mjs'
+      - 'src/sync-next/manualJournalLedgerReadiness.ts'
+      - 'local-server/manual-journal-ledger-readiness.mjs'
       - 'src/context/AccountingContext.tsx'
       - 'tests/business-command-bus*.test.ts'
       - 'tests/central-financial-operations.test.ts'
@@ -24,11 +30,8 @@ on:
       - 'tests/employee-durable-central-operations.test.ts'
       - 'tests/party-delete-durable.test.ts'
       - 'tests/treasury-durable-master.test.ts'
-      - 'tests/manual-journal-posting.test.ts'
       - 'tests/manual-journal-queue-audit.test.ts'
       - 'src/sync-next/manualJournalQueueAudit.ts'
-      - 'src/sync-next/repository.ts'
-      - 'src/sync-next/manualJournalPosting.mjs'
       - 'tests/sync-traffic-guard.test.ts'
       - 'tests/phase5-device-traffic-acceptance.test.ts'
       - 'tests/phase5-backup-preservation.test.ts'
@@ -104,12 +107,14 @@ jobs:
           tests/phase5-device-traffic-acceptance.test.ts
           tests/central-data-source-runtime.test.ts
           tests/local-repository-writer.test.ts
+          tests/local-outbox-order-durable.test.ts
+          tests/manual-journal-ledger-readiness.test.ts
+          tests/manual-journal-posting.test.ts
           tests/all-entity-durable-sync.test.ts
           tests/accountingContextProviderContract.test.ts
           tests/employee-durable-central-operations.test.ts
           tests/party-delete-durable.test.ts
           tests/treasury-durable-master.test.ts
-          tests/manual-journal-posting.test.ts
           tests/manual-journal-queue-audit.test.ts
           tests/automatic-sync-recovery.test.ts
       - name: Verify safety of backup script and PowerShell syntax
