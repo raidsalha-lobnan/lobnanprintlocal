@@ -1260,11 +1260,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       try {
         localStorage.setItem('accounting_is_local_only_mode', String(next));
       } catch {}
-      if (!next && navigator.onLine) {
-        setTimeout(() => {
-          if (fetchFromServerRef.current) fetchFromServerRef.current();
-          if (syncToServerRef.current) syncToServerRef.current(true);
-        }, 100);
+      // Only an explicit operator choice changes local-only mode.
+      // Local LAN PostgreSQL may be reachable even without public internet.
+      if (!next) {
+        setTimeout(() => unifiedRepoRef.current?.requestSync(), 100);
       }
       return next;
     });
@@ -1644,19 +1643,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
     window.addEventListener('accounting_database_updated', handleDatabaseUpdated);
 
-    const handleOnline = async () => {
+    const handleOnline = () => {
+      // Browser network events are advisory: they are NOT PostgreSQL health
+      // checks and must NEVER change an operator's stored connection mode.
+      // SyncCoordinator owns its own reconnect/backoff and durable outbox.
       setIsOnline(true);
-      setIsLocalOnlyMode(false);
-      try {
-        localStorage.setItem('accounting_is_local_only_mode', 'false');
-      } catch {}
-      console.log('Online event: internet connection restored 🟢 - Re-enabling Cloud Sync');
-      if (fetchFromServerRef.current) {
-        await fetchFromServerRef.current();
-      }
-      if (syncToServerRef.current) {
-        await syncToServerRef.current(true);
-      }
+      console.info('Browser network available; stored settings and local outbox unchanged');
     };
     const handleOffline = () => {
       setIsOnline(false);
@@ -2690,7 +2682,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const syncWithCoordinator = async (_force = false): Promise<boolean> => {
     const coordinator = unifiedRepoRef.current?.getCoordinator();
-    if (!coordinator || !navigator.onLine || isLocalOnlyMode) return false;
+    if (!coordinator || isLocalOnlyMode) return false;
     const status = await coordinator.syncNow(30000);
     const success = status.pending === 0 && status.conflict === 0 && !status.lastError && !!status.lastSuccessAt;
     setPendingSyncCount(status.pending);
@@ -2708,8 +2700,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const forceSyncNow = async (): Promise<{ success: boolean; message: string }> => {
     setIsServerSyncing(true);
     try {
-      if (!navigator.onLine || isLocalOnlyMode) {
-        return { success: false, message: 'لا يوجد اتصال؛ الإدخالات المحلية تنتظر المزامنة.' };
+      // navigator.onLine reports public-network reachability, not the paired
+      // local PostgreSQL server. Let the coordinator perform the real request.
+      if (isLocalOnlyMode) {
+        return { success: false, message: 'الوضع المحلي مُفعّل باختيارك؛ الإدخالات محفوظة محليًا وتنتظر استئناف المزامنة.' };
       }
       if (localStorage.getItem('lobnan_sync_reconciliation_required') === 'true') {
         return { success: false, message: 'المزامنة موقوفة لحماية الفواتير: يلزم مطابقة البيانات القديمة على الجهاز مع السحابة قبل استئناف الرفع.' };
