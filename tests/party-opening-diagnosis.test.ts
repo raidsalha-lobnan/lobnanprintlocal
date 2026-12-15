@@ -71,10 +71,11 @@ test('customer profile can be saved without submitting or changing the blocked o
  const b=ctx.indexOf('const correctPartyOpening=',a);
  const section=ctx.slice(a,b);
  const shortcut=section.slice(section.indexOf('if(openingBalance===undefined &&'),section.indexOf('const before=signedPartyOpening(existing)'));
- assert.match(shortcut,/partyProfileChanges\(existing,patch/);
- assert.match(shortcut,/await queueCanonicalChanges\(changes,undefined,undefined,expected\)/);
- assert.doesNotMatch(shortcut,/buildPartyOpeningPosting|openingBalance:\s*amount|entity:'journalEntries'/);
+ assert.match(shortcut,/changes=partyProfileChanges\(existing,patch/);
+ assert.doesNotMatch(shortcut,/buildPartyOpeningPosting|queueCanonicalChanges|entity:'journalEntries'/);
+ assert.equal(section.match(/await queueCanonicalChanges/g)?.length,1,'both paths share one durable command writer');
  assert.ok(section.indexOf('if(openingBalance===undefined &&')<section.indexOf('const before=signedPartyOpening(existing)'));
+ assert.ok(section.indexOf('await confirmInPage')<section.indexOf('await queueCanonicalChanges'));
  const view=readFileSync(new URL('../src/components/PartiesView.tsx',import.meta.url),'utf8');
  const only=view.slice(view.indexOf('const handleSaveProfileOnly=async'),view.indexOf('const handleSaveParty = async'));
  assert.match(only,/await savePartyProfile\(editingPartyId,\{/);
