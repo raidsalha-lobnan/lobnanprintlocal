@@ -296,7 +296,11 @@ export const AccountingView: React.FC = () => {
             </button>
           <button
             onClick={() => setShowNewEntryModal(true)}
-            className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-1.5 rounded-md shadow-xs transition-colors cursor-pointer"
+            disabled={manualEntryAccounts.length===0}
+            title={manualEntryAccounts.length===0
+              ?'لا توجد حسابات غير محمية مؤهلة للقيد اليدوي. حسابات العملاء والموردين والخزائن والمخزون محمية عمدًا.'
+              :'إنشاء قيد يدوي للحسابات غير المحمية فقط'}
+            className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-1.5 rounded-md shadow-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>قيد يومية يدوي</span>
@@ -304,6 +308,14 @@ export const AccountingView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {activeTab==='journal'&&accounts.length>0&&manualEntryAccounts.length===0&&(
+        <div className="border border-slate-200 rounded-md p-2.5 text-xs text-slate-600" role="status">
+          لا توجد حسابات مؤهلة لقيد اليومية اليدوي في شجرة الحسابات الحالية.
+          الحسابات النظامية والذمم والخزائن والمخزون لا يمكن استعمالها كطريقة التفاف على مساراتها المحاسبية المعتمدة.
+          لن ننشئ قيودًا أو حسابات بديلة تلقائيًا.
+        </div>
+      )}
 
       {activeTab==='journal'&&manualQueueAudit&&(
         <div className="border border-slate-200 rounded-md p-2.5 text-xs text-slate-700">
