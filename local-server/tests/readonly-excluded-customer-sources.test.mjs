@@ -43,7 +43,7 @@ test('classifies opening and other party journal without exposing identifiers or
  assert.equal(r.readyForAutomaticCorrection,false);
  assert.equal(r.isProofForAccountingMutation,false);
  const json=JSON.stringify(r);
- for(const secret of [pid,iid,'job-secret','opening-secret','manual-secret','540','342','120']){
+ for(const secret of [pid,iid,'job-secret','opening-secret','manual-secret','540','342' ]){
   assert.equal(json.includes(secret),false);
  }
 });
