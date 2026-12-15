@@ -124,7 +124,7 @@ jobs:
           tests/sync-traffic-guard.test.ts
           tests/phase5-device-traffic-acceptance.test.ts
           tests/cross-device-card-only-reconciliation.test.ts
-          tests/central-data-source-runtime.test.ts
+          tests/central-data-source-runtime.test.ts tests/single-authoritative-server-location.test.ts
           tests/local-repository-writer.test.ts
           tests/local-outbox-order-durable.test.ts
           tests/manual-journal-ledger-readiness.test.ts
