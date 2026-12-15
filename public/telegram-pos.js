@@ -12,7 +12,12 @@ const launchMode=['invoice','voucher','menu'].includes(requestedMode)?requestedM
 let voucherMode=launchMode==='voucher';
 if(voucherMode)document.body.classList.add('voucher-mode');
 const API_ORIGIN=window.LOBNAN_ACTIVE_SERVER?.apiOrigin;
-if(typeof API_ORIGIN!=='string'||!/^https:\/\/[a-z0-9.-]+(?::443)?$/i.test(API_ORIGIN))
+let approvedApi;
+try { approvedApi=new URL(API_ORIGIN); }
+catch { throw new Error('TELEGRAM_SYNC_API_CONFIGURATION_MISSING'); }
+if(approvedApi.protocol!=='https:'||approvedApi.origin!==API_ORIGIN||
+   approvedApi.username||approvedApi.password||
+   approvedApi.pathname!=='/'||approvedApi.search||approvedApi.hash)
   throw new Error('TELEGRAM_SYNC_API_CONFIGURATION_MISSING');
 const API=API_ORIGIN+'/api/v1/telegram/mini/';
 const el=id=>document.getElementById(id);
