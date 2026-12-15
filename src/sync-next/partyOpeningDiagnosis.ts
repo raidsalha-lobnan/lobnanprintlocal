@@ -28,7 +28,7 @@ export function diagnosePartyOpeningCorrection(
   at='2026-12-15T00:00:00.000Z'
 ):PartyOpeningDiagnosis {
   const party=(rows.parties||[]).find(x=>x.id===partyId)?.value;
-  const pendingRecords=Object.values(rows).flat().filter(x=>x.pending).length;
+  const pendingRecords=Object.values(rows).flat().filter(x=>('pending' in x)&&Boolean(x.pending)).length;
   const journals=(rows.journalEntries||[]).filter(x=>x.value&&!x.value._deleted).map(x=>x.value);
   const accountChecks=(['1201','2101'] as const).map(code=>{
     const accounts=(rows.accounts||[]).filter(x=>x.value?.code===code&&!x.value._deleted);
