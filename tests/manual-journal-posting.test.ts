@@ -90,3 +90,15 @@ test('manual journal accepts a valid next local date across the UTC midnight bou
  assert.throws(()=>buildManualJournalPosting({accounts:accounts(),journalEntries:[]},r),
    /MANUAL_JOURNAL_INVALID_REQUEST/);
 });
+
+
+test('staging journal entry button fails closed when all existing GL accounts are protected',()=>{
+ const ui=readFileSync(new URL('../src/components/AccountingView.tsx',import.meta.url),'utf8');
+ assert.match(ui,/disabled=\{manualEntryAccounts\.length===0\}/);
+ assert.match(ui,/accounts\.length>0&&manualEntryAccounts\.length===0/);
+ assert.match(ui,/لا توجد حسابات مؤهلة لقيد اليومية اليدوي/);
+ assert.match(ui,/لن ننشئ قيودًا أو حسابات بديلة تلقائيًا/);
+ const eligibility=readFileSync(new URL('../src/sync-next/manualJournalPosting.mjs',import.meta.url),'utf8');
+ assert.match(eligibility,/!!account&&!account\.isSystem/);
+ assert.match(eligibility,/!protectedCodes\.has\(account\.code\)/);
+});
