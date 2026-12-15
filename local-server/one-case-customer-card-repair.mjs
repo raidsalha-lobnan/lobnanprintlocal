@@ -234,7 +234,8 @@ const status=(p,kind)=>({
 });
 
 export async function runOneCaseCustomerCardRepair(pool,{workspace='lobnan_main',apply=false}={}){
- if(workspace!=='lobnan_main')fail('WORKSPACE_NOT_ALLOWED');
+ const isolatedTest=!!process.env.TEST_DATABASE_URL&&/^ci-one-card-[a-z0-9-]{8,120}$/.test(workspace);
+ if(workspace!=='lobnan_main'&&!isolatedTest)fail('WORKSPACE_NOT_ALLOWED');
  if(apply && (process.env.CARD_CORRECTION_APPROVAL!=='APPROVE-INV-00001178-540'||
               process.env.CARD_CORRECTION_ALL_DEVICES_SYNCED!=='YES'))
    fail('LOCAL_OPERATOR_APPROVAL_REQUIRED');
