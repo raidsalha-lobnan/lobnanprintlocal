@@ -5213,30 +5213,6 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         changes=partyProfileChanges(existing,patch,rows.inventory.map(x=>x.value as unknown as InventoryItem),now);
       }
     }
-    const expected=new Map<string,JsonObject|null>(changes.map((c:ProposedChange):[string,JsonObject|null]=>[
-        recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null
-      ]));
-      await queueCanonicalChanges(changes,undefined,undefined,expected);
-      return true;
-    }
-    const before=signedPartyOpening(existing);
-    const amount=openingBalance??Math.abs(before)/100,side=openingBalanceType??existing.openingBalanceType??(existing.type==='supplier'?'credit':'debit');
-    const sourceDate=before!==0?existing.openingBalanceDate!:openingBalanceDate||existing.openingBalanceDate||now.slice(0,10);
-    const after=signedPartyOpening({...existing,openingBalance:amount,openingBalanceType:side,openingBalanceDate:sourceDate});
-    let changes,commandId:string|undefined;
-    if(before!==after){
-      const role=roles.find(r=>r.id===currentUser.roleId);
-      if(role?.code!=='SYS_ADMIN'||!hasPermission('view_accounting')||!hasPermission('add')||!hasPermission('edit'))throw Error('تعديل الرصيد الافتتاحي يتطلب صلاحية مدير النظام.');
-      if((Object.values(rows) as {pending?:boolean}[][]).flat().some(r=>r.pending))throw Error('توجد عمليات محلية بانتظار المزامنة؛ أكمل المزامنة قبل تعديل الرصيد الافتتاحي.');
-      const reason='تعديل الرصيد الافتتاحي من شاشة بيانات الحساب';
-      const request:OpeningRequest={kind:'correct',id:crypto.randomUUID(),date:now.slice(0,10),now,partyId:id,correction:{amount,side,sourceDate,reason,profile:patch}};
-      const result=buildPartyOpeningPosting(rows,request);
-      const fmt=(minor:number)=>Math.abs(minor/100).toFixed(2)+(minor<0?' دائن':minor>0?' مدين':'');
-      if(!await confirmInPage('اعتماد حفظ بيانات الحساب والرصيد الافتتاحي؟\n'+existing.name+'\nمن: '+fmt(before)+' ₪\nإلى: '+fmt(after)+' ₪'))return false;
-      changes=result.changes;commandId=partyOpeningCommandId(request);
-    }else{
-      changes=partyProfileChanges(existing,patch,rows.inventory.map(x=>x.value as unknown as InventoryItem),now);
-    }
     const expected=new Map<string,JsonObject|null>(changes.map((c:ProposedChange):[string,JsonObject|null]=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
     await queueCanonicalChanges(changes,commandId,undefined,expected);
     return true;
