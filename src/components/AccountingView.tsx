@@ -4,7 +4,7 @@ import {bookMoney,makeTrialBalance} from '../utils/accountingBooks';
 import {isManualJournalAccountEligible} from '../sync-next/manualJournalPosting.mjs';
 import type {ManualJournalQueueAudit} from '../sync-next/manualJournalQueueAudit';
 import {describeManualJournalLedgerReadiness, type ManualJournalLedgerReadinessReport} from '../sync-next/manualJournalLedgerReadiness';
-import type {SubledgerAuditCountReport} from '../sync-next/subledgerAuditCounts';
+import {describeSubledgerFindingKind, type SubledgerAuditCountReport} from '../sync-next/subledgerAuditCounts';
 import { DateInput } from '../components/common/DateInput';
 import { useAccounting } from '../context/AccountingContext';
 import { Account, AccountType, JournalEntry } from '../types';
@@ -432,6 +432,28 @@ export const AccountingView: React.FC = () => {
             الفواتير والمشتريات: {subledgerReport.counts.findingsByEntity.invoices+subledgerReport.counts.findingsByEntity.purchases}،
             المصروفات والرواتب: {subledgerReport.counts.findingsByEntity.expenses+subledgerReport.counts.findingsByEntity.payrollSheets}،
             أخرى: {subledgerReport.counts.findingsByEntity.other}.
+          </div>
+          <div className="mt-2 space-y-1">
+            <strong>أنواع الملاحظات المالية وأعدادها (بدون أسماء أو مبالغ):</strong>
+            {subledgerReport.counts.financialFindingTypes.length===0
+              ?<div>لم تُكتشف ملاحظات مالية ضمن قواعد الفحص الحالي.</div>
+              :subledgerReport.counts.financialFindingTypes.map(({kind,count})=>(
+                <div key={kind} className="flex flex-wrap items-center gap-2">
+                  <span>{describeSubledgerFindingKind(kind)}: <strong>{count}</strong></span>
+                  <code className="text-slate-500" dir="ltr">{kind}</code>
+                </div>
+              ))}
+          </div>
+          <div className="mt-2 space-y-1">
+            <strong>أنواع الملاحظات التشغيلية وأعدادها:</strong>
+            {subledgerReport.counts.operationalFindingTypes.length===0
+              ?<div>لم تُكتشف ملاحظات تشغيلية ضمن قواعد الفحص الحالي.</div>
+              :subledgerReport.counts.operationalFindingTypes.map(({kind,count})=>(
+                <div key={kind} className="flex flex-wrap items-center gap-2">
+                  <span>{describeSubledgerFindingKind(kind)}: <strong>{count}</strong></span>
+                  <code className="text-slate-500" dir="ltr">{kind}</code>
+                </div>
+              ))}
           </div>
           <div className="mt-1 text-slate-500">
             هذه أعداد ملاحظات التدقيق الحالية وليست شهادة مطابقة لكل رصيد أو حركة،

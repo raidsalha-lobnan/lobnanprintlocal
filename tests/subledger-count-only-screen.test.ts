@@ -40,3 +40,21 @@ test('count-only report prevents unearned accounting cutover approval',()=>{
  assert.match(ui,/PR #198 غير معتمد للإنتاج/);
  assert.match(ui,/ليست شهادة مطابقة لكل رصيد أو حركة/);
 });
+
+
+test('subledger result shows only allowlisted finding types with translated descriptions',()=>{
+ const ui=read('src/components/AccountingView.tsx');
+ const types=read('src/sync-next/subledgerAuditCounts.ts');
+ const server=read('local-server/subledger-audit-counts.mjs');
+ assert.match(ui,/counts\.financialFindingTypes\.map/);
+ assert.match(ui,/counts\.operationalFindingTypes\.map/);
+ assert.match(ui,/describeSubledgerFindingKind\(kind\)/);
+ assert.match(ui,/بدون أسماء أو مبالغ/);
+ assert.match(types,/financialFindingTypes:Array<\{kind:string;count:number\}>/);
+ assert.match(types,/operationalFindingTypes:Array<\{kind:string;count:number\}>/);
+ assert.match(server,/approvedFinancialKinds=new Set/);
+ assert.match(server,/approvedOperationalKinds=new Set/);
+ assert.match(server,/OTHER_FINANCIAL_FINDING/);
+ assert.match(server,/OTHER_OPERATIONAL_FINDING/);
+ assert.doesNotMatch(server,/\\.\\.\\.chain\\.problems|\\.\\.\\.report\\.issues|return full/);
+});
