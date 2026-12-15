@@ -73,6 +73,7 @@ export function summarizeSubledgerAuditCounts(report){
       accounts:finiteCount(records.accounts),
       parties:finiteCount(records.parties),
       journalEntries:finiteCount(records.journalEntries),
+      verifiedDeletedInvoices:finiteCount(report.verifiedDeletedInvoiceCount),
       invoices:finiteCount(records.invoices),
       vouchers:finiteCount(records.vouchers),
       treasuries:finiteCount(records.treasuries),
