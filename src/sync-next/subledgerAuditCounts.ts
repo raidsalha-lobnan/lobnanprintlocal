@@ -10,6 +10,9 @@ export interface SubledgerAuditCountReport {
     parties:number;
     journalEntries:number;
     verifiedDeletedInvoices:number;
+    unverifiedTombstoneRefs:number;
+    unverifiedSoftDeletedRefs:number;
+    noInvoiceRecordRefs:number;
     invoices:number;
     vouchers:number;
     treasuries:number;
