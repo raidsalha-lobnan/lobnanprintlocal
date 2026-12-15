@@ -4,23 +4,23 @@ import {readFileSync} from 'node:fs';
 import {summarizeInvoicePartyHistory,auditInvoicePartyHistoryReadOnly}
  from '../readonly-invoice-party-history.mjs';
 
-const id='inv-example',pid='customer-private',cmd='quantity-repair-original';
+const id='inv-example',pid='customer-synthetic',cmd='quantity-repair-synthetic';
 const invoiceRow={record_id:id,version:2,value:{
- id,customerId:pid,invoiceNumber:'INV-00001178',isOfficial:true,
- totalAmount:540,baseTotalAmount:540,
+ id,customerId:pid,invoiceNumber:'INV-00009991',isOfficial:true,
+ totalAmount:60,baseTotalAmount:60,
  quantityCorrectionProof:{commandId:cmd,sourceVersion:1,customerBalanceNotModified:true}
 }};
-const partyRow={record_id:pid,value:{id:pid,type:'customer',balance:4718,
- openingBalance:-342}};
+const partyRow={record_id:pid,value:{id:pid,type:'customer',balance:140,
+ openingBalance:-12}};
 const journal=(id,type,debit,credit)=>({record_id:id,value:{
  id,referenceId:'inv-example',referenceType:type,
  ...(type==='invoice_correction'?{approvedRevision:true,internalCorrection:true}:{}),
  lines:[{accountCode:'1201',debit,credit}]
 }});
 const journals=[
- journal('old-sale','pos_invoice',210090,0),
+ journal('old-sale','pos_invoice',300,0),
  journal('cogs','cogs',0,0),
- journal('correction-financial','invoice_correction',0,209550),
+ journal('correction-financial','invoice_correction',0,240),
  journal('correction-cogs','invoice_correction',0,0)
 ];
 const revisionRequests=[{request_id:cmd,receipt:{
@@ -28,11 +28,11 @@ const revisionRequests=[{request_id:cmd,receipt:{
 }}];
 const events=[
  {sequence:1,command_id:'create-customer',changes:[
-   {entity:'parties',id:pid,version:1,value:{balance:1718}}
+   {entity:'parties',id:pid,version:1,value:{balance:100}}
  ]},
  {sequence:2,command_id:'original-invoice',changes:[
-   {entity:'invoices',id,version:1,value:{totalAmount:210090}},
-   {entity:'parties',id:pid,version:2,value:{balance:211808}}
+   {entity:'invoices',id,version:1,value:{totalAmount:300}},
+   {entity:'parties',id:pid,version:2,value:{balance:400}}
  ]},
  {sequence:3,command_id:cmd,changes:[
    {entity:'invoices',id,version:2,value:invoiceRow.value},
@@ -40,11 +40,11 @@ const events=[
    {entity:'journalEntries',id:'correction-cogs',version:1,value:{}}
  ]},
  {sequence:4,command_id:'post-historical-reconciliation',changes:[
-   {entity:'parties',id:pid,version:3,value:{balance:4718}}
+   {entity:'parties',id:pid,version:3,value:{balance:140}}
  ]}
 ];
 const allCustomers=[partyRow,{record_id:'other',value:{type:'customer',balance:0}}];
-const arAccounts=[{record_id:'ar',value:{code:'1201',balance:5258}}];
+const arAccounts=[{record_id:'ar',value:{code:'1201',balance:200}}];
 const input={invoiceRow,partyRow,journals,revisionRequests,events,
   allCustomers,arAccounts};
 
@@ -72,7 +72,7 @@ test('one-shot history distinguishes approved journal-only invoice correction fr
      laterCard:1,lastCardMatches:true,matchesControl:true,safeToModify:false});
  assert.equal(JSON.stringify(input),before,'read-only, no cached values changed');
  const printed=JSON.stringify(r);
- for(const secret of [pid,id,cmd,'INV-00001178','4718','5258'])
+ for(const secret of [pid,id,cmd,'INV-00009991','140','200'])
    assert.equal(printed.includes(secret),false,'no sensitive row or amount in result');
 });
 
@@ -105,7 +105,7 @@ test('driver uses one repeatable read-only snapshot and only SELECT queries',asy
      throw Error('unexpected audit query '+sql);
    },release(){released=true;}
  }}};
- const r=await auditInvoicePartyHistoryReadOnly(pool,'lobnan_main','INV-00001178');
+ const r=await auditInvoicePartyHistoryReadOnly(pool,'lobnan_main','INV-00009991');
  assert.equal(r.approvedRepairProofRecorded,true);
  assert.equal(released,true);
  assert.match(commands[0],/REPEATABLE READ READ ONLY/);
