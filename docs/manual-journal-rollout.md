@@ -32,3 +32,9 @@ The **فحص القيود القديمة على هذا الجهاز** control sc
 Before permitting a production cutover, collect the read-only count from every active device and reconcile all outstanding historical manual journals with their authoritative PostgreSQL versions and account balances. If any device is inaccessible or still contains an unresolved command, leave the compatibility mode enabled and this PR unmerged.
 
 The dropdown now uses the *same* eligibility helper as the posting builder; protected GL control accounts cannot accidentally appear as valid manual posting targets.
+
+
+## Observed read-only production baseline (15 Dec 2026)
+The operator's count-only PostgreSQL query against workspace `lobnan_main` returned **28 active account records, 2,694 journal records, 28 protected accounts, 0 invalid accounts, 0 duplicate codes, and 0 eligible manual-posting accounts**. This explains zero matching/mismatching eligible accounts in the original UI: **no accounts were examined by that comparison**. It does NOT mean all 28 balances match historical journals. These counts are one point-in-time observation only.
+
+**CUTOVER STILL BLOCKED.** No journal should be inserted just to get a nonzero audit. Existing protected accounts must be reviewed using their dedicated cash, party, stock, treasury and other appropriate workflows, with count-only read diagnostics and independent historical baseline, before a production decision. Existing protected accounts must never be unprotected merely to allow manual posting. Keep all legacy journal outboxes and PostgreSQL history intact; require review of every active device, a tested backup restore, an approved reversal/numbering contract, and staged smoke test.

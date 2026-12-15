@@ -3,7 +3,7 @@ import {AccountingBooksPanels} from './AccountingBooksPanels';
 import {bookMoney,makeTrialBalance} from '../utils/accountingBooks';
 import {isManualJournalAccountEligible} from '../sync-next/manualJournalPosting.mjs';
 import type {ManualJournalQueueAudit} from '../sync-next/manualJournalQueueAudit';
-import type {ManualJournalLedgerReadinessReport} from '../sync-next/manualJournalLedgerReadiness';
+import {describeManualJournalLedgerReadiness, type ManualJournalLedgerReadinessReport} from '../sync-next/manualJournalLedgerReadiness';
 import { DateInput } from '../components/common/DateInput';
 import { useAccounting } from '../context/AccountingContext';
 import { Account, AccountType, JournalEntry } from '../types';
@@ -324,10 +324,16 @@ export const AccountingView: React.FC = () => {
       {activeTab==='journal'&&manualLedgerReport&&(
         <div className="border border-slate-200 rounded-md p-3 text-xs text-slate-700" role="status">
           <strong>فحص أرصدة الأستاذ على PostgreSQL (قراءة فقط):</strong>
-          {' '}الحسابات المؤهلة: {manualLedgerReport.counts.eligibleAccounts}،
+          {' '}إجمالي سجلات الحسابات: {manualLedgerReport.counts.accountRecords}،
+          سجلات القيود: {manualLedgerReport.counts.journalRecords}،
+          حسابات محمية: {manualLedgerReport.counts.protectedAccounts}،
+          حسابات غير صالحة: {manualLedgerReport.counts.invalidAccountRecords}.
+          <div className="mt-1">
+            {' '}الحسابات المؤهلة: {manualLedgerReport.counts.eligibleAccounts}،
           متطابقة: {manualLedgerReport.counts.verifiedEligibleAccounts}،
           بها فروقات: {manualLedgerReport.counts.mismatchedEligibleAccounts}،
           أرصدة غير صالحة: {manualLedgerReport.counts.invalidBalanceAccounts}.
+          </div>
           <div className="mt-1">
             القيود غير المتوازنة: {manualLedgerReport.counts.unbalancedJournalEntries}،
             قيود غير مكتملة: {manualLedgerReport.counts.malformedJournalEntries}،
@@ -335,9 +341,7 @@ export const AccountingView: React.FC = () => {
             أكواد غير موجودة: {manualLedgerReport.counts.orphanAccountCodes}.
           </div>
           <div className="mt-1 text-slate-500">
-            {manualLedgerReport.ledgerBaselinesMatch
-              ?'الأرصدة التي أمكن تدقيقها متطابقة في لقطة PostgreSQL. لا يعني ذلك اعتماد الانتقال الإنتاجي قبل فحص بقية الأجهزة.'
-              :'توجد حسابات أو قيود تحتاج مراجعة قبل تفعيل القيد المركزي؛ لم يتم تصحيح أي مبلغ.'}
+            {describeManualJournalLedgerReadiness(manualLedgerReport)}
           </div>
           <div className="text-slate-500 mt-1">
             هذا الفحص لا يرسل قيودًا جديدة ولا يعيد المزامنة ولا يغيّر أي حساب أو طابور.

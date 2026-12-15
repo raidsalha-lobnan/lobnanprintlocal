@@ -26,7 +26,7 @@ test('accounting UI runs audit on click only, preserves manual posting path',()=
  assert.match(ui,/onClick=\{inspectManualLedger\}/);
  assert.match(ui,/await unifiedRepository\.inspectPostgresManualJournalLedgerReadinessReadOnly\(\)/);
  assert.match(ui,/مطابقة أستاذ PostgreSQL \(قراءة فقط\)/);
- assert.match(ui,/ledgerBaselinesMatch/);
+ assert.match(ui,/describeManualJournalLedgerReadiness\(manualLedgerReport\)/);
  // Audit and accounting posting may coexist in this staging branch.
  // Only the click handler for the read-only audit must be write-free.
  const start=ui.indexOf('  const inspectManualLedger=async()=>');
@@ -47,4 +47,30 @@ test('response contract only publishes aggregate counts; production approval rem
  assert.match(validator,/record_id,value FROM sync_records/);
  assert.doesNotMatch(validator,/UPDATE sync_records|DELETE FROM sync_records|INSERT INTO sync_records/);
  assert.match(validator,/noFinancialRecordPayloadReturned:true/);
+});
+
+test('zero-eligible diagnostics distinguish empty data from protected accounts without financial payloads',async()=>{
+ const {describeManualJournalLedgerReadiness}=await import('../src/sync-next/manualJournalLedgerReadiness');
+ const counts={
+   accountRecords:0,journalRecords:0,eligibleAccounts:0,verifiedEligibleAccounts:0,
+   mismatchedEligibleAccounts:0,invalidBalanceAccounts:0,protectedAccounts:0,
+   duplicateAccountCodes:0,invalidAccountRecords:0,malformedJournalEntries:0,
+   unbalancedJournalEntries:0,orphanAccountCodes:0
+ };
+ const report={
+   ok:true as const,readOnly:true as const,source:'PostgreSQL repeatable-read snapshot',
+   counts,ledgerBaselinesMatch:false,readyForProduction:false as const,
+   requiresAllDeviceLegacyQueueReview:true as const,requiresApprovedAccountingCutover:true as const,
+   noFinancialRecordPayloadReturned:true as const
+ };
+ assert.match(describeManualJournalLedgerReadiness(report),/لم يعثر الفحص على أي سجل حسابات نشط/);
+ assert.match(describeManualJournalLedgerReadiness({...report,counts:{...counts,accountRecords:5,protectedAccounts:5}}),/جميع سجلات الحسابات الموجودة نظامية أو محمية/);
+ assert.match(describeManualJournalLedgerReadiness({...report,counts:{...counts,accountRecords:5,protectedAccounts:3,invalidAccountRecords:2}}),/لا توجد حسابات مؤهلة للمقارنة/);
+ assert.match(describeManualJournalLedgerReadiness({...report,counts:{...counts,accountRecords:5,protectedAccounts:3,eligibleAccounts:2,verifiedEligibleAccounts:2},ledgerBaselinesMatch:true}),/الأرصدة المؤهلة التي أمكن تدقيقها متطابقة/);
+ const ui=src('src/components/AccountingView.tsx');
+ assert.match(ui,/manualLedgerReport\.counts\.accountRecords/);
+ assert.match(ui,/manualLedgerReport\.counts\.journalRecords/);
+ assert.match(ui,/manualLedgerReport\.counts\.protectedAccounts/);
+ assert.match(ui,/manualLedgerReport\.counts\.invalidAccountRecords/);
+ assert.match(ui,/describeManualJournalLedgerReadiness\(manualLedgerReport\)/);
 });
