@@ -879,7 +879,7 @@ export const PartiesView: React.FC = () => {
                 <div className="font-black">نتيجة فحص الرصيد الافتتاحي (قراءة فقط — دون أي ترحيل)</div>
                 <p className={openingDiagnosis.canPost?'text-emerald-800':'text-rose-800'}>
                   {openingDiagnosis.canPost
-                    ? 'نجح التحقق على النسخة المحلية الحالية، لكن لم يُعتمد أي تعديل أو قيد.'
+                    ? 'فحص الإدخال الجديد مكتمل مبدئيًا. الحفظ النهائي يحتاج تأكيدك وصلاحياتك ومطابقة النسخة على الخادم. لم يُعتمد أي قيد.'
                     : describePartySaveFailure(Error(openingDiagnosis.code))}
                 </p>
                 <div className="my-2 rounded border border-amber-200 bg-white p-2 font-mono">
@@ -896,6 +896,13 @@ export const PartiesView: React.FC = () => {
                     <div>الفرق: {check.difference===null?'غير متاح':check.difference.toFixed(2)} ₪</div>
                   </div>)}
                 </div>
+                {(openingDiagnosis.accountChecks.some(check=>check.difference!==null&&Math.abs(check.difference)>0.005)||
+                  openingDiagnosis.customerGap!==null&&Math.abs(openingDiagnosis.customerGap)>0.005||
+                  openingDiagnosis.supplierGap!==null&&Math.abs(openingDiagnosis.supplierGap)>0.005) && (
+                  <p className="mt-2 rounded border border-amber-400 bg-amber-100 px-2 py-1 text-amber-950">
+                    توجد فروقات تاريخية مستقلة ظاهرة في الحسابات. لا يعالج إدخال الرصيد الجديد هذه الفروقات ولا يُخفيها؛ تبقى للمراجعة المحاسبية المنفصلة.
+                  </p>
+                )}
                 <div className="mt-1">
                   فرق أرصدة العملاء مع حساب 1201: {openingDiagnosis.customerGap===null?'غير متاح':openingDiagnosis.customerGap.toFixed(2)} ₪
                   {' | '}فرق أرصدة الموردين مع حساب 2101: {openingDiagnosis.supplierGap===null?'غير متاح':openingDiagnosis.supplierGap.toFixed(2)} ₪

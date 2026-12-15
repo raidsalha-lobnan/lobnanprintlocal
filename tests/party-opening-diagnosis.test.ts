@@ -48,8 +48,8 @@ test('opening diagnostic identifies a ledger versus journal mismatch without mod
  (rows.accounts as any[])[0].value.balance=100;
  const before=structuredClone(rows);
  const result=diagnosePartyOpeningCorrection(rows,'party-a',16066.50,'debit','2026-12-01',now);
- assert.equal(result.canPost,false);
- assert.equal(result.code,'PARTY_OPENING_LEDGER_BASELINE_REVIEW');
+ assert.equal(result.canPost,true,'first-ever customer debit preserves this pre-existing mismatch');
+ assert.equal(result.code,'PARTY_OPENING_PREFLIGHT_OK');
  assert.equal(result.accountChecks[0].accountBalance,100);
  assert.equal(result.accountChecks[0].journalBalance,0);
  assert.equal(result.accountChecks[0].difference,100);
@@ -66,8 +66,8 @@ test('opening diagnostic separately reports mismatch between customer subledger 
     {accountCode:'4101',debit:0,credit:100}
    ]}});
  const diagnostic=diagnosePartyOpeningCorrection(rows,'party-a',16066.5,'debit','2026-12-01',now);
- assert.equal(diagnostic.canPost,false);
- assert.equal(diagnostic.code,'PARTY_OPENING_CONTROL_GAP_NOT_EXACT');
+ assert.equal(diagnostic.canPost,true,'first-ever customer debit preserves this unrelated control gap');
+ assert.equal(diagnostic.code,'PARTY_OPENING_PREFLIGHT_OK');
  assert.equal(diagnostic.accountChecks[0].difference,0);
  assert.equal(diagnostic.customerGap,-100);
 });
