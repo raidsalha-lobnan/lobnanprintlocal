@@ -76,6 +76,34 @@ test('one-shot history distinguishes approved journal-only invoice correction fr
    assert.equal(printed.includes(secret),false,'no sensitive row or amount in result');
 });
 
+test('voucher evidence counts distinguish invoice-linked, other-party and reversed receipts safely',()=>{
+ const vouchers=[
+  {record_id:'v-linked',value:{type:'receipt',partyId:pid,relatedDocId:id}},
+  {record_id:'v-other',value:{type:'receipt',partyId:pid,referenceInvoiceId:'other-invoice'}},
+  {record_id:'v-reversed',value:{type:'receipt',partyId:pid,status:'reversed'}},
+  {record_id:'v-cross-party',value:{type:'receipt',partyId:'different-party',referenceInvoiceId:id}},
+  {record_id:'v-ignored',value:{type:'receipt',partyId:'different-party',referenceInvoiceId:'other-invoice'}}
+ ];
+ const voucherJournals=[{record_id:'j-linked',value:{
+   referenceId:'v-linked',referenceType:'receipt',lines:[{accountCode:'1201',credit:1}]
+ }}];
+ const r=summarizeInvoicePartyHistory({...input,vouchers,voucherJournals});
+ assert.equal(r.invoiceRelatedVoucherCount,2);
+ assert.equal(r.invoiceRelatedActiveReceiptCount,2);
+ assert.equal(r.otherCustomerActiveReceiptCount,1);
+ assert.equal(r.relevantReversedReceiptCount,1);
+ assert.equal(r.receiptWithOneStandaloneJournalCount,1);
+ assert.equal(r.receiptWithoutStandaloneJournalCount,2);
+ assert.equal(r.receiptWithMultipleStandaloneJournalsCount,0);
+ assert.equal(r.invoiceRelatedVoucherWithDifferentParty,true);
+ assert.equal(r.invoiceEventsIncludingCustomerCardChange,1);
+ assert.equal(r.invoiceHasRecordedPayment,false);
+ assert.equal(r.readyForAutomaticCorrection,false);
+ for(const secret of ['v-linked','v-other','different-party',pid,id,'INV-00009991']){
+   assert.equal(JSON.stringify(r).includes(secret),false);
+ }
+});
+
 test('unknown history or incomplete proof remains unknown/negative, never permits repair',()=>{
  const r=summarizeInvoicePartyHistory({...input,events:[],revisionRequests:[],arAccounts:[]});
  assert.equal(r.originalInvoiceEventPresent,false);
@@ -97,6 +125,7 @@ test('driver uses one repeatable read-only snapshot and only SELECT queries',asy
      if(sql.startsWith('COMMIT'))return {rows:[]};
      if(sql.includes("entity='invoices'"))return {rows:[invoiceRow]};
      if(sql.includes("entity='parties' AND record_id"))return {rows:[partyRow]};
+     if(sql.includes("entity='vouchers'"))return {rows:[]};
      if(sql.includes("entity='journalEntries'"))return {rows:journals};
      if(sql.includes('FROM sync_invoice_revision_requests'))return {rows:revisionRequests};
      if(sql.includes('FROM sync_events'))return {rows:events};
