@@ -1746,12 +1746,15 @@ export interface PartyReconciliationResult {
     vouchersPaymentDebit: number;
     vouchersPaymentCredit: number;
     salesReturnsCredit: number;
+    salesReturnsDebit: number;
     purchaseReturnsDebit: number;
+    purchaseReturnsCredit: number;
     printOrdersDebit: number;
     printOrdersCredit: number;
     debtClearingsDebit: number;
     debtClearingsCredit: number;
     journalNet: number;
+    unclassifiedNet: number; // audit-only visible residual; never an invented financial posting
   };
 }
 
@@ -1850,16 +1853,18 @@ export function getPartyBalanceReconciliation(
   let mismatchReason = '';
   if (hasMismatch) {
     if (diff > 0) {
-      mismatchReason = `توجد زيادة في الرصيد المسجل بقاعدة البيانات (${storedBalance.toLocaleString('ar-SA')} ر.س) مقارنة بالرصيد المحسوب الفعلي (${calculatedBalance.toLocaleString('ar-SA')} ر.س) بفارق قدره (+${Math.abs(diff).toLocaleString('ar-SA')} ر.س).`;
+      mismatchReason = `توجد زيادة في الرصيد المسجل بقاعدة البيانات (${storedBalance.toLocaleString('ar-SA')}) مقارنة بالرصيد المحسوب الفعلي (${calculatedBalance.toLocaleString('ar-SA')}) بفارق قدره (+${Math.abs(diff).toLocaleString('ar-SA')}).`;
     } else {
-      mismatchReason = `يوجد نقص في الرصيد المسجل بقاعدة البيانات (${storedBalance.toLocaleString('ar-SA')} ر.س) مقارنة بالرصيد المحسوب الفعلي (${calculatedBalance.toLocaleString('ar-SA')} ر.س) بفارق قدره (-${Math.abs(diff).toLocaleString('ar-SA')} ر.س).`;
+      mismatchReason = `يوجد نقص في الرصيد المسجل بقاعدة البيانات (${storedBalance.toLocaleString('ar-SA')}) مقارنة بالرصيد المحسوب الفعلي (${calculatedBalance.toLocaleString('ar-SA')}) بفارق قدره (-${Math.abs(diff).toLocaleString('ar-SA')}).`;
     }
   } else {
     mismatchReason = 'الرصيد متطابق تماماً مع جميع فواتير البيع والمشتريات وسندات القبض والصرف والرصيد الافتتاحي.';
   }
 
-  let openingDebit = 0;
-  let openingCredit = 0;
+  // Opening is carried into statement.openingBalance, not emitted as a dated
+  // statement row. Previously the detail drawer incorrectly showed 0 here.
+  const openingDebit = Math.max(0,Number(stmt.openingBalance.toFixed(2)));
+  const openingCredit = Math.max(0,Number((-stmt.openingBalance).toFixed(2)));
   let invoicesDebit = 0;
   let invoicesCredit = 0;
   let purchasesCredit = 0;
@@ -1869,7 +1874,9 @@ export function getPartyBalanceReconciliation(
   let vouchersPaymentDebit = 0;
   let vouchersPaymentCredit = 0;
   let salesReturnsCredit = 0;
+  let salesReturnsDebit = 0;
   let purchaseReturnsDebit = 0;
+  let purchaseReturnsCredit = 0;
   let printOrdersDebit = 0;
   let printOrdersCredit = 0;
   let debtClearingsDebit = 0;
@@ -1877,10 +1884,7 @@ export function getPartyBalanceReconciliation(
   let journalNet = 0;
 
   stmt.rows.forEach(r => {
-    if (r.type === 'opening') {
-      openingDebit += r.debit;
-      openingCredit += r.credit;
-    } else if (r.type === 'invoice') {
+    if (r.type === 'invoice') {
       invoicesDebit += r.debit;
       invoicesCredit += r.credit;
     } else if (r.type === 'purchase') {
@@ -1894,8 +1898,10 @@ export function getPartyBalanceReconciliation(
       vouchersPaymentCredit += r.credit;
     } else if (r.type === 'sales_return') {
       salesReturnsCredit += r.credit;
+      salesReturnsDebit += r.debit;
     } else if (r.type === 'purchase_return') {
       purchaseReturnsDebit += r.debit;
+      purchaseReturnsCredit += r.credit;
     } else if (r.type === 'print_order') {
       printOrdersDebit += r.debit;
       printOrdersCredit += r.credit;
@@ -1906,6 +1912,18 @@ export function getPartyBalanceReconciliation(
       journalNet += (r.debit - r.credit);
     }
   });
+
+  // Unclassified source movement is shown as an explicit read-only residual,
+  // never a balancing journal or implicit approval to rewrite stored cards.
+  const classifiedNet = openingDebit-openingCredit+
+    invoicesDebit-invoicesCredit+purchasesDebit-purchasesCredit+
+    vouchersReceiptDebit-vouchersReceiptCredit+
+    vouchersPaymentDebit-vouchersPaymentCredit+
+    salesReturnsDebit-salesReturnsCredit+
+    purchaseReturnsDebit-purchaseReturnsCredit+
+    printOrdersDebit-printOrdersCredit+
+    debtClearingsDebit-debtClearingsCredit+journalNet;
+  const unclassifiedNet = Number((calculatedBalance-classifiedNet).toFixed(2));
 
   return {
     partyId: party.id,
@@ -1934,12 +1952,15 @@ export function getPartyBalanceReconciliation(
       vouchersPaymentDebit,
       vouchersPaymentCredit,
       salesReturnsCredit,
+      salesReturnsDebit,
       purchaseReturnsDebit,
+      purchaseReturnsCredit,
       printOrdersDebit,
       printOrdersCredit,
       debtClearingsDebit,
       debtClearingsCredit,
-      journalNet
+      journalNet,
+      unclassifiedNet
     }
   };
 }
