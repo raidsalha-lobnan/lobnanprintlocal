@@ -120,7 +120,9 @@ export const AccountingView: React.FC = () => {
       setSubledgerReport(result);
     }catch(error){
       setSubledgerReport(null);
-      setSubledgerError('تعذر فحص الدفاتر الفرعية (يتطلب صلاحية المدير): '+String(error));
+      setSubledgerError(String(error).includes('SUBLEDGER_AUDIT_API_UPDATE_REQUIRED')
+        ?'نسخة خدمة API لا تتضمن تصنيف الملاحظات الجديد. حدّث خدمة API إلى إصدار البرنامج المعتمد، ثم أعد الفحص.'
+        :'تعذر فحص الدفاتر الفرعية (يتطلب صلاحية المدير): '+String(error));
     }finally{
       subledgerAuditInFlight.current=false;
       setSubledgerAuditing(false);
