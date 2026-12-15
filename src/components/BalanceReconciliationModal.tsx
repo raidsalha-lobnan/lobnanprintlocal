@@ -3,6 +3,8 @@ import React, { useState, useMemo } from 'react';
 import { useAccounting } from '../context/AccountingContext';
 import { Party } from '../types';
 import {isCashCustomerParty} from '../utils/partyUtils';
+import {indexedSubCustomers} from '../utils/subCustomerIdentity';
+import {isConfirmedSalesInvoice} from '../utils/invoiceConfirmation';
 import {
   getPartyBalanceReconciliation,
   PartyReconciliationResult
@@ -59,7 +61,16 @@ export const BalanceReconciliationModal: React.FC<BalanceReconciliationModalProp
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isReconciling, setIsReconciling] = useState(false);
 
-  // Compute reconciliation for all non-sub parties (or all parties)
+  // Read-only invoice-only subs are placeholders, not extra ledger cards.
+  // Registered children supply the parent-scope voucher links; invoices are
+  // already included by invoiceParentCustomerId and must not be counted twice.
+  const knownSubCustomers=useMemo(
+    ()=>indexedSubCustomers(parties,invoices.filter(isConfirmedSalesInvoice)),
+    [parties,invoices]
+  );
+  // Compute reconciliation for all primary parties. Cash-parent comparisons
+  // include vouchers owned directly by registered sub-customers, without
+  // adjusting any stored balance or opening financial posting.
   const reconciliationResults = useMemo(() => {
     return parties
       .filter(p => !p.isSubCustomer && (!customerOnly || p.type === 'customer' || p.type === 'both'))
@@ -73,10 +84,12 @@ export const BalanceReconciliationModal: React.FC<BalanceReconciliationModalProp
           salesReturns,
           printOrders,
           journalEntries,
-          debtClearings
+          debtClearings,
+          isCashCustomerParty(p) ? 'all' : undefined,
+          knownSubCustomers
         )
       );
-  }, [parties, invoices, vouchers, purchases, purchaseReturns, salesReturns, printOrders, journalEntries, debtClearings, customerOnly]);
+  }, [parties, invoices, vouchers, purchases, purchaseReturns, salesReturns, printOrders, journalEntries, debtClearings, customerOnly, knownSubCustomers]);
 
   // Statistics
   const totalParties = reconciliationResults.length;
@@ -209,6 +222,9 @@ export const BalanceReconciliationModal: React.FC<BalanceReconciliationModalProp
               </h2>
               <p className="text-xs text-slate-300 mt-0.5 font-light">
                 مراجعة ومطابقة أرصدة قاعدة البيانات مع حركة فواتير البيع، المشتريات، سندات القبض والصرف والرصيد الافتتاحي
+              </p>
+              <p className="text-[10px] text-amber-200 mt-1">
+                الزبون النقدي: يشمل فحص الكشف سندات الفرعيين المسجلين دون إضافة فواتيرهم مرتين. رصيده المحمي لا يُصحح آليًا، ولا يثبت هذا الفحص وحده فرق الأستاذ العام.
               </p>
             </div>
           </div>

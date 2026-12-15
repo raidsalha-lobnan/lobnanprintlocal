@@ -506,12 +506,24 @@ export function generateAccountStatement(params: {
   });
 
   // 6. Payment & Receipt Vouchers (سندات القبض والصرف)
+  // A parent summary already includes child invoices by their immutable
+  // parent ID. For explicit "all" hierarchy reviews, include vouchers owned
+  // directly by registered child IDs exactly once as well; do not add child
+  // card balances or re-add child invoices to the parent.
+  const hierarchyVoucherIds=new Set(
+    !supplierMode&&!party.isSubCustomer&&subCustomerId==='all'
+      ?subCustomers.filter(p=>p.isSubCustomer&&subCustomerParentId(p)===party.id&&!p.id.startsWith('invoice-sub:'))
+        .map(p=>p.id)
+      :[]
+  );
   independentVouchers(vouchers).forEach(vch => {
 
     const subTarget=party.isSubCustomer?party:targetSubCustObj;
     const parentId=party.isSubCustomer?subCustomerParentId(party):party.id;
     const matchSub=!!subTarget&&(vch.partyId===subTarget.id||(vch.partyId===parentId&&(vch.subCustomerId?vch.subCustomerId===subTarget.id:!!vch.subCustomerName&&normalizeSubCustomerName(vch.subCustomerName)===normalizeSubCustomerName(subTarget.name))));
-    const isTarget=supplierMode?directParty(vch.partyId):party.isSubCustomer?matchSub:vch.partyId===party.id&&(!subCustomerId||subCustomerId==='all'||matchSub);
+    const isTarget=supplierMode?directParty(vch.partyId):party.isSubCustomer?matchSub:
+      (vch.partyId===party.id&&(!subCustomerId||subCustomerId==='all'||matchSub))||
+      (subCustomerId==='all'&&hierarchyVoucherIds.has(vch.partyId));
 
     if (isTarget) {
       const vchNote = (vch as any).notes || vch.description;
@@ -1812,10 +1824,14 @@ export function getPartyBalanceReconciliation(
   salesReturns: SalesReturn[] = [],
   printOrders: PrintJobOrder[] = [],
   journalEntries: JournalEntry[] = [],
-  debtClearings: DebtClearingRecord[] = []
+  debtClearings: DebtClearingRecord[] = [],
+  subCustomerId?: string,
+  subCustomers: Party[] = []
 ): PartyReconciliationResult {
   const stmt = generateAccountStatement({
     party,
+    subCustomerId,
+    subCustomers,
     invoices,
     vouchers,
     purchases,
