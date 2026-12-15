@@ -100,13 +100,28 @@ test('read-only operational snapshot verifies documentary invoice deletion befor
  };
  const proved=await inspect(true);
  assert.equal(proved.verifiedDeletedInvoiceCount,1);
+ assert.deepEqual(proved.missingInvoiceEvidence,{
+   unverifiedTombstoneRefs:0,unverifiedSoftDeletedRefs:0,noInvoiceRecordRefs:0
+ });
  assert.equal(proved.financialChains.byType.STOCK_SOURCE_INVOICE_MISSING,undefined);
  assert.equal(proved.byType.EXPLICIT_STOCK_INVOICE_REFERENCE_MISSING,undefined);
  assert.equal(proved.byType.JOURNAL_INVOICE_ID_NOT_FOUND,undefined);
  const unproved=await inspect(false);
  assert.equal(unproved.verifiedDeletedInvoiceCount,0);
+ assert.deepEqual(unproved.missingInvoiceEvidence,{
+   unverifiedTombstoneRefs:1,unverifiedSoftDeletedRefs:0,noInvoiceRecordRefs:0
+ });
  assert.equal(unproved.financialChains.byType.STOCK_SOURCE_INVOICE_MISSING,1);
  assert.equal(unproved.byType.EXPLICIT_STOCK_INVOICE_REFERENCE_MISSING,1);
  assert.equal(unproved.byType.JOURNAL_INVOICE_ID_NOT_FOUND,2);
+ const {classifyMissingInvoiceReferenceEvidence}=await import('../operational-health-audit.mjs');
+ assert.deepEqual(classifyMissingInvoiceReferenceEvidence({...data,invoices:[]},[]),{
+   unverifiedTombstoneRefs:0,unverifiedSoftDeletedRefs:0,noInvoiceRecordRefs:1
+ });
+ assert.deepEqual(classifyMissingInvoiceReferenceEvidence({
+   ...data,invoices:[row(iid,{_deleted:true})]
+ },[]),{
+   unverifiedTombstoneRefs:0,unverifiedSoftDeletedRefs:1,noInvoiceRecordRefs:0
+ });
  assert.equal(JSON.stringify(data),before,'audit must not modify any records');
 });
