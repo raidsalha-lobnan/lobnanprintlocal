@@ -253,7 +253,9 @@ export class UnifiedRepository {
     // A new desktop may temporarily connect to the previous API. Reject the
     // legacy payload before React tries to render the missing type arrays.
     if(!Array.isArray(report.counts.financialFindingTypes)||
-       !Array.isArray(report.counts.operationalFindingTypes))
+       !Array.isArray(report.counts.operationalFindingTypes)||
+       !Number.isSafeInteger(report.counts.verifiedDeletedInvoices)||
+       report.counts.verifiedDeletedInvoices<0)
       throw Error('SUBLEDGER_AUDIT_API_UPDATE_REQUIRED');
     const safeKinds=(rows:Array<{kind:string;count:number}>)=>
       rows.length<=200&&rows.every(x=>x&&
