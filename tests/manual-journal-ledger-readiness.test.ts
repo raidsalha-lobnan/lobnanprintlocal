@@ -27,8 +27,15 @@ test('accounting UI runs audit on click only, preserves manual posting path',()=
  assert.match(ui,/await unifiedRepository\.inspectPostgresManualJournalLedgerReadinessReadOnly\(\)/);
  assert.match(ui,/مطابقة أستاذ PostgreSQL \(قراءة فقط\)/);
  assert.match(ui,/ledgerBaselinesMatch/);
- assert.doesNotMatch(ui,/manualJournalPosting|fetchAuthoritativeBootstrap/);
- assert.match(ui,/const handleSubmitEntry = \(e: React\.FormEvent\) => \{/);
+ // Audit and accounting posting may coexist in this staging branch.
+ // Only the click handler for the read-only audit must be write-free.
+ const start=ui.indexOf('  const inspectManualLedger=async()=>');
+ const end=ui.indexOf('  const [showNewAccountModal',start);
+ assert.ok(start>=0&&end>start);
+ const audit=ui.slice(start,end);
+ assert.match(audit,/await unifiedRepository\.inspectPostgresManualJournalLedgerReadinessReadOnly\(\)/);
+ assert.doesNotMatch(audit,/manualJournalPosting|fetchAuthoritativeBootstrap|addJournalEntry\(|queueCatalogBundle\(|requestSync\(|\.put\(/);
+ assert.match(ui,/const handleSubmitEntry/);
 });
 
 test('response contract only publishes aggregate counts; production approval remains false',()=>{
