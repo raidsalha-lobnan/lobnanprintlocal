@@ -36,7 +36,7 @@ test('a clean server snapshot never certifies device outboxes or accounting cuto
  const before=JSON.stringify(base);
  const result=summarizeCentralAccountingGate(base);
  assert.equal(result.readOnly,true);
- assert.equal(result.snapshotStableAcrossSubAudits,true);
+ assert.equal(result.workspaceEventCursorStableAcrossSubAudits,true);
  assert.equal(result.eventHeadMatchesWorkspaceCursor,true);
  assert.equal(result.previousOneCaseRepairEventPreserved,true);
  assert.equal(result.nextAction,'VERIFY_DEVICE_OUTBOXES_AND_REAL_UI');
@@ -116,7 +116,7 @@ test('end to end runner reads only, checks account repair state and returns no p
   readManual:async()=>base.manual
  });
  assert.equal(r.previousOneCaseRepairEventPreserved,true);
- assert.equal(r.snapshotStableAcrossSubAudits,true);
+ assert.equal(r.workspaceEventCursorStableAcrossSubAudits,true);
  assert.equal(sql.filter(s=>s.includes('FROM sync_commands')).length,1);
  assert.ok(sql.every(x=>/^SELECT\b/.test(x)));
 });
