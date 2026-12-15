@@ -1,0 +1,175 @@
+import {pathToFileURL} from 'node:url';
+
+/**
+ * One immutable production snapshot. The result contains only boolean/count
+ * evidence, never party IDs, names, invoice IDs, command IDs or money values.
+ * It MUST NOT initiate an accounting repair from these diagnostic hints.
+ */
+const minor = raw => {
+  if(raw===null||raw===undefined||raw==='')return null;
+  const n=Number(raw),m=Math.round(n*100);
+  return Number.isFinite(n)&&Number.isSafeInteger(m)&&
+    Math.abs(n*100-m)<0.00001?m:null;
+};
+const active = row => row?.value!=null&&row.value._deleted!==true;
+const changesOf = event => {
+  const value=typeof event?.changes==='string'?JSON.parse(event.changes):event?.changes;
+  if(!Array.isArray(value))throw Error('AUDIT_EVENT_CHANGES_NOT_ARRAY');
+  return value;
+};
+const same = (a,b) => a!==null&&b!==null&&a===b;
+
+export function summarizeInvoicePartyHistory({
+ invoiceRow,partyRow,journals=[],revisionRequests=[],events=[],
+ allCustomers=[],arAccounts=[]
+}){
+  if(!active(invoiceRow)||!active(partyRow))throw Error('AUDIT_CASE_INCOMPLETE');
+  const invoice=invoiceRow.value,party=partyRow.value;
+  const invoiceId=invoiceRow.record_id,partyId=partyRow.record_id;
+  if(invoice.customerId!==partyId)throw Error('AUDIT_CUSTOMER_OWNER_MISMATCH');
+  const proof=invoice.quantityCorrectionProof||{};
+  const repairCommand=typeof proof.commandId==='string'?proof.commandId:'';
+  const proved=revisionRequests.filter(x=>
+    x.request_id===repairCommand&&
+    (x.receipt?.confirmedQuantityAudit?.invoiceId===invoiceId||
+     x.receipt?.oneCaseRepairAudit?.invoiceId===invoiceId)
+  );
+
+  const ordered=[...events].sort((a,b)=>Number(a.sequence)-Number(b.sequence));
+  let invoiceEventCount=0,partyEventCount=0,originalInvoiceEvent=null,repairEvent=null;
+  const partyTimeline=[];
+  for(const event of ordered){
+    const changes=changesOf(event);
+    const invoiceChange=changes.find(x=>x.entity==='invoices'&&x.id===invoiceId);
+    const partyChange=changes.find(x=>x.entity==='parties'&&x.id===partyId);
+    if(invoiceChange){
+      invoiceEventCount++;
+      if(!originalInvoiceEvent&&invoiceChange.version===1)
+        originalInvoiceEvent={sequence:Number(event.sequence),
+          originalAmount:minor(invoiceChange.value?.baseTotalAmount??invoiceChange.value?.totalAmount),
+          hasParty:!!partyChange};
+    }
+    if(partyChange){
+      partyEventCount++;
+      partyTimeline.push({sequence:Number(event.sequence),balance:minor(partyChange.value?.balance)});
+    }
+    if(repairCommand&&event.command_id===repairCommand)
+      repairEvent={sequence:Number(event.sequence),changes};
+  }
+  const accountNet=journals.filter(active).flatMap(r=>
+    r.value.referenceId===invoiceId&&Array.isArray(r.value.lines)?r.value.lines:[])
+    .filter(line=>String(line.accountCode)==='1201')
+    .reduce((sum,line)=>{
+      const d=minor(line.debit??0),c=minor(line.credit??0);
+      return d===null||c===null?null:sum===null?null:sum+d-c;
+    },0);
+  const currentInvoiceAmount=minor(invoice.baseTotalAmount??invoice.totalAmount);
+  const verifiedCorrections=journals.filter(r=>active(r)&&
+    r.value.referenceId===invoiceId&&
+    r.value.referenceType==='invoice_correction'&&
+    r.value.approvedRevision===true&&r.value.internalCorrection===true);
+  const repairChangedParty=repairEvent?
+    repairEvent.changes.some(x=>x.entity==='parties'&&x.id===partyId):null;
+  const repairChangedStock=repairEvent?
+    repairEvent.changes.some(x=>['stockMovements','inventory'].includes(x.entity)):null;
+  const eventsAfterRepair=repairEvent?
+    partyTimeline.filter(x=>x.sequence>repairEvent.sequence):[];
+  const currentCard=minor(party.balance);
+  const latestPartyBalance=partyTimeline.length?partyTimeline.at(-1).balance:null;
+  const ar=arAccounts.filter(active).filter(r=>String(r.value.code)==='1201');
+  const allCardBalances=allCustomers.filter(r=>active(r)&&r.value.type==='customer')
+    .map(r=>minor(r.value.balance));
+  const totalCards=allCardBalances.every(x=>x!==null)?
+    allCardBalances.reduce((a,b)=>a+b,0):null;
+  const control=ar.length===1?minor(ar[0].value.balance):null;
+  const arGapValid=totalCards!==null&&control!==null&&currentInvoiceAmount!==null;
+  const someHistoricalPartyEventHasInvalidBalance=partyTimeline.some(x=>x.balance===null);
+  return {
+    audit:'READ_ONLY_INVOICE_PARTY_HISTORY',
+    immutableInvoiceEventCount:invoiceEventCount,
+    historicalPartyEventCount:partyEventCount,
+    originalInvoiceEventPresent:!!originalInvoiceEvent,
+    originalInvoiceEventIncludedPartyChange:originalInvoiceEvent?
+      originalInvoiceEvent.hasParty:null,
+    originalInvoiceEventAmountMatchesCurrent:originalInvoiceEvent?
+      same(originalInvoiceEvent.originalAmount,currentInvoiceAmount):null,
+    approvedRepairProofRecorded:proved.length===1&&proof.customerBalanceNotModified===true,
+    approvedRepairEventPresent:!!repairEvent,
+    approvedRepairChangedParty:repairChangedParty,
+    approvedRepairChangedStock:repairChangedStock,
+    approvedCorrectionJournalCount:verifiedCorrections.length,
+    invoice1201NetMatchesCurrentInvoice:same(accountNet,currentInvoiceAmount),
+    currentCardMatchesLastRecordedEvent:same(currentCard,latestPartyBalance),
+    invalidHistoricalPartyBalances:someHistoricalPartyEventHasInvalidBalance?1:0,
+    partyEventsAfterRepair:repairEvent?eventsAfterRepair.length:null,
+    cashOrOtherReceiptMightExplainDifference:'not_assessed',
+    arControlGapHasValidInputs:arGapValid,
+    addingExactlyOneCurrentInvoiceAmountToCustomerCardWouldClose1201Gap:
+      arGapValid ? totalCards+currentInvoiceAmount===control:null,
+    readyForAutomaticCorrection:false
+  };
+}
+
+export async function auditInvoicePartyHistoryReadOnly(pool,workspace,invoiceNumber){
+ if(typeof workspace!=='string'||!/^[a-zA-Z0-9_.:-]{1,120}$/.test(workspace)||
+    typeof invoiceNumber!=='string'||!/^INV-[0-9]{4,16}$/.test(invoiceNumber))
+   throw Error('AUDIT_INVALID_INPUT');
+ const client=await pool.connect();let begun=false;
+ try {
+   await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+   begun=true;
+   const invoices=(await client.query(
+     "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='invoices' AND value->>'invoiceNumber'=$2 AND value IS NOT NULL",
+     [workspace,invoiceNumber])).rows;
+   if(invoices.length!==1)throw Error('AUDIT_INVOICE_UNIQUE_MATCH_REQUIRED');
+   const invoiceRow=invoices[0],iid=invoiceRow.record_id;
+   const pid=invoiceRow.value?.customerId;
+   if(typeof pid!=='string'||!pid)throw Error('AUDIT_INVOICE_HAS_NO_CUSTOMER');
+   const parties=(await client.query(
+     "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='parties' AND record_id=$2",
+     [workspace,pid])).rows;
+   if(parties.length!==1||!active(parties[0]))throw Error('AUDIT_CUSTOMER_NOT_FOUND');
+   const journals=(await client.query(
+     "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=$2",
+     [workspace,iid])).rows;
+   const revisionRequests=(await client.query(
+     'SELECT request_id,receipt FROM sync_invoice_revision_requests WHERE workspace=$1 AND invoice_id=$2',
+     [workspace,iid])).rows;
+   const invoiceMatch=JSON.stringify([{entity:'invoices',id:iid}]);
+   const customerMatch=JSON.stringify([{entity:'parties',id:pid}]);
+   const events=(await client.query(
+     'SELECT sequence,command_id,changes FROM sync_events WHERE workspace=$1 AND (changes @> $2::jsonb OR changes @> $3::jsonb) ORDER BY sequence',
+     [workspace,invoiceMatch,customerMatch])).rows;
+   const allCustomers=(await client.query(
+     "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='parties' AND value IS NOT NULL",
+     [workspace])).rows;
+   const arAccounts=(await client.query(
+     "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='accounts' AND value->>'code'='1201'",
+     [workspace])).rows;
+   const report=summarizeInvoicePartyHistory({
+     invoiceRow,partyRow:parties[0],journals,revisionRequests,events,
+     allCustomers,arAccounts
+   });
+   await client.query('COMMIT');begun=false;
+   return report;
+ }catch(e){
+   if(begun)await client.query('ROLLBACK').catch(()=>{});
+   throw e;
+ }finally{client.release();}
+}
+
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ const workspace=process.argv[2]||'lobnan_main';
+ const invoiceNumber=process.argv[3];
+ if(!process.env.PGPASSWORD)throw Error('AUDIT_PRIVATE_PASSWORD_REQUIRED');
+ const {default:pg}=await import('pg');
+ const pool=new pg.Pool({host:'127.0.0.1',port:5432,user:'lobnan_pg_admin',
+   password:process.env.PGPASSWORD,database:workspace,max:1,connectionTimeoutMillis:10000});
+ try {
+   const result=await auditInvoicePartyHistoryReadOnly(pool,workspace,invoiceNumber);
+   console.log(JSON.stringify(result,null,2));
+ }catch(error){
+   console.error('AUDIT_READ_ONLY_FAILED',String(error?.message||error).replace(/INV-[0-9]+/g,'INV-REDACTED'));
+   process.exitCode=1;
+ }finally{await pool.end();}
+}
