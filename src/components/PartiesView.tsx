@@ -1,6 +1,8 @@
 import {EntitySelect} from './common/EntitySelect';
 import {customerSpecialPriceMap} from '../utils/customerItemPricing';
 import {parsePartyMoneyInput,describePartySaveFailure} from '../utils/partyProfileSaveFeedback';
+import {diagnosePartyOpeningCorrection,type PartyOpeningDiagnosis} from '../sync-next/partyOpeningDiagnosis';
+import {signedPartyOpening} from '../sync-next/partyOpeningPosting';
 import React, { useMemo, useState, useEffect } from 'react';
 import { claimMasterForm, finishMasterForm } from '../utils/masterFormNavigation';
 import { useAccounting } from '../context/AccountingContext';
@@ -154,6 +156,7 @@ export const PartiesView: React.FC = () => {
   // Open modal for new party - Always zeroed fields (مصفّرة)
   const handleOpenAddModal = (asSubCustomer = false) => {
     setToastMsg(null);
+    setOpeningDiagnosis(null);
     setEditingPartyId(null);
     setPartyType('customer');
     setAddingSubCustomer(asSubCustomer);
@@ -184,6 +187,7 @@ export const PartiesView: React.FC = () => {
       return;
     }
     setToastMsg(null);
+    setOpeningDiagnosis(null);
     setAddingSubCustomer(!!party.isSubCustomer);
     setParentPartyId(party.parentPartyId || '');
     setEditingPartyId(party.id);
@@ -226,6 +230,8 @@ export const PartiesView: React.FC = () => {
 
   const [toastMsg, setToastMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [isPartySaving, setIsPartySaving] = useState(false);
+  const [openingDiagnosis,setOpeningDiagnosis]=useState<PartyOpeningDiagnosis|null>(null);
+  const [isOpeningDiagnosing,setIsOpeningDiagnosing]=useState(false);
   const partySaveInFlightRef = React.useRef(false);
   useEffect(()=>{
     const preventRefreshMidWrite=(event:BeforeUnloadEvent)=>{
@@ -263,6 +269,61 @@ export const PartiesView: React.FC = () => {
     refresh();
     return()=>{generation++;off()};
   },[unifiedRepository,currentUser?.id]);
+
+  const handleDiagnoseOpening=async()=>{
+    if(!editingPartyId||!unifiedRepository||isOpeningDiagnosing)return;
+    setIsOpeningDiagnosing(true);
+    try{
+      const requested=parsePartyMoneyInput(openingBalance,'الرصيد الافتتاحي');
+      // Read-only: no command is queued, and no journal/balance is rewritten.
+      const rows=await unifiedRepository.getLocalDb()
+        .listVisibleGrouped(['parties','accounts','journalEntries','inventory']);
+      const existing=rows.parties.find(p=>p.id===editingPartyId)?.value;
+      if(!existing)throw Error('PARTY_NOT_FOUND_BY_STABLE_ID');
+      const before=signedPartyOpening(existing);
+      const sourceDate=before!==0
+        ? String(existing.openingBalanceDate||'')
+        : openingBalanceDate||String(existing.openingBalanceDate||'')||new Date().toISOString().slice(0,10);
+      setOpeningDiagnosis(diagnosePartyOpeningCorrection(
+        rows,editingPartyId,requested,openingBalanceType,sourceDate,new Date().toISOString()));
+    }catch(error){
+      setOpeningDiagnosis(null);
+      setToastMsg({type:'error',text:describePartySaveFailure(error)});
+    }finally{setIsOpeningDiagnosing(false)}
+  };
+
+  // An explicit profile-only request does NOT include opening/initial balance,
+  // account control totals, journal entries or implicit financial corrections.
+  const handleSaveProfileOnly=async()=>{
+    if(!editingPartyId||partySaveInFlightRef.current)return;
+    const current=parties.find(p=>p.id===editingPartyId);
+    if(!current||isCashCustomerParty(current)){
+      setToastMsg({type:'error',text:'هذا الحساب محمي ولا يمكن تعديله.'});
+      return;
+    }
+    partySaveInFlightRef.current=true;
+    setIsPartySaving(true);
+    try{
+      const trimmedName=name.trim();
+      if(!trimmedName)throw Error('يرجى كتابة اسم العميل قبل حفظ البيانات.');
+      const limit=parsePartyMoneyInput(creditLimit,'الحد الائتماني');
+      const saved=await savePartyProfile(editingPartyId,{
+        name:trimmedName,
+        contactPerson:contactPerson.trim(),city:city.trim(),phone:phone.trim(),
+        email:email.trim(),address:address.trim(),
+        commercialRegister:commercialRegister.trim(),taxNumber:taxNumber.trim(),
+        creditLimit:limit,notes:notes.trim(),specialPrices
+      });
+      if(!saved)throw Error('PARTY_PROFILE_SAVE_CANCELLED');
+      setToastMsg({type:'success',text:'حُفظت بيانات العميل وأسعاره محلياً بانتظار المزامنة فقط. لم يتغير الرصيد الافتتاحي أو القيود؛ المبلغ المكتوب لم يُعتمد.'});
+      posSound.playSuccessBeep();
+    }catch(error){
+      setToastMsg({type:'error',text:describePartySaveFailure(error)});
+    }finally{
+      partySaveInFlightRef.current=false;
+      setIsPartySaving(false);
+    }
+  };
 
   const handleSaveParty = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -790,10 +851,52 @@ export const PartiesView: React.FC = () => {
               </button>
             </div>
 
-            {toastMsg?.type==='error' && (
-              <div role="alert" aria-live="assertive" data-testid="party-save-error"
-                className="mb-2 shrink-0 rounded-md border border-rose-400 bg-rose-50 px-3 py-2 text-sm font-bold text-rose-900">
+            {toastMsg && (
+              <div role={toastMsg.type==='error'?'alert':'status'} aria-live={toastMsg.type==='error'?'assertive':'polite'} data-testid="party-save-error"
+                className={`mb-2 shrink-0 rounded-md border px-3 py-2 text-sm font-bold ${toastMsg.type==='error'?'border-rose-400 bg-rose-50 text-rose-900':'border-emerald-400 bg-emerald-50 text-emerald-900'}`}>
                 {toastMsg.text}
+                {editingPartyId && toastMsg.type==='error' && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button type="button" disabled={isPartySaving||isOpeningDiagnosing}
+                      onClick={()=>void handleDiagnoseOpening()}
+                      data-testid="diagnose-party-opening"
+                      className="rounded border border-amber-500 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-950 disabled:opacity-50">
+                      {isOpeningDiagnosing?'جارٍ فحص الأرقام…':'فحص سبب تعارض الرصيد (قراءة فقط)'}
+                    </button>
+                    <button type="button" disabled={isPartySaving}
+                      onClick={()=>void handleSaveProfileOnly()}
+                      data-testid="save-party-profile-only"
+                      className="rounded border border-slate-400 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 disabled:opacity-50">
+                      حفظ بيانات العميل والأسعار دون تعديل الرصيد
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+            {openingDiagnosis && (
+              <div data-testid="party-opening-diagnosis" role="region" aria-label="فحص الرصيد الافتتاحي قراءة فقط"
+                className="mb-2 max-h-[31vh] shrink-0 overflow-y-auto rounded-lg border border-amber-300 bg-amber-50 p-2 text-[12px] font-semibold text-slate-800">
+                <div className="font-black">نتيجة فحص الرصيد الافتتاحي (قراءة فقط — دون أي ترحيل)</div>
+                <p className={openingDiagnosis.canPost?'text-emerald-800':'text-rose-800'}>
+                  {openingDiagnosis.canPost
+                    ? 'نجح التحقق على النسخة المحلية الحالية، لكن لم يُعتمد أي تعديل أو قيد.'
+                    : describePartySaveFailure(Error(openingDiagnosis.code))}
+                </p>
+                <div className="mt-1 grid grid-cols-1 md:grid-cols-2 gap-1 font-mono">
+                  {openingDiagnosis.accountChecks.map(check=><div key={check.code} className="rounded border border-amber-200 bg-white p-1.5">
+                    <b>حساب {check.code} — {check.code==='1201'?'ذمم العملاء':'ذمم الموردين'}</b>
+                    <div>رصيد الأستاذ: {check.accountBalance===null?'غير متاح':check.accountBalance.toFixed(2)} ₪</div>
+                    <div>صافي القيود: {check.journalBalance===null?'غير متاح':check.journalBalance.toFixed(2)} ₪</div>
+                    <div>الفرق: {check.difference===null?'غير متاح':check.difference.toFixed(2)} ₪</div>
+                  </div>)}
+                </div>
+                <div className="mt-1">
+                  فرق أرصدة العملاء مع حساب 1201: {openingDiagnosis.customerGap===null?'غير متاح':openingDiagnosis.customerGap.toFixed(2)} ₪
+                  {' | '}فرق أرصدة الموردين مع حساب 2101: {openingDiagnosis.supplierGap===null?'غير متاح':openingDiagnosis.supplierGap.toFixed(2)} ₪
+                </div>
+                <div>عدد السجلات المعلقة الظاهرة في الفحص: {openingDiagnosis.pendingRecords}</div>
+                <div className="font-mono text-[10px]">رمز سبب الرفض: {openingDiagnosis.code}</div>
+                <p className="text-amber-900">إذا ظهر فرق، تُراجع القيود المصدرية أولاً. لا تنشئ قيد موازنة أو فاتورة جديدة لمعالجة هذا الفرق.</p>
               </div>
             )}
             <form onSubmit={handleSaveParty} noValidate className="space-y-2 overflow-y-auto pr-1 flex-1">
@@ -994,7 +1097,7 @@ export const PartiesView: React.FC = () => {
                     type="text"
                      inputMode="decimal"
                      value={openingBalance}
-                     onChange={e => setOpeningBalance(e.target.value)}
+                     onChange={e => {setOpeningBalance(e.target.value);setOpeningDiagnosis(null);}}
                     className="flex-1 bg-white border border-slate-300 rounded px-2 py-0.5 font-mono font-bold text-xs text-slate-800 focus:ring-1 focus:ring-blue-500 focus:outline-hidden h-7"
                   />
                 </div>
@@ -1006,7 +1109,7 @@ export const PartiesView: React.FC = () => {
                   </label>
                   <select
                     value={openingBalanceType}
-                    onChange={e => setOpeningBalanceType(e.target.value as any)}
+                    onChange={e => {setOpeningBalanceType(e.target.value as 'debit'|'credit');setOpeningDiagnosis(null);}}
                     className="flex-1 bg-white border border-slate-300 rounded px-2 py-0.5 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-hidden font-semibold h-7"
                   >
                     <option value="debit">مدين (مطلوب منه لنا)</option>

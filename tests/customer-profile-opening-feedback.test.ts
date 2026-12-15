@@ -44,9 +44,9 @@ test('editing a customer hydrates previous credit limit and notes before saving'
 test('errors appear inside customer modal, input keeps in-progress decimal, save stays atomic',()=>{
   const src=readFileSync(new URL('../src/components/PartiesView.tsx',import.meta.url),'utf8');
   assert.match(src,/data-testid="party-save-error"/);
-  assert.match(src,/role="alert" aria-live="assertive"/);
+  assert.match(src,/role=\{toastMsg\.type==='error'\?'alert':'status'\} aria-live=\{toastMsg\.type==='error'\?'assertive':'polite'\}/);
   assert.match(src,/\{!showPartyModal && toastMsg && \(/);
-  assert.match(src,/value=\{openingBalance\}\s+onChange=\{e => setOpeningBalance\(e.target.value\)\}/);
+  assert.match(src,/value=\{openingBalance\}\s+onChange=\{e => \{setOpeningBalance\(e.target.value\);setOpeningDiagnosis\(null\);\}\}/);
   assert.match(src,/value=\{creditLimit\}\s+onChange=\{e => setCreditLimit\(e.target.value\)\}/);
   assert.doesNotMatch(src,/openingBalance: Number\(openingBalance\) \|\| 0/);
   assert.doesNotMatch(src,/creditLimit: Number\(creditLimit\) \|\| 0/);
