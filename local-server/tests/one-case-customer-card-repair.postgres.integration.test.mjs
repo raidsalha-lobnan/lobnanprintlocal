@@ -88,7 +88,7 @@ test('real PostgreSQL: one versioned card-only sync correction, immutable ledger
   assert.equal(applied.status,'APPLIED');
   assert.equal(applied.syncEventPublished,true);
   const corrected=await query('parties',pid);
-  assert.equal(corrected.version,63);
+  assert.equal(Number(corrected.version),63);
   assert.equal(corrected.value.balance,5258);
   assert.equal(corrected.value.balanceReconciliations.at(-1).id,COMMAND_ID);
   assert.equal((await query('accounts','ar')).value.balance,5258);
@@ -104,7 +104,7 @@ test('real PostgreSQL: one versioned card-only sync correction, immutable ledger
    [workspace,COMMAND_ID])).rows[0].n,1);
   const after=await runOneCaseCustomerCardRepair(pool,{workspace,apply:true});
   assert.equal(after.status,'ALREADY_APPLIED');
-  assert.equal((await query('parties',pid)).version,63);
+  assert.equal(Number((await query('parties',pid)).version),63);
   const last=(await pool.query(
    'SELECT sequence,changes FROM sync_events WHERE workspace=$1 ORDER BY sequence DESC LIMIT 1',
    [workspace])).rows[0];
