@@ -56,6 +56,15 @@ test('manual sync uses actual PostgreSQL request even if public internet indicat
  assert.match(coordinator,/private online = \(\) => true/);
 });
 
+test('returning browser signal must not advertise a stale PostgreSQL sync as successful',()=>{
+ const banner=code('src/components/OfflineIndicator.tsx');
+ assert.match(banner,/setNetworkRestoredAt\(Date\.now\(\)\)/);
+ assert.match(banner,/syncCoordinatorState\.lastSuccessAt >= networkRestoredAt/);
+ assert.match(banner,/justConfirmed\s*\?/);
+ assert.match(banner,/المزامنة لم يؤكدها PostgreSQL بعد/);
+ assert.doesNotMatch(banner,/setIsLocalOnlyMode\(false\)/);
+});
+
 test('stalled DNS or lost internet never destroys the durable settings command or changes the company letterhead',async()=>{
  const workspace='network-flaps-'+crypto.randomUUID(),dbName='offline-settings-'+crypto.randomUUID();
  let local=new LocalSyncDb(workspace,dbName);
