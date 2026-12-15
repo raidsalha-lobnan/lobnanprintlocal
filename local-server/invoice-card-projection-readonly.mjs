@@ -46,7 +46,7 @@ function arOf(j){
 
 export function assessInvoiceCardProjection({
  invoiceRow,partyRow,ownedInvoices=[],ownedJournals=[],
- vouchers=[],childParties=[],otherDocuments=[],directJournals=[]
+ vouchers=[],childPartyCount=0,otherDocumentCount=0,directPartyJournalCount=0
 }){
  if(!active(invoiceRow)||!active(partyRow))throw Error('CARD_PROJECTION_CASE_MISSING');
  const party=partyRow.value,target=invoiceRow.value;
@@ -88,17 +88,15 @@ export function assessInvoiceCardProjection({
  const activeVouchers=vals(vouchers);
  const validOwner=party.type==='customer'&&!party.isSubCustomer&&
    ids.has(iid)&&!duplicates;
- const linkedExtras=directJournals.filter(active).filter(r=>
-   !ids.has(r.value.referenceId)&&!activeVouchers.some(v=>v.record_id===r.value.referenceId));
  const blockers={
    invalidInvoiceLedgerCount:invalid,
    invoicesWithRecordedPaymentCount:paid,
    invoicesOutsideILSCount:nonILS,
    invoicesWithSubCustomerCount:subCustomer,
-   childPartyCount:vals(childParties).length,
+   childPartyCount,
    activeVoucherCount:activeVouchers.length,
-   otherPartyDocumentCount:vals(otherDocuments).length,
-   additionalPartyJournalCount:linkedExtras.length
+   otherPartyDocumentCount:otherDocumentCount,
+   additionalPartyJournalCount:directPartyJournalCount
  };
  const clean=validOwner&&opening!==null&&stored!==null&&targetAmount!==null&&
    posted>0&&Object.values(blockers).every(n=>n===0);
