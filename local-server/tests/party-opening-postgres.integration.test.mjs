@@ -92,3 +92,60 @@ test('opening balance reconciliation and new party openings are atomic, no dupli
 
  }finally{await pool.end()}
 });
+
+
+test('user manually enters FIRST customer opening from Save: PostgreSQL atomically posts once despite unrelated legacy mismatch',{skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url}),svc=new SyncService(pool),w='ci-first-opening-'+crypto.randomUUID();
+ const seed=(entity,value)=>pool.query(
+  'INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',
+  [w,entity,value.id,value]);
+ const snapshot=async()=>(await svc.bootstrap(w)).records;
+ try{
+  await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+  await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[w]);
+  await seed('accounts',a('ar','1201','asset',100));
+  await seed('accounts',a('ap','2101','liability',0));
+  await seed('accounts',a('sales','4101','revenue',90));
+  await seed('journalEntries',{id:'original-sale',date:'2026-11-01',
+   referenceType:'pos_invoice',referenceId:'old-invoice',
+   lines:[{accountCode:'1201',debit:90,credit:0},{accountCode:'4101',debit:0,credit:90}]});
+  await seed('parties',p('older','customer',40,40,'debit'));
+  await seed('parties',p('target','customer',0,100,'debit'));
+  const before=await snapshot();
+  const now='2026-12-15T13:30:00Z',date=now.slice(0,10);
+  const request={kind:'correct',id:'first-opening-save',date,now,partyId:'target',
+   correction:{amount:16066.50,side:'debit',sourceDate:'2026-10-04',
+    reason:'Operator-confirmed previous receivable not in invoices'}};
+  const rows={parties:[],accounts:[],journalEntries:[],inventory:[]};
+  for(const x of before)(rows[x.entity]??=[]).push(x);
+  const built=buildPartyOpeningPosting(rows,request);
+  assert.deepEqual(built.changes.filter(x=>x.entity==='parties').map(x=>x.id),['target']);
+  assert.equal(built.changes.filter(x=>x.entity==='invoices').length,0);
+  const command={id:partyOpeningCommandId(request),workspaceId:w,
+   changes:built.changes.map(c=>({
+    ...c,expectedVersion:rows[c.entity]?.find(x=>x.id===c.id)?.version??0
+   }))};
+  const receipt=await svc.push(w,command);
+  assert.deepEqual(await svc.push(w,command),receipt,'exact command retry is idempotent');
+  const after=await snapshot();
+  const get=(entity,id)=>after.find(x=>x.entity===entity&&x.id===id)?.value;
+  assert.equal(get('parties','target').openingBalance,16066.50);
+  assert.equal(get('parties','target').balance,16166.50);
+  assert.deepEqual(get('parties','older'),before.find(x=>x.entity==='parties'&&x.id==='older')?.value);
+  assert.deepEqual(get('journalEntries','original-sale'),before.find(x=>x.entity==='journalEntries'&&x.id==='original-sale')?.value);
+  assert.equal(get('accounts','ar').balance,16166.50);
+  assert.equal(get('accounts','account-opening-equity-3190').balance,16066.50);
+  const newJournals=after.filter(x=>x.entity==='journalEntries'&&x.value.referenceType==='party_opening');
+  assert.equal(newJournals.length,1);
+  assert.equal(newJournals[0].value.lines.reduce((n,line)=>n+line.debit-line.credit,0),0);
+  assert.equal(get('accounts','ar').balance-(90+16066.50),10,
+   'pre-existing old AR vs journal mismatch remains unchanged');
+  assert.equal(get('parties','older').balance+get('parties','target').balance-get('accounts','ar').balance,40,
+   'unrelated prior customer opening gap remains unchanged');
+  assert.throws(()=>buildPartyOpeningPosting(
+   after.reduce((r,x)=>{(r[x.entity]??=[]).push(x);return r},
+    {parties:[],accounts:[],journalEntries:[],inventory:[]}),
+   {...request,id:'unwanted-second-opening'}
+  ),/PARTY_OPENING_LEDGER_BASELINE_REVIEW|PARTY_OPENING_RECONCILE_FIRST|PARTY_OPENING_NOTHING_TO_POST/);
+ }finally{await pool.end()}
+});
