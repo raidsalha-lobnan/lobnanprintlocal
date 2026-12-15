@@ -1,5 +1,6 @@
 import {EntitySelect} from './common/EntitySelect';
 import {customerSpecialPriceMap} from '../utils/customerItemPricing';
+import {parsePartyMoneyInput,describePartySaveFailure} from '../utils/partyProfileSaveFeedback';
 import React, { useMemo, useState, useEffect } from 'react';
 import { claimMasterForm, finishMasterForm } from '../utils/masterFormNavigation';
 import { useAccounting } from '../context/AccountingContext';
@@ -105,8 +106,8 @@ export const PartiesView: React.FC = () => {
   const [address, setAddress] = useState('');
   const [commercialRegister, setCommercialRegister] = useState('');
   const [taxNumber, setTaxNumber] = useState('');
-  const [creditLimit, setCreditLimit] = useState<number>(0); // مصفّر افتراضياً
-  const [openingBalance, setOpeningBalance] = useState<number>(0); // مصفّر افتراضياً
+  const [creditLimit, setCreditLimit] = useState<string>('0'); // مصفّر افتراضياً
+  const [openingBalance, setOpeningBalance] = useState<string>('0'); // مصفّر افتراضياً
   const [openingBalanceType, setOpeningBalanceType] = useState<'debit' | 'credit'>('debit');
   const [openingBalanceDate, setOpeningBalanceDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [notes, setNotes] = useState('');
@@ -152,6 +153,7 @@ export const PartiesView: React.FC = () => {
 
   // Open modal for new party - Always zeroed fields (مصفّرة)
   const handleOpenAddModal = (asSubCustomer = false) => {
+    setToastMsg(null);
     setEditingPartyId(null);
     setPartyType('customer');
     setAddingSubCustomer(asSubCustomer);
@@ -164,8 +166,8 @@ export const PartiesView: React.FC = () => {
     setAddress('');
     setCommercialRegister('');
     setTaxNumber('');
-    setCreditLimit(0); // مصفّر دائماً
-    setOpeningBalance(0); // مصفّر دائماً
+    setCreditLimit('0'); // new accounts start at zero
+    setOpeningBalance('0'); // new accounts start at zero
     setOpeningBalanceType('debit');
     setOpeningBalanceDate(new Date().toISOString().split('T')[0]);
     setNotes('');
@@ -181,6 +183,7 @@ export const PartiesView: React.FC = () => {
       setToastMsg({text:'العميل النقدي CUST-0001 ثابت ولا يمكن تعديله.',type:'error'});
       return;
     }
+    setToastMsg(null);
     setAddingSubCustomer(!!party.isSubCustomer);
     setParentPartyId(party.parentPartyId || '');
     setEditingPartyId(party.id);
@@ -193,8 +196,11 @@ export const PartiesView: React.FC = () => {
     setAddress(party.address || '');
     setCommercialRegister(party.commercialRegister || '');
     setTaxNumber(party.taxNumber || '');
+    // Hydrate ALL fields so Save never erases untouched credit limit or notes.
+    setCreditLimit(String(party.creditLimit ?? 0));
+    setNotes(party.notes || '');
     const manualOpeningBal = party.openingBalance !== undefined ? party.openingBalance : Math.abs((party as any).initialBalance ?? 0);
-    setOpeningBalance(manualOpeningBal);
+    setOpeningBalance(String(manualOpeningBal));
     setOpeningBalanceType(party.openingBalanceType || (party.type === 'supplier' ? 'credit' : 'debit'));
     setOpeningBalanceDate(party.openingBalanceDate || new Date().toISOString().split('T')[0]);
     setSpecialPrices(customerSpecialPriceMap(party,inventory));
@@ -279,6 +285,14 @@ export const PartiesView: React.FC = () => {
       return;
     }
 
+    let confirmedCreditLimit:number,confirmedOpeningBalance:number;
+    try {
+      confirmedCreditLimit=parsePartyMoneyInput(creditLimit,'الحد الائتماني');
+      confirmedOpeningBalance=parsePartyMoneyInput(openingBalance,'الرصيد الافتتاحي');
+    } catch(error) {
+      setToastMsg({type:'error',text:describePartySaveFailure(error)});
+      return;
+    }
     let savedPartyId: string | null = editingPartyId;
     partySaveInFlightRef.current=true;
     setIsPartySaving(true);
@@ -294,14 +308,17 @@ export const PartiesView: React.FC = () => {
           address: (address || '').trim(),
           commercialRegister: (commercialRegister || '').trim(),
           taxNumber: (taxNumber || '').trim(),
-          creditLimit: Number(creditLimit) || 0,
-          openingBalance: Number(openingBalance) || 0,
+          creditLimit: confirmedCreditLimit,
+          openingBalance: confirmedOpeningBalance,
           openingBalanceType,
           openingBalanceDate,
           notes: (notes || '').trim(),
           specialPrices
         });
-        if(!saved)return;
+        if(!saved){
+          setToastMsg({type:'error',text:'أُلغي اعتماد تغيير الرصيد الافتتاحي؛ لم يُحفظ هذا الطلب. راجع القيم ثم أعد الحفظ.'});
+          return;
+        }
         posSound.playSuccessBeep();
         setToastMsg({
           text: `تم حفظ تعديلات العميل "${trimmedName}" محلياً؛ الاعتماد النهائي بالمزامنة.`,
@@ -318,11 +335,11 @@ export const PartiesView: React.FC = () => {
           address: (address || '').trim(),
           commercialRegister: (commercialRegister || '').trim(),
           taxNumber: (taxNumber || '').trim(),
-          creditLimit: Number(creditLimit) || 0,
-          openingBalance: Number(openingBalance) || 0,
+          creditLimit: confirmedCreditLimit,
+          openingBalance: confirmedOpeningBalance,
           openingBalanceType,
           openingBalanceDate,
-          initialBalance: Number(openingBalance) || 0,
+          initialBalance: confirmedOpeningBalance,
           notes: (notes || '').trim(),
           isSubCustomer: addingSubCustomer,
           parentPartyId: addingSubCustomer ? parentPartyId : undefined,
@@ -345,7 +362,7 @@ export const PartiesView: React.FC = () => {
       // Keep the entire editor and all inputs. An IndexedDB error is NOT a
       // confirmed save and must never be followed by a success sound.
       setToastMsg({
-        text: `لم يُحفظ العميل على هذا الجهاز: ${err?.message || 'تعذّر تأكيد الحفظ المحلي'}. احتفظ بالمدخلات ولا تحدّث الصفحة قبل حل مشكلة التخزين.`,
+        text: describePartySaveFailure(err),
         type: 'error'
       });
     } finally {
@@ -529,7 +546,7 @@ export const PartiesView: React.FC = () => {
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-1 flex-col gap-1.5 overflow-hidden" dir="rtl">
-      {toastMsg && (
+      {!showPartyModal && toastMsg && (
         <div className={`absolute top-10 inset-x-2 z-30 flex items-center justify-between gap-2 p-2 rounded-lg border shadow-lg text-xs font-bold ${toastMsg.type==='error'?'bg-rose-50 text-rose-800 border-rose-200':'bg-emerald-50 text-emerald-800 border-emerald-200'}`}>
           <span>{toastMsg.text}</span>
           <button type="button" onClick={() => setToastMsg(null)} aria-label="إغلاق التنبيه">✕</button>
@@ -773,6 +790,12 @@ export const PartiesView: React.FC = () => {
               </button>
             </div>
 
+            {toastMsg?.type==='error' && (
+              <div role="alert" aria-live="assertive" data-testid="party-save-error"
+                className="mb-2 shrink-0 rounded-md border border-rose-400 bg-rose-50 px-3 py-2 text-sm font-bold text-rose-900">
+                {toastMsg.text}
+              </div>
+            )}
             <form onSubmit={handleSaveParty} noValidate className="space-y-2 overflow-y-auto pr-1 flex-1">
               {/* Customer-only modal: no supplier controls on the customers screen. */}
               <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-slate-100">
@@ -954,11 +977,10 @@ export const PartiesView: React.FC = () => {
                     <span>الحد الائتماني ({settings.currency}):</span>
                   </label>
                   <input
-                    type="number"
-                    min="0"
-                    step="100"
-                    value={creditLimit}
-                    onChange={e => setCreditLimit(Number(e.target.value) || 0)}
+                    type="text"
+                     inputMode="decimal"
+                     value={creditLimit}
+                     onChange={e => setCreditLimit(e.target.value)}
                     className="flex-1 bg-white border border-slate-300 rounded px-2 py-0.5 font-mono font-bold text-xs text-blue-900 focus:ring-1 focus:ring-blue-500 focus:outline-hidden h-7"
                   />
                 </div>
@@ -969,11 +991,10 @@ export const PartiesView: React.FC = () => {
                     الرصيد الافتتاحي / السابق:
                   </label>
                   <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={openingBalance}
-                    onChange={e => setOpeningBalance(Number(e.target.value) || 0)}
+                    type="text"
+                     inputMode="decimal"
+                     value={openingBalance}
+                     onChange={e => setOpeningBalance(e.target.value)}
                     className="flex-1 bg-white border border-slate-300 rounded px-2 py-0.5 font-mono font-bold text-xs text-slate-800 focus:ring-1 focus:ring-blue-500 focus:outline-hidden h-7"
                   />
                 </div>
