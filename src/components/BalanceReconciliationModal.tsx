@@ -653,6 +653,41 @@ export const BalanceReconciliationModal: React.FC<BalanceReconciliationModalProp
                       <td className="py-1.5 px-3 text-center font-mono text-emerald-700">{selectedResultForDetail.breakdown.debtClearingsCredit.toLocaleString('ar-SA')}</td>
                     </tr>
                   )}
+                  {selectedResultForDetail.breakdown.purchasesDebit > 0 && (
+                    <tr><td className="py-1.5 px-3">مشتريات مدينة ضمن كشف الطرف</td><td className="py-1.5 px-3 text-center font-mono">{selectedResultForDetail.breakdown.purchasesDebit.toLocaleString('ar-SA',{minimumFractionDigits:2})}</td><td className="py-1.5 px-3 text-center text-slate-300">0.00</td></tr>
+                  )}
+                  {selectedResultForDetail.breakdown.vouchersReceiptDebit > 0 && (
+                    <tr><td className="py-1.5 px-3">تعديلات مدينة بسندات القبض</td><td className="py-1.5 px-3 text-center font-mono">{selectedResultForDetail.breakdown.vouchersReceiptDebit.toLocaleString('ar-SA',{minimumFractionDigits:2})}</td><td className="py-1.5 px-3 text-center text-slate-300">0.00</td></tr>
+                  )}
+                  {selectedResultForDetail.breakdown.vouchersPaymentCredit > 0 && (
+                    <tr><td className="py-1.5 px-3">تعديلات دائنة بسندات الصرف</td><td className="py-1.5 px-3 text-center text-slate-300">0.00</td><td className="py-1.5 px-3 text-center font-mono">{selectedResultForDetail.breakdown.vouchersPaymentCredit.toLocaleString('ar-SA',{minimumFractionDigits:2})}</td></tr>
+                  )}
+                  {selectedResultForDetail.breakdown.salesReturnsDebit > 0 && (
+                    <tr><td className="py-1.5 px-3">مردودات مبيعات مدينة</td><td className="py-1.5 px-3 text-center font-mono">{selectedResultForDetail.breakdown.salesReturnsDebit.toLocaleString('ar-SA',{minimumFractionDigits:2})}</td><td className="py-1.5 px-3 text-center text-slate-300">0.00</td></tr>
+                  )}
+                  {selectedResultForDetail.breakdown.purchaseReturnsCredit > 0 && (
+                    <tr><td className="py-1.5 px-3">مردودات مشتريات دائنة</td><td className="py-1.5 px-3 text-center text-slate-300">0.00</td><td className="py-1.5 px-3 text-center font-mono">{selectedResultForDetail.breakdown.purchaseReturnsCredit.toLocaleString('ar-SA',{minimumFractionDigits:2})}</td></tr>
+                  )}
+                  {selectedResultForDetail.breakdown.printOrdersCredit > 0 && (
+                    <tr><td className="py-1.5 px-3">تسويات دائنة بأوامر الطباعة</td><td className="py-1.5 px-3 text-center text-slate-300">0.00</td><td className="py-1.5 px-3 text-center font-mono">{selectedResultForDetail.breakdown.printOrdersCredit.toLocaleString('ar-SA',{minimumFractionDigits:2})}</td></tr>
+                  )}
+                  {selectedResultForDetail.breakdown.debtClearingsDebit > 0 && (
+                    <tr><td className="py-1.5 px-3">تسويات مقاصة مدينة</td><td className="py-1.5 px-3 text-center font-mono">{selectedResultForDetail.breakdown.debtClearingsDebit.toLocaleString('ar-SA',{minimumFractionDigits:2})}</td><td className="py-1.5 px-3 text-center text-slate-300">0.00</td></tr>
+                  )}
+                  {Math.abs(selectedResultForDetail.breakdown.journalNet) >= 0.01 && (
+                    <tr className="">
+                      <td className="py-1.5 px-3">صافي قيود اليومية والشيكات (المحتسب ضمن الكشف)</td>
+                      <td className="py-1.5 px-3 text-center font-mono">{Math.max(0,selectedResultForDetail.breakdown.journalNet).toLocaleString('ar-SA',{minimumFractionDigits:2})}</td>
+                      <td className="py-1.5 px-3 text-center font-mono">{Math.max(0,-selectedResultForDetail.breakdown.journalNet).toLocaleString('ar-SA',{minimumFractionDigits:2})}</td>
+                    </tr>
+                  )}
+                  {Math.abs(selectedResultForDetail.breakdown.unclassifiedNet) >= 0.01 && (
+                    <tr className="bg-amber-50 text-amber-900">
+                      <td className="py-1.5 px-3">حركات أخرى ضمن صافي الكشف — للمراجعة</td>
+                      <td className="py-1.5 px-3 text-center font-mono">{Math.max(0,selectedResultForDetail.breakdown.unclassifiedNet).toLocaleString('ar-SA',{minimumFractionDigits:2})}</td>
+                      <td className="py-1.5 px-3 text-center font-mono">{Math.max(0,-selectedResultForDetail.breakdown.unclassifiedNet).toLocaleString('ar-SA',{minimumFractionDigits:2})}</td>
+                    </tr>
+                  )}
                   <tr className="bg-slate-900 text-white font-bold border-t">
                     <td className="py-2 px-3">الصافي المحسوب الدفتري النهائي</td>
                     <td colSpan={2} className="py-2 px-3 text-center font-mono text-emerald-400">
