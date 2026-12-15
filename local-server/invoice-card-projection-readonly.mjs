@@ -105,7 +105,7 @@ export function assessInvoiceCardProjection({
    scope:'ONE_CUSTOMER_INVOICE_ONLY_PROJECTION',
    readOnly:true,
    storedOpeningIsCredit:opening===null?null:opening<0,
-   openingBalanceRepresentation:p.openingBalance===undefined?'legacy_initial':'opening_balance',
+   openingBalanceRepresentation:party.openingBalance===undefined?'legacy_initial':'opening_balance',
    postedCustomerInvoiceCount:posted,
    excludedUnpostedInvoiceCount:unposted,
    ...blockers,
