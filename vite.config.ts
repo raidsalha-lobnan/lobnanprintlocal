@@ -566,6 +566,18 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 import {defineConfig} from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import approvedServerLocation from './config/serverLocation.cjs';
+
+// A single editable JSON file supplies both bundled SPA and standalone Telegram.
+// Always regenerate the public script before Vite serves or builds public assets.
+// This is NOT a runtime endpoint selector or a second source of truth.
+const telegramConfigPath=path.resolve(__dirname,'public/active-server-config.js');
+const generatedTelegramConfig=
+  "'use strict';\nwindow.LOBNAN_ACTIVE_SERVER = Object.freeze("+
+  JSON.stringify(approvedServerLocation)+");\n";
+if(!fs.existsSync(telegramConfigPath)||
+   fs.readFileSync(telegramConfigPath,'utf8')!==generatedTelegramConfig)
+  fs.writeFileSync(telegramConfigPath,generatedTelegramConfig,'utf8');
 
 export default defineConfig(() => {
   // All production builds use the canonical local PostgreSQL synchronization transport.

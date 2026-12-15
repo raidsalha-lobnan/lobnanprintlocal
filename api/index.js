@@ -1,10 +1,12 @@
+import serverLocation from '../config/serverLocation.cjs';
+
 // Vercel hosts the static application only. PostgreSQL stays on the owner's server.
 // Google consent can return via Vercel because public zrok GET requests show an
 // interstitial unless the trusted reverse proxy supplies skip_zrok_interstitial.
 // Never exchange/store Google OAuth tokens here: only the authenticated owner's
 // server holds the PKCE verifier, single-use state, refresh token and crypt keys.
 const CALLBACK='/api/v1/drive/oauth/callback';
-const API_FALLBACK='https://lobnan-api.shares.zrok.io';
+const API_FALLBACK=serverLocation.apiOrigin;
 
 function finish(res,status,message) {
   res.statusCode=status;
@@ -14,8 +16,7 @@ function finish(res,status,message) {
 
 export async function relayGoogleDriveCallback(req,res,{
   fetcher=fetch,
-  apiBase=process.env.GOOGLE_OAUTH_UPSTREAM_API_URL||
-    process.env.VITE_PUBLIC_SYNC_API_URL||API_FALLBACK
+  apiBase=process.env.GOOGLE_OAUTH_UPSTREAM_API_URL||API_FALLBACK
 }={}){
   res.setHeader('Cache-Control','no-store');
   res.setHeader('X-Content-Type-Options','nosniff');

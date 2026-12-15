@@ -32,6 +32,8 @@
     },
     "files": [
       "dist/**/*",
+      "config/active-server.json",
+      "config/serverLocation.cjs",
       "electron/**/*",
       "local-server/pdf-render-policy.cjs",
       "!electron/LobnanUpdateHelper.exe",

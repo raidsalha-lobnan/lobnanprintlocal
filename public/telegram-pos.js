@@ -11,7 +11,15 @@ const requestedMode=new URLSearchParams(location.search).get('mode');
 const launchMode=['invoice','voucher','menu'].includes(requestedMode)?requestedMode:'invoice';
 let voucherMode=launchMode==='voucher';
 if(voucherMode)document.body.classList.add('voucher-mode');
-const API='https://lobnan-api.shares.zrok.io/api/v1/telegram/mini/';
+const API_ORIGIN=window.LOBNAN_ACTIVE_SERVER?.apiOrigin;
+let approvedApi;
+try { approvedApi=new URL(API_ORIGIN); }
+catch { throw new Error('TELEGRAM_SYNC_API_CONFIGURATION_MISSING'); }
+if(approvedApi.protocol!=='https:'||approvedApi.origin!==API_ORIGIN||
+   approvedApi.username||approvedApi.password||
+   approvedApi.pathname!=='/'||approvedApi.search||approvedApi.hash)
+  throw new Error('TELEGRAM_SYNC_API_CONFIGURATION_MISSING');
+const API=API_ORIGIN+'/api/v1/telegram/mini/';
 const el=id=>document.getElementById(id);
 const format=v=>(revisionTarget?(el('revisionCurrency')?.value||revisionTarget.currency||'ILS')+' ':'₪ ')+Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const round=n=>Math.round((n+Number.EPSILON)*100)/100;
