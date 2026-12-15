@@ -1,0 +1,85 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {diagnosePartyOpeningCorrection} from '../src/sync-next/partyOpeningDiagnosis';
+import type {OpeningRows} from '../src/sync-next/partyOpeningPosting';
+
+const now='2026-12-15T12:00:00.000Z';
+const party={id:'party-a',code:'CUST-0123',name:'Customer',type:'customer',
+  openingBalance:0,openingBalanceType:'debit',openingBalanceDate:'2026-12-01',balance:0};
+const zeroRows=():OpeningRows=>({
+  parties:[{id:'party-a',value:{...party}}],
+  accounts:[
+    {id:'ar',value:{id:'ar',code:'1201',name:'Receivable',type:'asset',balance:0}},
+    {id:'ap',value:{id:'ap',code:'2101',name:'Payable',type:'liability',balance:0}}
+  ],
+  journalEntries:[],inventory:[]
+});
+
+test('opening diagnostic is read-only and never bypasses correct atomic posting',()=>{
+ const rows=zeroRows(),before=structuredClone(rows);
+ const preview=diagnosePartyOpeningCorrection(rows,'party-a',16066.50,'debit','2026-12-01',now);
+ assert.equal(preview.code,'PARTY_OPENING_PREFLIGHT_OK');
+ assert.equal(preview.canPost,true);
+ assert.equal(preview.requestedOpening,16066.50);
+ assert.equal(preview.accountChecks[0].difference,0);
+ assert.deepEqual(rows,before,'preflight never creates a journal, changes, balance or outbox row');
+ assert.ok(!Object.hasOwn(preview,'changes')&&!Object.hasOwn(preview,'commandId'));
+});
+
+test('opening diagnostic identifies a ledger versus journal mismatch without modifying it',()=>{
+ const rows=zeroRows();
+ (rows.accounts as any[])[0].value.balance=100;
+ const before=structuredClone(rows);
+ const result=diagnosePartyOpeningCorrection(rows,'party-a',16066.50,'debit','2026-12-01',now);
+ assert.equal(result.canPost,false);
+ assert.equal(result.code,'PARTY_OPENING_LEDGER_BASELINE_REVIEW');
+ assert.equal(result.accountChecks[0].accountBalance,100);
+ assert.equal(result.accountChecks[0].journalBalance,0);
+ assert.equal(result.accountChecks[0].difference,100);
+ assert.equal(result.customerGap,-100);
+ assert.deepEqual(rows,before);
+});
+
+test('opening diagnostic separately reports mismatch between customer subledger and control account',()=>{
+ const rows=zeroRows();
+ (rows.accounts as any[])[0].value.balance=100;
+ (rows.journalEntries as any[]).push({id:'old-journal',value:{
+   referenceType:'sale',lines:[
+    {accountCode:'1201',debit:100,credit:0},
+    {accountCode:'4101',debit:0,credit:100}
+   ]}});
+ const diagnostic=diagnosePartyOpeningCorrection(rows,'party-a',16066.5,'debit','2026-12-01',now);
+ assert.equal(diagnostic.canPost,false);
+ assert.equal(diagnostic.code,'PARTY_OPENING_CONTROL_GAP_NOT_EXACT');
+ assert.equal(diagnostic.accountChecks[0].difference,0);
+ assert.equal(diagnostic.customerGap,-100);
+});
+
+test('pending records block opening correction even if accounting figures match',()=>{
+ const rows=zeroRows();
+ (rows.parties as any[])[0].pending=true;
+ const result=diagnosePartyOpeningCorrection(rows,'party-a',16066.5,'debit','2026-12-01',now);
+ assert.equal(result.canPost,false);
+ assert.equal(result.code,'PARTY_OPENING_WAIT_FOR_SYNC');
+ assert.equal(result.pendingRecords,1);
+});
+
+test('customer profile can be saved without submitting or changing the blocked opening',()=>{
+ const ctx=readFileSync(new URL('../src/context/AccountingContext.tsx',import.meta.url),'utf8');
+ const a=ctx.indexOf("const savePartyProfile:AccountingContextType['savePartyProfile']");
+ const b=ctx.indexOf('const correctPartyOpening=',a);
+ const section=ctx.slice(a,b);
+ const shortcut=section.slice(section.indexOf('if(openingBalance===undefined &&'),section.indexOf('const before=signedPartyOpening(existing)'));
+ assert.match(shortcut,/partyProfileChanges\(existing,patch/);
+ assert.match(shortcut,/await queueCanonicalChanges\(changes,undefined,undefined,expected\)/);
+ assert.doesNotMatch(shortcut,/buildPartyOpeningPosting|openingBalance:\s*amount|entity:'journalEntries'/);
+ assert.ok(section.indexOf('if(openingBalance===undefined &&')<section.indexOf('const before=signedPartyOpening(existing)'));
+ const view=readFileSync(new URL('../src/components/PartiesView.tsx',import.meta.url),'utf8');
+ const only=view.slice(view.indexOf('const handleSaveProfileOnly=async'),view.indexOf('const handleSaveParty = async'));
+ assert.match(only,/await savePartyProfile\(editingPartyId,\{/);
+ assert.doesNotMatch(only,/openingBalance:|openingBalanceType:|openingBalanceDate:|initialBalance:|balance:/);
+ assert.match(view,/data-testid="save-party-profile-only"/);
+ assert.match(view,/data-testid="diagnose-party-opening"/);
+ assert.match(view,/data-testid="party-opening-diagnosis"/);
+});
