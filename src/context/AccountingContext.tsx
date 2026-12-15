@@ -1,3 +1,4 @@
+import {writeOptionalLegacyJson} from '../utils/writeOptionalLegacyJson';
 import {prepareLinkedPrintOrderCashReceipt} from '../business/linkedPrintOrderReceipt';
 import {confirmInPage} from '../utils/confirmInPage';
 import {nextVoucherNumber} from '../utils/voucherNumbering';
@@ -2140,8 +2141,11 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return safeLoadArray(`${STORAGE_KEY}_expenses`, initialExpenses);
   });
 
+  // This is a backward-compatibility mirror, not the canonical PostgreSQL /
+  // durable-outbox writer. QuotaExceededError must not unmount the entire app.
   useEffect(() => {
-    localStorage.setItem(`${STORAGE_KEY}_expenses`, JSON.stringify(expenses));
+    if(!writeOptionalLegacyJson(`${STORAGE_KEY}_expenses`, expenses))
+      console.warn('OPTIONAL_EXPENSE_LOCALSTORAGE_MIRROR_SKIPPED');
   }, [expenses]);
 
   // Re-audit and sync treasuries whenever invoices, vouchers, purchases, or expenses change

@@ -19,6 +19,8 @@ on:
       - 'src/sync-next/manualJournalLedgerReadiness.ts'
       - 'local-server/manual-journal-ledger-readiness.mjs'
       - 'src/context/AccountingContext.tsx'
+      - 'src/utils/writeOptionalLegacyJson.ts'
+      - 'tests/optional-legacy-storage-quota.test.ts'
       - 'tests/business-command-bus*.test.ts'
       - 'tests/central-financial-operations.test.ts'
       - 'src/business/printOrderPolicy.ts'
@@ -109,6 +111,7 @@ jobs:
           src/utils/receiptAmendment.test.ts
           tests/central-ui-data-boundary.test.ts
           tests/unified-local-visible-projection.test.ts
+          tests/optional-legacy-storage-quota.test.ts
           tests/universal-version-safe-sync.test.ts
           tests/multi-device-sync.test.ts
           tests/sync-regressions.test.ts
