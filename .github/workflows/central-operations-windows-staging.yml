@@ -53,6 +53,8 @@ on:
       - 'local-server/atomic-invoice-posting.mjs'
       - 'local-server/sync-service.mjs'
       - 'local-server/invoice-revision-service.mjs'
+      - 'local-server/financial-chain-audit.mjs'
+      - 'local-server/tests/invoice-revision-cross-party-settlement.test.mjs'
       - 'local-server/atomic-pos-account-cache.mjs'
       - 'local-server/production-sale-validation.mjs'
       - 'local-server/tests/initial-invoice-posting.test.mjs'
@@ -139,8 +141,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'BACKUP_PRESERVATION_TEST_FAILED' }
       - name: Scoped read-only receipt SQL and permission regressions
         run: node --test local-server/tests/receipt-amendment-context.test.mjs
-      - name: Initial invoice server posting regressions
-        run: node --test local-server/tests/initial-invoice-posting.test.mjs local-server/tests/multi-warehouse-initial-sale.test.mjs local-server/tests/standalone-voucher-reversal.test.mjs
+      - name: Initial invoice and financial chain server regressions
+        run: node --test local-server/tests/initial-invoice-posting.test.mjs local-server/tests/multi-warehouse-initial-sale.test.mjs local-server/tests/standalone-voucher-reversal.test.mjs local-server/tests/invoice-revision-cross-party-settlement.test.mjs
       - name: Windows SQLite and offline restart regressions
         run: >-
           node --import tsx --test
