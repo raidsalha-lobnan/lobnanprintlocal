@@ -1,8 +1,9 @@
+import type {TrafficBin} from './serverTraffic';
 export const quotas={estimate:50000,writes:20000,deleted:20000};
 export const safetyPercent=70;
 export const readLabels={bootstrap:'التحميل الكامل',manifest:'قوائم الإصدارات',events:'تغييرات المزامنة',head:'فحص التحديث',settings:'فحص الإعدادات',other:'قراءات أخرى',empty:'الطلبات الفارغة'};
 type Counts={created:number;updated:number;deleted:number};
-export type UsageDay=Counts & {day:string;started:string|null;reads:number|null;estimate:number|null;writes:number;
+export type UsageDay=Counts & {traffic?:TrafficBin[];day:string;started:string|null;reads:number|null;estimate:number|null;writes:number;
   readReady:boolean;writeReady:boolean;entities:Record<string,Counts>;
   sources:Record<keyof typeof readLabels,number>&{bytes:number;requests:number}};
 export type Metric=keyof typeof quotas;

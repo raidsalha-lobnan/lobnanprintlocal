@@ -27,7 +27,7 @@ export function DailyUsagePanel(){
   const day=days[index];
   return <section dir="rtl" className="rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-800">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div><h3 className="text-sm font-bold">تقييم الاستهلاك ومقارنة Cloud Firestore</h3>
+      <div><h3 className="text-sm font-bold">استهلاك الأجهزة على الخادم وتقدير حصة Cloud Firestore</h3>
         <p className="mt-1 text-slate-600">جميع أجهزة المنشأة · اليوم و30 يومًا سابقة بتوقيت المحيط الهادئ</p></div>
       <button type="button" disabled={busy} onClick={()=>void load()} className="rounded-md bg-sky-800 px-3 py-2 font-bold text-white disabled:opacity-50">{busy?'جارٍ الحساب…':day?'تحديث الإحصاءات':'عرض الاستهلاك'}</button>
     </div>
@@ -40,10 +40,10 @@ export function DailyUsagePanel(){
           <UsageAssessment days={days} index={index} period={period} change={change}/>
         </>}
       {period===1&&day.started&&<p className="mb-2 text-slate-600">أول طلب مرصود الساعة {new Date(day.started).toLocaleTimeString('en-GB',{timeZone:'America/Los_Angeles'})} · طلبات القراءة {fmt(day.sources.requests)} · حجم ردودها {(day.sources.bytes/1048576).toFixed(2)} MiB</p>}
-      <h4 className="mb-2 font-bold">السجل اليومي · اختر تاريخًا لعرض تفاصيله</h4>
+      <h4 className="mb-2 font-bold">السجلات اليومية المعتمدة وتقدير القراءات · اختر تاريخًا لعرض تفاصيله</h4>
       <div className="max-h-64 overflow-auto">
         <table className="w-full whitespace-nowrap text-right tabular-nums">
-          <thead className="sticky top-0 bg-slate-100"><tr>{['التاريخ','قراءات مرصودة','قراءات مقدّرة','إضافة','تعديل','إجمالي الكتابة','حذف'].map(t=><th key={t} className="p-2">{t}</th>)}</tr></thead>
+          <thead className="sticky top-0 bg-slate-100"><tr>{['التاريخ','سجلات وفحوص مرسلة','قراءات مقدّرة','إضافة','تعديل','إجمالي الكتابة','حذف'].map(t=><th key={t} className="p-2">{t}</th>)}</tr></thead>
           <tbody>{days.map((d,i)=><tr key={d.day} className={'border-b '+(period===1&&i===index?'bg-sky-50':'')}>
             <td className="p-2"><button type="button" className="font-bold text-sky-800 underline" onClick={()=>{select(i);change(1);}}>{d.day}</button></td>
             {([d.reads,d.estimate,d.created,d.updated,d.writes,d.deleted]).map((n,j)=><td key={j} className={'p-2 '+(n!==null&&n>([Infinity,limits.estimate,Infinity,Infinity,limits.writes,limits.deleted][j])?'font-bold text-red-700':'')}>{fmt(n)}</td>)}
