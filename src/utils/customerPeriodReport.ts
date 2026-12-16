@@ -221,7 +221,7 @@ export function printCustomerPeriodRegister(
     'section{page-break-inside:auto}tr{break-inside:avoid;page-break-inside:avoid}',
     '@media print{html,body{background:white!important;max-width:none;margin:0;padding:0}.actions{display:none!important}}',
     REPORT_LETTERHEAD_CSS,
-    '</style></head><body>'
+    '</style></head><body>',
     '<div class="actions"><button onclick="window.print()">طباعة / حفظ PDF</button></div>',
     '<header>' + (settings ? renderBusinessReportHeader(settings) : '<div class="business-standard"><div class="business-identity"><strong>' + esc(businessName) + '</strong></div></div>') + '<h1>كشف حركة وأرصدة العملاء</h1>',
     '<div class="criteria"><span><b>الفترة:</b> ' + esc(bounds.label) + '</span>' +
