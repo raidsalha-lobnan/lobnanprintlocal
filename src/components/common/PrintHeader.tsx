@@ -147,7 +147,8 @@ export const PrintHeader: React.FC<PrintHeaderProps> = ({
 
   // CASE 2: Standard Header (Logo on Right + Arabic Name First + English Name Underneath + Paired Addresses & Phones)
   return (
-    <div className={`print-header w-full mb-2 print:mb-1.5 print:block ${showBorder ? 'border-b-2 border-slate-900 pb-1.5' : ''} ${className}`} data-component="print-header">
+    <div className={`print-header w-full mb-2 print:mb-1.5 print:block ${showBorder ? 'border-b-2 border-slate-900 pb-1.5' : ''} ${className}`} data-component="print-header"
+      data-report-letterhead-root="true" style={reportAppearance as React.CSSProperties}>
       <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
         {/* Right side (RTL start): Logo on the Right, Name beside it, Paired Addresses/Phones */}
         <div className="flex items-start gap-3.5 flex-1 min-w-0">
