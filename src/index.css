@@ -4380,3 +4380,66 @@ div.a4-notes-box {
   padding-block: 2px;
   box-sizing: border-box;
 }
+
+
+/* Canonical report-only appearance: do not touch invoices or thermal paper.
+   The report layout is source HTML; PDF and physical printing use its pages. */
+.print-header[data-report-letterhead-root="true"] {
+  margin-bottom:var(--report-letterhead-gap,2mm)!important;
+}
+.print-header[data-report-letterhead-root="true"] [data-report-letterhead-image="true"] {
+  width:100%!important;
+  height:var(--report-letterhead-height,44mm)!important;
+  max-height:var(--report-letterhead-height,44mm)!important;
+  object-fit:contain!important;object-position:center!important;
+}
+
+/* The same reports may be rendered on 210x297 or 297x210 mm paper.
+   Keep the physical content on one paper, not a rotated/clipped portrait. */
+@page lobnanReportA4Landscape { size:A4 landscape; margin:0 6mm 8mm; }
+@page lobnanStatementPagedA4Landscape { size:A4 landscape; margin:0; }
+@page lobnanGenericReportA4Landscape { size:A4 landscape; margin:0; }
+.reports-dashboard .report-a4-container[data-report-orientation="landscape"] {
+  width:297mm!important;max-width:297mm!important;
+}
+.reports-dashboard .report-a4-container[data-report-orientation="landscape"].statement-paged-print,
+.reports-dashboard .report-a4-container[data-report-orientation="landscape"].report-generic-paged {
+  width:297mm!important;max-width:none!important;
+  margin:0!important;padding:0!important;
+}
+.report-a4-container[data-report-orientation="landscape"].statement-paged-print > .statement-printed-page {
+  box-sizing:border-box!important;
+  width:297mm!important;
+  height:209.6mm!important;min-height:209.6mm!important;max-height:209.6mm!important;
+  page:lobnanStatementPagedA4Landscape!important;
+}
+.report-a4-container[data-report-orientation="landscape"].report-generic-paged > .report-generic-page {
+  box-sizing:border-box!important;
+  width:297mm!important;
+  height:209.6mm!important;min-height:209.6mm!important;max-height:209.6mm!important;
+  page:lobnanGenericReportA4Landscape!important;
+}
+@media print {
+  .reports-dashboard .report-a4-container[data-report-orientation="landscape"] {
+    page:lobnanReportA4Landscape!important;
+  }
+  .reports-dashboard .report-a4-container[data-report-orientation="landscape"].statement-paged-print > .statement-printed-page {
+    page:lobnanStatementPagedA4Landscape!important;
+    width:297mm!important;
+    height:209.6mm!important;min-height:209.6mm!important;max-height:209.6mm!important;
+  }
+  .reports-dashboard .report-a4-container[data-report-orientation="landscape"].report-generic-paged > .report-generic-page {
+    page:lobnanGenericReportA4Landscape!important;
+    width:297mm!important;
+    height:209.6mm!important;min-height:209.6mm!important;max-height:209.6mm!important;
+  }
+}
+/* Align every report table with the usable sheet width. Rows wrap instead of
+   overflowing, while their document-specific columns and amounts remain intact. */
+.report-a4-container[data-report-orientation="landscape"] .report-table {
+  width:100%!important;max-width:100%!important;
+}
+.report-a4-container[data-report-orientation="landscape"] .report-table th,
+.report-a4-container[data-report-orientation="landscape"] .report-table td {
+  overflow-wrap:break-word;
+}
