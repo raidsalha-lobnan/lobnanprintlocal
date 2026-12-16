@@ -49,7 +49,7 @@ test('shared atomic builder stores linked sub-customer + all three note levels a
  const uuid='76b3c87c-a05c-4f25-9cab-ce82289a1223';
  const {posting,invoice}=buildNewAtomicPosSale({
   invoiceId:'inv-pos-'+uuid,commandId:uuid,createdAt:date+'T12:00:00Z',
-  items:sample.items.map(line=>({item,quantity:line.quantity,unitPrice:line.unitPrice,
+  items:sample.items.map(line=>({item,quantity:line.quantity,length:line.quantity,width:1,count:1,unitPrice:line.unitPrice,
     notes:line.notes})),
   customerId:main.id,customerName:main.name,notes:sample.notes,
   paymentMethod:'credit',
@@ -60,6 +60,7 @@ test('shared atomic builder stores linked sub-customer + all three note levels a
   parties:[{id:main.id,value:main,version:2},{id:child.id,value:child,version:1}]
  });
  assert.equal(invoice.customerId,main.id);
+ assert.deepEqual(invoice.items.map(i=>i.quantity),[2,1]);
  assert.equal(invoice.subCustomerId,child.id);
  assert.equal(invoice.subCustomerName,child.name);
  assert.equal(invoice.notes,sample.notes);
@@ -86,7 +87,7 @@ test('typed new subcustomer is created inside the same atomic posting on unpaid 
  const uuid='640dc5b0-74fd-4fae-b993-a9315995a140';
  const {invoice,posting}=buildNewAtomicPosSale({
   invoiceId:'inv-pos-'+uuid,commandId:uuid,createdAt:date+'T12:00:00Z',
-  items:[{item,quantity:1,unitPrice:10,notes:'أمر خاص'}],
+  items:[{item,quantity:1,length:1,width:1,count:1,unitPrice:10,notes:'أمر خاص'}],
   customerId:main.id,customerName:main.name,paymentMethod:'credit',
   notes:'فاتورة جديدة',vatRate:0,
   options:{currency:'ILS',currencySymbol:'₪',exchangeRate:1,
