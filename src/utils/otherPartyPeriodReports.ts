@@ -1,7 +1,9 @@
 import {isCashSupplier} from './cashSupplier';
 import {openReportPrintWindow,writeAndPrintReport} from './openReportPrintWindow';
 import { REPORT_TYPOGRAPHY_CSS } from './reportTypography';
-import type {Party, Employee, Invoice, PaymentVoucher, PurchaseInvoice, PurchaseReturn, SalesReturn, PrintJobOrder, JournalEntry, DebtClearingRecord, EmployeeAdvance, EmployeeDeduction, EmployeeIncentive, PayrollSheet} from '../types';
+import {renderBusinessReportHeader} from './reportBusinessHeader';
+import {REPORT_LETTERHEAD_CSS,reportPaperPageCss} from './reportPrintAppearance';
+import type {BusinessSettings,Party, Employee, Invoice, PaymentVoucher, PurchaseInvoice, PurchaseReturn, SalesReturn, PrintJobOrder, JournalEntry, DebtClearingRecord, EmployeeAdvance, EmployeeDeduction, EmployeeIncentive, PayrollSheet} from '../types';
 import {generateAccountStatement, generateEmployeeStatement} from './statementGenerator';
 
 export type DirectoryDateMode='all'|'day'|'range';
@@ -99,14 +101,16 @@ const columnHTML=(value:unknown,index:number)=>'<td class="'+(index<2?'':'number
  esc(typeof value==='number'?moneyDisplay(value):value)+'</td>';
 /** Read-only A4 report; it does not post ledger entries or change balances. */
 export function printDirectoryPeriodReport(title:string,company:string,filter:DirectoryDateFilter,
- columns:string[],data:(string|number)[][],currency:string,explanation:string){
+ columns:string[],data:(string|number)[][],currency:string,explanation:string,settings?:BusinessSettings){
  const pop=openReportPrintWindow();
  if(!pop){window.alert('يرجى السماح بفتح نافذة الطباعة.');return;}
  const bounds=directoryBounds(filter);
+ const reportKind=title.includes('المورد')?'supplier_period_directory':'employee_period_directory';
+ const sheetSettings={reportPaperOrientation:'landscape' as const,...(settings||{})};
  const markup='<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>'+
  esc(title)+'</title><style>'+
  REPORT_TYPOGRAPHY_CSS+
- '@page{size:A4 landscape;margin:9mm}*{box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}'+
+ reportPaperPageCss(sheetSettings,reportKind,'9mm')+'*{box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}'+
  'body{font:11px Tahoma,Arial,sans-serif;color:#16304e}'+
  'header{text-align:center;border-bottom:2px solid #193f68;padding:9px 0}h1{font-size:18px;margin:5px}'+
  '.meta{display:flex;justify-content:space-between;margin:9px 0 14px;font-weight:700}'+
@@ -118,8 +122,9 @@ export function printDirectoryPeriodReport(title:string,company:string,filter:Di
  '.note{background:#edf4fb;border:1px solid #b7c8da;padding:9px;margin-top:14px}'+
  '.toolbar{margin-bottom:12px}.toolbar button{background:#1c5c9f;color:#fff;border:0;border-radius:5px;padding:7px 14px;cursor:pointer}'+
  '@media print{.toolbar{display:none}}'+
+ REPORT_LETTERHEAD_CSS+
  '</style></head><body><div class="toolbar"><button onclick="window.print()">طباعة / حفظ PDF</button></div>'+
- '<header><b>'+esc(company)+'</b><h1>'+esc(title)+'</h1></header>'+
+ '<header>'+(settings?renderBusinessReportHeader(settings):'<b>'+esc(company)+'</b>')+'<h1>'+esc(title)+'</h1></header>'+
  '<div class="meta"><span>الفترة: '+esc(bounds.label)+'</span><span>العملة: '+esc(currency)+
  '</span><span>تاريخ الطباعة: '+esc(new Date().toLocaleString('ar-EG'))+'</span></div>'+
  '<table><thead><tr>'+columns.map(c=>'<th>'+esc(c)+'</th>').join('')+'</tr></thead><tbody>'+
