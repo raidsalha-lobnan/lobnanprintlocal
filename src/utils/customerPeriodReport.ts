@@ -1,6 +1,7 @@
 import {openReportPrintWindow,writeAndPrintReport} from './openReportPrintWindow';
 import { REPORT_TYPOGRAPHY_CSS } from './reportTypography';
 import { renderBusinessReportHeader } from './reportBusinessHeader';
+import {REPORT_LETTERHEAD_CSS,reportPaperPageCss} from './reportPrintAppearance';
 import type { BusinessSettings } from '../types';
 import type {
   Party, Invoice, PaymentVoucher, PurchaseInvoice, PurchaseReturn,
@@ -192,9 +193,9 @@ export function printCustomerPeriodRegister(
     '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">',
     '<title>كشف حركة وأرصدة العملاء</title><style>',
     REPORT_TYPOGRAPHY_CSS,
-    '@page{size:A4 portrait;margin:9mm 8mm 11mm}',
+    reportPaperPageCss(settings||{},'customer_period_register','9mm 8mm 11mm'),
     '*{box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}',
-    'html{background:#e9eef5}body{font:9pt/1.27 Tahoma,Arial,sans-serif;color:#142947;margin:0 auto;max-width:210mm;background:white;padding:8mm}',
+    'html{background:#e9eef5}body{font:9pt/1.27 Tahoma,Arial,sans-serif;color:#142947;margin:0 auto;max-width:var(--report-paper-width,210mm);background:white;padding:8mm}',
     '.business-letterhead{margin-bottom:2mm;width:100%}.business-letterhead img{display:block;width:100%;height:25mm;object-fit:contain;object-position:center}',
     '.business-standard{display:flex;direction:rtl;align-items:center;gap:3mm;min-height:23mm;margin-bottom:2mm;border-bottom:1px solid #2b608d;padding-bottom:1mm}',
     '.business-logo{height:20mm;width:20mm;object-fit:contain}.business-identity{display:flex;flex-direction:column;min-width:0;flex:1}',
@@ -219,6 +220,7 @@ export function printCustomerPeriodRegister(
     '.actions{margin:0 0 12px}.actions button{cursor:pointer;border:0;padding:8px 14px;background:#155ca4;color:#fff;border-radius:6px}',
     'section{page-break-inside:auto}tr{break-inside:avoid;page-break-inside:avoid}',
     '@media print{html,body{background:white!important;max-width:none;margin:0;padding:0}.actions{display:none!important}}',
+    REPORT_LETTERHEAD_CSS,
     '</style></head><body>',
     '<div class="actions"><button onclick="window.print()">طباعة / حفظ PDF</button></div>',
     '<header>' + (settings ? renderBusinessReportHeader(settings) : '<div class="business-standard"><div class="business-identity"><strong>' + esc(businessName) + '</strong></div></div>') + '<h1>كشف حركة وأرصدة العملاء</h1>',

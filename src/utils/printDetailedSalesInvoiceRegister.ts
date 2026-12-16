@@ -1,6 +1,7 @@
 import {openReportPrintWindow,attachReportPdfAction} from './openReportPrintWindow';
 import { REPORT_TYPOGRAPHY_CSS } from './reportTypography';
 import { renderBusinessReportHeader } from './reportBusinessHeader';
+import {REPORT_LETTERHEAD_CSS,reportPaperPageCss,resolveReportPaperOrientation} from './reportPrintAppearance';
 import type { BusinessSettings, Invoice, Treasury } from '../types';
 import { formatDateDisplay } from './dateUtils';
 import { isConfirmedSalesInvoice, isConfirmedQuotation } from './invoiceConfirmation';
@@ -267,14 +268,14 @@ const pagerJs = [
 ].join('\n');
 
 const css = [
-  '@page {size: A4 portrait; margin: 0;}',
+  /* A4 page orientation is inserted from the shared settings at export time. */
   '*{box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;}',
   'html{background:#e9eef5;} body{margin:0;color:#142947;font:9pt/1.27 Tahoma,Arial,sans-serif;}',
   '.print-controls{position:sticky;top:0;z-index:10;display:flex;gap:12px;align-items:center;justify-content:center;padding:8px;background:#e5ecf5;}',
   '.print-controls button{background:#134777;color:white;border:0;border-radius:5px;padding:8px 15px;font-weight:bold;cursor:pointer;}',
   '#pages{padding:6px 0 18px;}',
-  '.sheet{width:210mm;height:297mm;max-height:297mm;margin:8px auto;padding:7.5mm 8mm;background:#fff;box-shadow:0 4px 20px #aab8c9;overflow:hidden;}',
-  '.page-body{height:276mm;min-height:276mm;max-height:276mm;display:flow-root;}',
+  '.sheet{width:var(--report-paper-width,210mm);height:var(--report-paper-height,297mm);max-height:var(--report-paper-height,297mm);margin:8px auto;padding:7.5mm 8mm;background:#fff;box-shadow:0 4px 20px #aab8c9;overflow:hidden;}',
+  '.page-body{height:calc(var(--report-paper-height,297mm) - 21mm);min-height:calc(var(--report-paper-height,297mm) - 21mm);max-height:calc(var(--report-paper-height,297mm) - 21mm);display:flow-root;}',
   '.page-footer{height:6mm;line-height:6mm;border-top:1px solid #225781;color:#1c4771;text-align:center;font-size:8pt;font-weight:700;}',
   '.business-letterhead{margin-bottom:2mm;width:100%;}',
   '.business-letterhead img{display:block;width:100%;height:25mm;object-fit:contain;object-position:center;}',
@@ -365,9 +366,11 @@ export function buildDetailedSalesReportHtml(invoices: Invoice[], options: Detai
     '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
     '<title>'+(options.quotationRegister?'كشف تفصيلي لعروض الأسعار':'كشف تفصيلي لفواتير المبيعات')+'</title>',
-    '<style>',REPORT_TYPOGRAPHY_CSS,css,'</style></head><body>',
+    '<style>',REPORT_TYPOGRAPHY_CSS,css,
+    reportPaperPageCss(options.settings,'sales_invoice_register'),REPORT_LETTERHEAD_CSS,
+    '</style></head><body>',
     '<div class="print-controls"><button type="button" onclick="window.print()">طباعة الكشف / حفظ PDF</button>',
-    '<span>معاينة A4 عمودي — <b id="pages-count">جارٍ تجهيز الصفحات</b></span></div>',
+    '<span>معاينة A4 '+(resolveReportPaperOrientation(options.settings,'sales_invoice_register')==='landscape'?'عرضي':'طولي')+' — <b id="pages-count">جارٍ تجهيز الصفحات</b></span></div>',
     '<main id="pages"></main>',
     '<template id="report-intro">',intro,'</template>',
     '<template id="invoice-sources">',reports,'</template>',

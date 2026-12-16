@@ -133,7 +133,7 @@ export const EmployeesCompactDirectory:React.FC<Props>=({
    totals.advances,totals.deductions,totals.payments,totals.movement,totals.closing]);
   printDirectoryPeriodReport('كشف حركة ومستحقات الموظفين',
    settings.businessName||'مطبعة لبنان',filter,cols,body,currency,
-   'الرصيد الموجب = مستحق للموظف، والسالب = سلفة أو التزام على الموظف. الرصيد الختامي = رصيد أول الفترة + المستحقات − السلف − الخصومات − المصروف الفعلي. المستحقات والرواتب مستمدة من كشف الموظف المعتمد، وليس من افتراض دفع الراتب الشهري.');
+   'الرصيد الموجب = مستحق للموظف، والسالب = سلفة أو التزام على الموظف. الرصيد الختامي = رصيد أول الفترة + المستحقات − السلف − الخصومات − المصروف الفعلي. المستحقات والرواتب مستمدة من كشف الموظف المعتمد، وليس من افتراض دفع الراتب الشهري.',settings);
  };
  const cards=[
   {label:'صافي مستحقات الموظفين',amount:totals.closing,cls:'bg-amber-50 border-amber-200 text-amber-900',Icon:Wallet},

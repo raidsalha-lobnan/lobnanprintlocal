@@ -4,6 +4,9 @@
  * The same source is injected verbatim into the server's PDF print runtime.
  */
 export async function paginatePartyStatementPrint(root: HTMLElement): Promise<number> {
+  // Landscape pages have a different physical height. Always paginate after
+  // the chosen A4 orientation is applied to the measured source document.
+  const paperHeightMm=root.dataset.reportOrientation==='landscape'?210:297;
   const doc=root.ownerDocument;
   const table=root.querySelector<HTMLTableElement>('table.report-table[data-statement-opening-balance]');
   if(!table)return 0;
@@ -74,7 +77,7 @@ export async function paginatePartyStatementPrint(root: HTMLElement): Promise<nu
   const pages:Page[]=[];
   const mm=96/25.4;
   const hasRoom=(p:Page)=>{
-    const maxHeight=(297-(pages.indexOf(p)===0?0:8)-16)*mm;
+    const maxHeight=(paperHeightMm-(pages.indexOf(p)===0?0:8)-16)*mm;
     return p.body.getBoundingClientRect().height<=maxHeight+0.5;
   };
   // Closing-only sheets must not inherit a table heading when no ledger

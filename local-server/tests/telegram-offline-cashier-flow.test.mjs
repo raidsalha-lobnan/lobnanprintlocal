@@ -31,7 +31,7 @@ test('cached Telegram cashier opens during gateway failure, selects cash, saves 
  const storage=new Map([['lobnan:tg:cache:v1:'+user,JSON.stringify({data,items:[item],savedAt:Date.now()-29*24*3600000})],['telegram_pos_last_customer',other.id]]);
  const records=new Map(),store={read:async k=>records.get(k)||null,list:async o=>[...records.values()].filter(r=>r.owner===o),mutate:async(k,fn)=>{const row=fn(records.get(k)||null);records.set(k,row);return row}};
  let connected=false,commitCalls=0,pdfCalls=0,failPdf=true,scanCallback,stopCalls=0;
- const env={console,URLSearchParams,AbortController,crypto:{randomUUID},Option:Opt,location:{search:''},navigator:{storage:{persist:async()=>true}},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},document:{getElementById:get,createElement:()=>new Element(),body:new Element(),hidden:false,addEventListener(){}},Telegram:{WebApp:{initData:new URLSearchParams({user:JSON.stringify({id:user}),hash:'test-only'}).toString(),ready(){},expand(){}}},setTimeout,clearTimeout,setInterval:()=>0,addEventListener(){},confirm:()=>true,fetch:async(url,options)=>{
+ const env={console,URL,URLSearchParams,AbortController,crypto:{randomUUID},Option:Opt,location:{search:''},navigator:{storage:{persist:async()=>true}},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},document:{getElementById:get,createElement:()=>new Element(),body:new Element(),hidden:false,addEventListener(){}},Telegram:{WebApp:{initData:new URLSearchParams({user:JSON.stringify({id:user}),hash:'test-only'}).toString(),ready(){},expand(){}}},setTimeout,clearTimeout,setInterval:()=>0,addEventListener(){},confirm:()=>true,fetch:async(url,options)=>{
   if(!connected)return {ok:false,status:404,json:async()=>{throw Error('gateway HTML')}};
   const body=JSON.parse(options.body);
   if(url.endsWith('/bootstrap'))return {ok:true,status:200,json:async()=>data};
@@ -44,7 +44,14 @@ test('cached Telegram cashier opens during gateway failure, selects cash, saves 
  }};
  env.Html5QrcodeSupportedFormats={};env.navigator.mediaDevices={getUserMedia(){}};
  env.Html5Qrcode=class {async start(_camera,_config,cb){scanCallback=cb;this.isScanning=true}async stop(){stopCalls++;this.isScanning=false}async clear(){}};
- env.window=env;vm.createContext(env);
+ // The actual Telegram HTML loads the generated public server-location script
+ // BEFORE its cashier bundle. The isolated test must preload that same
+ // authoritative (credential-free) origin instead of inventing another URL.
+ env.window=env;
+ env.LOBNAN_ACTIVE_SERVER=Object.freeze(JSON.parse(readFileSync(
+  new URL('../../config/active-server.json',import.meta.url),'utf8'
+ )));
+ vm.createContext(env);
  vm.runInContext(source('telegram-outbox.js'),env);
  env.TelegramOutbox.openIndexedStore=async()=>store;
  vm.runInContext(source('telegram-offline.js'),env);

@@ -50,6 +50,7 @@ import { Party } from '../types';
 import { generateAccountStatement, generateEmployeeStatement, StatementRow } from '../utils/statementGenerator';
 import { tafqeetArabic } from '../utils/tafqeet';
 import { PrintHeader } from './common/PrintHeader';
+import {resolveReportPaperOrientation,type ReportPaperOrientation} from '../utils/reportPrintAppearance';
 import { UnifiedPartyStatementDocument } from './UnifiedPartyStatementDocument';
 import { UnifiedEmployeeStatementDocument } from './UnifiedEmployeeStatementDocument';
 import { OfficialStamp } from './common/OfficialStamp';
@@ -125,13 +126,29 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     employeeDeductions,
     employeeIncentives,
     debtClearings,
-    reconcilePartyOpenings,currentUser,roles
+    reconcilePartyOpenings,currentUser,roles,updateSettings
   } = useAccounting();
 
   const vouchers=React.useMemo(()=>businessVouchers(rawVouchers,expenses,payrollSheets),[rawVouchers,expenses,payrollSheets]);
   const registerVouchers=React.useMemo(()=>independentVouchers(rawVouchers,expenses,payrollSheets),[rawVouchers,expenses,payrollSheets]);
   const invoices=React.useMemo(()=>allInvoices.filter(inv=>inv.workflowStatus!=='quotation'),[allInvoices]);
   const [activeReport, setActiveReport] = useState<ReportType>(initialReport || 'customer_statement');
+  const reportOrientation=resolveReportPaperOrientation(settings,activeReport);
+  const [changingReportOrientation,setChangingReportOrientation]=useState(false);
+  const chooseReportOrientation=async(next:ReportPaperOrientation)=>{
+    if(changingReportOrientation)return;
+    setChangingReportOrientation(true);
+    try {
+      const accepted=await updateSettings({
+        reportPaperOrientationOverrides:{
+          ...(settings.reportPaperOrientationOverrides||{}),[activeReport]:next,
+        }
+      });
+      if(!accepted)window.alert('لم يُحفظ اتجاه الورق في طابور الإعدادات. أعد المحاولة دون مسح البيانات.');
+    }catch{
+      window.alert('تعذر حفظ اتجاه الورق. لم تتغير العمليات أو الأرصدة.');
+    }finally{setChangingReportOrientation(false);}
+  };
   const reportsConsoleRef = useRef<HTMLDivElement>(null);
   const { sidebarRef, sidebarContentRef } = useReportsSidebarFit();
 
@@ -345,7 +362,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     showStatementItemDetails,showStatementImageThumbnails,
     reportDataSignature,
     settings.businessName,settings.currency,settings.headerImageUrl,
-    settings.logoUrl,settings.stampUrl,settings.signatureUrl
+    settings.logoUrl,settings.stampUrl,settings.signatureUrl,
+    settings.reportHeaderHeightMm,settings.reportHeaderGapMm,reportOrientation
   ]);
   const exactPdfRef = useRef<{key:string;source:Uint8Array|HTMLElement}|null>(null);
   const [exactPdfReadyKey,setExactPdfReadyKey] = useState('');
@@ -1163,6 +1181,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
             <span>طباعة التقرير</span>
           </button>
           </div>
+          <label className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2 py-2 text-xs font-semibold text-slate-800">
+            اتجاه الورق لهذا الكشف
+            <select value={reportOrientation} disabled={changingReportOrientation}
+              onChange={e=>void chooseReportOrientation(e.target.value as ReportPaperOrientation)}
+              aria-label="اتجاه الورق لهذا الكشف"
+              className="rounded border border-slate-300 bg-white px-3 py-1.5 font-bold">
+              <option value="portrait">طولي A4</option>
+              <option value="landscape">عرضي A4</option>
+            </select>
+          </label>
           {fallbackPdfPreviewKey===reportPreviewKey && (
             <p role="status" className="text-[10px] text-amber-800 bg-amber-50 px-2 py-1 rounded">
               يحتوي المستند على كتلة لا يمكن تقسيمها على A4؛ استُخدمت المعاينة الاحتياطية حتى لا يُقص المحتوى عند الطباعة.
@@ -1487,7 +1515,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
 
         {/* معاينة المستند مع الاحتفاظ بمحتوى وطباعة التقرير */}
         <div className="reports-preview-area min-w-0 h-full min-h-0 overflow-hidden print:block">
-          <PreviewRenderer reportKey={reportPreviewKey} onReady={onExactPdfReady} onFailure={onExactPdfFailure}>
+          <PreviewRenderer reportKey={reportPreviewKey} orientation={reportOrientation}
+            onReady={onExactPdfReady} onFailure={onExactPdfFailure}>
       {/* ========================================================================= */}
       {/* 1. كشف حساب تفصيلي عميل */}
       {/* ========================================================================= */}

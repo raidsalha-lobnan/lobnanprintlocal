@@ -149,6 +149,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
   const [headerImageUrl, setHeaderImageUrl] = useState<string>(settings.headerImageUrl || '');
   const [stampUrl, setStampUrl] = useState<string>(settings.stampUrl || '');
   const [signatureUrl, setSignatureUrl] = useState<string>(settings.signatureUrl || '');
+  const [reportHeaderHeightMm,setReportHeaderHeightMm]=useState(settings.reportHeaderHeightMm??44);
+  const [reportHeaderGapMm,setReportHeaderGapMm]=useState(settings.reportHeaderGapMm??2);
+  const [reportPaperOrientation,setReportPaperOrientation]=useState<'portrait'|'landscape'>(
+    settings.reportPaperOrientation==='landscape'?'landscape':'portrait');
 
   // العناوين المتعددة
   const [addresses, setAddresses] = useState<string[]>(() => {
@@ -300,6 +304,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
     setHeaderImageUrl(settings.headerImageUrl || '');
     setStampUrl(settings.stampUrl || '');
     setSignatureUrl(settings.signatureUrl || '');
+    setReportHeaderHeightMm(settings.reportHeaderHeightMm??44);
+    setReportHeaderGapMm(settings.reportHeaderGapMm??2);
+    setReportPaperOrientation(settings.reportPaperOrientation==='landscape'?'landscape':'portrait');
     setAddresses(settings.addresses?.length ? settings.addresses : settings.address ? [settings.address] : []);
     setPhones(settings.phones?.length ? settings.phones : settings.phone ? [settings.phone] : []);
     setCurrency(settings.currency || '');
@@ -325,6 +332,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
       headerImageUrl: headerImageUrl.trim() || '',
       stampUrl: stampUrl.trim() || '',
       signatureUrl: signatureUrl.trim() || '',
+      reportHeaderHeightMm: Math.max(20,Math.min(65,Math.round(Number(reportHeaderHeightMm)||44))),
+      reportHeaderGapMm: Math.max(0,Math.min(12,Math.round(Number(reportHeaderGapMm)||0))),
+      reportPaperOrientation,
       addresses: addresses.length > 0 ? addresses : [primaryAddress],
       phones: phones.length > 0 ? phones : [primaryPhone],
       phone: primaryPhone,
@@ -600,6 +610,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
             </div>
           </section>
 
+          <section className="space-y-2 border-t border-slate-200 pt-2" aria-label="إعدادات الطباعة الموحدة لجميع التقارير">
+            <h3 className="font-bold text-slate-900">تنسيق التقارير وPDF الموحد</h3>
+            <p className="text-slate-600">تنطبق الترويسة والختم والهوامش على الكشوفات، مع بقاء جداول كل تقرير مستقلة. يمكن تغيير اتجاه الورق لكل كشف من مركز التقارير.</p>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <label className="min-w-0 font-semibold text-slate-800">
+                ارتفاع الترويسة الرسمية (مم)
+                <input type="number" min="20" max="65" step="1" value={reportHeaderHeightMm}
+                  onChange={e=>{setReportHeaderHeightMm(Number(e.target.value));setGeneralDirty(true);}}
+                  className="mt-1 w-full rounded border border-slate-300 px-2 py-2 font-mono"/>
+              </label>
+              <label className="min-w-0 font-semibold text-slate-800">
+                المسافة بعد الترويسة (مم)
+                <input type="number" min="0" max="12" step="1" value={reportHeaderGapMm}
+                  onChange={e=>{setReportHeaderGapMm(Number(e.target.value));setGeneralDirty(true);}}
+                  className="mt-1 w-full rounded border border-slate-300 px-2 py-2 font-mono"/>
+              </label>
+              <label className="min-w-0 font-semibold text-slate-800">
+                اتجاه A4 الافتراضي
+                <select value={reportPaperOrientation}
+                  onChange={e=>{setReportPaperOrientation(e.target.value as 'portrait'|'landscape');setGeneralDirty(true);}}
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-2">
+                  <option value="portrait">طولي (A4)</option>
+                  <option value="landscape">عرضي (A4)</option>
+                </select>
+              </label>
+            </div>
+            <p className="text-slate-600">يتبع ختم المنشأة الحجم الرسمي 4 سم. تعتمد المعاينة والحفظ والطباعة على نفس مستند PDF.</p>
+          </section>
+
           <section className="grid grid-cols-1 gap-2 border-t border-slate-200 pt-2 md:grid-cols-2" aria-label="التواصل والفروع">
             <div className="min-w-0 rounded-md border border-slate-200 p-2">
               <h3 className="mb-1.5 flex items-center gap-1.5 font-bold text-slate-900">
@@ -672,7 +711,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
             <section className="space-y-2 rounded-md border border-blue-200 bg-slate-50 p-2" aria-label="معاينة المطبوعات">
               <h3 className="flex items-center gap-1.5 font-bold text-slate-900">
                 <Eye className="h-3.5 w-3.5 text-blue-600" />
-                {previewKind === 'a4' ? 'معاينة الترويسة على ورق A4' : 'معاينة إيصال الكاشير الحراري (80mm)'}
+                {previewKind === 'a4' ? 'معاينة الترويسة على A4 '+(reportPaperOrientation==='landscape'?'عرضي':'طولي') : 'معاينة إيصال الكاشير الحراري (80mm)'}
               </h3>
               <div className="max-h-[56vh] overflow-auto rounded border border-slate-200 bg-white p-3">
                 {previewKind === 'a4' ? (
@@ -685,7 +724,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
                       overrideSettings={{
                         businessName,businessNameEn,activityType,taxNumber,crNumber,
                         showTaxNumberInPrints,showCrNumberInPrints,logoUrl,
-                        headerImageUrl,addresses,phones
+                        headerImageUrl,addresses,phones,
+                        reportHeaderHeightMm,reportHeaderGapMm,reportPaperOrientation
                       }}
                     />
                     <div className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-200 pt-2 text-center">

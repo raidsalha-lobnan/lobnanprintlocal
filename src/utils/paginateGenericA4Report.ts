@@ -9,6 +9,9 @@
  * authoritative React/data tree. It never changes financial values.
  */
 export async function paginateGenericA4Report(root:HTMLElement):Promise<number>{
+  // Landscape pages have a different physical height. Always paginate after
+  // the chosen A4 orientation is applied to the measured source document.
+  const paperHeightMm=root.dataset.reportOrientation==='landscape'?210:297;
  const doc=root.ownerDocument;
  if(root.dataset.genericPaginated==='true')
    return root.querySelectorAll('.report-generic-page').length;
@@ -36,7 +39,7 @@ export async function paginateGenericA4Report(root:HTMLElement):Promise<number>{
  };
  let p=newPage();
  const fits=()=>{
-   const limit=(297-(pages.length===1?0:8)-16)*mm;
+   const limit=(paperHeightMm-(pages.length===1?0:8)-16)*mm;
    return p.body.getBoundingClientRect().height<=limit+.35;
  };
  const excluded=(el:Element)=>el.matches('.print\\:hidden,.no-print,[data-no-print="true"],[data-lobnan-pdf-exclude]');
@@ -177,7 +180,7 @@ export async function paginateGenericA4Report(root:HTMLElement):Promise<number>{
      Boolean(last.body.querySelector('[data-report-signatures]')) &&
      !last.body.querySelector('table');
    if(signatureOnly){
-     const limit=(297-8-16)*mm;
+     const limit=(paperHeightMm-8-16)*mm;
      const fitsLast=()=>last.body.getBoundingClientRect().height<=limit+.35;
      const preceding=previous.body.lastElementChild as HTMLElement|null;
      if(preceding&&previous.body.children.length>1&&
@@ -246,7 +249,7 @@ export async function paginateGenericA4Report(root:HTMLElement):Promise<number>{
  const approvedFooterNote=root.dataset.reportFooterNote?.trim()||'';
  for(let i=0;i<pages.length;i++){
    const physical=pages[i];
-   const limit=(297-(i===0?0:8)-16)*mm;
+   const limit=(paperHeightMm-(i===0?0:8)-16)*mm;
    if(physical.body.getBoundingClientRect().height>limit+.5)fail('PAGE_OVERFLOW');
    const footer=physical.page.querySelector('.report-generic-footer')!;
    const label=doc.createElement('span');
