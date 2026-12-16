@@ -76,10 +76,10 @@ export function buildVerifiedInvoiceRevisionBundle({
    // or a second invoice on operational reports.
    revisionChanges:changedDimensions
   }],
-  baseRemainingAmount:money(
+  baseRemainingAmount:Math.max(0,money(
    minor(proposed.baseTotalAmount??proposed.totalAmount*Number(proposed.exchangeRate||1))-
    minor(proposed.basePaidAmount??proposed.paidAmount*Number(proposed.exchangeRate||1))
-  )};
+  ))};
  changes.push({entity:'invoices',id:invoice.id,expectedVersion:invoiceVersion,value:amended});
  // An outstanding employee/supplier/customer balance must be explicitly
  // transferred to the new debtor account BEFORE recording its new settlement.
@@ -278,6 +278,8 @@ export function buildVerifiedInvoiceRevisionBundle({
     ...(currencyBalances?{currencyBalances}:{}),
     transactions:[...(treasury.value.transactions||[]),movement]
    }});
+  // The invoice and treasury movement already document account payments.
+  if(invoiceAmounts(invoice).outstanding<0||invoiceAmounts(proposed).outstanding<0)continue;
   const voucherId='vch-revision-'+commandId+'-'+accountCode;
   changes.push({entity:'vouchers',id:voucherId,expectedVersion:0,value:{
    id:voucherId,voucherNumber:'REV-'+commandId.slice(0,12)+'-'+accountCode,

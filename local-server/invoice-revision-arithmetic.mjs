@@ -1,4 +1,4 @@
-import {minor,isDelivery} from './invoice-revision-ledger.mjs';
+import {minor,isDelivery,counterpartyType} from './invoice-revision-ledger.mjs';
 /**
  * Verify the intended invoice arithmetically before deriving any accounting
  * delta. Monetary values are always checked at the smallest currency unit.
@@ -28,7 +28,9 @@ export function validateProposedInvoice(invoice,{original=null,allowEmpty=false}
   remaining=minor(invoice.remainingAmount??(Number(invoice.totalAmount)-Number(invoice.paidAmount||0)));
  if(subtotal!==gross||discount<lineDiscount||discount>gross||tax<0||
     additional<0||subtotal-discount+tax+additional!==total||
-    paid<0||paid>total||remaining!==total-paid)
+    paid<0||(paid>total&&(counterpartyType(invoice)!=='customer'||!invoice.customerId||
+      minor(invoice.cashBaseAmount)+minor(invoice.bankBaseAmount)!==minor(invoice.basePaidAmount??paid/100)))||
+    remaining!==Math.max(0,total-paid))
   throw new Error('REVISION_TOTAL_OR_PAYMENT_MISMATCH');
  if(invoice.baseTotalAmount!==undefined&&
   Math.abs(minor(invoice.baseTotalAmount)-minor(Number(invoice.totalAmount)*rate))>1)

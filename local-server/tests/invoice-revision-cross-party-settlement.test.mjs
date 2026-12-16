@@ -295,3 +295,15 @@ test('a paid invoice cannot be made unpaid by silently subtracting bank funds',a
     /INVOICE_REVISION_SETTLEMENT_REVERSAL_REQUIRES_EVIDENCE/);
   assert.equal(f.writes.length,0,'no bank movements or ledger commands may be approved');
 });
+
+test('editing a customer sale to collect earlier debt keeps tender on invoice only',async()=>{
+  const src=original('customer',0);
+  const proposed={...original('customer',400),remainingAmount:0,baseRemainingAmount:0};
+  const {changes}=await send(src,proposed,fixture(src));
+  const amended=changes.find(c=>c.entity==='invoices').value;
+  assert.equal(amended.baseRemainingAmount,0);
+  assert.equal(amended.status,'paid');
+  assert.equal(changes.find(c=>c.entity==='treasuries').value.balance,650);
+  assert.equal(changes.filter(c=>c.entity==='vouchers').length,0);
+  assert.equal(changes.find(c=>c.entity==='parties').value.balance,-400);
+});

@@ -48,7 +48,7 @@ export const invoiceAmounts=invoice=>{
    Number(item.discount||0))*rate);
  }
  delivery=Math.round(delivery);
- if(total<0||paid<0||paid>total||tax<0||delivery<0||
+ if(total<0||paid<0||(paid>total&&counterpartyType(invoice)!=='customer')||tax<0||delivery<0||
     total-tax-delivery<0||!Number.isSafeInteger(delivery))
   throw new Error('REVISION_INVALID_INVOICE_ALLOCATION');
  return {total,paid,outstanding:total-paid,tax,delivery,

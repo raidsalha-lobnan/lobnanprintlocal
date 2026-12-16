@@ -45,9 +45,11 @@ export function authoritativeAtomicSaleEffect(command,change,oldValue,
       ...(invoice.date?{lastMovementDate:invoice.date}:{})};
   }
   const due=rounded(Number(invoice.baseTotalAmount)-Number(invoice.basePaidAmount||0));
-  if(!Number.isFinite(due)||due<=0)fail('ATOMIC_POS_INVALID_DEBT_BALANCE');
+  if(!Number.isFinite(due)||due===0)fail('ATOMIC_POS_INVALID_DEBT_BALANCE');
   const debtor=invoice.subCustomerId||invoice.customerId;
   if(change.id!==debtor)fail('ATOMIC_POS_DEBTOR_REFERENCE_MISMATCH');
+  if(due<0&&(!oldValue||oldValue.code==='CUST-0001'||!['customer','both'].includes(oldValue.type)||
+    (invoice.counterpartyType||'customer')!=='customer'))fail('ATOMIC_POS_INVALID_CUSTOMER_CREDIT');
   if(!oldValue){
     if(change.value?.isSubCustomer!==true ||
        change.value?.parentPartyId!==invoice.customerId ||

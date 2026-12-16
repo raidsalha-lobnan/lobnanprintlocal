@@ -168,8 +168,11 @@ export function buildNewAtomicPosSale(input:Inputs):{posting:AtomicInvoicePostin
     throw new Error('POS_PAYMENT_SPLIT_DOES_NOT_MATCH_PAID_AMOUNT');
   const paidBase=money(paid*fx,'BASE_PAID');
   const selectedPayment=explicit>0?explicit:paidBase;
-  if(selectedPayment>baseTotal||paid>total)throw new Error('POS_OVERPAYMENT_REQUIRES_SEPARATE_CREDIT_WORKFLOW');
-  const remaining=round(total-paid);
+  // A customer can settle earlier debt in the same tender. Only the
+  // party and receivable carry the signed delta, never the invoice due.
+  if((selectedPayment>baseTotal||paid>total)&&(type!=='customer'||!explicit||!posted))
+    throw new Error('POS_OVERPAYMENT_REQUIRES_CUSTOMER_AND_TENDER');
+  const remaining=Math.max(0,round(total-paid));
   const baseOutstanding=round(baseTotal-selectedPayment);
   const requestedSubName=cleanSubCustomerName(options.subCustomerName||
     options.customCustomerText||'');
@@ -177,6 +180,7 @@ export function buildNewAtomicPosSale(input:Inputs):{posting:AtomicInvoicePostin
   let subCustomerId:string|undefined,subCustomerName:string|undefined;
   if(type==='customer' && requestedSubName){
     const sub=findSubCustomerForSale(parties,customerId,requestedSubName,options.subCustomerId);
+    if(!sub&&baseOutstanding<0)throw new Error('POS_OVERPAYMENT_REQUIRES_EXISTING_SUBCUSTOMER');
     subCustomerId=sub?.id||(posted&&baseOutstanding>0?'pt-sub-'+invoiceId:undefined);
     subCustomerName=sub?.name||requestedSubName;
     if(!sub && posted && baseOutstanding>0){
@@ -203,7 +207,7 @@ export function buildNewAtomicPosSale(input:Inputs):{posting:AtomicInvoicePostin
     status:baseOutstanding<=0?'paid':selectedPayment>0?'partial':'unpaid',
     paymentStatus:computeInvoicePaymentStatus({
       paymentMethod:input.paymentMethod,totalAmount:baseTotal,paidAmount:selectedPayment,
-      remainingAmount:baseOutstanding,cashPaidAmount:cashBase,bankPaidAmount:bankBase,
+      remainingAmount:Math.max(0,baseOutstanding),cashPaidAmount:cashBase,bankPaidAmount:bankBase,
       explicitPaymentStatus:options.paymentStatus
     }),workflowStatus:wf,notes:notes||'',
     additionalCharges:charges,representative:options.representative,
@@ -213,7 +217,7 @@ export function buildNewAtomicPosSale(input:Inputs):{posting:AtomicInvoicePostin
     exchangeRate:fx,baseTotalAmount:baseTotal,basePaidAmount:selectedPayment,
     cashPaidAmount:cash,bankPaidAmount:bank,
     ...(explicit>0?{cashCurrency,bankCurrency,cashExchangeRate:cashRate,bankExchangeRate:bankRate,cashBaseAmount:cashBase,bankBaseAmount:bankBase}:{}),
-    baseRemainingAmount:baseOutstanding,
+    baseRemainingAmount:Math.max(0,baseOutstanding),
     cashTreasuryCode:options.cashTreasuryCode,bankTreasuryCode:options.bankTreasuryCode,
     treasuryAccountCode:options.treasuryAccountCode,
     subCustomerId,subCustomerName,subCustomerPhone:options.subCustomerPhone,
@@ -269,7 +273,7 @@ export function buildNewAtomicPosSale(input:Inputs):{posting:AtomicInvoicePostin
       accountCode:debtorAccount,
       accountName:type==='employee'?'Employee receivable':
         type==='supplier'?'Supplier settlement':'Accounts receivable',
-      debit:baseOutstanding,credit:0
+      debit:Math.max(0,baseOutstanding),credit:Math.max(0,-baseOutstanding)
     });
     const credits:JournalEntry['lines']=[];
     if(baseRevenue)credits.push({accountCode:'4101',accountName:'Sales revenue',debit:0,credit:baseRevenue});
@@ -305,7 +309,7 @@ export function buildNewAtomicPosSale(input:Inputs):{posting:AtomicInvoicePostin
       };
       journals.push(change('journalEntries',cogsId,cogsJournal));
     }
-    if(baseOutstanding>0&&type!=='employee'){
+    if(baseOutstanding!==0&&type!=='employee'){
       const debtor=subCustomerId||customerId;
       if(!partyChanges.some(p=>p.id===debtor)){
         const current=parties.find(p=>p.id===debtor);

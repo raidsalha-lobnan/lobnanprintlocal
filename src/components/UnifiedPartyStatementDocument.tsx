@@ -14,7 +14,7 @@ import type { BusinessSettings } from '../types';
 import {statementPhotoSources} from '../utils/statementPhotoSources';
 import {StatementPrintPhoto} from './StatementPrintPhoto';
 import {StatementSingleLineDetails} from './common/StatementSingleLineDetails';
-import {formatReceiptStatementNotes,formatClearanceStatementNotes,splitReceiptStatementDisplay} from '../utils/statementPrintLayout';
+import {invoiceReceiptDetails,formatReceiptStatementNotes,formatClearanceStatementNotes,splitReceiptStatementDisplay} from '../utils/statementPrintLayout';
 
 export interface UnifiedPartyStatementProps {
   partyStatement: StatementResult;
@@ -168,6 +168,9 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
                           ? formatReceiptStatementNotes(row.voucherNotes||row.description,
                               row.treasuryName,row.paymentNotes||row.transferReference)
                           : '';
+                        const receiptLines=row.invoiceTenders
+                          ? invoiceReceiptDetails(row.invoiceTenders,row.voucherNotes)
+                          : receiptNoteText?[receiptNoteText]:[];
                         const clearanceDetailText=row.type==='clearance'
                           ? formatClearanceStatementNotes(row.reason,row.voucherNotes)
                           : '';
@@ -284,13 +287,13 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
 
                           {/* The voucher description and the separate payment note
                               occupy ONE white row. Do not repeat amount or method. */}
-                          {receiptNoteText && (
-                            <tr className="statement-detail-line report-receipt-detail-row" data-statement-receipt-notes>
+                          {receiptLines.map((line,index)=>(
+                            <tr key={index} className="statement-detail-line report-receipt-detail-row" data-statement-receipt-notes>
                               <td colSpan={6} className="p-0 bg-white">
-                                <StatementSingleLineDetails text={receiptNoteText}/>
+                                <StatementSingleLineDetails text={line}/>
                               </td>
                             </tr>
-                          )}
+                          ))}
 
                           {/* A discount belongs to the same saved voucher but is
                               shown as an additional financial display line.

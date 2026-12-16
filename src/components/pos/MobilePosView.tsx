@@ -1012,7 +1012,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
     try {
       const paid=effectivePaid;
       const remaining=effectiveRemaining;
-      if(effectivePaidBase>totalBase){alert('مبلغ السداد يتجاوز إجمالي الفاتورة بالشيكل.');return;}
+      if(effectivePaidBase>totalBase&&(partyTypeMode!=='customer'||!selectedCustomerId||(parties.find(p=>p.id===selectedCustomerId)?.code==='CUST-0001'&&!selectedSubCustomerId))){alert('اختر حساب زبون محدد لتسجيل الدفعة الزائدة على حسابه.');return;}
 
       // If remaining balance exists, validate that it is associated with a specific customer or sub-customer
       if (totalBase-effectivePaidBase > 0.005) {
