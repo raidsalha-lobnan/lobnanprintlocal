@@ -1,6 +1,6 @@
 import {openReportPrintWindow,writeAndPrintReport} from './openReportPrintWindow';
 import type {BusinessSettings,PaymentVoucher,Treasury} from '../types';
-import {renderBusinessReportHeader} from './reportBusinessHeader';
+import {renderReportApproval,renderBusinessReportHeader} from './reportBusinessHeader';
 import {REPORT_TYPOGRAPHY_CSS} from './reportTypography';
 import {REPORT_LETTERHEAD_CSS,reportPaperPageCss} from './reportPrintAppearance';
 import {resolveReceiptRoute,sumReceiptRoutes} from './receiptRouting';
@@ -53,6 +53,7 @@ export function printReceiptRegister(rows:PaymentVoucher[], options:ReceiptRegis
  '<thead><tr><th>#</th><th>رقم السند</th><th>التاريخ</th><th>المقبوض منه</th><th>البيان</th><th>الطريقة</th><th>الصندوق / الحساب</th><th>الإيصال / ملاحظة الدفع</th><th>المبلغ الأصلي</th><th>المبلغ الأساسي</th></tr></thead>'+
  '<tbody>'+(tr||'<tr><td colspan="10">لا توجد سندات قبض ضمن معايير التقرير</td></tr>')+'</tbody></table>'+
  '<div class="footnote">ملاحظة: الإجماليات بالعملة الأساسية من القيم المسجلة بالسندات، والمبالغ الأصلية تعرض عملة كل سند. التقرير للقراءة والطباعة ولا ينشئ أي قيد محاسبي.</div>'+
+ renderReportApproval(options.settings)+
  '</body></html>';
  writeAndPrintReport(win,doc);
 }

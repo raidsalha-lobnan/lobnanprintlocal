@@ -4443,3 +4443,29 @@ div.a4-notes-box {
 .report-a4-container[data-report-orientation="landscape"] .report-table td {
   overflow-wrap:break-word;
 }
+
+/* The measured sheet and its printed copy share the same content box. */
+.report-a4-container[data-print-margins="reports"] > .statement-printed-page,
+.report-a4-container[data-print-margins="reports"] > .report-generic-page {
+  --mt:var(--paper-first-top);--mr:var(--paper-first-right);
+  --mb:var(--paper-first-bottom);--ml:var(--paper-first-left);
+  padding:var(--mt) var(--mr) calc(var(--mb) + 10mm) var(--ml)!important;
+}
+.report-a4-container[data-print-margins="reports"] > .statement-follow-page,
+.report-a4-container[data-print-margins="reports"] > .report-generic-follow {
+  --mt:var(--paper-next-top);--mr:var(--paper-next-right);
+  --mb:var(--paper-next-bottom);--ml:var(--paper-next-left);
+}
+.report-a4-container[data-print-margins="reports"] .statement-page-footer,
+.report-a4-container[data-print-margins="reports"] .report-generic-footer {
+  bottom:var(--mb)!important;left:var(--ml)!important;right:var(--mr)!important;
+}
+[data-print-margins="invoices"] .sales-invoice-page[data-sales-page="1"],
+[data-print-margins="invoices"] .invoice-a4-sheet:first-child,
+.receipt-a5-sheet[data-print-margins="vouchers"] > .receipt-a5-copy {
+  padding:var(--paper-first)!important;
+}
+[data-print-margins="invoices"] .sales-invoice-page:not([data-sales-page="1"]),
+[data-print-margins="invoices"] .invoice-a4-sheet:not(:first-child) {
+  padding:var(--paper-next)!important;
+}

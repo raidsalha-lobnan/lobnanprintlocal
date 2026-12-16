@@ -1,3 +1,4 @@
+import {downloadOriginalPdf} from '../utils/reportPdfEngine';
 import React,{useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {ChevronLeft,ChevronRight,FileText,X,Download} from 'lucide-react';
@@ -70,10 +71,12 @@ export const ReportA4PreviewButton:React.FC<{onBrowserPrint:()=>void;reportKey:s
   })();
   return()=>{canceled=true;task?.cancel();};
  },[pdf,page]);
- const save=()=>{
-  if(!bytes)return;
-  const url=URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:'application/pdf'}));
-  const a=document.createElement('a');a.href=url;a.download='تقرير-A4.pdf';document.body.appendChild(a);a.click();a.remove();window.setTimeout(()=>URL.revokeObjectURL(url),60000);
+ const save=async()=>{
+  if(!bytes||busy)return;
+  setBusy(true);
+  try{await downloadOriginalPdf(bytes,'تقرير-A4.pdf');}
+  catch(cause){setError('تعذّر حفظ PDF. '+String(cause));}
+  finally{setBusy(false);}
  };
  return <>
   <button type="button" disabled={busy} onClick={()=>void open()} className="w-full flex items-center justify-center gap-2 bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-bold px-3 py-2.5 rounded-lg" title="معاينة صفحات A4 باستخدام محرك الطباعة">
@@ -85,7 +88,7 @@ export const ReportA4PreviewButton:React.FC<{onBrowserPrint:()=>void;reportKey:s
     <button type="button" aria-label="الصفحة السابقة" disabled={page<=1} onClick={()=>setPage(p=>p-1)}><ChevronRight className="h-5 w-5"/></button>
     <strong>صفحة {page} من {pdf.numPages} — A4</strong>
     <button type="button" aria-label="الصفحة التالية" disabled={page>=pdf.numPages} onClick={()=>setPage(p=>p+1)}><ChevronLeft className="h-5 w-5"/></button>
-    <button type="button" onClick={save} className="flex items-center gap-1 text-blue-700"><Download className="h-4 w-4"/>حفظ PDF</button>
+    <button type="button" disabled={busy} onClick={()=>void save()} className="flex items-center gap-1 text-blue-700"><Download className="h-4 w-4"/>حفظ PDF</button>
     <button type="button" onClick={close} aria-label="إغلاق المعاينة"><X className="h-5 w-5"/></button>
    </div>
    {error&&<p className="bg-white text-red-700 p-2">{error}</p>}

@@ -6,13 +6,13 @@ import {ReportSignatures} from '../common/ReportSignatures';
 import {type OperationalReportKind,purchasesForReport,inventoryShortagesForReport,expensesForReport,sumReportAmounts} from '../../utils/operationalReportData';
 
 import type {ExpenseItem} from '../../types';
-interface Props{kind:OperationalReportKind;fromDate?:string;toDate?:string;filteredExpenseRows?:readonly ExpenseItem[];filterLabel?:string}
+interface Props{layout?:React.HTMLAttributes<HTMLDivElement>;kind:OperationalReportKind;fromDate?:string;toDate?:string;filteredExpenseRows?:readonly ExpenseItem[];filterLabel?:string}
 const money=(v:number)=>Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const quantity=(v:number)=>Number(v||0).toLocaleString('en-US',{maximumFractionDigits:4});
 const th='border border-slate-300 bg-slate-100 px-1.5 py-1.5 text-[10px] font-bold text-slate-900';
 const td='border border-slate-300 px-1.5 py-1 text-[10px] text-slate-800';
 const titles={purchases_report:'كشف فواتير المشتريات التفصيلي',inventory_report:'كشف نواقص المخزون',expenses_report:'كشف المصروفات التفصيلي'};
-export const OperationalReportDocument:React.FC<Props>=({kind,fromDate,toDate,filteredExpenseRows,filterLabel})=>{
+export const OperationalReportDocument:React.FC<Props>=({layout,kind,fromDate,toDate,filteredExpenseRows,filterLabel})=>{
  const {settings,purchases,inventory,expenses}=useAccounting();
  const purchasesRows=purchasesForReport(purchases,fromDate,toDate);
  const stocks=inventoryShortagesForReport(inventory);
@@ -25,7 +25,7 @@ export const OperationalReportDocument:React.FC<Props>=({kind,fromDate,toDate,fi
    ? ['م','كود الصنف','الصنف','الوحدة','الرصيد','الحد الأدنى','العجز','سعر التكلفة']
    : ['رقم المصروف','التاريخ','النوع','المستفيد','البيان','العملة','الصافي ₪','المدفوع ₪','المتبقي ₪'];
  const len=kind==='purchases_report'?purchasesRows.length:kind==='inventory_report'?stocks.length:expenseRows.length;
- return <div className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 space-y-3" dir="rtl" data-official-report-type={kind}>
+ return <div {...layout} className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 space-y-3" dir="rtl" data-official-report-type={kind}>
   <PrintHeader title={titles[kind]} subtitle={period}/>
   <div className="flex items-center justify-between border-b pb-2">
    <strong className="text-sm text-slate-900">{titles[kind]}</strong>

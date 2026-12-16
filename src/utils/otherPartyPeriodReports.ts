@@ -1,7 +1,7 @@
 import {isCashSupplier} from './cashSupplier';
 import {openReportPrintWindow,writeAndPrintReport} from './openReportPrintWindow';
 import { REPORT_TYPOGRAPHY_CSS } from './reportTypography';
-import {renderBusinessReportHeader} from './reportBusinessHeader';
+import {renderReportApproval,renderBusinessReportHeader} from './reportBusinessHeader';
 import {REPORT_LETTERHEAD_CSS,reportPaperPageCss} from './reportPrintAppearance';
 import type {BusinessSettings,Party, Employee, Invoice, PaymentVoucher, PurchaseInvoice, PurchaseReturn, SalesReturn, PrintJobOrder, JournalEntry, DebtClearingRecord, EmployeeAdvance, EmployeeDeduction, EmployeeIncentive, PayrollSheet} from '../types';
 import {generateAccountStatement, generateEmployeeStatement} from './statementGenerator';
@@ -106,7 +106,7 @@ export function printDirectoryPeriodReport(title:string,company:string,filter:Di
  if(!pop){window.alert('يرجى السماح بفتح نافذة الطباعة.');return;}
  const bounds=directoryBounds(filter);
  const reportKind=title.includes('المورد')?'supplier_period_directory':'employee_period_directory';
- const sheetSettings={reportPaperOrientation:'landscape' as const,...(settings||{})};
+ const sheetSettings=settings||{};
  const markup='<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>'+
  esc(title)+'</title><style>'+
  REPORT_TYPOGRAPHY_CSS+
@@ -130,7 +130,7 @@ export function printDirectoryPeriodReport(title:string,company:string,filter:Di
  '<table><thead><tr>'+columns.map(c=>'<th>'+esc(c)+'</th>').join('')+'</tr></thead><tbody>'+
  data.map((row,index)=>'<tr class="'+(index===data.length-1?'total':'')+'">'+
  row.map(columnHTML).join('')+'</tr>').join('')+
- '</tbody></table><div class="note">'+esc(explanation)+'</div></body></html>';
+ '</tbody></table><div class="note">'+esc(explanation)+'</div>'+renderReportApproval(settings)+'</body></html>';
  writeAndPrintReport(pop,markup);
 }
 

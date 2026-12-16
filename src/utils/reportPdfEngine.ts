@@ -60,7 +60,12 @@ async function waitOriginalPrintResources(surface:HTMLElement){
  }));
  if(images.some(img=>!img.complete||!img.naturalWidth))throw Error('لم تكتمل إحدى صور المستند. أعد المحاولة بعد تحميلها.');
 }
+export function pdfDownloadName(filename:string){
+ const stem=(filename||'مستند').replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').trim().replace(/(?:\.pdf)+$/i,'').slice(0,180).trim();
+ return (stem||'مستند')+'.pdf';
+}
 export async function downloadOriginalPdf(bytes:Uint8Array,filename:string){
+ filename=pdfDownloadName(filename);
  if(bytes.length<100||new TextDecoder().decode(bytes.subarray(0,5))!=='%PDF-')throw Error('PRINT_PDF_INVALID');
  const api=nativePrintApi();
  if(api?.savePdfDownload){await api.savePdfDownload({filename,bytes});return;}
@@ -132,7 +137,7 @@ async function renderOriginalReportBytes(root:HTMLElement,title?:string):Promise
    const doc=root.ownerDocument;
    statementShell=doc.createElement('div');
    statementShell.className='reports-dashboard statement-clone-shell';
-   statementShell.style.cssText='position:fixed;left:-10000px;top:0;visibility:hidden;width:210mm;pointer-events:none';
+   statementShell.style.cssText='position:fixed;left:-10000px;top:0;visibility:hidden;width:'+(root.dataset.reportOrientation==='landscape'?'297':'210')+'mm;pointer-events:none';
    printable=root.cloneNode(true) as HTMLElement;
    statementShell.appendChild(printable);
    doc.body.appendChild(statementShell);
@@ -162,7 +167,7 @@ export async function renderReportSurfacePdf(root:HTMLElement):Promise<Blob>{
  return new Blob([new Uint8Array(bytes)],{type:'application/pdf'});
 }
 export async function saveReportPdf(root:HTMLElement,options:ReportPdfOptions):Promise<void>{
- const name=(options.filename||'مستند').replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').replace(/\.pdf$/i,'')+'.pdf';
+ const name=pdfDownloadName(options.filename);
  const bytes=await renderOriginalReportBytes(root,name.replace(/\.pdf$/i,''));
  await downloadOriginalPdf(bytes,name);
 }

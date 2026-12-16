@@ -1,6 +1,6 @@
 import {openReportPrintWindow,attachReportPdfAction} from './openReportPrintWindow';
 import { REPORT_TYPOGRAPHY_CSS } from './reportTypography';
-import { renderBusinessReportHeader } from './reportBusinessHeader';
+import { renderReportApproval,renderBusinessReportHeader } from './reportBusinessHeader';
 import {REPORT_LETTERHEAD_CSS,reportPaperPageCss,resolveReportPaperOrientation} from './reportPrintAppearance';
 import type { BusinessSettings, Invoice, Treasury } from '../types';
 import { formatDateDisplay } from './dateUtils';
@@ -242,6 +242,11 @@ const pagerJs = [
 "    body.appendChild(intro.content.firstElementChild.cloneNode(true));",
 "    const originals=Array.from(invoiceTemplate.content.querySelectorAll('.invoice'));",
 "    for(const item of originals)appendInvoice(item);",
+"    const approval=document.getElementById('report-approval').content.firstElementChild;",
+"    if(approval){",
+"      body.appendChild(approval.cloneNode(true));",
+"      if(!fits()){body.lastElementChild.remove();newPage();body.appendChild(approval.cloneNode(true));}",
+"    }",
 "    const total=pages.children.length;",
 "    Array.from(pages.children).forEach((sheet,i)=>{",
 "      sheet.querySelector('.page-footer').textContent='صفحة '+(i+1)+' من '+total;",
@@ -249,6 +254,7 @@ const pagerJs = [
 "    const count=document.getElementById('pages-count');",
 "    if(count)count.textContent=total+' صفحة A4';",
 "  }",
+"  window.addEventListener('report-direction',paginate);",
 "  function waitForImages(){",
 "    const images=Array.from(pages.querySelectorAll('img'));",
 "    return Promise.all(images.map(img=>img.complete?Promise.resolve():new Promise(resolve=>{",
@@ -326,6 +332,7 @@ const css = [
 ].join('\n');
 
 export function buildDetailedSalesReportHtml(invoices: Invoice[], options: DetailedSalesReportOptions): string {
+  const reportKey=options.quotationRegister?'quotation_register':'sales_invoice_register';
   const grouped=new Map<string,{code:string;symbol:string;count:number;total:number;paid:number;balance:number;discount:number;tax:number}>();
   for(const invoice of invoices) {
     const {code,symbol}=currencyFor(invoice);
@@ -367,12 +374,16 @@ export function buildDetailedSalesReportHtml(invoices: Invoice[], options: Detai
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
     '<title>'+(options.quotationRegister?'كشف تفصيلي لعروض الأسعار':'كشف تفصيلي لفواتير المبيعات')+'</title>',
     '<style>',REPORT_TYPOGRAPHY_CSS,css,
-    reportPaperPageCss(options.settings,'sales_invoice_register'),REPORT_LETTERHEAD_CSS,
+    reportPaperPageCss(options.settings,reportKey),REPORT_LETTERHEAD_CSS,
+    options.settings.printMargins?.registers?
+      '.sheet{padding:var(--paper-next);display:flex;flex-direction:column}.sheet:first-child{padding:var(--paper-first)}'+
+      '.sheet .page-body{flex:1 1 auto;height:auto;max-height:none;min-height:0;overflow:hidden}.sheet .page-footer{flex:none}':'',
     '</style></head><body>',
     '<div class="print-controls"><button type="button" onclick="window.print()">طباعة الكشف / حفظ PDF</button>',
-    '<span>معاينة A4 '+(resolveReportPaperOrientation(options.settings,'sales_invoice_register')==='landscape'?'عرضي':'طولي')+' — <b id="pages-count">جارٍ تجهيز الصفحات</b></span></div>',
+    '<span><span data-orientation-label>معاينة A4 '+(resolveReportPaperOrientation(options.settings,reportKey)==='landscape'?'عرضي':'طولي')+'</span> — <b id="pages-count">جارٍ تجهيز الصفحات</b></span></div>',
     '<main id="pages"></main>',
     '<template id="report-intro">',intro,'</template>',
+    '<template id="report-approval">',renderReportApproval(options.settings),'</template>',
     '<template id="invoice-sources">',reports,'</template>',
     '<script>',options.autoPrint===false
       ?(options.quotationRegister ? pagerJs.replace('كشف تفصيلي لفواتير المبيعات','كشف تفصيلي لعروض الأسعار') : pagerJs).replace('}).then(()=>setTimeout(()=>window.print(),180));',
@@ -395,6 +406,8 @@ export function printDetailedSalesInvoiceRegister(
     return false;
   }
   popup.document.open();
+  // Wait for the operator to choose orientation and print or save.
+  options={...options,autoPrint:false};
   popup.document.write(buildDetailedSalesReportHtml(confirmedInvoices,options));
   popup.document.close();
   attachReportPdfAction(popup,'#pages');
