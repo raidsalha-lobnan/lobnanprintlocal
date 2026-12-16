@@ -406,7 +406,9 @@ export function printDetailedSalesInvoiceRegister(
     return false;
   }
   popup.document.open();
-  popup.document.write(buildDetailedSalesReportHtml(confirmedInvoices,{...options,autoPrint:false}));
+  // Wait for the operator to choose orientation and print or save.
+  options={...options,autoPrint:false};
+  popup.document.write(buildDetailedSalesReportHtml(confirmedInvoices,options));
   popup.document.close();
   attachReportPdfAction(popup,'#pages');
   return true;
