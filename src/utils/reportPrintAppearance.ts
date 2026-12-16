@@ -14,16 +14,41 @@ export const DEFAULT_REPORT_HEADER_HEIGHT_MM=44;
 export const DEFAULT_REPORT_HEADER_GAP_MM=2;
 export const OFFICIAL_REPORT_STAMP_SIZE_CM=4;
 
-type AppearanceFields=Pick<BusinessSettings,'reportHeaderHeightMm'|'reportHeaderGapMm'>;
+export type ReportPaperOrientation='portrait'|'landscape';
+type AppearanceFields=Pick<BusinessSettings,
+  'reportHeaderHeightMm'|'reportHeaderGapMm'|'reportPaperOrientation'|'reportPaperOrientationOverrides'>;
+const supportedOrientation=(value:unknown):value is ReportPaperOrientation=>
+  value==='portrait'||value==='landscape';
+export function resolveReportPaperOrientation(
+  settings:Partial<AppearanceFields>={},
+  reportKey?:string
+):ReportPaperOrientation{
+  const override=reportKey&&settings.reportPaperOrientationOverrides?.[reportKey];
+  if(supportedOrientation(override))return override;
+  return supportedOrientation(settings.reportPaperOrientation)?settings.reportPaperOrientation:'portrait';
+}
+export function reportPaperDimensions(orientation:ReportPaperOrientation){
+  return orientation==='landscape'
+   ?{widthMm:297,heightMm:210,usableHeightMm:194}
+   :{widthMm:210,heightMm:297,usableHeightMm:281};
+}
+/** Page geometry for standalone HTML reports and their common PDF engine. */
+export function reportPaperPageCss(settings:Partial<AppearanceFields>={},reportKey?:string){
+  const orientation=resolveReportPaperOrientation(settings,reportKey);
+  return '@page{size:A4 '+orientation+';margin:0}'+
+    'html{--report-paper-width:'+(orientation==='landscape'?'297':'210')+'mm;'+
+    '--report-paper-height:'+(orientation==='landscape'?'210':'297')+'mm;}';
+}
 const safeMm=(value:unknown,min:number,max:number,fallback:number):number=>
   typeof value==='number'&&Number.isFinite(value)
     ?Math.max(min,Math.min(max,Math.round(value))):fallback;
 
-export function resolveReportPrintAppearance(settings:Partial<AppearanceFields>={}){
+export function resolveReportPrintAppearance(settings:Partial<AppearanceFields>={},reportKey?:string){
   return Object.freeze({
     headerHeightMm:safeMm(settings.reportHeaderHeightMm,20,65,DEFAULT_REPORT_HEADER_HEIGHT_MM),
     headerGapMm:safeMm(settings.reportHeaderGapMm,0,12,DEFAULT_REPORT_HEADER_GAP_MM),
     stampSizeCm:OFFICIAL_REPORT_STAMP_SIZE_CM,
+    orientation:resolveReportPaperOrientation(settings,reportKey),
   });
 }
 
