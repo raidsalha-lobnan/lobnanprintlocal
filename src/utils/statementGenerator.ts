@@ -109,6 +109,10 @@ export function generateAccountStatement(params: {
   subCustomerId?: string;
   subCustomers?: Party[];
   supplierHierarchy?:boolean;
+  // Optional per-party subsets for directory reports only.
+  invoiceCandidates?: Invoice[];
+  voucherCandidates?: PaymentVoucher[];
+  orderCandidates?: PrintJobOrder[];
   invoices: Invoice[];
   purchases: PurchaseInvoice[];
   purchaseReturns?: PurchaseReturn[];
@@ -217,7 +221,7 @@ export function generateAccountStatement(params: {
   if(supplierMode)initialBal=supplierTargets.reduce((n,p)=>n+(p.openingBalanceType==='credit'?-Math.abs(Number(p.openingBalance||0)):Number(p.openingBalance||0)),0);
 
   // 2. Sales Invoices (for Customers)
-  invoices.forEach(inv => {
+  (params.invoiceCandidates ?? invoices).forEach(inv => {
     // A TEMP invoice is a locally durable draft, NOT an official receivable.
     if (!isConfirmedSalesInvoice(inv)) return;
     // Only (بيع - جاهز للتسليم - تم التسليم) enter accounting and statement
@@ -326,7 +330,7 @@ export function generateAccountStatement(params: {
 
   // 3. Print Orders (أوامر التشغيل)
   // RULE: "أمر التشغيل لا يسجل في الكشف إلا في حال تم اعتماده كمسلم ويظهر مرة واحدة وكفاتورة بيع"
-  printOrders.forEach(job => {
+  (params.orderCandidates ?? printOrders).forEach(job => {
     if (directParty(job.customerId)) {
       // 1) ONLY include if delivered
       if (job.status !== 'delivered') {
@@ -516,7 +520,7 @@ export function generateAccountStatement(params: {
         .map(p=>p.id)
       :[]
   );
-  independentVouchers(vouchers).forEach(vch => {
+  (params.voucherCandidates ?? independentVouchers(vouchers)).forEach(vch => {
 
     const subTarget=party.isSubCustomer?party:targetSubCustObj;
     const parentId=party.isSubCustomer?subCustomerParentId(party):party.id;

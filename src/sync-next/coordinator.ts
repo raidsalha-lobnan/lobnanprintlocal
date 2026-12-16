@@ -389,13 +389,22 @@ export class SyncCoordinator {
 
         // First receive other devices' committed changes. Otherwise every
         // ordinary offline edit tries to write against an obsolete version.
-        if(this.remote.fetchAuthoritativeBootstrap) await this.pullAllPages();
-        await this.confirmCommittedSettingsReceipts();
-        await this.confirmCommittedAtomicPosReceipts();
-        await this.recoverLegacyQueue();
-        await this.reconcileConflicts();
-        await this.pushPending();
-        await this.pullAllPages();
+        const pulledFirst=!!this.remote.fetchAuthoritativeBootstrap;
+        if(pulledFirst)await this.pullAllPages();
+        // Only skip the second pull when no command could have written to
+        // the server. Enqueues during this pass signal another drain iteration.
+        const hasWork=typeof this.local.hasQueuedCommands==='function'
+          ? await this.local.hasQueuedCommands() : (await this.local.pending()).length>0;
+        if(hasWork){
+          await this.confirmCommittedSettingsReceipts();
+          await this.confirmCommittedAtomicPosReceipts();
+          await this.recoverLegacyQueue();
+          await this.reconcileConflicts();
+          await this.pushPending();
+        }else{
+          this.recentlyPulledKeys.clear();
+        }
+        if(!pulledFirst||hasWork)await this.pullAllPages();
         await this.reconcileCanonicalWorkspaceSettings();
         await this.reconcileMissingAuthoritativeRecords();
       }

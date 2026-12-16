@@ -343,6 +343,13 @@ const CashierSession:React.FC<{ownerId:string}>=({ownerId})=>{
     payrollSheets = []
   } = useAccounting();
 
+  // Preserve Array.find's first-match behaviour, including legacy duplicate IDs.
+  const inventoryById=useMemo(()=>{
+    const byId=new Map<string,(typeof inventory)[number]>();
+    for(const item of inventory)if(!byId.has(item.id))byId.set(item.id,item);
+    return byId;
+  },[inventory]);
+
   // Single-Entry automation notification state
 
   const [POS_FULL_DRAFT_KEY] = useState(() => posDraftStorageKey('pos_active_full_draft', ownerId));
@@ -2973,7 +2980,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const invalidLine = activeLines.find(line => {
       const isDelivery = line.inventoryItemId === 'srv-delivery' || line.barcode === 'DELIVERY' || line.itemName === 'خدمة توصيل' || line.itemName?.trim().startsWith('توصيل');
       if (isDelivery) return false;
-      const matched = (line.inventoryItemId ? inventory.find(i=>i.id===line.inventoryItemId) : inventory.find(i=>(line.itemCode && i.code && i.code.toLowerCase()===line.itemCode.trim().toLowerCase()) || (line.barcode && i.barcode===line.barcode)));
+      const matched = (line.inventoryItemId ? inventoryById.get(line.inventoryItemId) : inventory.find(i=>(line.itemCode && i.code && i.code.toLowerCase()===line.itemCode.trim().toLowerCase()) || (line.barcode && i.barcode===line.barcode)));
       return !matched;
     });
 
@@ -3019,7 +3026,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
     const itemsForContext = activeLines.map(line => {
       const isDelivery = line.inventoryItemId === 'srv-delivery' || line.barcode === 'DELIVERY' || line.itemName === 'خدمة توصيل' || line.itemName?.trim().startsWith('توصيل');
-      const foundInv = (line.inventoryItemId ? inventory.find(i=>i.id===line.inventoryItemId) : inventory.find(i=>(line.itemCode && i.code && i.code.toLowerCase()===line.itemCode.trim().toLowerCase()) || (line.barcode && i.barcode===line.barcode)));
+      const foundInv = (line.inventoryItemId ? inventoryById.get(line.inventoryItemId) : inventory.find(i=>(line.itemCode && i.code && i.code.toLowerCase()===line.itemCode.trim().toLowerCase()) || (line.barcode && i.barcode===line.barcode)));
       const matchedInv: InventoryItem = foundInv ? {...foundInv} : {
         id: line.inventoryItemId || (isDelivery ? 'srv-delivery' : 'custom-' + Date.now()),
         code: line.itemCode || (isDelivery ? 'DELIVERY' : ('ITM-' + line.id)),
@@ -3966,7 +3973,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     }
 
     const loadedLines: PosTableLine[] = rawItems.map((it: any, idx) => {
-      const invItem = it.itemId ? inventory.find(i=>i.id===it.itemId) : inventory.find(i=>it.itemCode && i.code===it.itemCode);
+      const invItem = it.itemId ? inventoryById.get(it.itemId) : inventory.find(i=>it.itemCode && i.code===it.itemCode);
       const hasDims = isDimensionalInvoiceItem(it);
       const lengthVal = Number(it.length) || (hasDims ? 1 : 0);
       const widthVal = Number(it.width) || (hasDims ? 1 : 0);

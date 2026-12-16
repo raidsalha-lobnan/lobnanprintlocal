@@ -22,7 +22,10 @@ test('posting honors explicitly supplied prices including zero',()=>{
 });
 
 test('reopening and posting old rows resolves exact inventory identity instead of reused code or barcode',()=>{
- assert.match(pos,/const invItem = it\.itemId \? inventory\.find\(i=>i\.id===it\.itemId\)/);
+ assert.match(pos,/for\(const item of inventory\)if\(!byId\.has\(item\.id\)\)byId\.set\(item\.id,item\)/);
+ assert.match(pos,/const invItem = it\.itemId \? inventoryById\.get\(it\.itemId\) : inventory\.find/);
+ assert.match(pos,/const matched = \(line\.inventoryItemId \? inventoryById\.get\(line\.inventoryItemId\) : inventory\.find/);
+ assert.match(pos,/const foundInv = \(line\.inventoryItemId \? inventoryById\.get\(line\.inventoryItemId\) : inventory\.find/);
  assert.match(pos,/sourceInvoiceLineIndex: idx/);
  assert.match(pos,/sourceInvoiceLineIndex: line\.sourceInvoiceLineIndex/);
  assert.match(context,/const prior=sourceIndex===undefined\?undefined:original\.items\[sourceIndex\]/);

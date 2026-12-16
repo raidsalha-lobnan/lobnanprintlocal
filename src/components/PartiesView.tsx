@@ -1,3 +1,4 @@
+import {reportMoney} from '../utils/reportNumbers';
 import {EntitySelect} from './common/EntitySelect';
 import {customerSpecialPriceMap} from '../utils/customerItemPricing';
 import {parsePartyMoneyInput,describePartySaveFailure,partySaveFailureCode} from '../utils/partyProfileSaveFeedback';
@@ -544,7 +545,7 @@ export const PartiesView: React.FC = () => {
   const allSubCustomers = useMemo(() => indexedSubCustomers(parties, invoices).filter(p =>
     p.type === 'customer' || p.type === 'both'), [parties, invoices]);
   const money = (value:number):string =>
-    Number(value||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+    reportMoney(Number(value||0));
   const deleteLocked = (party:Party):boolean =>
     isInvoiceOnlySubCustomer(party) || isCashCustomerParty(party) ||
     invoices.some(inv => inv.customerId===party.id || inv.subCustomerId===party.id ||
