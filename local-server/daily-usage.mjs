@@ -1,3 +1,4 @@
+import {addTraffic} from './server-traffic.mjs';
 import {randomUUID} from 'node:crypto';
 
 // One bucket per server process and Pacific calendar day. Replacing the same
@@ -25,13 +26,13 @@ const ddl=`CREATE TABLE IF NOT EXISTS sync_daily_reads_v1(
  first_seen timestamptz NOT NULL, totals jsonb NOT NULL, PRIMARY KEY(workspace,day,instance))`;
 const save=`INSERT INTO sync_daily_reads_v1(workspace,day,instance,first_seen,totals)
  VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT(workspace,day,instance)
- DO UPDATE SET totals=excluded.totals`;
+ DO UPDATE SET totals=excluded.totals,first_seen=excluded.first_seen`;
 // Count individual committed changes, including server-generated side effects.
 // A replay with the same command ID has no second sync event.
 const reportSql=`WITH days AS (
  SELECT $2::date-i AS d FROM generate_series(0,30) AS n(i)
 ), coverage AS (
- SELECT (SELECT min(day) FROM sync_daily_reads_v1 WHERE workspace=$1) AS first_read,
+ SELECT (SELECT min(day) FROM sync_daily_reads_v1 WHERE workspace=$1 AND (totals->>'requests')::bigint>0) AS first_read,
  (SELECT (created_at AT TIME ZONE 'America/Los_Angeles')::date FROM sync_workspaces WHERE id=$1) AS first_write
 ), by_entity AS (
  SELECT (e.committed_at AT TIME ZONE 'America/Los_Angeles')::date AS d,
@@ -47,7 +48,7 @@ const reportSql=`WITH days AS (
  jsonb_object_agg(entity,jsonb_build_object('created',created,'updated',updated,'deleted',deleted)) AS entities
  FROM by_entity GROUP BY d
 ), reads AS (
- SELECT day AS d, min(first_seen) AS started,jsonb_agg(totals) AS buckets
+ SELECT day AS d, min(first_seen) FILTER (WHERE (totals->>'requests')::bigint>0) AS started,jsonb_agg(totals) AS buckets
  FROM sync_daily_reads_v1 WHERE workspace=$1 AND day >= $2::date-30 GROUP BY day
 )
 SELECT to_char(days.d,'YYYY-MM-DD') AS day,started,buckets,created,updated,deleted,entities,
@@ -60,18 +61,30 @@ export function summarize({day,started,buckets,created,updated,deleted,entities,
   const sources=empty();
   for(const b of buckets||[])for(const k of Object.keys(sources))sources[k]+=Number(b[k]||0);
   const {bootstrap,manifest,events,head,settings,other}=sources;
-  const reads=buckets?bootstrap+manifest+events+head+settings+other:null;
-  return {day,started,sources,reads,entities:entities??{},readReady:!!read_ready&&reads!==null,
+  const traffic=(buckets??[]).flatMap(b=>Object.values(b.traffic??{}));
+  const reads=sources.requests?bootstrap+manifest+events+head+settings+other:null;
+  return {day,started,sources,reads,traffic,entities:entities??{},readReady:!!read_ready&&reads!==null,
     writeReady:!!write_ready,estimate:reads===null?null:reads+sources.empty,
     created:Number(created),updated:Number(updated),writes:Number(created)+Number(updated),deleted:Number(deleted)};
 }
 export function dailyUsage(pool,workspace,now=()=>new Date()){
   const instance=randomUUID(),days=new Map();
   let running,ready=false;
-  function record({source,count},bytes=0){
+  function current(){
     const date=now(),day=quotaDay(date);
     if(!days.has(day))days.set(day,{first:date,totals:empty(),dirty:true});
-    const bucket=days.get(day),t=bucket.totals;
+    const bucket=days.get(day);
+    bucket.dirty=true;
+    bucket.revision=(bucket.revision||0)+1;
+    return bucket;
+  }
+  function recordTraffic(kind,route,ok,ms){
+    const t=current().totals;
+    addTraffic(t.traffic??={},kind,route,ok,ms);
+  }
+  function record({source,count},bytes=0){
+    const bucket=current(),t=bucket.totals;
+    if(!t.requests)bucket.first=now();
     t[source]+=count;
     t.requests++;
     if(!count)t.empty++;
@@ -89,10 +102,10 @@ export function dailyUsage(pool,workspace,now=()=>new Date()){
     if(!ready){await pool.query(ddl);ready=true;}
     for(const [day,b] of days){
       if(b.dirty){
-        const requests=b.totals.requests;
+        const revision=b.revision;
         const snapshot=JSON.stringify(b.totals);
         await pool.query(save,[workspace,day,instance,b.first,snapshot]);
-        b.dirty=b.totals.requests!==requests;
+        b.dirty=b.revision!==revision;
       }
       if(!b.dirty&&day<quotaDay(now()))days.delete(day);
     }
@@ -109,5 +122,5 @@ export function dailyUsage(pool,workspace,now=()=>new Date()){
     const {rows}=await pool.query(reportSql,[workspace,today]);
     return {today,days:rows.map(summarize)};
   }
-  return {record,observe,flush,report:()=>pendingReport??=report().finally(()=>{pendingReport=null;})};
+  return {recordTraffic,record,observe,flush,report:()=>pendingReport??=report().finally(()=>{pendingReport=null;})};
 }

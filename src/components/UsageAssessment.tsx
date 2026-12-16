@@ -1,3 +1,4 @@
+import {ServerTrafficPanel} from './ServerTrafficPanel';
 import React from 'react';
 import {usageAssessment,safetyPercent,type UsageDay,type Period} from '../utils/usageAssessment';
 
@@ -28,6 +29,8 @@ export function UsageAssessment({days,index,period,change}:{days:UsageDay[];inde
       </div>
       {period!==1&&<span dir="ltr">{rows[rows.length-1]?.day} – {rows[0]?.day}</span>}
     </div>
+    <ServerTrafficPanel days={rows}/>
+    <h4 className="font-bold text-sm">تقدير حصة Firestore حسب السجلات المرسلة والتغييرات المعتمدة</h4>
     <div className={'flex flex-wrap items-center justify-between gap-2 rounded-lg p-3 '+tones[status]}>
       <strong className="text-sm">{current&&status==='partial'&&stats.every(s=>s.max!==null)?'ضمن هامش الأمان حتى الآن':titles[status]}</strong>
       {pressure&&!!pressure.max&&<span>الأعلى نسبةً إلى حصته اليومية <b>{names[pressure.key]} · {fmt(pressure.ratio)}%</b> يوم {pressure.date}</span>}

@@ -131,6 +131,7 @@ test('daily usage isolates workspaces and persists counters across server restar
   for(const id of [workspace,workspace,other]){
    const meter=dailyUsage(pool,id,now);
    meter.observe('/api/v1/head','GET',200,{},12);
+   meter.recordTraffic('read','head',true,10);
    await meter.flush();
   }
   const {days}=await dailyUsage(pool,workspace,now).report();
@@ -139,6 +140,7 @@ test('daily usage isolates workspaces and persists counters across server restar
   assert.deepEqual([d.day,d.created,d.updated,d.deleted,d.writes,d.reads],['2026-12-16',1,1,1,2,2]);
   assert.deepEqual(d.entities.invoices,{created:1,updated:1,deleted:0});
   assert.equal(d.entities.parties.deleted,1);
+  assert.equal(d.traffic.reduce((n,b)=>n+b.success,0),2);
   assert.equal(d.readReady,false);
   assert.equal(days[1].writes,2);
   assert.equal(days[1].reads,null);

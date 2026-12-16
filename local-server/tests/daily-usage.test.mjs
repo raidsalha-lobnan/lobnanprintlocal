@@ -42,3 +42,42 @@ test('failed persistence and concurrent arrivals preserve totals without duplica
   await meter.flush();await meter.flush();
   assert.equal(total.head,2);
 });
+
+import {EventEmitter} from 'node:events';
+import {trackResponse,pushKind,trafficRoute} from '../server-traffic.mjs';
+test('server traffic counts authenticated transport completions once, regardless of records and retries',async()=>{
+ let saved;
+ const meter=dailyUsage({query:async(sql,args)=>{
+   if(sql.startsWith('INSERT'))saved=JSON.parse(args[4]);
+   if(sql.startsWith('WITH'))return {rows:[{buckets:[saved]}]};
+ }},'w');
+ function call(path,method,status,changes){
+   const res=new EventEmitter();
+   trackResponse(res,'/api/v1/'+path,method,meter.recordTraffic);
+   if(changes)res.syncPushKind=pushKind(changes);
+   res.statusCode=status;
+   res.writableFinished=!!status;
+   if(status)res.emit('finish');
+   res.emit('close');
+ }
+ call('admin/daily-usage','GET',200);
+ call('health','GET',200);
+ call('push','POST',200,[{value:{}},{value:{}}]);
+ call('push','POST',409,[{value:{}}]);
+ call('push','POST',200,[{value:null},{value:{}}]);
+ call('push','POST',200,[{value:null}]);
+ call('pos/held/private-id','DELETE',200);
+ call('records/resolve','POST',200);
+ call('head','GET',0);
+ call('push/chunks','POST',200);
+ const [d]=(await meter.report()).days;
+ assert.equal(d.traffic.reduce((n,b)=>n+b.success,0),6);
+ assert.equal(d.traffic.reduce((n,b)=>n+b.failed,0),2);
+ assert.equal(saved.traffic['write:push'].success,1);
+ assert.equal(saved.traffic['mixed:push'].success,1);
+ assert.equal(saved.traffic['remove:push'].success,1);
+ assert.equal(saved.traffic['read:resolve'].success,1);
+ assert.equal(JSON.stringify(saved).includes('private-id'),false);
+ assert.deepEqual(trafficRoute('/api/v1/invoices/delete','POST'),['remove','invoices/delete']);
+ assert.equal(d.estimate,null);
+});

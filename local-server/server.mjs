@@ -12,6 +12,7 @@ import {reverseStandaloneVoucher} from './standalone-voucher-reversal.mjs';
 import {applyWorkshopAdvanceToInvoice} from './workshop-advance-application-service.mjs';
 import {readCentralFinancialReadiness} from './central-financial-readiness.mjs';
 import {readManualJournalLedgerReadiness} from './manual-journal-ledger-readiness.mjs';
+import {pushKind,trackResponse} from './server-traffic.mjs';
 import {dailyUsage} from './daily-usage.mjs';
 import {sendSyncTransportJson as sendTransport} from './optional-sync-json-gzip.mjs';
 import {ensurePermanentCashParties} from './permanent-cash-parties.mjs';
@@ -455,6 +456,7 @@ const srv=http.createServer(async(req,res)=>{
     if(STRICT_AUTH&&!user)return json(res,401,{code:'LOGIN_REQUIRED'},cors);
     const access=STRICT_AUTH?await resolveAccess(pool,workspace,user,ADMIN_USER_ID):null;
     if(!STRICT_AUTH&&!safeEq(bearer,TOKEN))return json(res,401,{code:'UNAUTHORIZED'},cors);
+    trackResponse(res,url.pathname,req.method,usage.recordTraffic);
     if(url.pathname.startsWith('/api/v1/barcode-bridge/owner/')){
       if(!STRICT_AUTH||!access?.can('view_pos')||!access?.can('add'))
         throw new InputError('BARCODE_OWNER_PERMISSION_DENIED',403);
@@ -1101,6 +1103,7 @@ const srv=http.createServer(async(req,res)=>{
       const manifest=await parseBody(req,1024);
       const receipt=await commitSyncParts(pool,workspace,user.id,manifest,
         async(command)=>{
+          res.syncPushKind=pushKind(command?.changes);
           if(command?.changes?.some(change=>change?.entity==='users'||change?.entity==='roles'))
             throw new InputError('AUTH_ADMIN_WRITE_REQUIRES_SECURE_API',403);
           await authorizeCommand(pool,workspace,access,command);
@@ -1112,6 +1115,7 @@ const srv=http.createServer(async(req,res)=>{
     }
     if(req.method==='POST' && url.pathname==='/api/v1/push'){
       const command=await parseBody(req,6_000_000);
+      res.syncPushKind=pushKind(command?.changes);
       if(STRICT_AUTH){
         if(command?.changes?.some(change=>change?.entity==='users'||
            change?.entity==='roles')){

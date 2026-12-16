@@ -224,8 +224,12 @@ export class LocalHttpSyncTransport implements SyncTransport {
     });
   }
   async push(cmd:SyncCommand):Promise<CommitReceipt>{
+    // Capabilities share one authenticated response inside this push only.
+    type Capabilities={productionCostPostingVersion?:number;posTenderCurrencyVersion?:number;invoiceInitialPostingVersion?:number};
+    let probe:Promise<Capabilities>|undefined;
+    const capabilities=()=>probe??=this.request<Capabilities>('head?workspace='+encodeURIComponent(this.workspaceId));
     if(cmd.changes.some(c=>c.value&&((c.entity==='inventory'&&Array.isArray(c.value.productionCostVersions)&&c.value.productionCostVersions.length>0)||(c.entity==='invoices'&&c.value.productionCostBasis)||(c.entity==='salesReturns'&&c.value.consumedProductionCost!==undefined)))){
-      const head=await this.request<{productionCostPostingVersion?:number}>('head?workspace='+encodeURIComponent(this.workspaceId));
+      const head=await capabilities();
       if(head.productionCostPostingVersion!==1)throw Error('PRODUCTION_POSTING_SERVER_UPDATE_REQUIRED: العملية محفوظة محليًا وتحتاج تحديث خادم المزامنة قبل الترحيل.');
     }
     // New tender currency metadata must never be committed by an older server
@@ -238,7 +242,7 @@ export class LocalHttpSyncTransport implements SyncTransport {
              (Number(v.cashPaidAmount||0)>0&&!!v.cashCurrency&&v.cashCurrency!==currency)||
              (Number(v.bankPaidAmount||0)>0&&!!v.bankCurrency&&v.bankCurrency!==currency);
     })){
-      const head=await this.request<{posTenderCurrencyVersion?:number}>('head?workspace='+encodeURIComponent(this.workspaceId));
+      const head=await capabilities();
       if(head.posTenderCurrencyVersion!==1)throw Error('POS_TENDER_CURRENCY_SERVER_UPDATE_REQUIRED: بقيت الفاتورة محفوظة محليًا، ويلزم تحديث الخادم قبل ترحيل دفعات العملات المختلفة.');
     }
 
@@ -250,8 +254,7 @@ export class LocalHttpSyncTransport implements SyncTransport {
       // One lightweight capability read is needed only for this rare transition.
       if(change?.entity==='invoices'&&change.value?.isAccountingPosted===false&&
          ['ready','delivered'].includes(String(change.value.workflowStatus||''))){
-        const head=await this.request<{invoiceInitialPostingVersion?:number}>(
-          'head?workspace='+encodeURIComponent(this.workspaceId));
+        const head=await capabilities();
         if(head.invoiceInitialPostingVersion!==1)
           throw new Error('INVOICE_INITIAL_POSTING_SERVER_UPDATE_REQUIRED: بقي طلب الاعتماد محفوظًا محليًا بنفس معرّفه. يلزم تحديث خادم PostgreSQL دون إنشاء فاتورة جديدة أو حذف الأمر المعلّق.');
       }
