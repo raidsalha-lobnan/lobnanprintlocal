@@ -1,4 +1,5 @@
 import type { BusinessSettings } from '../types';
+import {reportLetterheadCssVariables} from './reportPrintAppearance';
 
 /** Shared policy for every printable business report: official letterhead first,
  * otherwise the configured logo and real legal business details. */
@@ -20,8 +21,13 @@ export function renderBusinessReportHeader(settings: BusinessSettings): string {
   const officialLetterhead = safeImage(settings.headerImageUrl ||
     (settings as BusinessSettings & {letterheadUrl?: string}).letterheadUrl);
   if (officialLetterhead) {
-    return '<div class="business-letterhead"><img src="' + escapeAttr(officialLetterhead) +
-      '" alt="ترويسة ' + escapeAttr(business) + '"></div>';
+    const appearance=reportLetterheadCssVariables(settings);
+    // CSS variables are numeric and clamped, never arbitrary user CSS.
+    const style='--report-letterhead-height:'+appearance['--report-letterhead-height']+
+      ';--report-letterhead-gap:'+appearance['--report-letterhead-gap'];
+    return '<div class="business-letterhead" style="'+style+'"><img src="' +
+      escapeAttr(officialLetterhead) + '" alt="ترويسة ' + escapeAttr(business) +
+      '" style="height:var(--report-letterhead-height);max-height:var(--report-letterhead-height);object-fit:contain"></div>';
   }
   const logo = safeImage(settings.logoUrl);
   const addresses = listOf(settings.addresses,settings.address);
