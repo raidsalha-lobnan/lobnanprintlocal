@@ -6,6 +6,9 @@
  * grouped here without changing any totals, prices or ledger balances.
  */
 export async function paginateEmployeeStatementPrint(root: HTMLElement): Promise<number> {
+  // Landscape pages have a different physical height. Always paginate after
+  // the chosen A4 orientation is applied to the measured source document.
+  const paperHeightMm=root.dataset.reportOrientation==='landscape'?210:297;
   const doc = root.ownerDocument;
   const source = root.querySelector<HTMLTableElement>('table.report-table[data-employee-statement]');
   if (!source) return 0;
