@@ -416,10 +416,11 @@ export const SpecialInvoiceView: React.FC<SpecialInvoiceViewProps> = ({ onClose 
       </style>
       
       <div 
-        data-pdf-document data-print-flow-invoice={settings.printMargins?.invoices?'true':undefined} className="w-full h-full flex flex-col bg-slate-50 overflow-hidden special-invoice-print"
+        data-pdf-document data-print-flow-invoice={'true'} className="w-full h-full flex flex-col bg-slate-50 overflow-hidden special-invoice-print"
         dir="rtl"
       >
-      {settings.printMargins?.invoices&&<style>{flowMargins(settings.printMargins,'invoices','companyFlowInvoice')+
+      {<style>{flowMargins(settings.printMargins,'companyFlowInvoice')+
+        '@page companyFlowInvoice{size:A4 '+(settings.reportPaperOrientation==='landscape'?'landscape':'portrait')+'}'+
         '@media print{[data-print-flow-invoice="true"]{page:companyFlowInvoice!important}}'}</style>}
         {/* Header - No Print */}
         <div className="flex items-center justify-between bg-white p-4 shadow-sm border-b border-slate-200 no-print shrink-0 w-full">

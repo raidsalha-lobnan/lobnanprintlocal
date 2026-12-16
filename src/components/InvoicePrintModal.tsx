@@ -53,12 +53,13 @@ export const InvoicePrintModal: React.FC = () => {
   const [salesZoom, setSalesZoom] = useState(0); // 0 = fit entire page
   const [fittedZoom, setFittedZoom] = useState(100);
   const invoiceViewport = useRef<HTMLDivElement>(null);
-  const [salesOrientation, setSalesOrientation] = useState<'portrait' | 'landscape'>('portrait');
-  const [salesMargins, setSalesMargins] = useState<'normal' | 'compact'>('normal');
-  const invoiceLayout=settings.printMargins?.invoices && salesMargins==='normal' ? {
+  const [salesOrientation,setSalesOrientation]=useState<'portrait'|'landscape'>(settings.reportPaperOrientation==='landscape'?'landscape':'portrait');
+  useLayoutEffect(()=>setSalesOrientation(settings.reportPaperOrientation==='landscape'?'landscape':'portrait'),[settings.reportPaperOrientation,selectedInvoiceForPrint?.id]);
+  const salesMargins='normal' as const;
+  const invoiceLayout={
     'data-print-margins':'invoices',
-    style:marginVars(settings.printMargins,'invoices') as React.CSSProperties
-  }:{};
+    style:marginVars(settings.printMargins) as React.CSSProperties
+  };
   const [salesSettingsOpen, setSalesSettingsOpen] = useState(false);
   const [showQrAppendix,setShowQrAppendix]=useState(false);
   const [qrPublication,setQrPublication]=useState<null | {
@@ -523,7 +524,7 @@ export const InvoicePrintModal: React.FC = () => {
 
           <div className="flex items-center gap-2">
             {printFormat!=='thermal'&&qrParts.length>1&&<button type="button" className="border border-slate-300 rounded-md px-3 py-1 text-xs font-bold" onClick={()=>setShowQrAppendix(v=>!v)}>{showQrAppendix?'عرض الفاتورة':'عرض رموز QR'}</button>}
-            {printFormat!=='sales' && <ReportPdfButton filename={documentPdfFilename(inv.workflowStatus==='quotation'?'عرض سعر':'فاتورة مبيعات',visibleInvoiceNumber,formattedCustomerDisplayName,inv.date)} selector="[data-invoice-pdf]" scope="[data-invoice-pdf]" paper={printFormat==='a4-custom'?'a5':printFormat==='thermal'?'thermal':'a4'} compact={salesMargins==='compact'} />}
+            {printFormat!=='sales' && <ReportPdfButton filename={documentPdfFilename(inv.workflowStatus==='quotation'?'عرض سعر':'فاتورة مبيعات',visibleInvoiceNumber,formattedCustomerDisplayName,inv.date)} selector="[data-invoice-pdf]" scope="[data-invoice-pdf]" paper={printFormat==='a4-custom'?'a5':printFormat==='thermal'?'thermal':'a4'} compact={false} />}
             <button
               onClick={handlePrint}
               className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-xs transition-colors cursor-pointer"
@@ -572,11 +573,6 @@ export const InvoicePrintModal: React.FC = () => {
                   <option value="portrait">A4 عمودي</option><option value="landscape">A4 أفقي</option>
                 </select>
               </label>
-              <label>الهوامش
-                <select value={salesMargins} onChange={e => setSalesMargins(e.target.value as 'normal' | 'compact')}>
-                  <option value="normal">افتراضية</option><option value="compact">مضغوطة</option>
-                </select>
-              </label>
             </div>
           </section>
           <section className="invoice-sidebar-section invoice-sidebar-preview-tools">
@@ -605,7 +601,7 @@ export const InvoicePrintModal: React.FC = () => {
               {qrReady ? <ReportPdfButton filename={documentPdfFilename(inv.workflowStatus==='quotation'?'عرض سعر':'فاتورة مبيعات',visibleInvoiceNumber,formattedCustomerDisplayName,inv.date)}
                 selector="[data-invoice-pdf]" scope="[data-invoice-pdf]"
                 paper={printFormat==='thermal'?'thermal':printFormat==='a4-custom'?'a5':salesOrientation==='landscape'?'a4-landscape':'a4'}
-                compact={salesMargins==='compact'} className="invoice-sidebar-pdf print:hidden"/> :
+                compact={false} className="invoice-sidebar-pdf print:hidden"/> :
                 <button type="button" disabled aria-disabled="true" className="invoice-sidebar-pdf-pending"><FileDown size={17}/> حفظ PDF</button>}
               {printFormat === 'sales' && <button type="button" className="invoice-sidebar-csv" onClick={exportSalesCsv}><Download size={16}/> تصدير CSV</button>}
             </div>
@@ -621,7 +617,7 @@ export const InvoicePrintModal: React.FC = () => {
               <button type="button" onClick={handlePrint} className="sales-tool-primary" title="طباعة جميع الصفحات">
                 <Printer size={15} /> طباعة الآن
               </button>
-              <ReportPdfButton filename={documentPdfFilename(inv.workflowStatus==='quotation'?'عرض سعر':'فاتورة مبيعات',visibleInvoiceNumber,formattedCustomerDisplayName,inv.date)} selector="[data-invoice-pdf]" scope="[data-invoice-pdf]" paper={printFormat==='thermal'?'thermal':printFormat==='sales'&&salesOrientation==='landscape'?'a4-landscape':'a4'} compact={salesMargins==='compact'} />
+              <ReportPdfButton filename={documentPdfFilename(inv.workflowStatus==='quotation'?'عرض سعر':'فاتورة مبيعات',visibleInvoiceNumber,formattedCustomerDisplayName,inv.date)} selector="[data-invoice-pdf]" scope="[data-invoice-pdf]" paper={printFormat==='thermal'?'thermal':printFormat==='sales'&&salesOrientation==='landscape'?'a4-landscape':'a4'} compact={false} />
               <button type="button" onClick={exportSalesCsv} title="تصدير البنود بحسب ترتيب الكاشير">
                 <Download size={15} /> تصدير CSV
               </button>
@@ -654,13 +650,6 @@ export const InvoicePrintModal: React.FC = () => {
             </div>
             {salesSettingsOpen && (
               <div className="sales-invoice-toolbar-settings">
-                <label>هوامش الطباعة:
-                  <select value={salesMargins} onChange={event =>
-                    setSalesMargins(event.target.value as 'normal' | 'compact')}>
-                    <option value="normal">عادية</option>
-                    <option value="compact">ضيقة</option>
-                  </select>
-                </label>
                 <span>يحفظ زر PDF نسخة من المستند بنفس تنسيق الطباعة والهوامش والاتجاه.</span>
               </div>
             )}
@@ -680,14 +669,12 @@ export const InvoicePrintModal: React.FC = () => {
             className={'sales-pagination-probe print:hidden sales-invoice-'+salesOrientation}>
             <SalesInvoicePrintPage invoice={inv} items={rawItems} startIndex={0}
               pageIndex={1} pageCount={2} currency={inv.currencySymbol || settings.currency}
-              treasuries={treasuries} compact={salesMargins==='compact'} isDraft={isDraftPreview}
+              treasuries={treasuries} compact={false} isDraft={isDraftPreview}
               pageAmounts={calculateInvoicePrintPageAmounts(inv,[rawItems])[0]}/>
-            {settings.printMargins?.invoices&&salesMargins==='normal'&&(
             <SalesInvoicePrintPage invoice={inv} items={rawItems} startIndex={0}
               pageIndex={0} pageCount={2} currency={inv.currencySymbol || settings.currency}
-              treasuries={treasuries} compact={salesMargins==='compact'} isDraft={isDraftPreview}
+              treasuries={treasuries} compact={false} isDraft={isDraftPreview}
               pageAmounts={calculateInvoicePrintPageAmounts(inv,[rawItems])[0]}/>
-            )}
           </div>
         )}
         {/* Fit the current complete page, never scroll the print preview. */}
@@ -700,7 +687,7 @@ export const InvoicePrintModal: React.FC = () => {
                 className={'sales-invoice-print-wrap' + (index !== currentSalesPage ? ' sales-preview-page-hidden' : '')}>
                 <SalesInvoicePrintPage invoice={inv} items={chunk} startIndex={pageStarts[index]}
                   pageIndex={index} pageCount={totalPages} currency={inv.currencySymbol || settings.currency}
-                  treasuries={treasuries} compact={salesMargins === 'compact'} isDraft={isDraftPreview} qrParts={qrParts} customerDisplayName={formattedCustomerDisplayName} pageAmounts={printPageAmounts[index]} />
+                  treasuries={treasuries} compact={false} isDraft={isDraftPreview} qrParts={qrParts} customerDisplayName={formattedCustomerDisplayName} pageAmounts={printPageAmounts[index]} />
               </div>
             ))}
           </div>

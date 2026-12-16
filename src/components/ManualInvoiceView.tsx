@@ -264,8 +264,9 @@ export const ManualInvoiceView: React.FC = () => {
   };
 
   return (
-    <div data-pdf-document data-print-flow-invoice={settings.printMargins?.invoices?'true':undefined} className="w-full h-full flex flex-col print:p-0 print:m-0 print:w-full bg-slate-50 overflow-hidden">
-      {settings.printMargins?.invoices&&<style>{flowMargins(settings.printMargins,'invoices','companyFlowInvoice')+
+    <div data-pdf-document data-print-flow-invoice={'true'} className="w-full h-full flex flex-col print:p-0 print:m-0 print:w-full bg-slate-50 overflow-hidden">
+      {<style>{flowMargins(settings.printMargins,'companyFlowInvoice')+
+        '@page companyFlowInvoice{size:A4 '+(settings.reportPaperOrientation==='landscape'?'landscape':'portrait')+'}'+
         '@media print{[data-print-flow-invoice="true"]{page:companyFlowInvoice!important}}'}</style>}
       {/* Top Controls (Hidden on Print) */}
       <div className="flex items-center justify-between bg-white p-4 shadow-sm border-b border-slate-200 print:hidden shrink-0 w-full">

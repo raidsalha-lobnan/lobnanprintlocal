@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
- REPORT_PAPER_LABELS,applyReportDirections,reportOrientationChoice,
  resolveReportPrintAppearance,
  resolveReportPaperOrientation,
  reportPaperDimensions,
@@ -31,7 +30,7 @@ test('all reports share central synced official letterhead height and spacing',(
  assert.match(REPORT_LETTERHEAD_CSS,/--report-letterhead-height,44mm/);
 });
 
-test('report direction supports a global default and a different value for each separate report',()=>{
+test('one global orientation supersedes legacy overrides on every report',()=>{
  const settings={
   reportPaperOrientation:'portrait' as const,
   reportPaperOrientationOverrides:{
@@ -39,14 +38,14 @@ test('report direction supports a global default and a different value for each 
    inventory_report:'landscape' as const
   }
  };
- assert.equal(resolveReportPaperOrientation(settings,'inventory_report'),'landscape');
+ assert.equal(resolveReportPaperOrientation(settings,'inventory_report'),'portrait');
  assert.equal(resolveReportPaperOrientation(settings,'customer_statement'),'portrait');
  assert.equal(resolveReportPaperOrientation(settings,'receipt_vouchers'),'portrait');
  assert.deepEqual(reportPaperDimensions('landscape'),{widthMm:297,heightMm:210,usableHeightMm:194});
  assert.deepEqual(reportPaperDimensions('portrait'),{widthMm:210,heightMm:297,usableHeightMm:281});
- assert.match(reportPaperPageCss(settings,'inventory_report'),/@page\{size:A4 landscape;margin:0\}/);
+ assert.match(reportPaperPageCss({...settings,reportPaperOrientation:'landscape'},'inventory_report'),/@page\{size:A4 landscape;margin:0\}/);
  assert.match(reportPaperPageCss(settings,'customer_statement'),/@page\{size:A4 portrait;margin:0\}/);
- assert.match(reportPaperPageCss(settings,'inventory_report','9mm 7mm'),/margin:9mm 7mm/);
+ assert.match(reportPaperPageCss(settings,'inventory_report'),/margin:8mm 6mm 6mm 6mm/);
 });
 
 test('Reports Center uses one original PDF engine and repaginates after every orientation change',()=>{
@@ -55,7 +54,7 @@ test('Reports Center uses one original PDF engine and repaginates after every or
  const fallback=src('src/components/ReportsPreviewFirstStatement.tsx');
  const engine=src('src/utils/reportPdfEngine.ts');
  assert.match(view,/resolveReportPaperOrientation\(settings,activeReport\)/);
- assert.match(view,/setPrintChoices/);
+ assert.match(view,/setPrintChoice/);
  assert.doesNotMatch(view,/await updateSettings\(/);
  assert.match(view,/orientation=\{reportOrientation\}/);
  assert.match(view,/settings\.reportHeaderHeightMm,settings\.reportHeaderGapMm,reportOrientation/);
@@ -89,7 +88,9 @@ test('original detailed sales register adapts each actual sheet and pager with c
  const sale=src('src/utils/printDetailedSalesInvoiceRegister.ts');
  assert.match(sale,/reportPaperPageCss\(options\.settings,reportKey\)/);
  assert.match(sale,/width:var\(--report-paper-width,210mm\)/);
- assert.match(sale,/height:calc\(var\(--report-paper-height,297mm\) - 21mm\)/);
+ assert.match(sale,/padding:var\(--paper-first\)/);
+ assert.match(sale,/padding:var\(--paper-next\)/);
+ assert.doesNotMatch(sale,/7\.5mm 8mm|height:25mm/);
  assert.match(sale,/REPORT_LETTERHEAD_CSS/);
  assert.match(sale,/attachReportPdfAction\(popup,'#pages'\)/);
 });
@@ -101,7 +102,7 @@ test('standalone customer, receipt and supplier/employee registers use the same 
  const fn=src('src/utils/openReportPrintWindow.ts');
  assert.match(customers,/reportPaperPageCss\(settings\|\|\{\},'customer_period_register'/);
  assert.match(vouchers,/reportPaperPageCss\(options\.settings,'receipt_register'/);
- assert.match(directory,/reportPaperPageCss\(sheetSettings,reportKind,'9mm'\)/);
+ assert.match(directory,/reportPaperPageCss\(sheetSettings,reportKind\)/);
  for(const s of [customers,vouchers,directory]){
   assert.match(s,/REPORT_LETTERHEAD_CSS/);
   assert.match(s,/renderBusinessReportHeader/);
@@ -125,38 +126,33 @@ test('print settings save through verified local command path and are allowed in
  assert.match(patch,/'reportPaperOrientationOverrides'/);
 });
 
-test('each report can inherit again without losing another synced direction',()=>{
- const settings={reportPaperOrientationOverrides:{receipt_register:'portrait' as const,other:'landscape' as const}};
- const changes=applyReportDirections(settings,{receipt_register:'default',sales_invoice_register:'landscape'});
- assert.deepEqual(changes,{other:'landscape',sales_invoice_register:'landscape'});
- assert.equal(reportOrientationChoice(settings,'receipt_register'),'portrait');
- for(const reportPaperOrientation of ['portrait','landscape'] as const){
-  const next={reportPaperOrientation,reportPaperOrientationOverrides:changes};
-  assert.equal(reportOrientationChoice(next,'receipt_register'),'default');
-  assert.equal(resolveReportPaperOrientation(next,'receipt_register'),reportPaperOrientation);
-  assert.equal(resolveReportPaperOrientation(next,'sales_invoice_register'),'landscape');
- }
- const view=src('src/components/ReportsView.tsx').split('export type ReportType =')[1].split(';')[0];
- for(const [,id] of view.matchAll(/'([a-z_]+)'/g))assert.ok(Object.hasOwn(REPORT_PAPER_LABELS,id),id);
-});
-
-import {readMargins,flowMargins,marginVars,defaultMargins} from '../src/utils/printMargins';
+import {readMargins,flowMargins,marginVars,defaultMargins,sharedMargins} from '../src/utils/printMargins';
 import {pdfDownloadName} from '../src/utils/reportPdfEngine';
 
-test('separate first and continuation margins are validated and scoped to one family',()=>{
- const margins={registers:{
-  first:{top:12,right:15,bottom:7,left:5},next:{top:23,right:12,bottom:8,left:18}
- }};
- assert.equal(flowMargins(margins,'registers'),'@page {margin:23mm 12mm 8mm 18mm}@page :first{margin:12mm 15mm 7mm 5mm}');
- assert.equal(flowMargins(margins,'invoices'),'');
- assert.deepEqual(marginVars(margins,'reports'),{});
- assert.deepEqual(readMargins(undefined,'reports','next'),defaultMargins.reports.next);
- assert.deepEqual(readMargins({invoices:{...margins.registers,first:{top:-5,right:99,bottom:NaN,left:1.29}}},'invoices','first'),
-  {top:0,right:30,bottom:10,left:1.3});
- const css=reportPaperPageCss({printMargins:margins},'sales_invoice_register');
- assert.match(css,/--paper-first:12mm 15mm 7mm 5mm/);
- assert.doesNotMatch(css,/@page :first/);
- assert.match(reportPaperPageCss({printMargins:margins},'receipt_register'),/@page :first/);
+test('a single editor saves one margin pair without any family or report selector',()=>{
+ const editor=src('src/components/common/PrintMarginEditor.tsx');
+ const settings=src('src/components/SettingsView.tsx');
+ assert.doesNotMatch(editor,/<select|setFamily/);
+ assert.doesNotMatch(settings,/directionEdits|REPORT_PAPER_LABELS/);
+ assert.match(settings,/sharedMargins\(marginEdits\?\?settings.printMargins\)/);
+ assert.match(settings,/reportPaperOrientationOverrides:\{\}/);
+});
+test('all output paths prefer the same margins even on a device with conflicting old profiles',()=>{
+ const reports={first:{top:12,right:15,bottom:7,left:5},next:{top:23,right:12,bottom:8,left:18}};
+ const margins={reports,registers:defaultMargins,invoices:defaultMargins,vouchers:defaultMargins};
+ assert.deepEqual(sharedMargins(margins),{reports});
+ assert.deepEqual(sharedMargins({registers:reports}),{reports});
+ assert.deepEqual(sharedMargins(undefined),{reports:defaultMargins});
+ assert.equal(flowMargins(margins),'@page {margin:23mm 12mm 8mm 18mm}@page :first{margin:12mm 15mm 7mm 5mm}');
+ assert.equal(marginVars(margins)['--paper-first'],'12mm 15mm 7mm 5mm');
+ assert.deepEqual(readMargins({reports:{...reports,first:{top:-5,right:99,bottom:NaN,left:1.29}}},'first'),
+  {top:0,right:30,bottom:6,left:1.3});
+ for(const key of ['sales_invoice_register','quotation_register','receipt_register','supplier_period_directory','customer_period_register','employee_period_directory']){
+  const css=reportPaperPageCss({printMargins:margins},key);
+  assert.match(css,/--paper-first:12mm 15mm 7mm 5mm/);
+  assert.match(css,/--paper-next:23mm 12mm 8mm 18mm/);
+  assert.equal(css.includes('@page :first'),!['sales_invoice_register','quotation_register'].includes(key));
+ }
 });
 
 test('print direction changes are local and the common downloader preserves one PDF suffix',()=>{

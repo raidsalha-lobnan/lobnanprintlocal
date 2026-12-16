@@ -134,13 +134,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
   const registerVouchers=React.useMemo(()=>independentVouchers(rawVouchers,expenses,payrollSheets),[rawVouchers,expenses,payrollSheets]);
   const invoices=React.useMemo(()=>allInvoices.filter(inv=>inv.workflowStatus!=='quotation'),[allInvoices]);
   const [activeReport, setActiveReport] = useState<ReportType>(initialReport || 'customer_statement');
-  const [printChoices,setPrintChoices]=useState<Record<string,ReportOrientationChoice>>({});
-  const currentChoice=printChoices[activeReport]||'default';
+  const [currentChoice,setPrintChoice]=useState<ReportOrientationChoice>('default');
+  React.useLayoutEffect(()=>setPrintChoice('default'),[activeReport,settings.reportPaperOrientation]);
   const reportOrientation=currentChoice==='default'?resolveReportPaperOrientation(settings,activeReport):currentChoice;
   const reportLayout={
     'data-report-orientation':reportOrientation,
-    'data-print-margins':settings.printMargins?.reports?'reports':undefined,
-    style:marginVars(settings.printMargins,'reports') as React.CSSProperties,
+    'data-print-margins':'reports',
+    style:marginVars(settings.printMargins) as React.CSSProperties,
   };
   const reportsConsoleRef = useRef<HTMLDivElement>(null);
   const { sidebarRef, sidebarContentRef } = useReportsSidebarFit();
@@ -358,7 +358,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     settings.businessNameEn,settings.activityType,settings.phone,settings.phones,settings.address,settings.addresses,
     settings.showTaxNumberInPrints,settings.taxNumber,settings.showCrNumberInPrints,settings.crNumber,
     settings.logoUrl,settings.stampUrl,settings.signatureUrl,
-    settings.printMargins?.reports,settings.reportHeaderHeightMm,settings.reportHeaderGapMm,reportOrientation
+    settings.printMargins,settings.reportHeaderHeightMm,settings.reportHeaderGapMm,reportOrientation
   ]);
   const exactPdfRef = useRef<{key:string;source:Uint8Array|HTMLElement}|null>(null);
   const [exactPdfReadyKey,setExactPdfReadyKey] = useState('');
@@ -1179,7 +1179,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
           <label className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2 py-2 text-xs font-semibold text-slate-800">
             الاتجاه لهذه الطباعة
             <select value={currentChoice}
-              onChange={e=>setPrintChoices({...printChoices,[activeReport]:e.target.value as ReportOrientationChoice})}
+              onChange={e=>setPrintChoice(e.target.value as ReportOrientationChoice)}
               aria-label="الاتجاه لهذه الطباعة"
               className="rounded border border-slate-300 bg-white px-3 py-1.5 font-bold">
               <option value="default">الافتراضي ({resolveReportPaperOrientation(settings,activeReport)==='landscape'?'عرضي':'طولي'})</option>

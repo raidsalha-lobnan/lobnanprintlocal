@@ -810,8 +810,9 @@ export const SalesReturnPrintModal:React.FC=()=>{
  const selectedSalesReturnForPrint=salesReturns.find(r=>r.id===selection?.id)||selection;
  if(!selectedSalesReturnForPrint)return null;
  const pending=selectedSalesReturnForPrint.returnNumber.startsWith('TEMP-');
- return (<div data-pdf-document data-print-flow-invoice={settings.printMargins?.invoices?'true':undefined} className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto print:p-0 print:bg-white print:static print:h-auto">
-      {settings.printMargins?.invoices&&<style>{flowMargins(settings.printMargins,'invoices','companyFlowInvoice')+
+ return (<div data-pdf-document data-print-flow-invoice={'true'} className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto print:p-0 print:bg-white print:static print:h-auto">
+      {<style>{flowMargins(settings.printMargins,'companyFlowInvoice')+
+        '@page companyFlowInvoice{size:A4 '+(settings.reportPaperOrientation==='landscape'?'landscape':'portrait')+'}'+
         '@media print{[data-print-flow-invoice="true"]{page:companyFlowInvoice!important}}'}</style>}
           <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col max-h-[92vh] print:max-h-none print:shadow-none print:border-none print:w-full">
             {/* Controls Bar (hidden during print) */}
