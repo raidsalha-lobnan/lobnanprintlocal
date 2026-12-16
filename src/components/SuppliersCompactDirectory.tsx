@@ -45,7 +45,7 @@ export const SuppliersCompactDirectory:React.FC<Props>=({
    totals.payments,totals.returns,totals.adjustments,totals.closing]);
   printDirectoryPeriodReport('كشف حركة وأرصدة الموردين',settings.businessName||'مطبعة لبنان',
    filter,columns,body,settings.currency,
-   'الرصيد الموجب = مبلغ مستحق للمورد، والسالب = دفعات مقدمة أو مبلغ مستحق لنا. رصيد آخر الفترة = رصيد أول الفترة + مشتريات الفترة − المدفوعات − المرتجعات ± التسويات. جميع القيم مستمدة من كشف حساب المورد في البرنامج.');
+   'الرصيد الموجب = مبلغ مستحق للمورد، والسالب = دفعات مقدمة أو مبلغ مستحق لنا. رصيد آخر الفترة = رصيد أول الفترة + مشتريات الفترة − المدفوعات − المرتجعات ± التسويات. جميع القيم مستمدة من كشف حساب المورد في البرنامج.',settings);
  };
  const exportCsv=()=>{
   if(invalid)return;
