@@ -1,5 +1,5 @@
 import type { BusinessSettings } from '../types';
-import {reportLetterheadCssVariables} from './reportPrintAppearance';
+import {OFFICIAL_REPORT_STAMP_SIZE_CM,reportLetterheadCssVariables} from './reportPrintAppearance';
 
 /** Shared policy for every printable business report: official letterhead first,
  * otherwise the configured logo and real legal business details. */
@@ -49,4 +49,16 @@ export function renderBusinessReportHeader(settings: BusinessSettings): string {
     (clean(settings.businessNameEn) ? '<small dir="ltr">' + escapeAttr(settings.businessNameEn) + '</small>' : '') +
     (clean(settings.activityType) ? '<small>' + escapeAttr(settings.activityType) + '</small>' : '') +
     '</div><div class="business-contact">' + contact + legal + '</div></div>';
+}
+
+/** One final, indivisible approval block. Never insert a placeholder seal. */
+export function renderReportApproval(settings?:BusinessSettings):string {
+  const stamp=safeImage(settings?.stampUrl);
+  const signature=safeImage(settings?.signatureUrl);
+  if(!stamp&&!signature)return '';
+  const size=OFFICIAL_REPORT_STAMP_SIZE_CM+'cm';
+  return '<div data-report-signatures style="display:flex;justify-content:flex-end;align-items:center;gap:5mm;padding-top:3mm;break-inside:avoid;page-break-inside:avoid">'+
+    (signature?'<img alt="التوقيع" style="width:36mm;height:16mm;object-fit:contain" src="'+escapeAttr(signature)+'">':'')+
+    (stamp?'<img alt="الختم" style="width:'+size+';height:'+size+';object-fit:contain" src="'+escapeAttr(stamp)+'">':'')+
+    '</div>';
 }

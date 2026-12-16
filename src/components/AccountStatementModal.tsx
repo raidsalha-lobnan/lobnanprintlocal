@@ -1,3 +1,5 @@
+import {marginVars} from '../utils/printMargins';
+import {resolveReportPaperOrientation,type ReportOrientationChoice} from '../utils/reportPrintAppearance';
 import {saveReportPdf,requirePdfRoot,printReportSurface} from '../utils/reportPdfEngine';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {accountStatementPdfFilename} from '../utils/accountStatementPdf';
@@ -49,7 +51,7 @@ import { AutocompleteCombobox, ComboboxOption } from './common/AutocompleteCombo
 import {initialStatementPartyKind, matchesStatementPartyKind, type StatementPartyKind} from '../utils/statementPartySelection';
 import { Search } from 'lucide-react';
 
-const LegacyStatementPreview:React.FC<{toolbarId?:string;reportKey:string;children:React.ReactNode;onReady?:(key:string,root:HTMLElement)=>void;onFailure?:(key:string,reason:string)=>void}> = ({toolbarId,reportKey,children}) => <ReportsLivePreview toolbarId={toolbarId} reportKey={reportKey}>{children}</ReportsLivePreview>;
+const LegacyStatementPreview:React.FC<{toolbarId?:string;orientation?:'portrait'|'landscape';reportKey:string;children:React.ReactNode;onReady?:(key:string,root:HTMLElement)=>void;onFailure?:(key:string,reason:string)=>void}> = ({toolbarId,reportKey,children}) => <ReportsLivePreview toolbarId={toolbarId} reportKey={reportKey}>{children}</ReportsLivePreview>;
 
 const parseThumbnails = (val?: string): string[] => {
   if (!val) return [];
@@ -242,7 +244,11 @@ export const AccountStatementModal: React.FC = () => {
   const [previewReadyKey,setPreviewReadyKey]=useState('');
   const [legacyPreviewKey,setLegacyPreviewKey]=useState('');
   const previewRoot=useRef<{key:string;root:HTMLElement}|null>(null);
-  const reportPreviewKey=JSON.stringify([statementMode,partyKind,currentParty?.id,currentEmployee?.id,fromDate,toDate,filterType,showItemDetails,showImageThumbnailsInStatement]);
+  const [printChoice,setPrintChoice]=useState<ReportOrientationChoice>('default');
+  const statementKey=statementMode==='employee'?'employee_statement':partyKind==='customer'?'customer_statement':'supplier_statement';
+  const orientation=printChoice==='default'?resolveReportPaperOrientation(settings,statementKey):printChoice;
+  useEffect(()=>setPrintChoice('default'),[statementKey,selectedPartyForStatement?.id,selectedEmployeeForStatement?.id]);
+  const reportPreviewKey=JSON.stringify([orientation,settings.printMargins?.reports,settings.reportHeaderHeightMm,settings.reportHeaderGapMm,settings.headerImageUrl,settings.signatureUrl,settings.stampUrl,statementMode,partyKind,currentParty?.id,currentEmployee?.id,fromDate,toDate,filterType,showItemDetails,showImageThumbnailsInStatement]);
   const isOpen = Boolean(selectedPartyForStatement || selectedEmployeeForStatement);
   // Reset the default period on each fresh opening, not while the user edits it.
   useEffect(() => {
@@ -416,6 +422,11 @@ export const AccountStatementModal: React.FC = () => {
               <span>تصدير CSV</span>
             </button>
 
+            <select aria-label="الاتجاه لهذه الطباعة" value={printChoice} className="rounded bg-white p-1 text-slate-900"
+              onChange={e=>setPrintChoice(e.target.value as ReportOrientationChoice)}>
+              <option value="default">الاتجاه الافتراضي</option>
+              <option value="portrait">طولي A4</option><option value="landscape">عرضي A4</option>
+            </select>
             <button
               type="button"
               onClick={() => {void handleSavePdf();}}
@@ -697,8 +708,9 @@ export const AccountStatementModal: React.FC = () => {
         {/* The shared physical HTML document is the only normal output source. */}
         <div className="statement-preview-viewport">
           {legacyPreviewKey===reportPreviewKey&&<p role="status" className="print:hidden text-[10px] text-amber-800 px-2 py-1 bg-amber-50">هذا الكشف يحتوي على تفاصيل لا يمكن احتواؤها في صفحة واحدة؛ فُعّلت المعاينة الاحتياطية لتجنب قص البنود.</p>}
-          <StatementPreviewRenderer toolbarId="statement-pager-toolbar" reportKey={reportPreviewKey} onReady={onPreviewReady} onFailure={onPreviewFailure}>
-          <div className="space-y-4 print:p-0 print:overflow-visible report-a4-container">
+          <StatementPreviewRenderer toolbarId="statement-pager-toolbar" orientation={orientation} reportKey={reportPreviewKey} onReady={onPreviewReady} onFailure={onPreviewFailure}>
+          <div data-report-orientation={orientation} data-print-margins={settings.printMargins?.reports?'reports':undefined}
+            style={marginVars(settings.printMargins,'reports') as React.CSSProperties} className="space-y-4 print:p-0 print:overflow-visible report-a4-container">
           
           {/* ========================================================= */}
           {/* SECTION 1: PARTY FINANCIAL STATEMENT (CUSTOMER / SUPPLIER)*/}

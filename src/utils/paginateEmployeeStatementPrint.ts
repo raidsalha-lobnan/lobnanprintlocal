@@ -9,6 +9,11 @@ export async function paginateEmployeeStatementPrint(root: HTMLElement): Promise
   // Landscape pages have a different physical height. Always paginate after
   // the chosen A4 orientation is applied to the measured source document.
   const paperHeightMm=root.dataset.reportOrientation==='landscape'?210:297;
+  // This function is also serialized into the standalone print runtime.
+  const pageLimit=(page:HTMLElement)=>{
+    const css=root.ownerDocument.defaultView!.getComputedStyle(page);
+    return (paperHeightMm-.4)*96/25.4-parseFloat(css.paddingTop)-parseFloat(css.paddingBottom);
+  };
   const doc = root.ownerDocument;
   const source = root.querySelector<HTMLTableElement>('table.report-table[data-employee-statement]');
   if (!source) return 0;
@@ -57,9 +62,9 @@ export async function paginateEmployeeStatementPrint(root: HTMLElement): Promise
   root.replaceChildren();
   root.classList.add('report-generic-paged');
   const pages: Array<{ page: HTMLElement; body: HTMLElement; table: HTMLTableElement; hasEntries: boolean }> = [];
-  const mm = 96 / 25.4;
+
   const fit = (target: typeof pages[number]) => {
-    const available = (paperHeightMm - (pages.indexOf(target) === 0 ? 0 : 8) - 16) * mm;
+    const available = pageLimit(target.page);
     return target.body.getBoundingClientRect().height <= available + 0.35;
   };
   // A final-sheet totals/signatures section is not another ledger table.

@@ -1,3 +1,4 @@
+import {marginVars} from '../utils/printMargins';
 import {expenseCategories} from '../utils/expenseForm';
 import {expensesForReport} from '../utils/operationalReportData';
 import {displayVoucherNumber} from '../utils/voucherNumbering';
@@ -50,7 +51,7 @@ import { Party } from '../types';
 import { generateAccountStatement, generateEmployeeStatement, StatementRow } from '../utils/statementGenerator';
 import { tafqeetArabic } from '../utils/tafqeet';
 import { PrintHeader } from './common/PrintHeader';
-import {resolveReportPaperOrientation,type ReportPaperOrientation} from '../utils/reportPrintAppearance';
+import {resolveReportPaperOrientation,type ReportOrientationChoice} from '../utils/reportPrintAppearance';
 import { UnifiedPartyStatementDocument } from './UnifiedPartyStatementDocument';
 import { UnifiedEmployeeStatementDocument } from './UnifiedEmployeeStatementDocument';
 import { OfficialStamp } from './common/OfficialStamp';
@@ -126,28 +127,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     employeeDeductions,
     employeeIncentives,
     debtClearings,
-    reconcilePartyOpenings,currentUser,roles,updateSettings
+    reconcilePartyOpenings,currentUser,roles
   } = useAccounting();
 
   const vouchers=React.useMemo(()=>businessVouchers(rawVouchers,expenses,payrollSheets),[rawVouchers,expenses,payrollSheets]);
   const registerVouchers=React.useMemo(()=>independentVouchers(rawVouchers,expenses,payrollSheets),[rawVouchers,expenses,payrollSheets]);
   const invoices=React.useMemo(()=>allInvoices.filter(inv=>inv.workflowStatus!=='quotation'),[allInvoices]);
   const [activeReport, setActiveReport] = useState<ReportType>(initialReport || 'customer_statement');
-  const reportOrientation=resolveReportPaperOrientation(settings,activeReport);
-  const [changingReportOrientation,setChangingReportOrientation]=useState(false);
-  const chooseReportOrientation=async(next:ReportPaperOrientation)=>{
-    if(changingReportOrientation)return;
-    setChangingReportOrientation(true);
-    try {
-      const accepted=await updateSettings({
-        reportPaperOrientationOverrides:{
-          ...(settings.reportPaperOrientationOverrides||{}),[activeReport]:next,
-        }
-      });
-      if(!accepted)window.alert('لم يُحفظ اتجاه الورق في طابور الإعدادات. أعد المحاولة دون مسح البيانات.');
-    }catch{
-      window.alert('تعذر حفظ اتجاه الورق. لم تتغير العمليات أو الأرصدة.');
-    }finally{setChangingReportOrientation(false);}
+  const [printChoices,setPrintChoices]=useState<Record<string,ReportOrientationChoice>>({});
+  const currentChoice=printChoices[activeReport]||'default';
+  const reportOrientation=currentChoice==='default'?resolveReportPaperOrientation(settings,activeReport):currentChoice;
+  const reportLayout={
+    'data-report-orientation':reportOrientation,
+    'data-print-margins':settings.printMargins?.reports?'reports':undefined,
+    style:marginVars(settings.printMargins,'reports') as React.CSSProperties,
   };
   const reportsConsoleRef = useRef<HTMLDivElement>(null);
   const { sidebarRef, sidebarContentRef } = useReportsSidebarFit();
@@ -362,8 +355,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
     showStatementItemDetails,showStatementImageThumbnails,
     reportDataSignature,
     settings.businessName,settings.currency,settings.headerImageUrl,
+    settings.businessNameEn,settings.activityType,settings.phone,settings.phones,settings.address,settings.addresses,
+    settings.showTaxNumberInPrints,settings.taxNumber,settings.showCrNumberInPrints,settings.crNumber,
     settings.logoUrl,settings.stampUrl,settings.signatureUrl,
-    settings.reportHeaderHeightMm,settings.reportHeaderGapMm,reportOrientation
+    settings.printMargins?.reports,settings.reportHeaderHeightMm,settings.reportHeaderGapMm,reportOrientation
   ]);
   const exactPdfRef = useRef<{key:string;source:Uint8Array|HTMLElement}|null>(null);
   const [exactPdfReadyKey,setExactPdfReadyKey] = useState('');
@@ -1182,11 +1177,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
           </button>
           </div>
           <label className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2 py-2 text-xs font-semibold text-slate-800">
-            اتجاه الورق لهذا الكشف
-            <select value={reportOrientation} disabled={changingReportOrientation}
-              onChange={e=>void chooseReportOrientation(e.target.value as ReportPaperOrientation)}
-              aria-label="اتجاه الورق لهذا الكشف"
+            الاتجاه لهذه الطباعة
+            <select value={currentChoice}
+              onChange={e=>setPrintChoices({...printChoices,[activeReport]:e.target.value as ReportOrientationChoice})}
+              aria-label="الاتجاه لهذه الطباعة"
               className="rounded border border-slate-300 bg-white px-3 py-1.5 font-bold">
+              <option value="default">الافتراضي ({resolveReportPaperOrientation(settings,activeReport)==='landscape'?'عرضي':'طولي'})</option>
               <option value="portrait">طولي A4</option>
               <option value="landscape">عرضي A4</option>
             </select>
@@ -1521,7 +1517,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       {/* 1. كشف حساب تفصيلي عميل */}
       {/* ========================================================================= */}
       {activeReport === 'customer_statement' && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-6 space-y-3 print:p-0 print:border-0 print:shadow-none report-a4-container">
+        <div {...reportLayout} className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-6 space-y-3 print:p-0 print:border-0 print:shadow-none report-a4-container">
           {customerStatementData.statement ? (
             <UnifiedPartyStatementDocument
               partyStatement={customerStatementData.statement}
@@ -1544,7 +1540,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       {/* 2. كشف حساب الأصناف للعميل (تجميع الأصناف المتشابهة للفترة) */}
       {/* ========================================================================= */}
       {activeReport === 'customer_items' && (
-        <div className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
+        <div {...reportLayout} className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
           <PrintHeader
             title="كشف مبيعات الأصناف التراكمي للعميل"
             subtitle={customerItemsData.party ? `العميل: ${customerItemsData.party.name}` : undefined}
@@ -1640,7 +1636,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       {/* 3. كشف حساب تفصيلي مورد */}
       {/* ========================================================================= */}
       {activeReport === 'supplier_statement' && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-6 space-y-3 print:p-0 print:border-0 print:shadow-none report-a4-container">
+        <div {...reportLayout} className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-6 space-y-3 print:p-0 print:border-0 print:shadow-none report-a4-container">
           {supplierStatementData.statement ? (
             <UnifiedPartyStatementDocument
               partyStatement={supplierStatementData.statement}
@@ -1663,7 +1659,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       {/* 4. كشف حساب الأصناف للمورد (تجميع الأصناف المتشابهة للفترة) */}
       {/* ========================================================================= */}
       {activeReport === 'supplier_items' && (
-        <div className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
+        <div {...reportLayout} className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
           <PrintHeader
             title="كشف الخامات والمشتريات التراكمي للمورد"
             subtitle={supplierItemsData.party ? `المورد: ${supplierItemsData.party.name}` : undefined}
@@ -1753,7 +1749,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       {/* 5. كشف تفصيلي سندات القبض */}
       {/* ========================================================================= */}
       {activeReport === 'receipt_vouchers' && (
-        <div className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
+        <div {...reportLayout} className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
           <PrintHeader
             title="تقرير وكشف سندات القبض"
             subtitle="سجل المبالغ المقبوضة والتحصيلات المالية"
@@ -1834,7 +1830,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       {/* 6. كشف تفصيلي سندات الصرف */}
       {/* ========================================================================= */}
       {activeReport === 'payment_vouchers' && (
-        <div className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
+        <div {...reportLayout} className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
           <PrintHeader
             title="تقرير وكشف سندات الصرف"
             subtitle="سجل المدفوعات والمنصرفات والمسددات"
@@ -1915,7 +1911,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       {/* 7. كشف حساب تفصيلي موظف */}
       {/* ========================================================================= */}
       {activeReport === 'employee_statement' && (
-        <div className="report-a4-container bg-white p-4 sm:p-6 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
+        <div {...reportLayout} className="report-a4-container bg-white p-4 sm:p-6 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
           {employeeStatementData.statement ? (
             <UnifiedEmployeeStatementDocument
               statement={employeeStatementData.statement}
@@ -1936,7 +1932,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       {/* 8. كشف مسيرات الرواتب */}
       {/* ========================================================================= */}
       {activeReport === 'payroll_sheets' && (
-        <div className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
+        <div {...reportLayout} className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
           <PrintHeader
             title="كشف مسيرات الرواتب الشهرية"
             subtitle="ملخص الرواتب والبدلات والاستقطاعات المعتمدة"
@@ -2014,7 +2010,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       {/* 9. كشف تفصيلي للصناديق */}
       {/* ========================================================================= */}
       {activeReport === 'treasuries_movement' && (
-        <div className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
+        <div {...reportLayout} className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
           <PrintHeader
             title="كشف حركات الصناديق والحسابات البنكية"
             subtitle="سجل التدفقات النقدية والمقبوضات والمنصرفات"
@@ -2145,11 +2141,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       {/* FINANCIAL STATEMENTS: Income Statement */}
       {/* ========================================================================= */}
       {(['purchases_report','inventory_report','expenses_report'] as const).includes(activeReport as any) && (
-        <OperationalReportDocument kind={activeReport as 'purchases_report'|'inventory_report'|'expenses_report'}
+        <OperationalReportDocument layout={reportLayout} kind={activeReport as 'purchases_report'|'inventory_report'|'expenses_report'}
           fromDate={fromDate} toDate={toDate} filteredExpenseRows={activeReport==='expenses_report'?filteredExpenseRows:undefined} filterLabel={activeReport==='expenses_report'?[expenseCategory==='all'?'كل المصروفات':expenseCategories[expenseCategory as keyof typeof expenseCategories]?.label,expenseQuery?'بحث: '+expenseQuery:''].filter(Boolean).join(' | '):undefined}/>
       )}
       {activeReport === 'income' && (
-        <div className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
+        <div {...reportLayout} className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
           <PrintHeader
             title="قائمة الدخل والأرباح والخسائر"
             subtitle={`للفترة المنتهية في ${new Date().toLocaleDateString('ar-SA')}`}
@@ -2207,7 +2203,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       {/* FINANCIAL STATEMENTS: Balance Sheet */}
       {/* ========================================================================= */}
       {activeReport === 'balance_sheet' && (
-        <div className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
+        <div {...reportLayout} className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
           {roles.find(r=>r.id===currentUser.roleId)?.code==='SYS_ADMIN'&&<div className="print:hidden"><button type="button" className="border rounded p-2 text-xs font-bold text-blue-700" onClick={()=>void reconcilePartyOpenings().catch(e=>alert(String(e.message||e)))}>مطابقة وترحيل الأرصدة الافتتاحية للذمم</button></div>}
           <PrintHeader
             title="الميزانية العمومية والمركز المالي"
@@ -2254,7 +2250,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ initialReport, exportS
       {/* FINANCIAL STATEMENTS: VAT Return */}
       {/* ========================================================================= */}
       {activeReport === 'vat' && (
-        <div className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
+        <div {...reportLayout} className="report-a4-container bg-white p-3 sm:p-5 mx-auto print:p-0 print:border-0 print:shadow-none space-y-3">
           <PrintHeader
             title="إقرار ضريبة القيمة المضافة المعتمد"
             subtitle={`الرقم الضريبي: ${settings.taxNumber || '-'}`}

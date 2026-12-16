@@ -151,3 +151,15 @@ test('period is always From–To; all dates use first and last invoice document 
  assert.match(range,/01\/11\/2026/);
  assert.match(range,/09\/11\/2026/);
 });
+
+test('quotation and invoice direction are independent and approval images are filtered',()=>{
+ const options=opts({reportPaperOrientationOverrides:{sales_invoice_register:'landscape',quotation_register:'portrait'},
+  stampUrl:'https://example.org/seal.png',signatureUrl:'javascript:alert(1)'});
+ const sale=buildDetailedSalesReportHtml([makeInvoice()],options);
+ assert.match(sale,/@page\{size:A4 landscape/);
+ assert.match(sale,/width:4cm;height:4cm/);
+ assert.equal(sale.split('seal.png').length,2);
+ assert.doesNotMatch(sale,/javascript:alert/);
+ assert.match(buildDetailedSalesReportHtml([],{...options,quotationRegister:true}),/@page\{size:A4 portrait/);
+ assert.doesNotMatch(buildDetailedSalesReportHtml([],opts()),/data-report-signatures/);
+});

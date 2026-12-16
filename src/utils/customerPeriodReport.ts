@@ -1,6 +1,6 @@
 import {openReportPrintWindow,writeAndPrintReport} from './openReportPrintWindow';
 import { REPORT_TYPOGRAPHY_CSS } from './reportTypography';
-import { renderBusinessReportHeader } from './reportBusinessHeader';
+import { renderReportApproval,renderBusinessReportHeader } from './reportBusinessHeader';
 import {REPORT_LETTERHEAD_CSS,reportPaperPageCss} from './reportPrintAppearance';
 import type { BusinessSettings } from '../types';
 import type {
@@ -238,6 +238,7 @@ export function printCustomerPeriodRegister(
       'رصيد آخر الفترة = رصيد أول الفترة + المبيعات − المقبوضات ± التسويات. ' +
       'التسويات تشمل المرتجعات والمقاصات والقيود المسموح بها وسندات الصرف ذات الأثر على الذمة. ' +
       'الأرصدة محسوبة من كشف الحساب، ولا تُعد هذه الطباعة قيدًا محاسبيًا جديدًا.</div>',
+    renderReportApproval(settings),
     '</body></html>'
   ].join('');
   writeAndPrintReport(openingPopup,markup);

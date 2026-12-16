@@ -6,7 +6,7 @@ const APPROVED_KEYS=new Set([
  'appTitle','businessName','businessNameEn','activityType','taxNumber','crNumber',
  'showTaxNumberInPrints','showCrNumberInPrints','phone','email','address','logoUrl',
  'headerImageUrl','stampUrl','signatureUrl','reportHeaderHeightMm','reportHeaderGapMm',
- 'reportPaperOrientation','reportPaperOrientationOverrides',
+ 'reportPaperOrientation','reportPaperOrientationOverrides','printMargins',
  'addresses','phones','name','description',
  'invoiceFooter','currency','baseCurrencyCode','vatRate','invoiceFooterNote',
  'logoText','currencies','unitsOfMeasure','defaultPosLayout','defaultPosButtons',

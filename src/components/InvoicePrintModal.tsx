@@ -1,3 +1,4 @@
+import {marginVars} from '../utils/printMargins';
 import {receiptCalculation,receiptMoney,receiptPayment} from '../utils/thermalReceipt';
 import {buildInvoiceQrDownloadParts} from '../utils/invoiceQr';
 import {InvoiceQrCode,InvoiceQrAppendix,InvoiceQrPaperCenter} from './common/InvoiceQrCode';
@@ -54,6 +55,10 @@ export const InvoicePrintModal: React.FC = () => {
   const invoiceViewport = useRef<HTMLDivElement>(null);
   const [salesOrientation, setSalesOrientation] = useState<'portrait' | 'landscape'>('portrait');
   const [salesMargins, setSalesMargins] = useState<'normal' | 'compact'>('normal');
+  const invoiceLayout=settings.printMargins?.invoices && salesMargins==='normal' ? {
+    'data-print-margins':'invoices',
+    style:marginVars(settings.printMargins,'invoices') as React.CSSProperties
+  }:{};
   const [salesSettingsOpen, setSalesSettingsOpen] = useState(false);
   const [showQrAppendix,setShowQrAppendix]=useState(false);
   const [qrPublication,setQrPublication]=useState<null | {
@@ -104,7 +109,28 @@ export const InvoicePrintModal: React.FC = () => {
       // on EVERY sheet (not just the last) and cap at 15 numbered items.
       const capacity=height-paddingBottom-bodyTop-numberHeight-16*scale;
       const bodyCapacity=Math.max(1,capacity-footerHeight-(signatureMin+45)*scale);
-      const fittedCounts=paginateSalesInvoice(rows,bodyCapacity,bodyCapacity);
+      // Measure the first page independently: its text may wrap differently.
+      const first=probe.querySelector<HTMLElement>('.sales-invoice-page[data-sales-page="1"]');
+      let firstCount=0;
+      if(first&&first!==page){
+        const firstTable=first.querySelector<HTMLTableElement>('.sales-invoice-items');
+        const firstBody=firstTable?.tBodies[0];
+        if(!firstTable||!firstBody||firstBody.rows.length!==rows.length)return;
+        const bounds=first.getBoundingClientRect();
+        const firstPayment=first.querySelector<HTMLElement>('.sales-invoice-payment-area');
+        const firstFooter=firstPayment?Math.max(0,firstPayment.getBoundingClientRect().bottom-firstTable.getBoundingClientRect().bottom):0;
+        let remaining=height-parseFloat(getComputedStyle(first).paddingBottom)*scale-
+          (firstBody.getBoundingClientRect().top-bounds.top)-numberHeight-firstFooter-(signatureMin+61)*scale;
+        for(const row of Array.from(firstBody.rows)){
+          remaining-=row.getBoundingClientRect().height;
+          if(remaining<0||firstCount===15)break;
+          firstCount++;
+        }
+        if(rows.length&&!firstCount)firstCount=1;
+      }
+      const fittedCounts=firstCount
+        ?[firstCount,...(firstCount<rows.length?paginateSalesInvoice(rows.slice(firstCount),bodyCapacity,bodyCapacity):[])]
+        :paginateSalesInvoice(rows,bodyCapacity,bodyCapacity);
       const counts=fittedCounts.flatMap(n=>n<=15?[n]:
         Array.from({length:Math.ceil(n/15)},(_,i)=>Math.min(15,n-i*15)));
       setSalesPagination(old=>old?.invoice===selectedInvoiceForPrint &&
@@ -117,6 +143,7 @@ export const InvoicePrintModal: React.FC = () => {
     measure();
     const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(schedule);
     observer?.observe(page);observer?.observe(table);
+    probe.querySelectorAll('.sales-invoice-page').forEach(el=>observer?.observe(el));
     const payment=page.querySelector<HTMLElement>('.sales-invoice-payment-area');
     if(payment)observer?.observe(payment);
     probe.addEventListener('load',schedule,true);
@@ -445,7 +472,7 @@ export const InvoicePrintModal: React.FC = () => {
   }[currentQrStatus];
 
   return (
-    <div data-pdf-document data-invoice-pdf className="invoice-fit-overlay fixed inset-0 z-[100] bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4 print:p-0 print:m-0 print:bg-white print:static print:overflow-visible print-modal-container">
+    <div {...invoiceLayout} data-pdf-document data-invoice-pdf className="invoice-fit-overlay fixed inset-0 z-[100] bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4 print:p-0 print:m-0 print:bg-white print:static print:overflow-visible print-modal-container">
       <div data-no-modal-expand className={`invoice-fit-dialog bg-white rounded-2xl w-full shadow-2xl border border-slate-200 overflow-hidden print:border-none print:shadow-none print:max-w-none print:w-full print:rounded-none print:overflow-visible ${
         printFormat === 'thermal' ? 'max-w-[400px]' : printFormat === 'sales' ? 'max-w-[1160px]' : 'max-w-[950px]'
       }`}>
@@ -655,6 +682,12 @@ export const InvoicePrintModal: React.FC = () => {
               pageIndex={1} pageCount={2} currency={inv.currencySymbol || settings.currency}
               treasuries={treasuries} compact={salesMargins==='compact'} isDraft={isDraftPreview}
               pageAmounts={calculateInvoicePrintPageAmounts(inv,[rawItems])[0]}/>
+            {settings.printMargins?.invoices&&salesMargins==='normal'&&(
+            <SalesInvoicePrintPage invoice={inv} items={rawItems} startIndex={0}
+              pageIndex={0} pageCount={2} currency={inv.currencySymbol || settings.currency}
+              treasuries={treasuries} compact={salesMargins==='compact'} isDraft={isDraftPreview}
+              pageAmounts={calculateInvoicePrintPageAmounts(inv,[rawItems])[0]}/>
+            )}
           </div>
         )}
         {/* Fit the current complete page, never scroll the print preview. */}

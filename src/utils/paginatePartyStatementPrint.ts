@@ -7,6 +7,11 @@ export async function paginatePartyStatementPrint(root: HTMLElement): Promise<nu
   // Landscape pages have a different physical height. Always paginate after
   // the chosen A4 orientation is applied to the measured source document.
   const paperHeightMm=root.dataset.reportOrientation==='landscape'?210:297;
+  // This function is also serialized into the standalone print runtime.
+  const pageLimit=(page:HTMLElement)=>{
+    const css=root.ownerDocument.defaultView!.getComputedStyle(page);
+    return (paperHeightMm-.4)*96/25.4-parseFloat(css.paddingTop)-parseFloat(css.paddingBottom);
+  };
   const doc=root.ownerDocument;
   const table=root.querySelector<HTMLTableElement>('table.report-table[data-statement-opening-balance]');
   if(!table)return 0;
@@ -75,9 +80,9 @@ export async function paginatePartyStatementPrint(root: HTMLElement): Promise<nu
   type Page={page:HTMLElement;body:HTMLElement;table:HTMLTableElement;wrap:HTMLElement;
     debit:number;credit:number;balance:number;hasTransaction:boolean};
   const pages:Page[]=[];
-  const mm=96/25.4;
+
   const hasRoom=(p:Page)=>{
-    const maxHeight=(paperHeightMm-(pages.indexOf(p)===0?0:8)-16)*mm;
+    const maxHeight=pageLimit(p.page);
     return p.body.getBoundingClientRect().height<=maxHeight+0.5;
   };
   // Closing-only sheets must not inherit a table heading when no ledger

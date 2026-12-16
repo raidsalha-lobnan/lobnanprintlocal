@@ -1,3 +1,4 @@
+import {flowMargins} from '../utils/printMargins';
 import {EntitySelect} from './common/EntitySelect';
 import {requestCashier} from '../utils/cashierNavigation';
 import {documentPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
@@ -809,7 +810,9 @@ export const SalesReturnPrintModal:React.FC=()=>{
  const selectedSalesReturnForPrint=salesReturns.find(r=>r.id===selection?.id)||selection;
  if(!selectedSalesReturnForPrint)return null;
  const pending=selectedSalesReturnForPrint.returnNumber.startsWith('TEMP-');
- return (<div data-pdf-document className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto print:p-0 print:bg-white print:static print:h-auto">
+ return (<div data-pdf-document data-print-flow-invoice={settings.printMargins?.invoices?'true':undefined} className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto print:p-0 print:bg-white print:static print:h-auto">
+      {settings.printMargins?.invoices&&<style>{flowMargins(settings.printMargins,'invoices','companyFlowInvoice')+
+        '@media print{[data-print-flow-invoice="true"]{page:companyFlowInvoice!important}}'}</style>}
           <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col max-h-[92vh] print:max-h-none print:shadow-none print:border-none print:w-full">
             {/* Controls Bar (hidden during print) */}
             <div className="bg-slate-900 text-white px-5 py-3 flex items-center justify-between print:hidden">
