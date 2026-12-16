@@ -787,6 +787,8 @@ export interface BusinessSettings {
   // إمكانية رفع لوقو المنشأة وهيدر الطباعة والعناوين والهواتف المتعددة
     logoUrl?: string;           // صورة لوقو المنشأة (Base64 أو رابط)
   headerImageUrl?: string;    // صورة هيدر كامل لكافة الكشوفات والأوراق المطبوعة
+  reportHeaderHeightMm?: number; // ارتفاع الترويسة الموحد لكل كشوف وتقارير A4 (20–65 مم)
+  reportHeaderGapMm?: number;    // المسافة بين الترويسة ومحتوى التقرير (0–12 مم)
   stampUrl?: string;          // ختم المنشأة (Base64 أو رابط)
   signatureUrl?: string;      // توقيع المدير/المخول (Base64 أو رابط)
   addresses?: string[];       // قائمة عناوين وفروع المنشأة المتعددة
