@@ -40,7 +40,8 @@ test('A4 sales report uses the exact print-sheet generator without automatically
   invoiceTypeLabel:'all',searchLabel:'',treasuries:[],
   customerName:(inv:Invoice)=>inv.customerName};
  const html=buildDetailedSalesReportHtml([invoice],{...opt,autoPrint:false});
- assert.match(html,/\.sheet\{width:210mm;height:297mm/);
+ assert.match(html,/\.sheet\{width:var\(--report-paper-width,210mm\);height:var\(--report-paper-height,297mm\)/);
+ assert.match(html,/@page\{size:A4 portrait;margin:0\}/);
  assert.match(html,/dataset\.printReady="true"/);
  assert.doesNotMatch(html,/setTimeout\(\(\)=>window\.print\(\),180\)/);
  const original=buildDetailedSalesReportHtml([invoice],opt);
