@@ -19,13 +19,13 @@ export async function verifiedPosInvoiceEditBaseline(
 ):Promise<Invoice>{
   if(!invoiceId)throw Error('POS_EDIT_INVOICE_ID_REQUIRED');
   const local=repository.getLocalDb();
-  const [first,pending]=await Promise.all([
-    local.confirmedInvoice(invoiceId),
-    local.pending()
-  ]);
-  if(pending.some(cmd=>cmd.changes.some(change=>
-    change.entity==='invoices'&&change.id===invoiceId)))
-    throw Error('POS_EDIT_PENDING_INVOICE_SYNC');
+  const readSnapshot=async()=>{
+    if(typeof local.invoiceEditSnapshot==='function')return local.invoiceEditSnapshot(invoiceId);
+    const [record,commands]=await Promise.all([local.confirmedInvoice(invoiceId),local.pending()]);
+    return {record,pending:commands.some(cmd=>cmd.changes.some(c=>c.entity==='invoices'&&c.id===invoiceId))};
+  };
+  const {record:first,pending}=await readSnapshot();
+  if(pending)throw Error('POS_EDIT_PENDING_INVOICE_SYNC');
   if(!first?.value||!Number.isSafeInteger(first.version)||first.version<1)
     throw Error('POS_EDIT_AWAITING_OFFICIAL_INVOICE');
   if(isOnline){
@@ -47,13 +47,12 @@ export async function verifiedPosInvoiceEditBaseline(
   }
   // Recheck after the network call: an ACK could have changed the local
   // invoice while we were awaiting PostgreSQL.
-  const latest=await local.confirmedInvoice(invoiceId);
+  const {record:latest,pending:nowPending}=await readSnapshot();
   if(!latest?.value||latest.version!==first.version ||
      invoiceEditSignature(latest.value as unknown as Invoice)!==
        invoiceEditSignature(first.value as unknown as Invoice))
     throw Error('POS_EDIT_BASELINE_CHANGED_DURING_OPEN');
-  if((await local.pending()).some(cmd=>cmd.changes.some(change=>
-    change.entity==='invoices'&&change.id===invoiceId)))
+  if(nowPending)
     throw Error('POS_EDIT_PENDING_INVOICE_SYNC');
   return latest.value as unknown as Invoice;
 }

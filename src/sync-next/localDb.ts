@@ -194,6 +194,18 @@ export class LocalSyncDb {
     (await this.dbPromise).close();
   }
 
+  /** Read the row and pending writes from one consistent local snapshot.
+   * No FIFO sort or second transaction is needed for an existence check. */
+  async invoiceEditSnapshot(id:string) {
+    const db=await this.getDb();
+    const tx=db.transaction([RECORDS,OUTBOX],'readonly');
+    const [record,commands]=await Promise.all([
+      request<StoredRecord|undefined>(tx.objectStore(RECORDS).get(recordKey('invoices',id))),
+      request<SyncCommand[]>(tx.objectStore(OUTBOX).getAll())
+    ]);
+    return {record,pending:commands.some(cmd=>cmd.changes.some(c=>c.entity==='invoices'&&c.id===id))};
+  }
+
   async confirmedInvoice(id: string): Promise<StoredRecord | undefined> {
     const db = await this.getDb();
     return request(db.transaction(RECORDS).objectStore(RECORDS).get(recordKey('invoices', id)));
