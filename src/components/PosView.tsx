@@ -1,5 +1,5 @@
 import {PosInvoiceOpenDialog,type InvoiceOpenRequest} from './PosInvoiceOpenDialog';
-import {unchangedPosDraft} from '../utils/posDraftComparison';
+import {unchangedPosDraft,needsPosLeavePrompt} from '../utils/posDraftComparison';
 import {consumeCashierRequest,peekCashierRequest} from '../utils/cashierNavigation';
 import {cashierRevisionDisplay,revisionEntity,revisionSource,type CashierRevisionTarget} from '../utils/cashierRevision';
 import {isCashSupplier} from '../utils/cashSupplier';
@@ -3880,7 +3880,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     setInvoiceWarning('');
     openedInvoiceSignatureRef.current = revision?null:invoiceEditSignature(inv);
     initialEditorDraft.current=null;
-    captureOpenedDraft.current=!revision;
+    captureOpenedDraft.current=true;
     if(revision)setRevisionTarget(revision);
 
     const invCustId = inv.counterpartyId || inv.customerId || '';
@@ -3894,7 +3894,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       ? employees.find(e => e.id === invCustId)
       : parties.find(p => p.id === invCustId);
     setCustomerCode(matchedTarget?.code || (inv as any).customerCode || '');
-    setCustomerName(inv.customerName || 'زبون نقدي');
+    // Resolve the cash-customer display name before capturing the opening
+    // form, so the customer sync effect does not look like a manual edit.
+    const cashAlias=!inv.customerName||inv.customerName==='عميل كاشير نقدي'||inv.customerName==='زبون نقدي';
+    setCustomerName((cashAlias&&recipientType==='customer'&&matchedTarget?.name)||inv.customerName||'زبون نقدي');
     setCustomCustomerText(inv.customCustomerText || '');
     setSubCustomerId(inv.subCustomerId || '');
     setSubCustomerName(inv.subCustomerName || '');
@@ -4499,17 +4502,26 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       if(leaveApprovedRef.current)return;
       const intent=event as CustomEvent<PosLeaveIntentDetail>;
       if(!intent.detail?.targetTab)return;
-      if(leaveTargetTab || newInvoiceConfirmation){event.preventDefault();return;}
-      const hasDraft=!!revisionTarget||!!currentEditingInvoiceIdRef.current || !!editingPosInvoiceId ||
-        tableLines.some(line=>!!line.itemName?.trim() || Number(line.unitPrice||0)>0 ||
+      if(leaveTargetTab || newInvoiceConfirmation || invoiceOpen){event.preventDefault();return;}
+      const savedDocument=!!revisionTarget||!!currentEditingInvoiceIdRef.current||!!editingPosInvoiceId;
+      const newDraftHasContent=!savedDocument && (
+        !!excelCashierOrigin || !!resumedHeldInvoiceIdRef.current || !!returnSourceId ||
+        !!overallDiscount || !!additionalCharges || !!subCustomerPhone.trim() ||
+        !!shippingDetails.address?.trim() || (!!shippingDetails.carrier?.trim() && shippingDetails.carrier.trim()!=='توصيل محلي') || !!shippingDetails.tracking?.trim() ||
+        tableLines.some(line=>!!line.itemName?.trim() || !!line.notes?.trim() || !!line.description?.trim() ||
+          !!line.attachments?.length || Number(line.unitPrice||0)>0 ||
           Number(line.total||0)>0) ||
         !!invoiceNotes.trim() || !!paymentNotes.trim() ||
         !!subCustomerName.trim() || !!subCustomerId ||
-        !!customCustomerText.trim() || !!cashAmountInput.trim() && cashAmountInput !== '0' ||
-        !!bankAmountInput.trim() && bankAmountInput !== '0' ||
+        !!customCustomerText.trim() || Number(cashAmountInput)!==0 ||
+        Number(bankAmountInput)!==0 ||
         (!!selectedCustomerId && !(operation==='purchase'&&isCashSupplier({id:selectedCustomerId})) && !customers.some(c => c.id===selectedCustomerId &&
-          (c.code==='CUST-0001'||c.code==='1')));
-      if(hasDraft || posSaveUiInFlightRef.current || heldOperationRef.current){
+          (c.code==='CUST-0001'||c.code==='1'))));
+      if(needsPosLeavePrompt({
+        savedDocument, newDraftHasContent,
+        initial:initialEditorDraft.current, current:latestEditorDraft.current,
+        busy:!!(posSaveUiInFlightRef.current || heldOperationRef.current || pendingGalleryUploadsRef.current>0)
+      })){
         event.preventDefault();
         setLeaveTargetTab(intent.detail.targetTab);
         return;
@@ -4520,6 +4532,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         activeDraftStorage.setItem(POS_FULL_DRAFT_KEY,blank);
         if(activeDraftStorage.getItem(POS_FULL_DRAFT_KEY)!==blank)
           throw new Error('POS_DRAFT_CLEAR_NOT_CONFIRMED');
+        // Drop only the editor identity after the blank checkpoint succeeds.
+        // Never save, hold or issue a revision for a view-only visit.
+        if(editingPosInvoiceId||currentEditingInvoiceIdRef.current)setEditingPosInvoiceId(null);
       }catch{
         event.preventDefault();
         alert('تعذّر تجهيز فاتورة فارغة عند العودة، لذلك بقيت شاشة الكاشير مفتوحة.');
@@ -4529,7 +4544,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     return()=>window.removeEventListener(POS_LEAVE_INTENT_EVENT,onLeaveIntent);
   },[isPhone,forceDesktopMode,editingPosInvoiceId,tableLines,invoiceNotes,paymentNotes,
     subCustomerName,subCustomerId,customCustomerText,cashAmountInput,bankAmountInput,
-    selectedCustomerId,customers,ownerId,POS_FULL_DRAFT_KEY,leaveTargetTab,newInvoiceConfirmation,operation,revisionTarget]);
+    selectedCustomerId,customers,ownerId,POS_FULL_DRAFT_KEY,leaveTargetTab,newInvoiceConfirmation,operation,revisionTarget,
+    excelCashierOrigin,returnSourceId,overallDiscount,additionalCharges,subCustomerPhone,shippingDetails,setEditingPosInvoiceId,invoiceOpen]);
 
   const completeCashierDeparture=async(target:string)=>{
     // A confirmed blank checkpoint prevents the previous invoice from returning.

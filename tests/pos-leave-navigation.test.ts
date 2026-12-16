@@ -61,3 +61,41 @@ test('cashier cancellation restores live field focus and pauses scanner while co
  assert.doesNotMatch(pos.slice(departureStart,departureEnd),/window\.confirm/);
  assert.match(app,/document.querySelector\('\[aria-modal="true"\]'\)\)return true/);
 });
+
+import {needsPosLeavePrompt} from '../src/utils/posDraftComparison';
+
+const original={
+  editingInvoiceId:'sale-1',selectedCustomerId:'client-1',invoiceNotes:'نموذج',
+  tableLines:[{itemName:'طباعة',quantity:2,unitPrice:15,attachments:[]}],
+  cashAmountInput:'30',bankAmountInput:'0',activeRowId:'one',timestamp:1
+};
+const saved={savedDocument:true,initial:JSON.stringify(original),current:JSON.stringify(original),
+  newDraftHasContent:true,busy:false};
+
+test('viewing a populated invoice and moving focus between rows need no leave prompt',()=>{
+  assert.equal(needsPosLeavePrompt(saved),false);
+  assert.equal(needsPosLeavePrompt({...saved,current:JSON.stringify({...original,activeRowId:'two',timestamp:2})}),false);
+  const revision=JSON.stringify({...original,editingInvoiceId:null,revisionTarget:{id:'purchase-1'}});
+  assert.equal(needsPosLeavePrompt({...saved,initial:revision,current:revision}),false);
+});
+test('unsaved amounts, notes, customers, items and attachments prompt until reverted',()=>{
+  for(const patch of [{cashAmountInput:'25'},{bankAmountInput:'10'},{invoiceNotes:''},
+    {overallDiscount:5},{selectedCustomerId:'client-2'},{tableLines:[]},
+    ...[{quantity:3},{unitPrice:10},{attachments:[{id:'a'}]}].map(item=>({tableLines:[{...original.tableLines[0],...item}]}))]){
+    assert.equal(needsPosLeavePrompt({...saved,current:JSON.stringify({...original,...patch})}),true);
+    assert.equal(needsPosLeavePrompt({...saved,current:JSON.stringify({...original,timestamp:4})}),false);
+  }
+});
+test('empty checkout leaves silently while new work, missing baselines and busy operations stay protected',()=>{
+  assert.equal(needsPosLeavePrompt({...saved,savedDocument:false,newDraftHasContent:false}),false);
+  assert.equal(needsPosLeavePrompt({...saved,savedDocument:false}),true);
+  assert.equal(needsPosLeavePrompt({...saved,initial:null}),true);
+  assert.equal(needsPosLeavePrompt({...saved,busy:true}),true);
+});
+test('cashier compares the rendered draft and clears the editing ID only after a confirmed blank checkpoint',()=>{
+  const pos=readFileSync(new URL('../src/components/PosView.tsx',import.meta.url),'utf8');
+  const guard=pos.slice(pos.indexOf('const onLeaveIntent='),pos.indexOf('const completeCashierDeparture='));
+  assert.match(guard,/needsPosLeavePrompt\([\s\S]+initial:initialEditorDraft.current, current:latestEditorDraft.current/);
+  assert.match(guard,/POS_DRAFT_CLEAR_NOT_CONFIRMED[\s\S]+setEditingPosInvoiceId\(null\)/);
+  assert.doesNotMatch(guard,/handleSaveInvoice\(|handleHoldInvoice\(/);
+});
