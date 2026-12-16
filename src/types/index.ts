@@ -772,6 +772,12 @@ export interface SqlServerConfig {
   apiKey?: string;
 }
 
+// Bound the dedicated print action to shared document fields.
+export type PrintSettingsDraft = Pick<BusinessSettings,
+  'logoUrl' | 'headerImageUrl' | 'stampUrl' | 'signatureUrl' |
+  'reportHeaderHeightMm' | 'reportHeaderGapMm' | 'reportPaperOrientation' |
+  'printMargins' | 'reportPaperOrientationOverrides'>;
+
 export interface BusinessSettings {
   appTitle?: string; // مسمى وترويسة شريط العنوان في أعلى البرنامج
   businessName: string;

@@ -10,6 +10,7 @@ const editableNonfinancialFields:Record<string,Set<string>>={
    'taxNumber','crNumber','showTaxNumberInPrints','showCrNumberInPrints',
    'phone','phones','email','address','addresses','description',
    'logoUrl','headerImageUrl','stampUrl','signatureUrl','logoText',
+   'reportHeaderHeightMm','reportHeaderGapMm','reportPaperOrientation','printMargins',
    'invoiceFooter','invoiceFooterNote'
  ])
 };

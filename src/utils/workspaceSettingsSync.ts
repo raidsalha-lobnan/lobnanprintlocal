@@ -16,6 +16,7 @@ const DEVICE_ONLY_FIELDS = new Set(['sqlServerConfig']);
 const SAFE_SHARED_KEYS = new Set([
  'appTitle','businessName','businessNameEn','activityType','taxNumber','crNumber',
  'showTaxNumberInPrints','showCrNumberInPrints','phone','email','address','logoUrl',
+ 'reportHeaderHeightMm','reportHeaderGapMm','reportPaperOrientation','printMargins','reportPaperOrientationOverrides',
  'headerImageUrl','stampUrl','signatureUrl','addresses','phones','name','description',
  'invoiceFooter','currency','baseCurrencyCode','vatRate','invoiceFooterNote',
  'logoText','currencies','unitsOfMeasure','defaultPosLayout','defaultPosButtons',

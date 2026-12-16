@@ -59,3 +59,39 @@ test('settings updates still use the durable repository with no old duplicate cl
   assert.match(src,/await queueCanonicalChanges\(\[\{entity:'settings',id:recordId,value:fieldPatch/);
   assert.doesNotMatch(src,/pushDeltaToServer\('settings', 'upsert', merged\)/);
 });
+
+import {applyWorkspaceSettings,mergeWorkspaceSettingsDraft} from './workspaceSettingsSync';
+import {applySettingsFieldPatch} from '../../local-server/settings-field-patch.mjs';
+import {settingsVisibleToUser} from '../../local-server/workspace-settings-public.mjs';
+
+test('print-only edits survive local save, server field patch and a staff device reload',async()=>{
+ const base={id:'global',businessName:'General',vatRate:7,headerImageUrl:'header',telegramConfig:{botToken:'secret'}};
+ const changes={
+  reportHeaderHeightMm:53,reportHeaderGapMm:0,reportPaperOrientation:'landscape' as const,
+  printMargins:{reports:{first:{top:1,right:3,bottom:4,left:6},next:{top:9,right:6,bottom:5,left:4}}},
+ };
+ const patch=await createWorkspaceSettingsPatch(base,changes,'global');
+ assert.ok(patch);
+ assert.deepEqual(patch.changes,changes);
+ const local=mergeWorkspaceSettingsDraft(base,changes);
+ const server=applySettingsFieldPatch(base,patch,1,1);
+ const staff=settingsVisibleToUser(server,{can:()=>false});
+ for(const snapshot of [local,composeLocalSettingsDraft(base,patch),server,staff]){
+  const restored=applyWorkspaceSettings({} as BusinessSettings,JSON.parse(JSON.stringify(snapshot)));
+  for(const [key,value] of Object.entries(changes))assert.deepEqual(restored[key as keyof BusinessSettings],value);
+  assert.equal(restored.headerImageUrl,'header');
+  assert.equal(restored.businessName,'General');
+  assert.equal(restored.vatRate,7);
+ }
+ assert.equal(staff.telegramConfig,undefined);
+ assert.equal(await createWorkspaceSettingsPatch(server,changes,'global'),null);
+});
+test('print settings button saves independently of required identity inputs and reports the result',()=>{
+ const ui=readFileSync(new URL('../components/SettingsView.tsx',import.meta.url),'utf8');
+ const save=ui.slice(ui.indexOf('const savePrintSettings='),ui.indexOf('const handleSave ='));
+ assert.match(ui,/type="button" onClick=\{\(\)=>void savePrintSettings\(\)\}/);
+ assert.match(save,/await updateSettings\(printFields\)/);
+ assert.match(save,/if\(!accepted\).*setPrintResult\('error'\)/);
+ assert.doesNotMatch(save,/setGeneralDirty\(false\)/);
+ assert.ok(ui.indexOf('data-testid="save-print-settings"')>ui.indexOf('<PrintMarginEditor'));
+});
