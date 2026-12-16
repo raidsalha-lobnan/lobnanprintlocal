@@ -1,7 +1,7 @@
 import {PrintMarginEditor} from './common/PrintMarginEditor';
 import { resizeAndCompressImage } from '../utils/imageCompress';
 import {preparePrintLetterhead} from '../utils/printQualityAssets';
-import {REPORT_PAPER_LABELS,applyReportDirections,reportOrientationChoice,type ReportOrientationChoice} from '../utils/reportPrintAppearance';
+import {sharedMargins} from '../utils/printMargins';
 import React, { useState } from 'react';
 import { useAccounting } from '../context/AccountingContext';
 import {HOME_SHORTCUTS,ALL_HOME_SHORTCUT_IDS,DEFAULT_HOME_SHORTCUT_IDS,resolveHomeShortcutIds,toggleHomeShortcut,moveHomeShortcut} from '../utils/homeShortcutCatalog';
@@ -151,9 +151,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
   const [headerImageUrl, setHeaderImageUrl] = useState<string>(settings.headerImageUrl || '');
   const [stampUrl, setStampUrl] = useState<string>(settings.stampUrl || '');
   const [signatureUrl, setSignatureUrl] = useState<string>(settings.signatureUrl || '');
-  const [marginEdits,setMarginEdits]=useState<NonNullable<typeof settings.printMargins>>({});
-  const printMargins={...settings.printMargins,...marginEdits};
-  const [directionEdits,setDirectionEdits]=useState<Record<string,ReportOrientationChoice>>({});
+  const [marginEdits,setMarginEdits]=useState<typeof settings.printMargins>(undefined);
+  const printMargins=sharedMargins(marginEdits??settings.printMargins);
   const [reportHeaderHeightMm,setReportHeaderHeightMm]=useState(settings.reportHeaderHeightMm??44);
   const [reportHeaderGapMm,setReportHeaderGapMm]=useState(settings.reportHeaderGapMm??2);
   const [reportPaperOrientation,setReportPaperOrientation]=useState<'portrait'|'landscape'>(
@@ -297,8 +296,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
   };
   React.useEffect(() => {
     if (generalDirty) return;
-    setDirectionEdits({});
-    setMarginEdits({});
+    setMarginEdits(undefined);
     setAppTitle(settings.appTitle || '');
     setBusinessName(settings.businessName || '');
     setBusinessNameEn(settings.businessNameEn || '');
@@ -342,10 +340,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
       reportHeaderHeightMm: Math.max(20,Math.min(65,Math.round(Number(reportHeaderHeightMm)||44))),
       reportHeaderGapMm: Math.max(0,Math.min(12,Math.round(Number(reportHeaderGapMm)||0))),
       reportPaperOrientation,
-      ...(Object.keys(marginEdits).length?{printMargins}:{}),
-      ...(Object.keys(directionEdits).length ? {
-        reportPaperOrientationOverrides:applyReportDirections(settings,directionEdits)
-      } : {}),
+      printMargins,
+      reportPaperOrientationOverrides:{},
       addresses: addresses.length > 0 ? addresses : [primaryAddress],
       phones: phones.length > 0 ? phones : [primaryPhone],
       phone: primaryPhone,
@@ -647,29 +643,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
                 </select>
               </label>
             </div>
-            <details className="rounded border border-slate-200 p-2">
-              <summary className="cursor-pointer font-semibold">اتجاه الورق لكل كشف</summary>
-              <div className="mt-2 grid gap-2 md:grid-cols-2">
-                {Object.entries(REPORT_PAPER_LABELS).map(([key,label])=>(
-                  <label key={key} className="flex items-center justify-between gap-2">
-                    {label}
-                    <select className="rounded border border-slate-300 bg-white p-1"
-                      disabled={isSavingSettings}
-                      value={directionEdits[key]??reportOrientationChoice(settings,key)}
-                      onChange={e=>{
-                        const choice=e.target.value as ReportOrientationChoice;
-                        setDirectionEdits(old=>({...old,[key]:choice}));
-                        setGeneralDirty(true);
-                      }}>
-                      <option value="default">الافتراضي ({reportPaperOrientation==='landscape'?'عرضي':'طولي'})</option>
-                      <option value="portrait">طولي</option>
-                      <option value="landscape">عرضي</option>
-                    </select>
-                  </label>
-                ))}
-              </div>
-            </details>
-            <PrintMarginEditor value={printMargins} landscape={reportPaperOrientation==="landscape"} header={headerImageUrl} height={reportHeaderHeightMm} gap={reportHeaderGapMm} onChange={v=>{setMarginEdits(old=>({...old,...v}));setGeneralDirty(true);}}/>
+            <PrintMarginEditor value={printMargins} landscape={reportPaperOrientation==="landscape"} header={headerImageUrl} height={reportHeaderHeightMm} gap={reportHeaderGapMm} onChange={v=>{setMarginEdits(v);setGeneralDirty(true);}}/>
             <p className="text-slate-600">يتبع ختم المنشأة الحجم الرسمي 4 سم. تعتمد المعاينة والحفظ والطباعة على نفس مستند PDF.</p>
           </section>
 

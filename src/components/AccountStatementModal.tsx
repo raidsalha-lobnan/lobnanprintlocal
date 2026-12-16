@@ -248,7 +248,7 @@ export const AccountStatementModal: React.FC = () => {
   const statementKey=statementMode==='employee'?'employee_statement':partyKind==='customer'?'customer_statement':'supplier_statement';
   const orientation=printChoice==='default'?resolveReportPaperOrientation(settings,statementKey):printChoice;
   useEffect(()=>setPrintChoice('default'),[statementKey,selectedPartyForStatement?.id,selectedEmployeeForStatement?.id]);
-  const reportPreviewKey=JSON.stringify([statementMode,partyKind,currentParty?.id,currentEmployee?.id,fromDate,toDate,filterType,showItemDetails,showImageThumbnailsInStatement,orientation,settings.printMargins?.reports,settings.reportHeaderHeightMm,settings.reportHeaderGapMm,settings.headerImageUrl,settings.signatureUrl,settings.stampUrl]);
+  const reportPreviewKey=JSON.stringify([statementMode,partyKind,currentParty?.id,currentEmployee?.id,fromDate,toDate,filterType,showItemDetails,showImageThumbnailsInStatement,orientation,settings.printMargins,settings.reportHeaderHeightMm,settings.reportHeaderGapMm,settings.headerImageUrl,settings.signatureUrl,settings.stampUrl]);
   const isOpen = Boolean(selectedPartyForStatement || selectedEmployeeForStatement);
   // Reset the default period on each fresh opening, not while the user edits it.
   useEffect(() => {
@@ -709,8 +709,8 @@ export const AccountStatementModal: React.FC = () => {
         <div className="statement-preview-viewport">
           {legacyPreviewKey===reportPreviewKey&&<p role="status" className="print:hidden text-[10px] text-amber-800 px-2 py-1 bg-amber-50">هذا الكشف يحتوي على تفاصيل لا يمكن احتواؤها في صفحة واحدة؛ فُعّلت المعاينة الاحتياطية لتجنب قص البنود.</p>}
           <StatementPreviewRenderer toolbarId="statement-pager-toolbar" orientation={orientation} reportKey={reportPreviewKey} onReady={onPreviewReady} onFailure={onPreviewFailure}>
-          <div data-report-orientation={orientation} data-print-margins={settings.printMargins?.reports?'reports':undefined}
-            style={marginVars(settings.printMargins,'reports') as React.CSSProperties} className="space-y-4 print:p-0 print:overflow-visible report-a4-container">
+          <div data-report-orientation={orientation} data-print-margins={'reports'}
+            style={marginVars(settings.printMargins) as React.CSSProperties} className="space-y-4 print:p-0 print:overflow-visible report-a4-container">
           
           {/* ========================================================= */}
           {/* SECTION 1: PARTY FINANCIAL STATEMENT (CUSTOMER / SUPPLIER)*/}

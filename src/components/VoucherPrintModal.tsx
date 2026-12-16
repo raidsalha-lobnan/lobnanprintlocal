@@ -182,7 +182,7 @@ export const VoucherPrintModal: React.FC = () => {
 
         {outputError&&<div role="alert" className="print:hidden border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-800">{outputError}</div>}
         {/* Same two A5 copies on one A4 sheet for receipt and payment vouchers. */}
-        <div className="voucher-print-sheets receipt-a5-sheet" style={marginVars(settings.printMargins,'vouchers') as React.CSSProperties} data-print-margins={settings.printMargins?.vouchers?'vouchers':undefined}>
+        <div className="voucher-print-sheets receipt-a5-sheet" style={marginVars(settings.printMargins) as React.CSSProperties} data-print-margins={'vouchers'}>
           {[0,1].map(copyIndex => (
           <div key={copyIndex} data-receipt-print-copy={copyIndex}
             className="p-6 sm:p-10 flex-1 overflow-y-auto print:p-0 print:m-0 print:overflow-visible text-slate-950 font-sans bg-white select-none printable-paper print-document receipt-a5-copy">

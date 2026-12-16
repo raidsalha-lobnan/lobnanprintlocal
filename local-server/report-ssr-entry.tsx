@@ -58,7 +58,7 @@ export function renderDocument(snapshot:any,kind:string,record:any){
   if(['purchase','purchaseReturn','saleReturn'].includes(kind))return {html:renderToStaticMarkup(React.createElement(kind==='saleReturn'?SalesReturnPrintModal:PurchasePrintModal)),filename:documentPdfFilename(kind==='saleReturn'?'مرتجع مبيعات':kind==='purchaseReturn'?'مرتجع مشتريات':'فاتورة مشتريات',record.returnNumber||record.invoiceNumber,record.customerName||record.supplierName,record.date),script:"document.documentElement.dataset.printReady='true';",css:''};
   if(kind!=='invoice')throw Error('OFFICIAL_DOCUMENT_KIND_INVALID');
   const qrParts=buildInvoiceQrParts(record,snapshot.settings,formatInvoiceCustomerDisplay(record,snapshot.parties||[]),false,snapshot.treasuries||[]);
-  const html=renderToStaticMarkup(<div data-print-margins={snapshot.settings.printMargins?.invoices?'invoices':undefined} style={marginVars(snapshot.settings.printMargins,'invoices') as React.CSSProperties} className="sales-invoice-print-root sales-invoice-portrait"  dir="rtl"><div className="sales-invoice-print-wrap"><SalesInvoicePrintPage invoice={record} items={record.items||[]} startIndex={0} pageIndex={0} pageCount={1} currency={record.currencySymbol||snapshot.settings.currency} treasuries={snapshot.treasuries} compact={false} isDraft={false} qrParts={qrParts} customerDisplayName={formatInvoiceCustomerDisplay(record,snapshot.parties||[])}/></div><InvoiceQrAppendix parts={qrParts} number={record.invoiceNumber}/></div>);
+  const html=renderToStaticMarkup(<div data-print-margins={'invoices'} style={marginVars(snapshot.settings.printMargins) as React.CSSProperties} className={'sales-invoice-print-root sales-invoice-'+(snapshot.settings.reportPaperOrientation==='landscape'?'landscape':'portrait')}  dir="rtl"><div className="sales-invoice-print-wrap"><SalesInvoicePrintPage invoice={record} items={record.items||[]} startIndex={0} pageIndex={0} pageCount={1} currency={record.currencySymbol||snapshot.settings.currency} treasuries={snapshot.treasuries} compact={false} isDraft={false} qrParts={qrParts} customerDisplayName={formatInvoiceCustomerDisplay(record,snapshot.parties||[])}/></div><InvoiceQrAppendix parts={qrParts} number={record.invoiceNumber}/></div>);
   // Measure the same component's rows at physical A4 width after fonts load.
   const script="const paginate="+paginateSalesInvoice.toString()+";"+String.raw`
   (async()=>{
@@ -69,13 +69,14 @@ export function renderDocument(snapshot:any,kind:string,record:any){
    const payment=page.querySelector('.sales-invoice-payment-area'),signature=page.querySelector('.sales-invoice-signature');
    const paddingBottom=parseFloat(getComputedStyle(page).paddingBottom);
    const footerHeight=payment?Math.max(0,payment.getBoundingClientRect().bottom-table.getBoundingClientRect().bottom):0;
-   const cap=rect.width*297/210-paddingBottom-(body.getBoundingClientRect().top-rect.top)-28;
+   const ratio=root.classList.contains('sales-invoice-landscape')?210/297:297/210;
+   const cap=rect.width*ratio-paddingBottom-(body.getBoundingClientRect().top-rect.top)-28;
    let capacity=cap;
    const heights=rows.map(r=>r.getBoundingClientRect().height);
    if(root.dataset.printMargins==='invoices'){
     page.dataset.salesPage='2';
     const next=page.getBoundingClientRect();
-    capacity=Math.min(cap,next.width*297/210-parseFloat(getComputedStyle(page).paddingBottom)-(body.getBoundingClientRect().top-next.top)-28);
+    capacity=Math.min(cap,next.width*ratio-parseFloat(getComputedStyle(page).paddingBottom)-(body.getBoundingClientRect().top-next.top)-28);
     rows.forEach((row,i)=>heights[i]=Math.max(heights[i],row.getBoundingClientRect().height));
     page.dataset.salesPage='1';
    }

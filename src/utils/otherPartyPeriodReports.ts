@@ -110,9 +110,9 @@ export function printDirectoryPeriodReport(title:string,company:string,filter:Di
  const markup='<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>'+
  esc(title)+'</title><style>'+
  REPORT_TYPOGRAPHY_CSS+
- reportPaperPageCss(sheetSettings,reportKind,'9mm')+'*{box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}'+
- 'body{font:11px Tahoma,Arial,sans-serif;color:#16304e}'+
- 'header{text-align:center;border-bottom:2px solid #193f68;padding:9px 0}h1{font-size:18px;margin:5px}'+
+ reportPaperPageCss(sheetSettings,reportKind)+'*{box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}'+
+ 'body{margin:0;font:11px Tahoma,Arial,sans-serif;color:#16304e}'+
+ 'header{text-align:center;border-bottom:2px solid #193f68;padding:0 0 9px}h1{font-size:18px;margin:5px}'+
  '.meta{display:flex;justify-content:space-between;margin:9px 0 14px;font-weight:700}'+
  'table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #b9c9d8;padding:5px 4px;text-align:right;overflow-wrap:anywhere}'+
  'th{background:#dce9f7!important;font-weight:800}tbody tr:nth-child(even) td{background:#f0f6fc!important}'+

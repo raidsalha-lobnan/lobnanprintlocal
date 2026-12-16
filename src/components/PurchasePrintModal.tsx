@@ -41,8 +41,9 @@ export const PurchasePrintModal: React.FC = () => {
   const totalInWords = tafqeet(data.totalAmount, 'شيكل', 'أغورة');
 
   return (
-    <div data-pdf-document data-print-flow-invoice={settings.printMargins?.invoices?'true':undefined} className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4 bg-slate-900/65 backdrop-blur-xs overflow-y-auto print:p-0 print:m-0 print:bg-white print:static print:overflow-visible print-modal-container">
-      {settings.printMargins?.invoices&&<style>{flowMargins(settings.printMargins,'invoices','companyFlowInvoice')+
+    <div data-pdf-document data-print-flow-invoice={'true'} className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4 bg-slate-900/65 backdrop-blur-xs overflow-y-auto print:p-0 print:m-0 print:bg-white print:static print:overflow-visible print-modal-container">
+      {<style>{flowMargins(settings.printMargins,'companyFlowInvoice')+
+        '@page companyFlowInvoice{size:A4 '+(settings.reportPaperOrientation==='landscape'?'landscape':'portrait')+'}'+
         '@media print{[data-print-flow-invoice="true"]{page:companyFlowInvoice!important}}'}</style>}
       <div className="bg-white rounded-xl shadow-2xl max-w-4xl w-full border border-slate-200 overflow-hidden my-auto print:shadow-none print:border-none print:max-w-none print:w-full print:rounded-none print:overflow-visible">
         

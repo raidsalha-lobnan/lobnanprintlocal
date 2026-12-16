@@ -152,14 +152,20 @@ test('period is always From–To; all dates use first and last invoice document 
  assert.match(range,/09\/11\/2026/);
 });
 
-test('quotation and invoice direction are independent and approval images are filtered',()=>{
- const options=opts({reportPaperOrientationOverrides:{sales_invoice_register:'landscape',quotation_register:'portrait'},
+test('quotation and invoice inherit one direction and approval images are filtered',()=>{
+ const options=opts({reportPaperOrientation:'landscape',reportHeaderHeightMm:53,reportHeaderGapMm:7,
+  headerImageUrl:'https://example.org/header.png',
+  printMargins:{reports:{first:{top:0,right:3,bottom:2,left:4},next:{top:11,right:4,bottom:7,left:6}}},
+  reportPaperOrientationOverrides:{sales_invoice_register:'landscape',quotation_register:'portrait'},
   stampUrl:'https://example.org/seal.png',signatureUrl:'javascript:alert(1)'});
  const sale=buildDetailedSalesReportHtml([makeInvoice()],options);
  assert.match(sale,/@page\{size:A4 landscape/);
  assert.match(sale,/width:4cm;height:4cm/);
+ assert.match(sale,/--report-letterhead-height:53mm;--report-letterhead-gap:7mm/);
+ assert.match(sale,/--paper-first:0mm 3mm 2mm 4mm/);
+ assert.match(sale,/--paper-next:11mm 4mm 7mm 6mm/);
  assert.equal(sale.split('seal.png').length,2);
  assert.doesNotMatch(sale,/javascript:alert/);
- assert.match(buildDetailedSalesReportHtml([],{...options,quotationRegister:true}),/@page\{size:A4 portrait/);
+ assert.match(buildDetailedSalesReportHtml([],{...options,quotationRegister:true}),/@page\{size:A4 landscape/);
  assert.doesNotMatch(buildDetailedSalesReportHtml([],opts()),/data-report-signatures/);
 });
