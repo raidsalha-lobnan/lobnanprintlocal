@@ -3095,7 +3095,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const bBase = Number((bankVal * numBankRate).toFixed(2));
     const tPaidBase = Number((cBase + bBase).toFixed(2));
 
-    if(tPaidBase>calculatedTotalBase){alert('مبلغ السداد يتجاوز إجمالي الفاتورة بالشيكل.');return;}
+    if(tPaidBase>calculatedTotalBase&&(posTargetType!=='customer'||!selectedCustomerId||(isCashCustomer&&!subCustomerId))){alert('اختر حساب زبون محدد لتسجيل الدفعة الزائدة على حسابه.');return;}
     if(isCashCustomer&&!hasSubCustomerName&&calculatedTotalBase-tPaidBase>0.005){setCashCustomerNotice(true);return;}
     const effectiveMethod: PaymentMethod = forcedPayment
       ? forcedPayment.method

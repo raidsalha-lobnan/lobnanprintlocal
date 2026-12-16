@@ -19,6 +19,17 @@ export function formatReceiptStatementNotes(
   ].filter(Boolean).join('   |   ');
 }
 
+export function invoiceReceiptDetails(
+  legs:ReadonlyArray<{treasuryName:string;baseAmount:number}>,note?:string
+):string[]{
+  if(legs.length<=1)return [formatReceiptStatementNotes('',legs[0]?.treasuryName,note)].filter(Boolean);
+  const details=legs.map(leg=>[
+    formatReceiptStatementNotes('',leg.treasuryName,''),leg.baseAmount.toFixed(2)+' ₪'
+  ].filter(Boolean).join('   |   '));
+  if(clean(note))details.push(formatReceiptStatementNotes('','',note));
+  return details;
+}
+
 export function formatClearanceStatementNotes(reason:string|undefined,note:string|undefined){
   const primary=clean(reason),secondary=clean(note);
   return [primary,secondary].filter((value,index,list)=>Boolean(value)&&list.indexOf(value)===index).join(' - ');

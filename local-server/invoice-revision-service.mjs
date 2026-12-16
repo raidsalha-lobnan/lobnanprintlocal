@@ -403,6 +403,9 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
   const partyRecords=partyIds.length?(await client.query(
    "SELECT record_id AS id,version,value FROM sync_records WHERE workspace=$1 AND entity='parties' AND record_id=ANY($2::text[])",
    [workspace,partyIds])).rows:[];
+  if(!legacyRecovery&&invoiceAmounts(proposed).outstanding<0&&
+     partyRecords.some(p=>p.id===(proposed.subCustomerId||proposed.customerId)&&p.value.code==='CUST-0001'))
+   throw new InputError('INVOICE_REVISION_ACCOUNT_PAYMENT_REQUIRES_CUSTOMER',422);
   const inventoryRecords=itemIds.length?(await client.query(
    "SELECT record_id AS id,version,value FROM sync_records WHERE workspace=$1 AND entity='inventory' AND record_id=ANY($2::text[])",
    [workspace,itemIds])).rows:[];

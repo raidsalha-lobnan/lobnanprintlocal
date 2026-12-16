@@ -6311,7 +6311,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const paidAmount=round(Number(extraOptions?.paidAmount??(paymentMethod==='credit'?0:totalAmount)));
     const cashPaidAmount=Number(extraOptions?.cashPaidAmount||0);
     const bankPaidAmount=Number(extraOptions?.bankPaidAmount||0);
-    const remainingAmount=round(totalAmount-paidAmount);
+    const remainingAmount=Math.max(0,round(totalAmount-paidAmount));
     const cashBaseAmount=round(cashPaidAmount*Number(extraOptions?.cashExchangeRate||1));
     const bankBaseAmount=round(bankPaidAmount*Number(extraOptions?.bankExchangeRate||1));
     return {
@@ -6446,7 +6446,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           basePaidAmount:rateOnlyPayment?historicalBasePaid:draft.basePaidAmount,
           ...(rateOnlyPayment?{
             paidAmount:original.paidAmount,
-            remainingAmount:Number((draft.totalAmount-Number(original.paidAmount||0)).toFixed(2)),
+            remainingAmount:Math.max(0,Number((draft.totalAmount-Number(original.paidAmount||0)).toFixed(2))),
             cashBaseAmount:(original as any).cashBaseAmount,
             bankBaseAmount:(original as any).bankBaseAmount
           }:{}),

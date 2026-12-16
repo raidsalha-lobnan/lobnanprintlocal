@@ -1,3 +1,4 @@
+import {useCashierExitFocus} from './utils/useCashierExitFocus';
 import {LocalServerSetup} from './components/LocalServerSetup';
 import {secureLoginEnabled,getCurrentSessionProfile} from './services/secureAuth';
 import { ManualInvoiceView } from './components/ManualInvoiceView';
@@ -606,6 +607,8 @@ const MainLayout: React.FC = () => {
     };
   }, [activeTab]);
 
+  const mainContentRef=useCashierExitFocus(activeTab);
+
   // استرجاع التركيز التلقائي إلى نفس الخانة / الحقل بالضبط عند عمل رفرش أو ريلود (F5) مع محاولات متتابعة تضمن التموضع
   useEffect(() => {
     let attempts = 0;
@@ -819,7 +822,7 @@ const MainLayout: React.FC = () => {
       </div>
 
       {/* Main Content Area - Only this container scrolls internally when content is long */}
-      <main className={`accounting-compact-main flex-1 min-h-0 min-w-0 w-full flex flex-col ${(activeTab === 'pos' || activeTab === 'new_print_order' || activeTab === 'manual_invoices' || activeTab === 'special_invoice' || activeTab === 'daily_entry' || activeTab === 'parties' || activeTab === 'inventory' || activeTab === 'invoices' || activeTab === 'quotations' || activeTab === 'purchases_suppliers' || activeTab === 'employees' || activeTab === 'tax_invoice_print' || activeTab === 'users_permissions') ? "min-w-0 p-1 sm:p-2 overflow-hidden" : "min-w-0 p-1.5 sm:p-2 overflow-y-auto overscroll-contain"} ${isPrintModalActive ? "print:hidden" : "print:p-0 print:m-0 print:overflow-visible print:h-auto print:max-h-none"}`}>
+      <main ref={mainContentRef} tabIndex={-1} className={`accounting-compact-main flex-1 min-h-0 min-w-0 w-full flex flex-col ${(activeTab === 'pos' || activeTab === 'new_print_order' || activeTab === 'manual_invoices' || activeTab === 'special_invoice' || activeTab === 'daily_entry' || activeTab === 'parties' || activeTab === 'inventory' || activeTab === 'invoices' || activeTab === 'quotations' || activeTab === 'purchases_suppliers' || activeTab === 'employees' || activeTab === 'tax_invoice_print' || activeTab === 'users_permissions') ? "min-w-0 p-1 sm:p-2 overflow-hidden" : "min-w-0 p-1.5 sm:p-2 overflow-y-auto overscroll-contain"} ${isPrintModalActive ? "print:hidden" : "print:p-0 print:m-0 print:overflow-visible print:h-auto print:max-h-none"}`}>
         <ErrorBoundary fallbackTitle="حدث تنبيه في عرض هذه الشاشة">
           {renderContent()}
         </ErrorBoundary>

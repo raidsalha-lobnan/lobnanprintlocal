@@ -290,6 +290,45 @@ function stablePosStockMovementId(immutableInvoiceId, itemId) {
   return checkedId("sm-pos-" + reference.length + "-" + reference + "-" + item.length + "-" + item);
 }
 
+// src/utils/unitsOfMeasure.ts
+function isSquareMeterUnit(unit, calculationType) {
+  if (calculationType === "area") return true;
+  if (!unit) return false;
+  const clean = unit.trim().toLowerCase();
+  return clean === "\u0645\xB2" || clean === "\u06452" || clean === "\u0645\u062A\u0631 \u0645\u0631\u0628\u0639" || clean === "\u0645\u062A\u0631 \u0645\u0631\u0628\u0639 (\u0645\xB2)" || clean === "\u0645\u062A\u0631\xB2" || clean === "\u0645\u062A\u06312" || clean === "\u0645.\u0645" || clean === "sqm" || clean === "m2" || clean === "square meter" || clean.includes("\u0645\u062A\u0631 \u0645\u0631\u0628\u0639") || clean.includes("\u0645\xB2");
+}
+
+// src/utils/posSaleQuantity.ts
+function canonicalPosSaleQuantity(line) {
+  const quantity = Number(line.quantity);
+  const label = String(line.item?.id || "unknown-item");
+  if (!Number.isFinite(quantity) || quantity <= 0)
+    throw Error("POS_QUANTITY_MUST_BE_POSITIVE:" + label);
+  const length = Number(line.length ?? 0);
+  const width = Number(line.width ?? 0);
+  const count = Number(line.count ?? 1);
+  if (![length, width, count].every(Number.isFinite) || count <= 0 || length < 0 || width < 0)
+    throw Error("POS_INVALID_DIMENSIONS:" + label);
+  const hasDimensions = line.hasDimensions === true || line.hasDimensions !== false && isSquareMeterUnit(line.unit || line.item.unit, line.item.unitCalculationType);
+  if (!hasDimensions) {
+    return { quantity, hasDimensions: false, length, width, count };
+  }
+  if (length <= 0 || width <= 0)
+    throw Error("POS_DIMENSIONS_REQUIRED_FOR_AREA:" + label);
+  const dimensionalQuantity = Number((length * width * count).toFixed(3));
+  if (!Number.isFinite(dimensionalQuantity) || dimensionalQuantity <= 0)
+    throw Error("POS_AREA_QUANTITY_INVALID:" + label);
+  if (Math.abs(dimensionalQuantity - quantity) > 1e-3)
+    throw Error("POS_INVOICE_STOCK_QUANTITY_MISMATCH:" + label + ": displayed=" + quantity + "; dimensional=" + dimensionalQuantity + ". \u0631\u0627\u062C\u0639 \u0627\u0644\u0645\u0642\u0627\u0633 \u0648\u0648\u062D\u062F\u062A\u0647 \u0648\u0627\u0644\u0639\u062F\u062F \u0642\u0628\u0644 \u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F\u061B \u0644\u0645 \u062A\u064F\u0646\u0634\u0623 \u0641\u0627\u062A\u0648\u0631\u0629 \u0623\u0648 \u062D\u0631\u0643\u0629 \u0645\u062E\u0632\u0648\u0646.");
+  return {
+    quantity: dimensionalQuantity,
+    hasDimensions: true,
+    length,
+    width,
+    count
+  };
+}
+
 // src/sync-next/atomicPosSaleBuilder.ts
 var round = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 var safe = (value, label) => {
@@ -352,9 +391,7 @@ function buildNewAtomicPosSale(input) {
   for (const line of items) {
     const item = line?.item;
     if (!item?.id) throw new Error("POS_LINE_HAS_NO_IMMUTABLE_ITEM_ID");
-    const length = Number(line.length || 0), width = Number(line.width || 0), count = Number(line.count || 1);
-    const dimensional = Boolean(line.hasDimensions ?? (length > 0 && width > 0 && (length !== 1 || width !== 1 || count > 1)));
-    const qty = positive(dimensional && length > 0 && width > 0 ? Number((length * width * count).toFixed(3)) : Number(line.quantity), "QUANTITY");
+    const { quantity: qty, hasDimensions: dimensional, length, width, count } = canonicalPosSaleQuantity(line);
     const price = nonnegative(Number(line.unitPrice ?? item.sellingPrice ?? 0), "UNIT_PRICE");
     const discount = money(nonnegative(Number(line.discount ?? 0), "LINE_DISCOUNT"), "LINE_DISCOUNT");
     const gross = money(qty * price, "LINE_GROSS");
@@ -434,14 +471,16 @@ function buildNewAtomicPosSale(input) {
     throw new Error("POS_PAYMENT_SPLIT_DOES_NOT_MATCH_PAID_AMOUNT");
   const paidBase = money(paid * fx, "BASE_PAID");
   const selectedPayment = explicit > 0 ? explicit : paidBase;
-  if (selectedPayment > baseTotal || paid > total) throw new Error("POS_OVERPAYMENT_REQUIRES_SEPARATE_CREDIT_WORKFLOW");
-  const remaining = round(total - paid);
+  if ((selectedPayment > baseTotal || paid > total) && (type !== "customer" || !explicit || !posted))
+    throw new Error("POS_OVERPAYMENT_REQUIRES_CUSTOMER_AND_TENDER");
+  const remaining = Math.max(0, round(total - paid));
   const baseOutstanding = round(baseTotal - selectedPayment);
   const requestedSubName = cleanSubCustomerName(options.subCustomerName || options.customCustomerText || "");
   const partyChanges = [];
   let subCustomerId, subCustomerName;
   if (type === "customer" && requestedSubName) {
     const sub = findSubCustomerForSale(parties, customerId, requestedSubName, options.subCustomerId);
+    if (!sub && baseOutstanding < 0) throw new Error("POS_OVERPAYMENT_REQUIRES_EXISTING_SUBCUSTOMER");
     subCustomerId = sub?.id || (posted && baseOutstanding > 0 ? "pt-sub-" + invoiceId : void 0);
     subCustomerName = sub?.name || requestedSubName;
     if (!sub && posted && baseOutstanding > 0) {
@@ -490,7 +529,7 @@ function buildNewAtomicPosSale(input) {
       paymentMethod: input.paymentMethod,
       totalAmount: baseTotal,
       paidAmount: selectedPayment,
-      remainingAmount: baseOutstanding,
+      remainingAmount: Math.max(0, baseOutstanding),
       cashPaidAmount: cashBase,
       bankPaidAmount: bankBase,
       explicitPaymentStatus: options.paymentStatus
@@ -512,7 +551,7 @@ function buildNewAtomicPosSale(input) {
     cashPaidAmount: cash,
     bankPaidAmount: bank,
     ...explicit > 0 ? { cashCurrency, bankCurrency, cashExchangeRate: cashRate, bankExchangeRate: bankRate, cashBaseAmount: cashBase, bankBaseAmount: bankBase } : {},
-    baseRemainingAmount: baseOutstanding,
+    baseRemainingAmount: Math.max(0, baseOutstanding),
     cashTreasuryCode: options.cashTreasuryCode,
     bankTreasuryCode: options.bankTreasuryCode,
     treasuryAccountCode: options.treasuryAccountCode,
@@ -597,8 +636,8 @@ function buildNewAtomicPosSale(input) {
     if (baseOutstanding) debitLines.push({
       accountCode: debtorAccount,
       accountName: type === "employee" ? "Employee receivable" : type === "supplier" ? "Supplier settlement" : "Accounts receivable",
-      debit: baseOutstanding,
-      credit: 0
+      debit: Math.max(0, baseOutstanding),
+      credit: Math.max(0, -baseOutstanding)
     });
     const credits = [];
     if (baseRevenue) credits.push({ accountCode: "4101", accountName: "Sales revenue", debit: 0, credit: baseRevenue });
@@ -640,7 +679,7 @@ function buildNewAtomicPosSale(input) {
       };
       journals.push(change("journalEntries", cogsId, cogsJournal));
     }
-    if (baseOutstanding > 0 && type !== "employee") {
+    if (baseOutstanding !== 0 && type !== "employee") {
       const debtor = subCustomerId || customerId;
       if (!partyChanges.some((p) => p.id === debtor)) {
         const current = parties.find((p) => p.id === debtor);

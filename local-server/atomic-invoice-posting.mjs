@@ -100,7 +100,16 @@ export function validateAtomicInvoicePosting(command,authorizedInitialPostingId=
   const debtorCode=type==='employee'?'1104':type==='supplier'?'2101':'1201';
   if(!['customer','employee','supplier'].includes(type))
     fail('ATOMIC_POSTING_COUNTERPARTY_TYPE_INVALID');
-  let credited=0,debited=0,arDebited=0;
+  const paid=cents(invoice.basePaidAmount??0,'BASE_PAID');
+  const excess=Math.max(0,paid-total);
+  const tenderDebit=code=>revenueLines.filter(line=>line.accountCode===code)
+    .reduce((sum,line)=>sum+cents(line.debit??0),0);
+  if(excess&&(type!=='customer'||miniReceipt||invoice.baseRemainingAmount===undefined||
+      cents(invoice.cashBaseAmount??0)!==tenderDebit('1101')||
+      cents(invoice.bankBaseAmount??0)!==tenderDebit('1102')||
+      cents(invoice.cashBaseAmount??0)+cents(invoice.bankBaseAmount??0)!==paid))
+    fail('ATOMIC_POSTING_RECEIVABLE_MISMATCH');
+  let credited=0,debited=0,arDebited=0,arCredit=0;
   const credits={revenue:0,delivery:0,tax:0};
   for(const line of revenueLines){
     const d=cents(line.debit??0),c=cents(line.credit??0);
@@ -109,13 +118,14 @@ export function validateAtomicInvoicePosting(command,authorizedInitialPostingId=
     else if(['1201','1104','2101'].includes(line.accountCode) && (d||c))
       fail('ATOMIC_POSTING_WRONG_COUNTERPARTY_ACCOUNT');
     if(c){
-      if(line.accountCode==='4101') credits.revenue+=c;
+      if(line.accountCode===debtorCode&&excess)arCredit+=c;
+      else if(line.accountCode==='4101') credits.revenue+=c;
       else if(line.accountCode==='2104') credits.delivery+=c;
       else if(line.accountCode==='2103') credits.tax+=c;
       else fail('ATOMIC_POSTING_UNEXPECTED_REVENUE_CREDIT_ACCOUNT');
     }
   }
-  if(debited!==total||credited!==total)
+  if(debited!==total+excess||credited!==total+excess||arCredit!==excess)
     fail('ATOMIC_POSTING_JOURNAL_TOTAL_MISMATCH');
   const baseTax=cents(invoice.taxAmount*baseRate,'BASE_TAX_COMPUTED');
   if(Math.abs(baseTax-credits.tax)>1)
@@ -127,14 +137,13 @@ export function validateAtomicInvoicePosting(command,authorizedInitialPostingId=
   },0)*baseRate*100);
   if(Math.abs(calculatedDelivery-credits.delivery)>1)
     fail('ATOMIC_POSTING_DELIVERY_LIABILITY_MISMATCH');
-  const paid=cents(invoice.basePaidAmount??0,'BASE_PAID');
-  if(paid<0||paid>total||arDebited!==total-paid)
+  if(paid<0||arDebited!==total-paid)
     fail('ATOMIC_POSTING_RECEIVABLE_MISMATCH');
   const remainder=Number(invoice.remainingAmount||0);
   if(invoice.baseRemainingAmount!==undefined){
-    if(cents(invoice.baseRemainingAmount,'BASE_REMAINING')!==arDebited||
+    if(cents(invoice.baseRemainingAmount,'BASE_REMAINING')!==Math.max(0,arDebited)||
        ((invoice.cashBaseAmount!==undefined||invoice.bankBaseAmount!==undefined)&&cents(invoice.paidAmount??0,'INVOICE_PAID')!==Math.round(paid/baseRate))||
-       cents(invoice.remainingAmount??0,'INVOICE_REMAINING')!==cents(invoice.totalAmount,'TOTAL')-cents(invoice.paidAmount??0,'INVOICE_PAID'))
+       cents(invoice.remainingAmount??0,'INVOICE_REMAINING')!==Math.max(0,cents(invoice.totalAmount,'TOTAL')-cents(invoice.paidAmount??0,'INVOICE_PAID')))
       fail('ATOMIC_POSTING_OUTSTANDING_MISMATCH');
   }else if(Math.abs(Math.round(remainder*baseRate*100)-arDebited)>1)
     fail('ATOMIC_POSTING_OUTSTANDING_MISMATCH');
@@ -191,7 +200,7 @@ export function validateAtomicInvoicePosting(command,authorizedInitialPostingId=
   if(partyUpdates.length>1)fail('ATOMIC_POSTING_UNRELATED_PARTY_UPDATE');
   if(partyUpdates.length&&(!partyUpdates[0].value||partyUpdates[0].id!==debtor))
     fail('ATOMIC_POSTING_UNRELATED_PARTY_UPDATE');
-  if(arDebited>0&&type!=='employee'&&!partyUpdates.some(c=>c.id===debtor))
+  if(arDebited!==0&&type!=='employee'&&!partyUpdates.some(c=>c.id===debtor))
     fail('ATOMIC_POSTING_CUSTOMER_BALANCE_REQUIRED');
   if(type==='employee'&&partyUpdates.length)fail('ATOMIC_POSTING_EMPLOYEE_PARTY_MISMATCH');
   if(miniReceipt)validateMiniSaleReceiptBundle(command,invoice);

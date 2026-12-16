@@ -44,6 +44,26 @@ export interface StatementItemDetail {
   attachments?: LineAttachment[];
 }
 
+export interface InvoiceTenderDetail {
+  treasuryName:string;
+  baseAmount:number;
+}
+
+function invoiceTenders(inv:Invoice, paid:number, treasuries:Treasury[]):InvoiceTenderDetail[] {
+  const cash=Number(inv.cashBaseAmount??Number(inv.cashPaidAmount||0)*Number(inv.cashExchangeRate||inv.exchangeRate||1));
+  const bank=Number(inv.bankBaseAmount??Number(inv.bankPaidAmount||0)*Number(inv.bankExchangeRate||inv.exchangeRate||1));
+  const legs=[
+    {code:inv.cashTreasuryCode||'CASH-1101',baseAmount:Number(cash.toFixed(2))},
+    {code:inv.bankTreasuryCode||inv.treasuryAccountCode,baseAmount:Number(bank.toFixed(2))}
+  ].filter(x=>x.baseAmount>0);
+  // An aggregate may include later vouchers. Never attribute those to the original tender.
+  if(Math.round(legs.reduce((s,x)=>s+x.baseAmount,0)*100)!==Math.round(paid*100))return [];
+  return legs.map(({code,baseAmount})=>({
+    treasuryName:(code&&treasuries.find(t=>t.accountCode===code||t.id===code)?.name?.trim())||code||'',
+    baseAmount
+  }));
+}
+
 export interface StatementRow {
   id: string;
   date: string;
@@ -65,6 +85,7 @@ export interface StatementRow {
   currencySymbol?: string;
   paymentMethod?: string;
   paymentMethodLabel?: string;
+  invoiceTenders?: InvoiceTenderDetail[];
   receiptAmount?: number;
   receiptDiscount?: number;
   chequeNumber?: string;
@@ -162,6 +183,7 @@ export function generateAccountStatement(params: {
     currencySymbol?: string;
     paymentMethod?: string;
     paymentMethodLabel?: string;
+    invoiceTenders?: InvoiceTenderDetail[];
     receiptAmount?: number;
     receiptDiscount?: number;
     chequeNumber?: string;
@@ -319,6 +341,7 @@ export function generateAccountStatement(params: {
           description: `سداد قيمة الفاتورة (${pmtMethodLabel})`,
           paymentMethod: inv.paymentMethod,
           paymentMethodLabel: pmtMethodLabel,
+          invoiceTenders: invoiceTenders(inv,paidInInv,treasuries),
           voucherNotes: inv.paymentNotes || (inv as any).receiptNotes || '',
           subCustomerName: inv.subCustomerName || inv.customCustomerText,
           debit: 0,
@@ -806,6 +829,7 @@ export function generateAccountStatement(params: {
       currencySymbol: tx.currencySymbol,
       paymentMethod: tx.paymentMethod,
       paymentMethodLabel: tx.paymentMethodLabel,
+      invoiceTenders: tx.invoiceTenders,
       receiptAmount: tx.receiptAmount,
       receiptDiscount: tx.receiptDiscount,
       chequeNumber: tx.chequeNumber,

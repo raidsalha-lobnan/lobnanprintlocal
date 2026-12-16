@@ -4,6 +4,12 @@ import {buildNewAtomicPosSale} from '../sync-next/atomicPosSaleBuilder';
 import {buildAtomicInvoicePosting} from '../sync-next/accountingBundle';
 import {validateAtomicInvoicePosting} from '../../local-server/atomic-invoice-posting.mjs';
 
+import {generateAccountStatement} from './statementGenerator';
+import {invoiceReceiptDetails} from './statementPrintLayout';
+import {authoritativeAtomicSaleEffect} from '../../local-server/atomic-pos-ledger-scope.mjs';
+import {invoiceAmounts} from '../../local-server/invoice-revision-ledger.mjs';
+import {validateProposedInvoice} from '../../local-server/invoice-revision-arithmetic.mjs';
+
 const item=(id:string,price:number,cost:number,stockQuantity=20,category='print_raw')=>({
   id,code:id,name:id,category,purchasePrice:cost,sellingPrice:price,
   stockQuantity,barcode:id
@@ -115,7 +121,7 @@ test('existing legitimate debtor gets updated balance instead of new party',()=>
   assert.equal((posting.partyChanges[0].value as any).balance,68);
 });
 
-test('invalid cost, missing stock and overpayment fail before any persistent operation',()=>{
+test('invalid cost, missing stock and overpayment without tender fail before any persistent operation',()=>{
   assert.throws(()=>builder({items:[{item:item('missing',15,4),quantity:1}]}),
     /POS_STOCK_ITEM_MISSING/);
   assert.throws(()=>builder({options:{paidAmount:60}}),/POS_OVERPAYMENT/);
@@ -210,3 +216,82 @@ test('multi-line discount, VAT and foreign currency remain consistent on the act
  assert.equal(invoice.discountTotal,45);assert.equal(invoice.taxAmount,25.5);assert.equal(invoice.totalAmount,280.5);assert.equal(invoice.baseTotalAmount,841.5);
  assert.equal(validateAtomicInvoicePosting(command(posting)),true);
 });
+
+const customer={...parent,balance:441,openingBalance:441,openingBalanceType:'debit'};
+const paper=item('paper',3,1);
+const drawers=[
+  {id:'treasury-cash-main',isDefault:true,name:'Main',accountCode:'CASH-1101',type:'cash_box'},
+  {id:'bank',name:'Bank',accountCode:'CASH-1103',type:'bank_account'}
+].map(t=>({...t,status:'active',balance:0,currencyBalances:{ILS:0},transactions:[]}));
+function accountSale(cash:number,bank:number){
+  return builder({items:[{item:paper,quantity:1}],inventory:[snapshot('inventory',paper)],
+    parties:[snapshot('parties',{...customer,openingBalance:0})],paymentMethod:bank?cash?'cash_bank':'bank_transfer':'cash',
+    options:{subCustomerName:'',cashPaidAmount:cash,bankPaidAmount:bank,paidAmount:cash+bank,
+      cashTreasuryCode:'CASH-1101',bankTreasuryCode:'CASH-1103',paymentNotes:'test-note'}});
+}
+for(const [cash,bank] of [[400,0],[0,400],[150,250]]){
+ test('customer account payment '+cash+' cash / '+bank+' bank',()=>{
+  const {posting,invoice}=accountSale(cash,bank);
+  const cmd=command(posting);
+  assert.equal(validateAtomicInvoicePosting(cmd),true);
+  validateProposedInvoice(invoice);
+  assert.equal(invoiceAmounts(invoice).outstanding,-39700);
+  const wrongSplit=structuredClone(cmd);
+  const altered=wrongSplit.changes.find(c=>c.entity==='invoices')!.value as any;
+  altered.cashBaseAmount=200;
+  altered.bankBaseAmount=200;
+  assert.throws(()=>validateAtomicInvoicePosting(wrongSplit),/RECEIVABLE_MISMATCH/);
+  assert.equal(invoice.remainingAmount,0);
+  assert.equal(invoice.baseRemainingAmount,0);
+  assert.equal(posting.partyChanges[0].value?.balance,44);
+  assert.equal(authoritativeAtomicSaleEffect(cmd,posting.partyChanges[0],customer).balance,44);
+  assert.throws(()=>authoritativeAtomicSaleEffect(cmd,posting.partyChanges[0],{...customer,code:'CUST-0001'}));
+  assert.equal(cmd.changes.some(x=>x.entity==='vouchers'),false);
+  invoice.invoiceNumber='INV-00000001';
+  const statement=generateAccountStatement({party:customer as any,invoices:[invoice],purchases:[],vouchers:[],treasuries:drawers as any});
+  assert.equal(statement.rows.length,2);
+  assert.equal(statement.closingBalance,44);
+  const row=statement.rows[1];
+  assert.equal(row.credit,400);
+  assert.equal(row.typeLabel,'دفعة ضمن فاتورة مبيعات');
+  assert.equal(row.referenceNumber,invoice.invoiceNumber);
+  const details=invoiceReceiptDetails(row.invoiceTenders!,row.voucherNotes);
+  assert.deepEqual(details,cash&&bank?['الصندوق: Main   |   150.00 ₪','الصندوق: Bank   |   250.00 ₪','ملاحظة: test-note']:
+    ['الصندوق: '+(cash?'Main':'Bank')+'   |   ملاحظة: test-note']);
+  assert.throws(()=>validateAtomicInvoicePosting({...cmd,changes:cmd.changes.filter(c=>c.entity!=='parties')}));
+ });
+}
+
+test('PostgreSQL: retrying a mixed account payment credits one customer and deposits each leg once',
+ {skip:!process.env.TEST_DATABASE_URL},async()=>{
+  const {createRequire}=await import('node:module');
+  const pg=createRequire(new URL('../../local-server/package.json',import.meta.url))('pg');
+  const {SyncService}=await import('../../local-server/sync-service.mjs');
+  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
+  try{
+   await pool.query(await (await import('node:fs/promises')).readFile(new URL('../../local-server/schema.sql',import.meta.url),'utf8'));
+   const workspace='ci-mixed-'+crypto.randomUUID();
+   const svc=new SyncService(pool);
+   const seed=(entity:string,value:any)=>({entity,id:value.id,expectedVersion:0,value});
+   await svc.push(workspace,{id:'seed-account-payment',workspaceId:workspace,changes:[
+    seed('parties',{...customer,openingBalance:0}),seed('inventory',paper),...drawers.map(t=>seed('treasuries',t)),
+    ...['1101','1102','1201','4101','5101','1301'].map(code=>seed('accounts',{id:'account-'+code,code,
+      name:'Test '+code,type:code==='4101'?'revenue':code==='5101'?'expense':'asset',balance:0}))
+   ]});
+   const cmd=JSON.parse(JSON.stringify(command(accountSale(150,250).posting)));
+   cmd.workspaceId=workspace;
+   for(const c of cmd.changes)if(c.entity==='parties')c.expectedVersion=1;
+   const posted=await svc.push(workspace,cmd);
+   assert.deepEqual(await svc.push(workspace,cmd),posted);
+   const {records}=await svc.bootstrap(workspace);
+   const find=(id:string)=>records.find(r=>r.id===id).value;
+   assert.equal(find(customer.id).balance,44);
+   assert.equal(find('account-4101').balance,3);
+   assert.equal(find('account-1201').balance,-397);
+   assert.equal(find('treasury-cash-main').balance,150);
+   assert.equal(find('bank').balance,250);
+   assert.equal(find('treasury-cash-main').transactions.length,1);
+   assert.equal(find('bank').transactions.length,1);
+   assert.equal(records.filter(r=>r.entity==='vouchers').length,0);
+  }finally{await pool.end()}
+ });

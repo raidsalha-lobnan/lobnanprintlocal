@@ -86,13 +86,13 @@ export function planInvoiceTenderRouting(original,proposed,observedLedger,oldPai
 export function normalizeInvoicePaymentStatus(invoice){
  const total=minor(invoice.totalAmount||0),paid=minor(invoice.paidAmount||0);
  const cash=minor(invoice.cashPaidAmount||0),bank=minor(invoice.bankPaidAmount||0);
- if(paid<0||total<0||paid>total)return invoice;
+ if(paid<0||total<0||(paid>total&&(invoice.counterpartyType||'customer')!=='customer'))return invoice;
  let paymentStatus,status;
  if(paid===0){
   paymentStatus=invoice.paymentMethod==='credit'?'credit':'unpaid';
   status='unpaid';
  } else {
-  const complete=paid===total;
+  const complete=paid>=total;
   paymentStatus=cash>0&&bank>0?'paid_cash_bank':
     bank>0?(complete?'paid_bank':'partially_paid_bank'):
     cash>0?(complete?'paid_cash':'partially_paid_cash'):
