@@ -1,3 +1,4 @@
+import type {PrintSettingsDraft} from '../types';
 import {PrintMarginEditor} from './common/PrintMarginEditor';
 import { resizeAndCompressImage } from '../utils/imageCompress';
 import {preparePrintLetterhead} from '../utils/printQualityAssets';
@@ -181,6 +182,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
   const [showLivePreview, setShowLivePreview] = useState(false);
   const [previewKind, setPreviewKind] = useState<'a4' | 'thermal'>('a4');
 
+  const [printDirty,setPrintDirty]=useState(false);
+  const [printResult,setPrintResult]=useState<'idle'|'saved'|'error'>('idle');
+  const [preparingImage,setPreparingImage]=useState(false);
+  const printEditor=React.useRef<HTMLFieldSetElement>(null);
+  const markPrintChanged=()=>{
+    setPrintDirty(true);
+    setPrintResult('idle');
+    setIsSaved(false);
+  };
+
   // Logo file upload handler
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -190,8 +201,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
       return;
     }
     // Preserve logo detail on the official A4 header; 400px was insufficient.
+    setPreparingImage(true);
     resizeAndCompressImage(file, 1200, 1200, .96)
-      .then(url=>{setLogoUrl(url);setGeneralDirty(true);}).catch(console.error);
+      .then(url=>{setLogoUrl(url);markPrintChanged();}).catch(()=>alert('تعذّر تجهيز الصورة. أعد اختيار صورة سليمة.'))
+      .finally(()=>setPreparingImage(false));
   };
 
   // Full Header banner file upload handler
@@ -204,25 +217,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
     }
     // Preserve print-ready pixels: the old 1200x300 / 80% JPEG upload
     // irreversibly blurred official letterheads in both PDF and paper prints.
+    setPreparingImage(true);
     preparePrintLetterhead(file)
-      .then(url=>{setHeaderImageUrl(url);setGeneralDirty(true);})
+      .then(url=>{setHeaderImageUrl(url);markPrintChanged();})
       .catch(error=>{
         console.error('Print letterhead upload failed',error);
         alert('تعذّر تجهيز الترويسة عالية الدقة. استخدم صورة PNG أو JPG سليمة، ويفضّل عرض 2400 إلى 3200 بكسل.');
-      });
+      }).finally(()=>setPreparingImage(false));
   };
 
   
   const handleStampUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    resizeAndCompressImage(file, 300, 300).then(url=>{setStampUrl(url);setGeneralDirty(true);}).catch(console.error);
+    setPreparingImage(true);
+    resizeAndCompressImage(file, 300, 300).then(url=>{setStampUrl(url);markPrintChanged();}).catch(()=>alert('تعذّر تجهيز الصورة. أعد اختيار صورة سليمة.'))
+      .finally(()=>setPreparingImage(false));
   };
 
   const handleSignatureUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    resizeAndCompressImage(file, 300, 300).then(url=>{setSignatureUrl(url);setGeneralDirty(true);}).catch(console.error);
+    setPreparingImage(true);
+    resizeAndCompressImage(file, 300, 300).then(url=>{setSignatureUrl(url);markPrintChanged();}).catch(()=>alert('تعذّر تجهيز الصورة. أعد اختيار صورة سليمة.'))
+      .finally(()=>setPreparingImage(false));
   };
 
   // Multiple Addresses handlers
@@ -288,7 +306,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
     if (accepted) {
       try { localStorage.removeItem('alnoor_press_accounting_v1_settings_legacy_device_backup'); } catch {}
       setLegacyImageBackup(null);
-      setGeneralDirty(false);
+      setPrintDirty(false);
       setIsSaved(true);
     } else {
       setSettingsSaveError('تعذّر حفظ صور المنشأة في طابور المزامنة. النسخة المحلية الاحتياطية ما زالت محفوظة.');
@@ -296,7 +314,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
   };
   React.useEffect(() => {
     if (generalDirty) return;
-    setMarginEdits(undefined);
     setAppTitle(settings.appTitle || '');
     setBusinessName(settings.businessName || '');
     setBusinessNameEn(settings.businessNameEn || '');
@@ -305,6 +322,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
     setCrNumber(settings.crNumber || '');
     setShowTaxNumberInPrints(settings.showTaxNumberInPrints !== false);
     setShowCrNumberInPrints(settings.showCrNumberInPrints !== false);
+    setAddresses(settings.addresses?.length ? settings.addresses : settings.address ? [settings.address] : []);
+    setPhones(settings.phones?.length ? settings.phones : settings.phone ? [settings.phone] : []);
+    setCurrency(settings.currency || '');
+    setVatRate(settings.vatRate || 0);
+    setInvoiceFooter(settings.invoiceFooter || settings.invoiceFooterNote || '');
+  }, [settings, generalDirty]);
+  React.useEffect(()=>{
+    if(printDirty||preparingImage)return;
+    setMarginEdits(undefined);
     setLogoUrl(settings.logoUrl || '');
     setHeaderImageUrl(settings.headerImageUrl || '');
     setStampUrl(settings.stampUrl || '');
@@ -312,27 +338,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
     setReportHeaderHeightMm(settings.reportHeaderHeightMm??44);
     setReportHeaderGapMm(settings.reportHeaderGapMm??2);
     setReportPaperOrientation(settings.reportPaperOrientation==='landscape'?'landscape':'portrait');
-    setAddresses(settings.addresses?.length ? settings.addresses : settings.address ? [settings.address] : []);
-    setPhones(settings.phones?.length ? settings.phones : settings.phone ? [settings.phone] : []);
-    setCurrency(settings.currency || '');
-    setVatRate(settings.vatRate || 0);
-    setInvoiceFooter(settings.invoiceFooter || settings.invoiceFooterNote || '');
-  }, [settings, generalDirty]);
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const primaryAddress = addresses.length > 0 ? addresses.join(' / ') : '';
-    const primaryPhone = phones.length > 0 ? phones.join(' / ') : '';
-    setSettingsSaveError('');
-    setIsSavingSettings(true);
-    const accepted = await updateSettings({
-      appTitle: appTitle.trim(),
-      businessName,
-      businessNameEn,
-      activityType,
-      taxNumber,
-      crNumber,
-      showTaxNumberInPrints,
-      showCrNumberInPrints,
+  },[settings,printDirty,preparingImage]);
+
+  const printFields:PrintSettingsDraft={
       logoUrl: logoUrl.trim() || '',
       headerImageUrl: headerImageUrl.trim() || '',
       stampUrl: stampUrl.trim() || '',
@@ -342,6 +350,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
       reportPaperOrientation,
       printMargins,
       reportPaperOrientationOverrides:{},
+  };
+  // This action is independent of required identity and tax inputs in the main form.
+  const savePrintSettings=async()=>{
+    if(isSavingSettings||preparingImage)return;
+    const invalid=printEditor.current?.querySelector<HTMLInputElement>('input:invalid');
+    if(invalid){invalid.reportValidity();return;}
+    setIsSavingSettings(true);
+    setPrintResult('idle');
+    setSettingsSaveError('');
+    try{
+      const accepted=await updateSettings(printFields);
+      if(!accepted){setPrintResult('error');return;}
+      setPrintDirty(false);
+      setPrintResult('saved');
+    }catch{
+      setPrintResult('error');
+    }finally{
+      setIsSavingSettings(false);
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if(isSavingSettings||preparingImage)return;
+    const primaryAddress = addresses.length > 0 ? addresses.join(' / ') : '';
+    const primaryPhone = phones.length > 0 ? phones.join(' / ') : '';
+    setSettingsSaveError('');
+    setIsSavingSettings(true);
+    setPrintResult('idle');
+    const accepted = await updateSettings({
+      appTitle: appTitle.trim(),
+      businessName,
+      businessNameEn,
+      activityType,
+      taxNumber,
+      crNumber,
+      showTaxNumberInPrints,
+      showCrNumberInPrints,
+      ...printFields,
       addresses: addresses.length > 0 ? addresses : [primaryAddress],
       phones: phones.length > 0 ? phones : [primaryPhone],
       phone: primaryPhone,
@@ -354,9 +401,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
     setIsSavingSettings(false);
     if (accepted) {
       setGeneralDirty(false);
+      setPrintDirty(false);
+      setPrintResult('saved');
       setIsSaved(true);
       setTimeout(() => setIsSaved(false), 3500);
     } else {
+      setPrintResult('error');
       setSettingsSaveError('تعذّر حفظ إعدادات المنشأة في طابور المزامنة. لم يتم اعتماد التغييرات؛ راجع الاتصال والصلاحيات وحالة المزامنة.');
     }
   };
@@ -454,7 +504,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
       {activeTab === 'general' && legacyImageBackup && isSystemAdmin && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
           <span>توجد صورة ترويسة أو شعار أقدم محفوظ على هذا الجهاز تختلف عن الإعدادات المعتمدة. لن تُنشر تلقائيًا حتى لا تحل نسخة قديمة محل الأحدث.</span>
-          <button type="button" onClick={() => { void recoverDeviceImages(); }} disabled={isSavingSettings}
+          <button type="button" onClick={() => { void recoverDeviceImages(); }} disabled={isSavingSettings||preparingImage}
             className="shrink-0 rounded-md bg-amber-800 px-3 py-1.5 font-bold text-white disabled:opacity-50">
             اعتماد صور هذا الجهاز على جميع الأجهزة
           </button>
@@ -464,11 +514,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
       {activeTab === 'general' && (
         <form
           onSubmit={handleSave}
-          onChangeCapture={() => setGeneralDirty(true)}
           className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-3 text-xs shadow-xs"
           data-testid="official-tax-compact-settings"
         >
-          <section className="space-y-2" aria-label="البيانات الرسمية للمنشأة">
+          <section className="space-y-2" onChangeCapture={() => setGeneralDirty(true)} aria-label="البيانات الرسمية للمنشأة">
             <div className="flex items-center gap-2 border-b border-slate-100 pb-1.5">
               <Building className="h-4 w-4 shrink-0 text-blue-600" />
               <h3 className="text-xs font-bold text-slate-900">بيانات المنشأة الرسمية</h3>
@@ -546,6 +595,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
             </div>
           </section>
 
+          <fieldset ref={printEditor} disabled={isSavingSettings||preparingImage} className="min-w-0 space-y-3">
           <section className="space-y-2 border-t border-slate-200 pt-2" aria-label="الهوية البصرية والترويسة">
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <h3 className="flex items-center gap-1.5 font-bold text-slate-900">
@@ -561,25 +611,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
                 {
                   key:'logo', title:'شعار المنشأة',value:logoUrl,
                   onUpload:handleLogoUpload,
-                  onRemove:() => {setLogoUrl('');setGeneralDirty(true);},
+                  onRemove:() => {setLogoUrl('');markPrintChanged();},
                   hint:'يظهر في إيصال الكاشير الحراري'
                 },
                 {
                   key:'letterhead',title:'الترويسة الكاملة A4',value:headerImageUrl,
                   onUpload:handleHeaderImageUpload,
-                  onRemove:() => {setHeaderImageUrl('');setGeneralDirty(true);},
+                  onRemove:() => {setHeaderImageUrl('');markPrintChanged();},
                   hint:'ترويسة عالية الدقة للمطبوعات'
                 },
                 {
                   key:'stamp',title:'الختم الرسمي (4 سم)',value:stampUrl,
                   onUpload:handleStampUpload,
-                  onRemove:() => {setStampUrl('');setGeneralDirty(true);},
+                  onRemove:() => {setStampUrl('');markPrintChanged();},
                   hint:'الختم المستخدم في الفواتير والسندات'
                 },
                 {
                   key:'signature',title:'توقيع المدير / المخوّل',value:signatureUrl,
                   onUpload:handleSignatureUpload,
-                  onRemove:() => {setSignatureUrl('');setGeneralDirty(true);},
+                  onRemove:() => {setSignatureUrl('');markPrintChanged();},
                   hint:'التوقيع الرسمي للمستندات'
                 }
               ].map(asset => (
@@ -619,35 +669,50 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
 
           <section className="space-y-2 border-t border-slate-200 pt-2" aria-label="إعدادات الطباعة الموحدة لجميع التقارير">
             <h3 className="font-bold text-slate-900">تنسيق التقارير وPDF الموحد</h3>
-            <p className="text-slate-600">تنطبق الترويسة والختم والهوامش على الكشوفات، مع بقاء جداول كل تقرير مستقلة. يمكن تخصيص اتجاه كل كشف أدناه أو من مركز التقارير.</p>
+            <p className="text-slate-600">تُطبّق هذه الإعدادات على جميع التقارير والكشوفات والفواتير والسندات. يمكن تغيير الاتجاه مؤقتًا عند الطباعة.</p>
             <div className="grid gap-2 sm:grid-cols-3">
               <label className="min-w-0 font-semibold text-slate-800">
                 ارتفاع الترويسة الرسمية (مم)
                 <input type="number" min="20" max="65" step="1" value={reportHeaderHeightMm}
-                  onChange={e=>{setReportHeaderHeightMm(Number(e.target.value));setGeneralDirty(true);}}
+                  onChange={e=>{setReportHeaderHeightMm(Number(e.target.value));markPrintChanged();}}
                   className="mt-1 w-full rounded border border-slate-300 px-2 py-2 font-mono"/>
               </label>
               <label className="min-w-0 font-semibold text-slate-800">
                 المسافة بعد الترويسة (مم)
                 <input type="number" min="0" max="12" step="1" value={reportHeaderGapMm}
-                  onChange={e=>{setReportHeaderGapMm(Number(e.target.value));setGeneralDirty(true);}}
+                  onChange={e=>{setReportHeaderGapMm(Number(e.target.value));markPrintChanged();}}
                   className="mt-1 w-full rounded border border-slate-300 px-2 py-2 font-mono"/>
               </label>
               <label className="min-w-0 font-semibold text-slate-800">
                 اتجاه A4 الافتراضي
                 <select value={reportPaperOrientation}
-                  onChange={e=>{setReportPaperOrientation(e.target.value as 'portrait'|'landscape');setGeneralDirty(true);}}
+                  onChange={e=>{setReportPaperOrientation(e.target.value as 'portrait'|'landscape');markPrintChanged();}}
                   className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-2">
                   <option value="portrait">طولي (A4)</option>
                   <option value="landscape">عرضي (A4)</option>
                 </select>
               </label>
             </div>
-            <PrintMarginEditor value={printMargins} landscape={reportPaperOrientation==="landscape"} header={headerImageUrl} height={reportHeaderHeightMm} gap={reportHeaderGapMm} onChange={v=>{setMarginEdits(v);setGeneralDirty(true);}}/>
+            <PrintMarginEditor value={printMargins} landscape={reportPaperOrientation==="landscape"} header={headerImageUrl} height={reportHeaderHeightMm} gap={reportHeaderGapMm} onChange={v=>{setMarginEdits(v);markPrintChanged();}}/>
             <p className="text-slate-600">يتبع ختم المنشأة الحجم الرسمي 4 سم. تعتمد المعاينة والحفظ والطباعة على نفس مستند PDF.</p>
           </section>
 
-          <section className="grid grid-cols-1 gap-2 border-t border-slate-200 pt-2 md:grid-cols-2" aria-label="التواصل والفروع">
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+            <button type="button" onClick={()=>void savePrintSettings()} disabled={isSavingSettings||preparingImage}
+              data-testid="save-print-settings"
+              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-emerald-700 px-5 font-bold text-white hover:bg-emerald-800 disabled:opacity-60">
+              <Save className="h-4 w-4"/>
+              {preparingImage?'جارٍ تجهيز الصورة…':isSavingSettings?'جارٍ الحفظ…':'حفظ إعدادات الطباعة والتقارير'}
+            </button>
+            <div role="status" aria-live="polite" className="flex-1 font-semibold">
+              {printResult==='error'?<span className="text-red-800">تعذّر الحفظ. بقيت التعديلات في هذه الشاشة. راجع صلاحية تعديل الإعدادات وحالة المزامنة ثم أعد المحاولة.</span>
+                :printResult==='saved'?<span className="text-emerald-900">تم حفظ إعدادات الطباعة والترويسة محليًا.{generalDirty?' تبقى تغييرات عامة لم تُحفظ.':''}</span>
+                :printDirty?'لديك تعديلات طباعة غير محفوظة.':'يشمل الحفظ الترويسة والشعار والختم والتوقيع والهوامش واتجاه الورق.'}
+            </div>
+          </div>
+          </fieldset>
+
+          <section className="grid grid-cols-1 gap-2 border-t border-slate-200 pt-2 md:grid-cols-2" onChangeCapture={() => setGeneralDirty(true)} aria-label="التواصل والفروع">
             <div className="min-w-0 rounded-md border border-slate-200 p-2">
               <h3 className="mb-1.5 flex items-center gap-1.5 font-bold text-slate-900">
                 <PhoneIcon className="h-3.5 w-3.5 text-blue-600" />
@@ -711,7 +776,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
               نص تذييل الفاتورة وسندات التسليم
             </label>
             <textarea id="official-invoice-footer" rows={2} value={invoiceFooter}
-              onChange={e => setInvoiceFooter(e.target.value)} placeholder="النص الذي يظهر أسفل الفاتورة"
+              onChange={e => {setInvoiceFooter(e.target.value);setGeneralDirty(true);}} placeholder="النص الذي يظهر أسفل الفاتورة"
               className="w-full resize-y rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs focus:border-blue-500 focus:outline-none" />
           </section>
 
@@ -778,7 +843,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
                 <Printer className="h-3.5 w-3.5" /> معاينة الحراري
               </button>
             </div>
-            <button type="submit" disabled={isSavingSettings}
+            <button type="submit" disabled={isSavingSettings||preparingImage}
               className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-emerald-700 px-4 font-bold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60">
               <Save className="h-3.5 w-3.5" />
               {isSavingSettings ? 'جارٍ حفظ الإعدادات…' : 'حفظ البيانات الرسمية والترويسة'}
