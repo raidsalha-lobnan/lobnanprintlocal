@@ -18,6 +18,9 @@ export type QueueSafetyClassification = {
  * PostgreSQL. Financial decisions require verified authoritative comparison. */
 export function classifyQueueSafety(cmd:SyncCommand):QueueSafetyClassification {
   const error=String(cmd.error || '');
+  if(isRejectedPrintPatch(cmd))return {
+    code:'other',advice:'',allowRenumber:false,allowRetry:false,allowDiscard:false,
+  };
   const protectedEntity=cmd.changes.some(change=>FINANCIAL_OR_IDENTITY.has(change.entity));
   if(/COMMAND_OWNER_MISMATCH|INVOICE_REVISION_WRONG_OWNER|OUTBOX_WAITING_FOR_ORIGINAL_USER_SESSION/i.test(error)){
     return {
@@ -73,4 +76,29 @@ export function classifyQueueSafety(cmd:SyncCommand):QueueSafetyClassification {
     allowRetry:cmd.status==='conflict',
     allowDiscard:cmd.status==='rejected' && !protectedEntity,
   };
+}
+
+const printKeys=new Set(['reportHeaderHeightMm','reportHeaderGapMm','reportPaperOrientation',
+  'printMargins','reportPaperOrientationOverrides','headerImageUrl','stampUrl','signatureUrl','logoUrl']);
+
+export function isRejectedPrintPatch(cmd:SyncCommand):boolean {
+  if(cmd.status!=='rejected'||cmd.invoiceRevision||cmd.atomicInvoiceId||cmd.changes.length!==1||
+     !/^(?:PermanentSyncError: )?SETTINGS_FIELD_NOT_ALLOWED: 422$/.test(String(cmd.error)))return false;
+  const {entity,id,value,expectedVersion}=cmd.changes[0];
+  if(entity!=='settings'||!['global','workspace-settings'].includes(id)||value?.id!==id||
+     value._settingsPatchV1!==true||!Number.isSafeInteger(expectedVersion)||expectedVersion<0)return false;
+  const {changes,before}=value;
+  if(!changes||typeof changes!=='object'||Array.isArray(changes)||
+     !before||typeof before!=='object'||Array.isArray(before))return false;
+  const keys=Object.keys(changes);
+  return keys.length>0&&keys.length===Object.keys(before).length&&keys.every(k=>
+    printKeys.has(k)&&typeof before[k]==='string'&&/^[0-9a-f]{64}$/.test(String(before[k])));
+}
+
+export function preparePrintRetry(cmd:SyncCommand,actor:string|null|undefined,workspace:string,queue:SyncCommand[]):SyncCommand {
+  if(!actor||actor!==cmd.actorId||workspace!==cmd.workspaceId||!isRejectedPrintPatch(cmd))
+    throw new Error('تحقق من الحساب ومساحة العمل وحالة طلب الطباعة.');
+  if(queue.some(other=>other.id!==cmd.id&&other.changes.some(c=>c.entity==='settings'&&c.id===cmd.changes[0].id)))
+    throw new Error('توجد عملية أخرى على الإعدادات نفسها. راجع ترتيب العمليات أولاً.');
+  return {...cmd,status:'pending',retryAt:0,attempts:0,error:undefined};
 }

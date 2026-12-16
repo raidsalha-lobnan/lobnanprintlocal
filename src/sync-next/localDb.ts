@@ -1,3 +1,4 @@
+import {preparePrintRetry} from './queueSafety';
 import {workspacePublication} from '../utils/workspaceSettingsSync';
 import type {BusinessSettings} from '../types';
 import {
@@ -1734,6 +1735,21 @@ export class LocalSyncDb {
       await done.catch(()=>{});
       throw error;
     }
+  }
+
+  async retryRejectedPrintPatch(commandId:string){
+    const db=await this.getDb();
+    const tx=durableWriteTransaction(db,[OUTBOX]);
+    const done=completed(tx);
+    try{
+      const outbox=tx.objectStore(OUTBOX);
+      const queue=await request(outbox.getAll()) as SyncCommand[];
+      const cmd=queue.find(c=>c.id===commandId);
+      if(!cmd)throw new Error('لم يعد الطلب في طابور المزامنة.');
+      outbox.put(preparePrintRetry(cmd,getCurrentSessionActorId(),this.workspaceId,queue));
+      await done;
+      this.changed(true,cmd.changes);
+    }catch(error){try{tx.abort();}catch{}await done.catch(()=>{});throw error;}
   }
 
   async retryCommand(commandId: string): Promise<void> {
