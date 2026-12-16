@@ -44,7 +44,14 @@ test('cached Telegram cashier opens during gateway failure, selects cash, saves 
  }};
  env.Html5QrcodeSupportedFormats={};env.navigator.mediaDevices={getUserMedia(){}};
  env.Html5Qrcode=class {async start(_camera,_config,cb){scanCallback=cb;this.isScanning=true}async stop(){stopCalls++;this.isScanning=false}async clear(){}};
- env.window=env;vm.createContext(env);
+ // The actual Telegram HTML loads the generated public server-location script
+ // BEFORE its cashier bundle. The isolated test must preload that same
+ // authoritative (credential-free) origin instead of inventing another URL.
+ env.window=env;
+ env.LOBNAN_ACTIVE_SERVER=Object.freeze(JSON.parse(readFileSync(
+  new URL('../../config/active-server.json',import.meta.url),'utf8'
+ )));
+ vm.createContext(env);
  vm.runInContext(source('telegram-outbox.js'),env);
  env.TelegramOutbox.openIndexedStore=async()=>store;
  vm.runInContext(source('telegram-offline.js'),env);
