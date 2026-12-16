@@ -248,7 +248,7 @@ export const AccountStatementModal: React.FC = () => {
   const statementKey=statementMode==='employee'?'employee_statement':partyKind==='customer'?'customer_statement':'supplier_statement';
   const orientation=printChoice==='default'?resolveReportPaperOrientation(settings,statementKey):printChoice;
   useEffect(()=>setPrintChoice('default'),[statementKey,selectedPartyForStatement?.id,selectedEmployeeForStatement?.id]);
-  const reportPreviewKey=JSON.stringify([orientation,settings.printMargins?.reports,settings.reportHeaderHeightMm,settings.reportHeaderGapMm,settings.headerImageUrl,settings.signatureUrl,settings.stampUrl,statementMode,partyKind,currentParty?.id,currentEmployee?.id,fromDate,toDate,filterType,showItemDetails,showImageThumbnailsInStatement]);
+  const reportPreviewKey=JSON.stringify([statementMode,partyKind,currentParty?.id,currentEmployee?.id,fromDate,toDate,filterType,showItemDetails,showImageThumbnailsInStatement,orientation,settings.printMargins?.reports,settings.reportHeaderHeightMm,settings.reportHeaderGapMm,settings.headerImageUrl,settings.signatureUrl,settings.stampUrl]);
   const isOpen = Boolean(selectedPartyForStatement || selectedEmployeeForStatement);
   // Reset the default period on each fresh opening, not while the user edits it.
   useEffect(() => {
