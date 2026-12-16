@@ -1,3 +1,5 @@
+import {PosInvoiceOpenDialog,type InvoiceOpenRequest} from './PosInvoiceOpenDialog';
+import {unchangedPosDraft} from '../utils/posDraftComparison';
 import {consumeCashierRequest,peekCashierRequest} from '../utils/cashierNavigation';
 import {cashierRevisionDisplay,revisionEntity,revisionSource,type CashierRevisionTarget} from '../utils/cashierRevision';
 import {isCashSupplier} from '../utils/cashSupplier';
@@ -857,6 +859,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   const currentEditingInvoiceIdRef = useRef<string | null>(savedPosDraft.editingInvoiceId || null);
   const openedInvoiceSignatureRef = useRef<string | null>(savedPosDraft.editingSignature || null);
   
+  const [invoiceOpen,setInvoiceOpen]=useState<InvoiceOpenRequest|null>(null);
+  const captureOpenedDraft=useRef(false);
+  const initialEditorDraft=useRef<string|null>(null);
+  const latestEditorDraft=useRef<string|null>(null);
   const restoringEdit = useRef(savedPosDraft.editingInvoiceId);
   React.useLayoutEffect(() => {
     if (restoringEdit.current && !editingPosInvoiceId) {
@@ -989,10 +995,17 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         activeRowId,
         timestamp: Date.now()
       };
-      activeDraftStorage.setItem(POS_FULL_DRAFT_KEY, JSON.stringify(draft));
+      const serialized=JSON.stringify(draft);
+      latestEditorDraft.current=serialized;
+      if(captureOpenedDraft.current)initialEditorDraft.current=serialized;
+      captureOpenedDraft.current=false;
+      activeDraftStorage.setItem(POS_FULL_DRAFT_KEY, serialized);
       void flushActiveDraft(POS_FULL_DRAFT_KEY).then(()=>setDraftStorageFailed(false),()=>setDraftStorageFailed(true));
     } catch (error) {
       setDraftStorageFailed(true);
+      captureOpenedDraft.current=false;
+      initialEditorDraft.current=null;
+      latestEditorDraft.current=null;
       console.warn('Failed to persist the active cashier form', error);
     }
   }, [
@@ -2271,7 +2284,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   },[excelCashierOrigin?.draftId,inventory,getItemEffectivePrice,calculateLineValues]);
 
   // All cashier overlays share the same focus and scanner lifecycle.
-  const cashierOverlayOpen=Boolean(cashCustomerNotice || selectedInvoiceForPrint || leaveTargetTab || newInvoiceConfirmation || draftRestoreCandidate || partyDialog ||
+  const cashierOverlayOpen=Boolean(cashCustomerNotice || invoiceOpen || selectedInvoiceForPrint || leaveTargetTab || newInvoiceConfirmation || draftRestoreCandidate || partyDialog ||
     isQuickAddOpen || isDraftQueueOpen || isItemSearchOpen || isCameraScannerOpen || isInlineCameraOpen || isHeldInvoicesOpen ||
     isInvoicesReviewOpen || isPriceEditOpen || isCustomerLedgerOpen || isSpecialPricesModalOpen || isAddPartyModalOpen ||
     isButtonCustomizerOpen || isLayoutDesignerOpen || isDeletedInvoicesOpen || isAuditLogModalOpen ||
@@ -3857,6 +3870,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     currentEditingInvoiceIdRef.current = revision?null:inv.id;
     lastLoadedInvoiceIdRef.current = revision?null:inv.id;
     openedInvoiceSignatureRef.current = revision?null:invoiceEditSignature(inv);
+    initialEditorDraft.current=null;
+    captureOpenedDraft.current=!revision;
     if(revision)setRevisionTarget(revision);
 
     const invCustId = inv.counterpartyId || inv.customerId || '';
@@ -4127,22 +4142,46 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       alert('المسودة الحالية غير معتمدة. احفظها أو علّقها قبل فتح فاتورة محفوظة.');
       return;
     }
-    if(inv.id===lastLoadedInvoiceIdRef.current)return;
-    const dirty=tableLines.some(line=>line.itemName.trim()||Number(line.total)>0)||
-      !!invoiceNotes.trim()||!!paymentNotes.trim()||
-      Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0;
-    if(dirty && !window.confirm('سيتم إلغاء بيانات الفاتورة المفتوحة غير المحفوظة قبل فحص الفاتورة المطلوبة. هل تريد المتابعة؟'))return;
-    // Never leave old edit lines under the new invoice ID: cancelling or
-    // timing out verification must not turn the old invoice into a NEW sale.
-    handleClearInvoiceDirect(true);
-    currentEditingInvoiceIdRef.current=inv.id;
-    lastLoadedInvoiceIdRef.current=null;
-    openedInvoiceSignatureRef.current=null;
-    setEditingPosInvoiceId(inv.id);
-    // When the same edit id is retried after a failed load, trigger a new
-    // read even when React sees an unchanged editingPosInvoiceId.
-    setEditOpenRetry(value=>value+1);
+    if(invoiceOpen||heldOperationRef.current)return;
+    if(inv.id===lastLoadedInvoiceIdRef.current){requestEditorFocus();return;}
+    const dirty=editingPosInvoiceId
+      ? !unchangedPosDraft(initialEditorDraft.current,latestEditorDraft.current)
+      : tableLines.some(line=>line.itemName.trim()||Number(line.total)>0||line.notes?.trim()||
+          line.description?.trim()||line.attachments?.length||Number(line.unitPrice)>0)||
+        !!invoiceNotes.trim()||!!paymentNotes.trim()||!!subCustomerName.trim()||!!customCustomerText.trim()||
+        !!resumedHeldInvoiceIdRef.current||!!Number(additionalCharges)||!!Number(overallDiscount)||
+        Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0;
+    // The sidebar already holds the local invoice. Preview it immediately, never
+    // use it for posting or overwrite the active draft while waiting for a reply.
+    setInvoiceOpen({invoice:inv,phase:dirty?'confirm':'checking'});
   };
+
+  React.useLayoutEffect(()=>{
+    if(!invoiceOpen)return;
+    if(operation!=='sale'||revisionTarget||excelCashierOrigin||isPostingCloudInvoice){
+      setInvoiceOpen(null);
+      return;
+    }
+    if(invoiceOpen.phase!=='checking')return;
+    const {invoice}=invoiceOpen;
+    let active=true;
+    const before=latestEditorDraft.current;
+    const fail=(error:string)=>setInvoiceOpen({invoice,phase:'failed',error});
+    if(!unifiedRepository){fail('مستودع الفواتير غير جاهز. أعد المحاولة.');return;}
+    void verifiedPosInvoiceEditBaseline(unifiedRepository,invoice.id,navigator.onLine).then(verified=>{
+      if(!active)return;
+      if(posSaveUiInFlightRef.current||heldOperationRef.current||
+         !unchangedPosDraft(before,latestEditorDraft.current)){
+        setInvoiceOpen({invoice,phase:'confirm'});
+        return;
+      }
+      handleClearInvoiceDirect(true);
+      loadInvoiceToScreen(verified);
+      setInvoiceOpen(null);
+      restoreCashierAfterDialog();
+    }).catch(error=>{if(active)fail(posInvoiceEditOpeningMessage(error));});
+    return ()=>{active=false;};
+  },[invoiceOpen,unifiedRepository,operation,editingPosInvoiceId,revisionTarget,excelCashierOrigin,isPostingCloudInvoice]);
 
   const handleNavFirst = () => {
     if (invoicesForDate.length === 0) return;
@@ -4193,6 +4232,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   };
 
   const handleClearInvoiceDirect = (silent = false) => {
+    initialEditorDraft.current=null;
+    captureOpenedDraft.current=false;
     setExcelCashierOrigin(null);
     setRevisionTarget(null);
     draftIdRef.current = crypto.randomUUID();
@@ -4650,6 +4691,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   return (
     <div className="flex flex-col h-full w-full bg-[#dbe4ef] text-slate-800 text-xs font-sans select-none relative overflow-hidden" dir="rtl">
+      {invoiceOpen&&<PosInvoiceOpenDialog request={invoiceOpen}
+        onCancel={()=>{setInvoiceOpen(null);restoreCashierAfterDialog();}}
+        onProceed={()=>setInvoiceOpen({...invoiceOpen,phase:'checking'})}/>}
       {excelCashierOrigin&&(
         <div role="status" data-excel-native-draft-mode="true"
           className="shrink-0 bg-amber-50 border-b border-amber-400 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -5177,7 +5221,6 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                 currentCustomerName={!editingPosInvoiceId&&dailySavedCustomer&&customers.some(c=>c.id===selectedCustomerId&&(c.code==='CUST-0001'||c.code==='1'))?dailySavedCustomer.name:customerName || customCustomerText || ''}
                 onSelectInvoiceToLoad={(inv) => {
                   requestVerifiedSalesInvoiceOpen(inv);
-                  setDailyFocusRequest(value => value + 1);
                 }}
                 onPrintInvoice={(inv) => {
                   if(operation!=='sale'){printOperationDocument(inv.id);return;}
