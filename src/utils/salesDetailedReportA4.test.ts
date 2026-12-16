@@ -39,10 +39,14 @@ const opts = (override:Partial<BusinessSettings>={})=>({
   categoryName:()=> 'مطبعة',
   customerName:()=> 'الجهة الأساسية / الجهة الفرعية',
 });
-test('page layout is A4 portrait with actual discrete preview sheets',()=>{
+test('page layout automatically reflows each actual A4 sheet in portrait or landscape',()=>{
  const html=buildDetailedSalesReportHtml([makeInvoice()],opts());
- assert.match(html,/@page \{size: A4 portrait; margin: 0;\}/);
- assert.match(html,/\.sheet\{width:210mm;height:297mm;/);
+ assert.match(html,/@page\{size:A4 portrait;margin:0\}/);
+ assert.match(html,/\.sheet\{width:var\(--report-paper-width,210mm\);height:var\(--report-paper-height,297mm\);/);
+ const landscape=buildDetailedSalesReportHtml([makeInvoice()],opts({reportPaperOrientation:'landscape'}));
+ assert.match(landscape,/@page\{size:A4 landscape;margin:0\}/);
+ assert.match(landscape,/--report-paper-width:297mm;--report-paper-height:210mm/);
+ assert.match(landscape,/معاينة A4 عرضي/);
  assert.match(html,/id="pages"/);
  assert.match(html,/function paginate\(\)/);
  assert.match(html,/newPage\(\)/);
