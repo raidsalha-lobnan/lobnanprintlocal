@@ -4,9 +4,11 @@ import {ChevronLeft,ChevronRight,ChevronsLeft,ChevronsRight,ZoomIn,ZoomOut,Loade
 import type {PDFDocumentProxy,PDFDocumentLoadingTask,RenderTask} from 'pdfjs-dist';
 import {renderReportSurfacePdf} from '../utils/reportPdfEngine';
 import {waitForStatementPrintPhotos} from '../utils/statementPrintReadiness';
+import type {ReportPaperOrientation} from '../utils/reportPrintAppearance';
 
 type Props = {
   reportKey: string;
+  orientation?: ReportPaperOrientation;
   children: React.ReactNode;
   onReady: (reportKey: string, bytes: Uint8Array) => void;
   onFailure: (reportKey: string, message: string) => void;
@@ -17,7 +19,7 @@ type Props = {
  * The PDF bytes drive the on-screen pages, the download and the print action.
  * Never paginate the HTML separately for the preview.
  */
-export const ReportsExactPdfPreview: React.FC<Props> = ({reportKey,children,onReady,onFailure}) => {
+export const ReportsExactPdfPreview: React.FC<Props> = ({reportKey,orientation='portrait',children,onReady,onFailure}) => {
   const sourceRef=useRef<HTMLDivElement>(null);
   const stageRef=useRef<HTMLDivElement>(null);
   const scrollRef=useRef<HTMLDivElement>(null);
@@ -61,6 +63,7 @@ export const ReportsExactPdfPreview: React.FC<Props> = ({reportKey,children,onRe
         try{
           const root=sourceRef.current?.querySelector<HTMLElement>('.report-a4-container');
           if(!root||!root.isConnected)throw new Error('REPORT_SOURCE_NOT_MOUNTED');
+          root.dataset.reportOrientation=orientation;
           const picturesReady=await waitForStatementPrintPhotos();
           if(!picturesReady)throw new Error('REPORT_PHOTOS_NOT_READY');
           if(!active)return;
@@ -97,7 +100,7 @@ export const ReportsExactPdfPreview: React.FC<Props> = ({reportKey,children,onRe
       if(loadingRef.current){void loadingRef.current.destroy();loadingRef.current=null;}
       activeDocumentRef.current=null;
     };
-  },[reportKey]);
+  },[reportKey,orientation]);
 
   useEffect(()=>{
     const canvas=canvasRef.current;
