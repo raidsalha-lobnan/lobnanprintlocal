@@ -196,6 +196,9 @@ export class SyncCoordinator {
   }
 
   private emitApplied(changes: AppliedChange[]) {
+    // A settings receipt/event invalidates the watchdog cooldown. The same
+    // leader checks the current workspace version once after draining the batch.
+    if(changes.some(change=>change.entity==='settings'))this.lastSettingsCheckAt=0;
     for (const callback of this.appliedListeners) {
       try { callback(changes); } catch (error) {
         console.error('Unable to refresh synced UI records', error);
@@ -1023,6 +1026,7 @@ export class SyncCoordinator {
     const startedAt = Date.now();
     // Explicit user-requested sync may re-check previously reviewed conflicts.
     this.forceConflictReview=true;
+    this.lastSettingsCheckAt=0;
     this.lastManifestCheckAt=0;
     this.requestSync();
     await sleep(0);

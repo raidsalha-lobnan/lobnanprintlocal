@@ -6,7 +6,7 @@ import type { LocalView } from '../sync-next/types';
 export const GLOBAL_SETTINGS_ID='global';
 export const LEGACY_SETTINGS_ID='workspace-settings';
 
-export function selectWorkspaceSettings(rows:readonly LocalView[]):LocalView|undefined {
+export function selectWorkspaceSettings<T extends Pick<LocalView,'id'|'value'>>(rows:readonly T[]):T|undefined {
   const current=rows.find(row=>row.id===GLOBAL_SETTINGS_ID && row.value);
   const legacy=rows.find(row=>row.id===LEGACY_SETTINGS_ID && row.value);
   return current||legacy;
@@ -56,6 +56,11 @@ export function applyWorkspaceSettings(
   // administrator's Telegram configuration when the server now returns a
   // non-admin, sanitized settings snapshot for another signed-in user.
   const merged={...previous,...values,...images} as BusinessSettings;
+  // Absent shared layout fields mean the common defaults on every device.
+  // Never resurrect obsolete per-device margins from a previous session.
+  for(const key of ['reportHeaderHeightMm','reportHeaderGapMm','reportPaperOrientation','printMargins','reportPaperOrientationOverrides'] as const){
+    if(!Object.prototype.hasOwnProperty.call(values,key))delete merged[key];
+  }
   if(!Object.prototype.hasOwnProperty.call(values,'telegramConfig'))
     delete merged.telegramConfig;
   return merged;
@@ -69,4 +74,38 @@ export function mergeWorkspaceSettingsDraft(
   const patch=sharedWorkspaceSettings(change,id);
   // Preserve existing shared fields that are not included in a partial edit.
   return {...old,...patch,id};
+}
+
+export type WorkspacePublication =
+  | {state:'unverified'|'pending'|'conflict'|'rejected'|'different'}
+  | {state:'confirmed';version:number};
+
+// The settings record has its own version and durable queue. An unrelated
+// invoice, a successful network probe or an optimistic view cannot confirm it.
+export function workspacePublication(
+  rows:readonly Pick<LocalView,'id'|'value'|'version'>[],
+  commands:readonly Pick<import('../sync-next/types').SyncCommand,'changes'|'status'>[],
+  expected?:Partial<BusinessSettings>,
+):WorkspacePublication {
+  const edits=commands.filter(cmd=>cmd.changes.some(change=>change.entity==='settings'&&
+    (change.id===GLOBAL_SETTINGS_ID||change.id===LEGACY_SETTINGS_ID)));
+  for(const state of ['rejected','conflict','pending'] as const){
+    if(edits.some(cmd=>cmd.status===state))return {state};
+  }
+  const row=selectWorkspaceSettings(rows);
+  if(!row?.value||!Number.isSafeInteger(row.version)||row.version<1)return {state:'unverified'};
+  for(const [key,value] of Object.entries(expected||{})){
+    // This deprecated private field is not projected to staff.
+    if(value===undefined||key==='reportPaperOrientationOverrides')continue;
+    if(!sameSetting(row.value[key],value))return {state:'different'};
+  }
+  return {state:'confirmed',version:row.version};
+}
+
+function sameSetting(a:unknown,b:unknown):boolean{
+  if(a===b)return true;
+  if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+  const keys=Object.keys(a);
+  return keys.length===Object.keys(b).length&&keys.every(k=>Object.prototype.hasOwnProperty.call(b,k)&&
+    sameSetting((a as Record<string,unknown>)[k],(b as Record<string,unknown>)[k]));
 }
