@@ -1,0 +1,45 @@
+import type {BusinessSettings} from '../types';
+
+/**
+ * One authoritative A4 business-report appearance policy, shared by:
+ * - mounted React reports (PrintHeader / original print DOM),
+ * - standalone A4 HTML registers,
+ * - the exact same HTML passed to the common reportPdfEngine.
+ *
+ * Contents/columns, paper orientation and financial values stay owned by the
+ * individual report. These settings only control the common letterhead block.
+ * Missing values remain compatible with older synced settings records.
+ */
+export const DEFAULT_REPORT_HEADER_HEIGHT_MM=44;
+export const DEFAULT_REPORT_HEADER_GAP_MM=2;
+export const OFFICIAL_REPORT_STAMP_SIZE_CM=4;
+
+type AppearanceFields=Pick<BusinessSettings,'reportHeaderHeightMm'|'reportHeaderGapMm'>;
+const safeMm=(value:unknown,min:number,max:number,fallback:number):number=>
+  typeof value==='number'&&Number.isFinite(value)
+    ?Math.max(min,Math.min(max,Math.round(value))):fallback;
+
+export function resolveReportPrintAppearance(settings:Partial<AppearanceFields>={}){
+  return Object.freeze({
+    headerHeightMm:safeMm(settings.reportHeaderHeightMm,20,65,DEFAULT_REPORT_HEADER_HEIGHT_MM),
+    headerGapMm:safeMm(settings.reportHeaderGapMm,0,12,DEFAULT_REPORT_HEADER_GAP_MM),
+    stampSizeCm:OFFICIAL_REPORT_STAMP_SIZE_CM,
+  });
+}
+
+/** Numeric-only CSS variables are safe in both DOM styles and HTML export. */
+export function reportLetterheadCssVariables(settings:Partial<AppearanceFields>={}){
+  const {headerHeightMm,headerGapMm}=resolveReportPrintAppearance(settings);
+  return {
+    '--report-letterhead-height':headerHeightMm+'mm',
+    '--report-letterhead-gap':headerGapMm+'mm',
+  };
+}
+
+/** Shared stylesheet declaration for standalone report windows. */
+export const REPORT_LETTERHEAD_CSS=
+  '.business-letterhead{width:100%;margin-bottom:var(--report-letterhead-gap,2mm)}'+
+  '.business-letterhead img{display:block;width:100%;'+
+  'height:var(--report-letterhead-height,44mm);'+
+  'max-height:var(--report-letterhead-height,44mm);'+
+  'object-fit:contain;object-position:center}';
