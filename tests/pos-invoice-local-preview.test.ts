@@ -36,6 +36,35 @@ test('preview is separate from the editor and closing it restores keyboard owner
   const source=readFileSync(new URL('../src/components/PosView.tsx',import.meta.url),'utf8');
   const open=source.slice(source.indexOf('const requestVerifiedSalesInvoiceOpen='),source.indexOf('const handleNavFirst'));
   assert.doesNotMatch(open,/window\.confirm|loadInvoiceToScreen\(inv\)/);
-  assert.match(open,/verifiedPosInvoiceEditBaseline[\s\S]*if\(!active\)return;[\s\S]*handleClearInvoiceDirect\(true\);\s*loadInvoiceToScreen\(verified\)/);
+  assert.match(open,/localPosInvoiceForEditor[\s\S]*if\(!active\)return;[\s\S]*handleClearInvoiceDirect\(true\);\s*loadInvoiceToScreen\(verified,undefined,version\)/);
   assert.match(source,/onCancel=\{\(\)=>\{setInvoiceOpen\(null\);restoreCashierAfterDialog\(\);/);
+});
+
+import {localPosInvoiceForEditor,assertOpenedInvoice} from '../src/services/verifiedPosInvoiceEditBaseline';
+import {invoiceEditSignature} from '../src/utils/invoiceEditSignature';
+test('navigation reads a single confirmed snapshot without waiting for a remote lookup',async()=>{
+  const value:any={id:'inv',invoiceNumber:'INV-120',items:[],totalAmount:15};
+  let reads=0;
+  const repo:any={getLocalDb:()=>({invoiceEditSnapshot:async()=>{
+    reads++;
+    return {record:{version:3,value},pending:false};
+  }}),getAuthoritativeInvoiceBaseline:()=>{throw Error('unexpected network request')}};
+  const opened=await localPosInvoiceForEditor(repo,'inv');
+  assert.equal(reads,1);
+  assert.equal(opened.version,3);
+  const signature=invoiceEditSignature(opened.invoice);
+  assertOpenedInvoice(value,3,signature,3);
+  assert.throws(()=>assertOpenedInvoice(value,4,signature,3),/CONCURRENT/);
+  assert.throws(()=>assertOpenedInvoice({...value,totalAmount:30},3,signature,3),/CONCURRENT/);
+  value.invoiceNumber='TEMP-120';
+  await assert.rejects(localPosInvoiceForEditor(repo,'inv'),/AWAITING/);
+  repo.getLocalDb=()=>({invoiceEditSnapshot:async()=>({pending:true})});
+  await assert.rejects(localPosInvoiceForEditor(repo,'inv'),/PENDING/);
+});
+test('save validates again; local navigation does not display the checking modal',()=>{
+  const pos=readFileSync(new URL('../src/components/PosView.tsx',import.meta.url),'utf8');
+  assert.match(pos,/invoiceOpen\.phase!=='checking'&&<PosInvoiceOpenDialog/);
+  assert.match(pos,/getAuthoritativeInvoiceBaseline\(id\)/);
+  const context=readFileSync(new URL('../src/context/AccountingContext.tsx',import.meta.url),'utf8');
+  assert.match(context,/await verifiedPosInvoiceEditBaseline\(repo,[\s\S]*assertOpenedInvoice\(original,[\s\S]*queuePostedInvoiceRevision\(original.id,visible.version/);
 });

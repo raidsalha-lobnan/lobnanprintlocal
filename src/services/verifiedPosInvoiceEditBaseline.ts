@@ -71,3 +71,22 @@ export function posInvoiceEditOpeningMessage(error:unknown):string{
     return 'مستودع المزامنة المحلي غير جاهز. لن نفتـح فاتورة معتمدة للتعديل قبل فحص سلامة البيانات.';
   return 'تعذّر التحقق من نسخة الفاتورة المعتمدة في PostgreSQL. لم يُنفّذ أي تعديل أو إعادة ترحيل. افحص الاتصال وصلاحية الوصول ثم أعد التحقق. '+reason.slice(0,200);
 }
+
+// Browsing consumes only one consistent local transaction. The later server
+// check can report a conflict but must never reload a form the user is typing in.
+export async function localPosInvoiceForEditor(
+  repo:Pick<UnifiedRepository,'getLocalDb'>, id:string
+){
+  const {record,pending}=await repo.getLocalDb().invoiceEditSnapshot(id);
+  if(pending)throw Error('POS_EDIT_PENDING_INVOICE_SYNC');
+  const invoice=record?.value as unknown as Invoice;
+  if(!id||!record||!Number.isSafeInteger(record.version)||record.version<1||
+     !invoice||invoice.id!==id||!invoice.invoiceNumber||/^TEMP-/i.test(invoice.invoiceNumber))
+    throw Error('POS_EDIT_AWAITING_OFFICIAL_INVOICE');
+  return {invoice,version:record.version};
+}
+
+export function assertOpenedInvoice(invoice:Invoice,version:number,signature:string,openedVersion:number){
+  if(version!==openedVersion||invoiceEditSignature(invoice)!==signature)
+    throw Error('INVOICE_CONCURRENT_MODIFICATION_REOPEN');
+}

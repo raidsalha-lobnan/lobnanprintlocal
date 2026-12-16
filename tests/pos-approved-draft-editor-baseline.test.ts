@@ -91,8 +91,8 @@ test('POS editing route uses verified invoice baseline, blocks save until loaded
  const end=s.indexOf('const operationHistory=',start);
  assert.ok(start>0&&end>start);
  const open=s.slice(start,end);
- assert.match(open,/verifiedPosInvoiceEditBaseline\(unifiedRepository,invoiceId/);
- assert.match(open,/loadInvoiceToScreen\(verified\)/);
+ assert.match(open,/localPosInvoiceForEditor\(unifiedRepository,invoiceId/);
+ assert.match(open,/loadInvoiceToScreen\(verified,undefined,version\)/);
  assert.doesNotMatch(open,/loadInvoiceToScreen\(invToEdit\)/);
  assert.match(s,/lastLoadedInvoiceIdRef.current!==intendedEditingInvoiceId/);
  assert.match(s,/إعادة التحقق وفتح النسخة المعتمدة/);

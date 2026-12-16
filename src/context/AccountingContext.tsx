@@ -39,6 +39,7 @@ import {selectWorkspaceSettings,applyWorkspaceSettings,mergeWorkspaceSettingsDra
 import {createWorkspaceSettingsPatch} from '../sync-next/settingsPatch';
 import {MAIN_CASH_TREASURY_CODE,canonicalTreasuryCode,requiredTreasury,ledgerAccountForTreasury} from '../utils/treasuryCodes';
 import type {LocalHttpSyncTransport} from '../sync-next/httpTransport';
+import {verifiedPosInvoiceEditBaseline,assertOpenedInvoice} from '../services/verifiedPosInvoiceEditBaseline';
 import {invoiceEditSignature} from '../utils/invoiceEditSignature';
 import {canonicalPosSaleQuantity} from '../utils/posSaleQuantity';
 import {preparePosDescriptionOnlyEdit} from '../utils/posDescriptionEdit';
@@ -446,6 +447,7 @@ interface AccountingContextType {
       editingInvoiceId?: string;
       posDraftId?: string;
       editingInvoiceSnapshot?: string;
+      editingInvoiceVersion?: number;
       counterpartyType?: 'customer' | 'supplier' | 'employee';
       counterpartyId?: string;
       paymentNotes?: string;
@@ -5658,6 +5660,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       editingInvoiceId?: string;
       posDraftId?: string;
       editingInvoiceSnapshot?: string;
+      editingInvoiceVersion?: number;
       counterpartyType?: 'customer' | 'supplier' | 'employee';
       counterpartyId?: string;
       paymentNotes?: string;
@@ -6362,7 +6365,13 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       try {
         const repo=unifiedRepoRef.current;
         if(!repo)throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
-        const visible = await repo.getLocalDb().confirmedInvoice(extraOptions.editingInvoiceId);
+        // Recheck on save even if the background read succeeded. PostgreSQL
+        // still compares expectedVersion atomically when applying the revision.
+        if(typeof navigator==='undefined'||navigator.onLine){
+          await verifiedPosInvoiceEditBaseline(repo,extraOptions.editingInvoiceId,true);
+        }
+        const {record:visible,pending:hasPendingEdit}=await repo.getLocalDb().invoiceEditSnapshot(extraOptions.editingInvoiceId);
+        if(hasPendingEdit)throw Error('POS_EDIT_PENDING_INVOICE_SYNC');
         if (!visible?.value || visible.version < 1)
           throw new Error('لا توجد نسخة معتمدة محلياً لهذه الفاتورة. أكمل مزامنتها أولاً.');
         const original=visible.value as unknown as Invoice;
@@ -6372,6 +6381,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         if(extraOptions.editingInvoiceSnapshot &&
            invoiceEditSignature(original)!==extraOptions.editingInvoiceSnapshot)
           throw new Error('INVOICE_CONCURRENT_MODIFICATION_REOPEN');
+        if(extraOptions.editingInvoiceVersion!==undefined)
+          assertOpenedInvoice(original,visible.version,extraOptions.editingInvoiceSnapshot||'',extraOptions.editingInvoiceVersion);
         const isQuote=original.workflowStatus==='quotation';
         if(isQuote && extraOptions.workflowStatus!=='quotation')
           throw new Error('عرض السعر يحتاج مسار اعتماد مستقل للتحويل إلى فاتورة بيع.');
@@ -6454,8 +6465,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         return {success:true,invoice:proposed};
       }catch(error){
         const raw=String(error);
+        if(/POS_EDIT_VERIFICATION_TIMEOUT|POS_EDIT_PENDING_INVOICE_SYNC|POS_EDIT_AWAITING_OFFICIAL_INVOICE|INVOICE_HAS_PENDING_LOCAL_CHANGES_REVIEW_FIRST/.test(raw))
+          return {success:false,error:'تعذّر تأكيد النسخة المعتمدة قبل الحفظ. بقيت تعديلاتك في الكاشير. تحقق من الاتصال والمزامنة وأعد المحاولة.'};
         const missingServerBaseline=/INVOICE_NOT_VISIBLE_IN_POSTGRES_SNAPSHOT/.test(raw);
-        const conflict=/INVOICE_CONCURRENT_MODIFICATION_REOPEN|VERSION_CONFLICT/.test(raw);
+        const conflict=/INVOICE_CONCURRENT_MODIFICATION_REOPEN|VERSION_CONFLICT|POS_EDIT_WAIT_FOR_AUTHORITATIVE_SNAPSHOT|POS_EDIT_BASELINE_CHANGED_DURING_OPEN/.test(raw);
         const localConnectionFailure=/InvalidStateError|database connection is closing|LOCAL_STORAGE_SESSION_CLOSED|IDBDatabase/i.test(raw);
         return {success:false,
           error:missingServerBaseline
