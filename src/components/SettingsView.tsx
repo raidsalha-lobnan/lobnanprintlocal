@@ -1,3 +1,4 @@
+import {DailyUsagePanel} from './DailyUsagePanel';
 import type {WorkspacePublication} from '../utils/workspaceSettingsSync';
 import type {PrintSettingsDraft} from '../types';
 import {PrintMarginEditor} from './common/PrintMarginEditor';
@@ -962,6 +963,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
       {/* Backup operations are centrally managed; legacy local restore/erase controls are not offered here. */}
       {activeTab === 'backup' && (
         <div className="flex min-w-0 flex-col gap-2">
+          {isSystemAdmin && <DailyUsagePanel />}
           <GoogleDriveBackupSettings />
           <section className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-3">
             <div className="min-w-0">

@@ -12,7 +12,8 @@ import {reverseStandaloneVoucher} from './standalone-voucher-reversal.mjs';
 import {applyWorkshopAdvanceToInvoice} from './workshop-advance-application-service.mjs';
 import {readCentralFinancialReadiness} from './central-financial-readiness.mjs';
 import {readManualJournalLedgerReadiness} from './manual-journal-ledger-readiness.mjs';
-import {sendSyncTransportJson} from './optional-sync-json-gzip.mjs';
+import {dailyUsage} from './daily-usage.mjs';
+import {sendSyncTransportJson as sendTransport} from './optional-sync-json-gzip.mjs';
 import {ensurePermanentCashParties} from './permanent-cash-parties.mjs';
 import {revisePostedInvoice} from './invoice-revision-service.mjs';
 import {confirmInvoiceQuantities} from './invoice-quantity-confirmation.mjs';
@@ -224,7 +225,17 @@ function safeEvent(event,access){
 }
 
 const safeEq=(a,b)=>{const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length && crypto.timingSafeEqual(x,y);};
-function json(res,status,data,origin){const body=JSON.stringify(data);res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','access-control-allow-origin':origin||'','vary':'Origin','access-control-allow-headers':'Authorization, Content-Type, Content-Encoding, skip_zrok_interstitial','access-control-allow-methods':'GET, POST, DELETE, OPTIONS','content-length':Buffer.byteLength(body)});res.end(body);}
+const usage=dailyUsage(pool,WORKSPACE);
+const usageTimer=setInterval(()=>usage.flush().catch(()=>console.warn('DAILY_USAGE_FLUSH_FAILED')),30000);
+usageTimer.unref();
+async function sendSyncTransportJson(res,status,data,origin,req,options){
+  const result=await sendTransport(res,status,data,origin,req,options);
+  usage.observe(res.syncPath,req.method,status,data,result.wireBytes);
+  return result;
+}
+function json(res,status,data,origin){const body=JSON.stringify(data);
+  usage.observe(res.syncPath,res.req?.method,status,data,Buffer.byteLength(body));
+  res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','access-control-allow-origin':origin||'','vary':'Origin','access-control-allow-headers':'Authorization, Content-Type, Content-Encoding, skip_zrok_interstitial','access-control-allow-methods':'GET, POST, DELETE, OPTIONS','content-length':Buffer.byteLength(body)});res.end(body);}
 const srv=http.createServer(async(req,res)=>{
   const origin=req.headers.origin;
   const cors=origin&&allowedOrigins.has(origin)?origin:undefined;
@@ -237,6 +248,7 @@ const srv=http.createServer(async(req,res)=>{
   // Cloudflare Access is bypassed ONLY for this exact callback route.
   const oauthCallbackPath='/api/v1/drive/oauth/callback';
   const requestPath=new URL(req.url||'/','http://localhost').pathname;
+  res.syncPath=requestPath;
   const barcodeDeviceRoutes=new Set([
     '/api/v1/barcode-bridge/device/join',
     '/api/v1/barcode-bridge/device/resume',
@@ -663,6 +675,10 @@ const srv=http.createServer(async(req,res)=>{
         'vary':'Origin'
       });
       return res.end(bytes);
+    }
+    if(STRICT_AUTH&&req.method==='GET'&&url.pathname==='/api/v1/admin/daily-usage'){
+      if(!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
+      return json(res,200,await usage.report(),cors);
     }
     if(STRICT_AUTH&&req.method==='GET'&&url.pathname==='/api/v1/admin/operational-health'){
       if(!access?.admin)throw new InputError('ADMIN_REQUIRED',403);
@@ -1129,4 +1145,4 @@ const BIND_HOST=process.env.SYNC_BIND_HOST||(STRICT_AUTH?'127.0.0.1':'0.0.0.0');
 if(STRICT_AUTH && BIND_HOST!=='127.0.0.1' && BIND_HOST!=='::1')
   throw new Error('Strict authentication API must bind to loopback; access it through zrok instead');
 srv.listen(PORT,BIND_HOST,()=>console.log(`Lobnan private sync API listening on ${BIND_HOST}:${PORT}`));
-process.on('SIGTERM',()=>{currentBackupScheduler().stop();clearInterval(telegramTimer);clearInterval(telegramPollingTimer);srv.close();pool.end().finally(()=>process.exit(0));});
+process.on('SIGTERM',()=>{currentBackupScheduler().stop();clearInterval(telegramTimer);clearInterval(telegramPollingTimer);clearInterval(usageTimer);srv.close(()=>usage.flush().catch(()=>{}).finally(()=>pool.end().finally(()=>process.exit(0))));});

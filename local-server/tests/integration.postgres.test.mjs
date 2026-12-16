@@ -114,3 +114,31 @@ test('real PostgreSQL: catalog registry evolves without changing SKU identity an
   assert.deepEqual(await svc.push(workspace,patch('unit-rename','unitsOfMeasure',units,renamed,3)),receipt);
  }finally{await pool.end();}
 });
+
+test('daily usage isolates workspaces and persists counters across server restarts',{skip:!url},async()=>{
+ const {dailyUsage}=await import('../daily-usage.mjs');
+ const pool=new pg.Pool({connectionString:url});
+ try{
+  await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+  const workspace='usage-'+crypto.randomUUID(),other=workspace+'-other';
+  await pool.query('INSERT INTO sync_workspaces(id) VALUES ($1),($2)',[workspace,other]);
+  for(const id of [workspace,other]){
+   await pool.query(`INSERT INTO sync_events(workspace,sequence,command_id,changes,committed_at)
+    VALUES ($1,1,'bundle',$2,'2026-12-16T08:01:00Z'),($1,2,'old',$2,'2026-12-16T07:59:00Z')`,
+    [id,JSON.stringify([{version:1,value:{}},{version:2,value:{}},{version:3,value:null}])]);
+  }
+  const now=()=>new Date('2026-12-16T09:00:00Z');
+  for(const id of [workspace,workspace,other]){
+   const meter=dailyUsage(pool,id,now);
+   meter.observe('/api/v1/head','GET',200,{},12);
+   await meter.flush();
+  }
+  const {days}=await dailyUsage(pool,workspace,now).report();
+  assert.equal(days.length,30);
+  const d=days[0];
+  assert.deepEqual([d.day,d.created,d.updated,d.deleted,d.writes,d.reads],['2026-12-16',1,1,1,2,2]);
+  assert.equal(days[1].writes,2);
+  assert.equal(days[1].reads,null);
+  assert.equal(days[2].writes,0);
+ }finally{await pool.end();}
+});
