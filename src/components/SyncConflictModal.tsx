@@ -16,7 +16,7 @@ import {
 import { SyncCommand } from '../sync-next/types';
 import {summarizeEntityQueue,SYNC_ENTITY_LABELS} from '../sync-next/entityCoverage';
 import type {QueueComparison} from '../sync-next/queueDiagnostics';
-import {classifyQueueSafety} from '../sync-next/queueSafety';
+import {classifyQueueSafety,isRejectedPrintPatch} from '../sync-next/queueSafety';
 import {explainSyncFailure} from '../sync-next/syncFailureGuide';
 import {buildSafeQueueDiagnostic} from '../sync-next/syncOutboxDiagnosis';
 import {planBlockedCommandQuarantine,hasBlockedOutboxArchiveConsent,BLOCKED_OUTBOX_ARCHIVE_PHRASE} from '../sync-next/blockedQueueQuarantine';
@@ -260,6 +260,18 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const retryPrint = async (commandId:string) => {
+    if(!unifiedRepository||!window.confirm('هل حدّثت خدمة المزامنة وراجعت قيم الطباعة؟ سيُعاد إرسال الطلب الأصلي مع فحص أي تغييرات أحدث.'))return;
+    setIsLoading(true);
+    try {
+      await unifiedRepository.getLocalDb().retryRejectedPrintPatch(commandId);
+      unifiedRepository.requestSync();
+      setFeedback('أُعيد طلب الطباعة إلى الطابور بانتظار تأكيد الخادم.');
+      await loadData();
+    } catch(error){setFeedback(String(error));}
+    finally {setIsLoading(false);}
   };
 
   const handleRetryCounterpartySettlement = async (commandId: string) => {
@@ -652,6 +664,12 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
                                 title="إعادة إرسال أمر التصحيح الأصلي بعد تحديث السيرفر، دون إنشاء فاتورة جديدة"
                               >
                                 إعادة إرسال التصحيح المحاسبي الأصلي
+                              </button>
+                            )}
+                            {isRejectedPrintPatch(cmd) && (
+                              <button disabled={isLoading} onClick={()=>retryPrint(cmd.id)}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 text-xs text-white font-bold disabled:opacity-50">
+                                إعادة إرسال إعدادات الطباعة بعد تحديث الخادم
                               </button>
                             )}
                             {classifyQueueSafety(cmd).allowRetry && (

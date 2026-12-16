@@ -84,6 +84,10 @@ export function explainSyncFailure(error:unknown,entity?:string):FailureGuide{
     return mk('automatic-retry','تعذر الوصول إلى الخادم مؤقتًا',
       'قد يكون اتصال الإنترنت أو الخادم مشغولًا. الطابور محفوظ مع معرّف العملية لمنع التكرار.',
       'سيحاول البرنامج إعادة الاتصال تلقائيًا مع تأخير متزايد، دون إنشاء مستند جديد.',true);
+  if(entity==='settings'&&raw.includes('SETTINGS_FIELD_NOT_ALLOWED'))
+    return mk('inspect','رفض الخادم حقلًا من الإعدادات المشتركة',
+      'إصدار خدمة المزامنة المتصل بها لا يسمح بأحد الحقول المرسلة. لم تُعتمد هذه العملية.',
+      'حدّث خدمة المزامنة على الجهاز الرئيسي ثم راجع الطلب وأعد إرساله إذا كان الخيار متاحًا.');
   if(/INVALID_|MISSING_|REQUIRES_|OPERATION TOO LARGE|INVALID MONEY|AMOUNT|VALIDATION|422\b/.test(raw))
     return mk('fix-input','بعض البيانات المدخلة لا تستوفي شروط الحفظ',
       'هناك حقل أو مرجع أو مبلغ غير صالح، ومنع الخادم إدخاله بدل إنشاء سجل ناقص.',
