@@ -13,6 +13,7 @@ import { DateInput } from '../components/common/DateInput';
 import { posDraftStorageKey } from '../utils/posDraftStorageKey';
 import {POS_LEAVE_INTENT_EVENT,type PosLeaveIntentDetail} from '../utils/posLeaveNavigation';
 import {QUERY_POS_VOUCHER_CUSTOMER_EVENT,type PosVoucherCustomerQuery} from '../utils/officialVoucherOverlay';
+import {CashCustomerNotice} from './pos/CashCustomerNotice';
 import {PosLeaveDialog} from './pos/PosLeaveDialog';
 import { findRecoverableCashierDrafts, discardRecoverableCashierDraft, isRestorableCashierDraft, waitForCashierDraftCheckpoint, POS_DRAFT_REHYDRATE_EVENT } from '../utils/posDraftRecovery';
 import { useAccounting } from '../context/AccountingContext';
@@ -1043,6 +1044,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   const cashierEntryRef = useRef<HTMLDivElement | null>(null);
   const wasDailyInvoicesOpenRef = useRef(false);
   const [dailyFocusRequest,setDailyFocusRequest] = useState(0);
+  const [cashCustomerNotice,setCashCustomerNotice]=useState(false);
   const [newInvoiceConfirmation,setNewInvoiceConfirmation] = useState(false);
   const [newInvoiceBusy,setNewInvoiceBusy] = useState(false);
   const pendingPrintFocusRef=useRef(false);
@@ -2262,7 +2264,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   },[excelCashierOrigin?.draftId,inventory,getItemEffectivePrice,calculateLineValues]);
 
   // All cashier overlays share the same focus and scanner lifecycle.
-  const cashierOverlayOpen=Boolean(selectedInvoiceForPrint || leaveTargetTab || newInvoiceConfirmation || draftRestoreCandidate || partyDialog ||
+  const cashierOverlayOpen=Boolean(cashCustomerNotice || selectedInvoiceForPrint || leaveTargetTab || newInvoiceConfirmation || draftRestoreCandidate || partyDialog ||
     isQuickAddOpen || isDraftQueueOpen || isItemSearchOpen || isCameraScannerOpen || isInlineCameraOpen || isHeldInvoicesOpen ||
     isInvoicesReviewOpen || isPriceEditOpen || isCustomerLedgerOpen || isSpecialPricesModalOpen || isAddPartyModalOpen ||
     isButtonCustomizerOpen || isLayoutDesignerOpen || isDeletedInvoicesOpen || isAuditLogModalOpen ||
@@ -3002,9 +3004,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
     if (isCashCustomer && !hasSubCustomerName && !forcedPayment && calculatedRemaining > 0.05) {
       posSound.error();
-      alert(
-        'تنبيه نظامي: الزبون نقدي عام ولا يوجد اسم زبون فرعي.\nلا يمكن حفظ الفاتورة كـ (آجل) غير مدفوعة بالكامل.\nيرجى تسديد كامل المبلغ (نقداً أو بنكياً) أو تحديد اسم زبون فرعي / اختيار عميل مسجل في النظام.'
-      );
+      setCashCustomerNotice(true);
       return;
     }
 
@@ -3071,7 +3071,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const tPaidBase = Number((cBase + bBase).toFixed(2));
 
     if(tPaidBase>calculatedTotalBase){alert('مبلغ السداد يتجاوز إجمالي الفاتورة بالشيكل.');return;}
-    if(isCashCustomer&&!hasSubCustomerName&&calculatedTotalBase-tPaidBase>0.005){alert('يجب تحديد زبون لتسجيل المتبقي بالشيكل.');return;}
+    if(isCashCustomer&&!hasSubCustomerName&&calculatedTotalBase-tPaidBase>0.005){setCashCustomerNotice(true);return;}
     const effectiveMethod: PaymentMethod = forcedPayment
       ? forcedPayment.method
       : resolvePosPaymentMethod(cBase,bBase,paymentMethod);
@@ -4708,6 +4708,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         </div>
       )}
       {revisionTarget&&<div role="status" className="shrink-0 flex flex-wrap items-center gap-2 bg-amber-100 border-b border-amber-400 px-3 py-1 font-bold text-amber-900"><span>تعديل مستند معتمد: {revisionTarget.number} — حفظ بنفس الرقم</span><button type="button" disabled={isPostingCloudInvoice} onClick={()=>void saveRevisionNotes()} className="border border-amber-500 bg-white rounded px-2 py-1">حفظ الملاحظات فقط</button><button type="button" disabled={isPostingCloudInvoice} onClick={()=>{if(window.confirm("إلغاء التعديل دون حفظ؟"))handleClearInvoiceDirect(true);}} className="border border-amber-500 bg-white rounded px-2 py-1">إلغاء التعديل</button></div>}
+      {cashCustomerNotice && <CashCustomerNotice onDismiss={()=>{
+        setCashCustomerNotice(false);
+        restoreCashierAfterDialog();
+      }}/>}
       {newInvoiceConfirmation && <div data-pos-new-invoice-confirmation><PosLeaveDialog mode="new" busy={newInvoiceBusy}
         onCancel={cancelNewInvoice} onAction={action=>{void resolveNewInvoice(action);}}/></div>}
       {leaveTargetTab && <PosLeaveDialog busy={leaveBusy}
