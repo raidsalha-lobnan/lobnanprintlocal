@@ -29,30 +29,40 @@ const save=`INSERT INTO sync_daily_reads_v1(workspace,day,instance,first_seen,to
 // Count individual committed changes, including server-generated side effects.
 // A replay with the same command ID has no second sync event.
 const reportSql=`WITH days AS (
- SELECT $2::date-i AS d FROM generate_series(0,29) AS n(i)
-), edits AS (
+ SELECT $2::date-i AS d FROM generate_series(0,30) AS n(i)
+), coverage AS (
+ SELECT (SELECT min(day) FROM sync_daily_reads_v1 WHERE workspace=$1) AS first_read,
+ (SELECT (created_at AT TIME ZONE 'America/Los_Angeles')::date FROM sync_workspaces WHERE id=$1) AS first_write
+), by_entity AS (
  SELECT (e.committed_at AT TIME ZONE 'America/Los_Angeles')::date AS d,
+ coalesce(c->>'entity','unknown') AS entity,
  count(*) FILTER (WHERE c->>'value' IS NOT NULL AND c->>'version'='1') AS created,
  count(*) FILTER (WHERE c->>'value' IS NOT NULL AND c->>'version' IS DISTINCT FROM '1') AS updated,
  count(*) FILTER (WHERE c->>'value' IS NULL) AS deleted
  FROM sync_events e CROSS JOIN LATERAL jsonb_array_elements(e.changes) AS t(c)
- WHERE e.workspace=$1 AND e.committed_at >= (($2::date-29)::timestamp AT TIME ZONE 'America/Los_Angeles')
- GROUP BY 1
+ WHERE e.workspace=$1 AND e.committed_at >= (($2::date-30)::timestamp AT TIME ZONE 'America/Los_Angeles')
+ GROUP BY 1,2
+), edits AS (
+ SELECT d,sum(created) AS created,sum(updated) AS updated,sum(deleted) AS deleted,
+ jsonb_object_agg(entity,jsonb_build_object('created',created,'updated',updated,'deleted',deleted)) AS entities
+ FROM by_entity GROUP BY d
 ), reads AS (
  SELECT day AS d, min(first_seen) AS started,jsonb_agg(totals) AS buckets
- FROM sync_daily_reads_v1 WHERE workspace=$1 AND day >= $2::date-29 GROUP BY day
+ FROM sync_daily_reads_v1 WHERE workspace=$1 AND day >= $2::date-30 GROUP BY day
 )
-SELECT to_char(days.d,'YYYY-MM-DD') AS day,started,buckets,created,updated,deleted
-FROM days LEFT JOIN edits USING(d) LEFT JOIN reads USING(d) ORDER BY days.d DESC`;
+SELECT to_char(days.d,'YYYY-MM-DD') AS day,started,buckets,created,updated,deleted,entities,
+ days.d>first_read AS read_ready,days.d>first_write AS write_ready
+FROM days CROSS JOIN coverage LEFT JOIN edits USING(d) LEFT JOIN reads USING(d) ORDER BY days.d DESC`;
 function empty(){
   return {bootstrap:0,manifest:0,events:0,head:0,settings:0,other:0,empty:0,requests:0,bytes:0};
 }
-export function summarize({day,started,buckets,created,updated,deleted}){
+export function summarize({day,started,buckets,created,updated,deleted,entities,read_ready,write_ready}){
   const sources=empty();
   for(const b of buckets||[])for(const k of Object.keys(sources))sources[k]+=Number(b[k]||0);
   const {bootstrap,manifest,events,head,settings,other}=sources;
   const reads=buckets?bootstrap+manifest+events+head+settings+other:null;
-  return {day,started,sources,reads,estimate:reads===null?null:reads+sources.empty,
+  return {day,started,sources,reads,entities:entities??{},readReady:!!read_ready&&reads!==null,
+    writeReady:!!write_ready,estimate:reads===null?null:reads+sources.empty,
     created:Number(created),updated:Number(updated),writes:Number(created)+Number(updated),deleted:Number(deleted)};
 }
 export function dailyUsage(pool,workspace,now=()=>new Date()){

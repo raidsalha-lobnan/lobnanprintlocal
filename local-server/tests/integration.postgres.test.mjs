@@ -125,7 +125,7 @@ test('daily usage isolates workspaces and persists counters across server restar
   for(const id of [workspace,other]){
    await pool.query(`INSERT INTO sync_events(workspace,sequence,command_id,changes,committed_at)
     VALUES ($1,1,'bundle',$2,'2026-12-16T08:01:00Z'),($1,2,'old',$2,'2026-12-16T07:59:00Z')`,
-    [id,JSON.stringify([{version:1,value:{}},{version:2,value:{}},{version:3,value:null}])]);
+    [id,JSON.stringify([{entity:'invoices',version:1,value:{}},{entity:'invoices',version:2,value:{}},{entity:'parties',version:3,value:null}])]);
   }
   const now=()=>new Date('2026-12-16T09:00:00Z');
   for(const id of [workspace,workspace,other]){
@@ -134,9 +134,12 @@ test('daily usage isolates workspaces and persists counters across server restar
    await meter.flush();
   }
   const {days}=await dailyUsage(pool,workspace,now).report();
-  assert.equal(days.length,30);
+  assert.equal(days.length,31);
   const d=days[0];
   assert.deepEqual([d.day,d.created,d.updated,d.deleted,d.writes,d.reads],['2026-12-16',1,1,1,2,2]);
+  assert.deepEqual(d.entities.invoices,{created:1,updated:1,deleted:0});
+  assert.equal(d.entities.parties.deleted,1);
+  assert.equal(d.readReady,false);
   assert.equal(days[1].writes,2);
   assert.equal(days[1].reads,null);
   assert.equal(days[2].writes,0);
