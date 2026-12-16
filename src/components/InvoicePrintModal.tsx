@@ -121,7 +121,7 @@ export const InvoicePrintModal: React.FC = () => {
         const firstFooter=firstPayment?Math.max(0,firstPayment.getBoundingClientRect().bottom-firstTable.getBoundingClientRect().bottom):0;
         let remaining=height-parseFloat(getComputedStyle(first).paddingBottom)*scale-
           (firstBody.getBoundingClientRect().top-bounds.top)-numberHeight-firstFooter-(signatureMin+61)*scale;
-        for(const row of Array.from(firstBody.rows)){
+        for(const row of Array.from(firstBody.rows as HTMLCollectionOf<HTMLTableRowElement>)){
           remaining-=row.getBoundingClientRect().height;
           if(remaining<0||firstCount===15)break;
           firstCount++;
