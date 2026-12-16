@@ -789,9 +789,10 @@ export interface BusinessSettings {
   headerImageUrl?: string;    // صورة هيدر كامل لكافة الكشوفات والأوراق المطبوعة
   reportHeaderHeightMm?: number; // ارتفاع الترويسة الموحد لكل كشوف وتقارير A4 (20–65 مم)
   reportHeaderGapMm?: number;    // المسافة بين الترويسة ومحتوى التقرير (0–12 مم)
+  /** هوامش موحدة للصفحة الأولى والصفحات التالية. تُقرأ المجموعات القديمة للتوافق فقط. */
   printMargins?: import('../utils/printMargins').PrintMargins;
-  reportPaperOrientation?: 'portrait' | 'landscape'; // اتجاه A4 الافتراضي للكشوفات
-  reportPaperOrientationOverrides?: Record<string, 'portrait' | 'landscape'>; // اختيار منفصل لكل كشف
+  reportPaperOrientation?: 'portrait' | 'landscape'; // الاتجاه العام لجميع مطبوعات A4 القابلة للتدوير
+  reportPaperOrientationOverrides?: Record<string, 'portrait' | 'landscape'>; // حقل قديم لا يُستخدم في الطباعة
   stampUrl?: string;          // ختم المنشأة (Base64 أو رابط)
   signatureUrl?: string;      // توقيع المدير/المخول (Base64 أو رابط)
   addresses?: string[];       // قائمة عناوين وفروع المنشأة المتعددة
