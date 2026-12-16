@@ -9,3 +9,18 @@ export function unchangedPosDraft(initial:string|null,current:string|null):boole
   };
   try{return data(initial)===data(current);}catch{return false;}
 }
+
+// A populated form only implies unsaved work when it is a new document.
+// Fail closed when recovering an edit without its original in-memory snapshot.
+export function needsPosLeavePrompt(input:{
+  savedDocument:boolean;
+  initial:string|null;
+  current:string|null;
+  newDraftHasContent:boolean;
+  busy:boolean;
+}):boolean {
+  if(input.busy)return true;
+  return input.savedDocument
+    ? !unchangedPosDraft(input.initial,input.current)
+    : input.newDraftHasContent;
+}
