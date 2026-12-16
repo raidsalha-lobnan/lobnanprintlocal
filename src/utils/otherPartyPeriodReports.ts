@@ -1,3 +1,4 @@
+import {directoryStatementIndex} from './statementIndex';
 import {isCashSupplier} from './cashSupplier';
 import {openReportPrintWindow,writeAndPrintReport} from './openReportPrintWindow';
 import { REPORT_TYPOGRAPHY_CSS } from './reportTypography';
@@ -35,13 +36,13 @@ export type SupplierLedgerSource={
 export type SupplierPeriodRow={entity:Party;opening:number;purchases:number;payments:number;returns:number;adjustments:number;movement:number;closing:number;documentCount:number};
 export function supplierPeriodRows(source:SupplierLedgerSource,filter:DirectoryDateFilter,search=''):SupplierPeriodRow[]{
  const bounds=directoryBounds(filter),q=search.trim().toLowerCase();
+ const forParty=directoryStatementIndex(source);
  return source.parties.filter(p=>p.type==='supplier'||p.type==='both')
   .filter(p=>!q||[p.code,p.name,p.phone,p.city,p.taxNumber,p.contactPerson].some(v=>String(v||'').toLowerCase().includes(q)))
   .sort((a,b)=>Number(isCashSupplier(b))-Number(isCashSupplier(a))||sortBySerial(a,b)).map(entity=>{
    const statement=generateAccountStatement({party:entity,fromDate:bounds.from,toDate:bounds.to,
-    invoices:source.invoices,vouchers:source.vouchers,purchases:source.purchases,
-    purchaseReturns:source.purchaseReturns,salesReturns:source.salesReturns,
-    printOrders:source.printOrders,journalEntries:source.journalEntries,
+    invoices:source.invoices,vouchers:source.vouchers,...forParty(entity),
+    printOrders:source.printOrders,
     debtClearings:source.debtClearings});
    // The general ledger stores suppliers as credit balances (negative). The
    // supplier directory displays our amount payable as a positive number.
@@ -69,6 +70,7 @@ export type EmployeeLedgerSource={
 export type EmployeePeriodRow={entity:Employee;opening:number;entitlements:number;advances:number;deductions:number;payments:number;movement:number;closing:number;documentCount:number};
 export function employeePeriodRows(source:EmployeeLedgerSource,filter:DirectoryDateFilter,search='',status='all'):EmployeePeriodRow[]{
  const bounds=directoryBounds(filter),q=search.trim().toLowerCase();
+ const manualEntries=source.journalEntries.filter(e=>e.referenceType==='manual');
  return source.employees.filter(e=>(status==='all'||e.status===status)&&
   (!q||[e.code,e.name,e.jobTitle,e.phone,e.nationalId].some(v=>String(v||'').toLowerCase().includes(q))))
   .sort(sortBySerial).map(entity=>{
@@ -78,7 +80,7 @@ export function employeePeriodRows(source:EmployeeLedgerSource,filter:DirectoryD
     deductions:source.employeeDeductions,incentives:source.employeeIncentives,
     invoices:source.invoices,purchases:source.purchases,
     purchaseReturns:source.purchaseReturns,salesReturns:source.salesReturns,
-    payrollSheets:source.payrollSheets,journalEntries:source.journalEntries,
+    payrollSheets:source.payrollSheets,journalEntries:manualEntries,
     debtClearings:source.debtClearings});
    return {entity,opening:roundMoney(stmt.openingBalance),
     entitlements:roundMoney(stmt.totalEntitlements),

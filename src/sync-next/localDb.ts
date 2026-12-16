@@ -285,17 +285,32 @@ export class LocalSyncDb {
       // Other independent atomic sales may share existing SQL stock/debtor rows.
       // Never reinterpret an older invoice as a dependency on this NEW invoice.
       const incomingAtomic={atomicInvoiceId,changes:safeChanges};
-      const newInvoiceRow=atomicInvoiceId && isNewAtomicPosSale(incomingAtomic)
-        ? await request(tx.objectStore(RECORDS).get(recordKey("invoices",atomicInvoiceId))) : null;
-      const safelyNewAtomic=isNewAtomicPosSale(incomingAtomic) && !newInvoiceRow;
+      // Queue reads together in the SAME durable transaction. Preserve
+      // FIFO ordering and every revision, dependency and comparison check.
+      const keys=new Set(safeChanges.map(c=>recordKey(c.entity,c.id)));
+      const invoiceKey=atomicInvoiceId&&isNewAtomicPosSale(incomingAtomic)
+        ?recordKey('invoices',atomicInvoiceId):null;
+      if(invoiceKey)keys.add(invoiceKey);
+      const store=tx.objectStore(RECORDS);
+      const rows=new Map(await Promise.all(Array.from(keys,async key=>
+        [key,await request(store.get(key)) as StoredRecord|undefined] as const)));
+      const safelyNewAtomic=!!invoiceKey&&!rows.get(invoiceKey);
+      const byKey=new Map<string,SyncCommand[]>();
+      for(const op of queued){
+        for(const change of op.changes){
+          const key=recordKey(change.entity,change.id);
+          if(!keys.has(key))continue;
+          const list=byKey.get(key);
+          if(!list)byKey.set(key,[op]);
+          else if(list[list.length-1]!==op)list.push(op);
+        }
+      }
       const versions = new Map<string, number>();
       const bases = new Map<string, StoredRecord | null>();
       for (const c of safeChanges) {
         const key = recordKey(c.entity, c.id);
-        const row = await request(tx.objectStore(RECORDS).get(key)) as StoredRecord | undefined;
-        const matching = queued.filter(
-          op => op.changes.some(change => recordKey(change.entity, change.id) === key)
-        );
+        const row=rows.get(key);
+        const matching=byKey.get(key)??[];
         // A financial invoice revision has a separate authoritative
         // PostgreSQL contract. Its pending/rejected command must not be
         // followed by a generic invoice snapshot write, which could
@@ -485,6 +500,11 @@ export class LocalSyncDb {
       result[entry.commandId] = classifyAuditCommandProof(entry, receipt, cmd);
     }
     return result;
+  }
+
+  async hasQueuedCommands():Promise<boolean>{
+    const db=await this.getDb();
+    return (await request(db.transaction(OUTBOX).objectStore(OUTBOX).count()))>0;
   }
 
   async pending(): Promise<SyncCommand[]> {

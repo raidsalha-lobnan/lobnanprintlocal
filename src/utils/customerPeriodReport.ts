@@ -1,3 +1,4 @@
+import {directoryStatementIndex} from './statementIndex';
 import {openReportPrintWindow,writeAndPrintReport} from './openReportPrintWindow';
 import { REPORT_TYPOGRAPHY_CSS } from './reportTypography';
 import { renderReportApproval,renderBusinessReportHeader } from './reportBusinessHeader';
@@ -86,6 +87,7 @@ export function customerPeriodRows(
   const query = normalizeSubCustomerName(filter.query);
   const confirmedInvoices = source.invoices.filter(isConfirmedSalesInvoice);
   const subCustomers = indexedSubCustomers(source.parties, confirmedInvoices);
+  const forParty=directoryStatementIndex({...source,invoices:confirmedInvoices});
   return [...source.parties.filter(p => !p.isSubCustomer), ...subCustomers]
     .filter(p => p.type === 'customer' || p.type === 'both')
     .filter(p => filter.list === 'sub' ? !!p.isSubCustomer : !p.isSubCustomer)
@@ -98,9 +100,7 @@ export function customerPeriodRows(
         party, fromDate: bounds.from, toDate: bounds.to,
         subCustomerId: party.isSubCustomer ? party.id : undefined,
         subCustomers, invoices: confirmedInvoices, vouchers: source.vouchers,
-        purchases: source.purchases, purchaseReturns: source.purchaseReturns,
-        salesReturns: source.salesReturns, printOrders: source.printOrders,
-        journalEntries: source.journalEntries, debtClearings: source.debtClearings
+        ...forParty(party), printOrders: source.printOrders, debtClearings: source.debtClearings
       });
       const salesRows = statement.rows.filter(row => row.type === 'invoice');
       const receiptRows = statement.rows.filter(row => row.type === 'receipt');
