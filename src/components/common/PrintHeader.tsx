@@ -2,6 +2,7 @@ import React from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { Building2, MapPin, Hash } from 'lucide-react';
 import { BusinessSettings } from '../../types';
+import {reportLetterheadCssVariables} from '../../utils/reportPrintAppearance';
 
 interface PrintHeaderProps {
   title?: string;
@@ -43,6 +44,7 @@ export const PrintHeader: React.FC<PrintHeaderProps> = ({
 }) => {
   const { settings: contextSettings } = useAccounting();
   const settings: any = { ...contextSettings, ...(overrideSettings || {}) };
+  const reportAppearance=reportLetterheadCssVariables(settings);
 
   const headerImageUrl = settings.headerImageUrl || settings.letterheadUrl || settings.headerImage || '';
   const logoUrl = settings.logoUrl || settings.logo || '';
@@ -87,13 +89,17 @@ export const PrintHeader: React.FC<PrintHeaderProps> = ({
   // CASE 1: Full Header Image is Uploaded (اعتماد الهيدر الكامل المصمم)
   if (hasFullHeader) {
     return (
-      <div className={`print-header w-full mb-2 print:mb-1.5 print:block ${className}`} data-component="print-header">
+      <div className={`print-header w-full mb-2 print:mb-1.5 print:block ${className}`}
+        data-component="print-header" data-report-letterhead-root="true"
+        style={reportAppearance as React.CSSProperties}>
         {/* Full Header Banner Image */}
         <div className="w-full overflow-hidden rounded-lg border border-slate-200/60 print:border-none print:rounded-none bg-white">
           <img
             src={headerImageUrl}
             alt={businessName || 'ترويسة رسمية'}
-            className="w-full max-h-40 sm:max-h-48 md:max-h-56 object-contain object-center print:max-h-44 mx-auto block"
+            data-report-letterhead-image="true"
+            style={{height:reportAppearance['--report-letterhead-height'],maxHeight:reportAppearance['--report-letterhead-height']}}
+            className="w-full object-contain object-center mx-auto block"
           />
         </div>
 
