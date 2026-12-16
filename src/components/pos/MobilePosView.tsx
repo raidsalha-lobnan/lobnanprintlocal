@@ -1,3 +1,4 @@
+import {invoiceCustomerLabel} from '../../utils/customerDisplayName';
 import {consumeCashierRequest} from '../../utils/cashierNavigation';
 import {isCashSupplier} from '../../utils/cashSupplier';
 import {nextCashierOperation,type CashierOperation} from '../../utils/cashierOperationMode';
@@ -1060,9 +1061,12 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
         ? parties.find(p => p.id === selectedSubCustomerId)?.name
         : customSubCustomerName.trim();
 
-      const fullCustomerDisplayName = subCustName
-        ? `${effectiveCustomerName} - [فرع/قسم: ${subCustName}]`
-        : effectiveCustomerName;
+      // Store the parent separately. The explicit subcustomer fields below
+      // preserve the walk-in or linked child for every display surface.
+      if(partyTypeMode==='customer'){
+        if(selectedCustomerId)effectiveCustomerName=parties.find(p=>p.id===selectedCustomerId)?.name||effectiveCustomerName;
+        else if(effectiveCustomerName==='زبون نقدي / عام')effectiveCustomerName='زبون نقدي';
+      }
 
       // Method-specific currency and exchange rate resolution
       const activeCashCurr = currencies.find(c => c.code === cashCurrencyCode) || activeCurrency;
@@ -1085,7 +1089,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
 
       const postRes = await postPosSaleOnline(
         itemsPayload,
-        fullCustomerDisplayName,
+        effectiveCustomerName,
         paymentMethod,
         selectedCustomerId || undefined,
         invoiceNotes.trim() || `فاتورة كاشير هاتف - ${paymentMethod === 'cash' ? 'نقداً' : paymentMethod === 'card' ? 'شبكة/بنك' : 'آجل'}`,
@@ -1534,7 +1538,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
               <div className="flex items-center">
                 <input
                   type="text"
-                  value={customerNameInput}
+                  value={!selectedCustomerId&&customerNameInput==='زبون نقدي / عام'?'':customerNameInput}
                   onChange={(e) => {
                     setCustomerNameInput(e.target.value);
                     setSelectedCustomerId('');
@@ -2399,7 +2403,9 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex items-center gap-1.5">
                         <span className="font-bold text-xs text-slate-900 truncate">
-                          {held.customerName || 'زبون عام نقدي'}
+                          {invoiceCustomerLabel({customerId:held.customerId,
+                            customerName:!held.customerId&&held.customerName==='زبون نقدي / عام'?'زبون نقدي':held.customerName,
+                            subCustomerId:held.subCustomerId,subCustomerName:held.customSubCustomerName},parties)}
                           {held.localOnly && <span className="text-[9px] text-amber-700 mr-1">(محلي فقط)</span>}
                         </span>
                         <span className="text-[10px] text-slate-400 font-mono">({held.heldAt})</span>

@@ -1,3 +1,4 @@
+import {voucherPartyLabel} from '../utils/customerDisplayName';
 import {compareVoucherNumbers,displayVoucherNumber} from '../utils/voucherNumbering';
 import {independentVouchers} from '../utils/businessDocumentProjection';
 import React, { useState, useMemo } from 'react';
@@ -81,13 +82,13 @@ export const ReceiptVouchersView: React.FC<{
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchNum = (v.voucherNumber.toLowerCase().includes(q)||displayVoucherNumber(v,vouchers).toLowerCase().includes(q));
-        const matchParty = v.partyName && v.partyName.toLowerCase().includes(q);
+        const matchParty = v.partyName?.toLowerCase().includes(q) || voucherPartyLabel(v,parties).toLowerCase().includes(q);
         const matchDesc = v.description && v.description.toLowerCase().includes(q);
         if (!matchNum && !matchParty && !matchDesc) return false;
       }
       return true;
     }).sort(receiptNumberDescending);
-  }, [receiptVouchers,treasuries, methodFilter, dateMode, selectedDay, fromDate, toDate, searchQuery]);
+  }, [receiptVouchers,parties,treasuries, methodFilter, dateMode, selectedDay, fromDate, toDate, searchQuery]);
 
   // Statistics
   const todayIso = new Date().toISOString().split('T')[0];
@@ -108,7 +109,7 @@ export const ReceiptVouchersView: React.FC<{
     }
     try {
       printReceiptRegister(filteredVouchers,{
-        settings,treasuries,periodLabel:reportPeriod,query:searchQuery,
+        settings,treasuries,parties,periodLabel:reportPeriod,query:searchQuery,
         methodLabel:methodFilter==='all'?'كل طرق القبض':
           methodFilter==='cash'?'نقدًا':methodFilter==='cheque'?'شيكات':'بنكي ومحافظ'
       });
@@ -270,7 +271,7 @@ export const ReceiptVouchersView: React.FC<{
                       <td className="p-3 text-slate-600">{v.date}</td>
                       <td className="p-3">
                         <span className="font-semibold text-slate-800 block">
-                          {v.partyName || party?.name || 'عميل نقدي'}
+                          {voucherPartyLabel(v,parties,'عميل نقدي')}
                         </span>
                         {party?.phone && (
                           <span className="text-[10px] text-slate-400 font-mono">{party.phone}</span>
