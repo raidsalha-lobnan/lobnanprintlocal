@@ -1,3 +1,4 @@
+import {reportMoney} from './reportNumbers';
 import {voucherPartyLabel} from './customerDisplayName';
 import {openReportPrintWindow,writeAndPrintReport} from './openReportPrintWindow';
 import type {BusinessSettings,PaymentVoucher,Treasury,Party} from '../types';
@@ -7,7 +8,7 @@ import {REPORT_LETTERHEAD_CSS,reportPaperPageCss} from './reportPrintAppearance'
 import {resolveReceiptRoute,sumReceiptRoutes} from './receiptRouting';
 
 const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','\'':'&#39;'}[c]||c));
-const money=(v:number)=>Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const money=(v:number)=>reportMoney(Number(v||0));
 const routeName={cash:'نقدًا',bank_transfer:'بنكي',wallet:'محفظة',cheque:'شيك',unknown:'غير محدد'};
 export interface ReceiptRegisterOptions {
  settings:BusinessSettings;

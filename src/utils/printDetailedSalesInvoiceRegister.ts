@@ -1,3 +1,4 @@
+import {reportMoney,reportQuantity} from './reportNumbers';
 import {openReportPrintWindow,attachReportPdfAction} from './openReportPrintWindow';
 import { REPORT_TYPOGRAPHY_CSS } from './reportTypography';
 import { renderReportApproval,renderBusinessReportHeader } from './reportBusinessHeader';
@@ -28,12 +29,8 @@ const number = (value: unknown): number => {
   const result=Number(value ?? 0);
   return Number.isFinite(result)?result:0;
 };
-const money = (value: unknown): string => number(value).toLocaleString('en-US',{
-  minimumFractionDigits:2,maximumFractionDigits:2,
-});
-const quantity = (value: unknown): string => number(value).toLocaleString('en-US',{
-  maximumFractionDigits:4,
-});
+const money = (value: unknown): string => reportMoney(number(value));
+const quantity = (value: unknown): string => reportQuantity(number(value));
 const currencyFor = (invoice: Invoice) => {
   const code=String(invoice.currency || 'ILS');
   const symbol=String(invoice.currencySymbol || (code==='ILS'?'₪':code));

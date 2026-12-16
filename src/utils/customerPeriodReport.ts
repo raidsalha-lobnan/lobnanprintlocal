@@ -1,3 +1,4 @@
+import {reportMoney} from './reportNumbers';
 import {directoryStatementIndex} from './statementIndex';
 import {openReportPrintWindow,writeAndPrintReport} from './openReportPrintWindow';
 import { REPORT_TYPOGRAPHY_CSS } from './reportTypography';
@@ -143,7 +144,7 @@ const entities: Record<string, string> = {
 const esc = (text: unknown): string =>
   String(text ?? '').replace(/[&<>"']/g, value => entities[value] || value);
 const number = (n: number): string =>
-  n.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  reportMoney(n);
 
 export function printCustomerPeriodRegister(
   source: CustomerReportSource, filter: CustomerPeriodFilter,

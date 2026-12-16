@@ -1,3 +1,4 @@
+import {reportMoney} from './reportNumbers';
 import {directoryStatementIndex} from './statementIndex';
 import {isCashSupplier} from './cashSupplier';
 import {openReportPrintWindow,writeAndPrintReport} from './openReportPrintWindow';
@@ -26,7 +27,7 @@ export const sortBySerial=<T extends {code:string;id:string}>(a:T,b:T)=>{
  return n(a.code)-n(b.code)||a.code.localeCompare(b.code,'en',{numeric:true})||a.id.localeCompare(b.id);
 };
 export const roundMoney=(amount:number)=>Math.round((Number(amount)||0)*100)/100;
-export const moneyDisplay=(amount:number)=>Number(amount||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+export const moneyDisplay=(amount:number)=>reportMoney(Number(amount||0));
 
 export type SupplierLedgerSource={
  parties:Party[];invoices:Invoice[];vouchers:PaymentVoucher[];
