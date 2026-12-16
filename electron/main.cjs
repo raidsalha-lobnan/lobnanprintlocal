@@ -20,6 +20,7 @@ const {filterSyncApiRequestHeaders}=require('./sync-api-headers.cjs');
 const GOOGLE_DESKTOP_PUBLIC_CLIENT_ID=require('./owner-google-public-client.cjs');
 
 const API_ORIGIN=require('../config/serverLocation.cjs').apiOrigin;
+const invoiceReader=require('./local-invoice-read.cjs').createInvoiceReader();
 const MAX_API_BYTES=48*1024*1024;
 // OAuth credentials and crypt keys remain on the designated server, not in this app.
 const DRIVE_SERVER_HOST='DESKTOP-DFLR51F';
@@ -682,11 +683,16 @@ function registerIpc(){
   if(request.body!=null&&!(request.body instanceof Uint8Array))
    throw Error('DESKTOP_API_INVALID_BODY');
   if(request.body?.byteLength>MAX_API_BYTES)throw Error('DESKTOP_API_BODY_TOO_LARGE');
+  if(method==='GET'&&url.pathname==='/api/v1/invoices/record'){
+   const local=await invoiceReader.read(url,headers,MAX_API_BYTES);
+   if(local)return local;
+  }
   let response,body;
   try{response=await fetch(url,{
    method,headers,body:['GET','HEAD'].includes(method)?undefined:request.body,
    redirect:'error',signal:AbortSignal.timeout(60000)
   });
+  invoiceReader.observe(response);
   body=new Uint8Array(await response.arrayBuffer());
   }catch(error){if(error instanceof TypeError||['AbortError','TimeoutError'].includes(error?.name))throw Error('DESKTOP_API_TRANSPORT_UNAVAILABLE');throw error;}
   if(body.byteLength>MAX_API_BYTES)throw Error('DESKTOP_API_RESPONSE_TOO_LARGE');

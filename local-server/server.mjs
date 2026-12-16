@@ -237,6 +237,12 @@ async function sendSyncTransportJson(res,status,data,origin,req,options){
 function json(res,status,data,origin){const body=JSON.stringify(data);
   usage.observe(res.syncPath,res.req?.method,status,data,Buffer.byteLength(body));
   res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','access-control-allow-origin':origin||'','vary':'Origin','access-control-allow-headers':'Authorization, Content-Type, Content-Encoding, skip_zrok_interstitial','access-control-allow-methods':'GET, POST, DELETE, OPTIONS','content-length':Buffer.byteLength(body)});res.end(body);}
+// Per-process identity for read-only desktop invoice lookups on this host.
+// Never offer a local path on deployments requiring a separate Access gateway.
+const BIND_HOST=process.env.SYNC_BIND_HOST||(STRICT_AUTH?'127.0.0.1':'0.0.0.0');
+const invoiceIdentity=STRICT_AUTH&&!verifyAccess&&BIND_HOST==='127.0.0.1'&&PORT===4577
+  ?crypto.generateKeyPairSync('ed25519'):null;
+const invoiceKey=invoiceIdentity?.publicKey.export({type:'spki',format:'der'}).toString('base64');
 const srv=http.createServer(async(req,res)=>{
   const origin=req.headers.origin;
   const cors=origin&&allowedOrigins.has(origin)?origin:undefined;
@@ -266,6 +272,19 @@ const srv=http.createServer(async(req,res)=>{
   if (verifyAccess && !isOauthCallback && !barcodeDeviceRequest) {
     try { await verifyAccess(req.headers['cf-access-jwt-assertion']); }
     catch (error) { return json(res,403,{code:'CLOUDFLARE_ACCESS_REQUIRED'},cors); }
+  }
+  if(invoiceKey&&req.method==='GET'&&requestPath.startsWith('/api/v1/')){
+    res.setHeader('x-lobnan-invoice-key',invoiceKey);
+    if(requestPath==='/api/v1/invoices/local-proof'){
+      const nonce=req.headers['x-lobnan-challenge'];
+      if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!=='127.0.0.1:4577'||
+         origin||typeof nonce!=='string'||!/^[0-9a-f]{64}$/.test(nonce)){
+        res.writeHead(403);res.end();return;
+      }
+      const proof=crypto.sign(null,Buffer.from('lobnan-invoice-v1:'+nonce+':'+req.socket.remotePort+':4577'),invoiceIdentity.privateKey);
+      res.writeHead(200,{'content-type':'application/octet-stream','cache-control':'no-store'});
+      res.end(proof);return;
+    }
   }
   if(isOauthCallback){
     const callbackState=new URL(req.url,'http://localhost').searchParams.get('state');
@@ -1145,7 +1164,6 @@ const srv=http.createServer(async(req,res)=>{
        detail:err instanceof InputError?err.detail:undefined},cors);
   }
 });
-const BIND_HOST=process.env.SYNC_BIND_HOST||(STRICT_AUTH?'127.0.0.1':'0.0.0.0');
 if(STRICT_AUTH && BIND_HOST!=='127.0.0.1' && BIND_HOST!=='::1')
   throw new Error('Strict authentication API must bind to loopback; access it through zrok instead');
 srv.listen(PORT,BIND_HOST,()=>console.log(`Lobnan private sync API listening on ${BIND_HOST}:${PORT}`));

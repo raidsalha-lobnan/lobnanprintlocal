@@ -57,7 +57,7 @@ import { findPartyByCodeOrNumber, isCashCustomerParty, sortPartiesByCode } from 
 import { getAvailableUnitsOfMeasure, isSquareMeterUnit } from '../utils/unitsOfMeasure';
 import { isDimensionalInvoiceItem } from '../utils/invoiceDimensions';
 import {invoiceEditSignature} from '../utils/invoiceEditSignature';
-import {verifiedPosInvoiceEditBaseline,posInvoiceEditOpeningMessage} from '../services/verifiedPosInvoiceEditBaseline';
+import {localPosInvoiceForEditor,assertOpenedInvoice,posInvoiceEditOpeningMessage} from '../services/verifiedPosInvoiceEditBaseline';
 import {verifyPosEditReceipt} from '../utils/posEditReceiptVerification';
 import {resolvePosPaymentMethod} from '../utils/posPaymentMethod';
 import {dateForNewPosInvoice,localPosToday} from '../utils/posInvoiceDate';
@@ -372,6 +372,7 @@ interface PosFullDraftData {
   returnSourceId?:string;
   revisionTarget?:CashierRevisionTarget|null;
   editingSignature?: string | null;
+  editingVersion?: number;
   resumedHeldId?: string | null;
   aggregateDuplicateItems?: boolean;
   useLastCustomerPrice?: boolean;
@@ -859,6 +860,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   const currentEditingInvoiceIdRef = useRef<string | null>(savedPosDraft.editingInvoiceId || null);
   const openedInvoiceSignatureRef = useRef<string | null>(savedPosDraft.editingSignature || null);
   
+  const [openedVersion,setOpenedVersion]=useState<number|undefined>(savedPosDraft.editingVersion);
+  const [openGeneration,setOpenGeneration]=useState(0);
+  const [invoiceWarning,setInvoiceWarning]=useState('');
   const [invoiceOpen,setInvoiceOpen]=useState<InvoiceOpenRequest|null>(null);
   const captureOpenedDraft=useRef(false);
   const initialEditorDraft=useRef<string|null>(null);
@@ -963,7 +967,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         excelCashierOrigin,
         resumedHeldId:resumedHeldInvoiceIdRef.current,aggregateDuplicateItems,useLastCustomerPrice,
         editingInvoiceId:currentEditingInvoiceIdRef.current,
-        editingSignature:openedInvoiceSignatureRef.current,
+        editingSignature:openedInvoiceSignatureRef.current,editingVersion:currentEditingInvoiceIdRef.current?openedVersion:undefined,
         currencyCode:selectedCurrencyCode, exchangeRate:customExchangeRate,
         cashCurrencyCode, bankCurrencyCode, cashExchangeRate, bankExchangeRate,
         bankTreasuryCode, paymentMethod, workflowStatus:invoiceWorkflowStatus,
@@ -2284,7 +2288,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   },[excelCashierOrigin?.draftId,inventory,getItemEffectivePrice,calculateLineValues]);
 
   // All cashier overlays share the same focus and scanner lifecycle.
-  const cashierOverlayOpen=Boolean(cashCustomerNotice || invoiceOpen || selectedInvoiceForPrint || leaveTargetTab || newInvoiceConfirmation || draftRestoreCandidate || partyDialog ||
+  const cashierOverlayOpen=Boolean(cashCustomerNotice || (invoiceOpen&&invoiceOpen.phase!=='checking') || selectedInvoiceForPrint || leaveTargetTab || newInvoiceConfirmation || draftRestoreCandidate || partyDialog ||
     isQuickAddOpen || isDraftQueueOpen || isItemSearchOpen || isCameraScannerOpen || isInlineCameraOpen || isHeldInvoicesOpen ||
     isInvoicesReviewOpen || isPriceEditOpen || isCustomerLedgerOpen || isSpecialPricesModalOpen || isAddPartyModalOpen ||
     isButtonCustomizerOpen || isLayoutDesignerOpen || isDeletedInvoicesOpen || isAuditLogModalOpen ||
@@ -2961,6 +2965,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     // A green server indicator does not prove the browser's authoritative
     // IndexedDB/PG repository has booted. Never attempt a financial command
     // with a missing repository or silently clear the invoice afterward.
+    if(invoiceOpen)return false;
     if (!unifiedRepository) {
       posSound.error();
       alert('لم تكتمل تهيئة مستودع الفواتير على هذا الجهاز بعد. لا تزال ملاحظاتك وكل مدخلاتك في شاشة الكاشير، ولم يُرسل أي حفظ إلى PostgreSQL. ستُعاد محاولة الاتصال تلقائياً؛ لا تُنشئ فاتورة جديدة ولا تمسح بيانات المتصفح.');
@@ -3220,6 +3225,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         posDraftId: draftIdRef.current,
         editingInvoiceId: intendedEditingInvoiceId || undefined,
         editingInvoiceSnapshot: openedInvoiceSignatureRef.current || undefined,
+        editingInvoiceVersion: intendedEditingInvoiceId?openedVersion:undefined,
         counterpartyType: posTargetType,
         counterpartyId: selectedCustomerId || undefined,
         customCustomerText,
@@ -3857,7 +3863,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   }|null>(null);
   const [editOpenRetry,setEditOpenRetry]=useState(0);
 
-  const loadInvoiceToScreen = (inv: Invoice,revision?:CashierRevisionTarget) => {
+  const loadInvoiceToScreen = (inv: Invoice,revision?:CashierRevisionTarget,version?:number) => {
     setExcelCashierOrigin(null);
     if(!revision&&revisionTarget){alert('احفظ التعديل الحالي أو ألغِه قبل فتح مستند آخر.');return;}
     if(!revision&&operation!=='sale'){printOperationDocument(inv.id);return;}
@@ -3869,6 +3875,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     isInvoiceLoadingRef.current = true;
     currentEditingInvoiceIdRef.current = revision?null:inv.id;
     lastLoadedInvoiceIdRef.current = revision?null:inv.id;
+    setOpenedVersion(version);
+    setOpenGeneration(n=>n+1);
+    setInvoiceWarning('');
     openedInvoiceSignatureRef.current = revision?null:invoiceEditSignature(inv);
     initialEditorDraft.current=null;
     captureOpenedDraft.current=!revision;
@@ -4077,11 +4086,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     }
     const invoiceId=editingPosInvoiceId;
     let active=true;
-    setEditOpenStatus({id:invoiceId,loading:true,message:'جارٍ فحص النسخة المعتمدة للفـاتورة قبل فتحها للتعديل…'});
-    void verifiedPosInvoiceEditBaseline(unifiedRepository,invoiceId,
-      typeof navigator==='undefined'||navigator.onLine).then(verified=>{
+    setEditOpenStatus({id:invoiceId,loading:true,message:'جارٍ تحميل النسخة المحلية…'});
+    void localPosInvoiceForEditor(unifiedRepository,invoiceId).then(({invoice:verified,version})=>{
       if(!active || currentEditingInvoiceIdRef.current!==invoiceId)return;
-      loadInvoiceToScreen(verified);
+      loadInvoiceToScreen(verified,undefined,version);
       setEditOpenStatus(null);
     }).catch(error=>{
       if(!active)return;
@@ -4090,6 +4098,27 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     });
     return()=>{active=false;};
   }, [editingPosInvoiceId,operation,revisionTarget,unifiedRepository,editOpenRetry]);
+
+  // Skip intermediate selections during rapid navigation. No network result
+  // can replace typed data, change the editor identity or move keyboard focus.
+  useEffect(()=>{
+    setInvoiceWarning('');
+    const id=editingPosInvoiceId,signature=openedInvoiceSignatureRef.current;
+    if(!id||!openedVersion||!signature||!unifiedRepository||
+        lastLoadedInvoiceIdRef.current!==id||!navigator.onLine)return;
+    let active=true;
+    const timer=window.setTimeout(()=>{
+      void unifiedRepository.getAuthoritativeInvoiceBaseline(id).then(row=>{
+        if(active)assertOpenedInvoice(row.value as unknown as Invoice,row.version,signature,openedVersion);
+      }).catch(error=>{
+        if(!active||currentEditingInvoiceIdRef.current!==id)return;
+        setInvoiceWarning(/CONCURRENT_MODIFICATION|NOT_VISIBLE|PENDING_LOCAL/.test(String(error))
+          ?'تغيّرت الفاتورة أو لم تعد متاحة. احتفظ بتعديلاتك وراجع النسخة المعتمدة قبل الحفظ.'
+          :'تعذّر التحقق في الخلفية. تظهر النسخة المحلية، وسيُعاد التحقق عند الحفظ.');
+      });
+    },500);
+    return ()=>{active=false;window.clearTimeout(timer);};
+  },[editingPosInvoiceId,openedVersion,openGeneration,unifiedRepository]);
 
   // A PostgreSQL ACK for the specific invoice makes a pending editor eligible
   // for another targeted read. No polling, bulk invoice download, or writes.
@@ -4126,11 +4155,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     return invoicesForDate.findIndex(inv => inv.id === editingPosInvoiceId);
   }, [operation,invoicesForDate, editingPosInvoiceId]);
 
-  // Every ordinary invoice-open action (daily list, numbered navigation and
-  // quotations) requests the SAME confirmed/version-matched baseline. Direct
-  // loadInvoiceToScreen() is reserved for the VERIFIED response or a separately
-  // verified non-sale revision target. A slow network read cannot replace the
-  // currently typed lines with an unverified optimistic invoice snapshot.
+  // Daily list and numbered navigation share a confirmed local baseline.
+  // Reopening a stale row must still protect edits with the discard prompt.
   const requestVerifiedSalesInvoiceOpen=(inv:Invoice)=>{
     if(operation!=='sale'){printOperationDocument(inv.id);return;}
     if(posSaveUiInFlightRef.current || isPostingCloudInvoice)return;
@@ -4142,8 +4168,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       alert('المسودة الحالية غير معتمدة. احفظها أو علّقها قبل فتح فاتورة محفوظة.');
       return;
     }
-    if(invoiceOpen||heldOperationRef.current)return;
-    if(inv.id===lastLoadedInvoiceIdRef.current){requestEditorFocus();return;}
+    if((invoiceOpen&&invoiceOpen.phase!=='checking')||heldOperationRef.current)return;
+    if(inv.id===lastLoadedInvoiceIdRef.current&&!invoiceWarning){setInvoiceOpen(null);requestEditorFocus();return;}
     const dirty=editingPosInvoiceId
       ? !unchangedPosDraft(initialEditorDraft.current,latestEditorDraft.current)
       : tableLines.some(line=>line.itemName.trim()||Number(line.total)>0||line.notes?.trim()||
@@ -4151,14 +4177,13 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         !!invoiceNotes.trim()||!!paymentNotes.trim()||!!subCustomerName.trim()||!!customCustomerText.trim()||
         !!resumedHeldInvoiceIdRef.current||!!Number(additionalCharges)||!!Number(overallDiscount)||
         Number(cashAmountInput||0)!==0||Number(bankAmountInput||0)!==0;
-    // The sidebar already holds the local invoice. Preview it immediately, never
-    // use it for posting or overwrite the active draft while waiting for a reply.
+    // The sidebar row is for confirmation only. Load the committed record by ID.
     setInvoiceOpen({invoice:inv,phase:dirty?'confirm':'checking'});
   };
 
   React.useLayoutEffect(()=>{
     if(!invoiceOpen)return;
-    if(operation!=='sale'||revisionTarget||excelCashierOrigin||isPostingCloudInvoice){
+    if(operation!=='sale'||revisionTarget||excelCashierOrigin||isPostingCloudInvoice||heldBusy){
       setInvoiceOpen(null);
       return;
     }
@@ -4168,7 +4193,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const before=latestEditorDraft.current;
     const fail=(error:string)=>setInvoiceOpen({invoice,phase:'failed',error});
     if(!unifiedRepository){fail('مستودع الفواتير غير جاهز. أعد المحاولة.');return;}
-    void verifiedPosInvoiceEditBaseline(unifiedRepository,invoice.id,navigator.onLine).then(verified=>{
+    void localPosInvoiceForEditor(unifiedRepository,invoice.id).then(({invoice:verified,version})=>{
       if(!active)return;
       if(posSaveUiInFlightRef.current||heldOperationRef.current||
          !unchangedPosDraft(before,latestEditorDraft.current)){
@@ -4176,12 +4201,12 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         return;
       }
       handleClearInvoiceDirect(true);
-      loadInvoiceToScreen(verified);
+      loadInvoiceToScreen(verified,undefined,version);
       setInvoiceOpen(null);
       restoreCashierAfterDialog();
     }).catch(error=>{if(active)fail(posInvoiceEditOpeningMessage(error));});
     return ()=>{active=false;};
-  },[invoiceOpen,unifiedRepository,operation,editingPosInvoiceId,revisionTarget,excelCashierOrigin,isPostingCloudInvoice]);
+  },[invoiceOpen,unifiedRepository,operation,editingPosInvoiceId,revisionTarget,excelCashierOrigin,isPostingCloudInvoice,heldBusy]);
 
   const handleNavFirst = () => {
     if (invoicesForDate.length === 0) return;
@@ -4232,6 +4257,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   };
 
   const handleClearInvoiceDirect = (silent = false) => {
+    setOpenedVersion(undefined);
     initialEditorDraft.current=null;
     captureOpenedDraft.current=false;
     setExcelCashierOrigin(null);
@@ -4691,7 +4717,8 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   return (
     <div className="flex flex-col h-full w-full bg-[#dbe4ef] text-slate-800 text-xs font-sans select-none relative overflow-hidden" dir="rtl">
-      {invoiceOpen&&<PosInvoiceOpenDialog request={invoiceOpen}
+      {invoiceWarning&&editingPosInvoiceId&&<div role="status" className="bg-amber-50 px-3 py-1 text-amber-900">{invoiceWarning}</div>}
+      {invoiceOpen&&invoiceOpen.phase!=='checking'&&<PosInvoiceOpenDialog request={invoiceOpen}
         onCancel={()=>{setInvoiceOpen(null);restoreCashierAfterDialog();}}
         onProceed={()=>setInvoiceOpen({...invoiceOpen,phase:'checking'})}/>}
       {excelCashierOrigin&&(
