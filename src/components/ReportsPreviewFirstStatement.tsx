@@ -42,7 +42,7 @@ export const ReportsPreviewFirstStatement:React.FC<Props>=({reportKey,orientatio
   const [fitWidth,setFitWidth]=useState(false);
   const [toolbar,setToolbar]=useState<HTMLElement|null>(null);
   const [stageSize,setStageSize]=useState({width:720,height:800});
-  const paperWidth=orientation==='landscape'?A4_HEIGHT:A4_WIDTH;
+  const paperWidth=orientation==='landscape'?297*96/25.4:A4_WIDTH;
   const paperHeight=orientation==='landscape'?210*96/25.4:A4_HEIGHT;
   const fit=Math.min(1,(stageSize.width-26)/paperWidth,(stageSize.height-26)/paperHeight);
   const fitX=Math.min(1.8,(stageSize.width-26)/paperWidth);
