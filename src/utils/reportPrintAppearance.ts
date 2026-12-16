@@ -33,9 +33,9 @@ export function reportPaperDimensions(orientation:ReportPaperOrientation){
    :{widthMm:210,heightMm:297,usableHeightMm:281};
 }
 /** Page geometry for standalone HTML reports and their common PDF engine. */
-export function reportPaperPageCss(settings:Partial<AppearanceFields>={},reportKey?:string){
+export function reportPaperPageCss(settings:Partial<AppearanceFields>={},reportKey?:string,margin='0'){
   const orientation=resolveReportPaperOrientation(settings,reportKey);
-  return '@page{size:A4 '+orientation+';margin:0}'+
+  return '@page{size:A4 '+orientation+';margin:'+margin+'}'+
     'html{--report-paper-width:'+(orientation==='landscape'?'297':'210')+'mm;'+
     '--report-paper-height:'+(orientation==='landscape'?'210':'297')+'mm;}';
 }
