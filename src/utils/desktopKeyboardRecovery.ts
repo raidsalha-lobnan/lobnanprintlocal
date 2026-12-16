@@ -26,21 +26,33 @@ export function installDesktopKeyboardRecovery(){
  },true);
  const recover=(previous:HTMLElement|null,trigger:HTMLElement|null)=>{
   const attempt=++generation;
-  requestAnimationFrame(()=>{
-   if(attempt!==generation)return;
+  const retry=(remaining:number)=>{
+   if(attempt!==generation||document.hidden)return;
+   const again=()=>{
+    if(remaining>0&&attempt===generation)window.setTimeout(()=>retry(remaining-1),remaining===2?60:160);
+   };
    void bridge.restoreKeyboardFocus?.().then(ok=>{
+    // Windows may still be dismissing the native dialog on the first frame.
+    if(!ok||!document.hasFocus())again();
     if(!ok||attempt!==generation||!document.hasFocus())return;
     const active=document.activeElement;
     if(active instanceof HTMLElement&&active.matches(editable)&&canFocus(active))return;
-    // Respect a newly focused button/control and do not focus behind a modal.
     if(active!==trigger&&active!==document.body&&active!==document.documentElement&&active!==null)return;
-    const modal=document.querySelector('[aria-modal="true"]');
-    if(canFocus(previous)&&(!modal||modal.contains(previous)))previous.focus({preventScroll:true});
-   }).catch(()=>{});
-  });
+    const modal=Array.from(document.querySelectorAll<HTMLElement>(
+      'dialog[open],[aria-modal="true"],[data-receipt-voucher-modal="true"],[data-payment-voucher-modal="true"],.account-transfer-overlay'
+    )).filter(el=>el.getClientRects().length>0).pop();
+    if(canFocus(previous)&&(!modal||modal.contains(previous))){
+      previous.focus({preventScroll:true});
+      if(document.activeElement===previous)return;
+    }
+    if(!modal&&trigger!==null)window.dispatchEvent(new Event('pos:return-keyboard-focus'));
+   }).catch(again);
+  };
+  requestAnimationFrame(()=>retry(2));
  };
  const originalAlert=window.alert.bind(window);
  const originalConfirm=window.confirm.bind(window);
+ const originalPrompt=window.prompt.bind(window);
  window.alert=(message?:any)=>{
   const trigger=document.activeElement instanceof HTMLElement?document.activeElement:null;
   const field=trigger?.matches(editable)?trigger:lastField;
@@ -50,6 +62,11 @@ export function installDesktopKeyboardRecovery(){
   const trigger=document.activeElement instanceof HTMLElement?document.activeElement:null;
   const field=trigger?.matches(editable)?trigger:lastField;
   try{return originalConfirm(message);}finally{recover(field,trigger);}
+ };
+ window.prompt=(message?:string,defaultValue?:string)=>{
+  const trigger=document.activeElement instanceof HTMLElement?document.activeElement:null;
+  const field=trigger?.matches(editable)?trigger:lastField;
+  try{return originalPrompt(message,defaultValue);}finally{recover(field,trigger);}
  };
  window.addEventListener('afterprint',()=>recover(lastField,null));
  window.addEventListener('focus',()=>recover(lastField,null));

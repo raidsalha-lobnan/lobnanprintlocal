@@ -40,3 +40,58 @@ test('a new user gesture invalidates delayed native keyboard recovery',()=>{
  assert.match(helper,/if\(!ok\|\|attempt!==generation\|\|!document\.hasFocus\(\)\)return/);
  assert.match(helper,/if\(!canFocus\(field\)\)return/);
 });
+
+import {installDesktopKeyboardRecovery} from '../src/utils/desktopKeyboardRecovery';
+test('cash balance notices pause shortcuts and return through the cashier lifecycle',()=>{
+ const pos=src('src/components/PosView.tsx');
+ assert.equal(pos.match(/setCashCustomerNotice\(true\)/g)?.length,2);
+ assert.match(pos,/cashierOverlayOpen=Boolean\(cashCustomerNotice \|\|/);
+ assert.match(pos,/setCashCustomerNotice\(false\);\s*restoreCashierAfterDialog\(\)/);
+ const dialog=src('src/components/pos/CashCustomerNotice.tsx');
+ assert.match(dialog,/dialog.showModal\(\)/);
+ assert.match(dialog,/onCancel=.*onDismiss/);
+ assert.match(dialog,/type="button" onClick=\{onDismiss\}/);
+});
+test('foreground retry handles delayed native ownership and cancels after another gesture',async()=>{
+ const env=globalThis as any;
+ const keys=['electronAPI','document','window','HTMLElement','requestAnimationFrame'];
+ const saved=keys.map(k=>Object.getOwnPropertyDescriptor(env,k));
+ const listeners:Record<string,Function>={};
+ const pending:Function[]=[];
+ let attempts=0,restored=0,modal=false;
+ class Field{
+  isConnected=true;
+  matches(selector:string){return selector.startsWith('input');}
+  getClientRects(){return [1];}
+  closest(){return null;}
+  focus(){restored++;env.document.activeElement=this;}
+ }
+ const field=new Field();
+ try{
+  env.HTMLElement=Field;
+  env.document={activeElement:field,body:{},hasFocus:()=>true,
+   querySelectorAll:()=>modal?[{contains:()=>false,getClientRects:()=>[1]}]:[],
+   addEventListener:(name:string,fn:Function)=>{listeners[name]=fn;}};
+  const dismiss=()=>{env.document.activeElement=env.document.body;};
+  env.window={alert:dismiss,confirm:()=>{dismiss();return false;},prompt:()=>{dismiss();return 'abc';},
+   setTimeout:(cb:Function)=>pending.push(cb),addEventListener:()=>{}};
+  env.requestAnimationFrame=(cb:Function)=>pending.push(cb);
+  env.electronAPI={isElectron:true,restoreKeyboardFocus:async()=>++attempts>1};
+  installDesktopKeyboardRecovery();
+  env.window.alert('message');
+  pending.shift()!();await Promise.resolve();
+  assert.equal(restored,0);
+  pending.shift()!();await Promise.resolve();
+  assert.equal(restored,1);
+  assert.equal(env.window.confirm('cancel'),false);
+  listeners.pointerdown({target:null});
+  pending.shift()!();await Promise.resolve();
+  assert.equal(attempts,2);
+  modal=true;env.document.activeElement=field;
+  assert.equal(env.window.prompt('name'),'abc');
+  pending.shift()!();await Promise.resolve();
+  assert.equal(restored,1);
+ }finally{
+  keys.forEach((k,i)=>{if(saved[i])Object.defineProperty(env,k,saved[i]!);else delete env[k];});
+ }
+});
