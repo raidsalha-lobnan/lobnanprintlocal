@@ -1,5 +1,6 @@
+import {voucherPartyLabel} from './customerDisplayName';
 import {openReportPrintWindow,writeAndPrintReport} from './openReportPrintWindow';
-import type {BusinessSettings,PaymentVoucher,Treasury} from '../types';
+import type {BusinessSettings,PaymentVoucher,Treasury,Party} from '../types';
 import {renderReportApproval,renderBusinessReportHeader} from './reportBusinessHeader';
 import {REPORT_TYPOGRAPHY_CSS} from './reportTypography';
 import {REPORT_LETTERHEAD_CSS,reportPaperPageCss} from './reportPrintAppearance';
@@ -10,6 +11,7 @@ const money=(v:number)=>Number(v||0).toLocaleString('en-US',{minimumFractionDigi
 const routeName={cash:'نقدًا',bank_transfer:'بنكي',wallet:'محفظة',cheque:'شيك',unknown:'غير محدد'};
 export interface ReceiptRegisterOptions {
  settings:BusinessSettings;
+ parties?:readonly Party[];
  treasuries:Treasury[];
  periodLabel:string;
  methodLabel:string;
@@ -26,7 +28,7 @@ export function printReceiptRegister(rows:PaymentVoucher[], options:ReceiptRegis
   const code=v.treasuryAccountCode||v.accountCode||'';
   const treasury=options.treasuries.find(t=>t.accountCode===code);
   const route=resolveReceiptRoute(v,options.treasuries);
-  const who=[v.partyName,v.subCustomerName].filter(Boolean).join(' / ');
+  const who=voucherPartyLabel(v,options.parties,'—');
   return '<tr><td>'+(i+1)+'</td><td class="ltr">'+esc(v.voucherNumber)+'</td>'+
    '<td class="ltr">'+esc(v.date)+'</td><td>'+esc(who||'—')+'</td>'+
    '<td class="right">'+esc(v.description||'—')+'</td>'+

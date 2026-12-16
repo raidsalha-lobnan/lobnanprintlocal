@@ -1,3 +1,4 @@
+import {invoiceCustomerLabel} from '../utils/customerDisplayName';
 import {InvoiceQrPaperCenter} from './common/InvoiceQrCode';
 import type {InvoiceQrPart} from '../utils/invoiceQr';
 import {ItemNameWithNote} from './common/ItemNameWithNote';
@@ -32,7 +33,7 @@ export const SalesInvoicePrintPage: React.FC<SalesInvoicePrintPageProps> = ({
   invoice, items, pageIndex, pageCount, currency, treasuries, isDraft, compact, startIndex=pageIndex*15, qrParts=[], customerDisplayName, pageAmounts,
 }) => {
   const symbol = invoice.currencySymbol || currency;
-  const customerName = customerDisplayName || (invoice.subCustomerName || invoice.customerName || '').trim();
+  const customerName = customerDisplayName || invoiceCustomerLabel(invoice);
   const total = Number(invoice.totalAmount) || 0;
   const paid = Number(invoice.paidAmount) || 0;
   const remaining = Number.isFinite(Number(invoice.remainingAmount))

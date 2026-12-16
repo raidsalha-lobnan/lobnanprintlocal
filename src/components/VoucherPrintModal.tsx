@@ -1,3 +1,4 @@
+import {voucherPartyLabel} from '../utils/customerDisplayName';
 import {marginVars} from '../utils/printMargins';
 import {displayVoucherNumber} from '../utils/voucherNumbering';
 import {documentPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
@@ -55,7 +56,7 @@ export const VoucherPrintModal: React.FC = () => {
 
   const voucher = selectedVoucherForPrint;
   const isPayment = voucher.type === 'payment';
-  const party = parties.find(p => p.id === voucher.partyId);
+
 
   // Treasury / Account name
   const treasury = treasuries.find(t => t.accountCode === voucher.accountCode || t.accountCode === voucher.treasuryAccountCode);
@@ -129,13 +130,7 @@ export const VoucherPrintModal: React.FC = () => {
     : formattedDate;
 
   // Party and Sub-Customer display (without code)
-  const partyDisplayName = (() => {
-    let name = voucher.partyName || (party ? party.name : isPayment?'المستفيد غير محدد':'عميل عام');
-    if (voucher.subCustomerName) {
-      name += ` - ${voucher.subCustomerName}`;
-    }
-    return name;
-  })();
+  const partyDisplayName = voucherPartyLabel(voucher,parties,isPayment?'المستفيد غير محدد':'عميل عام');
 
   // Currency symbol
   const currencySymbol = voucher.currencySymbol || (voucher.currency === 'USD' ? '$' : voucher.currency === 'JOD' ? 'د.أ' : voucher.currency === 'SAR' ? 'ر.س' : settings.currency || '₪');
