@@ -711,7 +711,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
             <section className="space-y-2 rounded-md border border-blue-200 bg-slate-50 p-2" aria-label="معاينة المطبوعات">
               <h3 className="flex items-center gap-1.5 font-bold text-slate-900">
                 <Eye className="h-3.5 w-3.5 text-blue-600" />
-                {previewKind === 'a4' ? 'معاينة الترويسة على ورق A4' : 'معاينة إيصال الكاشير الحراري (80mm)'}
+                {previewKind === 'a4' ? 'معاينة الترويسة على A4 '+(reportPaperOrientation==='landscape'?'عرضي':'طولي') : 'معاينة إيصال الكاشير الحراري (80mm)'}
               </h3>
               <div className="max-h-[56vh] overflow-auto rounded border border-slate-200 bg-white p-3">
                 {previewKind === 'a4' ? (
@@ -724,7 +724,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
                       overrideSettings={{
                         businessName,businessNameEn,activityType,taxNumber,crNumber,
                         showTaxNumberInPrints,showCrNumberInPrints,logoUrl,
-                        headerImageUrl,addresses,phones
+                        headerImageUrl,addresses,phones,
+                        reportHeaderHeightMm,reportHeaderGapMm,reportPaperOrientation
                       }}
                     />
                     <div className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-200 pt-2 text-center">
