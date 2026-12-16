@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import type {BusinessSettings} from '../types';
 import {
-  GLOBAL_SETTINGS_ID, LEGACY_SETTINGS_ID,selectWorkspaceSettings,
+  GLOBAL_SETTINGS_ID, LEGACY_SETTINGS_ID,selectWorkspaceSettings,workspacePublication,
   applyWorkspaceSettings, mergeWorkspaceSettingsDraft, sharedWorkspaceSettings,
 } from './workspaceSettingsSync';
 
@@ -95,4 +95,38 @@ test('switching from administrator to cashier removes privileged Telegram settin
   });
   assert.equal(adminView.telegramConfig?.defaultChatId,'456');
   assert.equal(adminView.telegramConfig?.botToken,undefined);
+});
+
+test('publication requires a committed version and matching settings, independent of unrelated invoices',()=>{
+ const desired={reportHeaderHeightMm:49,reportHeaderGapMm:0,reportPaperOrientation:'landscape' as const};
+ const rows=[{id:'global',version:8,value:{businessName:'Main',...desired}}];
+ const change={entity:'settings' as const,id:'global',expectedVersion:7,value:null};
+ assert.equal(workspacePublication([],[],desired).state,'unverified');
+ assert.equal(workspacePublication([{...rows[0],version:0}],[],desired).state,'unverified');
+ for(const status of ['pending','conflict','rejected'] as const){
+   assert.equal(workspacePublication(rows,[{status,changes:[change]}],desired).state,status);
+ }
+ assert.equal(workspacePublication(rows,[],{reportHeaderHeightMm:37}).state,'different');
+ assert.deepEqual(workspacePublication(rows,[{status:'pending',changes:[{...change,entity:'invoices'}]}],desired),
+   {state:'confirmed',version:8});
+ assert.deepEqual(workspacePublication([{...rows[0],id:'workspace-settings'}],[],desired),{state:'confirmed',version:8});
+});
+
+test('two installations converge on shared margins and do not retain device-specific legacy print values',()=>{
+ const first={top:0,left:4,right:3,bottom:5},next={...first,top:10};
+ const printMargins={reports:{first,next}};
+ const saved={id:'global',printMargins,reportPaperOrientation:'landscape',reportHeaderHeightMm:53,reportHeaderGapMm:0};
+ const other={...local,reportPaperOrientation:'portrait' as const,reportHeaderGapMm:8,reportHeaderHeightMm:25};
+ const desktop=applyWorkspaceSettings(local,saved);
+ const browser=applyWorkspaceSettings(other,JSON.parse(JSON.stringify(saved)));
+ assert.deepEqual(browser,desktop);
+ assert.equal(browser.reportHeaderGapMm,0);
+ assert.equal(browser.sqlServerConfig,other.sqlServerConfig);
+ const expected={printMargins:{reports:{next,first}}};
+ assert.equal(workspacePublication([{id:'global',version:9,value:saved}],[],expected).state,'confirmed');
+ const reset=applyWorkspaceSettings(browser,{id:'global',businessName:'Main'});
+ assert.equal(reset.printMargins,undefined);
+ assert.equal(reset.reportPaperOrientation,undefined);
+ assert.equal(reset.reportHeaderHeightMm,undefined);
+ assert.equal(reset.reportHeaderGapMm,undefined);
 });

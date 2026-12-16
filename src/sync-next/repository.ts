@@ -295,6 +295,10 @@ export class UnifiedRepository {
     return compareDeviceQueueWithPostgresV2(queue,snapshot.records);
   }
 
+  settingsPublication(expected?:Partial<import('../types').BusinessSettings>){
+    return this.local.settingsPublication(expected);
+  }
+
   getCoordinator() {
     return this.sync;
   }

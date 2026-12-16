@@ -1,3 +1,5 @@
+import {workspacePublication} from '../utils/workspaceSettingsSync';
+import type {BusinessSettings} from '../types';
 import {
   AppliedChange, EntityName, JsonObject, LocalView,
   ProposedChange, VersionedChange, RecordVersion, recordKey, ServerCursor,
@@ -1223,6 +1225,18 @@ export class LocalSyncDb {
     // the visible records and the conflict review UI.
     if (cmd) this.changed(status !== previousStatus,
       status !== previousStatus ? cmd.changes : undefined);
+  }
+
+  /** Read committed settings and outstanding edits at the same transaction boundary. */
+  async settingsPublication(expected?:Partial<BusinessSettings>){
+    const db=await this.getDb();
+    const tx=db.transaction([RECORDS,OUTBOX],'readonly');
+    const [rows,commands]=await Promise.all([
+      request(tx.objectStore(RECORDS).index('byEntity').getAll('settings')) as Promise<StoredRecord[]>,
+      request(tx.objectStore(OUTBOX).getAll()) as Promise<SyncCommand[]>,
+      completed(tx)
+    ]);
+    return workspacePublication(rows,commands,expected);
   }
 
   async listVisible(

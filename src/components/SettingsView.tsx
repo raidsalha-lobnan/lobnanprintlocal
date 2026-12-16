@@ -1,3 +1,4 @@
+import type {WorkspacePublication} from '../utils/workspaceSettingsSync';
 import type {PrintSettingsDraft} from '../types';
 import {PrintMarginEditor} from './common/PrintMarginEditor';
 import { resizeAndCompressImage } from '../utils/imageCompress';
@@ -18,7 +19,6 @@ import {
   Building,
   Save,
   Upload,
-  CheckCircle,
   Printer,
   ShieldAlert,
   Coins,
@@ -68,7 +68,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
     journalEntries,
     currentUser,
     roles,
-    syncCoordinatorState,
+    syncCoordinatorState,unifiedRepository,isLocalOnlyMode,
   } = useAccounting();
   const [isSyncingToCloud, setIsSyncingToCloud] = useState(false);
   const selectedHomeShortcutIds=resolveHomeShortcutIds(settings.homeShortcuts);
@@ -178,7 +178,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
   const [currency, setCurrency] = useState(settings.currency || '₪');
   const [vatRate, setVatRate] = useState(settings.vatRate || 0);
   const [invoiceFooter, setInvoiceFooter] = useState(settings.invoiceFooter || settings.invoiceFooterNote || '');
-  const [isSaved, setIsSaved] = useState(false);
+  const [expectedSettings,setExpectedSettings]=useState<Partial<typeof settings>>();
+  const [publication,setPublication]=useState<WorkspacePublication>({state:'unverified'});
+  const trackSave=(fields:Partial<typeof settings>)=>{
+    setPublication({state:'unverified'});
+    setExpectedSettings({...fields});
+  };
+  React.useEffect(()=>{
+    let disposed=false,sequence=0;
+    setPublication({state:'unverified'});
+    if(!unifiedRepository)return;
+    const refresh=async()=>{
+      const read=++sequence;
+      try{
+        const result=await unifiedRepository.settingsPublication(expectedSettings);
+        if(!disposed&&read===sequence)setPublication(result);
+      }catch{
+        if(!disposed&&read===sequence)setPublication({state:'unverified'});
+      }
+    };
+    const stop=unifiedRepository.subscribe((changed,keys)=>{
+      if(changed&&(!keys?.length||keys.some(key=>key.entity==='settings')))void refresh();
+    });
+    void refresh();
+    return ()=>{disposed=true;stop();};
+  },[unifiedRepository,expectedSettings,currentUser?.id]);
+  const sharedMessage=publication.state==='rejected'?'رفض الخادم تعديل الإعدادات. راجع الصلاحيات والتعارضات.'
+    :publication.state==='conflict'?'تعارض تعديل الإعدادات مع نسخة الخادم. راجع التعارضات قبل إعادة الحفظ.'
+    :publication.state==='pending'?(isLocalOnlyMode?'التعديل محفوظ على الجهاز. أوقف الوضع المحلي لمزامنته مع المنشأة.':'حُفظ التعديل على الجهاز وينتظر اعتماد الخادم. ستتم المزامنة تلقائيًا عند الاتصال.')
+    :publication.state==='different'?'تختلف الإعدادات المعتمدة عن آخر تعديل على هذا الجهاز. راجع القيم الحالية.'
+    :publication.state==='confirmed'?'إعدادات المنشأة المعتمدة على الخادم · إصدار '+publication.version+' · تُطبّق على جميع النسخ عند المزامنة.'
+    :'لم يتم التحقق من إصدار إعدادات المنشأة على الخادم بعد.';
+  const sharedColor=publication.state==='confirmed'?'text-emerald-900':'text-amber-900';
   const [showLivePreview, setShowLivePreview] = useState(false);
   const [previewKind, setPreviewKind] = useState<'a4' | 'thermal'>('a4');
 
@@ -189,7 +220,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
   const markPrintChanged=()=>{
     setPrintDirty(true);
     setPrintResult('idle');
-    setIsSaved(false);
   };
 
   // Logo file upload handler
@@ -307,7 +337,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
       try { localStorage.removeItem('alnoor_press_accounting_v1_settings_legacy_device_backup'); } catch {}
       setLegacyImageBackup(null);
       setPrintDirty(false);
-      setIsSaved(true);
+      trackSave(restored);
     } else {
       setSettingsSaveError('تعذّر حفظ صور المنشأة في طابور المزامنة. النسخة المحلية الاحتياطية ما زالت محفوظة.');
     }
@@ -362,6 +392,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
     try{
       const accepted=await updateSettings(printFields);
       if(!accepted){setPrintResult('error');return;}
+      trackSave(printFields);
       setPrintDirty(false);
       setPrintResult('saved');
     }catch{
@@ -379,7 +410,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
     setSettingsSaveError('');
     setIsSavingSettings(true);
     setPrintResult('idle');
-    const accepted = await updateSettings({
+    const generalFields={
       appTitle: appTitle.trim(),
       businessName,
       businessNameEn,
@@ -388,7 +419,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
       crNumber,
       showTaxNumberInPrints,
       showCrNumberInPrints,
-      ...printFields,
+      ...(printDirty?printFields:{}),
       addresses: addresses.length > 0 ? addresses : [primaryAddress],
       phones: phones.length > 0 ? phones : [primaryPhone],
       phone: primaryPhone,
@@ -397,14 +428,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
       vatRate: Number(vatRate),
       invoiceFooter,
       invoiceFooterNote: invoiceFooter
-    });
+    };
+    const accepted = await updateSettings({...generalFields});
     setIsSavingSettings(false);
     if (accepted) {
       setGeneralDirty(false);
       setPrintDirty(false);
       setPrintResult('saved');
-      setIsSaved(true);
-      setTimeout(() => setIsSaved(false), 3500);
+      trackSave(generalFields);
     } else {
       setPrintResult('error');
       setSettingsSaveError('تعذّر حفظ إعدادات المنشأة في طابور المزامنة. لم يتم اعتماد التغييرات؛ راجع الاتصال والصلاحيات وحالة المزامنة.');
@@ -446,12 +477,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {isSaved && (
-            <span className="flex items-center gap-1 text-[11px] text-emerald-600 font-bold bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200">
-              <CheckCircle className="w-3.5 h-3.5" />
-              <span>تم حفظ الإعدادات محليًا، وتنتظر تأكيد المزامنة مع الخادم</span>
-            </span>
-          )}
           <div className="relative" ref={settingsOptionsRef}>
             <button
               type="button"
@@ -496,6 +521,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
         </div>
       </div>
 
+      <div role="status" data-testid="workspace-settings-publication" className={'flex flex-wrap items-center gap-2 rounded-lg border bg-white p-3 text-xs font-bold '+sharedColor}>
+        <span className="flex-1">{sharedMessage}</span>
+        {!isLocalOnlyMode&&publication.state==='pending'&&(
+          <button type="button" disabled={isSyncingToCloud} onClick={()=>void handleSyncPending()}
+            className="rounded border px-3 py-1">{isSyncingToCloud?'جارٍ التحقق…':'مزامنة الآن'}</button>
+        )}
+      </div>
       {settingsSaveError && (
         <div role="alert" className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
           {settingsSaveError}
@@ -706,7 +738,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
             </button>
             <div role="status" aria-live="polite" className="flex-1 font-semibold">
               {printResult==='error'?<span className="text-red-800">تعذّر الحفظ. بقيت التعديلات في هذه الشاشة. راجع صلاحية تعديل الإعدادات وحالة المزامنة ثم أعد المحاولة.</span>
-                :printResult==='saved'?<span className="text-emerald-900">تم حفظ إعدادات الطباعة والترويسة محليًا.{generalDirty?' تبقى تغييرات عامة لم تُحفظ.':''}</span>
+                :printResult==='saved'?<span className={sharedColor}>{sharedMessage}{generalDirty?' تبقى تغييرات عامة لم تُحفظ.':''}</span>
                 :printDirty?'لديك تعديلات طباعة غير محفوظة.':'يشمل الحفظ الترويسة والشعار والختم والتوقيع والهوامش واتجاه الورق.'}
             </div>
           </div>
