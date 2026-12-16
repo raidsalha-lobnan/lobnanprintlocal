@@ -5,7 +5,8 @@ export const SETTINGS_PATCH_MARKER='_settingsPatchV1';
 const APPROVED_KEYS=new Set([
  'appTitle','businessName','businessNameEn','activityType','taxNumber','crNumber',
  'showTaxNumberInPrints','showCrNumberInPrints','phone','email','address','logoUrl',
- 'headerImageUrl','stampUrl','signatureUrl','addresses','phones','name','description',
+ 'headerImageUrl','stampUrl','signatureUrl','reportHeaderHeightMm','reportHeaderGapMm',
+ 'addresses','phones','name','description',
  'invoiceFooter','currency','baseCurrencyCode','vatRate','invoiceFooterNote',
  'logoText','currencies','unitsOfMeasure','defaultPosLayout','defaultPosButtons',
  'defaultPosColumnWidths','userScreenConfigs','homeShortcuts','categories',
