@@ -1,4 +1,5 @@
 import React, {useMemo, useRef, useState} from 'react';
+import {parseExcelClipboard} from '../utils/excelClipboard';
 import type {SheetInvoiceRow} from '../services/liveSheetService';
 import {
   GRID_FIELDS, GRID_MAX_COLS, GRID_MAX_ROWS, gridMatrixFromCells,
@@ -59,14 +60,12 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
       document.getElementById('excel-clipboard-cell-'+nextR+'-'+nextC)?.focus()
     ));
   };
-  const paste=(event:React.ClipboardEvent<HTMLInputElement>,r:number,c:number)=>{
+  const paste=(event:React.ClipboardEvent<HTMLTextAreaElement>,r:number,c:number)=>{
     const raw=event.clipboardData.getData('text/plain');
     if(!raw.includes('\t')&&!raw.includes('\n')&&!raw.includes('\r'))return;
     event.preventDefault();
-    const lines=raw.replace(/\r\n?/g,'\n').split('\n');
-    if(lines[lines.length-1]==='')lines.pop();
-    const pasted=lines.map(line=>line.split('\t'));
-    const width=Math.max(0,...pasted.map(line=>line.length));
+    const pasted=parseExcelClipboard(raw);
+    const width=pasted.reduce((max,line)=>Math.max(max,line.length),0);
     if(!pasted.length||r+pasted.length>GRID_MAX_ROWS||c+width>GRID_MAX_COLS){
       setNotice({kind:'error',text:'النطاق كبير جداً (الحد 5000 سطر و60 عمود). الصق نطاقاً أصغر.'});
       return;
@@ -159,6 +158,11 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
         </label>
         <span className="text-slate-500">مطابقة الأعمدة من القوائم أسفل A وB وC…</span>
       </div>
+      <textarea dir="auto" rows={cells[selection.r+':'+selection.c]?.includes('\n')?3:1} aria-label="محتوى الخلية المحددة"
+          className="w-full shrink-0 resize-y rounded border border-blue-300 px-2 py-1 text-sm"
+          value={cells[selection.r+':'+selection.c]??''}
+          onPaste={e=>paste(e,selection.r,selection.c)}
+          onChange={e=>setCell(selection.r,selection.c,e.target.value)}/>
       <div ref={scroller} onScroll={event=>{
         const next=Math.max(0,Math.floor(event.currentTarget.scrollTop/ROW_HEIGHT)-8);
         setVirtualStart(prev=>prev===next?prev:Math.min(next,Math.max(0,dimensions.rows-VISIBLE_ROWS)));
@@ -189,11 +193,12 @@ export function ExcelClipboardGrid({onImport,disabled=false}:GridProps){
             {visibleRows.map(r=><tr key={r} style={{height:ROW_HEIGHT}}>
               <th style={stickySide} className="sticky z-10 w-12 border border-slate-300 bg-slate-100 text-center font-normal">{r+1}</th>
               {cols.map(c=><td key={c} className="w-28 border border-slate-300 p-0">
-                <input id={'excel-clipboard-cell-'+r+'-'+c} aria-label={columnName(c)+(r+1)} dir="auto"
-                  className={'h-7 w-full min-w-0 border-0 px-1 text-xs outline-none focus:bg-blue-50 focus:ring-2 focus:ring-inset focus:ring-blue-500 '+(selection.r===r&&selection.c===c?'bg-amber-50':'bg-white')}
+                <textarea rows={1} wrap="off" title={cells[r+':'+c]} id={'excel-clipboard-cell-'+r+'-'+c} aria-label={columnName(c)+(r+1)} dir="auto"
+                  className={'block resize-none overflow-hidden py-1 h-7 w-full min-w-0 border-0 px-1 text-xs outline-none focus:bg-blue-50 focus:ring-2 focus:ring-inset focus:ring-blue-500 '+(selection.r===r&&selection.c===c?'bg-amber-50':'bg-white')}
                   value={cells[r+':'+c]??''} onFocus={()=>setSelection({r,c})}
                   onChange={e=>setCell(r,c,e.target.value)} onPaste={e=>paste(e,r,c)}
                   onKeyDown={e=>{
+                    if(e.key==='Enter'&&(e.altKey||e.shiftKey))return;
                     if(e.key==='Enter'||e.key==='ArrowDown'){e.preventDefault();focusCell(r+1,c);}
                     else if(e.key==='ArrowUp'){e.preventDefault();focusCell(r-1,c);}
                     else if(e.key==='Tab'){e.preventDefault();focusCell(r,c+(e.shiftKey?-1:1));}
