@@ -485,10 +485,12 @@ const MainLayout: React.FC = () => {
           const title = target.getAttribute('title') || '';
           
           let inputIndex = -1;
-          try {
-            const allInputs = Array.from(document.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea, select'));
-            inputIndex = allInputs.indexOf(target);
-          } catch {}
+          if(!id && !(dataRowId && dataPosField)){
+            try {
+              const allInputs = Array.from(document.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea, select'));
+              inputIndex = allInputs.indexOf(target);
+            } catch {}
+          }
 
           let selectionStart: number | null = null;
           let selectionEnd: number | null = null;
@@ -555,10 +557,10 @@ const MainLayout: React.FC = () => {
         (target instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit', 'file', 'image', 'reset'].includes(target.type)) ||
         target instanceof HTMLTextAreaElement
       ) {
-        // Automatically select the entire contents of the field
+        const originalValue=target.value;
         setTimeout(() => {
           try {
-            if (target.isConnected && document.activeElement === target) (target as HTMLInputElement | HTMLTextAreaElement).select();
+            if (target.isConnected && document.activeElement === target && target.value===originalValue) (target as HTMLInputElement | HTMLTextAreaElement).select();
           } catch {
             // Ignore elements that do not support select()
           }
@@ -581,9 +583,10 @@ const MainLayout: React.FC = () => {
       }
       if (activeMouseDownTarget && e.target === activeMouseDownTarget) {
         const input = activeMouseDownTarget as HTMLInputElement | HTMLTextAreaElement;
+        const originalValue=input.value;
         setTimeout(() => {
           try {
-            if (input.isConnected && document.activeElement === input) input.select();
+            if (input.isConnected && document.activeElement === input && input.value===originalValue) input.select();
           } catch {}
         }, 15);
         activeMouseDownTarget = null;

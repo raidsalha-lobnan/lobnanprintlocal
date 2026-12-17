@@ -31,9 +31,22 @@ function current(key:string){
  const disk=rows.get(key),old=legacy(key);
  return old&&(!disk||old.at>disk.at)?old:disk;
 }
+// Reuse only the connection during a burst. Each snapshot still has
+// its own strict transaction, ordered completion and failure reporting.
+let writer:Promise<IDBDatabase>|undefined;
+function releaseWriter(connection:Promise<IDBDatabase>){
+ if(writer!==connection)return;
+ writer=undefined;
+ void connection.then(db=>db.close(),()=>{});
+}
 async function commit(row:DraftRow){
- const db=await open();
+ const connection:Promise<IDBDatabase>=writer??=open().then(db=>{
+  db.onversionchange=()=>releaseWriter(connection);
+  db.onclose=()=>releaseWriter(connection);
+  return db;
+ });
  try{
+  const db=await connection;
   const tx=durableWriteTransaction(db,STORE),finished=done(tx);
   try{
    const store=tx.objectStore(STORE);
@@ -42,9 +55,11 @@ async function commit(row:DraftRow){
    if(!previous||previous.at<=row.at)store.put(row);
    await finished;
   }catch(error){try{tx.abort();}catch{}await finished.catch(()=>{});throw error;}
- }finally{db.close();}
+ }catch(error){releaseWriter(connection);throw error;}
 }
-function notify(){if(typeof window!=='undefined')window.dispatchEvent(new Event('lobnan-draft-storage-state'));}
+function notify(){
+ if(!pending.size&&writer)releaseWriter(writer);
+ if(typeof window!=='undefined')window.dispatchEvent(new Event('lobnan-draft-storage-state'));}
 function write(key:string,raw:string|null){
  if(!prefix.test(key))throw Error('DRAFT_OWNER_SCOPE_REQUIRED');
  const row={key,raw,at:Math.max(Date.now(),(current(key)?.at||0)+1)};
