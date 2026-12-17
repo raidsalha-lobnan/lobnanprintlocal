@@ -44,7 +44,7 @@ import { QuickAddItemModal } from './pos/QuickAddItemModal';
 import { ItemAutocompleteInput } from './pos/ItemAutocompleteInput';
 import { PosLineThumbnailGallery } from './pos/PosLineThumbnailGallery';
 import { PosCustomerPricePanel } from './pos/PosCustomerPricePanel';
-import {chooseCashierReturnField,cashierReturnAllowed} from '../utils/cashierFocusReturn';
+import {chooseCashierReturnField,cashierReturnAllowed,scheduleCashierFocus,barcodeIdleAllowed} from '../utils/cashierFocusReturn';
 import { CustomerDisplayControl } from './pos/CustomerDisplayControl';
 import {formatCustomerAmount,cashierLedTextSize,cashierLedGeometry} from '../utils/customerDisplayData';
 import { PosCustomerSearchInput } from './pos/PosCustomerSearchInput';
@@ -500,7 +500,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   if(revisionTarget&&canReviseCashier&&revisionEntity(operation)===revisionTarget.entity)allowedOperations.add(operation);
   const isReturnOperation=isCashierReturn(operation);
   const allowedBranchIds=new Set(getAllowedBranchesForUser().filter(b=>b.status==='active').map(b=>b.id));
-  const returnSources=(operation==='saleReturn'?invoices.filter(i=>i.isAccountingPosted===true&&i.workflowStatus!=='quotation'&&!i.deletedAt):purchases).filter(i=>!i.invoiceNumber.startsWith('TEMP-')&&!!i.branchId&&allowedBranchIds.has(i.branchId));
+  const returnSources=!isReturnOperation?[]:(operation==='saleReturn'?invoices.filter(i=>i.isAccountingPosted===true&&i.workflowStatus!=='quotation'&&!i.deletedAt):purchases).filter(i=>!i.invoiceNumber.startsWith('TEMP-')&&!!i.branchId&&allowedBranchIds.has(i.branchId));
   const returnSource=isReturnOperation?returnSources.find(i=>i.id===returnSourceId):undefined;
   const priorSalesReturns=useMemo(()=>salesReturns.filter(r=>!(revisionTarget?.entity==='salesReturns'&&r.id===revisionTarget.id)),[salesReturns,revisionTarget]);
   const priorPurchaseReturns=useMemo(()=>purchaseReturns.filter(r=>!(revisionTarget?.entity==='purchaseReturns'&&r.id===revisionTarget.id)),[purchaseReturns,revisionTarget]);
@@ -2369,7 +2369,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     }
     inactivityTimerRef.current = setTimeout(() => {
       if(document.querySelector('[aria-modal="true"], [data-receipt-voucher-modal="true"], .account-transfer-overlay'))return;
-      if (barcodeInputRef.current?.isConnected && document.hasFocus()) {
+      if (barcodeInputRef.current?.isConnected && document.hasFocus() && barcodeIdleAllowed(document.activeElement)) {
         barcodeInputRef.current.focus();
         barcodeInputRef.current.select();
       }
@@ -2411,7 +2411,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     } catch {}
     if (val) {
       posSound.beep();
-      setTimeout(() => {
+      scheduleCashierFocus(cashierEntryRef,() => {
         if (barcodeInputRef.current) {
           barcodeInputRef.current.focus();
           barcodeInputRef.current.select();
@@ -2692,7 +2692,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       handleAddItemToTable(item);
       // Auto transition cursor to Quantity field ONLY when Barcode Hand Mode is active
       if (isBarcodeHandMode) {
-        setTimeout(() => {
+        scheduleCashierFocus(cashierEntryRef,() => {
           if (quantityInputRef.current) {
             quantityInputRef.current.focus();
             quantityInputRef.current.select();
@@ -2827,7 +2827,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       );
       // If Hand Mode is active, transition cursor to quantity field
       if (isBarcodeHandMode) {
-        setTimeout(() => {
+        scheduleCashierFocus(cashierEntryRef,() => {
           if (quantityInputRef.current) {
             quantityInputRef.current.focus();
             quantityInputRef.current.select();
@@ -6214,7 +6214,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                       if (target === lastFocusable || target.closest('td:last-child')) {
                         e.preventDefault();
                         const newRowId = handleAddNewRow();
-                        setTimeout(() => {
+                        scheduleCashierFocus(cashierEntryRef,() => {
                           if (isBarcodeHandMode) {
                             const barcodeInput = document.getElementById(`barcode-input-${newRowId}`);
                             if (barcodeInput) barcodeInput.focus();
@@ -6337,7 +6337,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                                 onChangeText={text => handleUpdateLine(line.id, 'itemName', text)}
                                 onSelectItem={item => {
                                   handleSelectItemForLine(line.id, item);
-                                  setTimeout(() => {
+                                  scheduleCashierFocus(cashierEntryRef,() => {
                                     const notesInput = document.getElementById(`notes-input-${line.id}`) as HTMLInputElement | null;
                                     const lengthInput = document.getElementById(`length-input-${line.id}`) as HTMLInputElement | null;
                                     const widthInput = document.getElementById(`width-input-${line.id}`) as HTMLInputElement | null;

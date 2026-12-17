@@ -6521,7 +6521,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         // If a prior attempt was already queued or acknowledged, reuse its
         // locally visible result. Never rebuild mutable party balances twice.
         if(pending?.signature===signature && pending.invoiceId){
-          const existing=(await repo.all('invoices')).find(x=>x.id===pending?.invoiceId);
+          const id=pending.invoiceId;
+          const existing=(await repo.getVisibleByIds([{entity:'invoices',id}]))[recordKey('invoices',id)];
           if(existing?.value){
             if(!draftId)void removePosAttempt(pendingKey).catch(error=>console.warn('POS_ATTEMPT_CLEANUP_DEFERRED',error));
             return {success:true,invoice:existing.value as unknown as Invoice,

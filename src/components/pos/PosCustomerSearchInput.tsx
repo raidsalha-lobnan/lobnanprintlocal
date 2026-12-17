@@ -85,6 +85,7 @@ export const PosCustomerSearchInput: React.FC<PosCustomerSearchInputProps> = ({
 
   // Filter customers by ALL typed keywords (كلمات دلالية متعددة)
   const filteredCustomers = useMemo(() => {
+    if(!isOpen)return [];
     const rawQuery = inputText.trim();
     if (!rawQuery) {
       // If query is empty, return all main customers (up to 30)
@@ -149,7 +150,7 @@ export const PosCustomerSearchInput: React.FC<PosCustomerSearchInputProps> = ({
         .filter((p):p is Party=>Boolean(p));
     }
     return scoredList;
-  }, [sanitizedCustomers, inputText, enableNearestSuggestions]);
+  }, [sanitizedCustomers, inputText, enableNearestSuggestions, isOpen]);
 
   // Update floating dropdown coordinates to avoid clipping
   const updatePosition = useCallback(() => {

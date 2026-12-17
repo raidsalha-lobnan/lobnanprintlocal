@@ -198,8 +198,18 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
     }
   }, [entityType]);
 
-  // Filter items matching typed characters
+  // Rebuild normalized text only when a visible lookup needs a new directory.
+  const needsSearch=isOpen && !!inputText.trim() && (!showAllResults || allowQuickAdd);
+  const directory=useMemo(()=>needsSearch?items.map(item=>{
+    const nameNorm=normalizeText(item.name||'');
+    const codeNorm=normalizeText(item.code||'');
+    const subNorm=normalizeText(item.subText||'');
+    const extraNorm=normalizeText(item.extraSearchCorpus||'');
+    return {item,nameNorm,codeNorm,fullCorpus:`${nameNorm} ${codeNorm} ${subNorm} ${extraNorm}`};
+  }):[],[items,needsSearch]);
+
   const filteredItems = useMemo(() => {
+    if(!isOpen)return [];
     const rawQuery = showAllResults ? '' : inputText.trim();
     if (!rawQuery) {
       const options=entityType === 'customer' || entityType === 'supplier' || entityType === 'party'
@@ -212,14 +222,8 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
     const normQuery = normalizeText(rawQuery);
     const tokens = normQuery.split(/\s+/).filter(Boolean);
 
-    return items
-      .map(item => {
-        const nameNorm = normalizeText(item.name || '');
-        const codeNorm = normalizeText(item.code || '');
-        const subNorm = normalizeText(item.subText || '');
-        const extraNorm = normalizeText(item.extraSearchCorpus || '');
-        const fullCorpus = `${nameNorm} ${codeNorm} ${subNorm} ${extraNorm}`;
-
+    return directory
+      .map(({item,nameNorm,codeNorm,fullCorpus}) => {
         // Verify tokens match
         const matchesAll = tokens.every(token => fullCorpus.includes(token));
         if (!matchesAll) return null;
@@ -234,14 +238,14 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
       .filter((entry): entry is { item: ComboboxOption; score: number } => entry !== null)
       .sort((a, b) => b.score - a.score || ((entityType === 'customer' || entityType === 'supplier' || entityType === 'party') ? comparePartiesByCode(a.item, b.item) : 0))
       .map(entry => entry.item);
-  }, [items, inputText, entityType, showAllResults, showAllOnOpen]);
+  }, [items, inputText, entityType, showAllResults, showAllOnOpen, isOpen, directory]);
 
   // Check if typed text already exists exactly
   const exactMatchExists = useMemo(() => {
     const norm = normalizeText(inputText);
     if (!norm) return true;
-    return items.some(i => normalizeText(i.name) === norm);
-  }, [items, inputText]);
+    return directory.some(row => row.nameNorm === norm);
+  }, [directory, inputText]);
 
   // Update floating dropdown position
   const updatePosition = useCallback(() => {

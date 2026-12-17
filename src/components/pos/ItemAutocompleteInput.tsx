@@ -1,3 +1,4 @@
+import {normalizeArabic,searchCashierItems} from '../../utils/cashierItemSearch';
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { InventoryItem } from '../../types';
@@ -18,21 +19,6 @@ interface ItemAutocompleteInputProps {
   onOpenSearchModal?: () => void;
   placeholder?: string;
   isActiveRow?: boolean;
-}
-
-// Arabic normalization helper for resilient searching
-function normalizeArabic(text: string): string {
-  if (!text) return '';
-  return text
-    .toLowerCase()
-    .trim()
-    .replace(/[\u064B-\u065F\u0670]/g, '') // remove Tashkeel
-    .replace(/[إأآا]/g, 'ا')
-    .replace(/ة/g, 'ه')
-    .replace(/[يى]/g, 'ي')
-    .replace(/ؤ/g, 'و')
-    .replace(/ئ/g, 'ي')
-    .replace(/[-_.,()/\\]/g, ' ');
 }
 
 // Helper to highlight matching letters
@@ -88,49 +74,8 @@ export const ItemAutocompleteInput: React.FC<ItemAutocompleteInputProps> = ({
     return (inventory || []).find(i => (inventoryItemId && i.id === inventoryItemId) || (barcode && matchItemByBarcode(i, barcode)));
   }, [inventory, inventoryItemId, barcode]);
 
-  // Compute matching inventory items
-  const matches = useMemo(() => {
-    if (!inventory || inventory.length === 0) return [];
-
-    const normQuery = normalizeArabic(value);
-    const rawQuery = (value || '').trim().toLowerCase();
-
-    if (!normQuery) {
-      // If query is empty, show the first 15 registered items
-      return inventory.slice(0, 15);
-    }
-
-    const filtered = inventory.filter(it => {
-      if (!it) return false;
-      const normName = normalizeArabic(it.name || '');
-      const code = (it.code || '').toLowerCase();
-      const bcode = (it.barcode || '').toLowerCase();
-      const hasMultiBarcodeMatch =
-        (it.additionalBarcodes && it.additionalBarcodes.some(b => b && b.toLowerCase().includes(rawQuery))) ||
-        (it.barcodeEntries && it.barcodeEntries.some(b => (b.barcode && b.barcode.toLowerCase().includes(rawQuery)) || (b.label && b.label.toLowerCase().includes(rawQuery))));
-
-      return (
-        normName.includes(normQuery) ||
-        code.includes(rawQuery) ||
-        bcode.includes(rawQuery) ||
-        hasMultiBarcodeMatch
-      );
-    });
-
-    // Sort: exact matches first, then prefix matches, then alphabetical
-    filtered.sort((a, b) => {
-      const aNorm = normalizeArabic(a.name || '');
-      const bNorm = normalizeArabic(b.name || '');
-      const aStarts = aNorm.startsWith(normQuery);
-      const bStarts = bNorm.startsWith(normQuery);
-
-      if (aStarts && !bStarts) return -1;
-      if (!aStarts && bStarts) return 1;
-      return aNorm.localeCompare(bNorm);
-    });
-
-    return filtered.slice(0, 15);
-  }, [inventory, value]);
+  // Mounted rows do not need suggestions until their own menu opens.
+  const matches=useMemo(()=>isOpen?searchCashierItems(inventory,value):[],[isOpen,inventory,value]);
 
   // Update floating dropdown coordinates
   const updatePosition = useCallback(() => {
