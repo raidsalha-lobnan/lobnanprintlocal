@@ -4,6 +4,7 @@ import {confirmInPage} from '../utils/confirmInPage';
 import {nextVoucherNumber} from '../utils/voucherNumbering';
 import {isInvoicePaymentEvidence} from '../utils/invoicePaymentEvidence';
 import {buildFinancialOpening,financialOpeningCommandId,type FinancialOpeningRequest} from '../sync-next/financialOpeningPosting';
+import {buildManualJournalPosting,manualJournalCommandId} from '../sync-next/manualJournalPosting.mjs';
 import {buildPartyOpeningPosting,partyOpeningCommandId,signedPartyOpening,type OpeningRequest} from '../sync-next/partyOpeningPosting';
 import {partyProfileChanges,type PartyProfilePatch} from '../sync-next/partyOpeningPosting';
 import {nativeBalances} from '../utils/treasuryCurrencyBook';
@@ -236,7 +237,7 @@ interface AccountingContextType {
   ) => void;
   
   journalEntries: JournalEntry[];
-  addJournalEntry: (entry: Omit<JournalEntry, 'id' | 'entryNumber' | 'createdAt'>) => void;
+  addJournalEntry: (entry: Omit<JournalEntry, 'id' | 'entryNumber' | 'createdAt'>) => Promise<JournalEntry>;
   
   inventory: InventoryItem[];
   addInventoryItem: (item: Omit<InventoryItem, 'id'>,publishProduction?:boolean) => Promise<InventoryItem>;
@@ -4788,89 +4789,39 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
-  const addJournalEntry = (entry: Omit<JournalEntry, 'id' | 'entryNumber' | 'createdAt'>): JournalEntry => {
-    // Exact minor-unit validation; NEVER change an accounting amount silently.
-    if (!entry.lines || entry.lines.length < 2) {
-      throw new Error('القيد غير صالح: يجب إدخال طرف مدين وطرف دائن على الأقل.');
-    }
-    const cents = (value: number): number => {
-      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-        throw new Error('مبلغ القيد غير صالح.');
-      }
-      const minor = Math.round(value * 100);
-      if (!Number.isSafeInteger(minor) || Math.abs(value * 100 - minor) > 1e-6) {
-        throw new Error('المبالغ يجب ألا تتجاوز منزلتين عشريتين.');
-      }
-      return minor;
-    };
-    let debitMinor = 0;
-    let creditMinor = 0;
-    for (const line of entry.lines) {
-      if (!line.accountCode) throw new Error('رقم حساب القيد مفقود.');
-      const debit = cents(line.debit);
-      const credit = cents(line.credit);
-      if ((debit > 0 && credit > 0) || (debit === 0 && credit === 0)) {
-        throw new Error('كل سطر يجب أن يحتوي مبلغًا مدينًا أو دائنًا فقط.');
-      }
-      debitMinor += debit;
-      creditMinor += credit;
-    }
-    if (debitMinor <= 0 || debitMinor !== creditMinor ||
-        !Number.isSafeInteger(debitMinor) || !Number.isSafeInteger(creditMinor)) {
-      throw new Error(`قيد غير متوازن: المدين ${debitMinor / 100}، الدائن ${creditMinor / 100}.`);
-    }
-    const validLines = entry.lines.map(line => ({ ...line }));
-
-    const uniqueSuffix = Math.random().toString(36).substring(2, 8) + '-' + Math.floor(Math.random() * 1000);
-    const id = (entry.referenceType === 'pos_invoice' || entry.referenceType === 'cogs') && entry.referenceId
-      ? stablePosJournalId(entry.referenceType, entry.referenceId)
-      : 'je-' + Date.now() + '-' + uniqueSuffix;
-    const createdAt = new Date().toISOString();
-    const nextIndex = journalEntries.length + 1;
-    const entryNumber = `JE-2026-${String(nextIndex).padStart(4, '0')}`;
-    const newEntry: JournalEntry = {
-      ...entry,
-      lines: validLines,
-      id,
-      entryNumber,
-      createdAt
-    };
-
-    setJournalEntries(prev => {
-      const next = [newEntry, ...prev];
-      try { localStorage.setItem(`${STORAGE_KEY}_journals`, JSON.stringify(next)); } catch {}
-      broadcastEntityChange('journalEntries', next);
+  // Manual journal is one immutable, server-recomputed financial posting.
+  // Control accounts (cash/bank/party/inventory/payroll) must use their
+  // specialized receipt, payment, inventory or treasury posting workflow.
+  const manualJournalInFlight=React.useRef(false);
+  const addJournalEntry:AccountingContextType['addJournalEntry']=async entry=>{
+    if(!hasPermission('view_accounting')||!hasPermission('add')||!hasPermission('edit'))
+      throw Error('MANUAL_JOURNAL_PERMISSION_DENIED');
+    if(manualJournalInFlight.current)throw Error('MANUAL_JOURNAL_SAVE_IN_PROGRESS');
+    manualJournalInFlight.current=true;
+    try{
+      if(entry.referenceType!=='manual')throw Error('MANUAL_JOURNAL_ONLY');
+      const repo=unifiedRepoRef.current;
+      if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+      const rows=await repo.getLocalDb().listVisibleGrouped(['accounts','journalEntries']);
+      const request={
+        id:'mj-'+crypto.randomUUID(),date:entry.date,now:new Date().toISOString(),
+        description:entry.description,
+        lines:entry.lines.map(l=>({accountCode:l.accountCode,
+          debit:l.debit,credit:l.credit,description:l.description||entry.description}))
+      };
+      const changes=buildManualJournalPosting(rows,request) as unknown as ProposedChange[];
+      const expected=new Map(changes.map(c=>[
+        recordKey(c.entity,c.id),rows[c.entity]?.find(r=>r.id===c.id)?.value??null
+      ]));
+      await queueCatalogBundle('manual-journal',changes,manualJournalCommandId(request),expected);
+      const next=changes.find(c=>c.entity==='journalEntries')?.value as unknown as JournalEntry;
+      if(!next)throw Error('MANUAL_JOURNAL_LOCAL_EFFECT_MISSING');
+      const updatedAccounts=new Map(changes.filter(c=>c.entity==='accounts'&&c.value)
+        .map(c=>[(c.value as unknown as Account).code,c.value as unknown as Account]));
+      setJournalEntries(prev=>[next,...prev.filter(j=>j.id!==next.id)]);
+      setAccounts(prev=>prev.map(a=>updatedAccounts.get(a.code)||a));
       return next;
-    });
-
-    // No direct writes to the old 'journals' or 'journalEntries' collections.
-    // Only the canonical outbox may send the journal to retiredCloudRoute.
-
-    pushToServerSync('journalEntries', newEntry);
-
-    // Telegram proof is generated exclusively by the Node/PostgreSQL server
-    // AFTER a durable successful commit. Local/offline writes are not confirmed.
-
-    // Update account balances according to double entry rule
-    setAccounts(prev => {
-      const updated = [...prev];
-      validLines.forEach(line => {
-        const acc = updated.find(a => a.code === line.accountCode);
-        if (acc) {
-          // Normal balance: Asset & Expense = Debit - Credit; Liability, Equity, Revenue = Credit - Debit
-          if (acc.type === 'asset' || acc.type === 'expense') {
-            acc.balance += (line.debit - line.credit);
-          } else {
-            acc.balance += (line.credit - line.debit);
-          }
-        }
-      });
-      try { localStorage.setItem(`${STORAGE_KEY}_accounts`, JSON.stringify(updated)); } catch {}
-      broadcastEntityChange('accounts', updated);
-      return updated;
-    });
-
-    return newEntry;
+    }finally{manualJournalInFlight.current=false;}
   };
 
   // Expenses & Operating Costs (المصروفات والمصاريف التشغيلية)

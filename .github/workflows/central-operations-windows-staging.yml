@@ -16,6 +16,8 @@ on:
       - 'src/sync-next/localDb.ts'
       - 'tests/local-outbox-order-durable.test.ts'
       - 'tests/manual-journal-ledger-readiness.test.ts'
+      - 'tests/manual-journal-posting.test.ts'
+      - 'src/sync-next/manualJournalPosting.mjs'
       - 'src/sync-next/manualJournalLedgerReadiness.ts'
       - 'local-server/manual-journal-ledger-readiness.mjs'
       - 'src/context/AccountingContext.tsx'
@@ -128,6 +130,7 @@ jobs:
           tests/local-repository-writer.test.ts
           tests/local-outbox-order-durable.test.ts
           tests/manual-journal-ledger-readiness.test.ts
+          tests/manual-journal-posting.test.ts
           tests/all-entity-durable-sync.test.ts
           tests/accountingContextProviderContract.test.ts
           tests/employee-durable-central-operations.test.ts
