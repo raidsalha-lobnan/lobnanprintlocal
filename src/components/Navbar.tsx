@@ -737,21 +737,21 @@ export const Navbar: React.FC = () => {
 
   return (
     <header className="relative sticky top-0 z-50 bg-[#f0f2f5] text-slate-800 shadow-sm border-b border-slate-400 shrink-0 select-none overflow-visible font-sans">
-      {/* Brand mark: exactly the same supplied Al-Ayham identity in the
+      {/* Brand mark: exactly the same supplied AL-AYHAM identity in the
           application header, without covering any menu or title-bar controls. */}
       <button type="button"
         onClick={() => {
           if (window.innerWidth < 768) setIsMobileNavOpen(true);
           else setActiveTab('home');
         }}
-        aria-label="الأيهم Al-Ayham — الرئيسية"
-        title="الأيهم Al-Ayham — الرئيسية"
+        aria-label="الأيهم AL-AYHAM — الرئيسية"
+        title="الأيهم AL-AYHAM — الرئيسية"
         data-testid="al-ayham-header-brand"
         className="ayham-brand-lockup absolute right-0 top-0 z-[55] flex h-8 w-10 flex-col items-center justify-center border-l border-white/15 bg-[#092844] text-white hover:bg-[#15466e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-amber-300 md:h-[90px] md:w-[112px] md:py-[4px]">
         <img src={`${import.meta.env.BASE_URL}branding/al-ayham-mark.svg`} alt="" aria-hidden="true"
           className="ayham-brand-lockup__mark block h-6 w-9 shrink-0 object-contain" draggable={false}/>
         <span className="ayham-brand-lockup__arabic hidden md:block shrink-0 whitespace-nowrap font-extrabold tracking-tight text-white">الأيهم</span>
-        <span className="ayham-brand-lockup__english hidden md:block shrink-0 whitespace-nowrap font-bold tracking-[.025em] text-[#E3BB6D]" dir="ltr">Al-Ayham</span>
+        <span className="ayham-brand-lockup__english hidden md:block shrink-0 whitespace-nowrap font-bold tracking-[.025em] text-[#E3BB6D]" dir="ltr">AL-AYHAM</span>
       </button>
       {/* ========================================================
           Tier 1: Classic Windows Desktop Title Bar (شريط عنوان النافذة)
