@@ -1,3 +1,4 @@
+import { printLogoText } from '../../utils/printLogoText';
 import React from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { Building2, MapPin, Hash } from 'lucide-react';
@@ -162,10 +163,10 @@ export const PrintHeader: React.FC<PrintHeaderProps> = ({
               />
             </div>
           ) : (
-            <div className="shrink-0 w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 flex flex-col items-center justify-center font-bold text-xs p-1 shadow-2xs">
+            <div className="shrink-0 w-20 h-16 sm:h-20 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 flex flex-col items-center justify-center font-bold text-xs p-1 shadow-2xs">
               <Building2 className="w-6 h-6 mb-0.5 text-blue-600" />
               <span className="text-[9px] text-center leading-tight truncate max-w-full">
-                {settings.logoText || 'النور'}
+                {printLogoText(settings.logoText)}
               </span>
             </div>
           )}

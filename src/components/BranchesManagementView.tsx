@@ -903,7 +903,7 @@ export const BranchesManagementView: React.FC = () => {
                   value={branchForm.address}
                   onChange={(e) => setBranchForm({ ...branchForm, address: e.target.value })}
                   className="w-full px-3 py-2 text-xs sm:text-sm border border-slate-200 rounded-lg"
-                  placeholder="القدس - شارع صلاح الدين - مجمع النور التجاري"
+                  placeholder="القدس - شارع صلاح الدين - مجمع الأيهم التجاري"
                 />
               </div>
 

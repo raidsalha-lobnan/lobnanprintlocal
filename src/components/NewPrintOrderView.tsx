@@ -1621,7 +1621,7 @@ export const NewPrintOrderView: React.FC<NewPrintOrderViewProps> = ({
             <div id="print-order-ticket" className="p-4 border border-slate-300 rounded-xl bg-slate-50 space-y-3 font-sans">
               <div className="flex items-center justify-between border-b pb-2">
                 <div>
-                  <h2 className="text-xl font-black text-slate-900">مطبعة النور الحديثة</h2>
+                  <h2 className="text-xl font-black text-slate-900">AL-AYHAM</h2>
                   <p className="text-xs text-slate-500 font-bold">أمر تشغيل وإنتاج ورشة فنية</p>
                 </div>
                 <div className="text-left font-mono">

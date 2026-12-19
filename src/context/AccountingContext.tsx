@@ -3929,7 +3929,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const downloadSqlBackup = (dialect: 'postgres' | 'mysql' | 'sqlite' = 'postgres'): void => {
     const sql = generateSqlBackup(dialect);
     const dateStr = new Date().toISOString().split('T')[0];
-    downloadSqlFile(sql, `alnoor_press_backup_${dialect}_${dateStr}.sql`);
+    downloadSqlFile(sql, `AL-AYHAM_backup_${dialect}_${dateStr}.sql`);
   };
 
   const syncToServer = async (): Promise<{ success: boolean; message: string }> => {

@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 
 const source=(path:string)=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 
-test('Al-Ayham uploaded mark is installed as a small, same-origin vector brand asset',()=>{
+test('AL-AYHAM uploaded mark is installed as a small, same-origin vector brand asset',()=>{
   const mark=source('public/branding/al-ayham-mark.svg');
   assert.match(mark,/<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 677 396"/);
   assert.match(mark,/fill="#EAF2FA"/);
@@ -25,7 +25,7 @@ test('shared desktop and browser header has the supplied identity and two dark n
   assert.match(navbar,/data-testid="al-ayham-header-brand"/);
   assert.match(navbar,/src=\{\`\$\{import\.meta\.env\.BASE_URL\}branding\/al-ayham-mark\.svg\`\}/);
   assert.match(navbar,/>الأيهم<\/span>/);
-  assert.match(navbar,/>Al-Ayham<\/span>/);
+  assert.match(navbar,/>AL-AYHAM<\/span>/);
   assert.match(navbar,/bg-gradient-to-l from-\[#071f3b\] via-\[#0a3258\] to-\[#0d355b\]/);
   assert.match(navbar,/hidden md:flex min-h-\[31px\] bg-gradient-to-l/);
   assert.match(navbar,/pr-\[120px\]/);
@@ -67,4 +67,23 @@ test('branding must not replace menu routes, official vouchers or accounting ope
   assert.match(logoButton,/setActiveTab\('home'\)/);
   assert.match(logoButton,/setIsMobileNavOpen\(true\)/);
   assert.doesNotMatch(logoButton,/fetch\(|saveInvoice|resetAllData|localStorage/);
+});
+
+test('legacy print defaults resolve to AL-AYHAM without renaming a custom business',async()=>{
+  const {printLogoText}=await import('../src/utils/printLogoText');
+  for(const name of [undefined,'','  ','Al-Noor','AL NOOR','alnoor','النور','Al-Ayham']){
+    assert.equal(printLogoText(name),'AL-AYHAM');
+  }
+  for(const name of ['مطبعة ومكتبة لبنان','مكتبة النور التجارية','Al-Noor Trading']){
+    assert.equal(printLogoText(name),name);
+  }
+  assert.match(source('src/components/common/PrintHeader.tsx'),/printLogoText\(settings.logoText\)/);
+});
+
+test('web shortcuts, print order tickets and SQL backups use the same product name',()=>{
+  assert.match(source('index.html'),/apple-mobile-web-app-title" content="AL-AYHAM"/);
+  assert.match(source('vite.config.ts'),/short_name: 'AL-AYHAM'/);
+  assert.match(source('src/components/NewPrintOrderView.tsx'),/>AL-AYHAM<\/h2>/);
+  assert.match(source('src/context/AccountingContext.tsx'),/AL-AYHAM_backup_/);
+  assert.match(source('src/utils/sqlExporter.ts'),/\(AL-AYHAM\)/);
 });
