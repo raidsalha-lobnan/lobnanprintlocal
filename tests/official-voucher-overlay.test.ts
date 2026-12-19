@@ -59,7 +59,7 @@ test('official payment modal opens in customer mode even if no verified customer
  assert.match(payment,/const desiredTarget=defaultTargetType\|\|\(defaultRecipient\?'customer':'supplier'\)/);
  assert.match(payment,/setQuickError\(initialNotice\|\|''\)/);
  assert.match(payment,/setAmount\(defaultAmount!==undefined\?defaultAmount:/);
- assert.match(payment,/createCounterpartyPaymentAtomic\(\{/);
+ assert.match(payment,/paymentTarget==='customer'&&selectedCustomer[\s\S]*?queueSettlementVoucher\(draft,'payment'\)[\s\S]*?else postedVoucher=await createCounterpartyPaymentAtomic\(draft\)/);
  assert.match(payment,/accountCode:'1201'/);
  const receipt=read('components/pos/ReceiptVoucherModal.tsx');
  assert.match(receipt,/createReceiptVoucherAtomic/);

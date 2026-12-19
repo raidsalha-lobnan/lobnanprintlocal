@@ -1,3 +1,4 @@
+import {queuedSettlement,completeSettlementReceipt} from './queuedSettlement';
 import { LocalSyncDb } from './localDb';
 import type {ManualJournalLedgerReadinessReport} from './manualJournalLedgerReadiness';
 import type {SubledgerAuditCountReport} from './subledgerAuditCounts';
@@ -52,7 +53,8 @@ export interface SyncTransport {
 
   watchLatest(
     onChanged: () => void,
-    onError: (error: unknown) => void
+    onError: (error: unknown) => void,
+    onRecovered?: () => void
   ): () => void;
 }
 
@@ -136,6 +138,8 @@ export class SyncCoordinator {
   // Network recovery should flush only *pending transport failures* promptly.
   // Never turn a rejected accounting/permission command back into a write.
   private onlineHandler = () => {
+    if(!this.started||!this.cloudAllowed())return;
+    if(!this.state.isLeader){this.requestSync();return;}
     this.lastSettingsCheckAt=0;
     void this.releaseTransportBackoffAfterReconnect().then(
       () => this.requestSync(),
@@ -144,6 +148,11 @@ export class SyncCoordinator {
   };
 
   private async releaseTransportBackoffAfterReconnect():Promise<void>{
+    // One transaction, including the status check, across all affected commands.
+    if(typeof this.local.releasePendingRetryDelays==='function'){
+      await this.local.releasePendingRetryDelays(true);
+      return;
+    }
     const commands=await this.local.pending();
     for(const command of commands){
       if(command.status!=='pending'||!command.error)continue;
@@ -249,7 +258,8 @@ export class SyncCoordinator {
             () => this.requestSync(),
             error => this.report({
               lastError: String(error)
-            })
+            }),
+            this.onlineHandler
           );
           this.requestSync();
           return new Promise<void>(resolve => {
@@ -270,7 +280,8 @@ export class SyncCoordinator {
         () => this.requestSync(),
         error => this.report({
           lastError: String(error)
-        })
+        }),
+        this.onlineHandler
       );
       this.requestSync();
     }
@@ -594,7 +605,7 @@ export class SyncCoordinator {
 
   private async reconcileConflicts():Promise<void>{
     const queued=await this.local.pending();
-    const unresolved=queued.filter(c=>!c.invoiceRevision && (c.status==='conflict'||c.status==='rejected'));
+    const unresolved=queued.filter(c=>!c.invoiceRevision && !queuedSettlement(c) && (c.status==='conflict'||c.status==='rejected'));
     const pulledKeys=this.recentlyPulledKeys;
     this.recentlyPulledKeys=new Set<string>();
     if(!unresolved.length||
@@ -816,6 +827,11 @@ export class SyncCoordinator {
       try {
         const receipt = await this.remote.push(cmd);
 
+        // A response for a different operation must never clear that operation.
+        if(receipt.commandId!==cmd.id)throw new PermanentSyncError('SYNC_RECEIPT_COMMAND_MISMATCH');
+        const settlement=queuedSettlement(cmd);
+        if(settlement&&!completeSettlementReceipt(settlement,receipt.changes))
+          throw new PermanentSyncError('INCOMPLETE_VOUCHER_RECEIPT_REVIEW_REQUIRED');
         // ACK means a confirmed cloud transaction.
         await this.local.ack(
           receipt.commandId,

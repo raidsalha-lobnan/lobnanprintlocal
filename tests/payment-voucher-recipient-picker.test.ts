@@ -72,7 +72,7 @@ test('voucher uses one same modal for supplier, client, staff advance and expens
  assert.match(src,/setPaymentTarget\(next\);\s*setRecipientId\(''\)/);
  assert.match(src,/onChangeText=\{text=>\{/);
  assert.match(src,/if\(paymentTarget==='supplier'&&effectiveSupplier\)/);
- assert.match(src,/createCounterpartyPaymentAtomic\(\{/);
+ assert.match(src,/paymentTarget==='customer'&&selectedCustomer[\s\S]*?queueSettlementVoucher\(draft,'payment'\)[\s\S]*?else postedVoucher=await createCounterpartyPaymentAtomic\(draft\)/);
  assert.match(src,/addEmployeeAdvance\(selectedEmployee.id/);
  assert.match(src,/settleExpense\(selectedExpense.id/);
  assert.match(src,/if\(postedVoucher&&action!=='save'\)/);

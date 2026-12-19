@@ -485,7 +485,7 @@ export class LocalHttpSyncTransport implements SyncTransport {
         head.receiptAmendmentContextVersion===1);
     return head.sequence;
   }
-  watchLatest(onChanged:()=>void,onError:(error:unknown)=>void):()=>void{
+  watchLatest(onChanged:()=>void,onError:(error:unknown)=>void,onRecovered?:()=>void):()=>void{
     this.stopped=false;
     let lastSeen=-1;
     let busy=false;
@@ -505,8 +505,17 @@ export class LocalHttpSyncTransport implements SyncTransport {
       busy=true;
       try{
         const head=await this.head();
+        const recovered=lastProbeFailed;
         lastProbeFailed=false;
         if(this.stopped)return;
+        // The gateway can recover without an OS online event or a new
+        // server event. Wake the outbox even for the first successful head.
+        if(recovered){
+          lastSeen=head;
+          lastChangedAt=Date.now();
+          (onRecovered??onChanged)();
+          return;
+        }
         if(lastSeen<0){
           // Initial head is a baseline, not a new event to re-download.
           lastSeen=head;

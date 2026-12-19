@@ -15,9 +15,9 @@ test('compact receipt uses atomic posting and noncash selection while payment re
  const payment=read('src/components/purchases/PaymentVoucherModal.tsx');
  assert.match(receipt,/if\(quickTelegram\)return <QuickVoucherFrame/);
  assert.match(receipt,/paymentRoute!=='cash'&&<>/);
- assert.match(receipt,/createReceiptVoucherAtomic\(newVoucher\)/);
+ assert.match(receipt,/action==='save'\)await queueSettlementVoucher\(newVoucher,'receipt'\);\s*else confirmed=await createReceiptVoucherAtomic\(newVoucher\)/);
  assert.match(payment,/if\(quickTelegram\)return <QuickVoucherFrame/);
- assert.match(payment,/postedVoucher=await createSupplierPaymentAtomic\(\{/);
+ assert.match(payment,/action==='save'&&!draft\.relatedDocId&&!draft\.paymentPurpose\)[\s\S]*?await queueSettlementVoucher\(draft,'payment'\);\s*else postedVoucher=await createSupplierPaymentAtomic\(draft\)/);
  assert.match(payment,/amount,baseAmount:Number\(\(amount\*exchangeRate\)\.toFixed\(2\)\)/);
  assert.match(payment,/queuePostedVoucherOutput\(postedVoucher.id/);
 });

@@ -374,25 +374,32 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
   const [heldLoading,setHeldLoading]=useState(true);
   const [heldBusy,setHeldBusy]=useState(false);
   const heldOperationRef=useRef(false);
+  const refreshHolds=useRef<(()=>void)|null>(null);
+  const heldGeneration=useRef(0);
 
   useEffect(()=>{
-    let active=true,refreshing=false;
+    let active=true,refreshing=false,rerun=false;
     const refresh=async()=>{
       if(!active||refreshing||heldOperationRef.current)return;
       if(!currentUser?.id){if(active)setHeldLoading(false);return;}
       refreshing=true;
-      if(active)setHeldLoading(true);
+      const generation=heldGeneration.current;
+      const current=()=>active&&generation===heldGeneration.current&&!heldOperationRef.current;
       try{
         const cached=await readLocalHeldCache<MobileHeldInvoice>(heldCacheKey);
-        if(active)setHeldInvoices(cached);
-        if(typeof navigator!=='undefined'&&!navigator.onLine){if(active)setHeldLoading(false);return;}
+        if(!current())return;
+        setHeldInvoices(cached);
+        setHeldLoading(false);
+        if(!navigator.onLine||localStorage.getItem('accounting_is_local_only_mode')==='true')return;
         let remote=await listCentralHeldInvoices<MobileHeldInvoice>('mobile');
+        if(!current())return;
         // A pending local copy is recoverable across refreshes even if
         // PostgreSQL was unreachable at the time of suspension.
         const localPending=await readLocalHeldCache<MobileHeldInvoice>(heldCacheKey);
         if(Array.isArray(localPending)){
           let changed=false;
           for(const held of localPending){
+            if(!current())return;
             if(!held?.localOnly||!held?.id||!Array.isArray(held.cart)||
                remote.some(r=>r.id===held.id))continue;
             try{
@@ -402,6 +409,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
           }
           if(changed)remote=await listCentralHeldInvoices<MobileHeldInvoice>('mobile');
         }
+        if(!current())return;
         const ownerKey='pos_mobile_held_legacy_owner_v1';
         const migratedKey='pos_mobile_held_migration_done_v1_'+currentUser.id;
         const previousOwner=localStorage.getItem(ownerKey);
@@ -409,6 +417,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
           const old=JSON.parse(localStorage.getItem('pos_mobile_held_invoices')||'[]');
           if(Array.isArray(old)){
             for(const h of old){
+              if(!current())return;
               if(!h?.id||!Array.isArray(h.cart)||remote.some(x=>x.id===h.id))continue;
               await saveCentralHeldInvoice('mobile',h as MobileHeldInvoice);
             }
@@ -418,11 +427,12 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
           remote=await listCentralHeldInvoices<MobileHeldInvoice>('mobile');
         }
         // Merge pending device recovery copies even after legacy migration.
-        const merged=await reconcileLocalHeld(heldCacheKey,remote);
-        if(active)setHeldInvoices(merged);
+        if(!current())return;
+        const merged=await reconcileLocalHeld(heldCacheKey,remote,cached);
+        if(current())setHeldInvoices(merged);
       }catch(error){
         console.warn('Unable to load mobile holds from PostgreSQL',error);
-        if(active)try{
+        if(current())try{
           let cached=await readLocalHeldCache<MobileHeldInvoice>(heldCacheKey);
           if((!Array.isArray(cached)||!cached.length)&&
              !localStorage.getItem('pos_mobile_held_migration_done_v1_'+currentUser.id)){
@@ -430,10 +440,16 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
             if(!owner||owner===currentUser.id)
               cached=JSON.parse(localStorage.getItem('pos_mobile_held_invoices')||'[]');
           }
-          if(Array.isArray(cached))setHeldInvoices(cached);
+          if(current()&&Array.isArray(cached))setHeldInvoices(cached);
         }catch{}
-      }finally{refreshing=false;if(active)setHeldLoading(false);}
+      }finally{
+        refreshing=false;
+        if(active)setHeldLoading(false);
+        if(active&&rerun){rerun=false;void refresh();}
+      }
     };
+    refreshHolds.current=()=>{if(refreshing)rerun=true;else void refresh();};
+    setHeldLoading(true);
     setHeldInvoices([]);
     void refresh();
     window.addEventListener('online',refresh);
@@ -444,7 +460,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
         if(active&&rows.some(row=>row.localOnly))void refresh();
       }).catch(error=>console.warn('Local hold retry check failed',error));
     },60000);
-    return ()=>{active=false;window.clearInterval(retry);window.removeEventListener('online',refresh);};
+    return ()=>{active=false;refreshHolds.current=null;window.clearInterval(retry);window.removeEventListener('online',refresh);};
   },[currentUser?.id,showHeldModal]);
 
 
@@ -715,7 +731,9 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
     // Per-user local recovery, written before remote save so an F5 does
     // not lose a hold during tunnel outages or server maintenance.
     const pendingHeld:MobileHeldInvoice={...newHeld,localOnly:true};
+    const freshHold=!resumedMobileHeldIdRef.current;
     let localBackupSaved=false;
+    heldGeneration.current++;
     heldOperationRef.current=true;setHeldBusy(true);
     try{
       const rows=await checkpointLocalHeld(heldCacheKey,pendingHeld);
@@ -727,11 +745,15 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
       return false;
     }
     try{
-      const confirmedHeld={...newHeld,localOnly:false};
-      if(typeof navigator!=='undefined'&&!navigator.onLine)throw Error('LOCAL_HELD_OFFLINE');
-      await saveCentralHeldInvoice('mobile',confirmedHeld);
-      const confirmedRows=await confirmLocalHeld(heldCacheKey,pendingHeld,confirmedHeld);
-      setHeldInvoices(confirmedRows);
+      // A fresh ID can use the existing recovery worker. Replacing a
+      // resumed hold still needs a matching server receipt for that ID.
+      if(!freshHold){
+        const confirmedHeld={...newHeld,localOnly:false};
+        if(typeof navigator!=='undefined'&&!navigator.onLine)throw Error('LOCAL_HELD_OFFLINE');
+        await saveCentralHeldInvoice('mobile',confirmedHeld);
+        const confirmedRows=await confirmLocalHeld(heldCacheKey,pendingHeld,confirmedHeld);
+        setHeldInvoices(confirmedRows);
+      }
       resumedMobileHeldIdRef.current=null;
       draftId.current = crypto.randomUUID();
       setCart([]);setGlobalDiscount('');setPaidAmountInput('');setInvoiceNotes('');
@@ -739,7 +761,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
       if(operation==='purchase'){resetPurchaseParty();}else{setCustomerNameInput(operation==='sale'?'زبون نقدي / عام':'');setSelectedCustomerId('');}
       setReturnSourceId('');setPartyTypeMode(operation==='sale'||operation==='saleReturn'?'customer':'supplier');setIsPaymentModalOpen(false);
       posSound.success();
-      setSuccessNotification({number:'معلقة',total:newHeld.totalAmount});
+      setSuccessNotification({number:freshHold?'معلقة محلياً':'معلقة',total:newHeld.totalAmount});
       setTimeout(()=>setSuccessNotification(null),3500);
       return true;
     }catch(error){
@@ -757,7 +779,10 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
       }
       alert('لم يؤكد PostgreSQL حفظ المعلّق؛ بياناته بقيت في الكاشير.'+
         (localBackupSaved?' توجد نسخة محلية قابلة للاستعادة لحين عودة الاتصال.':' لم تُحفظ نسخة استرداد؛ لا تغلق الكاشير.')+'\n'+String(error));
-    }finally{heldOperationRef.current=false;setHeldBusy(false);}
+    }finally{
+      heldOperationRef.current=false;setHeldBusy(false);
+      if(freshHold)refreshHolds.current?.();
+    }
   };
 
   const handleResumeHeldInvoice = (held:MobileHeldInvoice) => {
@@ -795,6 +820,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
   const handleDeleteHeldInvoice=async(id:string)=>{
     if(heldBusy||heldOperationRef.current)return;
     if(!window.confirm('هل تريد حذف المعلّق نهائيًا من PostgreSQL؟'))return;
+    heldGeneration.current++;
     heldOperationRef.current=true;setHeldBusy(true);
     try{
       await deleteCentralHeldInvoice(id);
@@ -2387,7 +2413,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
               </button>
             </div>
 
-            {heldLoading ? (<p className="text-center p-5 text-xs text-blue-600">جاري تحميل الفواتير المعلقة من PostgreSQL...</p>) : heldInvoices.length === 0 ? (
+            {heldLoading ? (<p className="text-center p-5 text-xs text-blue-600">جارٍ قراءة الفواتير المعلقة من الجهاز...</p>) : heldInvoices.length === 0 ? (
               <div className="text-center py-8 text-slate-400 space-y-1">
                 <PauseCircle className="w-10 h-10 mx-auto text-slate-300" />
                 <p className="text-xs font-bold text-slate-600">لا توجد فواتير معلقة حالياً</p>
