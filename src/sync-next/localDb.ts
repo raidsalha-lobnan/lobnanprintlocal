@@ -1,3 +1,4 @@
+import {queuedSettlement,matchesPendingSettlement,completeSettlementReceipt} from './queuedSettlement';
 import {preparePrintRetry} from './queueSafety';
 import {workspacePublication} from '../utils/workspaceSettingsSync';
 import type {BusinessSettings} from '../types';
@@ -40,7 +41,7 @@ function request<T>(r: IDBRequest<T>): Promise<T> {
   });
 }
 
-function completed(tx: IDBTransaction): Promise<void> {
+function completed(tx: IDBTransaction,scope:'all'|'enqueue'='all'): Promise<void> {
   const result=new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onabort = () =>
@@ -50,7 +51,7 @@ function completed(tx: IDBTransaction): Promise<void> {
   });
   // Browser sessions remain IndexedDB-only. Installed Windows must confirm
   // the pinned SQLite mirror before returning local-save success.
-  return result.then(()=>mirrorCompletedTransaction(tx));
+  return result.then(()=>mirrorCompletedTransaction(tx,scope));
 }
 
 export class LocalSyncDb {
@@ -238,7 +239,7 @@ export class LocalSyncDb {
 
     const db = await this.getDb();
     const tx = durableWriteTransaction(db,[RECORDS, OUTBOX, RECEIPTS]);
-    const done = completed(tx);
+    const done = completed(tx,'enqueue');
 
     try {
       const receipt = await request(
@@ -286,12 +287,23 @@ export class LocalSyncDb {
         throw new Error('LOCAL_OUTBOX_TIMESTAMP_OVERFLOW');
       const earlier = queued.find(c => c.id === commandId);
       if (earlier) {
+        if(earlier.status!=='pending')throw Error('LOCAL_COMMAND_REQUIRES_REVIEW');
+        if(earlier.actorId&&earlier.actorId!==getCurrentSessionActorId())
+          throw Error('LOCAL_COMMAND_ACTOR_MISMATCH');
         const prior = earlier.changes.map(({ expectedVersion, ...rest }) => rest);
         if (JSON.stringify(prior) !== JSON.stringify(safeChanges)) {
           throw new Error('Command payload mismatch');
         }
         await done;
         return earlier;
+      }
+
+      // Check concurrent submissions inside the same transaction, including
+      // submissions from another tab after the form's previous read.
+      if(commandId.startsWith('receipt-post-')&&safeChanges.length===1&&safeChanges[0].entity==='vouchers'){
+        const voucher=safeChanges[0].value;
+        if(voucher&&queued.some(cmd=>matchesPendingSettlement(cmd,voucher)))
+          throw Error('يوجد سند مطابق بانتظار المزامنة أو المراجعة. راجع الطابور قبل تكرار الحفظ.');
       }
 
       // Other independent atomic sales may share existing SQL stock/debtor rows.
@@ -519,6 +531,11 @@ export class LocalSyncDb {
     return (await request(db.transaction(OUTBOX).objectStore(OUTBOX).count()))>0;
   }
 
+  async hasQueuedCommand(id:string):Promise<boolean>{
+    const db=await this.getDb();
+    return (await request(db.transaction(OUTBOX).objectStore(OUTBOX).getKey(id)))!==undefined;
+  }
+
   async pending(): Promise<SyncCommand[]> {
     const db = await this.getDb();
     const tx = db.transaction(OUTBOX, 'readonly');
@@ -631,7 +648,11 @@ export class LocalSyncDb {
     const db=await this.getDb();
     const tx=db.transaction(RECEIPTS,'readonly');
     const done=completed(tx);
-    const all=await request(tx.objectStore(RECEIPTS).getAll()) as any[];
+    // Only quarantine archives have this key prefix. Ordinary receipts
+    // include full transaction payloads and can number in the thousands.
+    const prefix='quarantined-outbox-v1-';
+    const range=IDBKeyRange.bound(prefix,prefix+'\uffff');
+    const all=await request(tx.objectStore(RECEIPTS).getAll(range)) as any[];
     await done;
     return all.filter(x=>x.resolution==='OPERATOR_QUARANTINED_NOT_SERVER_COMMITTED')
       .map(x=>({archiveId:String(x.id),archivedAt:String(x.archivedAt),
@@ -782,9 +803,12 @@ export class LocalSyncDb {
         tx.objectStore(OUTBOX).get(event.commandId)
       ) as SyncCommand | undefined;
 
-      if (!owned?.invoiceRevision) tx.objectStore(OUTBOX).delete(event.commandId);
+      const settlement=owned&&queuedSettlement(owned);
+      const canAcknowledge=!owned?.invoiceRevision&&
+        (!settlement||completeSettlementReceipt(settlement,event.changes));
+      if (canAcknowledge) tx.objectStore(OUTBOX).delete(event.commandId);
 
-      if (owned && !owned.invoiceRevision) {
+      if (owned && canAcknowledge) {
         const requestChanges = owned.changes.map(
           ({ expectedVersion, ...rest }) => rest
         );
@@ -1745,7 +1769,7 @@ export class LocalSyncDb {
    * and previous attempt count; never reset a conflict/rejected command.
    * The backend idempotency receipt prevents duplicate financial posting.
    */
-  async releasePendingRetryDelays(): Promise<number> {
+  async releasePendingRetryDelays(transportOnly=false): Promise<number> {
     const db=await this.getDb();
     const tx=db.transaction(OUTBOX,'readwrite');
     const done=completed(tx);
@@ -1756,6 +1780,7 @@ export class LocalSyncDb {
       let released=0;
       for(const cmd of commands){
         if(cmd.status!=='pending'||cmd.retryAt<=now)continue;
+        if(transportOnly&&!/(?:LOCAL_SYNC_HTTP_(?:500|502|503|504)|NETWORK|FAILED TO FETCH|FETCH FAILED|TIMEOUT|ECONN|FETCHERROR|OFFLINE|DESKTOP_API_TRANSPORT_UNAVAILABLE)/i.test(cmd.error||''))continue;
         store.put({...cmd,retryAt:0});
         released++;
       }

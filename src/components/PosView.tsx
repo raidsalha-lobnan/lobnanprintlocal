@@ -863,6 +863,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   const [openedVersion,setOpenedVersion]=useState<number|undefined>(savedPosDraft.editingVersion);
   const [openGeneration,setOpenGeneration]=useState(0);
   const [invoiceWarning,setInvoiceWarning]=useState('');
+  const conflictingInvoice=useRef<string|null>(null);
   const [invoiceOpen,setInvoiceOpen]=useState<InvoiceOpenRequest|null>(null);
   const captureOpenedDraft=useRef(false);
   const initialEditorDraft=useRef<string|null>(null);
@@ -1585,25 +1586,32 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   const [heldLoading,setHeldLoading]=useState(true);
   const [heldBusy,setHeldBusy]=useState(false);
   const heldOperationRef=useRef(false);
+  const refreshHolds=useRef<(()=>void)|null>(null);
+  const heldGeneration=useRef(0);
 
   useEffect(()=>{
-    let active=true,refreshing=false;
+    let active=true,refreshing=false,rerun=false;
     const refresh=async()=>{
       if(!active||refreshing||heldOperationRef.current)return;
       if(!currentUser?.id){if(active)setHeldLoading(false);return;}
       refreshing=true;
-      if(active)setHeldLoading(true);
+      const generation=heldGeneration.current;
+      const current=()=>active&&generation===heldGeneration.current&&!heldOperationRef.current;
       try{
         const cached=await readLocalHeldCache<HeldInvoiceData>(heldCacheKey);
-        if(active)setHeldInvoices(cached);
-        if(typeof navigator!=='undefined'&&!navigator.onLine){if(active)setHeldLoading(false);return;}
+        if(!current())return;
+        setHeldInvoices(cached);
+        setHeldLoading(false);
+        if(!navigator.onLine||localStorage.getItem('accounting_is_local_only_mode')==='true')return;
         let remote=await listCentralHeldInvoices<HeldInvoiceData>('desktop');
+        if(!current())return;
         // Recover locally secured holds after a network error. Every retry
         // reuses the same hold ID and cannot create a second invoice.
         const localPending=await readLocalHeldCache<HeldInvoiceData>(heldCacheKey);
         if(Array.isArray(localPending)){
           let changed=false;
           for(const held of localPending){
+            if(!current())return;
             if(!held?.localOnly||!held?.id||!Array.isArray(held.lines)||
                remote.some(r=>r.id===held.id))continue;
             try{
@@ -1615,6 +1623,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
           if(changed)remote=await listCentralHeldInvoices<HeldInvoiceData>('desktop');
         }
         // Migrate old local-only holds once; never copy another user's cache.
+        if(!current())return;
         const ownerKey='pos_held_legacy_owner_v1';
         const migrationKey='pos_held_migration_done_v1_'+currentUser.id;
         const previousOwner=localStorage.getItem(ownerKey);
@@ -1622,6 +1631,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
           const old=JSON.parse(localStorage.getItem('pos_held_invoices')||'[]');
           if(Array.isArray(old)){
             for(const held of old){
+              if(!current())return;
               if(!held?.id||!Array.isArray(held.lines)||remote.some(v=>v.id===held.id))continue;
               await saveCentralHeldInvoice('desktop',held as HeldInvoiceData);
             }
@@ -1631,11 +1641,12 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
           remote=await listCentralHeldInvoices<HeldInvoiceData>('desktop');
         }
         // A legacy migration refresh must not discard local pending records.
-        const merged=await reconcileLocalHeld(heldCacheKey,remote);
-        if(active)setHeldInvoices(merged);
+        if(!current())return;
+        const merged=await reconcileLocalHeld(heldCacheKey,remote,cached);
+        if(current())setHeldInvoices(merged);
       }catch(error){
         console.warn('PostgreSQL held invoice loading failed',error);
-        if(active)try{
+        if(current())try{
           let cached=await readLocalHeldCache<HeldInvoiceData>(heldCacheKey);
           if((!Array.isArray(cached)||!cached.length)&&
              !localStorage.getItem('pos_held_migration_done_v1_'+currentUser.id)){
@@ -1643,10 +1654,16 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
             if(!owner||owner===currentUser.id)
               cached=JSON.parse(localStorage.getItem('pos_held_invoices')||'[]');
           }
-          if(Array.isArray(cached))setHeldInvoices(cached);
+          if(current()&&Array.isArray(cached))setHeldInvoices(cached);
         }catch{}
-      }finally{refreshing=false;if(active)setHeldLoading(false);}
+      }finally{
+        refreshing=false;
+        if(active)setHeldLoading(false);
+        if(active&&rerun){rerun=false;void refresh();}
+      }
     };
+    refreshHolds.current=()=>{if(refreshing)rerun=true;else void refresh();};
+    setHeldLoading(true);
     setHeldInvoices([]);
     void refresh();
     window.addEventListener('online',refresh);
@@ -1657,7 +1674,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         if(active&&rows.some(row=>row.localOnly))void refresh();
       }).catch(error=>console.warn('Local hold retry check failed',error));
     },60000);
-    return ()=>{active=false;window.clearInterval(retry);window.removeEventListener('online',refresh);};
+    return ()=>{active=false;refreshHolds.current=null;window.clearInterval(retry);window.removeEventListener('online',refresh);};
   },[currentUser?.id,isHeldInvoicesOpen]);
 
 
@@ -2981,6 +2998,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     const intendedEditingInvoiceId=currentEditingInvoiceIdRef.current||editingPosInvoiceId||null;
     // An external invoice-open request cannot turn the PREVIOUS cashier form
     // into an edit while its new, server-confirmed baseline is still loading.
+    if(intendedEditingInvoiceId&&conflictingInvoice.current===intendedEditingInvoiceId){
+      alert('تغيّرت الفاتورة أو تعذّر اعتمادها. بقيت مدخلاتك هنا. راجع النسخة المعتمدة قبل إعادة الحفظ.');
+      return false;
+    }
     if(intendedEditingInvoiceId &&
        lastLoadedInvoiceIdRef.current!==intendedEditingInvoiceId){
       posSound.error();
@@ -3358,7 +3379,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
     posSound.success();
     draftIdRef.current = crypto.randomUUID();
-    setSaveNotice('محفوظة على هذا الجهاز — بانتظار المزامنة');
+    setSaveNotice(editingId?'حُفظ التعديل محليًا بانتظار اعتماد السيرفر. لم تتغيّر القيود بعد.':'محفوظة على هذا الجهاز — بانتظار المزامنة');
 
     // POS Sale is a direct sales invoice - no duplicate print orders or deposits are created
     if (printMode !== 'none') {
@@ -3671,7 +3692,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     // Durable recovery checkpoint before a network call; keep it until
     // PostgreSQL returns success or it can be retried after refreshing.
     const pendingHeld:HeldInvoiceData={...newHeld,localOnly:true};
+    const freshHold=!resumedHeldInvoiceIdRef.current;
     let localBackupSaved=false;
+    heldGeneration.current++;
     heldOperationRef.current=true;setHeldBusy(true);
     try{
       const rows=await checkpointLocalHeld(heldCacheKey,pendingHeld);
@@ -3683,13 +3706,17 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       return false;
     }
     try{
-      const confirmedHeld={...newHeld,localOnly:false};
-      if(typeof navigator!=='undefined'&&!navigator.onLine)throw Error('LOCAL_HELD_OFFLINE');
-      await saveCentralHeldInvoice('desktop',confirmedHeld);
-      const confirmedRows=await confirmLocalHeld(heldCacheKey,pendingHeld,confirmedHeld);
-      setHeldInvoices(confirmedRows);
+      // A fresh ID can use the existing recovery worker. Replacing a
+      // resumed hold still needs a matching server receipt for that ID.
+      if(!freshHold){
+        const confirmedHeld={...newHeld,localOnly:false};
+        if(typeof navigator!=='undefined'&&!navigator.onLine)throw Error('LOCAL_HELD_OFFLINE');
+        await saveCentralHeldInvoice('desktop',confirmedHeld);
+        const confirmedRows=await confirmLocalHeld(heldCacheKey,pendingHeld,confirmedHeld);
+        setHeldInvoices(confirmedRows);
+      }
       resumedHeldInvoiceIdRef.current=null;
-      // This reset is deliberately AFTER the server receipt.
+      if(freshHold)setSaveNotice('تم التعليق على الجهاز بانتظار المزامنة');
       handleClearInvoiceDirect(true);
       setIsDailyInvoicesOpen(false);
       setDailyFocusRequest(value=>value+1);
@@ -3712,7 +3739,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       }
       alert('لم يؤكد PostgreSQL حفظ المعلّق. بقيت بيانات الفاتورة في الكاشير.'+
         (localBackupSaved?' توجد نسخة استرداد محلية لهذه الفاتورة وستُعاد محاولة رفعها عند الاتصال.':' فشل حفظ نسخة الاسترداد أيضًا؛ لا تغلق الشاشة.')+'\n'+String(error));
-    }finally{heldOperationRef.current=false;setHeldBusy(false);}
+    }finally{
+      heldOperationRef.current=false;setHeldBusy(false);
+      if(freshHold)refreshHolds.current?.();
+    }
   };
 
   // Resuming leaves the PostgreSQL snapshot intact until explicitly deleted.
@@ -3779,6 +3809,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   const handleDeleteHeldInvoice=async(id:string)=>{
     if(heldOperationRef.current||heldBusy)return;
     if(!window.confirm('هل تريد حذف المعلّق من قاعدة PostgreSQL نهائيًا؟'))return;
+    heldGeneration.current++;
     heldOperationRef.current=true;setHeldBusy(true);
     try{
       await deleteCentralHeldInvoice(id);
@@ -4106,6 +4137,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   // can replace typed data, change the editor identity or move keyboard focus.
   useEffect(()=>{
     setInvoiceWarning('');
+    conflictingInvoice.current=null;
     const id=editingPosInvoiceId,signature=openedInvoiceSignatureRef.current;
     if(!id||!openedVersion||!signature||!unifiedRepository||
         lastLoadedInvoiceIdRef.current!==id||!navigator.onLine)return;
@@ -4115,9 +4147,11 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         if(active)assertOpenedInvoice(row.value as unknown as Invoice,row.version,signature,openedVersion);
       }).catch(error=>{
         if(!active||currentEditingInvoiceIdRef.current!==id)return;
-        setInvoiceWarning(/CONCURRENT_MODIFICATION|NOT_VISIBLE|PENDING_LOCAL/.test(String(error))
+        const conflict=/CONCURRENT_MODIFICATION|NOT_VISIBLE|PENDING_LOCAL/.test(String(error));
+        if(conflict)conflictingInvoice.current=id;
+        setInvoiceWarning(conflict
           ?'تغيّرت الفاتورة أو لم تعد متاحة. احتفظ بتعديلاتك وراجع النسخة المعتمدة قبل الحفظ.'
-          :'تعذّر التحقق في الخلفية. تظهر النسخة المحلية، وسيُعاد التحقق عند الحفظ.');
+          :'تظهر النسخة المحلية. سيُراجع السيرفر رقم النسخة عند المزامنة قبل اعتماد التعديل.');
       });
     },500);
     return ()=>{active=false;window.clearTimeout(timer);};

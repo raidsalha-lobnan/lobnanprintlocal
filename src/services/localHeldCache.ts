@@ -12,11 +12,14 @@ function done(tx:IDBTransaction):Promise<void>{
 function assertKey(key:string){
  if(!/^pos_(?:mobile_)?held_private_cache_v1_.+/.test(key)||key.endsWith('_none'))throw Error('HELD_CACHE_OWNER_REQUIRED');
 }
-async function change<T extends Held>(key:string,update:(rows:T[])=>T[]):Promise<T[]>{
- assertKey(key);
+async function openCache(){
  const open=indexedDB.open(DB,1);
  open.onupgradeneeded=()=>{if(!open.result.objectStoreNames.contains(STORE))open.result.createObjectStore(STORE);};
- const db=await request(open);
+ return request(open);
+}
+async function change<T extends Held>(key:string,update:(rows:T[])=>T[]):Promise<T[]>{
+ assertKey(key);
+ const db=await openCache();
  try{
   const tx=durableWriteTransaction(db,STORE), committed=done(tx);
   try{
@@ -36,20 +39,31 @@ async function change<T extends Held>(key:string,update:(rows:T[])=>T[]):Promise
   }catch(error){try{tx.abort();}catch{}await committed.catch(()=>{});throw error;}
  }finally{db.close();}
 }
-export function readLocalHeldCache<T extends Held>(key:string){return change<T>(key,rows=>rows);}
+export async function readLocalHeldCache<T extends Held>(key:string):Promise<T[]>{
+ assertKey(key);
+ const db=await openCache();
+ try{
+  const rows=await request(db.transaction(STORE,'readonly').objectStore(STORE).get(key));
+  if(rows===undefined)return change<T>(key,current=>current); // serialized first migration
+  if(!Array.isArray(rows))throw Error('HELD_CACHE_INVALID');
+  return rows as T[];
+ }finally{db.close();}
+}
 export function checkpointLocalHeld<T extends Held>(key:string,held:T){
  if(!held.id||held.localOnly!==true)throw Error('HELD_CACHE_PENDING_REQUIRED');
  return change<T>(key,rows=>[held,...rows.filter(row=>row.id!==held.id)]);
 }
-export function reconcileLocalHeld<T extends Held>(key:string,remote:T[]){
+export function reconcileLocalHeld<T extends Held>(key:string,remote:T[],beforeFetch?:T[]){
  // Re-read the latest pending versions inside the same transaction; never overwrite
  // a concurrent local-only hold with an older server response.
- return change<T>(key,rows=>mergeHeldRecovery(remote,rows));
+ // A second window may have confirmed or removed a hold during the GET.
+ return change<T>(key,rows=>beforeFetch&&!heldSnapshotsMatch(beforeFetch,rows)
+   ? rows : mergeHeldRecovery(remote,rows));
 }
 export function confirmLocalHeld<T extends Held>(key:string,pending:T,confirmed:T){
  return change<T>(key,rows=>{
   const current=rows.find(row=>row.id===pending.id);
-  if(current&&!heldSnapshotsMatch(current,pending))return rows;
+  if(!current||!heldSnapshotsMatch(current,pending))return rows;
   return [confirmed,...rows.filter(row=>row.id!==pending.id)];
  });
 }

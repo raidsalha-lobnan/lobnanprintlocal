@@ -5,7 +5,7 @@
  * exactly as before. Desktop IndexedDB itself resides on the pinned data disk.
  *
  * For every committed desktop IDB transaction, a complete durable snapshot of
- * its touched stores is mirrored into the pinned SQLite database before the
+ * its modified stores is mirrored into the pinned SQLite database before the
  * accounting operation reports local-save success. The mirror is a recovery
  * copy; it never silently overwrites a live non-empty outbox.
  */
@@ -43,7 +43,8 @@ async function snapshot(db:IDBDatabase,names:readonly string[]){
  return Object.fromEntries(list) as Record<StoreName,unknown[]>;
 }
 const queue=new Map<string,Promise<void>>();
-export async function mirrorCompletedTransaction(tx:IDBTransaction):Promise<void>{
+const needsRepair=new Set<string>();
+export async function mirrorCompletedTransaction(tx:IDBTransaction,scope:'all'|'enqueue'='all'):Promise<void>{
  const api=native();
  if(!api||tx.mode!=='readwrite')return;
  const names=Array.from(tx.objectStoreNames)
@@ -53,9 +54,17 @@ export async function mirrorCompletedTransaction(tx:IDBTransaction):Promise<void
  const previous=queue.get(name)||Promise.resolve();
  // Serialize mirrors in the order their IDB transactions completed.
  const next=previous.catch(()=>{}).then(async()=>{
-  const rows=await snapshot(db,names);
-  if(await api.writeStores(name,rows)!==true)
-   throw Error('DESKTOP_SQLITE_MIRROR_NOT_DURABLE');
+  // Enqueue locks records and receipts for comparison but only mutates
+  // outbox. Never copy the entire ledger just to append a pending command.
+  // After any failed mirror rebuild all stores before reporting success.
+  try{
+   const stores=needsRepair.has(name)?STORES:
+    scope==='enqueue'&&names.includes('outbox')?['outbox']:names;
+   const rows=await snapshot(db,stores);
+   if(await api.writeStores(name,rows)!==true)
+    throw Error('DESKTOP_SQLITE_MIRROR_NOT_DURABLE');
+   needsRepair.delete(name);
+  }catch(error){needsRepair.add(name);throw error;}
  });
  queue.set(name,next);
  try{await next;}finally{if(queue.get(name)===next)queue.delete(name);}

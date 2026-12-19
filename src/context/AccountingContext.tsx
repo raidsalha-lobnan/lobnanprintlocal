@@ -1,3 +1,5 @@
+import {patchVisibleRows} from '../sync-next/patchVisibleRows';
+import {matchesPendingSettlement} from '../sync-next/queuedSettlement';
 import {writeOptionalLegacyJson} from '../utils/writeOptionalLegacyJson';
 import {prepareLinkedPrintOrderCashReceipt} from '../business/linkedPrintOrderReceipt';
 import {confirmInPage} from '../utils/confirmInPage';
@@ -39,8 +41,7 @@ import {selectWorkspaceSettings,applyWorkspaceSettings,mergeWorkspaceSettingsDra
 import {createWorkspaceSettingsPatch} from '../sync-next/settingsPatch';
 import {MAIN_CASH_TREASURY_CODE,canonicalTreasuryCode,requiredTreasury,ledgerAccountForTreasury} from '../utils/treasuryCodes';
 import type {LocalHttpSyncTransport} from '../sync-next/httpTransport';
-import {verifiedPosInvoiceEditBaseline,assertOpenedInvoice} from '../services/verifiedPosInvoiceEditBaseline';
-import {invoiceEditSignature} from '../utils/invoiceEditSignature';
+import {localPosInvoiceForEditor,assertOpenedInvoice} from '../services/verifiedPosInvoiceEditBaseline';
 import {canonicalPosSaleQuantity} from '../utils/posSaleQuantity';
 import {preparePosDescriptionOnlyEdit} from '../utils/posDescriptionEdit';
 import type {EditableReceipt} from '../utils/receiptAmendment';
@@ -499,6 +500,7 @@ interface AccountingContextType {
   
   vouchers: PaymentVoucher[];
   createPaymentVoucher: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => PaymentVoucher;
+  queueSettlementVoucher: (voucher: Omit<PaymentVoucher,'id'|'voucherNumber'>,kind:'receipt'|'payment')=>Promise<void>;
   createReceiptVoucherAtomic: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => Promise<PaymentVoucher>;
   createCounterpartyPaymentAtomic: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => Promise<PaymentVoucher>;
   createSupplierPaymentAtomic: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => Promise<PaymentVoucher>;
@@ -1477,41 +1479,55 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           }
         };
 
-        // A server event changes a handful of IDs, not the whole ledger.
-        // Read and patch ONLY those invoices from IndexedDB; other entities
-        // are refreshed by collection. Full hydration is reserved for startup
-        // or a mutation whose affected keys are genuinely unknown.
-        const patchChangedInvoices = async (repo: UnifiedRepository, keys: readonly SyncRecordRef[]) => {
-          const unique = [...new Map(keys.map(key=>[recordKey(key.entity,key.id),key])).values()];
-          if(!unique.length)return;
-          const visible = await repo.getVisibleByIds(unique);
-          if(unmounted || repo !== unifiedRepoRef.current)return;
-          const wanted=new Map(unique.map(key=>[
-            key.id,visible[recordKey(key.entity,key.id)]?.value as unknown as Invoice | null | undefined
-          ]));
-          setInvoices(prev=>{
-            let didChange=false;
-            const existing=new Set<string>();
-            const next:Invoice[]=[];
-            for(const invoice of prev){
-              if(!wanted.has(invoice.id)){next.push(invoice);continue;}
-              existing.add(invoice.id);
-              const replacement=wanted.get(invoice.id);
-              if(!replacement){didChange=true;continue;}
-              if(JSON.stringify(invoice)===JSON.stringify(replacement))next.push(invoice);
-              else{didChange=true;next.push(replacement);}
-            }
-            for(const [id,value] of wanted){
-              if(!existing.has(id)&&value){next.push(value);didChange=true;}
-            }
-            return didChange?next:prev;
-          });
-        };
+        // Read all affected operational rows from one snapshot, including
+        // pending overlays. Entities with special projection rules keep their
+        // grouped reads (accounts use codes, employees require roster checks).
         const syncChangedStateWithRepository = async (repo:UnifiedRepository, keys:readonly SyncRecordRef[]) => {
-          const invoices=keys.filter(key=>key.entity==='invoices');
-          const otherEntities=[...new Set(keys.filter(key=>key.entity!=='invoices').map(key=>key.entity))];
-          if(invoices.length)await patchChangedInvoices(repo,invoices);
-          if(otherEntities.length)await syncStateWithRepository(repo,otherEntities);
+          if(!canonicalProjectionReadyRef.current)return syncStateWithRepository(repo);
+          const direct=new Set<EntityName>(['invoices','parties','inventory','purchases',
+            'vouchers','journalEntries','stockMovements','printOrders','treasuries',
+            'salesReturns','purchaseReturns','expenses']);
+          const refs=keys.filter(k=>direct.has(k.entity));
+          const grouped=new Set(keys.filter(k=>!direct.has(k.entity)).map(k=>k.entity));
+          if(refs.length){
+            try{
+              const visible=await repo.getVisibleByIds(refs);
+              if(unmounted||repo!==unifiedRepoRef.current)return;
+              const patches=new Map<EntityName,Map<string,JsonObject|null>>();
+              for(const {entity,id} of refs){
+                const row=visible[recordKey(entity,id)];
+                if(row===undefined||(row?.value&&row.value.id!==id)){
+                  grouped.add(entity);
+                  continue;
+                }
+                let patch=patches.get(entity);
+                if(!patch)patches.set(entity,patch=new Map());
+                patch.set(id,row?.value??null);
+              }
+              const update=<T extends {id:string},>(name:EntityName,set:React.Dispatch<React.SetStateAction<T[]>>)=>{
+                const patch=patches.get(name);
+                if(patch&&!grouped.has(name))
+                  set(prev=>patchVisibleRows(prev,patch as unknown as ReadonlyMap<string,T|null>));
+              };
+              update('invoices',setInvoices);
+              update('inventory',setInventory);
+              update('parties',setParties);
+              update('purchases',setPurchases);
+              update('vouchers',setVouchers);
+              update('journalEntries',setJournalEntries);
+              update('stockMovements',setStockMovements);
+              update('printOrders',setPrintOrders);
+              update('treasuries',setTreasuries);
+              update('salesReturns',setSalesReturns);
+              update('purchaseReturns',setPurchaseReturns);
+              update('expenses',setExpenses);
+            }catch(error){
+              if(unmounted||repo!==unifiedRepoRef.current)return;
+              console.warn('Targeted local read failed, refreshing affected collections',error);
+              for(const ref of refs)grouped.add(ref.entity);
+            }
+          }
+          if(grouped.size)await syncStateWithRepository(repo,[...grouped]);
         };
         // Coalesce notifications while preserving every changed ID, including
         // notifications emitted by other browser tabs during a long IDB read.
@@ -6365,24 +6381,13 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       try {
         const repo=unifiedRepoRef.current;
         if(!repo)throw new Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
-        // Recheck on save even if the background read succeeded. PostgreSQL
-        // still compares expectedVersion atomically when applying the revision.
-        if(typeof navigator==='undefined'||navigator.onLine){
-          await verifiedPosInvoiceEditBaseline(repo,extraOptions.editingInvoiceId,true);
-        }
-        const {record:visible,pending:hasPendingEdit}=await repo.getLocalDb().invoiceEditSnapshot(extraOptions.editingInvoiceId);
-        if(hasPendingEdit)throw Error('POS_EDIT_PENDING_INVOICE_SYNC');
-        if (!visible?.value || visible.version < 1)
-          throw new Error('لا توجد نسخة معتمدة محلياً لهذه الفاتورة. أكمل مزامنتها أولاً.');
-        const original=visible.value as unknown as Invoice;
-        // The record may have refreshed from PostgreSQL since this invoice was
-        // opened in another tab or device. The editor must not overwrite those
-        // newer business values with a stale on-screen form.
-        if(extraOptions.editingInvoiceSnapshot &&
-           invoiceEditSignature(original)!==extraOptions.editingInvoiceSnapshot)
-          throw new Error('INVOICE_CONCURRENT_MODIFICATION_REOPEN');
-        if(extraOptions.editingInvoiceVersion!==undefined)
-          assertOpenedInvoice(original,visible.version,extraOptions.editingInvoiceSnapshot||'',extraOptions.editingInvoiceVersion);
+        // Persist a proposal against the exact local version shown to the operator.
+        // enqueue rechecks the version and pending writes atomically. Only a
+        // verified server receipt can change the posted ledger.
+        const {invoice:original,version}=await localPosInvoiceForEditor(repo,extraOptions.editingInvoiceId);
+        if(!extraOptions.editingInvoiceSnapshot || extraOptions.editingInvoiceVersion===undefined)
+          throw Error('INVOICE_CONCURRENT_MODIFICATION_REOPEN');
+        assertOpenedInvoice(original,version,extraOptions.editingInvoiceSnapshot,extraOptions.editingInvoiceVersion);
         const isQuote=original.workflowStatus==='quotation';
         if(isQuote && extraOptions.workflowStatus!=='quotation')
           throw new Error('عرض السعر يحتاج مسار اعتماد مستقل للتحويل إلى فاتورة بيع.');
@@ -6461,7 +6466,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         } as Invoice;
         const operations=operationsRef.current;
         if(!operations)throw new Error('CENTRAL_OPERATIONS_NOT_READY');
-        await operations.queuePostedInvoiceRevision(original.id,visible.version,proposed);
+        await operations.queuePostedInvoiceRevision(original.id,version,proposed);
         return {success:true,invoice:proposed};
       }catch(error){
         const raw=String(error);
@@ -6512,8 +6517,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             throw new Error('هذه المسودة مرتبطة بفاتورة محفوظة أو عملية قيد المزامنة؛ راجع سجل الفواتير قبل إعادة الاعتماد.');
         }
         if(pending&&pending.signature!==signature){
-          const queued=await repo.getLocalDb().pending();
-          if(queued.some(x=>x.id===pending?.commandId) || (draftId && await repo.getLocalDb().confirmedInvoice(pending.invoiceId)))
+          if(await repo.getLocalDb().hasQueuedCommand(pending.commandId) || (draftId && await repo.getLocalDb().confirmedInvoice(pending.invoiceId)))
             throw new Error('POS_PREVIOUS_SALE_STILL_PENDING_CONFIRM_BEFORE_NEW_ATTEMPT');
           pending=null;
           await removePosAttempt(pendingKey);
@@ -6553,8 +6557,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         // command must still exist in the durable outbox OR have received an
         // acknowledged server record. If storage vanished during a refresh,
         // keep the cashier form intact and surface an explicit failure.
-        const locallyQueued=(await repo.getLocalDb().pending())
-          .some(cmd => cmd.id===savedCommandId);
+        const locallyQueued=await repo.getLocalDb().hasQueuedCommand(savedCommandId);
         const confirmed=locallyQueued ? null : await repo.getLocalDb().confirmedInvoice(invoiceId);
         if(!locallyQueued && !confirmed?.value)
           throw new Error('LOCAL_INVOICE_SAVE_RECEIPT_MISSING');
@@ -8450,7 +8453,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
    * derive additional independent browser writes for the same receipt.
    */
   const postSettlementVoucherAtomic = async (
-    draft:Omit<PaymentVoucher,'id'|'voucherNumber'>,kind:'receipt'|'payment'
+    draft:Omit<PaymentVoucher,'id'|'voucherNumber'>,kind:'receipt'|'payment',localSave=false
   ):Promise<PaymentVoucher>=>{
     if(draft.type!==kind)throw Error('VOUCHER_KIND_MISMATCH');
     if(kind==='receipt'&&(draft.partyType==='supplier'||draft.partyType==='employee')||kind==='payment'&&!['supplier','customer'].includes(draft.partyType||''))throw Error('VOUCHER_PARTY_TYPE_INVALID');
@@ -8512,12 +8515,31 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       accountCode:kind==='receipt'||draft.partyType==='customer'?'1201':'2101',treasuryAccountCode:treasuryCode,
       currency:draft.currency||'ILS',exchangeRate:rate,baseAmount:base
     };
+    const value=JSON.parse(JSON.stringify(voucher)) as JsonObject;
+    if(localSave){
+      if(draft.referenceInvoiceId||draft.relatedDocId||draft.paymentPurpose)
+        throw Error('السند المرتبط بتسوية يتطلب التحقق المباشر من الرصيد.');
+      if(secureLoginEnabled()&&(!currentUser?.id||getCurrentSessionActorId()!==currentUser.id))
+        throw Error('SESSION_LOGIN_REQUIRED');
+      await queueCatalogBundle('vouchers',[{entity:'vouchers',id,value}],commandId,
+        new Map([[recordKey('vouchers',id),null]]));
+      try{
+        const stored=sessionStorage.getItem(attemptKey);
+        if(stored&&JSON.parse(stored).commandId===commandId)sessionStorage.removeItem(attemptKey);
+      }catch{}
+      // Only queueSettlementVoucher consumes this branch. Do not expose
+      // this unnumbered request as a printable or committed document.
+      return voucher;
+    }
+    const local=unifiedRepoRef.current?.getLocalDb();
+    if(!local)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+    if((await local.pending()).some(cmd=>matchesPendingSettlement(cmd,value)))
+      throw Error('يوجد سند مطابق في طابور المزامنة. راجع حالته قبل إعادة الحفظ أو الطباعة.');
     let receipt;
     try {
       receipt=await operations.postVoucherAtomic({
       id:commandId,workspaceId:operations.workspaceId,
-      changes:[{entity:'vouchers',id,expectedVersion:0,
-        value:JSON.parse(JSON.stringify(voucher)) as JsonObject}],
+      changes:[{entity:'vouchers',id,expectedVersion:0,value}],
       createdAt:Date.now(),attempts:0,retryAt:0,status:'pending'
       });
     }catch(error){
@@ -8555,6 +8577,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return saved.value as unknown as PaymentVoucher;
   };
 
+  const queueSettlementVoucher=async(draft:Omit<PaymentVoucher,'id'|'voucherNumber'>,kind:'receipt'|'payment')=>{
+    await postSettlementVoucherAtomic(draft,kind,true);
+    try{window.dispatchEvent(new Event('accounting_voucher_queued'));}catch{}
+  };
   const createReceiptVoucherAtomic=(draft:Omit<PaymentVoucher,'id'|'voucherNumber'>)=>postSettlementVoucherAtomic(draft,'receipt');
   const createCounterpartyPaymentAtomic=(draft:Omit<PaymentVoucher,'id'|'voucherNumber'>)=>postSettlementVoucherAtomic(draft,'payment');
   const createSupplierPaymentAtomic=(draft:Omit<PaymentVoucher,'id'|'voucherNumber'>)=>postSettlementVoucherAtomic(draft,'payment');
@@ -10461,6 +10487,7 @@ return (
         setSelectedSalesReturnForPrint,
         vouchers,
         createPaymentVoucher,
+        queueSettlementVoucher,
         createReceiptVoucherAtomic,
         createSupplierPaymentAtomic,
         createCounterpartyPaymentAtomic,

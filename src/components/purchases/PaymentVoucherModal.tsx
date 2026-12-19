@@ -36,7 +36,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
 })=>{
   const {
     parties,purchases,employees,expenses,treasuries,currencies,settings,vouchers,
-    createSupplierPaymentAtomic,createCounterpartyPaymentAtomic,
+    queueSettlementVoucher,createSupplierPaymentAtomic,createCounterpartyPaymentAtomic,
     settleExpense,addEmployeeAdvance,setSelectedVoucherForPrint,setActiveTab
   }=useAccounting();
 
@@ -347,7 +347,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     // actions below happen AFTER it, and must never lead to reposting.
     try{
       if(paymentTarget==='supplier'&&effectiveSupplier){
-        postedVoucher=await createSupplierPaymentAtomic({
+        const draft:Omit<PaymentVoucher,'id'|'voucherNumber'>={
           date:voucherDate,type:'payment',partyType:'supplier',
           ...(isCashSupplier(effectiveSupplier)?{paymentPurpose:'settle_existing_payable' as const}:{}),
           partyId:effectiveSupplier.id,partyName:effectiveSupplier.name,
@@ -363,9 +363,12 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
           chequeBank:paymentMethod==='cheque'?chequeBank:undefined,
           chequeDueDate:paymentMethod==='cheque'?chequeDueDate:undefined,
           transferReference:paymentMethod==='bank_transfer'?(receiptNumber.trim()||transferReference||undefined):undefined
-        });
+        };
+        if(action==='save'&&!draft.relatedDocId&&!draft.paymentPurpose)
+          await queueSettlementVoucher(draft,'payment');
+        else postedVoucher=await createSupplierPaymentAtomic(draft);
       }else if(paymentTarget==='customer'&&selectedCustomer){
-        postedVoucher=await createCounterpartyPaymentAtomic({
+        const draft:Omit<PaymentVoucher,'id'|'voucherNumber'>={
           date:voucherDate,type:'payment',partyType:'customer',
           ...(isCashCustomerParty(selectedCustomer)?{paymentPurpose:'refund_existing_credit' as const}:{}),
           partyId:selectedCustomer.id,partyName:selectedCustomer.name,
@@ -375,7 +378,10 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
           description:description.trim()||'صرف للعميل '+selectedCustomer.name,
           paymentNotes:paymentNote.trim()||undefined,receiptNumber:receiptNumber.trim()||undefined,
           transferReference:paymentMethod==='bank_transfer'?(receiptNumber.trim()||transferReference||undefined):undefined
-        });
+        };
+        if(action==='save'&&!draft.relatedDocId&&!draft.paymentPurpose)
+          await queueSettlementVoucher(draft,'payment');
+        else postedVoucher=await createCounterpartyPaymentAtomic(draft);
       }else if(paymentTarget==='employee'&&selectedEmployee){
         await addEmployeeAdvance(selectedEmployee.id,amount,voucherDate,code,
           extraNote||'سلفة موظف',true,flexibleRecovery(voucherDate));

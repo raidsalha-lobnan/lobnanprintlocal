@@ -32,7 +32,7 @@ const field='block text-[11px] text-slate-600 font-semibold mb-1';
 export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
  isOpen,onClose,defaultParty,defaultSubCustomerName='',defaultAmount=0,editingVoucher=null,onSwitchVoucherType,quickTelegram=false
 })=>{
- const {parties,employees,treasuries,currencies,settings,createReceiptVoucherAtomic,
+ const {parties,employees,treasuries,currencies,settings,queueSettlementVoucher,createReceiptVoucherAtomic,
   amendReceiptVoucher,setSelectedVoucherForPrint,
   invoices,vouchers,journalEntries,purchases,purchaseReturns,salesReturns,
   printOrders,debtClearings,setActiveTab}=useAccounting();
@@ -285,7 +285,8 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
     });
     if(!result.success)throw Error(result.message||'تعذّر تعديل سند القبض.');
    }else{
-    confirmed=await createReceiptVoucherAtomic(newVoucher);
+    if(action==='save')await queueSettlementVoucher(newVoucher,'receipt');
+    else confirmed=await createReceiptVoucherAtomic(newVoucher);
    }
   }catch(cause){
    // This catch covers ONLY the database confirmation path. An operation
@@ -296,8 +297,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
    quickInFlight.current=false;
    setSaving(false);
   }
-  // A successful atomic return proves the voucher and its linked records
-  // were committed. Printing, sounds and closing are non-accounting actions.
+  // Only an approved voucher may be printed. Local saves have no serial yet.
   try{
    if(confirmed){
     setSavedVoucher(confirmed);

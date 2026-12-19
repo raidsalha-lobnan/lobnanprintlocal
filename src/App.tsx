@@ -232,6 +232,17 @@ const MainLayout: React.FC = () => {
     };
   }, [setActiveTab]);
 
+  const [voucherQueued,setVoucherQueued]=React.useState(false);
+  React.useEffect(()=>{
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const show=()=>{
+      clearTimeout(timer);
+      setVoucherQueued(true);
+      timer=setTimeout(()=>setVoucherQueued(false),5000);
+    };
+    window.addEventListener('accounting_voucher_queued',show);
+    return ()=>{clearTimeout(timer);window.removeEventListener('accounting_voucher_queued',show);};
+  },[]);
   const [localWriteCount,setLocalWriteCount]=React.useState(0);
   const outstandingLocalWrites=React.useRef(new Set<string>());
   const [localSaveFailure,setLocalSaveFailure]=React.useState<{
@@ -832,6 +843,9 @@ const MainLayout: React.FC = () => {
       </main>
 
       {/* System notifications live below the workspace, never over navigation. */}
+      {voucherQueued&&!isPrintModalActive&&<div role="status" className="print:hidden pointer-events-none fixed bottom-12 inset-x-0 z-[9999] text-center">
+        <span className="rounded bg-slate-900 px-3 py-2 text-sm text-white">حُفظ طلب السند على الجهاز. يصدر رقمه وتُحدَّث الأرصدة بعد اعتماد السيرفر. لا تُعد إدخاله.</span>
+      </div>}
       {!isPrintModalActive && (localWriteCount>0 || syncCoordinatorState.pending>0 ||
         syncCoordinatorState.conflict>0 || (syncCoordinatorState.archived||0)>0 ||
         localSaveFailure || !unifiedRepository || availableBuildVersion) && (
