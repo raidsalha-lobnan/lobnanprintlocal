@@ -49,7 +49,8 @@ export async function matchingLocalDirectory(db:LocalSyncDb,user:SystemUser|null
     role.value.permissions&&sameAccess(user,person.value as unknown as SystemUser));
 }
 function openLocalDatabase(source:ReturnType<typeof getActiveDataSourceProfile>){
-  return new LocalSyncDb(source.workspace,source.localNamespace);
+  const workspaceId=source.workspace;
+  return new LocalSyncDb(workspaceId,source.localNamespace);
 }
 export async function verifyLocalLoginCache(user:SystemUser){
   const source=getActiveDataSourceProfile();
