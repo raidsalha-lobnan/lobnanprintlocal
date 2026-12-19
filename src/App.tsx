@@ -1,6 +1,6 @@
 import {useCashierExitFocus} from './utils/useCashierExitFocus';
 import {LocalServerSetup} from './components/LocalServerSetup';
-import {secureLoginEnabled,getCurrentSessionProfile} from './services/secureAuth';
+import {secureLoginEnabled,getCurrentSessionProfile,sessionInvalidated,clearSession} from './services/secureAuth';
 import { ManualInvoiceView } from './components/ManualInvoiceView';
 import React, { useEffect } from 'react';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -970,6 +970,25 @@ export default function App() {
     secureLoginEnabled() ? getCurrentSessionProfile()?.id ?? null : null
   );
 
+  React.useEffect(()=>{
+    if(!secureLoginEnabled()||!localUserId)return;
+    const lock=()=>{
+      if(getCurrentSessionProfile()?.id===localUserId)return;
+      clearSession();
+      setLocalUserId(null);
+    };
+    window.addEventListener(sessionInvalidated,lock);
+    window.addEventListener('focus',lock);
+    document.addEventListener('visibilitychange',lock);
+    const timer=setInterval(lock,1000);
+    lock();
+    return ()=>{
+      clearInterval(timer);
+      window.removeEventListener(sessionInvalidated,lock);
+      window.removeEventListener('focus',lock);
+      document.removeEventListener('visibilitychange',lock);
+    };
+  },[localUserId]);
   const isAuth = !!localUserId;
 
   if (!isAuth) {

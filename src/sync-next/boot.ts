@@ -1,7 +1,8 @@
 import {registerLocalRepositoryWriter} from '../services/localRepositoryWrites';
-import {createCanonicalDataRuntime} from '../data/dataRuntime';
+import {createCanonicalDataRuntime,matchingLocalDirectory} from '../data/dataRuntime';
 import type {EntityName,JsonObject} from './types';
-import {secureLoginEnabled,getCurrentSessionActorId} from '../services/secureAuth';
+import type {SystemUser} from '../types';
+import {secureLoginEnabled,getCurrentSessionActorId,getCurrentSessionToken,getCurrentSessionProfile,invalidateSession,sameAccess,waitForLoginCheck} from '../services/secureAuth';
 
 /** New database is intentionally isolated from historical old cloud IndexedDB queues. */
 export async function createUnifiedDataLayer(workspaceId:string){
@@ -41,6 +42,7 @@ export async function createUnifiedDataLayer(workspaceId:string){
     return true;
   });
   let stopped=false;
+  let disposeVerification=()=>{};
   try {
     let status=await local.bootstrapStatus();
     // A historic browser can retain thousands of SQL-proven records, a
@@ -99,9 +101,19 @@ export async function createUnifiedDataLayer(workspaceId:string){
     if(secureLoginEnabled()&&!actorId)throw new Error('SESSION_LOGIN_REQUIRED');
     const syncDirectory=async()=>{
       if(!secureLoginEnabled()||!actorId||stopped)return;
+      await waitForLoginCheck();
+      const token=getCurrentSessionToken();
+      if(stopped||!token||actorId!==getCurrentSessionActorId())throw Error('SESSION_LOGIN_REQUIRED');
       const directory=await remote.fetchAuthorizedDirectory();
-      if(stopped||actorId!==getCurrentSessionActorId())
+      if(stopped||actorId!==getCurrentSessionActorId()||token!==getCurrentSessionToken())
         throw new Error('SESSION_CHANGED_DURING_DIRECTORY_REFRESH');
+      const profile=getCurrentSessionProfile();
+      const person=directory.records.find(r=>r.entity==='users'&&r.id===actorId)?.value;
+      const role=directory.records.find(r=>r.entity==='roles'&&r.id===profile?.roleId)?.value;
+      if(!profile||!role?.permissions||!sameAccess(profile,person as unknown as SystemUser)){
+        invalidateSession(token);
+        throw Error('SESSION_ACCESS_CHANGED');
+      }
       await local.refreshAuthorizedDirectory(directory.records,getCurrentSessionActorId());
       try{sessionStorage.setItem(directoryKey,actorId)}catch{ /* optional session hint */ }
     };
@@ -111,19 +123,44 @@ export async function createUnifiedDataLayer(workspaceId:string){
     // SessionStorage is NOT identity evidence. The durable, dual-actor
     // SQL-proven IDB proof also works after the browser fully reopens offline.
     const verifiedCachedActor=status==='initialized'&&!!actorId&&
-      await local.canOpenVerifiedOfflineCache(actorId);
+      await local.canOpenVerifiedOfflineCache(actorId)&&
+      await matchingLocalDirectory(local,getCurrentSessionProfile());
     if(secureLoginEnabled() && !verifiedCachedActor){
       // A new device or another actor MUST revalidate its access online.
       // Never reveal a different user's cached financial/HR directory when
       // the gateway cannot be reached.
       await syncDirectory();
     }
-    if(!stopped&&actorId===getCurrentSessionActorId())await coordinator.start();
-    if(verifiedCachedActor){
-      // Reconnect/role refresh runs asynchronously. Failed network requests
-      // never invalidate the local outbox, block the cashier, or clear a draft.
-      void syncDirectory().catch(error=>
-        console.warn('Authenticated directory refresh postponed; local POS ready',error));
+    if(!verifiedCachedActor){
+      if(!stopped&&actorId===getCurrentSessionActorId())await coordinator.start();
+    }else{
+      // A local unlock can accept durable writes immediately. Keep the
+      // outbox paused until the server verifies the same active user and role.
+      let busy=false,started=false;
+      let retry:ReturnType<typeof setTimeout>|undefined;
+      const count=()=>{if(!started)void coordinator.refreshCounts().catch(()=>{});};
+      const unsubscribe=local.subscribe(count);
+      count();
+      const verify=()=>{
+        if(stopped||busy||actorId!==getCurrentSessionActorId())return;
+        clearTimeout(retry);
+        if(typeof navigator!=='undefined'&&navigator.onLine===false)return;
+        busy=true;
+        void syncDirectory().then(async()=>{
+          if(stopped||actorId!==getCurrentSessionActorId()||!getCurrentSessionProfile())return;
+          if(!started){await coordinator.start();started=true;unsubscribe();}
+          else coordinator.requestSync();
+        }).catch(()=>{
+          if(!stopped&&actorId===getCurrentSessionActorId())retry=setTimeout(verify,20000);
+        }).finally(()=>{busy=false;});
+      };
+      if(typeof window!=='undefined')window.addEventListener('online',verify);
+      disposeVerification=()=>{
+        unsubscribe();
+        clearTimeout(retry);
+        if(typeof window!=='undefined')window.removeEventListener('online',verify);
+      };
+      verify();
     }
   }catch(error){
     unregister();
@@ -139,6 +176,7 @@ export async function createUnifiedDataLayer(workspaceId:string){
   }
   return {repository,commandBus,operations,coordinator,local,remote,stop:()=>{
     stopped=true;
+    disposeVerification();
     unregister();
     coordinator.stop();
     void local.close().catch(closeError => {
