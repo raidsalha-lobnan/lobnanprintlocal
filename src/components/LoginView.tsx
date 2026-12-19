@@ -6,7 +6,7 @@ import { DesktopUpdateStatus } from './DesktopUpdateStatus';
 import { DesktopLoginTitleBar, isNativeWindow } from './DesktopWindowControls';
 import { AlertCircle, KeyRound, Lock, LogIn, Mail, RefreshCw, WifiOff } from 'lucide-react';
 import type { SystemUser } from '../types';
-import {loginOnline,loginOffline,secureLoginEnabled,isOfflineLoginTransportFailure} from '../services/secureAuth';
+import {loginLocalFirst,secureLoginEnabled,getCurrentSessionProfile,waitForLoginCheck} from '../services/secureAuth';
 import {
   cacheSavedUsers,
   fetchUsersFromLocalServer,
@@ -71,8 +71,10 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
     return () => { active = false; };
   }, []);
 
+  const authenticating=React.useRef(false);
   const authenticate = async (identifier: string, password: string, shouldRemember: boolean) => {
-    if (loading) return;
+    if (loading||authenticating.current) return;
+    authenticating.current=true;
     setError('');
     setLoading(true);
     const saveIfRequested = async () => {
@@ -82,17 +84,8 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
     };
     try {
       if(secureLoginEnabled()){
-        let matched:SystemUser;
-        try {
-          if(navigator.onLine===false){matched=await loginOffline(identifier,password);setDirectoryNotice("تم فتح الحساب أوفلاين باستخدام بيانات الدخول المحلية.");}
-          else matched=await loginOnline(identifier,password);
-        }catch(onlineErr){
-          // Only network unavailability qualifies for offline credential unlock.
-          // Invalid remote passwords and server-side rejections MUST NOT fall back.
-          if(!isOfflineLoginTransportFailure(onlineErr))throw onlineErr;
-          matched=await loginOffline(identifier,password);
-          setDirectoryNotice('تم فتح الحساب أوفلاين باستخدام بيانات دخول سبق التحقق منها. العمليات محفوظة محليًا حتى إعادة المزامنة.');
-        }
+        const matched=await loginLocalFirst(identifier,password);
+        if(getCurrentSessionProfile()?.id!==matched.id)throw Error('SESSION_LOGIN_REQUIRED');
         // Do not replace the entire saved user directory with the one
         // person who just authenticated. The PostgreSQL directory is
         // reconciled separately after login using actual server permissions.
@@ -103,7 +96,9 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
         localStorage.setItem('alnoor_press_accounting_v1_logged_in_user_id',matched.id);
         localStorage.setItem('alnoor_press_accounting_v1_current_user',JSON.stringify(safeUser));
         localStorage.setItem('alnoor_press_accounting_v1_session_admin','false');
-        await saveIfRequested();
+        if(shouldRemember)void waitForLoginCheck().then(()=>{
+          if(getCurrentSessionProfile()?.id===matched.id)return saveIfRequested();
+        });
         if(onLocalLogin)onLocalLogin(matched.id);else window.location.reload();
         return;
       }
@@ -136,7 +131,9 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
       console.warn('PostgreSQL user directory unavailable', err);
       const message = err instanceof Error ? err.message : '';
       setError(
-        message === 'BAD_USERNAME_OR_PASSWORD'
+        message === 'SESSION_LOGIN_REQUIRED'
+          ? 'انتهت الجلسة أو تغيّرت صلاحيات الحساب. سجّل الدخول مجددًا عند توفر الاتصال.'
+          : message === 'BAD_USERNAME_OR_PASSWORD'
           ? 'اسم المستخدم أو كلمة المرور غير صحيحة.'
           : message === 'AUTH_RATE_LIMIT'
           ? 'محاولات كثيرة لتسجيل الدخول. حاول بعد 15 دقيقة.'
@@ -158,6 +155,7 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
       );
     } finally {
       setLoading(false);
+      authenticating.current=false;
     }
   };
 

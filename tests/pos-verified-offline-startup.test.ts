@@ -12,7 +12,8 @@ test('existing authorized offline cache becomes writable before any remote direc
  const start=boot.indexOf('const verifiedCachedActor=');
  const verifyGate=boot.indexOf('if(secureLoginEnabled() && !verifiedCachedActor)',start);
  const coordinator=boot.indexOf('await coordinator.start()',verifyGate);
- const asyncRefresh=boot.indexOf('void syncDirectory().catch(',coordinator);
+ const asyncRefresh=boot.indexOf('void syncDirectory().then(',coordinator);
+ assert.match(boot.slice(asyncRefresh),/if\(!started\)\{await coordinator\.start\(\)/);
  assert.ok(start>=0&&verifyGate>start&&coordinator>verifyGate&&asyncRefresh>coordinator,
   'after validating the SAME actor, the cashier must start from IDB without awaiting network directory');
  assert.match(boot,/await local\.canOpenVerifiedOfflineCache\(actorId\)/);

@@ -22,7 +22,7 @@ import { onlineInvoicePostingService } from '../services/onlineInvoicePostingSer
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { createUnifiedDataLayer } from '../sync-next/boot';
 import {repositoryStartupNeedsManualAction,repositoryStartupRetryDelay} from '../sync-next/repositoryStartupRetry';
-import { secureLoginEnabled,getCurrentSessionActorId,getCurrentSessionProfile } from '../services/secureAuth';
+import { clearSession,secureLoginEnabled,getCurrentSessionActorId,getCurrentSessionProfile,sameAccess,invalidateSession,getCurrentSessionToken } from '../services/secureAuth';
 import {getBinaryAttachment,deleteBinaryAttachment,listBinaryAttachmentIds} from '../utils/fileStorage';
 import {cleanServerAcknowledgedOriginals} from '../services/attachmentLocalAckCleanup';
 import {patchInvoiceAttachment,type AttachmentPatch} from '../services/attachmentMetadataPatch';
@@ -1368,6 +1368,16 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             // is meaningful: do not display an old localStorage list as cloud truth.
             const canonical = (await repo.getLocalDb().bootstrapStatus()) === 'initialized';
             if (unmounted) return;
+            if(secureLoginEnabled()&&canonical&&(grouped.users||grouped.roles)){
+              const profile=getCurrentSessionProfile();
+              if(!profile)return;
+              if((grouped.users&&!sameAccess(profile,grouped.users.find(row=>row.id===profile.id)))||
+                 (grouped.roles&&!grouped.roles.some(row=>row.id===profile.roleId&&row.permissions))){
+                invalidateSession(getCurrentSessionToken());
+                return;
+              }
+            }
+            if (Array.isArray(grouped.roles) && (canonical || grouped.roles.length > 0)) setRoles(prev => unchanged(prev, grouped.roles) ? prev : grouped.roles);
             // A transient empty IndexedDB read is not proof that PostgreSQL has
             // deleted every invoice. Never make an already displayed ledger
             // disappear merely because one local projection was empty.
@@ -1414,7 +1424,6 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                 setEmployees(prev=>unchanged(prev,decision.employees)?prev:decision.employees);
               }
             }
-            if (Array.isArray(grouped.roles) && (canonical || grouped.roles.length > 0)) setRoles(prev => unchanged(prev, grouped.roles) ? prev : grouped.roles);
             if (Array.isArray(grouped.users) && (canonical || grouped.users.length > 0)) setUsers(prev => unchanged(prev, grouped.users) ? prev : grouped.users);
             if (Array.isArray(grouped.expenses) && (canonical || grouped.expenses.length > 0)) setExpenses(prev => unchanged(prev, grouped.expenses) ? prev : grouped.expenses);
             if (Array.isArray(grouped.purchaseReturns) && (canonical || grouped.purchaseReturns.length > 0)) setPurchaseReturns(prev => unchanged(prev, grouped.purchaseReturns) ? prev : grouped.purchaseReturns);
@@ -2092,6 +2101,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
   // Granular Roles & System Users State
   const [roles, setRoles] = useState<Role[]>(() => {
+    if(secureLoginEnabled())return [];
     const loaded = safeLoadArray(`${STORAGE_KEY}_roles`, DEFAULT_ROLES);
     // Ensure system roles reflect latest security definitions while keeping custom roles
     return DEFAULT_ROLES.map(defRole => {
@@ -2102,6 +2112,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   });
 
   const [users, setUsers] = useState<SystemUser[]>(() => {
+    if(secureLoginEnabled())return [];
     return safeLoadArray(`${STORAGE_KEY}_users`, DEFAULT_SYSTEM_USERS);
   });
 
@@ -10593,7 +10604,11 @@ return (
         stats
       }}
     >
-      {children}
+      {secureLoginEnabled()&&(!unifiedRepository||!roles.some(role=>role.id===currentUser.roleId))
+        ? <div role="status" dir="rtl" className="p-5 text-center">
+            {syncCoordinatorState.lastError?'تعذّر فتح بيانات الحساب بأمان. تحقق من الاتصال أو أعد تسجيل الدخول.':'جارٍ فتح بيانات الحساب وصلاحياته…'}
+            <button className="mx-2 underline" onClick={()=>{clearSession();window.location.reload();}}>العودة لتسجيل الدخول</button>
+          </div> : children}
     </AccountingContext.Provider>
   );
 };

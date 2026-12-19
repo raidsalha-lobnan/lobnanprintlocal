@@ -5,7 +5,7 @@ import type {SyncTransport} from './coordinator';
 import type {ManualJournalLedgerReadinessReport} from './manualJournalLedgerReadiness';
 import type {SubledgerAuditCountReport} from './subledgerAuditCounts';
 import type {SettingsReceiptProof,VerifiedSettingsReceipt} from './settingsPatch';
-import {secureLoginEnabled,getCurrentSessionToken,authHeaders} from '../services/secureAuth';
+import {secureLoginEnabled,getCurrentSessionActorId,getCurrentSessionToken,authHeaders,invalidateSession,waitForLoginCheck} from '../services/secureAuth';
 import {fetchWithSyncDeadline,deadlineForSyncPath} from './requestDeadline';
 import {isSyncTrafficMeasurementActive,recordSyncTraffic} from './syncTrafficMeter';
 import {headPollDelayMs} from './headPollBudget';
@@ -50,12 +50,21 @@ export class LocalHttpSyncTransport implements SyncTransport {
         downloadedJsonBytes,
         ...(hasBodyLength?{reportedHttpBodyBytes:size,gzipEncoded:isGzip}:{})});
     };
+    const initialActor=secureLoginEnabled()?getCurrentSessionActorId():'';
+    if(secureLoginEnabled())await waitForLoginCheck();
+    if(secureLoginEnabled()&&initialActor!==getCurrentSessionActorId())throw Error('SESSION_LOGIN_REQUIRED');
+    const sentToken=secureLoginEnabled()?getCurrentSessionToken():this.token;
     let response:Response;
     try{
       response=await fetchWithSyncDeadline(`${this.url}/api/v1/${path}`,{
-        ...options, headers:{...authHeaders(this.url,secureLoginEnabled()?getCurrentSessionToken():this.token),'Content-Type':'application/json',...options.headers},cache:'no-store'
+        ...options, headers:{...authHeaders(this.url,sentToken),'Content-Type':'application/json',...options.headers},cache:'no-store'
       },deadlineForSyncPath(path));
     }catch(error){measure(0);throw error;}
+    if(secureLoginEnabled()&&(response.status===401||
+       (response.status===403&&path.startsWith('auth/directory?')))){
+      invalidateSession(sentToken);
+      throw Error('SESSION_LOGIN_REQUIRED');
+    }
     // A tunnel/proxy can return HTML instead of JSON for HTTP 413.
     // Preserve that exact status so push() can choose chunked transport
     // rather than mislabeling the error as INVALID_SERVER_REPLY.

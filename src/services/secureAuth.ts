@@ -80,7 +80,7 @@ function storeSession(token:string,expiresInSeconds:number) {
 async function makeAesKey(password:string,salt:Uint8Array){
   const imported=await crypto.subtle.importKey('raw',new TextEncoder().encode(password),
     'PBKDF2',false,['deriveKey']);
-  return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:250000,hash:'SHA-256'},
+  return crypto.subtle.deriveKey({name:'PBKDF2',salt:new Uint8Array(salt),iterations:250000,hash:'SHA-256'},
     imported,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
 }
 async function cacheOfflineLogin(password:string,user:SystemUser,token:string,expiresInSeconds:number){
@@ -88,14 +88,19 @@ async function cacheOfflineLogin(password:string,user:SystemUser,token:string,ex
   const salt=crypto.getRandomValues(new Uint8Array(16));
   const iv=crypto.getRandomValues(new Uint8Array(12));
   const key=await makeAesKey(password,salt);
-  const expiresAt=Date.now()+Math.min(LOCAL_CREDENTIAL_MAX_AGE,expiresInSeconds*1000);
-  const body=JSON.stringify({user,token,expiresAt});
+  if(getCurrentSessionToken()!==token)return;
+  const expiresAt=Math.min(Number(sessionStorage.getItem(TOKEN_EXPIRY_KEY)),Date.now()+Math.min(LOCAL_CREDENTIAL_MAX_AGE,expiresInSeconds*1000));
+  const {password:_password,...safeUser}=user;
+  const body=JSON.stringify({user:safeUser,token,expiresAt});
   const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,
     new TextEncoder().encode(body));
   const serialized=JSON.stringify({salt:encode(salt),iv:encode(iv),data:encode(encrypted),lastVerified:Date.now()});
-  for(const identity of new Set([user.username,user.email].filter(Boolean).map(x=>normalizeIdentity(String(x)))))await writeOfflineEnvelope(identity,serialized);
+  for(const identity of new Set([user.username,user.email].filter(Boolean).map(x=>normalizeIdentity(String(x))))){
+    if(getCurrentSessionToken()!==token)return;
+    await writeOfflineEnvelope(identity,serialized);
+  }
 }
-export async function loginOnline(identifier:string,password:string):Promise<SystemUser>{
+export async function loginOnline(identifier:string,password:string,expected?:{user:SystemUser;generation:number}):Promise<SystemUser>{
   const base=publicSyncApiUrl();
   const response=await fetchWithSyncDeadline(base+'/api/v1/auth/login',{
     method:'POST',
@@ -111,10 +116,18 @@ export async function loginOnline(identifier:string,password:string):Promise<Sys
   const payload=await response.json();
   if(!payload?.user?.id||typeof payload.token!=='string')throw Error('INVALID_AUTH_REPLY');
   const user=payload.user as SystemUser;
+  if(user.status!=='active'||typeof user.id!=='string'||typeof user.roleId!=='string'||!user.roleId||
+     typeof user.fullName!=='string'||(user.allowedBranchIds!==undefined&&!Array.isArray(user.allowedBranchIds)))
+    throw Error('INVALID_AUTH_REPLY');
+  if(expected){
+    if(expected.generation!==generation||!getCurrentSessionToken())throw Error('SESSION_SUPERSEDED');
+    if(!sameAccess(expected.user,user))throw Error('SESSION_ACCESS_CHANGED');
+  }else{generation++;recheck=undefined;}
   const expires=Number(payload.expiresInSeconds||0);
   storeSession(payload.token,expires);
   sessionStorage.setItem(SESSION_ACTOR_KEY,user.id);
   bindCurrentSessionProfile(user);
+  try{localStorage.removeItem(blockKey(user.id));}catch{}
   // Offline unlock is available only AFTER this successful server login.
   // The opaque server token is encrypted at rest using this device's password.
   try{await cacheOfflineLogin(password,user,payload.token,expires);}
@@ -148,21 +161,78 @@ export async function loginOffline(identifier:string,password:string):Promise<Sy
   const identities=[user.username,user.email].filter(Boolean).map(x=>String(x).trim().toLowerCase());
   if(user.status!=='active'||!identities.includes(identifier.trim().toLowerCase()))
     throw Error('BAD_USERNAME_OR_PASSWORD');
-  if(Date.now()>=payload.expiresAt)throw Error('OFFLINE_LOGIN_EXPIRED');
+  if(!user.id||!user.roleId||typeof user.fullName!=='string'||typeof payload.token!=='string'||
+     !Number.isFinite(payload.expiresAt)||payload.expiresAt<=Date.now()||
+     cached.lastVerified>Date.now()||localStorage.getItem(blockKey(user.id)))
+    throw Error('OFFLINE_LOGIN_EXPIRED');
   const seconds=Math.floor((payload.expiresAt-Date.now())/1000);
   if(seconds<=0||!payload.token)throw Error("OFFLINE_LOGIN_EXPIRED");
   if(seconds>0 && payload.token){
+    generation++;
     storeSession(payload.token,seconds);
     sessionStorage.setItem(SESSION_ACTOR_KEY,user.id);
     bindCurrentSessionProfile(user);
   }
-  // Migrate a successfully decrypted legacy cache without extending its lifetime.
-  try{for(const identity of identities)await writeOfflineEnvelope(identity,serialized);}catch(error){console.warn('OFFLINE_CACHE_MIGRATION_FAILED',error);}
+  // Do not rewrite the encrypted cache on unlock or extend its expiry.
   return user;
 }
 export function clearSession(){
   sessionStorage.removeItem(SESSION_ACTOR_KEY);
+  generation++;
+  recheck=undefined;
   sessionStorage.removeItem(SESSION_PROFILE_KEY);
   sessionStorage.removeItem(AUTH_TOKEN_KEY);
   sessionStorage.removeItem(TOKEN_EXPIRY_KEY);
+}
+
+let generation=0;
+let recheck:Promise<void>|undefined;
+const blockKey=(id:string)=>'lobnan_offline_denied_v1_'+id;
+export const sessionInvalidated='lobnan-session-invalidated';
+export function sameAccess(a:SystemUser,b:SystemUser):boolean{
+  if(!a||!b||a.status!=='active'||b.status!=='active')return false;
+  const fields=(u:SystemUser)=>[u.id,u.username,u.email,u.roleId,u.companyId,u.employeeId,
+    u.defaultBranchId,[...(u.allowedBranchIds||[])].sort(),u.allowedPriceTier,u.defaultPriceTier,
+    u.shareDriveAttachments,Object.entries(u.customPermissions||{}).sort(([x],[y])=>x.localeCompare(y))];
+  return JSON.stringify(fields(a))===JSON.stringify(fields(b));
+}
+export function invalidateSession(token:string){
+  if(!token||token!==sessionStorage.getItem(AUTH_TOKEN_KEY))return;
+  const user=getCurrentSessionProfile();
+  if(user){
+    try{localStorage.setItem(blockKey(user.id),'1');}catch{}
+    // Also invalidate the native cache across a renderer profile reset.
+    for(const alias of [user.username,user.email]){
+      if(alias)void writeOfflineEnvelope(alias,'{"revoked":true}').catch(()=>{});
+    }
+  }
+  clearSession();
+  if(typeof window!=='undefined')window.dispatchEvent(new Event(sessionInvalidated));
+}
+export function waitForLoginCheck(){return recheck??Promise.resolve();}
+export async function loginLocalFirst(identifier:string,password:string,
+  verifiedCache:(user:SystemUser)=>Promise<boolean> = async user=>{
+    const {verifyLocalLoginCache}=await import('../data/dataRuntime');
+    return verifyLocalLoginCache(user);
+  }):Promise<SystemUser>{
+  let user:SystemUser;
+  try{
+    user=await loginOffline(identifier,password);
+    if(!(await verifiedCache(user))||!getCurrentSessionProfile())throw Error('OFFLINE_CACHE_INVALID');
+  }catch(error){
+    clearSession();
+    if(typeof navigator!=='undefined'&&navigator.onLine===false)throw error;
+    // Only a fresh successful server login can enroll a device or renew an expired session.
+    return loginOnline(identifier,password);
+  }
+  if(typeof navigator==='undefined'||navigator.onLine!==false){
+    // A deliberate logout can invalidate the old bearer. Renew from this
+    // submission only. Never retain the password for an automatic retry.
+    const started=generation;
+    recheck=loginOnline(identifier,password,{user,generation:started}).then(()=>{},error=>{
+      if(started!==generation||isOfflineLoginTransportFailure(error))return;
+      invalidateSession(getCurrentSessionToken());
+    });
+  }
+  return user;
 }
