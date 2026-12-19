@@ -6,7 +6,6 @@ import { DesktopUpdateStatus } from './DesktopUpdateStatus';
 import { DesktopLoginTitleBar, isNativeWindow } from './DesktopWindowControls';
 import { AlertCircle, KeyRound, Lock, LogIn, Mail, RefreshCw, WifiOff } from 'lucide-react';
 import type { SystemUser } from '../types';
-import {verifyLocalLoginCache} from '../data/dataRuntime';
 import {loginLocalFirst,secureLoginEnabled,getCurrentSessionProfile,waitForLoginCheck} from '../services/secureAuth';
 import {
   cacheSavedUsers,
@@ -85,7 +84,7 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
     };
     try {
       if(secureLoginEnabled()){
-        const matched=await loginLocalFirst(identifier,password,verifyLocalLoginCache);
+        const matched=await loginLocalFirst(identifier,password);
         if(getCurrentSessionProfile()?.id!==matched.id)throw Error('SESSION_LOGIN_REQUIRED');
         // Do not replace the entire saved user directory with the one
         // person who just authenticated. The PostgreSQL directory is

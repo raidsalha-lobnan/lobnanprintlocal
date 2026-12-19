@@ -177,9 +177,9 @@ export async function loginOffline(identifier:string,password:string):Promise<Sy
   return user;
 }
 export function clearSession(){
+  sessionStorage.removeItem(SESSION_ACTOR_KEY);
   generation++;
   recheck=undefined;
-  sessionStorage.removeItem(SESSION_ACTOR_KEY);
   sessionStorage.removeItem(SESSION_PROFILE_KEY);
   sessionStorage.removeItem(AUTH_TOKEN_KEY);
   sessionStorage.removeItem(TOKEN_EXPIRY_KEY);
@@ -211,7 +211,10 @@ export function invalidateSession(token:string){
 }
 export function waitForLoginCheck(){return recheck??Promise.resolve();}
 export async function loginLocalFirst(identifier:string,password:string,
-  verifiedCache:(user:SystemUser)=>Promise<boolean>):Promise<SystemUser>{
+  verifiedCache:(user:SystemUser)=>Promise<boolean> = async user=>{
+    const {verifyLocalLoginCache}=await import('../data/dataRuntime');
+    return verifyLocalLoginCache(user);
+  }):Promise<SystemUser>{
   let user:SystemUser;
   try{
     user=await loginOffline(identifier,password);

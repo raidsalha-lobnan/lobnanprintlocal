@@ -21,7 +21,7 @@ import {getCurrentSessionActorId,sameAccess,secureLoginEnabled} from '../service
 export function createCanonicalDataRuntime(workspaceId:string){
   const source=getActiveDataSourceProfile();
   if(source.workspace!==workspaceId)throw new Error('WORKSPACE_MISMATCH');
-  const local=takePrepared(workspaceId)??new LocalSyncDb(workspaceId,source.localNamespace);
+  const local=takePrepared(workspaceId)??openLocalDatabase(source);
   const remote=new LocalHttpSyncTransport(source.url,source.token,workspaceId);
   const coordinator=new SyncCoordinator(local,remote,workspaceId);
   const repository=new UnifiedRepository(local,coordinator);
@@ -48,9 +48,12 @@ export async function matchingLocalDirectory(db:LocalSyncDb,user:SystemUser|null
   return !!(person&&role&&!person.pending&&!role.pending&&role.value?.id===user.roleId&&
     role.value.permissions&&sameAccess(user,person.value as unknown as SystemUser));
 }
+function openLocalDatabase(source:ReturnType<typeof getActiveDataSourceProfile>){
+  return new LocalSyncDb(source.workspace,source.localNamespace);
+}
 export async function verifyLocalLoginCache(user:SystemUser){
   const source=getActiveDataSourceProfile();
-  const db=new LocalSyncDb(source.workspace,source.localNamespace);
+  const db=openLocalDatabase(source);
   try{
     if(!(await db.canOpenVerifiedOfflineCache(user.id)))return false;
     if(!(await matchingLocalDirectory(db,user)))return false;
