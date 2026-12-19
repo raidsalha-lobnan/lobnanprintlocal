@@ -66,5 +66,10 @@ test('save validates again; local navigation does not display the checking modal
   assert.match(pos,/invoiceOpen\.phase!=='checking'&&<PosInvoiceOpenDialog/);
   assert.match(pos,/getAuthoritativeInvoiceBaseline\(id\)/);
   const context=readFileSync(new URL('../src/context/AccountingContext.tsx',import.meta.url),'utf8');
-  assert.match(context,/await verifiedPosInvoiceEditBaseline\(repo,[\s\S]*assertOpenedInvoice\(original,[\s\S]*queuePostedInvoiceRevision\(original.id,visible.version/);
+  const save=context.slice(context.indexOf('if (secureLoginEnabled() && extraOptions?.editingInvoiceId)'),context.indexOf('return {success:true,invoice:proposed}'));
+  assert.match(save,/await localPosInvoiceForEditor\(repo,extraOptions\.editingInvoiceId\)/);
+  assert.match(save,/assertOpenedInvoice\(original,version,extraOptions\.editingInvoiceSnapshot,extraOptions\.editingInvoiceVersion\);[\s\S]*await operations\.queuePostedInvoiceRevision\(original\.id,version,proposed\)/);
+  assert.doesNotMatch(save,/await (verifiedPosInvoiceEditBaseline|repo\.getAuthoritativeInvoiceBaseline)\(/);
+  const transport=readFileSync(new URL('../src/sync-next/httpTransport.ts',import.meta.url),'utf8');
+  assert.match(transport,/await this\.reviseInvoice\([\s\S]*?expectedVersion: change\.expectedVersion[\s\S]*?verifyPosEditReceipt\(/);
 });

@@ -63,7 +63,7 @@ test('receipt and customer disbursement reuse authoritative vouchers and selecte
  assert.match(paymentModal,/setPaymentTarget\(desiredTarget\)/);
  assert.match(paymentModal,/desiredTarget==='customer'\?'صرف للعميل '/);
  assert.match(paymentModal,/paymentTarget==='customer'&&selectedCustomer/);
- assert.match(paymentModal,/createCounterpartyPaymentAtomic\(\{/);
+ assert.match(paymentModal,/paymentTarget==='customer'&&selectedCustomer[\s\S]*?queueSettlementVoucher\(draft,'payment'\)[\s\S]*?else postedVoucher=await createCounterpartyPaymentAtomic\(draft\)/);
  assert.match(paymentModal,/accountCode:'1201'/);
  assert.match(receiptModal,/createReceiptVoucherAtomic/);
 });
