@@ -40,7 +40,7 @@ export function generateSqlDump(data: SqlDumpData, dialect: 'postgres' | 'mysql'
   const timestamp = new Date().toISOString();
   const header = `
 -- ==========================================================
--- قاعدة بيانات نظام المحاسبة وإدارة المطبعة والمكتبة (Al-Noor Press & Bookstore)
+-- قاعدة بيانات نظام المحاسبة وإدارة المطبعة والمكتبة (AL-AYHAM)
 -- توليد تلقائي متكامل: متوافق مع ${dialect.toUpperCase()}
 -- تاريخ الإنشاء: ${timestamp}
 -- العملة الأساسية للحسابات: الشيكل الفلسطيني (ILS / ₪)

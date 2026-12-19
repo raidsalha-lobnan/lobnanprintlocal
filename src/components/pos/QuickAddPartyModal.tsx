@@ -370,7 +370,7 @@ export const QuickAddPartyModal: React.FC<QuickAddPartyModalProps> = ({
               onChange={e => setName(e.target.value)}
               placeholder={
                 targetType === 'customer'
-                  ? 'أدخل اسم العميل الحقيقي (مثال: شركة النور، أحمد خليل)...'
+                  ? 'أدخل اسم العميل الحقيقي (مثال: شركة الأيهم، أحمد خليل)...'
                   : targetType === 'supplier'
                   ? 'أدخل اسم المورد...'
                   : 'أدخل اسم الموظف...'

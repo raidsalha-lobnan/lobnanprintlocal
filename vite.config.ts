@@ -614,7 +614,7 @@ export default defineConfig(() => {
         manifest: {
           id: '/',
           name: 'برنامج الأيهم المحاسبي',
-          short_name: 'Al-Ayham',
+          short_name: 'AL-AYHAM',
           description: 'برنامج الأيهم المحاسبي الشامل لإدارة المطابع ونقاط البيع والحسابات',
           theme_color: '#1e293b',
           background_color: '#1e293b',
