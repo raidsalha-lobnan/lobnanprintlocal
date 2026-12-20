@@ -7,11 +7,11 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {transform} from 'esbuild';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const chrome='C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+const chrome=process.env.CHROME_PATH || (process.platform==='win32'?'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe':'chromium');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'lobnan-statement-part-pages-'));
-const cssFile=fs.readdirSync(path.join(root,'dist','assets')).find(name=>name.endsWith('.css'));
-if(!cssFile)throw Error('BUILD_CSS_FIRST');
-const css=fs.readFileSync(path.join(root,'dist','assets',cssFile),'utf8');
+const cssFiles=fs.readdirSync(path.join(root,'dist','assets')).filter(name=>name.endsWith('.css'));
+if(!cssFiles.length)throw Error('BUILD_CSS_FIRST');
+const css=cssFiles.map(file=>fs.readFileSync(path.join(root,'dist','assets',file),'utf8')).join('\n');
 const raw=fs.readFileSync(path.join(root,'src','utils','paginatePartyStatementPrint.ts'),'utf8');
 const paginator=(await transform(raw,{loader:'ts',format:'iife',globalName:'PrintPager'})).code;
 function header(type,seq,amount){
@@ -62,6 +62,7 @@ const specs=[
  {name:'supplier-invoice-part',intro:218,n:4,note:true,type:'purchase'},
  {name:'no-first-item-room',intro:245,n:4,prefix:true},
  {name:'invoice-fits-whole',intro:50,n:4},
+ {name:'full-last-invoice-before-closing',intro:185,n:2,prefix:true},
  {name:'long-invoice-42',intro:20,n:42},
  {name:'receipt-not-split',intro:15,n:0,type:'receipt'},
  // A nearly full page followed by totals and stamp should not repeat the
@@ -99,7 +100,7 @@ try{
    'tableBodyRows:p.querySelectorAll(".statement-page-table-wrap > table.report-table > tbody tr").length,',
    'closing:p.querySelectorAll("[data-report-closing=true]").length,',
    'contentHeight:p.querySelector(".statement-printed-content").getBoundingClientRect().height,',
-    'maxHeight:(297-(p.classList.contains("statement-first-page")?0:8)-16)*96/25.4}));',
+    'maxHeight:p.getBoundingClientRect().height-parseFloat(getComputedStyle(p).paddingTop)-parseFloat(getComputedStyle(p).paddingBottom)}));',
     'const out=document.createElement("pre");out.id="METRICS";out.textContent=JSON.stringify({count,details,',
     'noLostRows:JSON.stringify(itemIds)===JSON.stringify(original),',
     'allGroupsOnce:root.querySelectorAll("tr[data-statement-transaction]").length===(specPrefix?2:1),',
@@ -131,6 +132,8 @@ try{
     throw Error('MISSING_FIRST_PAGE_ITEM');
   if(spec.name==='no-first-item-room'&&!(m.details[0]?.items.length===0&&m.details[1]?.items.length===4))
     throw Error('SHOULD_MOVE_WHOLE_INVOICE');
+  if(spec.name==='full-last-invoice-before-closing'&&!(m.count>=2&&m.details[0].items.length===2&&m.details[0].movingRows===2&&m.details.at(-1).tableHeader===0))
+    throw Error('CLOSING_MUST_NOT_EVICT_FITTING_INVOICE');
   if(spec.name==='invoice-fits-whole'&&m.count!==1)
     throw Error('NEEDLESS_PAGE_SPLIT');
   if(spec.name==='long-invoice-42'&&!(m.count>1))
