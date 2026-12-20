@@ -278,7 +278,7 @@ export class LocalHttpSyncTransport implements SyncTransport {
       if (receipt.commandId !== cmd.id || !row?.value || !(row.version >= change.expectedVersion) ||
           verifyPosEditReceipt(row.value as unknown as Invoice, change.id,
             proposed.items.map(item => ({...item, inventoryItemId: item.itemId})),
-            proposed.notes || '', proposed.paymentNotes || '', proposed.date)) {
+            proposed.notes || '', proposed.paymentNotes || '', proposed.date, proposed)) {
         throw new PermanentSyncError('INVOICE_REVISION_RECEIPT_MISMATCH');
       }
       return receipt;

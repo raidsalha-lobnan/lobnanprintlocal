@@ -33,3 +33,11 @@ test('ordinary posted sale is not allowed through quotation edit path',async()=>
  const f=fixture({...quote,workflowStatus:'new',isAccountingPosted:true});
  await assert.rejects(revisePostedInvoice(f.service,'lobnan_main',req,'u1',access),/QUOTATION_REQUIRES_SEPARATE_POSTING_WORKFLOW/);assert.equal(f.writes,0);
 });
+test('quotation clears omitted subcustomer ownership after JSON transport',async()=>{
+ const old={...quote,subCustomerId:'child',subCustomerName:'Musa',subCustomerPhone:'123',customCustomerText:'Musa'};
+ const f=fixture(old);
+ const result=await revisePostedInvoice(f.service,'lobnan_main',req,'u1',access);
+ assert.equal(result.changes.length,1);
+ for(const field of ['subCustomerId','subCustomerName','subCustomerPhone','customCustomerText'])
+  assert.equal(result.changes[0].value[field],undefined);
+});

@@ -10,6 +10,7 @@ export const invoiceEditSignature=(invoice:Invoice):string=>JSON.stringify([
  invoice.id,invoice.invoiceNumber,invoice.date,invoice.warehouse,invoice.branch,
  invoice.customerId,invoice.counterpartyType,invoice.counterpartyId,
  invoice.employeeId,invoice.subCustomerId,invoice.customerName,
+ invoice.subCustomerName,invoice.customCustomerText,invoice.subCustomerPhone,
  invoice.items?.map(item=>[
   (item as typeof item & {id?:string}).id,item.itemId,item.itemCode,item.itemName,item.category,
   item.quantity,item.unitPrice,item.total,item.discount,item.tax,item.taxRate,

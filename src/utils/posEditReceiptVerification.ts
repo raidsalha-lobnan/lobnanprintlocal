@@ -33,10 +33,19 @@ export function verifyPosEditReceipt(
   lines:readonly EditedPosLine[],
   invoiceNotes:string,
   paymentNotes:string,
-  invoiceDate:string
+  invoiceDate:string,
+  expectedParty?:Pick<Invoice,'customerId'|'counterpartyType'|'counterpartyId'|'subCustomerId'|'subCustomerName'|'customCustomerText'|'subCustomerPhone'>
 ):string|null{
   if(!saved||saved.id!==expectedInvoiceId)
     return 'INVOICE_ID_MISMATCH';
+  if(expectedParty){
+    if(asText(saved.customerId)!==asText(expectedParty.customerId)||
+       asText(saved.counterpartyType||'customer')!==asText(expectedParty.counterpartyType||'customer')||
+       asText(saved.counterpartyId||saved.customerId)!==asText(expectedParty.counterpartyId||expectedParty.customerId)||
+       ['subCustomerId','subCustomerName','customCustomerText','subCustomerPhone'].some(key=>
+         asText(saved[key as keyof Invoice])!==asText(expectedParty[key as keyof typeof expectedParty])))
+      return 'INVOICE_PARTY_NOT_SAVED';
+  }
   if(!Array.isArray(saved.items)||saved.items.length!==lines.length)
     return 'INVOICE_ITEM_COUNT_MISMATCH';
   if(asText(saved.notes)!==asText(invoiceNotes))

@@ -99,3 +99,49 @@ test('quantity correction posts rounded historical cost once, not current catalo
  assert.equal(cogs.lines[0].accountCode,'1301');
  assert.equal(cogs.lines[0].debit,.34);
 });
+
+test('clearing a registered subcustomer after JSON serialization never resurrects its old identity',()=>{
+ const data=setup();
+ const old={...invoice,subCustomerId:'child',subCustomerName:'Musa',subCustomerPhone:'123',customCustomerText:'Musa'};
+ data.invoice=old;
+ data.proposed=JSON.parse(JSON.stringify({...old,subCustomerId:undefined,subCustomerName:undefined,
+  subCustomerPhone:undefined,customCustomerText:undefined}));
+ data.plan={totalDeltaMinor:0,currentCOGSMinor:14400,expectedNextCOGSMinor:14400,
+  stockDeltas:[],costByItem:{paper:1,card:1},customerBalanceChanges:[{partyId:'child',amountMinor:-5040},{partyId:'cust',amountMinor:5040}]};
+ data.partyRecords.push({id:'child',version:1,value:{id:'child',balance:110}});
+ const cmd=buildVerifiedInvoiceRevisionBundle(data);
+ const saved=cmd.changes[0].value;
+ for(const key of ['subCustomerId','subCustomerName','subCustomerPhone','customCustomerText'])assert.equal(saved[key],undefined);
+ assert.equal(saved.statusHistory.at(-1).revisionChanges.subCustomerId.previous,'child');
+ assert.equal(saved.statusHistory.at(-1).revisionChanges.subCustomerId.current,null);
+ assert.equal(cmd.changes.find(c=>c.id==='child').value.balance,59.6);
+ assert.equal(cmd.changes.find(c=>c.id==='cust').value.balance,1296.8);
+ assert.deepEqual(cmd.changes.map(c=>c.entity),['invoices','parties','parties']);
+});
+test('paid bank invoice owner removal updates invoice only, without money or stock',()=>{
+ const data=setup();
+ const old={...invoice,paidAmount:50.4,basePaidAmount:50.4,remainingAmount:0,paymentMethod:'bank_transfer',
+  bankPaidAmount:50.4,subCustomerId:'child',subCustomerName:'Musa',customCustomerText:'Musa'};
+ data.invoice=old;data.proposed={...old,subCustomerId:'',subCustomerName:'',customCustomerText:''};
+ data.plan={totalDeltaMinor:0,currentCOGSMinor:14400,expectedNextCOGSMinor:14400,stockDeltas:[],costByItem:{},customerBalanceChanges:[]};
+ const cmd=buildVerifiedInvoiceRevisionBundle(data);
+ assert.equal(cmd.changes.length,1);
+ assert.equal(cmd.changes[0].value.subCustomerId,undefined);
+ assert.equal(cmd.changes[0].value.bankPaidAmount,50.4);
+});
+test('switching the registered child retains only the selected account and its metadata',()=>{
+ const data=setup();
+ data.invoice={...invoice,subCustomerId:'old-child',subCustomerName:'Old',subCustomerPhone:'111',customCustomerText:'Old'};
+ data.proposed={...invoice,subCustomerId:'new-child',subCustomerName:'New',customCustomerText:'New'};
+ data.plan={totalDeltaMinor:0,currentCOGSMinor:14400,expectedNextCOGSMinor:14400,stockDeltas:[],costByItem:{},customerBalanceChanges:[
+  {partyId:'old-child',amountMinor:-5040},{partyId:'new-child',amountMinor:5040}
+ ]};
+ data.partyRecords=[{id:'old-child',version:1,value:{id:'old-child',balance:100}},{id:'new-child',version:1,value:{id:'new-child',balance:20}}];
+ const cmd=buildVerifiedInvoiceRevisionBundle(data);
+ assert.equal(cmd.changes[0].value.subCustomerId,'new-child');
+ assert.equal(cmd.changes[0].value.subCustomerName,'New');
+ assert.equal(cmd.changes[0].value.subCustomerPhone,undefined);
+ assert.equal(cmd.changes[1].value.balance,49.6);
+ assert.equal(cmd.changes[2].value.balance,70.4);
+ assert.equal(cmd.changes.length,3);
+});

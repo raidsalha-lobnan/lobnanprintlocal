@@ -13,6 +13,7 @@ import {buildVerifiedInvoiceDeletionPayments} from './invoice-deletion-payments.
 import {validateInvoiceCounterparty} from './invoice-counterparty.mjs';
 import {normalizeInvoicePaymentStatus} from './invoice-revision-tender-routing.mjs';
 import {buildVerifiedInitialInvoicePosting} from './initial-invoice-posting.mjs';
+import {staleSubCustomerRevision} from './invoice-subcustomer-history.mjs';
 
 /**
  * Authenticated server-side invoice correction. There are no client-provided
@@ -61,6 +62,8 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
    throw new InputError('VERSION_CONFLICT',409,
     {entity:'invoices',id:request.invoiceId,expectedVersion:request.expectedVersion,actualVersion:actual});
   let invoice=stored.value,proposed=request.proposed;
+  if(staleSubCustomerRevision(invoice))
+   throw new InputError('INVOICE_SUBCUSTOMER_HISTORICAL_REPAIR_REQUIRED',409);
   const originalSnapshot=invoice;
   let deletionVouchers=[],deletionVoucherIds=[];
   if(deleteConfirmed){
@@ -122,6 +125,10 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
     'totalAmount','baseTotalAmount','currency','currencySymbol','exchangeRate','warehouse','branch','branchId',
     'representative','notes','paymentNotes','deliveryDate']){
     if(Object.prototype.hasOwnProperty.call(proposed,key))amended[key]=proposed[key];
+   }
+   // A quotation revision also receives a complete snapshot.
+   for(const key of ['customerId','counterpartyId','counterpartyType','employeeId','subCustomerId','subCustomerName','subCustomerPhone','customCustomerText']){
+    if(!Object.prototype.hasOwnProperty.call(proposed,key))delete amended[key];
    }
    Object.assign(amended,{isAccountingPosted:false,workflowStatus:'quotation',paymentMethod:'credit',
     paymentStatus:'unpaid',status:'unpaid',paidAmount:0,basePaidAmount:0,cashPaidAmount:0,bankPaidAmount:0,

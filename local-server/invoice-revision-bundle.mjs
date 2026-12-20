@@ -80,6 +80,11 @@ export function buildVerifiedInvoiceRevisionBundle({
    minor(proposed.baseTotalAmount??proposed.totalAmount*Number(proposed.exchangeRate||1))-
    minor(proposed.basePaidAmount??proposed.paidAmount*Number(proposed.exchangeRate||1))
   ))};
+ // Full snapshot: omitted JSON fields represent deliberate clearing,
+ // not patch semantics. The party delta below uses these same values.
+ for(const key of ['customerId','counterpartyId','counterpartyType','employeeId','subCustomerId','subCustomerName','subCustomerPhone','customCustomerText']){
+  if(!proposed[key])delete amended[key];
+ }
  changes.push({entity:'invoices',id:invoice.id,expectedVersion:invoiceVersion,value:amended});
  // An outstanding employee/supplier/customer balance must be explicitly
  // transferred to the new debtor account BEFORE recording its new settlement.

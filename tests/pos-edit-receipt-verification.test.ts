@@ -59,3 +59,13 @@ test('changed VAT, dimensions and attachment references require an exact approve
   'بند توضيحي','سداد جزئي','2026-11-17'),
   'INVOICE_ITEM_ATTACHMENTS_NOT_SAVED');
 });
+
+test('the official acknowledgement must clear or replace subcustomer ownership',()=>{
+ const current=saved();
+ const expected={customerId:'c-1',subCustomerId:'',subCustomerName:'',customCustomerText:'',subCustomerPhone:''};
+ const verify=(row:Invoice)=>verifyPosEditReceipt(row,'inv-101',lines(),'بند توضيحي','سداد جزئي','2026-11-17',expected);
+ assert.equal(verify(current),null);
+ assert.equal(verify({...current,subCustomerId:'old-child'}),'INVOICE_PARTY_NOT_SAVED');
+ assert.equal(verify({...current,subCustomerName:'old name'}),'INVOICE_PARTY_NOT_SAVED');
+ assert.equal(verify({...current,customerId:'other'}),'INVOICE_PARTY_NOT_SAVED');
+});
