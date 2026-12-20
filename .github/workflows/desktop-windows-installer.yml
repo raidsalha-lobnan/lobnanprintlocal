@@ -86,6 +86,13 @@ jobs:
           # Change SCANNER_PRODUCTION_ORIGIN to move to another approved site.
           # Operators may also override/verify it inside the Windows app.
           VITE_PUBLIC_SCANNER_ORIGIN: ${{ vars.SCANNER_PRODUCTION_ORIGIN || 'https://lobnanprintlocal.vercel.app' }}
+      - name: Verify physical A4 page fill and invoice continuation before publication
+        shell: pwsh
+        run: |
+          node scripts/verify-statement-invoice-part-pagination.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'PARTY_STATEMENT_PAGE_FILL_FAILED' }
+          node scripts/verify-report-page-fill.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'REPORT_PAGE_FILL_FAILED' }
       - name: Build matching Telegram report runtime and smoke-test real PDF output
         shell: pwsh
         run: |

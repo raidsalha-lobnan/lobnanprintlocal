@@ -1,4 +1,6 @@
 import {paginatePartyStatementPrint} from './paginatePartyStatementPrint';
+import {paginateEmployeeStatementPrint} from './paginateEmployeeStatementPrint';
+import {paginateGenericA4Report} from './paginateGenericA4Report';
 
 /** Save the original print document; HTML/CSS are the source of truth.
  * This module never recalculates totals, retypesets or rasterizes pages. */
@@ -133,7 +135,9 @@ async function renderOriginalReportBytes(root:HTMLElement,title?:string):Promise
  let statementShell:HTMLElement|undefined;
  try{
   let printable=root;
-  if(root.querySelector('table.report-table[data-statement-opening-balance]')){
+  const party=!!root.querySelector('table.report-table[data-statement-opening-balance]');
+  const employee=!!root.querySelector('table.report-table[data-employee-statement]');
+  if(party||employee||(root.matches('.report-a4-container')&&!root.dataset.statementPaginated&&!root.dataset.employeeStatementPaginated&&!root.dataset.genericPaginated)){
    const doc=root.ownerDocument;
    statementShell=doc.createElement('div');
    statementShell.className='reports-dashboard statement-clone-shell';
@@ -142,10 +146,12 @@ async function renderOriginalReportBytes(root:HTMLElement,title?:string):Promise
    statementShell.appendChild(printable);
    doc.body.appendChild(statementShell);
    try {
-     await paginatePartyStatementPrint(printable);
+     if(party)await paginatePartyStatementPrint(printable);
+     else if(employee)await paginateEmployeeStatementPrint(printable);
+     else await paginateGenericA4Report(printable);
    } catch (cause) {
      const message=cause instanceof Error?cause.message:String(cause);
-     if (!/^STATEMENT_PRINT_(?:FIRST_TRANSACTION_TOO_TALL|TRANSACTION_TOO_TALL|FINAL_BLOCK_TOO_TALL)$/.test(message))throw cause;
+     if (!party||!/^STATEMENT_PRINT_(?:FIRST_TRANSACTION_TOO_TALL|TRANSACTION_TOO_TALL|FINAL_BLOCK_TOO_TALL)$/.test(message))throw cause;
      // An exceptional transaction taller than A4 must never be clipped or
      // make PDF saving fail. Preserve the established continuous print flow.
      console.warn('STATEMENT_PAGINATION_FALLBACK',message);

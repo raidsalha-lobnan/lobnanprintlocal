@@ -272,29 +272,10 @@ export async function paginatePartyStatementPrint(root: HTMLElement): Promise<nu
   p.body.appendChild(ending);
   if(!hasRoom(p)){
     ending.remove();
-    const previous=p;
+    // Closing content must never evict an already accepted ledger transaction.
+    // Keep all completed invoice groups in their measured page; only the
+    // conclusion can flow onto the next sheet.
     p=newPage(false);
-    // If this needs a new sheet, carry the final unsplit transaction with it
-    // so the last page contains real statement content as well as approval.
-    // Do not move an invoice fragment: its reference and totals must stay in order.
-    const bodies=Array.from(previous.table.tBodies).filter(x=>
-      x.classList.contains('statement-page-transaction'));
-    const last=bodies.at(-1);
-    const mayMove=Boolean(last&&bodies.length>1&&
-      !last!.hasAttribute('data-statement-invoice-part')&&
-      last!.querySelector('tr[data-statement-transaction]'));
-    if(mayMove&&last){
-      p.body.appendChild(p.wrap);
-      p.table.appendChild(last);
-      p.body.appendChild(ending);
-      if(!hasRoom(p)){
-        ending.remove();
-        previous.table.appendChild(last);
-        p.wrap.remove();
-      }else{
-        p.hasTransaction=true;
-      }
-    }
     if(!ending.parentElement){
       p.body.appendChild(ending);
       if(!hasRoom(p)){
@@ -315,7 +296,7 @@ export async function paginatePartyStatementPrint(root: HTMLElement): Promise<nu
       }
     }
   }
-  // Recompute page-local ledger totals after moving the final transaction.
+  // Recompute page-local ledger totals from the actual printed transactions.
   // This changes visual pagination only; transaction rows are never duplicated.
   let carried=openingBalance;
   for(const page of pages){

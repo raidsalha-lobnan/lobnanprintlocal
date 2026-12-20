@@ -27,7 +27,7 @@ async function currentReportRuntime(){
   const css=await fs.readFile(path.join(runtimeDir,'report-styles.css'),'utf8');
   const {pathToFileURL}=await import('node:url');
   const template=await import(pathToFileURL(path.join(runtimeDir,'report-ssr.compiled.mjs')).href);
-  return {css,renderReport:template.renderReport,renderSalesReport:template.renderSalesReport,renderDocument:template.renderDocument,paginatePartyStatementPrint:template.paginatePartyStatementPrint};
+  return {css,renderReport:template.renderReport,renderSalesReport:template.renderSalesReport,renderDocument:template.renderDocument,paginatePartyStatementPrint:template.paginatePartyStatementPrint,paginateEmployeeStatementPrint:template.paginateEmployeeStatementPrint,paginateGenericA4Report:template.paginateGenericA4Report};
  }catch(error){
   if(process.env.LOBNAN_REPORT_RUNTIME_REVISION)throw Error('REPORT_RUNTIME_REBUILD_REQUIRED');
   if(error.code!=='ENOENT'&&error.code!=='ERR_MODULE_NOT_FOUND')throw error;
@@ -124,11 +124,11 @@ export async function generateOfficialReportPdf({pool,workspace,access,driveStor
  const css=runtime.css;
  const csp='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; connect-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\'">';
  const isPartyStatement=['customer_statement','supplier_statement'].includes(type);
- if(isPartyStatement&&typeof runtime.paginatePartyStatementPrint!=='function')
-  throw Error('STATEMENT_PRINT_PAGINATOR_MISSING');
- const pageScript=isPartyStatement
-  ?`(async()=>{const report=document.querySelector('.report-a4-container');if(!report)throw Error('STATEMENT_ROOT_MISSING');const shell=document.createElement('div');shell.className='reports-dashboard';shell.append(report);document.body.replaceChildren(shell);const paginate=${runtime.paginatePartyStatementPrint.toString()};const backup=report.cloneNode(true);try{await paginate(report);}catch(err){const message=String(err&&err.message||err);if(!/^STATEMENT_PRINT_(?:FIRST_TRANSACTION_TOO_TALL|TRANSACTION_TOO_TALL|FINAL_BLOCK_TOO_TALL)$/.test(message))throw err;console.warn('STATEMENT_PAGINATION_FALLBACK',message);shell.replaceChildren(backup);}document.documentElement.dataset.printReady='true';})().catch(e=>{console.error('STATEMENT_PAGINATION_FAILED',e.message);document.documentElement.dataset.printReady='error';})`
-  :"const report=document.querySelector('.report-a4-container');if(report){const shell=document.createElement('div');shell.className='reports-dashboard';shell.append(report);document.body.replaceChildren(shell);document.documentElement.dataset.printReady='true';}";
+ const paginate=isPartyStatement?runtime.paginatePartyStatementPrint:type==='employee_statement'?runtime.paginateEmployeeStatementPrint:runtime.paginateGenericA4Report;
+ if(type!=='sales_report'&&typeof paginate!=='function')
+  throw Error('REPORT_RUNTIME_REBUILD_REQUIRED');
+ const pageScript=type==='sales_report'?''
+  :`(async()=>{const report=document.querySelector('.report-a4-container');if(!report)throw Error('STATEMENT_ROOT_MISSING');const shell=document.createElement('div');shell.className='reports-dashboard';shell.append(report);document.body.replaceChildren(shell);const paginate=${paginate.toString()};const backup=report.cloneNode(true);try{await paginate(report);}catch(err){const message=String(err&&err.message||err);if(!${isPartyStatement}||!/^STATEMENT_PRINT_(?:FIRST_TRANSACTION_TOO_TALL|TRANSACTION_TOO_TALL|FINAL_BLOCK_TOO_TALL)$/.test(message))throw err;console.warn('STATEMENT_PAGINATION_FALLBACK',message);shell.replaceChildren(backup);}document.documentElement.dataset.printReady='true';})().catch(e=>{console.error('STATEMENT_PAGINATION_FAILED',e.message);document.documentElement.dataset.printReady='error';})`;
  const document=type==='sales_report'?result.html.replace('<head>','<head>'+csp):`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"/>${csp}<style>${css}</style></head><body><main id="reportRoot">${result.html}</main>
  <script>${pageScript}</script></body></html>`;
  const pdf=await renderTrustedPrintHtml(document,{trustedScripts:true,waitForReady:true});

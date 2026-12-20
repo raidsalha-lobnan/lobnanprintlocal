@@ -19,6 +19,8 @@ import {buildDetailedSalesReportHtml} from '../src/utils/printDetailedSalesInvoi
 import {formatInvoiceCustomerDisplay} from '../src/utils/partyUtils';
 import {isConfirmedSalesInvoice} from '../src/utils/invoiceConfirmation';
 export {paginatePartyStatementPrint} from '../src/utils/paginatePartyStatementPrint';
+export {paginateEmployeeStatementPrint} from '../src/utils/paginateEmployeeStatementPrint';
+export {paginateGenericA4Report} from '../src/utils/paginateGenericA4Report';
 export function renderSalesReport(snapshot,{fromDate='',toDate='',periodLabel='كامل الفترة'}={}){
  const invoices=(snapshot.invoices||[]).filter(inv=>isConfirmedSalesInvoice(inv)&&
   (!fromDate||inv.date>=fromDate)&&(!toDate||inv.date<=toDate));
