@@ -11,6 +11,8 @@ on:
     paths:
       - 'src/context/AccountingContext.tsx'
       - 'tests/employee-durable-central-operations.test.ts'
+      - 'tests/manual-journal-posting.test.ts'
+      - 'src/sync-next/manualJournalPosting.mjs'
       - 'local-server/**'
       - 'src/services/sharedTaxArchive.ts'
       - 'src/components/TaxInvoicePrintView.tsx'

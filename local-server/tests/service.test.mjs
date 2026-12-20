@@ -238,3 +238,57 @@ test('custom GL account metadata rename is isolated from treasury sub-ledgers',a
   e=>e instanceof InputError&&e.message==='VERSION_CONFLICT');
  assert.equal((await svc.bootstrap(ws)).records.find(x=>x.entity==='accounts'&&x.id==='1202').value.name,'Current receivables');
 });
+
+test('manual journal posts ledger deltas exactly once with a server recomputed contract',async()=>{
+ const {buildManualJournalPosting,manualJournalCommandId}=await import('../../src/sync-next/manualJournalPosting.mjs');
+ const pool=new FakePostgres(),svc=new SyncService(pool),ws='lobnan_main';
+ const cash={code:'1202',name:'Misc asset',type:'asset',balance:0};
+ const expense={code:'5206',name:'Maintenance expense',type:'expense',balance:0};
+ const seed=make('setup-manual-journal-fixture',[
+  record('accounts','1202',cash),record('accounts','5206',expense)
+ ]);
+ await svc.push(ws,seed);
+ const rows={accounts:[{id:'1202',version:1,value:cash},{id:'5206',version:1,value:expense}],journalEntries:[]};
+ const makeRequest=(suffix)=>({
+  id:'mj-'+suffix,
+  now:'2026-12-14T12:00:00.000Z',date:'2026-12-14',
+  description:'Classify a maintenance expense',
+  lines:[{accountCode:'5206',debit:35,credit:0},{accountCode:'1202',debit:0,credit:35}]
+ });
+ const r=makeRequest('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+ const changes=buildManualJournalPosting(rows,r);
+ const command=make(manualJournalCommandId(r),changes.map(c=>
+  record(c.entity,c.id,c.value,c.entity==='accounts'?1:0)));
+ const receipt=await svc.push(ws,command);
+ assert.equal(receipt.changes.length,3);
+ assert.deepEqual(await svc.push(ws,command),receipt);
+ const snapshot=await svc.bootstrap(ws);
+ assert.equal(snapshot.records.find(x=>x.entity==='accounts'&&x.id==='5206').value.balance,35);
+ assert.equal(snapshot.records.find(x=>x.entity==='accounts'&&x.id==='1202').value.balance,-35);
+ assert.equal(snapshot.records.filter(x=>x.entity==='journalEntries'&&x.value?.referenceType==='manual').length,1);
+ assert.equal(await svc.head(ws),2);
+});
+
+test('server refuses modified manual financial effect and old non-atomic manual snapshot',async()=>{
+ const {buildManualJournalPosting,manualJournalCommandId}=await import('../../src/sync-next/manualJournalPosting.mjs');
+ const pool=new FakePostgres(),svc=new SyncService(pool),ws='lobnan_main';
+ const a={code:'1202',name:'Misc asset',type:'asset',balance:0};
+ const b={code:'5206',name:'Maintenance expense',type:'expense',balance:0};
+ await svc.push(ws,make('manual-seed',[record('accounts','1202',a),record('accounts','5206',b)]));
+ const r={id:'mj-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',now:'2026-12-14T12:00:00.000Z',
+  date:'2026-12-14',description:'Attempted adjustment',
+  lines:[{accountCode:'5206',debit:9,credit:0},{accountCode:'1202',debit:0,credit:9}]};
+ const rows={accounts:[{id:'1202',value:a},{id:'5206',value:b}],journalEntries:[]};
+ const changes=buildManualJournalPosting(rows,r);
+ const tampered=changes.map(c=>c.entity==='accounts'&&c.id==='5206'
+  ?{...c,value:{...c.value,balance:999}}:c);
+ const forged=make(manualJournalCommandId(r),tampered.map(c=>record(c.entity,c.id,c.value,c.entity==='accounts'?1:0)));
+ await assert.rejects(svc.push(ws,forged),
+  e=>e instanceof InputError&&e.message==='MANUAL_JOURNAL_EFFECT_MISMATCH');
+ // A new v1 manual journal must not impersonate the legacy command format.
+ const root=changes.find(c=>c.entity==='journalEntries');
+ const wrongId=make('legacy-manual-with-new-payload',[record('journalEntries',root.id,root.value)]);
+ await assert.rejects(svc.push(ws,wrongId),
+  e=>e instanceof InputError&&e.message==='MANUAL_JOURNAL_ATOMIC_COMMAND_ID_REQUIRED');
+ assert.equal(await svc.head(ws),1);
+});
