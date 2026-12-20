@@ -110,6 +110,12 @@ export const SubCustomerField: React.FC<SubCustomerFieldProps> = ({
 
   const handleTextChange = (text: string) => {
     onChangeCustomText(text);
+    if (!text.trim()) {
+      onChangeSubCustomerName('');
+      onChangeSubCustomerPhone('');
+      onSelectSubCustomer(null);
+      return;
+    }
 
     // Extract phone if typed within text
     const phoneMatch = text.match(/(05\d{8}|01\d{8,9}|\+?\d{9,12})/);
@@ -118,9 +124,7 @@ export const SubCustomerField: React.FC<SubCustomerFieldProps> = ({
     const queryNorm = normalizeArabic(extractedName || text);
 
     onChangeSubCustomerName(extractedName || text);
-    if (extractedPhone) {
-      onChangeSubCustomerPhone(extractedPhone);
-    }
+    onChangeSubCustomerPhone(extractedPhone);
 
     // Check if it matches an existing registered sub-customer
     const matched = linkedSubCustomers.find(p => 

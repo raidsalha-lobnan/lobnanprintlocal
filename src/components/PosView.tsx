@@ -3250,9 +3250,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         counterpartyType: posTargetType,
         counterpartyId: selectedCustomerId || undefined,
         customCustomerText,
-        subCustomerId: subCustomerId || undefined,
-        subCustomerName: subCustomerName || undefined,
-        subCustomerPhone: subCustomerPhone || undefined,
+        subCustomerId: subCustomerId || '',
+        subCustomerName: subCustomerName || '',
+        subCustomerPhone: subCustomerPhone || '',
         treasuryAccountCode: effectiveTreasuryCode,
         currency: activeCurrency.code,
         currencySymbol: activeCurrency.symbol,
@@ -3331,7 +3331,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
     }
     if(editingId){
       const mismatch=verifyPosEditReceipt(
-        savedInvoice,editingId,activeLines,invoiceNotes,paymentNotes,invoiceDate
+        savedInvoice,editingId,activeLines,invoiceNotes,paymentNotes,invoiceDate,{
+          customerId:selectedCustomerId,counterpartyId:selectedCustomerId,counterpartyType:posTargetType,
+          subCustomerId,subCustomerName,subCustomerPhone,customCustomerText
+        }
       );
       if(mismatch){
         // The server may already have committed another part of the revision.
@@ -5597,6 +5600,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                     setCustomerName('');
                     setCustomerCode('');
                     setCustomCustomerText('');
+                    setSubCustomerId('');
+                    setSubCustomerName('');
+                    setSubCustomerPhone('');
                     return;
                   }
                   setSelectedCustomerId(opt.id);
@@ -5623,6 +5629,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                   if(!selected||name!==selected.name){
                     setSelectedCustomerId('');
                     setCustomerCode('');
+                    setCustomCustomerText('');
+                    setSubCustomerId('');
+                    setSubCustomerName('');
+                    setSubCustomerPhone('');
                   }
                 }}
                 onQuickAdd={async name => {
