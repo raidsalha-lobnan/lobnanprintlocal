@@ -23,7 +23,7 @@ test('real PostgreSQL: verified stale ownership repair advances only invoice ver
  try{
   await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
   await pool.query('INSERT INTO sync_workspaces(id,next_sequence,next_invoice) VALUES($1,2,777)',[workspace]);
-  for(const c of [...second,change('inventory','paper',1,{id:'paper',stockQuantity:19}),change('stockMovements','original-stock',1,{id:'original-stock',referenceId:'sale',quantity:1}),change('journalEntries','original-journal',1,{id:'original-journal',referenceId:'sale',referenceType:'pos_invoice',lines:[{accountCode:'1201',debit:510,credit:0},{accountCode:'4101',debit:0,credit:510}]})])
+  for(const c of [...second,change('inventory','paper',1,{id:'paper',code:'PRI-00099',category:'print_raw',name:'Paper',stockQuantity:19}),change('stockMovements','original-stock',1,{id:'original-stock',referenceId:'sale',quantity:1}),change('journalEntries','original-journal',1,{id:'original-journal',referenceId:'sale',referenceType:'pos_invoice',lines:[{accountCode:'1201',debit:510,credit:0},{accountCode:'4101',debit:0,credit:510}]})])
    await pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,$4,$5)',[workspace,c.entity,c.id,c.version,c.value]);
   for(const [seq,id,changes] of [[1,'create',first],[2,'clear',second]])
    await pool.query('INSERT INTO sync_events(workspace,sequence,command_id,changes) VALUES($1,$2,$3,$4)',[workspace,seq,id,JSON.stringify(changes)]);
