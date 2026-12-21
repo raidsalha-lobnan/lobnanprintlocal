@@ -96,17 +96,10 @@ export function validateChanges(changes: ProposedChange[]): void {
       throw new Error(`Record ID mismatch: ${key}`);
     }
   }
-  // PostgreSQL sync keeps an invoice and its financial effects atomic.
-  // The prior 700 KB Firestore-era check blocked valid picture-heavy invoices.
-  // Enforce a bounded PostgreSQL payload instead of splitting accounting commands.
-  const raw = JSON.stringify(changes);
-  const bytes = raw ? new TextEncoder().encode(raw).length : 0;
-  if (!bytes || bytes > 2_400_000) {
-    throw new Error('POSTGRES_SYNC_PAYLOAD_TOO_LARGE: حجم بيانات عملية الحفظ ' +
-      Math.ceil(bytes / 1024) + ' كيلوبايت، والحد الأقصى 2344 كيلوبايت. ' +
-      'تحقق من عدد الصور المصغرة الكبيرة داخل الفاتورة؛ لا تقسّم القيود المالية إلى عمليات مستقلة.');
-  }
-  if (/"(?:NaN|Infinity)"/.test(raw)) { /* informative only: strings may legitimately use these names */ }
+  // Local durability must not depend on a proxy or server request-size limit.
+  // Keep every accounting effect and image intact; the transport negotiates
+  // bounded chunks AFTER the complete operation has been durably enqueued.
+  // toJsonObject() in the queue still validates finite, acyclic JSON.
 }
 /** Normalize optional undefined fields rather than rejecting ordinary form objects. */
 export function toJsonObject(value: JsonObject): JsonObject {

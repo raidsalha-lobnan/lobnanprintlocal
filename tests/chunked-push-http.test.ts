@@ -23,6 +23,7 @@ test('large original offline command is transported in pieces, never split into 
   const prior=globalThis.fetch;
   const original=command(1_100_000);
   const before=JSON.stringify(original);
+  const wire={id:original.id,workspaceId:original.workspaceId,atomicInvoiceId:original.atomicInvoiceId,changes:original.changes};
   const parts=new Map<number,Uint8Array>();
   let commitCalls=0,rawPushCalls=0,meta:any;
   globalThis.fetch=(async(input,init)=>{
@@ -41,8 +42,7 @@ test('large original offline command is transported in pieces, never split into 
       const bytes=new Uint8Array([...parts.keys()].sort((a,b)=>a-b)
         .flatMap(i=>Array.from(parts.get(i)!)));
       const recovered=new TextDecoder().decode(bytes);
-      assert.equal(recovered,before);
-      assert.deepEqual(JSON.parse(recovered),original);
+      assert.deepEqual(JSON.parse(recovered),wire);
       assert.equal(manifest.sha256,meta.sha256);
       commitCalls++;
       return json({commandId:original.id,changes:[]});

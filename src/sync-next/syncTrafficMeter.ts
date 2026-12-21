@@ -64,6 +64,7 @@ export function syncTrafficKind(path:string):SyncTrafficKind{
  const endpoint=String(path||'').split('?')[0];
  if(endpoint==='head')return 'head';
  if(endpoint==='pull')return 'pull';
+ if(endpoint==='push/chunks/v2/status')return 'targetedRead';
  if(endpoint==='push'||endpoint.startsWith('push/'))return 'push';
  if(endpoint==='bootstrap')return 'bootstrap';
  if(endpoint==='records/resolve'||endpoint==='invoices/record'||

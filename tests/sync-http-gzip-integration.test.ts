@@ -18,6 +18,7 @@ function fixture(note:string):SyncCommand{
     }}]
   };
 }
+const wireCommand=(cmd:SyncCommand)=>({id:cmd.id,workspaceId:cmd.workspaceId,changes:cmd.changes});
 type Sample={encoding:string;wireBytes:number;jsonBytes:number;id:string;original:unknown};
 type Stats={requests:Sample[];attemptEncodings:string[];healthRequests:number;posts:number;receipts:Map<string,unknown>};
 async function mockSyncServer(gzipPushV1:boolean,dropFirstAck=false,rejectFirstGzip=false):Promise<{
@@ -94,8 +95,8 @@ test('real loopback HTTP: old server accepts original uncompressed immutable com
     assert.equal(server.stats.requests.length,1);
     const sent=server.stats.requests[0];
     assert.equal(sent.encoding,'identity');
-    assert.equal(sent.wireBytes,Buffer.byteLength(JSON.stringify(cmd)));
-    assert.deepEqual(sent.original,cmd);
+    assert.equal(sent.wireBytes,Buffer.byteLength(JSON.stringify(wireCommand(cmd))));
+    assert.deepEqual(sent.original,wireCommand(cmd));
   }finally{await server.close();}
 });
 
@@ -109,7 +110,7 @@ test('real loopback HTTP: gzip-capable server receives exact original command wi
     assert.equal(server.stats.posts,1);
     const sent=server.stats.requests[0];
     assert.equal(sent.encoding,'gzip');
-    assert.deepEqual(sent.original,cmd);
+    assert.deepEqual(sent.original,wireCommand(cmd));
     assert.ok(sent.wireBytes<sent.jsonBytes);
     console.log('SYNC_HTTP_COMPRESSION real_http_json_bytes='+sent.jsonBytes+
       ' real_http_wire_bytes='+sent.wireBytes+
@@ -123,7 +124,7 @@ test('real loopback HTTP: an ordinary small command remains uncompressed without
     const cmd=fixture('short');
     await transport(server.url).push(cmd);
     assert.equal(server.stats.requests[0].encoding,'identity');
-    assert.equal(server.stats.requests[0].wireBytes,Buffer.byteLength(JSON.stringify(cmd)));
+    assert.equal(server.stats.requests[0].wireBytes,Buffer.byteLength(JSON.stringify(wireCommand(cmd))));
     assert.equal(server.stats.healthRequests,0);
   }finally{await server.close();}
 });
@@ -150,7 +151,7 @@ test('real loopback HTTP: base64-like image data is measured without assuming 94
     await transport(server.url).push(cmd);
     const sent=server.stats.requests[0];
     assert.equal(sent.encoding,'gzip');
-    assert.deepEqual(sent.original,cmd);
+    assert.deepEqual(sent.original,wireCommand(cmd));
     console.log('SYNC_HTTP_IMAGE_FIXTURE json_bytes='+sent.jsonBytes+
       ' wire_bytes='+sent.wireBytes+
       ' saving_percent='+(100*(1-sent.wireBytes/sent.jsonBytes)).toFixed(2));
@@ -166,6 +167,6 @@ test('real loopback HTTP: a rolling deployment can reject gzip, then accept SAME
     assert.equal(server.stats.posts,1);
     assert.deepEqual(server.stats.attemptEncodings,['gzip','identity']);
     assert.equal(server.stats.requests.length,1);
-    assert.deepEqual(server.stats.requests[0].original,cmd);
+    assert.deepEqual(server.stats.requests[0].original,wireCommand(cmd));
   }finally{await server.close();}
 });

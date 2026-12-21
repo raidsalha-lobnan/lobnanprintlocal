@@ -63,6 +63,6 @@ test('transport negotiation and chunked fallback remain in source',async()=>{
   assert.match(server,/Content-Encoding, skip_zrok_interstitial/);
   assert.match(client,/supportsGzipPush\(\)/);
   assert.match(client,/CompressionStream\('gzip'\)/);
-  assert.match(client,/this\.pushChunked\(cmd,raw\)/);
+  assert.match(client,/this\.pushChunked\(cmd\.id,supported===2/);
   assert.match(client,/Content-Encoding':'gzip'/);
 });

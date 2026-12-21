@@ -3,7 +3,7 @@ const reads=new Map(Object.entries({
   'head':'head','settings/current':'settings','bootstrap':'bootstrap','records/manifest':'manifest',
   'records/resolve':'resolve','events':'events','invoices/record':'invoice','auth/directory':'directory',
   'receipts/amendment-context':'context','receipts/check':'receipts','pos/receipts/check':'receipts',
-  'pos/held':'held','tax-print-archive':'tax'
+  'pos/held':'held','tax-print-archive':'tax','push/chunks/v2/status':'chunk-status'
 }));
 const mutations=new Set(['push','admin/directory','account-transfers','cashier/revise','invoices/revise',
   'invoices/confirm-quantities','vouchers/reverse','workshop/advance/reverse','workshop/advance/allocate',
@@ -15,6 +15,7 @@ export function trafficRoute(path,method){
   if(method==='POST'){
     if(route==='invoices/delete'||route==='purchases/delete')return ['remove',route];
     if(route==='push/chunks')return ['fragment','fragment'];
+    if(route==='push/chunks/v2/commit')return ['write','push/chunks/commit'];
     if(mutations.has(route))return ['write',route];
     if(route==='reports/official-pdf'||route==='reports/print-surface-pdf')return ['report','pdf'];
   }

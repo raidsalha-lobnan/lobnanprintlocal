@@ -98,13 +98,6 @@ function validateChanges(changes) {
       throw new Error(`Record ID mismatch: ${key}`);
     }
   }
-  const raw = JSON.stringify(changes);
-  const bytes = raw ? new TextEncoder().encode(raw).length : 0;
-  if (!bytes || bytes > 24e5) {
-    throw new Error("POSTGRES_SYNC_PAYLOAD_TOO_LARGE: \u062D\u062C\u0645 \u0628\u064A\u0627\u0646\u0627\u062A \u0639\u0645\u0644\u064A\u0629 \u0627\u0644\u062D\u0641\u0638 " + Math.ceil(bytes / 1024) + " \u0643\u064A\u0644\u0648\u0628\u0627\u064A\u062A\u060C \u0648\u0627\u0644\u062D\u062F \u0627\u0644\u0623\u0642\u0635\u0649 2344 \u0643\u064A\u0644\u0648\u0628\u0627\u064A\u062A. \u062A\u062D\u0642\u0642 \u0645\u0646 \u0639\u062F\u062F \u0627\u0644\u0635\u0648\u0631 \u0627\u0644\u0645\u0635\u063A\u0631\u0629 \u0627\u0644\u0643\u0628\u064A\u0631\u0629 \u062F\u0627\u062E\u0644 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629\u061B \u0644\u0627 \u062A\u0642\u0633\u0651\u0645 \u0627\u0644\u0642\u064A\u0648\u062F \u0627\u0644\u0645\u0627\u0644\u064A\u0629 \u0625\u0644\u0649 \u0639\u0645\u0644\u064A\u0627\u062A \u0645\u0633\u062A\u0642\u0644\u0629.");
-  }
-  if (/"(?:NaN|Infinity)"/.test(raw)) {
-  }
 }
 
 // src/sync-next/partyOpeningPosting.ts
@@ -189,15 +182,7 @@ function buildPartyOpeningPosting(rows, r, newParty) {
   const candidate = r.kind === "correct" ? ps.find((x) => x.id === r.partyId) : void 0;
   const candidateCorrection = r.kind === "correct" ? r.correction : void 0;
   const firstManualCustomerOpening = Boolean(
-    candidate?.value.type === "customer" && candidateCorrection?.side === "debit" &&
-    typeof candidateCorrection.amount === "number" && cents(candidateCorrection.amount) > 0 &&
-    signedPartyOpening(candidate.value) === 0 &&
-    cents(candidate.value.initialBalance ?? 0) === 0 &&
-    (previouslyPosted.get(candidate.id) || 0) === 0 &&
-    !journals.some((j) => j.referenceType !== "party_opening" &&
-      /open|initial|migration/i.test(j.referenceType || "") &&
-      (j.referenceId === candidate.id || j.lines?.some((l) =>
-        l.counterpartyId === candidate.id || l.partyId === candidate.id)))
+    candidate?.value.type === "customer" && candidateCorrection?.side === "debit" && typeof candidateCorrection.amount === "number" && cents(candidateCorrection.amount) > 0 && signedPartyOpening(candidate.value) === 0 && cents(candidate.value.initialBalance ?? 0) === 0 && (previouslyPosted.get(candidate.id) || 0) === 0 && !journals.some((j) => j.referenceType !== "party_opening" && /open|initial|migration/i.test(j.referenceType || "") && (j.referenceId === candidate.id || j.lines?.some((l) => l.counterpartyId === candidate.id || l.partyId === candidate.id)))
   );
   if (priorLedgerMismatch && !firstManualCustomerOpening) fail("PARTY_OPENING_LEDGER_BASELINE_REVIEW");
   const sources = [];

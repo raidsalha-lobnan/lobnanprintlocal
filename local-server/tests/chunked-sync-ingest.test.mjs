@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import {PUSH_PART_BYTES,PUSH_MAX_PARTS,decodeSyncPart,stageSyncPart,commitSyncParts} from '../chunked-sync-ingest.mjs';
+import {PUSH_PART_BYTES,PUSH_MAX_PARTS,decodeSyncPart,stageSyncPart,commitSyncParts,identifyChunkedRequest,receivedSyncParts} from '../chunked-sync-ingest.mjs';
 
 class MemoryChunkPool {
   records=new Map();
@@ -28,7 +28,7 @@ class MemoryChunkPool {
         sha256:sha,total_parts:total,part_bytes:payload});
       return {rows:[],rowCount:1};
     }
-    if(sql.startsWith('SELECT part_index,sha256,total_parts,part_bytes')){
+    if(sql.startsWith('SELECT part_index,sha256,total_parts')){
       const [ws,owner,id]=params;
       return {rows:[...this.records.values()].filter(r=>
         r.workspace===ws&&r.owner===owner&&r.command_id===id
@@ -130,4 +130,44 @@ test('reject invalid part sizes and indices before any PostgreSQL write',()=>{
   assert.throws(()=>decodeSyncPart({...part(0),dataBase64:'%%%'}),/SYNC_PART_ENCODING_INVALID/);
   assert.throws(()=>decodeSyncPart({...part(0),totalParts:129}),/SYNC_PART_METADATA_INVALID/);
   assert.equal(manifest.totalParts,5);
+});
+
+function envelopeParts(envelope){
+  const bytes=Buffer.from(JSON.stringify(envelope)),sha256=crypto.createHash('sha256').update(bytes).digest('hex');
+  const manifest={commandId:'v2-'+sha256,sha256,totalParts:Math.ceil(bytes.length/PUSH_PART_BYTES)};
+  const part=index=>({...manifest,index,dataBase64:bytes.subarray(index*PUSH_PART_BYTES,(index+1)*PUSH_PART_BYTES).toString('base64')});
+  return {manifest,part};
+}
+test('V2 status is owner-scoped and only resumes exact immutable chunks; all routes preserve original request IDs',async()=>{
+  const {command}=sample();
+  const pool=new MemoryChunkPool(), workspace='lobnan_main', actor='usr-1';
+  for(const kind of ['push','invoices/revise','cashier/revise']){
+    const request=kind==='push'?command:{commandId:command.id,expectedVersion:2,
+      proposed:{id:'inv-pos-unique-123',imageThumbnail:'a'.repeat(3_100_000)}};
+    const envelope={workspaceId:workspace,kind,request};
+    const {manifest,part}=envelopeParts(envelope);
+    await stageSyncPart(pool,workspace,actor,part(0));
+    assert.deepEqual(await receivedSyncParts(pool,workspace,actor,manifest),{received:[0]});
+    assert.deepEqual(await receivedSyncParts(pool,workspace,'usr-2',manifest),{received:[]});
+    await assert.rejects(()=>commitSyncParts(pool,workspace,actor,manifest,async()=>{},async()=>{throw Error('NEVER_POST')},identifyChunkedRequest),/SYNC_PARTS_INCOMPLETE/);
+    for(let i=1;i<manifest.totalParts;i++)await stageSyncPart(pool,workspace,actor,part(i));
+    let posts=0,authorized=0;
+    const result=await commitSyncParts(pool,workspace,actor,manifest,
+      async actual=>{assert.deepEqual(actual,envelope);authorized++},
+      async actual=>{assert.deepEqual(actual,envelope);posts++;return {commandId:command.id,changes:[]}},identifyChunkedRequest);
+    assert.equal(posts,1);assert.equal(authorized,1);assert.equal(result.commandId,command.id);
+    assert.deepEqual(await receivedSyncParts(pool,workspace,actor,manifest),{received:[]});
+  }
+});
+test('V2 rejects unknown routes and forged workspace before authorization and posting',async()=>{
+ const pool=new MemoryChunkPool();
+ for(const envelope of [{workspaceId:'lobnan_main',kind:'admin/directory',request:{commandId:'request-1'}},
+   {workspaceId:'other-workspace',kind:'invoices/revise',request:{commandId:'request-1'}},
+   {workspaceId:'lobnan_main',kind:'push',request:{id:'request-1',workspaceId:'other-workspace'}}]){
+  const {manifest,part}=envelopeParts(envelope);
+  await stageSyncPart(pool,'lobnan_main','usr-1',part(0));
+  await assert.rejects(()=>commitSyncParts(pool,'lobnan_main','usr-1',manifest,
+    async()=>{throw Error('UNEXPECTED_AUTH')},async()=>{throw Error('UNEXPECTED_COMMIT')},identifyChunkedRequest),
+    /SYNC_PART_(ROUTE_INVALID|COMMAND_IDENTITY_MISMATCH)/);
+ }
 });
