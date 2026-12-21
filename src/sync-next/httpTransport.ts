@@ -140,6 +140,8 @@ export class LocalHttpSyncTransport implements SyncTransport {
           'أثناء التعديل العادي. يجب الاحتفاظ برقم السجل الداخلي ومطابقة النسخة المعتمدة مع طابور الجهاز.'
         );
       }
+      if(path.startsWith('push/chunks')&&response.status===409&&data.code==='SYNC_PARTS_INCOMPLETE')
+        throw new Error('SYNC_PARTS_INCOMPLETE: ستتم إعادة المحاولة بنفس معرّف العملية.');
       if(response.status===403||response.status===422||response.status===409){
         const reviewDetail=data.detail?.manualReviewRequired
           ?'مراجعة مطلوبة للفاتورة '+String(data.detail?.invoiceNumber||'')+
@@ -180,9 +182,9 @@ export class LocalHttpSyncTransport implements SyncTransport {
     );
     return Array.isArray(result.receipts)?result.receipts:[];
   }
-  private async supportsChunkedPush():Promise<boolean>{
-    const state=await this.request<{ok?:boolean;features?:{pushChunksV1?:boolean}}>('health');
-    return state.ok===true&&state.features?.pushChunksV1===true;
+  private async chunkedPushVersion():Promise<0|1|2>{
+    const state=await this.request<{ok?:boolean;features?:{pushChunksV1?:boolean;pushChunksV2?:boolean}}>('health');
+    return state.ok!==true?0:state.features?.pushChunksV2===true?2:state.features?.pushChunksV1===true?1:0;
   }
   private supportsGzipPush():Promise<boolean>{
     // Negotiation is per transport instance, not persisted across server changes.
@@ -205,34 +207,61 @@ export class LocalHttpSyncTransport implements SyncTransport {
       return compressed;
     }catch{return null;}
   }
-  private async pushChunked(cmd:SyncCommand,raw:string):Promise<CommitReceipt>{
+  private async pushChunked(commandId:string,raw:string,version:1|2):Promise<CommitReceipt>{
     const bytes=new TextEncoder().encode(raw);
     const partBytes=192*1024;
     const totalParts=Math.ceil(bytes.length/partBytes);
     if(bytes.length>24_000_000||totalParts<1||totalParts>128)
-      throw new Error('SYNC_CHUNKED_TRANSACTION_EXCEEDS_SAFE_LIMIT: العملية محفوظة محليًا وتحتاج مراجعة حجم الصور، دون حذف أو تقسيم القيود.');
+      throw new Error('SYNC_CHUNKED_TRANSACTION_EXCEEDS_SAFE_LIMIT: تجاوزت العملية الحد الآمن لنقل البيانات (24 MB). راجع حجم الصور دون حذف أو تقسيم القيود.');
+    const actor=secureLoginEnabled()?getCurrentSessionActorId():'';
     if(!crypto?.subtle)throw new Error('SYNC_CHUNKED_CRYPTO_UNAVAILABLE');
     const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
     const sha256=Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
     const workspace=encodeURIComponent(this.workspaceId);
+    // V2 isolates each immutable payload by digest, including older V1 partial
+    // uploads. The actual accounting request ID is preserved inside the body.
+    const stagingId=version===2?'v2-'+sha256:commandId;
+    const assertActor=()=>{
+      if(secureLoginEnabled()&&(!actor||getCurrentSessionActorId()!==actor))
+        throw Error('SESSION_LOGIN_REQUIRED');
+    };
+    const manifest={commandId:stagingId,sha256,totalParts};
+    const received=new Set<number>();
+    if(version===2){
+      assertActor();
+      const state=await this.request<{received:number[]}>('push/chunks/v2/status?workspace='+workspace,{
+        method:'POST',body:JSON.stringify(manifest)
+      });
+      if(!Array.isArray(state?.received)||state.received.some(i=>!Number.isSafeInteger(i)||i<0||i>=totalParts))
+        throw Error('SYNC_PART_STATUS_INVALID');
+      for(const index of state.received)received.add(index);
+    }
     for(let index=0;index<totalParts;index++){
+      if(received.has(index))continue;
       const slice=bytes.subarray(index*partBytes,Math.min(bytes.length,(index+1)*partBytes));
       // btoa requires a binary string; process in small blocks to avoid
       // stack limits on mobile browsers. No data is altered or removed.
       let binary='';
       for(let offset=0;offset<slice.length;offset+=0x8000)
         binary+=String.fromCharCode(...slice.subarray(offset,offset+0x8000));
+      assertActor();
       await this.request('push/chunks?workspace='+workspace,{
         method:'POST',body:JSON.stringify({
-          commandId:cmd.id,sha256,totalParts,index,dataBase64:btoa(binary)
+          commandId:stagingId,sha256,totalParts,index,dataBase64:btoa(binary)
         })
       });
     }
-    return this.request<CommitReceipt>('push/chunks/commit?workspace='+workspace,{
-      method:'POST',body:JSON.stringify({commandId:cmd.id,sha256,totalParts})
+    assertActor();
+    return this.request<CommitReceipt>((version===2?'push/chunks/v2/commit':'push/chunks/commit')+'?workspace='+workspace,{
+      method:'POST',body:JSON.stringify(manifest)
     });
   }
   async push(cmd:SyncCommand):Promise<CommitReceipt>{
+    const assertOwner=()=>{
+      if(secureLoginEnabled()&&cmd.actorId&&getCurrentSessionActorId()!==cmd.actorId)
+        throw Error('SESSION_LOGIN_REQUIRED');
+    };
+    assertOwner();
     // Capabilities share one authenticated response inside this push only.
     type Capabilities={productionCostPostingVersion?:number;posTenderCurrencyVersion?:number;invoiceInitialPostingVersion?:number};
     let probe:Promise<Capabilities>|undefined;
@@ -272,6 +301,7 @@ export class LocalHttpSyncTransport implements SyncTransport {
         throw new PermanentSyncError('INVALID_INVOICE_REVISION_REQUEST');
       }
       const proposed = change.value as unknown as Invoice;
+      assertOwner();
       const receipt = await this.reviseInvoice({commandId: cmd.id, invoiceId: change.id,
         expectedVersion: change.expectedVersion, proposed: change.value});
       const row = receipt.changes?.find(entry => entry.entity === 'invoices' && entry.id === change.id);
@@ -283,24 +313,41 @@ export class LocalHttpSyncTransport implements SyncTransport {
       }
       return receipt;
     }
-    const raw=JSON.stringify(cmd);
+    // The server fingerprint only covers these immutable business fields.
+    // Keep baseRecords and retry counters on-device; they may duplicate all
+    // invoice images and change after a failed network attempt.
+    const wire={id:cmd.id,workspaceId:cmd.workspaceId,
+      ...(cmd.atomicInvoiceId?{atomicInvoiceId:cmd.atomicInvoiceId}:{}),
+      changes:cmd.changes};
+    const raw=JSON.stringify(wire);
     const length=new TextEncoder().encode(raw).length;
+    let chunkProbe:Promise<0|1|2>|undefined;
+    const version=()=>chunkProbe??=this.chunkedPushVersion();
     const useChunks=async():Promise<CommitReceipt>=>{
-      if(!(await this.supportsChunkedPush()))
+      const supported=await version();
+      if(!supported)
         throw new Error('SYNC_HTTP_413_CHUNKED_SERVER_UPDATE_REQUIRED: يحتاج خادم PostgreSQL المحلي إلى تحديث خدمة المزامنة وإعادة تشغيلها. بقي الأمر الأصلي محفوظًا في IndexedDB دون تعديل.');
-      return this.pushChunked(cmd,raw);
+      // V1 is retained for older servers. V2 payloads contain a route so the
+      // same secure chunk ingestion also supports version-checked revisions.
+      assertOwner();
+      try{
+        return await this.pushChunked(cmd.id,supported===2?JSON.stringify({
+          workspaceId:this.workspaceId,kind:'push',request:wire
+        }):raw,supported);
+      }catch(error){
+        if(supported===1&&error instanceof Error&&/SYNC_PART_MISMATCH/.test(error.message))
+          throw Error('SYNC_HTTP_413_CHUNKED_SERVER_UPDATE_REQUIRED: توجد أجزاء رفع قديمة؛ حدّث الخادم لاستكمال العملية المحفوظة دون تكرارها.');
+        throw error;
+      }
     };
-    // Compression is transport-only. The immutable JSON command, command ID,
-    // checksum and accounting changes remain untouched in the local outbox.
-    // A missing server capability retains the original, backwards-compatible flow.
-    const compressed=length>=32_768?await this.gzipPushBody(raw):null;
-    // Do not send a compressed body through proxies beyond the previous
-    // 800KB direct-push threshold: preserve the existing chunked fallback.
+    // Guard decoded bytes too: gzip must not bypass the server's 6MB parser.
+    const compressed=length>=32_768&&length<=6_000_000?await this.gzipPushBody(raw):null;
     if(length>800_000&&(!compressed||compressed.size>800_000)){
-      const available=await this.supportsChunkedPush();
-      if(available)return this.pushChunked(cmd,raw);
+      if(await version())return useChunks();
+      if(length>6_000_000)return useChunks();
     }
     const path='push?workspace='+encodeURIComponent(this.workspaceId);
+    assertOwner();
     try{
       return await this.request(path,{
         method:'POST',
@@ -313,6 +360,7 @@ export class LocalHttpSyncTransport implements SyncTransport {
       // of the EXACT same immutable command without content encoding.
       if(compressed&&error instanceof Error&&error.message==='LOCAL_SYNC_HTTP_415'){
         this.gzipPushCapability=Promise.resolve(false);
+        assertOwner();
         try{return await this.request(path,{method:'POST',body:raw});}
         catch(retryError){
           if(retryError instanceof Error&&/LOCAL_SYNC_HTTP_413|PAYLOAD_TOO_LARGE: 413/.test(retryError.message))
@@ -329,15 +377,37 @@ export class LocalHttpSyncTransport implements SyncTransport {
    * This method is deliberately separate from the ordinary local invoice put.
    */
   async reviseInvoice(request:{commandId:string;invoiceId:string;expectedVersion:number;proposed:Record<string,unknown>}):Promise<CommitReceipt>{
+    return this.pushRevision('invoices/revise',request);
+  }
+  private async pushRevision(path:'invoices/revise'|'cashier/revise',
+    request:{commandId:string}):Promise<CommitReceipt>{
+    const actor=secureLoginEnabled()?getCurrentSessionActorId():'';
+    const assertActor=()=>{
+      if(secureLoginEnabled()&&(!actor||getCurrentSessionActorId()!==actor))
+        throw Error('SESSION_LOGIN_REQUIRED');
+    };
     const body=JSON.stringify(request);
     const bytes=new TextEncoder().encode(body).length;
-    if(bytes>2_800_000){
-      throw new Error('POSTGRES_INVOICE_REVISION_TOO_LARGE: حجم تعديل الفاتورة '+
-        Math.ceil(bytes/1024)+' كيلوبايت. تحقق من حجم وعدد الصور المصغرة دون حذف المرفقات أو إعادة إنشاء الفاتورة.');
+    let probe:Promise<0|1|2>|undefined;
+    const supportsV2=async()=>await (probe??=this.chunkedPushVersion())===2;
+    const chunks=()=>{assertActor();return this.pushChunked(request.commandId,JSON.stringify({
+      workspaceId:this.workspaceId,kind:path,request
+    }),2);};
+    const upgrade=()=>new Error('SYNC_HTTP_413_CHUNKED_SERVER_UPDATE_REQUIRED: يلزم تحديث خادم PostgreSQL لنقل تعديل الفاتورة الكبير بنفس معرّف الطلب.');
+    if(bytes>800_000){
+      if(await supportsV2())return chunks();
+      if(bytes>3_000_000)throw upgrade();
     }
-    return this.request('invoices/revise?workspace='+encodeURIComponent(this.workspaceId),{
-      method:'POST',body
-    });
+    assertActor();
+    try{
+      return await this.request(path+'?workspace='+encodeURIComponent(this.workspaceId),{method:'POST',body});
+    }catch(error){
+      if(error instanceof Error&&/LOCAL_SYNC_HTTP_413|PAYLOAD_TOO_LARGE: 413/.test(error.message)){
+        if(await supportsV2())return chunks();
+        throw upgrade();
+      }
+      throw error;
+    }
   }
   /** A voucher reversal is an authenticated, ONLINE-ONLY PostgreSQL
    * transaction. It does not erase the original voucher/journal/treasury
@@ -355,7 +425,7 @@ export class LocalHttpSyncTransport implements SyncTransport {
     return r.events;
   }
   async reviseCashierDocument(request:{entity:'purchases'|'salesReturns'|'purchaseReturns';documentId:string;expectedVersion:number;commandId:string;confirmed:true;proposed:object}):Promise<CommitReceipt>{
-    return this.request('cashier/revise?workspace='+encodeURIComponent(this.workspaceId),{method:'POST',body:JSON.stringify(request)});
+    return this.pushRevision('cashier/revise',request);
   }
   async deleteConfirmedInvoice(request:{commandId:string;invoiceId:string;expectedVersion:number;confirmed:true;recoverLegacy?:true},entity:'invoices'|'purchases'='invoices'):Promise<CommitReceipt>{
     return this.request(entity+'/delete?workspace='+encodeURIComponent(this.workspaceId),{method:'POST',body:JSON.stringify(request)});

@@ -21,10 +21,9 @@ test('PostgreSQL accepts an invoice sync payload larger than obsolete Firestore 
   assert.doesNotThrow(()=>validateChanges([{entity:'invoices',id:value.id,value}]));
 });
 
-test('oversized PostgreSQL accounting transactions fail clearly without splitting financial changes',()=>{
+test('transport size cannot reject local accounting validation',()=>{
   const value={id:'invoice-over-limit',imageThumbnail:'a'.repeat(2_500_000)};
-  assert.throws(()=>validateChanges([{entity:'invoices',id:value.id,value}]),
-    /POSTGRES_SYNC_PAYLOAD_TOO_LARGE/);
+  assert.doesNotThrow(()=>validateChanges([{entity:'invoices',id:value.id,value}]));
 });
 
 test('sync size checks and server limits refer to PostgreSQL, not Firestore transactions',()=>{
@@ -34,7 +33,9 @@ test('sync size checks and server limits refer to PostgreSQL, not Firestore tran
   assert.doesNotMatch(source,/single Firestore event/);
   assert.match(server,/const command=await parseBody\(req,6_000_000\)/);
   assert.match(server,/const request=await parseBody\(req,3_000_000\)/);
-  assert.match(transport,/POSTGRES_INVOICE_REVISION_TOO_LARGE/);
+  assert.doesNotMatch(source,/POSTGRES_SYNC_PAYLOAD_TOO_LARGE/);
+  assert.match(transport,/pushRevision/);
+  assert.match(server,/pushChunksV2:true/);
 });
 
 test('a nested list is not valid as one entity record', () => {

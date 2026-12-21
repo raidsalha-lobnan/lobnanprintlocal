@@ -76,7 +76,41 @@ export async function stageSyncPart(pool,workspace,actorId,input){
   }
   return {ok:true,index,duplicate:!inserted.rowCount};
 }
-export async function commitSyncParts(pool,workspace,actorId,input,authorize,commit){
+/** Resume only this authenticated owner's exact (content-addressed) upload. */
+export async function receivedSyncParts(pool,workspace,actorId,input){
+  if(!VALID_ACTOR.test(String(actorId||'')))throw reject('SYNC_PART_OWNER_REQUIRED',403);
+  const manifest=metadata(input);
+  if(manifest.commandId!=='v2-'+manifest.sha256)
+    throw reject('SYNC_PART_COMMAND_IDENTITY_MISMATCH',409);
+  const result=await pool.query(
+    'SELECT part_index,sha256,total_parts FROM sync_ingest_chunks WHERE workspace=$1 AND owner_id=$2 AND command_id=$3 ORDER BY part_index',
+    [workspace,actorId,manifest.commandId]);
+  const indices=result.rows.map(row=>{
+    const index=Number(row.part_index);
+    if(row.sha256!==manifest.sha256||Number(row.total_parts)!==manifest.totalParts||
+       !Number.isSafeInteger(index)||index<0||index>=manifest.totalParts)
+      throw reject('SYNC_PARTS_INCONSISTENT',409);
+    return index;
+  });
+  return {received:indices};
+}
+// V2 accepts a fixed set of routes with an immutable payload-derived staging
+// identity. Actual posting/revision IDs remain untouched for receipt replay.
+export function identifyChunkedRequest(envelope,workspace,manifest){
+  if(manifest.commandId!=='v2-'+manifest.sha256||
+     envelope?.workspaceId!==workspace||!envelope.request||
+     typeof envelope.request!=='object'||Array.isArray(envelope.request))
+    throw reject('SYNC_PART_COMMAND_IDENTITY_MISMATCH',409);
+  const {kind,request}=envelope;
+  if(!['push','invoices/revise','cashier/revise'].includes(kind))
+    throw reject('SYNC_PART_ROUTE_INVALID');
+  const id=kind==='push'?request.id:request.commandId;
+  if(typeof id!=='string'||!VALID_ID.test(id)||
+     (kind==='push'&&request.workspaceId!==workspace))
+    throw reject('SYNC_PART_COMMAND_IDENTITY_MISMATCH',409);
+  return id;
+}
+export async function commitSyncParts(pool,workspace,actorId,input,authorize,commit,identify=null){
   if(!VALID_ACTOR.test(String(actorId||'')))throw reject('SYNC_PART_OWNER_REQUIRED',403);
   const {commandId,sha256,totalParts}=metadata(input);
   const rows=await pool.query(
@@ -102,11 +136,13 @@ export async function commitSyncParts(pool,workspace,actorId,input,authorize,com
   let command;
   try{command=JSON.parse(bytes.toString('utf8'));}
   catch{throw reject('SYNC_PART_COMMAND_JSON_INVALID',400);}
-  if(command?.id!==commandId||command?.workspaceId!==workspace)
+  let receiptId=commandId;
+  if(identify)receiptId=identify(command,workspace,{commandId,sha256,totalParts});
+  else if(command?.id!==commandId||command?.workspaceId!==workspace)
     throw reject('SYNC_PART_COMMAND_IDENTITY_MISMATCH',409);
   await authorize(command);
   const receipt=await commit(command);
-  if(!receipt||receipt.commandId!==commandId)
+  if(!receipt||receipt.commandId!==receiptId)
     throw new Error('SYNC_PART_COMMIT_RECEIPT_MISMATCH');
   await pool.query(
     'DELETE FROM sync_ingest_chunks WHERE workspace=$1 AND owner_id=$2 AND command_id=$3',

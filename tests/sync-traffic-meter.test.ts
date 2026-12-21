@@ -129,7 +129,7 @@ test('real LocalHttpSyncTransport observes its EXISTING HEAD and PUSH requests o
   assert.equal(sample.breakdown.push.requests,1);
   assert.equal(sample.totals.errors,0);
   assert.equal(sample.totals.uploadedJsonBytes,
-   new TextEncoder().encode(JSON.stringify(command)).byteLength);
+   new TextEncoder().encode(JSON.stringify({id:command.id,workspaceId:command.workspaceId,changes:command.changes})).byteLength);
   assert.equal(sample.totals.downloadedJsonBytes,
    new TextEncoder().encode(JSON.stringify(headReply)).byteLength+
    new TextEncoder().encode(JSON.stringify(pushReply)).byteLength);

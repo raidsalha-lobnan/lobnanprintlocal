@@ -32,7 +32,7 @@ import {TelegramReportGateway} from './telegram-report-gateway.mjs';
 import {TelegramServerReportWorker} from './telegram-report-worker.mjs';
 import {ensureTelegramReportSchema} from './telegram-report-schema.mjs';
 import {InputError} from './sync-domain.mjs';
-import {stageSyncPart,commitSyncParts} from './chunked-sync-ingest.mjs';
+import {stageSyncPart,commitSyncParts,identifyChunkedRequest,receivedSyncParts} from './chunked-sync-ingest.mjs';
 import {decodeGzipSyncPushBody} from './sync-gzip-push.mjs';
 import {listHeldPosInvoices,storeHeldPosInvoice,deleteHeldPosInvoice} from './held-pos-invoices.mjs';
 import {UserAuth,stripUserSecrets} from './user-auth.mjs';
@@ -350,7 +350,7 @@ const srv=http.createServer(async(req,res)=>{
         if(ping.rows?.[0]?.ready===1)database='connected';
       }catch(error){console.warn('SYNC_HEALTH_DATABASE_UNAVAILABLE',String(error));}
       return json(res,200,{ok:true,workspace,database,authMode:STRICT_AUTH?'users':'legacy',
-        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,gzipPushV1:GZIP_PUSH_ENABLED,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true}},cors);
+        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,pushChunksV2:true,gzipPushV1:GZIP_PUSH_ENABLED,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true}},cors);
     }
     const bearer=(req.headers.authorization||'').replace(/^Bearer /i,'');
     if(barcodeDeviceRequest){
@@ -1116,6 +1116,38 @@ const srv=http.createServer(async(req,res)=>{
       const fragment=await parseBody(req,350_000);
       const stored=await stageSyncPart(pool,workspace,user.id,fragment);
       return json(res,200,stored,cors);
+    }
+    if(req.method==='POST' && url.pathname==='/api/v1/push/chunks/v2/status'){
+      if(!STRICT_AUTH)throw new InputError('SECURE_LOGIN_REQUIRED',403);
+      return json(res,200,await receivedSyncParts(pool,workspace,user.id,await parseBody(req,1024)),cors);
+    }
+    if(req.method==='POST' && url.pathname==='/api/v1/push/chunks/v2/commit'){
+      if(!STRICT_AUTH)throw new InputError('SECURE_LOGIN_REQUIRED',403);
+      const manifest=await parseBody(req,1024);
+      const receipt=await commitSyncParts(pool,workspace,user.id,manifest,
+        async({kind,request})=>{
+          if(kind==='push'){
+            res.syncPushKind=pushKind(request?.changes);
+            if(request?.changes?.some(c=>c?.entity==='users'||c?.entity==='roles'))
+              throw new InputError('AUTH_ADMIN_WRITE_REQUIRES_SECURE_API',403);
+            await authorizeCommand(pool,workspace,access,request);
+          }else if(process.env.SYNC_ENABLE_INVOICE_REVISIONS==='0'){
+            throw new InputError('INVOICE_REVISION_MAINTENANCE_MODE',503);
+          }
+        },
+        async({kind,request})=>{
+          if(kind==='invoices/revise')
+            return revisePostedInvoice(service,workspace,request,user.id,access);
+          if(kind==='cashier/revise'){
+            const result=await reviseCashierDocument(service,workspace,request,user.id,access);
+            return {commandId:result.commandId,changes:safeEvent(filterEvents([{changes:result.changes}],access)[0],access).changes};
+          }
+          const result=await service.push(workspace,request,user.id);
+          return {...result,changes:result.changes.map(c=>({
+            ...c,value:stripPrivateFields(c.entity==='users'?stripUserSecrets(c.value):c.value)
+          }))};
+        },identifyChunkedRequest);
+      return json(res,200,receipt,cors);
     }
     if(req.method==='POST' && url.pathname==='/api/v1/push/chunks/commit'){
       if(!STRICT_AUTH)throw new InputError('SECURE_LOGIN_REQUIRED',403);

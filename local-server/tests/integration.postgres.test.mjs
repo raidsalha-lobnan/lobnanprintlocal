@@ -147,3 +147,46 @@ test('daily usage isolates workspaces and persists counters across server restar
   assert.equal(days[2].writes,0);
  }finally{await pool.end();}
 });
+
+test('real PostgreSQL: resumable picture-heavy purchase commits all effects exactly once after full reassembly',{skip:!url},async()=>{
+ const {stageSyncPart,receivedSyncParts,commitSyncParts,identifyChunkedRequest,PUSH_PART_BYTES}=await import('../chunked-sync-ingest.mjs');
+ const pool=new pg.Pool({connectionString:url,max:4});
+ try{
+  await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+  const workspace='ci-chunked-'+crypto.randomUUID(), actor='ci-cashier',svc=new SyncService(pool);
+  await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[workspace]);
+  const id='pur-images',n='TEMP-PUR-'+id;
+  const photos='data:image/jpeg;base64,'+'x'.repeat(2_590_000);
+  const request={id:'purchase-with-images',workspaceId:workspace,changes:[
+   {entity:'purchases',id,expectedVersion:0,value:{id,invoiceNumber:n,totalAmount:10,paidAmount:0,imageThumbnail:photos}},
+   {entity:'journalEntries',id:'je-'+id,expectedVersion:0,value:{id:'je-'+id,entryNumber:'JE-'+n,referenceType:'purchase',referenceId:id,description:'Purchase '+n,lines:[{accountCode:'1301',debit:10,credit:0},{accountCode:'2101',debit:0,credit:10}]}},
+   {entity:'stockMovements',id:'sm-'+id+'-sku',expectedVersion:0,value:{id:'sm-'+id+'-sku',referenceType:'purchase',referenceNumber:n,itemId:'sku',type:'in_purchase',quantity:1}}
+  ]};
+  const bytes=Buffer.from(JSON.stringify({workspaceId:workspace,kind:'push',request}));
+  const sha256=crypto.createHash('sha256').update(bytes).digest('hex');
+  const manifest={commandId:'v2-'+sha256,sha256,totalParts:Math.ceil(bytes.length/PUSH_PART_BYTES)};
+  const stage=index=>stageSyncPart(pool,workspace,actor,{...manifest,index,
+    dataBase64:bytes.subarray(index*PUSH_PART_BYTES,(index+1)*PUSH_PART_BYTES).toString('base64')});
+  const submit=()=>commitSyncParts(pool,workspace,actor,manifest,
+    async envelope=>assert.deepEqual(envelope.request,request),
+    envelope=>svc.push(workspace,envelope.request,actor),identifyChunkedRequest);
+  await stage(0);
+  assert.deepEqual(await receivedSyncParts(pool,workspace,actor,manifest),{received:[0]});
+  await assert.rejects(submit,/SYNC_PARTS_INCOMPLETE/);
+  assert.equal(await svc.head(workspace),0);
+  for(let i=1;i<manifest.totalParts;i++)await stage(i);
+  const receipt=await submit();
+  assert.equal(receipt.changes.length,3);
+  assert.equal(receipt.changes.find(c=>c.entity==='purchases').value.imageThumbnail,photos);
+  assert.equal(await svc.head(workspace),1);
+  // Simulate loss of the final HTTP reply after PostgreSQL committed. The
+  // chunks may have been cleaned, but the financial receipt is idempotent.
+  for(let i=0;i<manifest.totalParts;i++)await stage(i);
+  assert.deepEqual(await submit(),receipt);
+  assert.equal(await svc.head(workspace),1);
+  const snapshot=await svc.bootstrap(workspace);
+  assert.equal(snapshot.records.filter(c=>c.entity==='purchases').length,1);
+  assert.equal(snapshot.records.filter(c=>c.entity==='journalEntries').length,1);
+  assert.equal(snapshot.records.filter(c=>c.entity==='stockMovements').length,1);
+ }finally{await pool.end();}
+});

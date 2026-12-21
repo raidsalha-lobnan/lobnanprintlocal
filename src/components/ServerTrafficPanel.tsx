@@ -5,7 +5,7 @@ const types={read:'قراءة',write:'كتابة وتعديل',remove:'حذف',m
 const labels:Record<string,string>={
   head:'فحص التحديثات',settings:'فحص الإعدادات',bootstrap:'التحميل الكامل',manifest:'قوائم الإصدارات',resolve:'جلب سجلات محددة',
   events:'مزامنة التغييرات',invoice:'جلب فاتورة',directory:'دليل الحسابات',context:'تفاصيل السند',receipts:'تأكيد الاعتماد',
-  held:'المسودات',tax:'الأرشيف الضريبي',fragment:'رفع جزء',pdf:'توليد PDF',push:'إرسال العمليات','push/chunks/commit':'اعتماد الرفع',
+  'chunk-status':'استئناف رفع الأجزاء',held:'المسودات',tax:'الأرشيف الضريبي',fragment:'رفع جزء',pdf:'توليد PDF',push:'إرسال العمليات','push/chunks/commit':'اعتماد الرفع',
   'invoices/delete':'حذف فاتورة','purchases/delete':'حذف مشتريات','admin/directory':'إدارة الحسابات','account-transfers':'التحويلات',
   'cashier/revise':'تعديل الكاشير','invoices/revise':'تعديل الفواتير','invoices/confirm-quantities':'تأكيد الكميات',
   'vouchers/reverse':'عكس السندات','workshop/advance/reverse':'عكس الدفعات','workshop/advance/allocate':'تخصيص الدفعات',
