@@ -944,7 +944,7 @@ export class LocalSyncDb {
       const verified=validCursor && recordCount>0 &&
         verifiedActor?.value?.actorId===actorId &&
         initialActor?.value?.actorId===actorId;
-      if(!verified || bootstrap?.value){
+      if(!verified || bootstrap?.value===true){
         await done;
         return false;
       }
@@ -982,11 +982,17 @@ export class LocalSyncDb {
     // Do not trust a stale sessionStorage flag or a single directory record:
     // both independently SQL-verified actor identities and an authoritative
     // cursor must match before permitting financial work offline.
-    return !!bootstrap?.value &&
-      Number.isSafeInteger(cursor?.value?.sequence) &&
+    const matchingProofs=Number.isSafeInteger(cursor?.value?.sequence) &&
       (cursor!.value!.sequence>=0) &&
       identity?.value?.actorId===actorId &&
       legacyIdentity?.value?.actorId===actorId;
+    if(!matchingProofs)return false;
+    if(bootstrap?.value===true)return true;
+    // Login itself needs this proof, so boot.ts cannot be the only place
+    // that repairs a missing marker. The repair rechecks both actor proofs,
+    // the authoritative cursor and the presence of records atomically.
+    // It changes metadata only, never a financial record or outbox command.
+    return this.repairVerifiedBootstrapMetadata(actorId);
   }
 
   async verifiedEmployeeIds():Promise<string[]|null>{

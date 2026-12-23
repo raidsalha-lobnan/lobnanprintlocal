@@ -209,6 +209,12 @@ export function invalidateSession(token:string){
   clearSession();
   if(typeof window!=='undefined')window.dispatchEvent(new Event(sessionInvalidated));
 }
+export class OfflineUnlockUnavailable extends Error {
+  readonly name='OfflineUnlockUnavailable';
+  constructor(public readonly localError:Error,public readonly serverError:unknown){
+    super(localError.message,{cause:serverError});
+  }
+}
 export function waitForLoginCheck(){return recheck??Promise.resolve();}
 export async function loginLocalFirst(identifier:string,password:string,
   verifiedCache:(user:SystemUser)=>Promise<boolean> = async user=>{
@@ -218,12 +224,22 @@ export async function loginLocalFirst(identifier:string,password:string,
   let user:SystemUser;
   try{
     user=await loginOffline(identifier,password);
-    if(!(await verifiedCache(user))||!getCurrentSessionProfile())throw Error('OFFLINE_CACHE_INVALID');
+    let verified:boolean;
+    try{verified=await verifiedCache(user);}
+    catch(cause){throw Error('OFFLINE_LOCAL_STORAGE_UNAVAILABLE',{cause});}
+    if(!verified||getCurrentSessionProfile()?.id!==user.id)throw Error('OFFLINE_CACHE_INVALID');
   }catch(error){
     clearSession();
     if(typeof navigator!=='undefined'&&navigator.onLine===false)throw error;
     // Only a fresh successful server login can enroll a device or renew an expired session.
-    return loginOnline(identifier,password);
+    // If the gateway is unavailable, report WHY the local unlock failed instead
+    // of hiding that failure behind an unrelated HTTP 502.
+    try{return await loginOnline(identifier,password);}
+    catch(serverError){
+      if(isOfflineLoginTransportFailure(serverError)&&error instanceof Error)
+        throw new OfflineUnlockUnavailable(error,serverError);
+      throw serverError;
+    }
   }
   if(typeof navigator==='undefined'||navigator.onLine!==false){
     // A deliberate logout can invalidate the old bearer. Renew from this

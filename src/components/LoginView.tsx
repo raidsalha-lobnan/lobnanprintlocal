@@ -6,7 +6,7 @@ import { DesktopUpdateStatus } from './DesktopUpdateStatus';
 import { DesktopLoginTitleBar, isNativeWindow } from './DesktopWindowControls';
 import { AlertCircle, KeyRound, Lock, LogIn, Mail, RefreshCw, WifiOff } from 'lucide-react';
 import type { SystemUser } from '../types';
-import {loginLocalFirst,secureLoginEnabled,getCurrentSessionProfile,waitForLoginCheck} from '../services/secureAuth';
+import {loginLocalFirst,secureLoginEnabled,getCurrentSessionProfile,waitForLoginCheck,OfflineUnlockUnavailable} from '../services/secureAuth';
 import {
   cacheSavedUsers,
   fetchUsersFromLocalServer,
@@ -130,7 +130,8 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
     } catch (err) {
       console.warn('PostgreSQL user directory unavailable', err);
       const message = err instanceof Error ? err.message : '';
-      setError(
+      const localSignInError=err instanceof OfflineUnlockUnavailable;
+      setError((localSignInError?'الخادم غير متاح حاليًا. سبب تعذر الفتح المحلي: ':'')+(
         message === 'SESSION_LOGIN_REQUIRED'
           ? 'انتهت الجلسة أو تغيّرت صلاحيات الحساب. سجّل الدخول مجددًا عند توفر الاتصال.'
           : message === 'BAD_USERNAME_OR_PASSWORD'
@@ -151,8 +152,10 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
           ? 'لم يتم تعريف خادم PostgreSQL. افتح إعداد الاتصال وحدد عنوان الخادم ورمز الربط.'
           : message.includes('401') || message.includes('403')
             ? 'خادم PostgreSQL رفض الاتصال. تحقق من رمز الربط والصلاحيات.'
-            : 'تعذر الوصول إلى خادم PostgreSQL خلال المهلة المحددة. تحقق من اتصال الإنترنت ورابط HTTPS وتشغيل الخادم الرئيسي.'
-      );
+            : localSignInError
+              ? 'تعذر التحقق من الاعتماد المحلي بطريقة آمنة. لم تتغير الفواتير أو العمليات المعلقة.'
+              : 'تعذر الوصول إلى خادم PostgreSQL خلال المهلة المحددة. تحقق من اتصال الإنترنت ورابط HTTPS وتشغيل الخادم الرئيسي.'
+      ));
     } finally {
       setLoading(false);
       authenticating.current=false;

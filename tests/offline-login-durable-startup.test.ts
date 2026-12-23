@@ -1,0 +1,204 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {build} from 'esbuild';
+import {IDBFactory} from 'fake-indexeddb';
+import type {StoredRecord} from '../src/sync-next/types';
+
+// Exercise the real production secure-users branch (tsx alone has no Vite
+// import.meta.env). No stubbed verifiedCache callback or server requests.
+type Runtime=typeof import('../src/services/secureAuth') &
+  typeof import('../src/sync-next/localDb') &
+  typeof import('../src/sync-next/boot');
+let runtime:Runtime;
+let temp:string;
+const namespace='lobnan-offline-postgres-v1';
+const workspace='lobnan_main';
+const dbName=namespace+'-'+workspace;
+const alice={id:'alice',username:'alice',email:'alice@example.invalid',
+  status:'active',fullName:'Alice',roleId:'cashier',allowedBranchIds:['one']};
+const record=(entity:StoredRecord['entity'],id:string,value:StoredRecord['value']):StoredRecord=>
+  ({key:entity+'\u001f'+id,entity,id,version:1,value});
+const directory=[
+  record('users','alice',alice),
+  record('roles','cashier',{id:'cashier',permissions:{viewInvoices:true}})
+];
+const cursor={sequence:17,eventId:'snapshot',seconds:0,nanoseconds:0};
+const invoice=(id:string)=>({entity:'invoices' as const,id,value:{
+  id,invoiceNumber:'TEMP-'+id,totalAmount:93
+}});
+const storage=()=>{
+ const map=new Map<string,string>();
+ return {getItem:(k:string)=>map.get(k)??null,setItem:(k:string,v:string)=>map.set(k,v),
+  removeItem:(k:string)=>map.delete(k)};
+};
+const response=(token:string,user=alice)=>Response.json({token,user,expiresInSeconds:3600});
+const down=()=>new Response(null,{status:502});
+let restore=()=>{};
+let nativeStores:Record<string,any[]>;
+let auth:Map<string,string>;
+let windowEvents:EventTarget;
+let layer:Awaited<ReturnType<Runtime['createUnifiedDataLayer']>>|undefined;
+
+test.before(async()=>{
+ temp=await mkdtemp(join(tmpdir(),'verified-login-'));
+ const outfile=join(temp,'runtime.mjs');
+ await build({
+  stdin:{contents:`
+   export * from './src/services/secureAuth';
+   export * from './src/sync-next/localDb';
+   export * from './src/sync-next/boot';
+  `,resolveDir:process.cwd()},
+  bundle:true,platform:'node',format:'esm',outfile,
+  define:{'import.meta.env.VITE_SYNC_LOGIN_MODE':'"users"'}
+ });
+ runtime=await import(pathToFileURL(outfile).href);
+ assert.equal(runtime.secureLoginEnabled(),true);
+});
+test.after(async()=>{if(temp)await rm(temp,{recursive:true,force:true})});
+test.beforeEach(async()=>{
+ const global=globalThis as any;
+ const original=global.fetch;
+ const keys=['indexedDB','localStorage','sessionStorage','navigator','electronAPI','window','document'];
+ const old=keys.map(k=>Object.getOwnPropertyDescriptor(global,k));
+ auth=new Map();nativeStores={};
+ const enrolled=auth,pinned=nativeStores;
+ windowEvents=new EventTarget();
+ const values=[new IDBFactory(),storage(),storage(),{onLine:true},{
+   sqliteLocalStorage:true,
+   readStores:async(name:string)=>{assert.equal(name,dbName);return structuredClone(pinned);},
+   writeStores:async(name:string,patch:Record<string,any[]>)=>{
+     assert.equal(name,dbName);Object.assign(pinned,structuredClone(patch));return true;
+   },
+   readOfflineAuth:async(key:string)=>enrolled.get(key)??null,
+   writeOfflineAuth:async(key:string,value:string)=>{enrolled.set(key,value);return true;}
+ },windowEvents,new EventTarget()];
+ keys.forEach((key,i)=>Object.defineProperty(global,key,{configurable:true,value:values[i]}));
+ restore=()=>{
+  runtime.clearSession();global.fetch=original;
+  keys.forEach((k,i)=>{if(old[i])Object.defineProperty(global,k,old[i]!);else delete global[k]});
+ };
+ global.fetch=async()=>response('original-token');
+ await runtime.loginOnline(alice.email,'correct');
+ const db=new runtime.LocalSyncDb(workspace,namespace);
+ try{
+  await db.initializeAuthoritativeSnapshot([...directory,
+   record('invoices','confirmed',{id:'confirmed',invoiceNumber:'INV-001',totalAmount:250})],cursor);
+  await db.refreshAuthorizedDirectory(directory,alice.id);
+  await db.enqueue([invoice('pending-before-restart')],'stable-old-command');
+ }finally{await db.close();}
+ // Simulate the historical missing marker, with all authoritative records,
+ // actor proofs, and pending invoice still in the pinned native SQLite copy.
+ nativeStores.meta=nativeStores.meta.filter(row=>row.key!=='authoritativeBootstrap');
+ runtime.clearSession();
+ Object.defineProperty(global,'indexedDB',{configurable:true,value:new IDBFactory()});
+});
+test.afterEach(async()=>{
+ if(layer){layer.stop();await layer.local.close();layer=undefined;}
+ restore();
+});
+async function eventually(predicate:()=>boolean|Promise<boolean>){
+ for(let i=0;i<300;i++){if(await predicate())return;await new Promise(r=>setTimeout(r,20));}
+ assert.fail('expected background operation did not complete');
+}
+
+test('installed app restores missing local authority before server login; saves, then resumes same outbox after authorized reconnect',{timeout:10000},async()=>{
+ let finish!:(r:Response)=>void;
+ const paths:string[]=[];
+ let healthy=false,authorizedDirectoryRequested=false;
+ const sent:string[]=[];
+ const serverRecords=[...directory,record('invoices','confirmed',{id:'confirmed',invoiceNumber:'INV-001',totalAmount:250})];
+ globalThis.fetch=async (input,options)=>{
+  const path=new URL(String(input)).pathname;paths.push(path);
+  if(path.endsWith('/auth/login'))return new Promise<Response>(resolve=>{finish=resolve;});
+  if(!healthy)return down();
+  if(path.endsWith('/auth/directory')){authorizedDirectoryRequested=true;return Response.json({records:directory});}
+  if(path.endsWith('/head'))return Response.json({sequence:17});
+  if(path.endsWith('/events'))return Response.json({events:[]});
+  if(path.endsWith('/settings/current'))return Response.json({id:null,version:0});
+  if(path.endsWith('/records/manifest'))return Response.json({records:serverRecords.map(({entity,id,version})=>({entity,id,version})),cursor});
+  if(path.endsWith('/push')){
+   const command=JSON.parse(String(options?.body));
+   sent.push(command.id);
+   assert.equal(command.actorId,undefined,'actor is authenticated by bearer, not wire impersonation');
+   const changes=command.changes.map(c=>({
+    entity:c.entity,id:c.id,value:c.value,version:c.expectedVersion+1
+   }));
+   serverRecords.push(...changes.map(c=>({...c,key:c.entity+'\u001f'+c.id})));
+   return Response.json({commandId:command.id,changes});
+  }
+  return new Response(null,{status:503});
+ };
+ const before=structuredClone(nativeStores.outbox);
+ assert.equal((await runtime.loginLocalFirst(alice.email,'correct')).id,alice.id);
+ layer=await runtime.createUnifiedDataLayer(workspace);
+ assert.deepEqual(paths,['/api/v1/auth/login'],'local startup must not await the tunnel');
+ assert.equal(await layer.local.bootstrapStatus(),'initialized');
+ assert.deepEqual(await layer.local.cursor(),cursor);
+ assert.deepEqual(nativeStores.outbox,before);
+ assert.equal((await layer.local.listVisible('invoices')).length,2);
+ await layer.local.enqueue([invoice('pending-while-offline')],'stable-new-command');
+ assert.equal(nativeStores.outbox.length,2);
+ assert.deepEqual(nativeStores.outbox.map(c=>c.id).sort(),['stable-new-command','stable-old-command']);
+ finish(down());
+ await runtime.waitForLoginCheck();
+ await eventually(()=>paths.includes('/api/v1/auth/directory'));
+ assert.equal(runtime.getCurrentSessionProfile()?.id,alice.id);
+ assert.deepEqual(sent,[]);
+ assert.equal((await layer.local.pending()).length,2);
+ healthy=true;
+ // Once the failed request has settled, an online event triggers a fresh
+ // directory verification. Do not assume timing of the async failure handler.
+ await eventually(()=>{
+  if(authorizedDirectoryRequested)return true;
+  windowEvents.dispatchEvent(new Event('online'));
+  return false;
+ });
+ // IDB transaction completion precedes the native SQLite mirror acknowledgement.
+ // Wait for both durable stores and the entire synchronization pass to settle.
+ let running=true;
+ const unsubscribe=layer.coordinator.onState(state=>{running=state.running;});
+ try{await eventually(async()=>!running&&nativeStores.outbox.length===0&&
+   !(await layer!.local.pending()).length);}
+ finally{unsubscribe();}
+ assert.deepEqual(sent.sort(),['stable-new-command','stable-old-command']);
+ assert.ok(paths.lastIndexOf('/api/v1/auth/directory')<paths.indexOf('/api/v1/push'));
+ assert.equal(nativeStores.outbox.length,0);
+ assert.equal((await layer.local.listVisible('invoices')).length,3);
+});
+
+for(const [label,mutate] of [
+ ['different actor',()=>{nativeStores.meta.find(r=>r.key==='verifiedEmployeeRosterV1').value.actorId='other';}],
+ ['missing cursor',()=>{nativeStores.meta=nativeStores.meta.filter(r=>r.key!=='serverCursor');}],
+ ['different permissions',()=>{nativeStores.records.find(r=>r.entity==='users').value.roleId='admin';}],
+ ['missing directory role',()=>{nativeStores.records=nativeStores.records.filter(r=>r.entity!=='roles');}],
+] as const){
+ test('real offline gate rejects '+label+' without changing financial data',async()=>{
+  mutate();
+  const before=structuredClone(nativeStores.outbox),records=structuredClone(nativeStores.records);
+  globalThis.fetch=async()=>down();
+  await assert.rejects(runtime.loginLocalFirst(alice.email,'correct'),error=>{
+   assert.ok(error instanceof runtime.OfflineUnlockUnavailable);
+   assert.equal(error.message,'OFFLINE_CACHE_INVALID');
+   return true;
+  });
+  assert.equal(runtime.getCurrentSessionProfile(),null);
+  assert.deepEqual(nativeStores.outbox,before);
+  assert.deepEqual(nativeStores.records,records);
+ });
+}
+
+test('confirmed denial after immediate local unlock closes the session; preserves unsynced invoice',async()=>{
+ let finish!:(r:Response)=>void;
+ globalThis.fetch=()=>new Promise<Response>(resolve=>{finish=resolve;});
+ await runtime.loginLocalFirst(alice.email,'correct');
+ layer=await runtime.createUnifiedDataLayer(workspace);
+ finish(new Response(null,{status:401}));
+ await runtime.waitForLoginCheck();
+ assert.equal(runtime.getCurrentSessionProfile(),null);
+ assert.equal((await layer.local.pending())[0].id,'stable-old-command');
+ await assert.rejects(runtime.loginOffline(alice.email,'correct'));
+});
