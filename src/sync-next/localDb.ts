@@ -1,3 +1,5 @@
+import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../utils/voucherDate';
+import {prepareSettlementDateCorrection} from './settlementDateCorrection';
 import {queuedSettlement,matchesPendingSettlement,completeSettlementReceipt} from './queuedSettlement';
 import {preparePrintRetry} from './queueSafety';
 import {workspacePublication} from '../utils/workspaceSettingsSync';
@@ -236,6 +238,12 @@ export class LocalSyncDb {
         ? null
         : toJsonObject(c.value)
     }));
+
+    // Validate the unnumbered settlement at the durable boundary too, not
+    // only in the editor. No extra storage transaction or network request.
+    if(commandId.startsWith('receipt-post-')&&safeChanges.some(c=>c.entity==='vouchers'&&
+        (c.value?.voucherNumber==='AUTO-RECEIPT'||c.value?.voucherNumber==='AUTO-PAYMENT')&&
+        !isValidVoucherDate(c.value?.date)))throw Error(INVALID_VOUCHER_DATE_MESSAGE);
 
     const db = await this.getDb();
     const tx = durableWriteTransaction(db,[RECORDS, OUTBOX, RECEIPTS]);
@@ -524,6 +532,39 @@ export class LocalSyncDb {
       result[entry.commandId] = classifyAuditCommandProof(entry, receipt, cmd);
     }
     return result;
+  }
+
+  /** Preserve exactly the rejected request and change ONLY its date in one
+   * durable transaction. No accounting records are modified here and no
+   * server receipt is fabricated. The dedicated server route proves absence
+   * of prior effects and posts atomically. */
+  async correctRejectedSettlementDate(expected:SyncCommand,date:string):Promise<void>{
+    const db=await this.getDb();
+    const tx=durableWriteTransaction(db,[OUTBOX,RECEIPTS]);
+    const done=completed(tx);
+    try{
+      const outbox=tx.objectStore(OUTBOX),receipts=tx.objectStore(RECEIPTS);
+      const [cmd,all,receipt,audit]=await Promise.all([
+        request(outbox.get(expected.id)) as Promise<SyncCommand|undefined>,
+        request(outbox.getAll()) as Promise<SyncCommand[]>,
+        request(receipts.getKey(expected.id)),
+        request(receipts.getKey('settlement-date-correction-'+expected.id))
+      ]);
+      if(!cmd||JSON.stringify(cmd)!==JSON.stringify(expected)||receipt!==undefined||audit!==undefined)
+        throw Error('تغيرت العملية أو سبق تأكيدها. حدّث الطابور وراجع السند.');
+      const corrected=prepareSettlementDateCorrection(cmd,date,getCurrentSessionActorId());
+      const id=cmd.changes[0].id;
+      if(all.some(other=>other.id!==cmd.id&&other.changes.some(c=>c.entity==='vouchers'&&c.id===id||
+          c.value?.referenceId===id))||
+         all.some(other=>other.id!==cmd.id&&matchesPendingSettlement(other,corrected.changes[0].value!)))
+        throw Error('توجد عملية أخرى مرتبطة بهذا السند أو مطابقة له. يلزم مراجعتها قبل التصحيح.');
+      receipts.add({id:'settlement-date-correction-'+cmd.id,
+        resolution:'LOCAL_SETTLEMENT_DATE_CORRECTION_REQUEST_NOT_SERVER_COMMITTED',
+        originalCommand:cmd,correctedDate:date,at:new Date().toISOString()});
+      outbox.put(corrected);
+      await done;
+      this.changed(false,cmd.changes);
+    }catch(error){try{tx.abort()}catch{}await done.catch(()=>{});throw error;}
   }
 
   async hasQueuedCommands():Promise<boolean>{

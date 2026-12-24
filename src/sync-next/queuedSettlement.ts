@@ -23,7 +23,8 @@ export function completeSettlementReceipt(voucher:JsonObject,changes:AppliedChan
   const saved=changes.find(c=>c.entity==='vouchers'&&c.id===id&&c.version>0)?.value;
   if(!saved||saved.id!==id||saved.type!==voucher.type||!saved.voucherNumber||
      saved.voucherNumber===voucher.voucherNumber||saved.partyId!==voucher.partyId||
-     Number(saved.amount)!==Number(voucher.amount))return false;
+     Number(saved.amount)!==Number(voucher.amount)||
+     (voucher.date!==undefined&&saved.date!==voucher.date))return false;
   const debtor=saved.subCustomerId||voucher.partyId;
   const accounts=2+Number(Number(voucher.baseDiscountAmount||0)>0)+Number(Number(saved.fxRealizedAmount||0)!==0);
   return changes.some(c=>c.entity==='journalEntries'&&c.value?.referenceId===id)&&

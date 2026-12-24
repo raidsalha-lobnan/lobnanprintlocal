@@ -64,6 +64,14 @@ export function explainSyncFailure(error:unknown,entity?:string):FailureGuide{
     return mk('inspect','هناك عملية سابقة معلقة على السجل نفسه',
       'لا يمكن تمرير كتابة أحدث فوق عملية متعارضة أو غير محسومة.',
       'تُحفظ العمليات حسب ترتيبها؛ تحقق من نتيجة العملية الأقدم أولًا قبل تعديل السجل مجددًا.');
+  if(/RECEIPT_DATE_OR_SERIAL_INVALID|PAYMENT_DATE_INVALID|CUSTOMER_PAYMENT_DATE_INVALID/.test(raw))
+    return mk('fix-input','تاريخ السند غير صالح أو الترقيم لم يُعتمد',
+      'يشترط الخادم تاريخًا تقويميًا صحيحًا قبل تخصيص رقم السند وترحيله.',
+      'إذا كان تاريخ الطلب المرفوض فارغًا أو غير صالح، استخدم تصحيح التاريخ في هذه العملية؛ لا تنشئ سندًا آخر.');
+  if(/SETTLEMENT_DATE_CORRECTION_PRIOR_EFFECT/.test(raw))
+    return mk('review-ledger','يلزم التحقق من ترحيل السند السابق',
+      'وجد الخادم دليلًا سابقًا أو طلبًا بمعرّف العملية نفسه، ولم يُنشئ قيدًا إضافيًا.',
+      'احتفظ بالأمر وطابق السند مع PostgreSQL قبل أي تعديل.');
   if(/SERIAL|SKU|CODE_CONFLICT|DUPLICATE.*CODE|CASH_CUSTOMER_IMMUTABLE|OFFICIAL_NUMBER_IMMUTABLE|INVALID_WORKSPACE_SETTINGS_ID|INVOICE_NUMBER_CONFLICT/.test(raw))
     return mk('fix-input','المعرّف أو الكود غير صالح لهذه العملية',
       'رموز العملاء والأصناف والأرقام الرسمية لا يجوز تغيير هويتها أو إعطاؤها رقمًا مكررًا.',

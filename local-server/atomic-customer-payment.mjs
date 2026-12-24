@@ -1,3 +1,4 @@
+import {isValidVoucherDate} from './settlement-date.mjs';
 import {InputError} from './sync-domain.mjs';
 import {allocateVoucherNumber} from './voucher-numbering.mjs';
 import {miniPaymentChanges} from './telegram-mini-vouchers.mjs';
@@ -7,10 +8,10 @@ const fail=(code)=>{throw new InputError(code,409)};
  * The existing parties shortcut is ILS only. */
 export async function postNewCustomerPayment(client,workspace,voucher,applied){
  const v=voucher;
+ if(!isValidVoucherDate(v.date))fail('CUSTOMER_PAYMENT_DATE_INVALID');
  if(v.type!=='payment'||v.voucherNumber!=='AUTO-PAYMENT'||v.partyType!=='customer'||v.accountCode!=='1201'||v.currency!=='ILS'||v.exchangeRate!==1||
     !Number.isFinite(v.amount)||v.amount<=0||Math.abs(v.amount*100-Math.round(v.amount*100))>1e-5||v.baseAmount!==v.amount||
-    Number(v.discountAmount||0)!==0||Number(v.baseDiscountAmount||0)!==0||v.relatedDocId||v.relatedDocType||v.referenceInvoiceId||v.subCustomerId||
-    !/^\d{4}-\d{2}-\d{2}$/.test(String(v.date||''))||!Number.isFinite(Date.parse(v.date+'T00:00:00Z'))||new Date(v.date+'T00:00:00Z').toISOString().slice(0,10)!==v.date)
+    Number(v.discountAmount||0)!==0||Number(v.baseDiscountAmount||0)!==0||v.relatedDocId||v.relatedDocType||v.referenceInvoiceId||v.subCustomerId)
    fail('CUSTOMER_PAYMENT_INVALID');
  const cash=v.paymentMethod==='cash';
  if(!cash&&!['bank_transfer','cheque','e_wallet','card','pos','electronic'].includes(v.paymentMethod))fail('CUSTOMER_PAYMENT_METHOD_INVALID');

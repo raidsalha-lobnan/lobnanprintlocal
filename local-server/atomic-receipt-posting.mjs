@@ -1,3 +1,4 @@
+import {isValidVoucherDate} from './settlement-date.mjs';
 import {allocateVoucherNumber} from './voucher-numbering.mjs';
 import {linkedReceiptAllocation} from './linked-receipt-fx.mjs';
 import {nativeBalances} from './treasury-currency-book.compiled.mjs';
@@ -85,7 +86,7 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
  // Allocate the RCT number here, not from an expensive full browser bootstrap.
  // AUTO-RECEIPT is deliberately invalid on older servers (safe rollback).
  if(voucher.voucherNumber==='AUTO-RECEIPT'){
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(String(voucher.date||'')))
+  if(!isValidVoucherDate(voucher.date))
    throw new InputError('RECEIPT_DATE_OR_SERIAL_INVALID',422);
   voucher={...voucher,voucherNumber:await allocateVoucherNumber(client,workspace,'RCT')};
   const update=await client.query(
@@ -96,7 +97,7 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
   if(!record)throw new InputError('RECEIPT_APPLIED_RECORD_MISSING',409);
   record.value=voucher;
  }
- if(!/^\d{4}-\d{2}-\d{2}$/.test(String(voucher.date||''))||
+ if(!isValidVoucherDate(voucher.date)||
   !/^RCT-(?:\d{8}|\d{4}-\d{4,})$/.test(String(voucher.voucherNumber||'')))
    throw new InputError('RECEIPT_DATE_OR_SERIAL_INVALID',422);
  const duplicate=await client.query(

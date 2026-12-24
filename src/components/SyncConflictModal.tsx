@@ -1,3 +1,4 @@
+import {SettlementDateCorrectionPanel} from './SettlementDateCorrectionPanel';
 import React, { useState, useEffect } from 'react';
 import {
   AlertTriangle,
@@ -607,6 +608,19 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
                                 <div className="break-all font-mono mt-1">{cmd.error || 'تعارض نسخة بدون تفاصيل إضافية'}</div>
                               </details>
                             </div>
+                            <SettlementDateCorrectionPanel cmd={cmd} busy={isLoading}
+                              onCorrect={async date=>{
+                                if(!unifiedRepository)return;
+                                setIsLoading(true);setFeedback(null);
+                                try{
+                                  await unifiedRepository.getLocalDb().correctRejectedSettlementDate(cmd,date);
+                                  setSelectedCommand(null);
+                                  setFeedback('حُفظ تصحيح التاريخ محليًا بنفس معرّف السند والعملية. سيعتمده PostgreSQL فقط بعد التحقق من عدم وجود قيد سابق.');
+                                  unifiedRepository.getCoordinator().requestSync();
+                                  await loadData();
+                                }catch(error){setFeedback('لم يُحفظ التصحيح: '+String(error instanceof Error?error.message:error));}
+                                finally{setIsLoading(false);}
+                              }}/>
                             {classifyQueueSafety(cmd).advice && (
                               <div role="alert" className="mt-2 max-w-3xl text-[11px] leading-relaxed text-amber-200">
                                 {classifyQueueSafety(cmd).advice}

@@ -1,3 +1,4 @@
+import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../../utils/voucherDate';
 import {displayVoucherNumber} from '../../utils/voucherNumbering';
 import {queuePostedVoucherOutput} from '../../utils/voucherOutputAfterSave';
 import {normalizeSubCustomerName,subCustomerParentId} from '../../utils/subCustomerIdentity';
@@ -209,6 +210,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
    }
    return;
   }
+  if(!isValidVoucherDate(date)){setError(INVALID_VOUCHER_DATE_MESSAGE);return;}
   if(!selected){setError('اختر الجهة واسم صاحب السند من السجلات المعتمدة.');return;}
   if(!(Number.isFinite(entered)&&entered>0)){
    setError('يجب إدخال مبلغ قبض صحيح أكبر من صفر.');return;

@@ -31,6 +31,8 @@ export interface SyncCommand {
   atomicInvoiceId?: string;
   /** Route only to the version-checked PostgreSQL invoice revision endpoint. */
   invoiceRevision?: true;
+  /** Only the dedicated, workspace-locked voucher-date recovery route may post this. */
+  settlementDateCorrection?: {originalDate:string|null};
   changes: VersionedChange[];
   /** Local authoritative baseline for safe three-way merge; absent in old queues. */
   baseRecords?: (StoredRecord | null)[];

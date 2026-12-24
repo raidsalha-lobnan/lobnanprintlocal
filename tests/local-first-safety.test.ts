@@ -135,7 +135,7 @@ for(const type of ['receipt','payment']){
  test(type+' stays unposted until a complete server response and rejects a concurrent duplicate',async t=>{
   const db=dbFor(t);
   const id='vch-test',commandId='receipt-post-test';
-  const value={id,partyId:'customer',type,amount:10,treasuryAccountCode:'cash',
+  const value={id,partyId:'customer',type,amount:10,date:'2026-12-24',treasuryAccountCode:'cash',
     voucherNumber:type==='receipt'?'AUTO-RECEIPT':'AUTO-PAYMENT'};
   const change={entity:'vouchers' as const,id,value};
   await db.enqueue([change],commandId,undefined,undefined,new Map([[recordKey('vouchers',id),null]]));
@@ -162,7 +162,7 @@ for(const type of ['receipt','payment']){
 test('an incomplete settlement response is held for review rather than acknowledged',async t=>{
  const db=dbFor(t);
  const id='vch-incomplete',commandId='receipt-post-incomplete';
- const change={entity:'vouchers' as const,id,value:{id,type:'receipt',amount:5,voucherNumber:'AUTO-RECEIPT'}};
+ const change={entity:'vouchers' as const,id,value:{id,type:'receipt',amount:5,date:'2026-12-24',voucherNumber:'AUTO-RECEIPT'}};
  await db.enqueue([change],commandId);
  const sync=new SyncCoordinator(db,{watchLatest:()=>()=>{},pull:async()=>[],push:async()=>({
   commandId,changes:[{...change,version:1,value:{...change.value,voucherNumber:'receipt-2'}}]

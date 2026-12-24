@@ -1,3 +1,4 @@
+import {isValidVoucherDate} from './settlement-date.mjs';
 import {allocateVoucherNumber} from './voucher-numbering.mjs';
 import {FX_GAIN_CODE,FX_LOSS_CODE,FX_GAIN_NAME,FX_LOSS_NAME} from './linked-receipt-fx.mjs';
 import {nativeBalances,verifiedCurrencyIssueMinor} from './treasury-currency-book.compiled.mjs';
@@ -41,7 +42,7 @@ export function buildSupplierPaymentEffects({voucher,party,treasury,liquid,payab
 }
 export async function postNewSupplierPayment(client,workspace,voucher,applied){
  if(voucher.voucherNumber!=='AUTO-PAYMENT'||voucher.type!=='payment')fail('PAYMENT_ATOMIC_MARKER_REQUIRED');
- if(!/^\d{4}-\d{2}-\d{2}$/.test(voucher.date)||!Number.isFinite(Date.parse(voucher.date+'T00:00:00Z'))||new Date(voucher.date+'T00:00:00Z').toISOString().slice(0,10)!==voucher.date)fail('PAYMENT_DATE_INVALID');
+ if(!isValidVoucherDate(voucher.date))fail('PAYMENT_DATE_INVALID');
  const voucherNumber=await allocateVoucherNumber(client,workspace,'PAY');
  if(voucher.payableReliefBase!==undefined||voucher.cashBookAmount!==undefined||voucher.fxRealizedAmount!==undefined)fail('PAYMENT_SERVER_FIELDS_FORBIDDEN');
  let v={...voucher,voucherNumber,postingVersion:2};
