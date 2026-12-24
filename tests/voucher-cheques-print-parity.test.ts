@@ -70,6 +70,33 @@ test('receipt and payment print the SAME pair of A5 vouchers on one A4 sheet',as
  assert.match(receiptHtml,/سند قبض/);
  assert.equal((receiptHtml.match(/data-receipt-print-copy=/g)||[]).length,2);
 });
+test('formal voucher print preserves all data and aligns real ink over the stamp word',async()=>{
+ const settings={...fixture.settings,stampUrl:'https://example.invalid/stamp.png',
+  signatureUrl:'https://example.invalid/signature.png',headerImageUrl:'https://example.invalid/header.png'};
+ const voucher={
+  id:'vch-formal',voucherNumber:'RCT-2026-0099',date:'2026-12-05',type:'receipt',
+  partyId:'customer',partyName:'عميل',partyType:'customer',amount:2600,discountAmount:25,
+  paymentMethod:'cheque',chequeNumber:'CH-99',chequeBank:'اختبار',chequeDueDate:'2026-12-12',
+  receiptNumber:'EXT-99',description:'تسديد كامل الحساب',currency:'ILS',currencySymbol:'₪',
+  accountCode:'1201',treasuryAccountCode:'CASH-1102'
+ };
+ for(const type of ['receipt','payment']){
+  const Component=await compileComponent('VoucherPrintModal.tsx','VoucherPrintModal',{
+   ...fixture,settings,selectedVoucherForPrint:{...voucher,type},setSelectedVoucherForPrint:()=>{}
+  });
+  const html=renderToStaticMarkup(React.createElement(Component));
+  for(const cls of ['receipt-a5-title-badge','receipt-a5-amount-table','receipt-a5-signature-grid','receipt-a5-signature-label','receipt-a5-hand-stamp-label','receipt-a5-stamp-ink']){
+   assert.equal((html.match(new RegExp('class="[^"]*'+cls,'g'))||[]).length,2,cls);
+  }
+  assert.match(html,/receipt-a5-hand-stamp-label">الختم<[^>]+><div class="receipt-a5-stamp-ink"/);
+  for(const value of ['2,600.00','25.00','2625.00','CH-99','تسديد كامل الحساب','stamp.png','signature.png','header.png'])assert.ok(html.includes(value),value);
+  assert.equal((html.match(/data-stamp-physical-size="4cm"/g)||[]).length,2);
+  assert.ok(html.includes(type==='receipt'?'توقيع المحاسب / المستلم':'توقيع مستلم المبلغ'));
+ }
+ const css=readFileSync(new URL('../src/index.css',import.meta.url),'utf8');
+ assert.match(css,/\.receipt-a5-signature-label,\s*\.receipt-a5-copy \.receipt-a5-hand-stamp-label\s*\{[^}]*top: 50%;[^}]*left: 50%/);
+ assert.match(css,/\.receipt-a5-stamp-ink\s*\{[^}]*z-index: 2;[^}]*mix-blend-mode: multiply/);
+});
 test('after-save print/pdf requests are one-shot and cannot accidentally repost',()=>{
  clearPostedVoucherOutput();
  queuePostedVoucherOutput('vch-verified-123','pdf');
