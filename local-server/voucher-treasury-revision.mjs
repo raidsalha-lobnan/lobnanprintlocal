@@ -14,7 +14,7 @@ const sign=t=>t==='receipt'?1:-1;
 const txnSign=t=>t.type==='deposit'?1:t.type==='withdrawal'?-1:0;
 const versioned=(entity,row,value)=>({entity,id:row.record_id,expectedVersion:Number(row.version),value});
 const one=(rows,predicate,reason)=>{const found=rows.filter(predicate);if(found.length!==1)fail(reason);return found[0];};
-const hasSpecial=v=>isInvoicePaymentEvidence(v)||v.relatedDocId||v.relatedDocType||v.referenceInvoiceId||v.workshopOrderId||v.workshopAdvanceVersion||v.employeeId||v.employeePostingVersion||v.expensePostingVersion||v.expensePaymentOrigin||v.paymentPurpose||v.chequeNumber||v.paymentMethod==='cheque'||v.reversalCommandId||v.status==='reversed'||v._deleted;
+const hasSpecial=v=>isInvoicePaymentEvidence(v)||((v.relatedDocId||v.relatedDocType)&&!(v.type==='payment'&&v.relatedDocType==='purchase_settlement'&&v.relatedDocId&&v.fxLinkedPaymentVersion===1))||v.workshopOrderId||v.workshopAdvanceVersion||v.employeeId||v.employeePostingVersion||v.expensePostingVersion||v.expensePaymentOrigin||v.paymentPurpose||v.chequeNumber||v.paymentMethod==='cheque'||v.reversalCommandId||v.status==='reversed'||v._deleted;
 const supportedMethod=m=>['cash','bank_transfer','e_wallet','card','pos','electronic'].includes(m);
 
 /** Verify foreign-currency carrying values without inventing a cash transfer
@@ -52,25 +52,13 @@ function correctionLine(account,amount,role,treasuryAccountCode){
   description:role,treasuryAccountCode};
 }
 
-/** Pure planner shared by receipt and disbursement routes. Only routing
- * changes are allowed: no party, amount, discount, document date or FX rate
- * changes. Source, destination, ledger and history are authoritative SQL rows. */
-export function planVoucherTreasuryRevision({voucherRow,treasuryRows,journalRows,accountRows,request,actor,now}){
- const v=voucherRow?.value,id=request.voucherId,commandId=request.commandId;
- if(!v||v.id!==id||!['receipt','payment'].includes(v.type)||hasSpecial(v)||!supportedMethod(v.paymentMethod)||
-    !/^(RCT|PAY)-[0-9-]+$/.test(String(v.voucherNumber||'')))fail('SPECIAL_DOCUMENT_REQUIRES_DOMAIN_REVISION');
- if(Number(voucherRow.version)!==request.expectedVersion)fail('VERSION_CONFLICT');
- const oldCode=v.treasuryAccountCode,newCode=request.treasuryAccountCode;
- if(!codeValid(oldCode)||!codeValid(newCode)||oldCode===newCode)fail('ROUTE_INVALID',422);
- if((oldCode==='CASH-1101')!==(v.paymentMethod==='cash'))fail('SOURCE_ROUTE_NOT_PROVEN');
+const relatedCommandExists=(rows,id)=>rows.some(r=>(r.value.transactions||[]).some(tx=>tx.id==='tx-vtr-undo-'+id||tx.id==='tx-vtr-post-'+id));
+export function proveVoucherTreasuryRoute(v,treasuryRows,journalRows){
+ const id=v.id,oldCode=v.treasuryAccountCode,curr=v.currency||'ILS';
  const source=one(treasuryRows,r=>r.value.accountCode===oldCode,'SOURCE_NOT_UNIQUE');
- const target=one(treasuryRows,r=>r.value.accountCode===newCode,'TARGET_NOT_UNIQUE');
- if(source.record_id===target.record_id||target.value.status!=='active'||(source.value.type==='cash_box')!==(oldCode==='CASH-1101')||(target.value.type==='cash_box')!==(newCode==='CASH-1101'))fail('TARGET_INVALID');
- const curr=v.currency||'ILS';
- if(!/^[A-Z]{3}$/.test(curr)||[source,target].some(r=>r.value.type!=='cash_box'&&r.value.currency&&r.value.currency!==curr))fail('CURRENCY_MISMATCH');
  const direction=sign(v.type),amount=minor(v.amount),base=minor(v.type==='payment'?(v.cashBookAmount??v.baseAmount):v.baseAmount);
- if(amount<=0||base<=0||(curr==='ILS'&&amount!==base))fail('MONEY_INVALID');
  const original=one(journalRows,r=>r.value.referenceType===v.type,'INITIAL_JOURNAL_NOT_UNIQUE');
+ if(original.value.referenceId!==id)fail('INITIAL_JOURNAL_NOT_UNIQUE');
  validateJournal(original.value);
  const historical=Array.isArray(v.treasuryRevisionHistory)?v.treasuryRevisionHistory:[];
  if(!Array.isArray(v.treasuryRevisionHistory??[])||historical.length>100)fail('HISTORY_NOT_PROVEN');
@@ -103,8 +91,44 @@ export function planVoucherTreasuryRevision({voucherRow,treasuryRows,journalRows
      minor(b.debit)-minor(b.credit)!==direction*base)fail('HISTORY_LEDGER_NOT_PROVEN');
   consumed.add(rev.tx.id);consumed.add(post.tx.id);current=post;priorCode=h.to;
  }
- if(related.length!==consumed.size||priorCode!==oldCode||current.row.record_id!==source.record_id||
-    current.tx.treasuryId!==source.record_id||related.some(r=>r.tx.id==='tx-vtr-undo-'+commandId||r.tx.id==='tx-vtr-post-'+commandId))fail('EFFECTIVE_MOVEMENT_NOT_PROVEN');
+ if(new Set(related.map(r=>r.tx.id)).size!==related.length||related.length!==consumed.size||priorCode!==oldCode||current.row.record_id!==source.record_id||
+    current.tx.treasuryId!==source.record_id)fail('EFFECTIVE_MOVEMENT_NOT_PROVEN');
+ return {original,current,historical};
+}
+
+/** Pure planner shared by receipt and disbursement routes. Only routing
+ * changes are allowed: no party, amount, discount, document date or FX rate
+ * changes. Source, destination, ledger and history are authoritative SQL rows. */
+export function planVoucherTreasuryRevision({voucherRow,treasuryRows,journalRows,accountRows,request,actor,now,linkedDocument=null}){
+ const v=voucherRow?.value,id=request.voucherId,commandId=request.commandId;
+ if(!v||v.id!==id||!['receipt','payment'].includes(v.type)||hasSpecial(v)||!supportedMethod(v.paymentMethod)||
+    !/^(RCT|PAY)-[0-9-]+$/.test(String(v.voucherNumber||'')))fail('SPECIAL_DOCUMENT_REQUIRES_DOMAIN_REVISION');
+ // A later settlement has its own independent payment journal. Initial
+ // invoice tender evidence must always be corrected in the invoice engine.
+ const linkedId=v.referenceInvoiceId||v.relatedDocId;
+ if(linkedId){
+  const d=linkedDocument?.value,receipt=v.type==='receipt';
+  if(!d||linkedDocument.record_id!==linkedId||d.id!==linkedId||
+    (receipt?v.relatedDocId||v.referenceInvoiceId!==d.id||d.customerId!==v.partyId:
+      v.referenceInvoiceId||v.relatedDocType!=='purchase_settlement'||(d.counterpartyId||d.supplierId)!==v.partyId)||
+    (d.currency||'ILS')!==(v.currency||'ILS')||d._deleted||d.isDeleted||
+    (receipt&&d.isAccountingPosted!==true)||
+    minor(receipt?d.receiptVoucherTotalBase:d.paymentVoucherTotalBase)<minor(receipt?(v.receivableReliefBase??v.baseAmount):(v.payableReliefBase??v.baseAmount)))
+   fail('LINKED_SETTLEMENT_EVIDENCE_REQUIRED');
+ }
+ if(Number(voucherRow.version)!==request.expectedVersion)fail('VERSION_CONFLICT');
+ const oldCode=v.treasuryAccountCode,newCode=request.treasuryAccountCode;
+ if(!codeValid(oldCode)||!codeValid(newCode)||oldCode===newCode)fail('ROUTE_INVALID',422);
+ if((oldCode==='CASH-1101')!==(v.paymentMethod==='cash'))fail('SOURCE_ROUTE_NOT_PROVEN');
+ const source=one(treasuryRows,r=>r.value.accountCode===oldCode,'SOURCE_NOT_UNIQUE');
+ const target=one(treasuryRows,r=>r.value.accountCode===newCode,'TARGET_NOT_UNIQUE');
+ if(source.record_id===target.record_id||target.value.status!=='active'||(source.value.type==='cash_box')!==(oldCode==='CASH-1101')||(target.value.type==='cash_box')!==(newCode==='CASH-1101'))fail('TARGET_INVALID');
+ const curr=v.currency||'ILS';
+ if(!/^[A-Z]{3}$/.test(curr)||[source,target].some(r=>r.value.type!=='cash_box'&&r.value.currency&&r.value.currency!==curr))fail('CURRENCY_MISMATCH');
+ const direction=sign(v.type),amount=minor(v.amount),base=minor(v.type==='payment'?(v.cashBookAmount??v.baseAmount):v.baseAmount);
+ if(amount<=0||base<=0||(curr==='ILS'&&amount!==base))fail('MONEY_INVALID');
+ const {original,current,historical}=proveVoucherTreasuryRoute(v,treasuryRows,journalRows);
+ if(relatedCommandExists(treasuryRows,commandId))fail('HISTORY_NOT_PROVEN');
  const sourceAccount=one(accountRows,r=>r.value.code===ledger(oldCode),'LEDGER_ACCOUNT_NOT_UNIQUE');
  const targetAccount=one(accountRows,r=>r.value.code===ledger(newCode),'LEDGER_ACCOUNT_NOT_UNIQUE');
  if([sourceAccount,targetAccount].some(r=>r.value.type!=='asset'))fail('LEDGER_ACCOUNT_INVALID');
@@ -173,7 +197,15 @@ export async function reviseVoucherTreasury(service,workspace,request,actor,acce
   const journalRows=(await client.query("SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=$2 FOR UPDATE",[workspace,id])).rows;
   const accountRows=(await client.query("SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='accounts' AND value->>'code'=ANY($2::text[]) FOR UPDATE",[workspace,[...new Set([ledger(oldCode),ledger(request.treasuryAccountCode)])]])).rows;
   if(treasuryRows.some(r=>!access.canRead('treasuries',r.value,r.record_id))||journalRows.some(r=>!access.canRead('journalEntries',r.value,r.record_id))||accountRows.some(r=>!access.canRead('accounts',r.value,r.record_id)))fail('PERMISSION_DENIED',403);
-  const changes=planVoucherTreasuryRevision({voucherRow:v[0],treasuryRows,journalRows,accountRows,request,actor,now:new Date().toISOString()});
+  let linkedDocument=null;
+  const voucher=v[0].value,linkedId=voucher.referenceInvoiceId||voucher.relatedDocId;
+  if(linkedId){
+   const entity=voucher.type==='receipt'?'invoices':'purchases';
+   const rows=(await client.query("SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3 AND value IS NOT NULL FOR UPDATE",[workspace,entity,linkedId])).rows;
+   if(rows.length!==1||!access.canRead(entity,rows[0].value,linkedId))fail('LINKED_SETTLEMENT_EVIDENCE_REQUIRED');
+   linkedDocument=rows[0];
+  }
+  const changes=planVoucherTreasuryRevision({voucherRow:v[0],treasuryRows,journalRows,accountRows,request,actor,linkedDocument,now:new Date().toISOString()});
   const command={id:request.commandId,workspaceId:workspace,changes};
   return service.pushInTx(workspace,command,actor,client,null,false,null,null,null,false,false,null,null,null,null,{voucherId:id,commandId:command.id,changes});
  });

@@ -4,8 +4,12 @@ import {validateAtomicInvoicePosting} from './atomic-invoice-posting.mjs';
 import {isValidVoucherDate} from './settlement-date.mjs';
 
 const fail=(code,status=409)=>{throw new InputError(code,status)};
-const linked=v=>v.referenceInvoiceId||v.relatedDocId||v.relatedDocType||v.workshopOrderId||
- v.workshopAdvanceVersion||v.paymentPurpose||v.postingVersion||v.employeeId;
+const specialVoucher=v=>v.workshopOrderId||v.workshopAdvanceVersion||v.paymentPurpose||v.postingVersion||v.employeeId||
+ (v.referenceInvoiceId&&(v.type!=='receipt'||v.relatedDocId||v.relatedDocType))||
+ ((v.relatedDocId||v.relatedDocType)&&!(v.type==='payment'&&v.relatedDocType==='purchase_settlement'&&v.relatedDocId&&v.fxLinkedPaymentVersion===1));
+const unchangedLink=(a,b)=>['referenceInvoiceId','relatedDocId','relatedDocType','fxLinkedPaymentVersion','fxLinkedReceiptVersion'].every(k=>(a[k]??null)===(b[k]??null))&&
+ (!(a.referenceInvoiceId||a.relatedDocId)||['partyId','partyType','currency','subCustomerId','subCustomerName'].every(k=>(a[k]??null)===(b[k]??null)));
+
 function primary(c){
  if(!c||!['invoices','vouchers'].includes(c.entity)||!validId(c.id)||!c.value||
     c.value.id!==c.id||!Number.isSafeInteger(c.expectedVersion)||c.expectedVersion<0)
@@ -56,7 +60,7 @@ export async function recoverDocument(service,workspace,body,actor,access){
   if(command.changes.length!==1||command.atomicInvoiceId||!/^receipt-post-[\w-]+$/.test(command.id)||
      !/^vch-[\w-]+$/.test(c.id)||!['receipt','payment'].includes(v.type)||v.type!==o.type||
      v.voucherNumber!==o.voucherNumber||v.voucherNumber!==(v.type==='receipt'?'AUTO-RECEIPT':'AUTO-PAYMENT')||
-     linked(v)||linked(o))fail('DOCUMENT_RECOVERY_LINKED_DOCUMENT_REVIEW_REQUIRED',422);
+     specialVoucher(v)||specialVoucher(o)||!unchangedLink(v,o))fail('DOCUMENT_RECOVERY_LINKED_DOCUMENT_REVIEW_REQUIRED',422);
  }else{
   if(command.atomicInvoiceId!==c.id||!c.id.startsWith('inv-pos-')||
      v.type!=='pos'||o.type!=='pos'||v.invoiceNumber!==o.invoiceNumber||

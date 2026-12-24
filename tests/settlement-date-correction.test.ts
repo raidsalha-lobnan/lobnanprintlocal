@@ -360,3 +360,15 @@ test('unified recovery never sends corrected commands through an old or ordinary
  assert.equal((await remote.push(cmd)).commandId,cmd.id);
  assert.deepEqual(calls,['/api/v1/health','/api/v1/health','/api/v1/documents/recover']);
 });
+
+test('recovery corrects a pending foreign receipt treasury from verified catalog, never creates ledger rows',()=>{
+ const target=recoveryTargets(fixture())[0];
+ const bank={entity:'treasuries' as const,id:'bank-new',key:recordKey('treasuries','bank-new'),version:3,value:{id:'bank-new',type:'digital_wallet',status:'active',accountCode:'CASH-1110',currency:'USD'}};
+ const edit={date:validDate,notes:'recovery',amount:2600,discount:0,exchangeRate:8479/2600,treasuryId:bank.id};
+ const cmd=prepareDocumentRecovery(target,{record:null,committed:false},edit,[bank],actor);
+ assert.equal(cmd.id,target.command.id);
+ assert.equal(cmd.changes.length,1);
+ assert.equal(cmd.changes[0].value?.treasuryAccountCode,'CASH-1110');
+ assert.equal(cmd.changes[0].value?.paymentMethod,'e_wallet');
+ assert.throws(()=>prepareDocumentRecovery(target,{record:null,committed:false},edit,[{...bank,value:{...bank.value,currency:'ILS'}}],actor));
+});

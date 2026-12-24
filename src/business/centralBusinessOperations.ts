@@ -159,7 +159,7 @@ export class CentralBusinessOperations {
         Number(updates.discountAmount||0)===Number(baseline.discountAmount||0)&&
         updates.description.trim()===(baseline.description||'').trim()&&
         (updates.subCustomerName||'').trim()===(baseline.subCustomerName||'').trim()&&
-        (updates.transferReference||'').trim()===(baseline.transferReference||'').trim()&&
+        (updates.transferReference||'').trim()===(baseline.transferReference||baseline.paymentNotes||'').trim()&&
         updates.paymentMethod!=='cheque';
       if(!same)throw Error('لتصحيح الصندوق في سند معتمد، اترك بقية بيانات السند دون تغيير.');
       return this.reviseVoucherTreasuryAtomic(baseline,updates.treasuryAccountCode,commandId,snapshot.records);
@@ -179,6 +179,8 @@ export class CentralBusinessOperations {
     commandId:string,records?:StoredRecord[]):Promise<CommitReceipt>{
     if(!this.remote.reviseVoucherTreasury)throw Error('يلزم تحديث الخادم لدعم تصحيح الصندوق.');
     const id=baseline.id;
+    const local=(await this.repository.getVisibleByIds([{entity:'vouchers',id}]))[recordKey('vouchers',id)];
+    if(local?.pending)throw Error('يوجد طلب محلي معلق لهذا السند؛ عالجه في مركز المعالجة أولاً.');
     const rows=records??await this.remote.fetchRecordsById([{entity:'vouchers',id,version:1}]);
     const row=rows.find(r=>r.entity==='vouchers'&&r.id===id&&r.value&&r.version>0);
     const old=row?.value as unknown as PaymentVoucher|undefined;
@@ -197,6 +199,10 @@ export class CentralBusinessOperations {
       r.id===id&&r.version>row.version&&r.value?.treasuryAccountCode===treasuryAccountCode&&
       r.value?.voucherNumber===baseline.voucherNumber))
       throw Error('لم يؤكد الخادم تصحيح الصندوق؛ أعد المزامنة قبل المحاولة.');
+    // Apply only authenticated newer rows to the durable local mirror. If a
+    // local write fails after server commit, refresh rather than retry posting.
+    try{await this.repository.getLocalDb().ack(correctionId,receipt.changes);}
+    catch{this.repository.requestSync();throw Error('أقر السيرفر التصحيح لكن حفظ النسخة المحلية لم يكتمل؛ حدّث المزامنة قبل إعادة المحاولة.');}
     this.repository.requestSync();
     return receipt;
   }

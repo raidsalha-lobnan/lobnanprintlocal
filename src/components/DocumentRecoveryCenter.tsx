@@ -29,7 +29,7 @@ function DocumentSummary({v,entity}:{v:JsonObject|null|undefined;entity:string})
   ['الرقم',v.invoiceNumber||v.voucherNumber],['التاريخ',v.date],['الطرف',v.partyName||v.customerName],
   ['المبلغ',voucher?v.amount:v.totalAmount],['العملة',v.currency],['المبلغ الأساسي',voucher?v.baseAmount:v.baseTotalAmount],
   ['الخصم',voucher?v.discountAmount:v.discountTotal],['المدفوع',!voucher?v.paidAmount:undefined],
-  ['طريقة الدفع',v.paymentMethod],['البيان',voucher?v.description:v.notes]
+  ['الصندوق',v.treasuryAccountCode||v.bankTreasuryCode],['طريقة الدفع',v.paymentMethod],['البيان',voucher?v.description:v.notes]
  ];
  return <div className="space-y-2">
   <dl className="grid grid-cols-2 gap-1 text-xs">
@@ -45,7 +45,7 @@ function DocumentSummary({v,entity}:{v:JsonObject|null|undefined;entity:string})
 }
 
 export function DocumentRecoveryCenter({repository}:{repository:UnifiedRepository}){
- const {parties}=useAccounting();
+ const {parties,treasuries}=useAccounting();
  const [targets,setTargets]=useState<RecoveryTarget[]>([]),[selected,setSelected]=useState<RecoveryTarget|null>(null);
  const [filter,setFilter]=useState('all'),[search,setSearch]=useState('');
  const [inspection,setInspection]=useState<RecoveryInspection|null>(null),[draft,setDraft]=useState<RecoveryEdit|null>(null);
@@ -143,11 +143,21 @@ export function DocumentRecoveryCenter({repository}:{repository:UnifiedRepositor
        <label className="text-xs">البيان<input className={field} value={draft.notes} onChange={e=>patch({notes:e.target.value})}/></label>
        {(kind==='voucher'||kind==='invoice'&&canEditNewInvoice(selected))&&draft.partyId&&
          <label className="text-xs">الطرف
-          <select className={field} value={draft.partyId} disabled={kind==='voucher'&&!!(selected.document.value?.subCustomerId||selected.document.value?.subCustomerName)} onChange={e=>patch({partyId:e.target.value})}>
+          <select className={field} value={draft.partyId} disabled={kind==='voucher'&&!!(selected.document.value?.referenceInvoiceId||selected.document.value?.relatedDocId||selected.document.value?.subCustomerId||selected.document.value?.subCustomerName)} onChange={e=>patch({partyId:e.target.value})}>
            <option value={draft.partyId}>{parties.find(p=>p.id===draft.partyId)?.name||String(selected.document.value?.partyName||selected.document.value?.customerName||draft.partyId)}</option>
            {parties.filter(p=>p.id!==draft.partyId&&!p.isSubCustomer&&[kind==='voucher'?selected.document.value?.partyType:'customer','both'].includes(p.type)).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
          </label>}
+       {kind==='voucher'&&selected.document.value?.paymentMethod!=='cheque'&&<label className="text-xs">تصحيح الصندوق
+        <select className={field} value={draft.treasuryId||''} onChange={e=>patch({treasuryId:e.target.value||undefined})}>
+         <option value="">الإبقاء على الصندوق الأصلي — {String(selected.document.value?.treasuryAccountCode||'')}</option>
+         {treasuries.filter(t=>t.status==='active'&&(t.type==='cash_box'||!t.currency||t.currency===(selected.document.value?.currency||'ILS'))).map(t=><option key={t.id} value={t.id}>{t.accountCode} — {t.name}</option>)}
+        </select></label>}
+       {(kind==='revision'||kind==='invoice'&&canEditNewInvoice(selected))&&<label className="text-xs">الصندوق البنكي للدفعة الأصلية (إن وجدت)
+        <select className={field} value={draft.bankTreasuryId||''} onChange={e=>patch({bankTreasuryId:e.target.value||undefined})}>
+         <option value="">الإبقاء على الصندوق الأصلي</option>
+         {treasuries.filter(t=>t.status==='active'&&t.type!=='cash_box').map(t=><option key={t.id} value={t.id}>{t.accountCode} — {t.name}</option>)}
+        </select></label>}
        {kind==='voucher'&&<>{(['amount','discount','exchangeRate'] as const).map((key,i)=><label className="text-xs" key={key}>{['المبلغ','الخصم','سعر الصرف'][i]}<input type="number" min={key==='discount'?0:0.000001} step="any" className={field} value={Number.isFinite(draft[key])?draft[key]:''} onChange={e=>patch({[key]:e.target.value===''?NaN:Number(e.target.value)})}/></label>)}
         <p className="text-xs">المبلغ الأساسي بعد التحويل: <b>{Number.isFinite(draft.amount!*draft.exchangeRate!)?(draft.amount!*draft.exchangeRate!).toFixed(2):'—'}</b></p></>}
       </div>

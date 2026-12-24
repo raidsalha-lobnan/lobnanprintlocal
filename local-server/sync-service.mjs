@@ -247,6 +247,13 @@ export class SyncService {
         if(authorizedWorkshopAllocation&&!verifiedWorkshopAllocation)
           throw new InputError('WORKSHOP_ALLOCATION_UNVERIFIED_CHANGE',403);
         const voucherTreasuryEdit=!!trustedVoucherTreasuryRevision&&change.entity==='vouchers'&&change.id===trustedVoucherTreasuryRevision.voucherId;
+        // Keep original receipt/payment journals immutable once included in
+        // a correction chain; only read an extra row on an actual journal edit.
+        if(change.entity==='journalEntries'&&['receipt','payment'].includes(old?.value?.referenceType)&&
+           !isDeepStrictEqual(old.value,change.value)){
+          const corrected=await client.query("SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND record_id=$2 AND jsonb_typeof(value->'treasuryRevisionHistory')='array' AND jsonb_array_length(value->'treasuryRevisionHistory')>0 LIMIT 1",[workspace,old.value.referenceId]);
+          if(corrected.rows.length)throw new InputError('VOUCHER_TREASURY_ORIGINAL_JOURNAL_IMMUTABLE',409);
+        }
         if(change.entity==='journalEntries'&&(old?.value?.referenceType==='voucher_treasury_correction'||old?.value?.voucherTreasuryRevisionId)&&!isDeepStrictEqual(old.value,change.value))
           throw new InputError('VOUCHER_TREASURY_JOURNAL_IMMUTABLE',409);
         if(change.entity==='journalEntries'&&(change.value?.referenceType==='voucher_treasury_correction'||change.value?.voucherTreasuryRevisionId)&&
@@ -254,7 +261,7 @@ export class SyncService {
             change.value.voucherTreasuryRevisionId!==command.id||change.id!=='je-vtr-'+command.id||actual!==0))
           throw new InputError('VOUCHER_TREASURY_JOURNAL_SERVER_ONLY',403);
         if(change.entity==='vouchers'&&(old?.value?.treasuryRevisionHistory||change.value?.treasuryRevisionHistory)&&
-          !voucherTreasuryEdit&&!isDeepStrictEqual(old?.value,change.value))
+          !voucherTreasuryEdit&&!(authorizedVoucherReversalId===change.id&&isDeepStrictEqual(old?.value?.treasuryRevisionHistory,change.value?.treasuryRevisionHistory))&&!isDeepStrictEqual(old?.value,change.value))
           throw new InputError('VOUCHER_TREASURY_HISTORY_SERVER_ONLY',409);
         if(change.entity==='journalEntries'&&old?.value?.referenceType==='cheque')
           throw new InputError('CHEQUE_JOURNAL_SERVER_ONLY',403);

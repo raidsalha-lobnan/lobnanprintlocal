@@ -52,7 +52,7 @@ export function planLinkedCustomerReceiptReversal(voucher,invoiceRow,linkedRows)
      !['ILS',undefined].includes(r.currency)||Number(r.exchangeRate??1)!==1||
      Number(r.discountAmount||0)!==0||Number(r.baseDiscountAmount||0)!==0||
      r.fxLinkedReceiptVersion||r.receivableReliefBase!==undefined||
-     !['cash','bank_transfer'].includes(r.paymentMethod);
+     !['cash','bank_transfer','e_wallet'].includes(r.paymentMethod);
  }))fail('LINKED_RECEIPT_REVERSAL_MIXED_HISTORY_REVIEW');
  const total=cents(inv.totalAmount),baseTotal=cents(inv.baseTotalAmount??inv.totalAmount),
   paid=cents(inv.paidAmount??0),basePaid=cents(inv.basePaidAmount??inv.paidAmount??0),

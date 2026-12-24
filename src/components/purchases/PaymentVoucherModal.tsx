@@ -175,7 +175,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
   const supportsCheque=paymentTarget==='supplier';
   const canCorrectTreasury=!!voucherToEdit&&voucherToEdit.status!=='reversed'&&
     voucherToEdit.type==='payment'&&voucherToEdit.paymentMethod!=='cheque'&&
-    !voucherToEdit.relatedDocId&&!voucherToEdit.relatedDocType&&!voucherToEdit.referenceInvoiceId&&
+    (!voucherToEdit.relatedDocId&&!voucherToEdit.relatedDocType||voucherToEdit.relatedDocType==='purchase_settlement'&&!!voucherToEdit.relatedDocId)&&!voucherToEdit.referenceInvoiceId&&
     !voucherToEdit.employeeId&&!voucherToEdit.expensePaymentOrigin&&!voucherToEdit.paymentPurpose&&
     !!voucherToEdit.treasuryAccountCode;
   const routeLocked=saving||!!voucherToEdit&&!canCorrectTreasury;

@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
 import {SyncService} from '../sync-service.mjs';
 import {resolveAccess} from '../access-policy.mjs';
+import {reverseStandaloneVoucher} from '../standalone-voucher-reversal.mjs';
 import {reviseVoucherTreasury} from '../voucher-treasury-revision.mjs';
 
 const url=process.env.TEST_DATABASE_URL;
@@ -54,5 +55,12 @@ for(const type of ['receipt','payment'])test('REAL PostgreSQL treasury correctio
   const j=after.find(r=>r.entity==='journalEntries'&&r.value.referenceType==='voucher_treasury_correction');
   await assert.rejects(push('forged-edit',[record('journalEntries',j.id,{...j.value,description:'forged'},j.version)]),/VOUCHER_TREASURY_JOURNAL_IMMUTABLE/);
   assert.equal(await svc.head(workspace),head+1);
+  const reversal=await reverseStandaloneVoucher(svc,workspace,{voucherId:id,expectedVersion:voucher.version+1,confirmed:true,reason:'Confirmed refund after reclassification'},'u1',access);
+  assert.equal(reversal.changes.find(r=>r.entity==='vouchers').value.status,'reversed');
+  const closed=(await svc.bootstrap(workspace)).records;
+  assert.deepEqual(read(closed,'parties',p.id).value.balance,type==='receipt'?0:-100);
+  assert.equal(read(closed,'treasuries',bank.id).value.balance,type==='receipt'?0:100);
+  assert.equal(closed.filter(r=>r.entity==='journalEntries').length,3);
+  assert.equal(closed.filter(r=>r.entity==='vouchers').length,1);
  }finally{await pool.end();}
 });

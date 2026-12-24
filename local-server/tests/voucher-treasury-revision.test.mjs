@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {planVoucherTreasuryRevision as plan} from '../voucher-treasury-revision.mjs';
+import {assessFinancialChains} from '../financial-chain-audit.mjs';
 import {validateNativeTreasuryTransition} from '../native-currency-transition.mjs';
 const row=(record_id,value,version=1)=>({record_id,value,version});
 function fixture(type='receipt',currency='ILS'){
@@ -51,7 +52,29 @@ test('stale version, insufficient funds, missing proof, linked docs fail closed'
  [f=>f.request.expectedVersion=2,/VERSION_CONFLICT/],
  [f=>{f.treasuryRows[0].value.balance=20;f.treasuryRows[0].value.currencyBalances.ILS=20},/INSUFFICIENT/],
  [f=>f.journalRows=[],/JOURNAL/],
- [f=>f.voucherRow.value.referenceInvoiceId='invoice1',/SPECIAL_DOCUMENT/],
+ [f=>f.voucherRow.value.referenceInvoiceId='invoice1',/LINKED_SETTLEMENT_EVIDENCE/],
  [f=>f.treasuryRows[0].value.transactions.push({...f.treasuryRows[0].value.transactions[0]}),/INITIAL_MOVEMENT_NOT_UNIQUE/]
  ]){const f=fixture();modify(f);assert.throws(()=>plan(f),reason);}
+});
+
+test('linked independent receipt is reclassified without invoice or party changes',()=>{
+ const f=fixture();f.voucherRow.value.referenceInvoiceId='invoice1';
+ f.linkedDocument=row('invoice1',{id:'invoice1',customerId:'p1',currency:'ILS',isAccountingPosted:true,receiptVoucherTotalBase:40});
+ const changes=plan(f);
+ assert.equal(changes.some(r=>r.entity==='invoices'||r.entity==='parties'),false);
+ assert.equal(get(changes,'vouchers').value.referenceInvoiceId,'invoice1');
+ f.linkedDocument.value.customerId='other';assert.throws(()=>plan(f),/LINKED_SETTLEMENT_EVIDENCE/);
+});
+
+test('financial audit verifies correction chain instead of flagging it as duplicate cash',()=>{
+ const f=fixture();f.voucherRow.value.accountCode='1201';
+ f.treasuryRows[0].value.transactions[0].exchangeRate=1;
+ const changes=plan(f);
+ const after=(rows,entity)=>rows.map(r=>{const c=get(changes,entity,r.record_id);return c?row(r.record_id,c.value,r.version+1):r});
+ const j=get(changes,'journalEntries');
+ const data={vouchers:after([f.voucherRow],'vouchers'),treasuries:after(f.treasuryRows,'treasuries'),journalEntries:[...f.journalRows,row(j.id,j.value)],accounts:after(f.accountRows,'accounts')};
+ const audit=assessFinancialChains(data).byType;
+ for(const k of ['VOUCHER_TREASURY_CARDINALITY','VOUCHER_TREASURY_POSTING_MISMATCH','VOUCHER_TREASURY_CORRECTION_CHAIN_INVALID'])assert.equal(audit[k],undefined);
+ data.treasuries.find(r=>r.record_id==='cash').value.transactions[0].baseAmount=39;
+ assert.equal(assessFinancialChains(data).byType.VOUCHER_TREASURY_CORRECTION_CHAIN_INVALID,1);
 });
