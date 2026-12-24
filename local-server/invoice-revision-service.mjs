@@ -41,6 +41,10 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
    const {deletionAudit,...receipt}=d.receipt;
    return receipt;
   }
+  if(request.documentRecovery===true){
+   const prior=await client.query('SELECT 1 FROM sync_commands WHERE workspace=$1 AND command_id=$2',[workspace,request.commandId]);
+   if(prior.rows.length)throw new InputError('DOCUMENT_RECOVERY_ALREADY_COMMITTED_DIFFERENT_REQUEST',409);
+  }
   const result=await client.query(
    "SELECT version,value FROM sync_records WHERE workspace=$1 AND entity='invoices' AND record_id=$2",
    [workspace,request.invoiceId]);

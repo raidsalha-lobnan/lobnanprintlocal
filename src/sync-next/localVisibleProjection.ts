@@ -33,7 +33,7 @@ export function projectLocalVisibleRecords(
     (a,b)=>a.createdAt-b.createdAt || a.id.localeCompare(b.id)
   );
   for(const cmd of ordered){
-    if(cmd.invoiceRevision||cmd.status!=='pending'||queuedSettlement(cmd))continue;
+    if(cmd.documentRecovery||cmd.invoiceRevision||cmd.status!=='pending'||queuedSettlement(cmd))continue;
     for(const change of cmd.changes){
       if(!includes(change.entity,change.id))continue;
       const collection=bucket(change.entity);

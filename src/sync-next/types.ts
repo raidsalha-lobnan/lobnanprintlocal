@@ -33,6 +33,8 @@ export interface SyncCommand {
   invoiceRevision?: true;
   /** Only the dedicated, workspace-locked voucher-date recovery route may post this. */
   settlementDateCorrection?: {originalDate:string|null};
+  /** Explicit operator recovery; never acknowledge from an ambiguous historical event. */
+  documentRecovery?: {original:VersionedChange};
   changes: VersionedChange[];
   /** Local authoritative baseline for safe three-way merge; absent in old queues. */
   baseRecords?: (StoredRecord | null)[];
