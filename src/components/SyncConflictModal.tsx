@@ -1,4 +1,4 @@
-import {SettlementDateCorrectionPanel} from './SettlementDateCorrectionPanel';
+import {SettlementDateCorrectionPanel,ArchivedSettlementDateRecovery} from './SettlementDateCorrectionPanel';
 import React, { useState, useEffect } from 'react';
 import {
   AlertTriangle,
@@ -165,6 +165,18 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
       }
       setFeedback('لم يتم التصفير؛ بقيت البيانات محفوظة: '+String(err?.message||err)+
         '. إن تغير الطابور فأعد تنزيل نسخة إنقاذ جديدة.');
+    }finally{setIsLoading(false);}
+  };
+
+  const restoreArchivedSettlement = async (archiveId:string,cmd:SyncCommand,date:string) => {
+    if(!unifiedRepository)throw Error('مخزن المزامنة المحلي غير متاح.');
+    setIsLoading(true);setFeedback(null);
+    try{
+      await unifiedRepository.getCoordinator().withPausedQueueMaintenance(
+        ()=>unifiedRepository.getLocalDb().restoreArchivedSettlementDate(archiveId,cmd,date));
+      setFeedback('تمت استعادة الطلب وتصحيح تاريخه محليًا مع الحفاظ على الأرشيف ومعرّف العملية. لن يُعتمد ماليًا إلا بعد تحقق PostgreSQL.');
+      unifiedRepository.getCoordinator().requestSync();
+      await loadData();
     }finally{setIsLoading(false);}
   };
 
@@ -462,6 +474,8 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
                 <details key={archive.archiveId} className="text-xs text-slate-400">
                   <summary className="cursor-pointer">أرشيف تمت مراجعته · {archive.counts.quarantined} عملية</summary>
                   <button onClick={()=>downloadPrivateArchive(archive.archiveId)}>تنزيل الأرشيف</button>
+                  {unifiedRepository&&<ArchivedSettlementDateRecovery archiveId={archive.archiveId} db={unifiedRepository.getLocalDb()} busy={isLoading}
+                    onRestore={(cmd,date)=>restoreArchivedSettlement(archive.archiveId,cmd,date)}/>}
                 </details>
               ) : (
                 <div key={archive.archiveId} className="p-3 rounded-lg border border-amber-800 bg-amber-950/30 text-xs text-amber-100 space-y-2">
@@ -480,6 +494,8 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
                     } catch (error) { setFeedback(String(error)); }
                     finally { setIsLoading(false); }
                   }} className="mx-2 px-3 py-1.5 rounded bg-emerald-800 font-bold">تمت المراجعة وإغلاق التنبيه</button>
+                  {unifiedRepository&&<ArchivedSettlementDateRecovery archiveId={archive.archiveId} db={unifiedRepository.getLocalDb()} busy={isLoading}
+                    onRestore={(cmd,date)=>restoreArchivedSettlement(archive.archiveId,cmd,date)}/>}
                 </div>
               ))}
               {/* Conflict List */}
