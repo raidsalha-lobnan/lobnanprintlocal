@@ -24,7 +24,8 @@ export class CentralBusinessOperations {
   constructor(
     readonly workspaceId:string,
     private readonly remote:Pick<LocalHttpSyncTransport,
-      'fetchRecordsById'|'fetchReceiptAmendmentContext'|'push'|'reverseVoucher'>,
+      'fetchRecordsById'|'fetchReceiptAmendmentContext'|'push'|'reverseVoucher'> &
+      Partial<Pick<LocalHttpSyncTransport,'reviseVoucherTreasury'>>,
     private readonly commandBus:BusinessCommandBus,
     private readonly repository:UnifiedRepository
   ){}
@@ -151,6 +152,18 @@ export class CentralBusinessOperations {
       throw new Error('CENTRAL_RECEIPT_AMENDMENT_IDENTITY_MISMATCH');
     const snapshot=await this.remote.fetchReceiptAmendmentContext(
       id,updates.partyId,updates.treasuryAccountCode);
+    if(snapshot.linkedJournal&&baseline.treasuryAccountCode!==updates.treasuryAccountCode){
+      const same=updates.partyId===baseline.partyId&&updates.date===baseline.date&&
+        updates.amount===baseline.amount&&updates.currency===(baseline.currency||'ILS')&&
+        Number(updates.exchangeRate||1)===Number(baseline.exchangeRate||1)&&
+        Number(updates.discountAmount||0)===Number(baseline.discountAmount||0)&&
+        updates.description.trim()===(baseline.description||'').trim()&&
+        (updates.subCustomerName||'').trim()===(baseline.subCustomerName||'').trim()&&
+        (updates.transferReference||'').trim()===(baseline.transferReference||baseline.paymentNotes||'').trim()&&
+        updates.paymentMethod!=='cheque';
+      if(!same)throw Error('لتصحيح الصندوق في سند معتمد، اترك بقية بيانات السند دون تغيير.');
+      return this.reviseVoucherTreasuryAtomic(baseline,updates.treasuryAccountCode,commandId,snapshot.records);
+    }
     const command=buildReceiptAmendment(snapshot.records,id,baseline,
       updates,commandId,snapshot.linkedJournal);
     const receipt=await this.remote.push(command);
@@ -159,6 +172,38 @@ export class CentralBusinessOperations {
        !receipt.changes.some(row=>row.entity==='vouchers'&&row.id===id&&
          row.version>0&&row.value?.id===id))
       throw new Error('CENTRAL_RECEIPT_AMENDMENT_ACK_INVALID');
+    return receipt;
+  }
+
+  async reviseVoucherTreasuryAtomic(baseline:PaymentVoucher,treasuryAccountCode:string,
+    commandId:string,records?:StoredRecord[]):Promise<CommitReceipt>{
+    if(!this.remote.reviseVoucherTreasury)throw Error('يلزم تحديث الخادم لدعم تصحيح الصندوق.');
+    const id=baseline.id;
+    const local=(await this.repository.getVisibleByIds([{entity:'vouchers',id}]))[recordKey('vouchers',id)];
+    if(local?.pending)throw Error('يوجد طلب محلي معلق لهذا السند؛ عالجه في مركز المعالجة أولاً.');
+    const rows=records??await this.remote.fetchRecordsById([{entity:'vouchers',id,version:1}]);
+    const row=rows.find(r=>r.entity==='vouchers'&&r.id===id&&r.value&&r.version>0);
+    const old=row?.value as unknown as PaymentVoucher|undefined;
+    if(!row||!old||old.id!==id||old.voucherNumber!==baseline.voucherNumber||
+       old.type!==baseline.type||old.status==='reversed'||old.partyId!==baseline.partyId||
+       old.amount!==baseline.amount||old.baseAmount!==baseline.baseAmount||
+       old.cashBookAmount!==baseline.cashBookAmount||old.currency!==baseline.currency||
+       old.exchangeRate!==baseline.exchangeRate||old.discountAmount!==baseline.discountAmount||
+       old.date!==baseline.date||old.treasuryAccountCode!==baseline.treasuryAccountCode||
+       old.paymentMethod!==baseline.paymentMethod)
+      throw Error('تغير السند المعتمد؛ حدث البيانات وأعد فتحه قبل تصحيح الصندوق.');
+    const correctionId='vtr-'+commandId;
+    const receipt=await this.remote.reviseVoucherTreasury({voucherId:id,expectedVersion:row.version,
+      commandId:correctionId,treasuryAccountCode,confirmed:true});
+    if(receipt.commandId!==correctionId||!receipt.changes?.some(r=>r.entity==='vouchers'&&
+      r.id===id&&r.version>row.version&&r.value?.treasuryAccountCode===treasuryAccountCode&&
+      r.value?.voucherNumber===baseline.voucherNumber))
+      throw Error('لم يؤكد الخادم تصحيح الصندوق؛ أعد المزامنة قبل المحاولة.');
+    // Apply only authenticated newer rows to the durable local mirror. If a
+    // local write fails after server commit, refresh rather than retry posting.
+    try{await this.repository.getLocalDb().ack(correctionId,receipt.changes);}
+    catch{this.repository.requestSync();throw Error('أقر السيرفر التصحيح لكن حفظ النسخة المحلية لم يكتمل؛ حدّث المزامنة قبل إعادة المحاولة.');}
+    this.repository.requestSync();
     return receipt;
   }
 

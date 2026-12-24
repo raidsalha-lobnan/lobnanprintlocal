@@ -6,7 +6,7 @@ const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Obje
 const eq=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 const foreign=x=>x?.currency&&x.currency!=='ILS';
 const active=t=>Object.entries(t?.currencyBalances||{}).some(([c,n])=>c!=='ILS'&&Number(n)!==0);
-export function validateNativeTreasuryTransition(before,after,command){
+export function validateNativeTreasuryTransition(before,after,command,verifiedVoucherCorrection=null){
  const prev=(before?.transactions||[]).filter(foreign),next=(after?.transactions||[]).filter(foreign);
  if(!active(before)&&!active(after)&&!prev.length&&!next.length&&!(before?.currency&&before.currency!=='ILS'&&before.balance)&&!(after?.currency&&after.currency!=='ILS'&&after.balance))return;
  if(!after||after._deleted)fail('FX_TREASURY_DELETE_REQUIRES_REVIEW');
@@ -21,7 +21,18 @@ export function validateNativeTreasuryTransition(before,after,command){
   if(sign*b<=0)fail('FX_NATIVE_MOVEMENT_INVALID');
   const posted=command.changes.some(c=>c.entity==='journalEntries'&&c.expectedVersion===0&&c.value?.referenceId===t.referenceId&&(c.value.lines||[]).some(l=>['1101','1102'].includes(l.accountCode)));
   if(!posted)fail('FX_NATIVE_MOVEMENT_REQUIRES_ATOMIC_JOURNAL');
-  if(sign<0&&verifiedCurrencyIssueMinor(simulated,t.currency,t.amount)!==-b)fail('FX_CARRYING_COST_POSTING_REQUIRED');
+  // A server-proven reclassification of an original receipt is not an
+  // economic FX withdrawal. Reverse its exact carrying value, not the
+  // current weighted average. All other withdrawals keep the standard rule.
+  const original=simulated.transactions.find(x=>x.id===t.originalTransactionId);
+  const exactCorrection=!!verifiedVoucherCorrection&&
+    t.referenceType==='voucher_treasury_correction'&&
+    t.voucherTreasuryRevisionId===verifiedVoucherCorrection.commandId&&
+    t.referenceId===verifiedVoucherCorrection.voucherId&&
+    original?.referenceType==='receipt'&&original.referenceId===t.referenceId&&
+    original.currency===t.currency&&original.type==='deposit'&&
+    minor(original.amount)===minor(t.amount)&&minor(original.baseAmount)===-b;
+  if(sign<0&&!exactCorrection&&verifiedCurrencyIssueMinor(simulated,t.currency,t.amount)!==-b)fail('FX_CARRYING_COST_POSTING_REQUIRED');
   const amount=minor(simulated.currencyBalances[t.currency]??0)+sign*minor(t.amount);
   if(amount<0)fail('FX_INSUFFICIENT_NATIVE_BALANCE');
   simulated={...simulated,balance:(minor(simulated.balance)+b)/100,currencyBalances:{...simulated.currencyBalances,[t.currency]:amount/100},transactions:[t,...simulated.transactions]};

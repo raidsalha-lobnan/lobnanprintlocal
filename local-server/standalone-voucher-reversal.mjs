@@ -1,4 +1,5 @@
 import {InputError,validateJournal,validId} from './sync-domain.mjs';
+import {proveVoucherTreasuryRoute} from './voucher-treasury-revision.mjs';
 import {nativeBalances} from './treasury-currency-book.compiled.mjs';
 import {planLinkedCustomerReceiptReversal} from './linked-receipt-reversal.mjs';
 import {verifyWorkshopAdvanceReversalEvidence} from './workshop-advance-evidence.mjs';
@@ -51,7 +52,7 @@ export function planStandaloneVoucherReversal({
    fail('VOUCHER_ALREADY_REVERSED');
  if(!['ILS',undefined].includes(voucher.currency)||
     Number(voucher.exchangeRate??1)!==1 ||
-    !['cash','bank_transfer'].includes(voucher.paymentMethod)||
+    !['cash','bank_transfer','e_wallet'].includes(voucher.paymentMethod)||
     !/^CASH-\d{4,}$/.test(String(voucher.treasuryAccountCode||''))||
     (voucher.paymentMethod==='cash')!==(voucher.treasuryAccountCode==='CASH-1101')||
     voucher.relatedDocId||voucher.relatedDocType||
@@ -80,9 +81,13 @@ export function planStandaloneVoucherReversal({
    fail('VOUCHER_REVERSAL_AUDIT_REQUIRED',422);
  if(!/^(?:RCT|PAY)-[0-9-]+$/.test(String(voucher.voucherNumber||'')))
    fail('VOUCHER_REVERSAL_UNOFFICIAL_DOCUMENT');
- if(!Array.isArray(journalRows)||journalRows.length!==1)
+ const corrected=Array.isArray(voucher.treasuryRevisionHistory)&&voucher.treasuryRevisionHistory.length>0;
+ const proof=corrected?proveVoucherTreasuryRoute(voucher,treasuryRows,journalRows):null;
+ if(!Array.isArray(journalRows)||!corrected&&journalRows.length!==1)
    fail('VOUCHER_REVERSAL_JOURNAL_NOT_UNIQUE');
- const journalRow=journalRows[0],journal=journalRow.value;
+ const journalRow=proof?.original||journalRows[0];
+ const initialJournal=journalRow.value;
+ const journal=proof?{...initialJournal,lines:initialJournal.lines.map(line=>['1101','1102'].includes(line.accountCode)?{...line,accountCode:voucher.paymentMethod==='cash'?'1101':'1102',accountName:accountRows.find(r=>r.value.code===(voucher.paymentMethod==='cash'?'1101':'1102'))?.value.name||line.accountName}:line)}:initialJournal;
  if(!journal||journal.referenceId!==voucher.id||journal.referenceType!==type||
     journal.id!==('je-'+type+'-'+voucher.id)||
     !Array.isArray(journal.lines)||journal.lines.length!==2||
@@ -100,16 +105,16 @@ export function planStandaloneVoucherReversal({
      cents(partyLine?.debit)===amount&&cents(partyLine?.credit)===0;
  if(!liquidLine||!partyLine||!proper)
    fail('VOUCHER_REVERSAL_JOURNAL_EVIDENCE_MISMATCH');
- if(!Array.isArray(treasuryRows)||treasuryRows.length!==1||
-    treasuryRows[0].value?.accountCode!==voucher.treasuryAccountCode)
+ if(!Array.isArray(treasuryRows)||!corrected&&treasuryRows.length!==1||
+    (proof?.current.row||treasuryRows[0]).value?.accountCode!==voucher.treasuryAccountCode)
    fail('VOUCHER_REVERSAL_TREASURY_NOT_UNIQUE');
- const treasuryRow=treasuryRows[0],treasury=treasuryRow.value;
+ const treasuryRow=proof?.current.row||treasuryRows[0],treasury=treasuryRow.value;
  if(treasury.status!=='active'||(cash?treasury.type!=='cash_box':treasury.type==='cash_box')||
     !Array.isArray(treasury.transactions))
    fail('VOUCHER_REVERSAL_TREASURY_INVALID');
  const linked=treasury.transactions.filter(tx=>tx.referenceId===voucher.id);
- const originalTx=linked.length===1?linked[0]:null;
- if(!originalTx||originalTx.id!=='tx-'+type+'-'+voucher.id||
+ const originalTx=proof?.current.tx||(linked.length===1?linked[0]:null);
+ if(!originalTx||!corrected&&originalTx.id!=='tx-'+type+'-'+voucher.id||
     originalTx.referenceType!==type||
     originalTx.type!==(type==='receipt'?'deposit':'withdrawal')||
     originalTx.currency!=='ILS'||cents(originalTx.amount)!==amount||
@@ -158,6 +163,7 @@ export function planStandaloneVoucherReversal({
    entryNumber:'JE-REV-'+voucher.voucherNumber,
    date,createdAt:now,referenceType:'voucher_reversal',
    referenceId:voucher.id,reversesJournalId:journal.id,
+   ...(proof?{reversesTreasuryCorrections:proof.historical.map(h=>'je-vtr-'+h.commandId)}:{}),
    description:'عكس سند '+voucher.voucherNumber+' — '+reason.trim(),
    lines:journal.lines.map(line=>({...line,debit:line.credit,credit:line.debit}))
  };
@@ -247,8 +253,8 @@ export async function reverseStandaloneVoucher(service,workspace,request,actorId
      "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=$2 AND value IS NOT NULL",
      [workspace,id])).rows;
    const treasuryRows=(await client.query(
-     "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='treasuries' AND value->>'accountCode'=$2 AND value IS NOT NULL FOR UPDATE",
-     [workspace,voucher.treasuryAccountCode])).rows;
+     "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='treasuries' AND value IS NOT NULL AND (value->>'accountCode'=$2 OR ($4::boolean AND value->'transactions' @> jsonb_build_array(jsonb_build_object('referenceId',$3::text)))) FOR UPDATE",
+     [workspace,voucher.treasuryAccountCode,id,!!voucher.treasuryRevisionHistory?.length])).rows;
    const partyRows=(await client.query(
      "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='parties' AND record_id=$2 FOR UPDATE",
      [workspace,voucher.partyId])).rows;
@@ -261,7 +267,7 @@ export async function reverseStandaloneVoucher(service,workspace,request,actorId
    // A permitted voucher action must not cross a branch boundary into a
    // hidden customer, treasury or GL card. Fail before planning/writing.
    for(const [entity,rows] of [
-     ['parties',partyRows],['treasuries',treasuryRows],['accounts',accountRows]
+     ['parties',partyRows],['treasuries',treasuryRows],['accounts',accountRows],['journalEntries',journalRows]
    ]){
      if(rows.some(row=>!access.canRead(entity,row.value,row.record_id)))
        fail('VOUCHER_REVERSAL_LINKED_RECORD_PERMISSION_DENIED',403);

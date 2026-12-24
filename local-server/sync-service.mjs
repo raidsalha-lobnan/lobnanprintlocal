@@ -143,8 +143,18 @@ export class SyncService {
   }
   // Internal only: must be called inside an open PostgreSQL transaction.
   async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null,trustedCashierRevision=null,trustedMiniSale=false,trustedCashPartySeed=false,authorizedInitialPostingId=null,authorizedVoucherReversalId=null,
-    authorizedVoucherReversalInvoiceId=null,authorizedWorkshopAllocation=null) {
+    authorizedVoucherReversalInvoiceId=null,authorizedWorkshopAllocation=null,trustedVoucherTreasuryRevision=null) {
     validateCommand(command,workspace,trustedInvoiceDeletion);
+    // A treasury correction is never a generic snapshot edit. Only the
+    // server planner can pass the exact locked changes through this gateway.
+    if(trustedVoucherTreasuryRevision&&(
+      trustedVoucherTreasuryRevision.commandId!==command.id||
+      !isDeepStrictEqual(trustedVoucherTreasuryRevision.changes,command.changes)||
+      command.changes.filter(c=>c.entity==='vouchers').length!==1||
+      !command.changes.some(c=>c.entity==='vouchers'&&c.id===trustedVoucherTreasuryRevision.voucherId)||
+      command.changes.some(c=>!['vouchers','journalEntries','treasuries','accounts'].includes(c.entity))))
+      throw new InputError('VOUCHER_TREASURY_REVISION_TRUST_SCOPE_INVALID',403);
+
     if(authorizedInitialPostingId!==null &&
        (authorizedRevisionInvoiceId!==authorizedInitialPostingId||
         command.atomicInvoiceId!==authorizedInitialPostingId))
@@ -236,6 +246,23 @@ export class SyncService {
           authorizedWorkshopAllocation);
         if(authorizedWorkshopAllocation&&!verifiedWorkshopAllocation)
           throw new InputError('WORKSHOP_ALLOCATION_UNVERIFIED_CHANGE',403);
+        const voucherTreasuryEdit=!!trustedVoucherTreasuryRevision&&change.entity==='vouchers'&&change.id===trustedVoucherTreasuryRevision.voucherId;
+        // Keep original receipt/payment journals immutable once included in
+        // a correction chain; only read an extra row on an actual journal edit.
+        if(change.entity==='journalEntries'&&['receipt','payment'].includes(old?.value?.referenceType)&&
+           !isDeepStrictEqual(old.value,change.value)){
+          const corrected=await client.query("SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND record_id=$2 AND jsonb_typeof(value->'treasuryRevisionHistory')='array' AND jsonb_array_length(value->'treasuryRevisionHistory')>0 LIMIT 1",[workspace,old.value.referenceId]);
+          if(corrected.rows.length)throw new InputError('VOUCHER_TREASURY_ORIGINAL_JOURNAL_IMMUTABLE',409);
+        }
+        if(change.entity==='journalEntries'&&(old?.value?.referenceType==='voucher_treasury_correction'||old?.value?.voucherTreasuryRevisionId)&&!isDeepStrictEqual(old.value,change.value))
+          throw new InputError('VOUCHER_TREASURY_JOURNAL_IMMUTABLE',409);
+        if(change.entity==='journalEntries'&&(change.value?.referenceType==='voucher_treasury_correction'||change.value?.voucherTreasuryRevisionId)&&
+           (!trustedVoucherTreasuryRevision||change.value.referenceId!==trustedVoucherTreasuryRevision.voucherId||
+            change.value.voucherTreasuryRevisionId!==command.id||change.id!=='je-vtr-'+command.id||actual!==0))
+          throw new InputError('VOUCHER_TREASURY_JOURNAL_SERVER_ONLY',403);
+        if(change.entity==='vouchers'&&(old?.value?.treasuryRevisionHistory||change.value?.treasuryRevisionHistory)&&
+          !voucherTreasuryEdit&&!(authorizedVoucherReversalId===change.id&&isDeepStrictEqual(old?.value?.treasuryRevisionHistory,change.value?.treasuryRevisionHistory))&&!isDeepStrictEqual(old?.value,change.value))
+          throw new InputError('VOUCHER_TREASURY_HISTORY_SERVER_ONLY',409);
         if(change.entity==='journalEntries'&&old?.value?.referenceType==='cheque')
           throw new InputError('CHEQUE_JOURNAL_SERVER_ONLY',403);
         if(change.entity==='journalEntries'&&change.value?.referenceType==='voucher_reversal'&&
@@ -366,6 +393,14 @@ export class SyncService {
           // The source of truth for cleared cheque treasury movements is the
           // server-side lifecycle adapter. Do not let ordinary treasury-sync
           // updates remove/alter these or forge a fresh cheque bank credit.
+          // Protect the entire correction chain including the original movement.
+          const oldTx=old?.value?.transactions||[],newTx=val?.transactions||[];
+          const protectedIds=new Set(oldTx.filter(t=>t.voucherTreasuryRevisionId||t.referenceType==='voucher_treasury_correction').flatMap(t=>[t.id,t.originalTransactionId].filter(Boolean)));
+          if(oldTx.some(t=>protectedIds.has(t.id)&&newTx.filter(x=>x.id===t.id&&isDeepStrictEqual(x,t)).length!==1)||
+             newTx.some(t=>(t.voucherTreasuryRevisionId||t.referenceType==='voucher_treasury_correction')&&
+               !oldTx.some(x=>x.id===t.id)&&(!trustedVoucherTreasuryRevision||
+                t.referenceId!==trustedVoucherTreasuryRevision.voucherId||t.voucherTreasuryRevisionId!==command.id)))
+             throw new InputError('VOUCHER_TREASURY_HISTORY_IMMUTABLE',409);
           const priorChequeTransactions=(old?.value?.transactions||[]).filter(t=>t.referenceType==='cheque');
           const proposedChequeTransactions=(val?.transactions||[]).filter(t=>t.referenceType==='cheque');
           if(priorChequeTransactions.some(t=>!proposedChequeTransactions.some(x=>x.id===t.id&&isDeepStrictEqual(x,t)))||
@@ -614,20 +649,20 @@ export class SyncService {
           if(val.voucherNumber==='AUTO-PAYMENT'&&command.changes.length!==1)throw new InputError('PAYMENT_SINGLE_DOCUMENT_REQUIRED',409);
           if(val.voucherNumber!=='AUTO-PAYMENT'&&(Number(val.discountAmount||0)!==0||Number(val.baseDiscountAmount||0)!==0))throw new InputError('PAYMENT_DISCOUNT_REQUIRES_ATOMIC_POSTING',409);
         }
-        if(change.entity==='vouchers'&&old?.value?.type==='payment'&&old.value.postingVersion===2&&authorizedVoucherReversalId!==change.id&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_PAYMENT_REQUIRES_LEDGER_REVISION',409);
+        if(change.entity==='vouchers'&&old?.value?.type==='payment'&&old.value.postingVersion===2&&authorizedVoucherReversalId!==change.id&&!voucherTreasuryEdit&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_PAYMENT_REQUIRES_LEDGER_REVISION',409);
         if(change.entity==='vouchers' && old?.value?.type==='receipt' &&
           ['amount','baseAmount','discountAmount','baseDiscountAmount','currency','exchangeRate','partyId','subCustomerId','subCustomerName','treasuryAccountCode','accountCode','referenceInvoiceId','fxLinkedReceiptVersion','receivableReliefBase','fxRealizedAmount'].some(key=>
             JSON.stringify(old.value[key]??null)!==JSON.stringify(val?.[key]??null))){
           const posted=await client.query(
             "SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=$2 LIMIT 1",
             [workspace,change.id]);
-          if(posted.rows.length&&!verifiedWorkshopAllocation)
+          if(posted.rows.length&&!verifiedWorkshopAllocation&&!voucherTreasuryEdit)
             throw new InputError('RECEIPT_FINANCIAL_AMEND_REQUIRES_SERVER_LEDGER_REVISION',409);
         }
         // Enforce selected CASH-#### on every newly posted financial document,
         // regardless of device/browser version. Cash is always CASH-1101;
         // noncash must identify an existing noncash treasury explicitly.
-        if(change.entity==='treasuries')validateNativeTreasuryTransition(old?.value,val,command);
+        if(change.entity==='treasuries')validateNativeTreasuryTransition(old?.value,val,command,trustedVoucherTreasuryRevision);
         if(actual===0&&val)
           val=await validateNewFinancialTreasuries(client,workspace,change.entity,val);
         if(actual===0) await client.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,$4,$5)',[workspace,change.entity,change.id,1,val]);

@@ -5,12 +5,13 @@ import fs from 'node:fs/promises';
 import pg from 'pg';
 import {SyncService} from '../sync-service.mjs';
 import {revisePostedInvoice} from '../invoice-revision-service.mjs';
+import {reviseVoucherTreasury} from '../voucher-treasury-revision.mjs';
 import {reverseStandaloneVoucher} from '../standalone-voucher-reversal.mjs';
 import {resolveAccess} from '../access-policy.mjs';
 const url=process.env.TEST_DATABASE_URL;
 const rec=(entity,id,value,expectedVersion=0)=>({entity,id,value,expectedVersion});
 const only=(rows,entity,id)=>rows.find(x=>x.entity===entity&&(!id||x.id===id));
-test('REAL PostgreSQL: linked ILS customer receipt reverses ONLY its cash settlement, restores the SAME posted invoice and is idempotent',{skip:!url},async()=>{
+for(const correct of [false,true])test('REAL PostgreSQL: linked ILS customer receipt reversal '+(correct?'after treasury correction':'without correction')+', restores the SAME posted invoice and is idempotent',{skip:!url},async()=>{
  const pool=new pg.Pool({connectionString:url,max:4});
  try{
   await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
@@ -26,7 +27,8 @@ test('REAL PostgreSQL: linked ILS customer receipt reverses ONLY its cash settle
    rec('treasuries','treasury-cash-main',{id:'treasury-cash-main',
      accountCode:'CASH-1101',name:'Main cash',type:'cash_box',isDefault:true,
      status:'active',currency:'ILS',balance:0,currencyBalances:{ILS:0},transactions:[]}),
-   ...[['1101','asset'],['1201','asset'],['4101','revenue'],['5101','expense'],
+   rec('treasuries','bank1',{id:'bank1',name:'Bank',accountCode:'CASH-1106',type:'bank_account',status:'active',currency:'ILS',balance:0,currencyBalances:{ILS:0},transactions:[]}),
+   ...[['1102','asset'],['1101','asset'],['1201','asset'],['4101','revenue'],['5101','expense'],
       ['1301','asset']].map(([code,type])=>rec('accounts','acc-'+code,
       {id:'acc-'+code,code,type,name:'Account '+code,balance:0})),
    rec('roles','role1',{id:'role1',code:'SYS_ADMIN',permissions:{
@@ -71,8 +73,16 @@ test('REAL PostgreSQL: linked ILS customer receipt reverses ONLY its cash settle
   assert.equal(only(rows,'invoices',invoiceId).value.receiptVoucherTotalBase,40);
   assert.equal(only(rows,'parties','party1').value.balance,60);
   assert.equal(only(rows,'treasuries','treasury-cash-main').value.balance,40);
+  if(correct){
+    const before=only(rows,'invoices',invoiceId);
+    await reviseVoucherTreasury(service,workspace,{voucherId,expectedVersion:voucher.version,commandId:'vtr-linked-one',treasuryAccountCode:'CASH-1106',confirmed:true},'u1',access);
+    rows=(await service.bootstrap(workspace)).records;
+    assert.deepEqual(only(rows,'invoices',invoiceId),before);
+    assert.equal(only(rows,'treasuries','bank1').value.balance,40);
+    assert.equal(only(rows,'parties','party1').value.balance,60);
+  }
   const head=await service.head(workspace);
-  const request={voucherId,expectedVersion:voucher.version,confirmed:true,
+  const request={voucherId,expectedVersion:voucher.version+(correct?1:0),confirmed:true,
     reason:'Customer confirmed full refund of linked receipt'};
   const reversed=await reverseStandaloneVoucher(service,workspace,request,'u1',access);
   assert.deepEqual(await reverseStandaloneVoucher(service,workspace,request,'u1',access),
@@ -92,13 +102,15 @@ test('REAL PostgreSQL: linked ILS customer receipt reverses ONLY its cash settle
   assert.equal(inv.paymentStatus,'credit');
   assert.equal(only(rows,'vouchers',voucherId).value.status,'reversed');
   assert.equal(rows.filter(r=>r.entity==='vouchers').length,1);
-  assert.equal(rows.filter(r=>r.entity==='journalEntries').length,4);
+  assert.equal(rows.filter(r=>r.entity==='journalEntries').length,correct?5:4);
   assert.equal(rows.filter(r=>r.entity==='journalEntries'&&r.value.referenceType==='pos_invoice').length,1);
   assert.equal(rows.filter(r=>r.entity==='journalEntries'&&r.value.referenceType==='receipt').length,1);
   assert.equal(rows.filter(r=>r.entity==='journalEntries'&&r.value.referenceType==='voucher_reversal').length,1);
   assert.equal(only(rows,'treasuries','treasury-cash-main').value.balance,0);
   assert.equal(only(rows,'treasuries','treasury-cash-main').value.transactions.length,2);
   assert.equal(only(rows,'parties','party1').value.balance,100);
+  assert.equal(only(rows,'treasuries','bank1').value.balance,0);
+  assert.equal(only(rows,'accounts','acc-1102').value.balance,0);
   assert.equal(only(rows,'accounts','acc-1101').value.balance,0);
   assert.equal(only(rows,'accounts','acc-1201').value.balance,100);
   assert.equal(only(rows,'inventory','sku1').value.stockQuantity,4);

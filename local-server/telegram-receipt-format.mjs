@@ -63,7 +63,8 @@ export async function receiptTelegramOutboxChanges(client,workspace,changes){
  const party=parties.rows[0].value,journal=journals.rows[0].value;
  const treasury=treasuries.rows[0].value;
  const transactions=(Array.isArray(treasury.transactions)?treasury.transactions:[])
-  .filter(tx=>tx.referenceType==='receipt'&&tx.referenceId===id);
+  .filter(tx=>tx.referenceType==='receipt'&&tx.referenceId===id&&
+   (!voucher.treasuryRevisionHistory?.length||tx.id==='tx-vtr-post-'+voucher.treasuryRevisionHistory.at(-1).commandId));
  if(!['customer','both'].includes(party?.type)||
   transactions.length!==1||!Number.isFinite(Number(party.balance)))
   throw Error('TELEGRAM_RECEIPT_AMENDMENT_POSTING_PROOF_MISSING');

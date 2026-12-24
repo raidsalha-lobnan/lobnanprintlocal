@@ -7,13 +7,15 @@ import type {InventoryItem,Invoice,Party} from '../types';
 export type RecoveryTarget={command:SyncCommand;document:VersionedChange;archiveId?:string;archivedAt?:string;restorable:boolean};
 export type RecoveryInspection={record:AppliedChange|null;committed:boolean};
 export type RecoveryEdit={date:string;notes:string;amount?:number;discount?:number;exchangeRate?:number;
- partyId?:string;lines?:{itemId:string;quantity:number;unitPrice:number;discount:number}[];useLocalFinancials?:boolean};
-const linked=(v:JsonObject)=>!!(v.referenceInvoiceId||v.relatedDocId||v.relatedDocType||v.workshopOrderId||v.workshopAdvanceVersion||v.paymentPurpose||v.postingVersion||v.employeeId);
+ partyId?:string;treasuryId?:string;bankTreasuryId?:string;lines?:{itemId:string;quantity:number;unitPrice:number;discount:number}[];useLocalFinancials?:boolean};
+const specialVoucher=(v:JsonObject)=>!!(v.workshopOrderId||v.workshopAdvanceVersion||v.paymentPurpose||v.postingVersion||v.employeeId||
+ (v.referenceInvoiceId&&(v.type!=='receipt'||v.relatedDocId||v.relatedDocType))||
+ ((v.relatedDocId||v.relatedDocType)&&!(v.type==='payment'&&v.relatedDocType==='purchase_settlement'&&v.relatedDocId&&v.fxLinkedPaymentVersion===1)));
 export function recoveryKind(t:RecoveryTarget):'voucher'|'invoice'|'revision'|'review' {
  const {command:c,document:d}=t,v=d.value;
  if(!v||v.id!==d.id)return 'review';
  if(c.changes.length===1&&d.entity==='vouchers'&&d.expectedVersion===0&&c.id.startsWith('receipt-post-')&&
-  d.id.startsWith('vch-')&&!linked(v)&&((v.type==='receipt'&&v.voucherNumber==='AUTO-RECEIPT')||
+  d.id.startsWith('vch-')&&!specialVoucher(v)&&((v.type==='receipt'&&v.voucherNumber==='AUTO-RECEIPT')||
   (v.type==='payment'&&v.voucherNumber==='AUTO-PAYMENT')))return 'voucher';
  if(d.entity==='invoices'&&v.type==='pos'&&c.invoiceRevision&&c.changes.length===1&&d.expectedVersion>0)return 'revision';
  if(d.entity==='invoices'&&v.type==='pos'&&d.id.startsWith('inv-pos-')&&v.invoiceNumber==='TEMP-'+d.id&&
@@ -33,6 +35,23 @@ export function canEditNewInvoice(t:RecoveryTarget){
 const positive=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)&&v>0;
 const nonnegative=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)&&v>=0;
 const round=(n:number)=>Math.round((n+Number.EPSILON)*100)/100;
+/** Read a versioned treasury from authorized PostgreSQL, never a client balance. */
+function recoveryTreasury(rows:StoredRecord[],id:string,currency:string,bankOnly=false){
+ const t=rows.find(r=>r.entity==='treasuries'&&r.id===id)?.value;
+ if(!t||t.status!=='active'||!/^CASH-\d{4,}$/.test(String(t.accountCode))||
+    (t.type==='cash_box')!==(t.accountCode==='CASH-1101')||
+    (bankOnly&&t.type==='cash_box')||
+    (t.type!=='cash_box'&&t.currency&&t.currency!==currency))
+  throw Error('الصندوق غير متاح أو لا يطابق عملة وطريقة الدفع.');
+ return t;
+}
+function routeInvoice(v:Invoice,edit:RecoveryEdit,rows:StoredRecord[]):Invoice{
+ if(!edit.bankTreasuryId)return v;
+ if(String(v.paymentMethod)==='cheque'||!(Number(v.bankPaidAmount||0)>0||['bank_transfer','card','electronic','e_wallet','pos'].includes(v.paymentMethod)))
+  throw Error('لا توجد دفعة بنكية قابلة لتصحيح الصندوق.');
+ const t=recoveryTreasury(rows,edit.bankTreasuryId,v.bankCurrency||v.currency||'ILS',true);
+ return {...v,bankTreasuryCode:String(t.accountCode),...(v.treasuryAccountCode&&v.treasuryAccountCode!=='CASH-1101'?{treasuryAccountCode:String(t.accountCode)}:{})};
+}
 /** Only canonical domain payloads are editable. No journal or stock snapshot is
  * edited by hand; the existing POS builder recalculates the whole atomic bundle. */
 export function prepareDocumentRecovery(t:RecoveryTarget,inspection:RecoveryInspection,edit:RecoveryEdit,rows:StoredRecord[],actor:string):SyncCommand{
@@ -48,19 +67,25 @@ export function prepareDocumentRecovery(t:RecoveryTarget,inspection:RecoveryInsp
   const v:JsonObject={...old,date:edit.date,description:edit.notes,amount:edit.amount!,discountAmount:edit.discount!,
    exchangeRate:edit.exchangeRate!,baseAmount:round(edit.amount!*edit.exchangeRate!),baseDiscountAmount:round(edit.discount!*edit.exchangeRate!)};
   if(edit.partyId&&edit.partyId!==old.partyId){
-   if(old.subCustomerId||old.subCustomerName)throw Error('السند المرتبط بزبون فرعي يحتاج مراجعة خاصة.');
+   if(old.referenceInvoiceId||old.relatedDocId||old.subCustomerId||old.subCustomerName)throw Error('السند المرتبط بزبون فرعي يحتاج مراجعة خاصة.');
    const party=rows.find(r=>r.entity==='parties'&&r.id===edit.partyId)?.value;
    if(!party||party.isSubCustomer||!(party.type===old.partyType||party.type==='both'))throw Error('الطرف غير متاح أو نوع الحساب غير مطابق.');
    v.partyId=edit.partyId;v.partyName=party.name;
   }
+  if(edit.treasuryId){
+   if(old.paymentMethod==='cheque'||old.chequeNumber)throw Error('الشيك يحتاج مساره المحاسبي الخاص.');
+   const t=recoveryTreasury(rows,edit.treasuryId,String(old.currency||'ILS'));
+   v.treasuryAccountCode=t.accountCode;
+   v.paymentMethod=t.type==='cash_box'?'cash':t.type==='digital_wallet'?'e_wallet':'bank_transfer';
+  }
   changes=[{...d,value:toJsonObject(v)}];
  }else if(kind==='invoice'){
   if(!canEditNewInvoice(t)){
-   if(edit.date!==old.date||edit.notes!==String(old.notes||'')||edit.lines||edit.partyId!==undefined&&edit.partyId!==old.customerId)
+   if(edit.date!==old.date||edit.notes!==String(old.notes||'')||edit.lines||edit.bankTreasuryId||edit.partyId!==undefined&&edit.partyId!==old.customerId)
     throw Error('هذه الفاتورة تحتوي على ارتباطات خاصة؛ يمكن إعادة إرسال الحزمة الأصلية فقط.');
    changes=command.changes;
   }else{
-   const inv=old as unknown as Invoice;
+   const inv=routeInvoice(old as unknown as Invoice,edit,rows);
    const customer=edit.partyId||inv.customerId;
    const byKey=new Map(rows.filter(r=>r.value).map(r=>[recordKey(r.entity,r.id),r]));
    const party=byKey.get(recordKey('parties',customer))?.value as unknown as Party|undefined;
@@ -92,19 +117,20 @@ export function prepareDocumentRecovery(t:RecoveryTarget,inspection:RecoveryInsp
   // The operator explicitly picks a coherent financial proposal, never a mix
   // of line totals and payment fields from different versions. The SQL
   // financial revision engine validates and generates ONLY the delta.
-  const chosen=edit.useLocalFinancials?old:row.value;
+  const chosen=routeInvoice((edit.useLocalFinancials?old:row.value) as unknown as Invoice,edit,rows);
   const v={...chosen,id:d.id,invoiceNumber:row.value.invoiceNumber,date:edit.date,notes:edit.notes};
-  changes=[{...d,expectedVersion:row.version,value:toJsonObject(v)}];
+  changes=[{...d,expectedVersion:row.version,value:toJsonObject(v as unknown as JsonObject)}];
  }else throw Error('المستند يحتاج مسار التعديل المحاسبي الخاص به؛ لم يتم تغييره.');
  const {settlementDateCorrection,baseRecords,autoRecoveryAttempts,autoRecoveryOriginalError,error,...stable}=command;
  return {...stable,changes,documentRecovery:{original:command.documentRecovery?.original||d},
   attempts:0,retryAt:0,status:'pending'};
 }
 export function recoveryCatalogKeys(t:RecoveryTarget,edit:RecoveryEdit){
- if(recoveryKind(t)==='voucher')return edit.partyId&&edit.partyId!==t.document.value?.partyId?[{entity:'parties' as const,id:edit.partyId,version:1}]:[];
- if(!canEditNewInvoice(t))return [];
+ const treasuryKeys=edit.treasuryId||edit.bankTreasuryId?[{entity:'treasuries' as const,id:(edit.treasuryId||edit.bankTreasuryId)!,version:1}]:[];
+ if(recoveryKind(t)==='voucher')return [...treasuryKeys,...(edit.partyId&&edit.partyId!==t.document.value?.partyId?[{entity:'parties' as const,id:edit.partyId,version:1}]:[])];
+ if(!canEditNewInvoice(t))return treasuryKeys;
  const v=t.document.value as unknown as Invoice;
- return [...new Map([{entity:'parties' as const,id:edit.partyId||v.customerId,version:1},
+ return [...new Map([...treasuryKeys,{entity:'parties' as const,id:edit.partyId||v.customerId,version:1},
   ...v.items.map(l=>({entity:'inventory' as const,id:l.itemId,version:1}))].map(k=>[recordKey(k.entity,k.id),k])).values()];
 }
 export function assertRecoveryDependencies(t:RecoveryTarget,others:SyncCommand[]){

@@ -1,5 +1,6 @@
 // Evidence-based, read-only audit across the accounting document lifecycle.
 // Invoices, stock, AR, receipts, GL cards, suppliers and payroll. No write path.
+import {proveVoucherTreasuryRoute} from './voucher-treasury-revision.mjs';
 import {verifiedEmployeeReclassification,verifiedZeroCostSnapshot} from './invoice-historical-review.mjs';
 const val=r=>r?.value??r??{};
 const id=r=>r?.record_id??val(r).id;
@@ -228,7 +229,33 @@ export function assessFinancialChains(data){
  for(const vrow of vouchers){
   const v=val(vrow),voucherId=id(vrow),related=journalsByReference.get(voucherId)||[];
   const matched=related.filter(j=>val(j).referenceType===v.type);
-  const movements=treasuryMovements.get(voucherId)||[];
+  let movements=treasuryMovements.get(voucherId)||[];
+  let routeJournals=matched;
+  if(Array.isArray(v.treasuryRevisionHistory)&&v.treasuryRevisionHistory.length){
+   try{
+    // Validate the complete original/correction graph, not a last-movement
+    // heuristic. A reversed voucher is kept for historical audit.
+    const wrapped=r=>({record_id:id(r),value:val(r),version:r.version});
+    const reversalJournal=related.filter(r=>val(r).referenceType==='voucher_reversal');
+    const reversals=movements.filter(m=>m.movement.referenceType==='voucher_reversal');
+    const reversed=v.status==='reversed';
+    if((reversed?1:0)!==reversalJournal.length||(reversed?1:0)!==reversals.length)throw Error('REVERSAL_CARDINALITY');
+    const route=related.filter(r=>val(r).referenceType!=='voucher_reversal');
+    const sourceRows=[...new Map(movements.map(m=>[id(m.treasury),m.treasury])).values()].map(wrapped).map(r=>({...r,value:{...r.value,transactions:(r.value.transactions||[]).filter(t=>!(t.referenceId===voucherId&&t.referenceType==='voucher_reversal'))}}));
+    const proof=proveVoucherTreasuryRoute(v,sourceRows,route.map(wrapped));
+    if(reversed){
+     const rev=reversals[0],m=rev.movement,j=val(reversalJournal[0]),base=cents(v.baseAmount);
+     const effectiveAmount=cents(proof.current.tx.baseAmount);
+     const signed=lines(reversalJournal[0]).reduce((n,l)=>n+(['1101','1102'].includes(l.accountCode)?(cents(l.debit??0)||0)-(cents(l.credit??0)||0):0),0);
+     if(m.originalTransactionId!==proof.current.tx.id||val(rev.treasury).accountCode!==v.treasuryAccountCode||
+        cents(m.baseAmount)!==-effectiveAmount||cents(m.amount)!==cents(v.amount)||m.currency!==(v.currency||'ILS')||
+        j.reversesJournalId!==proof.original.record_id||signed!==-effectiveAmount||base===null)
+       throw Error('REVERSAL_EVIDENCE');
+    }
+    movements=[{treasury:proof.current.row,movement:proof.current.tx}];
+    routeJournals=route;
+   }catch(e){report('VOUCHER_TREASURY_CORRECTION_CHAIN_INVALID','vouchers',voucherId,{voucher:v.voucherNumber,reason:e.message},'high');}
+  }
   if(matched.length!==1&&!embedded.has(voucherId))report('VOUCHER_JOURNAL_CARDINALITY','vouchers',voucherId,
    {voucher:v.voucherNumber,type:v.type,count:matched.length},'high');
   // A later supplier payment linked to a purchase is a NEW standalone
@@ -258,7 +285,7 @@ export function assessFinancialChains(data){
    const actualBook=cents(m.baseAmount);
    const direction=customerReceipt?1:-1;
    const cashLedgerCode=val(treasury).type==='cash_box'?'1101':'1102';
-   const journalBook=lines(matched[0]).reduce((n,l)=>l.accountCode===cashLedgerCode?
+   const journalBook=routeJournals.flatMap(lines).reduce((n,l)=>l.accountCode===cashLedgerCode?
     n+(cents(l.debit??0)||0)-(cents(l.credit??0)||0):n,0);
    if(expectedNative===null||expectedNative<=0||bookAmount===null||
       bookAmount<=0||actualNative!==expectedNative||
@@ -356,7 +383,7 @@ export function assessFinancialChains(data){
   if(!verified)continue;
   for(const r of receiptsByParty.get(pid)||[]){
    const v=val(r),amount=cents(v.baseAmount??v.amount);
-   if(v.type!=='receipt'||v.relatedDocId||v.referenceInvoiceId||v.subCustomerId||
+   if(v.type!=='receipt'||v.status==='reversed'||v.relatedDocId||v.referenceInvoiceId||v.subCustomerId||
      ![undefined,'ILS'].includes(v.currency)||Number(v.exchangeRate||1)!==1||
      amount===null||amount<=0){verified=false;break}
    const matched=(journalsByReference.get(id(r))||[]).filter(j=>val(j).referenceType==='receipt');
