@@ -1,3 +1,7 @@
+import {matchesCommittedAtomicPosReceipt} from './atomicReceiptProof';
+import {isNewAtomicPosSale} from './atomicRecoveryPolicy';
+import type {RecoveryInspection} from './documentRecovery';
+import type {VersionedChange} from './types';
 import {VersionConflict, PermanentSyncError, type ServerCursor, type ServerEvent, type SyncCommand, type CommitReceipt, type StoredRecord, type RecordVersion} from './types';
 import type {Invoice} from '../types';
 import {verifyPosEditReceipt} from '../utils/posEditReceiptVerification';
@@ -256,12 +260,39 @@ export class LocalHttpSyncTransport implements SyncTransport {
       method:'POST',body:JSON.stringify(manifest)
     });
   }
+  async inspectDocumentRecovery(commandId:string,original:VersionedChange):Promise<RecoveryInspection>{
+    const result=await this.request<RecoveryInspection>('documents/recovery/inspect?workspace='+encodeURIComponent(this.workspaceId),{
+      method:'POST',body:JSON.stringify({commandId,original})
+    });
+    if(typeof result?.committed!=='boolean'||(result.record&&(
+      result.record.id!==original.id||result.record.entity!==original.entity||
+      !Number.isSafeInteger(result.record.version)||result.record.version<1)))
+      throw Error('INVALID_DOCUMENT_RECOVERY_INSPECTION');
+    return result;
+  }
   async push(cmd:SyncCommand):Promise<CommitReceipt>{
     const assertOwner=()=>{
       if(secureLoginEnabled()&&cmd.actorId&&getCurrentSessionActorId()!==cmd.actorId)
         throw Error('SESSION_LOGIN_REQUIRED');
     };
     assertOwner();
+    if(cmd.documentRecovery){
+      // Never downgrade a corrected request into unguarded ordinary push.
+      const state=await this.request<{features?:{documentRecoveryV1?:boolean}}>('health');
+      if(!state.features?.documentRecoveryV1)throw Error('DOCUMENT_RECOVERY_SERVER_UPDATE_REQUIRED: يلزم تحديث خادم PostgreSQL. بقي التصحيح محفوظًا محليًا.');
+      assertOwner();
+      if(!cmd.invoiceRevision){
+        const wire={id:cmd.id,workspaceId:cmd.workspaceId,changes:cmd.changes,...(cmd.atomicInvoiceId?{atomicInvoiceId:cmd.atomicInvoiceId}:{})};
+        const body=JSON.stringify({original:cmd.documentRecovery.original,command:wire});
+        if(new TextEncoder().encode(body).length>6_000_000)throw new PermanentSyncError('DOCUMENT_RECOVERY_PAYLOAD_TOO_LARGE_REVIEW_REQUIRED');
+        const receipt=await this.request<CommitReceipt>('documents/recover?workspace='+encodeURIComponent(this.workspaceId),{method:'POST',body});
+        const original=cmd.documentRecovery.original;
+        if(receipt.commandId!==cmd.id||!receipt.changes?.some(c=>c.entity===original.entity&&c.id===original.id&&c.value&&c.version>0)||
+           (isNewAtomicPosSale(cmd)&&!matchesCommittedAtomicPosReceipt(cmd,receipt)))
+          throw new PermanentSyncError('DOCUMENT_RECOVERY_RECEIPT_MISMATCH');
+        return receipt;
+      }
+    }
     if(cmd.settlementDateCorrection){
       // An older server must NOT receive a corrected request through normal
       // push: only the new transactional evidence check may post it.
@@ -319,7 +350,7 @@ export class LocalHttpSyncTransport implements SyncTransport {
       const proposed = change.value as unknown as Invoice;
       assertOwner();
       const receipt = await this.reviseInvoice({commandId: cmd.id, invoiceId: change.id,
-        expectedVersion: change.expectedVersion, proposed: change.value});
+        expectedVersion: change.expectedVersion, proposed: change.value,...(cmd.documentRecovery?{documentRecovery:true as const}:{})});
       const row = receipt.changes?.find(entry => entry.entity === 'invoices' && entry.id === change.id);
       if (receipt.commandId !== cmd.id || !row?.value || !(row.version >= change.expectedVersion) ||
           verifyPosEditReceipt(row.value as unknown as Invoice, change.id,
@@ -392,7 +423,7 @@ export class LocalHttpSyncTransport implements SyncTransport {
   /** A posted invoice revision is calculated, validated and committed by PostgreSQL.
    * This method is deliberately separate from the ordinary local invoice put.
    */
-  async reviseInvoice(request:{commandId:string;invoiceId:string;expectedVersion:number;proposed:Record<string,unknown>}):Promise<CommitReceipt>{
+  async reviseInvoice(request:{commandId:string;invoiceId:string;expectedVersion:number;proposed:Record<string,unknown>;documentRecovery?:true}):Promise<CommitReceipt>{
     return this.pushRevision('invoices/revise',request);
   }
   private async pushRevision(path:'invoices/revise'|'cashier/revise',

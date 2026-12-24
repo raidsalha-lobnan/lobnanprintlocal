@@ -530,7 +530,7 @@ export class SyncCoordinator {
   private async confirmCommittedAtomicPosReceipts():Promise<void>{
     if(!this.remote.checkAtomicPosReceipts)return;
     const outstanding=(await this.local.pending()).filter(cmd=>
-      isNewAtomicPosSale(cmd) && mayProcessForCurrentActor(
+      !cmd.documentRecovery && isNewAtomicPosSale(cmd) && mayProcessForCurrentActor(
         cmd,getCurrentSessionActorId(),secureLoginEnabled()
       )
     );
@@ -570,7 +570,7 @@ export class SyncCoordinator {
     const queued=await this.local.pending();
     let legacySupported:boolean|undefined;
     for(const cmd of queued){
-      if(!this.started||cmd.actorId!==actor)continue;
+      if(!this.started||cmd.documentRecovery||cmd.actorId!==actor)continue;
       const dependent=queued.some(other=>other.id!==cmd.id&&other.changes.some(c=>cmd.changes.some(x=>x.entity===c.entity&&x.id===c.id)));
       if(dependent)continue;
       try{
@@ -605,7 +605,7 @@ export class SyncCoordinator {
 
   private async reconcileConflicts():Promise<void>{
     const queued=await this.local.pending();
-    const unresolved=queued.filter(c=>!c.invoiceRevision && !queuedSettlement(c) && (c.status==='conflict'||c.status==='rejected'));
+    const unresolved=queued.filter(c=>!c.documentRecovery && !c.invoiceRevision && !queuedSettlement(c) && (c.status==='conflict'||c.status==='rejected'));
     const pulledKeys=this.recentlyPulledKeys;
     this.recentlyPulledKeys=new Set<string>();
     if(!unresolved.length||
@@ -835,7 +835,8 @@ export class SyncCoordinator {
         // ACK means a confirmed cloud transaction.
         await this.local.ack(
           receipt.commandId,
-          receipt.changes
+          receipt.changes,
+          cmd.documentRecovery?cmd:undefined
         );
         this.emitApplied(receipt.changes);
       } catch (error) {

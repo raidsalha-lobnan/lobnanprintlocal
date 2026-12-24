@@ -262,3 +262,101 @@ test('a previously acknowledged archived command is never offered or posted agai
  assert.equal((await db.pending()).length,0);
  assert.deepEqual((await db.exportQuarantinedArchive(archive.archiveId)).originalCommands,[legacy]);
 });
+
+import {prepareDocumentRecovery,recoveryTargets,recoveryKind} from '../src/sync-next/documentRecovery';
+test('unified center restores archived rejected voucher, corrects amount and date, and does not project or acknowledge old event',async t=>{
+ const {db,legacy}=await legacyFixture(t);
+ const archive=await db.quarantineBlockedAfterBackup([legacy]);
+ const [target]=await db.listDocumentRecoveryTargets();
+ assert.equal(target.archiveId,archive.archiveId);
+ assert.equal(recoveryKind(target),'voucher');
+ const noRecord={record:null,committed:false};
+ const edit={date:validDate,notes:'corrected',amount:2500,discount:10,exchangeRate:3.2,partyId:'test-party'};
+ const result=prepareDocumentRecovery(target,noRecord,edit,[],actor);
+ assert.equal(result.id,legacy.id);
+ assert.equal(result.changes[0].id,voucherId);
+ assert.equal(result.changes[0].value?.baseAmount,8000);
+ assert.equal(result.changes[0].value?.baseDiscountAmount,32);
+ assert.throws(()=>prepareDocumentRecovery(target,noRecord,edit,[],'other'));
+ await db.stageDocumentRecovery(target,result,noRecord);
+ assert.equal((await db.pending()).length,1);
+ assert.deepEqual((await db.pending())[0],result);
+ assert.equal((await db.listVisible('vouchers')).length,0);
+ await assert.rejects(db.stageDocumentRecovery(target,result,noRecord));
+ const restored=(await db.listDocumentRecoveryTargets()).find(t=>!t.archiveId)!;
+ assert.ok(restored.restorable);
+ assert.equal((await db.listDocumentRecoveryTargets()).find(t=>t.archiveId)?.restorable,false);
+ await db.applyEvent({commandId:legacy.id,changes:[{entity:'vouchers',id:voucherId,version:1,value:{...legacy.changes[0].value!,voucherNumber:'RCT-00000001'}}],
+  cursor:{sequence:2,eventId:'2',seconds:2,nanoseconds:0}});
+ assert.equal((await db.pending()).length,1,'historical event cannot ACK changed request');
+ assert.deepEqual((await db.exportQuarantinedArchive(archive.archiveId)).originalCommands,[legacy]);
+});
+test('unified center rejects stale and dependent requests, keeps authoritative copy without claiming a commit',async t=>{
+ const {db,legacy}=await legacyFixture(t);
+ const target=recoveryTargets(legacy)[0],edit={date:validDate,notes:'corrected',amount:2600,discount:0,exchangeRate:8479/2600};
+ const empty={record:null,committed:false};
+ const next=prepareDocumentRecovery(target,empty,edit,[],actor);
+ await assert.rejects(db.stageDocumentRecovery({...target,command:{...legacy,attempts:5}},next,empty));
+ const record:AppliedChange={entity:'vouchers',id:voucherId,version:1,value:{...legacy.changes[0].value!,date:validDate,voucherNumber:'RCT-00000001'}};
+ assert.throws(()=>prepareDocumentRecovery(target,{record,committed:true},edit,[],actor));
+ await db.stageDocumentRecovery(target,null,{record,committed:true});
+ assert.equal((await db.pending()).length,0);
+ assert.equal((await db.listVisible('vouchers')).length,0,'do not install isolated document before its linked server effects');
+ assert.equal((await db.inspectAuditProofs([{commandId:legacy.id,entity:'vouchers',documentId:voucherId}]))[legacy.id],'unverified');
+});
+
+import {buildNewAtomicPosSale} from '../src/sync-next/atomicPosSaleBuilder';
+import {buildAtomicInvoicePosting} from '../src/sync-next/accountingBundle';
+import {toJsonObject,recordKey,type StoredRecord} from '../src/sync-next/types';
+import {validateAtomicInvoicePosting} from '../local-server/atomic-invoice-posting.mjs';
+test('new invoice correction recalculates quantity, stock, receivable and journals through the original atomic POS builder',()=>{
+ const item={id:'inv-recovery-item',code:'PRI-001',name:'Paper',category:'print_raw',unit:'EA',stockQuantity:100,purchasePrice:2,sellingPrice:10} as any;
+ const party={id:'customer-recovery',code:'CUST-0002',name:'Customer',type:'customer',balance:0} as any;
+ const view=(value:any)=>({id:value.id,version:1,value,pending:false});
+ const {posting}=buildNewAtomicPosSale({invoiceId:'inv-pos-recovery-test',commandId:'recovery-test',createdAt:'2026-12-23T12:00:00Z',items:[{item,quantity:3,unitPrice:10}],
+  customerId:party.id,customerName:party.name,paymentMethod:'credit',vatRate:0,inventory:[view(item)],parties:[view(party)],options:{date:'2026-12-23',workflowStatus:'new'}});
+ const original:SyncCommand={id:posting.commandId,workspaceId:'test',actorId:actor,atomicInvoiceId:posting.invoiceId,status:'rejected',attempts:1,retryAt:0,createdAt:1,
+  changes:buildAtomicInvoicePosting(posting).map(c=>({...c,value:toJsonObject(c.value!),expectedVersion:['inventory','parties'].includes(c.entity)?1:0}))};
+ const stored=(entity:StoredRecord['entity'],v:any):StoredRecord=>({entity,id:v.id,value:v,key:recordKey(entity,v.id),version:3});
+ const rows=[stored('inventory',item),stored('parties',party)];
+ const t=recoveryTargets(original)[0];
+ const next=prepareDocumentRecovery(t,{record:null,committed:false},{date:validDate,notes:'fix quantity',partyId:party.id,lines:[{itemId:item.id,quantity:5,unitPrice:10,discount:0}]},rows,actor);
+ assert.equal(next.id,original.id);
+ assert.equal(next.changes.find(c=>c.entity==='invoices')?.value?.totalAmount,50);
+ assert.equal(next.changes.find(c=>c.entity==='inventory')?.value?.stockQuantity,95);
+ assert.equal(next.changes.find(c=>c.entity==='parties')?.value?.balance,50);
+ assert.equal(next.changes.find(c=>c.entity==='stockMovements')?.value?.quantity,5);
+ assert.equal(next.changes.find(c=>c.entity==='inventory')?.expectedVersion,3);
+ assert.equal(validateAtomicInvoicePosting(next),true);
+ const originalDoc=t.document;
+ const revision:SyncCommand={...original,atomicInvoiceId:undefined,invoiceRevision:true,changes:[{...originalDoc,expectedVersion:1,value:{...originalDoc.value!,invoiceNumber:'INV-00000009'}}]};
+ const rt=recoveryTargets(revision)[0];
+ const server={entity:'invoices' as const,id:rt.document.id,version:3,value:{...rt.document.value!,notes:'remote change',invoiceNumber:'INV-00000009'}};
+ const rebased=prepareDocumentRecovery(rt,{record:server,committed:false},{date:validDate,notes:'merge',useLocalFinancials:false},[],actor);
+ assert.equal(rebased.changes[0].expectedVersion,3);
+ assert.equal(rebased.changes[0].value?.invoiceNumber,'INV-00000009');
+ assert.equal(rebased.changes[0].value?.notes,'merge');
+ assert.equal(rebased.invoiceRevision,true);
+});
+
+test('unified recovery never sends corrected commands through an old or ordinary server route',async t=>{
+ const target=recoveryTargets(fixture())[0];
+ const cmd=prepareDocumentRecovery(target,{record:null,committed:false},{date:validDate,notes:'recovery',amount:2600,discount:0,exchangeRate:8479/2600},[],actor);
+ const calls:string[]=[];
+ let supported=false;
+ t.mock.method(globalThis,'fetch',async (url:string,options:RequestInit)=>{
+  const path=new URL(url).pathname;calls.push(path);
+  if(path.endsWith('/health'))return Response.json({features:{documentRecoveryV1:supported}});
+  assert.equal(path,'/api/v1/documents/recover');
+  const body=JSON.parse(String(options.body));
+  assert.deepEqual(body.original,target.document);
+  assert.deepEqual(body.command.changes,cmd.changes);
+  return Response.json({commandId:cmd.id,changes:[{entity:'vouchers',id:voucherId,version:1,value:{...cmd.changes[0].value,voucherNumber:'RCT-00000001'}}]});
+ });
+ const remote=new LocalHttpSyncTransport('https://example.invalid','token','test');
+ await assert.rejects(remote.push(cmd),/DOCUMENT_RECOVERY_SERVER_UPDATE_REQUIRED/);
+ assert.deepEqual(calls,['/api/v1/health']);
+ supported=true;
+ assert.equal((await remote.push(cmd)).commandId,cmd.id);
+ assert.deepEqual(calls,['/api/v1/health','/api/v1/health','/api/v1/documents/recover']);
+});

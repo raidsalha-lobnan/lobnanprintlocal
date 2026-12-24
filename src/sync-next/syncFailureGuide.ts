@@ -68,6 +68,10 @@ export function explainSyncFailure(error:unknown,entity?:string):FailureGuide{
     return mk('fix-input','تاريخ السند غير صالح أو الترقيم لم يُعتمد',
       'يشترط الخادم تاريخًا تقويميًا صحيحًا قبل تخصيص رقم السند وترحيله.',
       'إذا كان تاريخ الطلب المرفوض فارغًا أو غير صالح، استخدم تصحيح التاريخ في هذه العملية؛ لا تنشئ سندًا آخر.');
+  if(/DOCUMENT_RECOVERY_SERVER_UPDATE_REQUIRED/.test(raw))
+    return mk('automatic-retry','يلزم تحديث خدمة المزامنة','طلب التصحيح محفوظ محليًا ولن يرسل عبر مسار قديم.','حدّث خدمة PostgreSQL ثم أعد المقارنة في مركز معالجة المستندات.',true);
+  if(/DOCUMENT_RECOVERY_(PRIOR_EFFECT|POSSIBLE_DUPLICATE|ALREADY_COMMITTED|COMMAND_TARGET_MISMATCH)/.test(raw))
+    return mk('review-ledger','يوجد دليل ترحيل سابق أو احتمال تكرار','لم ينشئ المركز قيدًا جديدًا. لا يكفي تشابه المبالغ لإثبات الترحيل.','افتح المستند وقارن النسخة المعتمدة، وراجع المستندات والقيود المرتبطة قبل اعتماد أي تصحيح.');
   if(/SETTLEMENT_DATE_CORRECTION_PRIOR_EFFECT/.test(raw))
     return mk('review-ledger','يلزم التحقق من ترحيل السند السابق',
       'وجد الخادم دليلًا سابقًا أو طلبًا بمعرّف العملية نفسه، ولم يُنشئ قيدًا إضافيًا.',

@@ -1,3 +1,4 @@
+import {recoveryTargets,recoveryKind,assertRecoveryDependencies,type RecoveryTarget,type RecoveryInspection} from './documentRecovery';
 import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../utils/voucherDate';
 import {prepareSettlementDateCorrection,rejectedSettlementWithInvalidDate,assertNoSettlementCorrectionDependencies} from './settlementDateCorrection';
 import {queuedSettlement,matchesPendingSettlement,completeSettlementReceipt} from './queuedSettlement';
@@ -630,6 +631,81 @@ export class LocalSyncDb {
     }catch(error){try{tx.abort()}catch{}await done.catch(()=>{});throw error;}
   }
 
+  /** Load full archived payloads ONLY when the operator opens this center. */
+  async listDocumentRecoveryTargets():Promise<RecoveryTarget[]>{
+    const actor=getCurrentSessionActorId();
+    if(!actor)return [];
+    const db=await this.getDb(),tx=db.transaction([OUTBOX,RECEIPTS],'readonly');
+    const outbox=tx.objectStore(OUTBOX),receipts=tx.objectStore(RECEIPTS);
+    const [queue,archives,audits]=await Promise.all([
+      request(outbox.getAll()) as Promise<SyncCommand[]>,
+      request(receipts.getAll(IDBKeyRange.bound(QUARANTINE_PREFIX,QUARANTINE_PREFIX+'\uffff'))) as Promise<(QuarantinedOutboxArchive&{archivedAt?:string})[]>,
+      request(receipts.getAll(IDBKeyRange.bound('document-recovery-','document-recovery-\uffff'))) as Promise<{id:string;resolution:string;originalCommand:SyncCommand;at?:string}[]>
+    ]);
+    const mine=(c:SyncCommand)=>c.workspaceId===this.workspaceId&&c.actorId===actor;
+    const active=new Set(queue.map(c=>c.id));
+    const targets=queue.filter(mine).flatMap(c=>recoveryTargets(c));
+    for(const archive of archives.filter(a=>this.validCorrectionArchive(a,a.id)).sort((a,b)=>String(b.archivedAt||'').localeCompare(String(a.archivedAt||'')))){
+      for(const c of archive.originalCommands.filter(mine)){
+        const [receipt,kept]=await Promise.all([request(receipts.getKey(c.id)),request(receipts.getKey('document-recovery-kept-'+c.id))]);
+        const restorable=!active.has(c.id)&&receipt===undefined&&kept===undefined;
+        targets.push(...recoveryTargets(c,archive.id,archive.archivedAt).map(t=>({...t,restorable})));
+        active.add(c.id);
+      }
+    }
+    for(const audit of audits){
+      if(['LOCAL_DOCUMENT_RECOVERY_NOT_SERVER_COMMITTED','OPERATOR_RETAINED_SERVER_DOCUMENT_NOT_ACK'].includes(audit.resolution)&&audit.originalCommand&&mine(audit.originalCommand))
+        targets.push(...recoveryTargets(audit.originalCommand,audit.id,audit.at).map(t=>({...t,restorable:false})));
+    }
+    return actor===getCurrentSessionActorId()?targets:[];
+  }
+
+  /** Compare-and-swap the exact source inside the durable SQLite-mirrored
+   * outbox transaction. Never alter accounting rows or manufacture a receipt. */
+  async stageDocumentRecovery(target:RecoveryTarget,next:SyncCommand|null,inspection:RecoveryInspection):Promise<void>{
+    const actor=getCurrentSessionActorId(),expected=target.command;
+    if(!actor||expected.actorId!==actor||expected.workspaceId!==this.workspaceId||!target.restorable)
+      throw Error('العملية غير متاحة لهذا المستخدم.');
+    const db=await this.getDb(),tx=durableWriteTransaction(db,[OUTBOX,RECEIPTS]),done=completed(tx);
+    try{
+      const outbox=tx.objectStore(OUTBOX),receipts=tx.objectStore(RECEIPTS);
+      const [active,queue,archives,receipt,kept]=await Promise.all([
+        request(outbox.get(expected.id)) as Promise<SyncCommand|undefined>,
+        request(outbox.getAll()) as Promise<SyncCommand[]>,
+        request(receipts.getAll(IDBKeyRange.bound(QUARANTINE_PREFIX,QUARANTINE_PREFIX+'\uffff'))) as Promise<QuarantinedOutboxArchive[]>,
+        request(receipts.getKey(expected.id)),request(receipts.getKey('document-recovery-kept-'+expected.id))
+      ]);
+      const archive=archives.find(a=>a.id===target.archiveId);
+      const actual=target.archiveId?(this.validCorrectionArchive(archive,target.archiveId)&&!active?archive.originalCommands.find(c=>c.id===expected.id):undefined):active;
+      if(actor!==getCurrentSessionActorId()||!actual||JSON.stringify(actual)!==JSON.stringify(expected)||receipt!==undefined||kept!==undefined)
+        throw Error('تغيرت العملية أو تم اعتمادها. حدّث المركز وأعد المقارنة.');
+      if(!actual.changes.some(c=>JSON.stringify(c)===JSON.stringify(target.document)))
+        throw Error('لم يتم التحقق من هوية المستند.');
+      assertRecoveryDependencies(target,[...queue,...this.archivedCommandsForCorrection(archives)]);
+      if(next){
+        if(next.id!==expected.id||next.actorId!==actor||next.workspaceId!==this.workspaceId||
+          !next.documentRecovery||next.status!=='pending'||!next.changes.some(c=>c.entity===target.document.entity&&c.id===target.document.id))
+          throw Error('لا يمكن تغيير الهوية الأصلية للمستند.');
+        validateChanges(next.changes);
+        receipts.add({id:'document-recovery-'+crypto.randomUUID(),resolution:'LOCAL_DOCUMENT_RECOVERY_NOT_SERVER_COMMITTED',
+          originalCommand:actual,sourceArchiveId:target.archiveId,proposedCommand:next,at:new Date().toISOString()});
+        outbox.put(next);
+      }else{
+        // Explicit choice to retain the authoritative version, NOT an ACK.
+        // A missing/tombstoned document or multi-document bundle cannot be discarded.
+        const row=inspection.record;
+        if(!row?.value||row.entity!==target.document.entity||row.id!==target.document.id||
+          row.version<1||recoveryKind(target)==='review'||recoveryTargets(actual).length!==1)
+          throw Error('لا توجد نسخة معتمدة يمكن الاحتفاظ بها بأمان.');
+        receipts.add({id:'document-recovery-kept-'+expected.id,resolution:'OPERATOR_RETAINED_SERVER_DOCUMENT_NOT_ACK',
+          originalCommand:actual,sourceArchiveId:target.archiveId,serverRecord:row,at:new Date().toISOString()});
+        if(active)outbox.delete(expected.id);
+      }
+      await done;
+      this.changed(true,actual.changes);
+    }catch(error){try{tx.abort()}catch{}await done.catch(()=>{});throw error;}
+  }
+
   async hasQueuedCommands():Promise<boolean>{
     const db=await this.getDb();
     return (await request(db.transaction(OUTBOX).objectStore(OUTBOX).count()))>0;
@@ -908,7 +984,7 @@ export class LocalSyncDb {
       ) as SyncCommand | undefined;
 
       const settlement=owned&&queuedSettlement(owned);
-      const canAcknowledge=!owned?.invoiceRevision&&
+      const canAcknowledge=!owned?.documentRecovery&&!owned?.invoiceRevision&&
         (!settlement||completeSettlementReceipt(settlement,event.changes));
       if (canAcknowledge) tx.objectStore(OUTBOX).delete(event.commandId);
 
@@ -966,6 +1042,7 @@ export class LocalSyncDb {
         if(!saved || saved.id!==verifiedOriginal.id ||
            saved.actorId!==verifiedOriginal.actorId ||
            saved.atomicInvoiceId!==verifiedOriginal.atomicInvoiceId ||
+           JSON.stringify(saved.documentRecovery)!==JSON.stringify(verifiedOriginal.documentRecovery) ||
            JSON.stringify(saved.changes)!==JSON.stringify(verifiedOriginal.changes))
           throw new Error('VERIFIED_ATOMIC_RECEIPT_OUTBOX_CHANGED');
       }

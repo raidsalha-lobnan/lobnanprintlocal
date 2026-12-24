@@ -1,3 +1,4 @@
+import {DocumentRecoveryCenter} from './DocumentRecoveryCenter';
 import {SettlementDateCorrectionPanel,ArchivedSettlementDateRecovery} from './SettlementDateCorrectionPanel';
 import React, { useState, useEffect } from 'react';
 import {
@@ -43,7 +44,7 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
   const [selectedCommand, setSelectedCommand] = useState<SyncCommand | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'queue' | 'diagnostic'>('queue');
+  const [activeTab, setActiveTab] = useState<'queue' | 'diagnostic' | 'recovery'>('recovery');
   const [searchQuery, setSearchQuery] = useState('INV-0063');
   const [searchResult, setSearchResult] = useState<any[] | null>(null);
   const [storageHealth, setStorageHealth] = useState<{
@@ -374,6 +375,9 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
 
           <div className="flex items-center gap-2">
             <div className="flex bg-slate-800/80 p-1 rounded-xl border border-slate-700">
+              <button onClick={()=>setActiveTab('recovery')} className={`px-3 py-1 rounded-lg text-xs font-bold transition ${activeTab==='recovery'?'bg-blue-600 text-white shadow-xs':'text-slate-400 hover:text-white'}`}>
+                مركز معالجة المستندات
+              </button>
               <button
                 onClick={() => setActiveTab('queue')}
                 className={`px-3 py-1 rounded-lg text-xs font-bold transition ${activeTab === 'queue' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-400 hover:text-white'}`}
@@ -399,6 +403,7 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
 
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          {activeTab==='recovery'&&unifiedRepository&&<DocumentRecoveryCenter repository={unifiedRepository}/>}
           {activeTab === 'queue' && (
             <>
               {/* Status Banners */}

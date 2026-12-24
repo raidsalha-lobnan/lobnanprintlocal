@@ -1,3 +1,5 @@
+import {prepareDocumentRecovery,recoveryCatalogKeys,type RecoveryTarget,type RecoveryEdit,type RecoveryInspection} from './documentRecovery';
+import {getCurrentSessionActorId} from '../services/secureAuth';
 import type {CashierRevisionTarget,RevisionEntity,RevisionDocument} from '../utils/cashierRevision';
 import { LocalSyncDb, type SyncRecordRef } from './localDb';
 import {canArchiveHistoricalSyncEvent} from './historicalSyncAuditReview';
@@ -190,6 +192,30 @@ export class UnifiedRepository {
     if(receipt?.commandId!==target.commandId||!r?.value||r.version!==target.version+1||(r.value.returnNumber||r.value.invoiceNumber)!==target.number)throw Error('CASHIER_REVISION_RECEIPT_MISMATCH');
     await this.local.ack(target.commandId,receipt.changes);this.sync.requestSync();return r.value as RevisionDocument;
   }
+  async inspectDocumentRecovery(target:RecoveryTarget):Promise<RecoveryInspection>{
+    const remote=(this.sync as any).remote;
+    if(!remote?.inspectDocumentRecovery)throw Error('يلزم تحديث خادم PostgreSQL لاستخدام مركز المعالجة.');
+    if(!target.command.actorId||target.command.actorId!==getCurrentSessionActorId())throw Error('العملية ليست للمستخدم الحالي.');
+    return remote.inspectDocumentRecovery(target.command.id,target.document);
+  }
+
+  async submitDocumentRecovery(target:RecoveryTarget,inspection:RecoveryInspection,edit:RecoveryEdit|null){
+    // Fetch scoped latest evidence and the small catalog subset only on
+    // explicit operator action. Never download a full server snapshot.
+    const fresh=await this.inspectDocumentRecovery(target);
+    if(JSON.stringify(fresh)!==JSON.stringify(inspection))throw Error('تغيرت النسخة المعتمدة. أعد المقارنة قبل المعالجة.');
+    let next=null;
+    if(edit){
+      const keys=recoveryCatalogKeys(target,edit);
+      const remote=(this.sync as any).remote;
+      const rows=keys.length?await remote.fetchRecordsById(keys):[];
+      next=prepareDocumentRecovery(target,fresh,edit,rows,getCurrentSessionActorId());
+    }
+    await this.sync.withPausedQueueMaintenance(()=>this.local.stageDocumentRecovery(target,next,fresh));
+    await this.sync.refreshCounts();
+    this.sync.requestSync();
+  }
+
   async getConflicts() {
     return this.local.getConflicts();
   }

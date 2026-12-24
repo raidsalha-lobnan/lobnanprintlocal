@@ -1,3 +1,4 @@
+import {inspectDocumentRecovery,recoverDocument} from './document-recovery.mjs';
 import {recoverSettlementDate} from './settlement-date-recovery.mjs';
 import {listMiniRevisions,openMiniRevision,commitMiniRevision} from './telegram-mini-revisions.mjs';
 import {reviseCashierDocument} from './cashier-document-revision.mjs';
@@ -351,7 +352,7 @@ const srv=http.createServer(async(req,res)=>{
         if(ping.rows?.[0]?.ready===1)database='connected';
       }catch(error){console.warn('SYNC_HEALTH_DATABASE_UNAVAILABLE',String(error));}
       return json(res,200,{ok:true,workspace,database,authMode:STRICT_AUTH?'users':'legacy',
-        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,pushChunksV2:true,gzipPushV1:GZIP_PUSH_ENABLED,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true}},cors);
+        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,documentRecoveryV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,pushChunksV2:true,gzipPushV1:GZIP_PUSH_ENABLED,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true}},cors);
     }
     const bearer=(req.headers.authorization||'').replace(/^Bearer /i,'');
     if(barcodeDeviceRequest){
@@ -1164,6 +1165,16 @@ const srv=http.createServer(async(req,res)=>{
       return json(res,200,{...receipt,changes:receipt.changes.map(c=>({
         ...c,value:stripPrivateFields(c.entity==='users'?stripUserSecrets(c.value):c.value)
       }))},cors);
+    }
+    if(req.method==='POST' && url.pathname==='/api/v1/documents/recovery/inspect'){
+      if(!STRICT_AUTH)throw new InputError('SECURE_LOGIN_REQUIRED',403);
+      const result=await inspectDocumentRecovery(service,workspace,await parseBody(req,6_000_000),user.id,access);
+      return json(res,200,{...result,record:result.record?{...result.record,value:stripPrivateFields(result.record.value)}:null},cors);
+    }
+    if(req.method==='POST' && url.pathname==='/api/v1/documents/recover'){
+      if(!STRICT_AUTH)throw new InputError('SECURE_LOGIN_REQUIRED',403);
+      const receipt=await recoverDocument(service,workspace,await parseBody(req,6_000_000),user.id,access);
+      return json(res,200,{...receipt,changes:receipt.changes.map(c=>({...c,value:stripPrivateFields(c.value)}))},cors);
     }
     if(req.method==='POST' && url.pathname==='/api/v1/vouchers/recover-date'){
       if(!STRICT_AUTH)throw new InputError('SECURE_LOGIN_REQUIRED',403);
