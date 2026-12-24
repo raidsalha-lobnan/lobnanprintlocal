@@ -1,3 +1,4 @@
+import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../../utils/voucherDate';
 import {displayVoucherNumber} from '../../utils/voucherNumbering';
 import {isCashSupplier} from '../../utils/cashSupplier';
 import {isCashCustomerParty} from '../../utils/partyUtils';
@@ -284,8 +285,9 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     if(action!=='save'&&!hasOfficialPaymentVoucher){
       setQuickError('هذا المسار يحفظ سلفة الموظف أو تسوية المصروف، وليس سند PAY رسميًا؛ لم يُعتمد له ملف صرف PDF مطابق بعد.');return;
     }
+    if(!isValidVoucherDate(voucherDate)){setQuickError(INVALID_VOUCHER_DATE_MESSAGE);return;}
     if(!recipientId||!selectedOption||selectedOption.disabled||
-       !voucherDate||!Number.isFinite(amount)||amount<=0||
+       !Number.isFinite(amount)||amount<=0||
        !Number.isFinite(exchangeRate)||exchangeRate<=0){
       setQuickError('اختر مستفيدًا مسجلاً وأدخل التاريخ والمبلغ وسعر الصرف الصحيح.');return;
     }

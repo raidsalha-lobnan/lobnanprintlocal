@@ -1,3 +1,4 @@
+import {recoverSettlementDate} from './settlement-date-recovery.mjs';
 import {listMiniRevisions,openMiniRevision,commitMiniRevision} from './telegram-mini-revisions.mjs';
 import {reviseCashierDocument} from './cashier-document-revision.mjs';
 import http from 'node:http';
@@ -1162,6 +1163,14 @@ const srv=http.createServer(async(req,res)=>{
         command=>service.push(workspace,command,user.id));
       return json(res,200,{...receipt,changes:receipt.changes.map(c=>({
         ...c,value:stripPrivateFields(c.entity==='users'?stripUserSecrets(c.value):c.value)
+      }))},cors);
+    }
+    if(req.method==='POST' && url.pathname==='/api/v1/vouchers/recover-date'){
+      if(!STRICT_AUTH)throw new InputError('SECURE_LOGIN_REQUIRED',403);
+      const body=await parseBody(req,131072);
+      const receipt=await recoverSettlementDate(service,workspace,body,user.id,access);
+      return json(res,200,{...receipt,changes:receipt.changes.map(c=>({
+        ...c,value:stripPrivateFields(c.value)
       }))},cors);
     }
     if(req.method==='POST' && url.pathname==='/api/v1/push'){

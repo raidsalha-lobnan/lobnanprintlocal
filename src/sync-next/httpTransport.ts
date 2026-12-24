@@ -262,6 +262,22 @@ export class LocalHttpSyncTransport implements SyncTransport {
         throw Error('SESSION_LOGIN_REQUIRED');
     };
     assertOwner();
+    if(cmd.settlementDateCorrection){
+      // An older server must NOT receive a corrected request through normal
+      // push: only the new transactional evidence check may post it.
+      try{
+        return await this.request<CommitReceipt>('vouchers/recover-date?workspace='+encodeURIComponent(this.workspaceId),{
+          method:'POST',body:JSON.stringify({
+            originalDate:cmd.settlementDateCorrection.originalDate,
+            command:{id:cmd.id,workspaceId:cmd.workspaceId,changes:cmd.changes}
+          })
+        });
+      }catch(error){
+        if(error instanceof Error&&error.message==='LOCAL_SYNC_HTTP_404')
+          throw Error('SETTLEMENT_DATE_CORRECTION_SERVER_UPDATE_REQUIRED: يلزم تحديث خدمة PostgreSQL قبل ترحيل السند المصحح. بقي محفوظًا محليًا.');
+        throw error;
+      }
+    }
     // Capabilities share one authenticated response inside this push only.
     type Capabilities={productionCostPostingVersion?:number;posTenderCurrencyVersion?:number;invoiceInitialPostingVersion?:number};
     let probe:Promise<Capabilities>|undefined;

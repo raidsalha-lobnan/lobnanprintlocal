@@ -1,3 +1,4 @@
+import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../utils/voucherDate';
 import {patchVisibleRows} from '../sync-next/patchVisibleRows';
 import {matchesPendingSettlement} from '../sync-next/queuedSettlement';
 import {writeOptionalLegacyJson} from '../utils/writeOptionalLegacyJson';
@@ -8467,6 +8468,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     draft:Omit<PaymentVoucher,'id'|'voucherNumber'>,kind:'receipt'|'payment',localSave=false
   ):Promise<PaymentVoucher>=>{
     if(draft.type!==kind)throw Error('VOUCHER_KIND_MISMATCH');
+    if(!isValidVoucherDate(draft.date))throw Error(INVALID_VOUCHER_DATE_MESSAGE);
     if(kind==='receipt'&&(draft.partyType==='supplier'||draft.partyType==='employee')||kind==='payment'&&!['supplier','customer'].includes(draft.partyType||''))throw Error('VOUCHER_PARTY_TYPE_INVALID');
     const operations=operationsRef.current;
     if(!operations)throw Error('CENTRAL_OPERATIONS_NOT_READY');
