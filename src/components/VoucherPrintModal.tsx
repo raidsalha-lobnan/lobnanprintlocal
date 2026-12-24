@@ -101,19 +101,6 @@ export const VoucherPrintModal: React.FC = () => {
     })().catch(error=>alert('تعذّرت الطباعة: '+(error instanceof Error?error.message:String(error))));
   };
 
-  const getPaymentMethodLabel = (method: string) => {
-    switch (method) {
-      case 'cash':
-        return 'نقداً';
-      case 'bank_transfer':
-        return 'تحويل بنكي / إيداع';
-      case 'cheque':
-        return 'شيك مصرفي';
-      default:
-        return method;
-    }
-  };
-
   // Format date display (e.g. 2026 / 09 / 13)
   const formattedDate = (() => {
     if (!voucher.date) return new Date().toISOString().split('T')[0];
@@ -134,10 +121,6 @@ export const VoucherPrintModal: React.FC = () => {
 
   // Currency symbol
   const currencySymbol = voucher.currencySymbol || (voucher.currency === 'USD' ? '$' : voucher.currency === 'JOD' ? 'د.أ' : voucher.currency === 'SAR' ? 'ر.س' : settings.currency || '₪');
-
-  // Combined Notes & Payment Details String:
-  // يكتب ملاحظة السند أولاً ثم آلية الدفع (نقدي / بنكي) مع تفاصيل الحساب
-  // Notes, payment route, and receipt reference print as distinct fields.
 
   return (
     <div className="fixed inset-0 z-[100] bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto print:p-0 print:m-0 print:bg-white print:static print:h-auto print:overflow-visible print-modal-container" dir="rtl">
@@ -187,104 +170,89 @@ export const VoucherPrintModal: React.FC = () => {
             <PrintHeader showBorder={false} />
           </div>
 
-          {/* 2. سند القبض: الرقم أقصى اليمين، العنوان بالوسط، التاريخ أقصى اليسار في سطر واحد */}
-          <div className="receipt-a5-title grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 my-3 sm:my-4" dir="rtl">
-            <span dir="ltr" className="justify-self-stretch text-right font-mono font-extrabold text-xs sm:text-sm text-slate-950 whitespace-nowrap">
-              {displayVoucherNumber(voucher,vouchers)}
+          {/* Shared formal receipt/payment layout: no perimeter border. */}
+          <div className="receipt-a5-title grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2" dir="rtl">
+            <span className="receipt-a5-number">
+              رقم السند: <bdi dir="ltr" className="font-mono">{displayVoucherNumber(voucher,vouchers)}</bdi>
             </span>
-            <span className="justify-self-center bg-black text-white px-6 sm:px-8 py-1.5 sm:py-2 rounded-lg font-black text-base sm:text-xl tracking-wide shadow-xs whitespace-nowrap">
+            <span className="receipt-a5-title-badge justify-self-center bg-black text-white px-6 sm:px-8 py-1.5 sm:py-2 rounded-lg font-black text-base sm:text-xl whitespace-nowrap">
               {isPayment?'سند صرف':'سند قبض'}
             </span>
-            <span className="justify-self-stretch text-left font-bold text-xs sm:text-sm text-slate-950 whitespace-nowrap">
+            <span className="receipt-a5-date">
               التاريخ: <bdi dir="ltr" className="font-mono">{receiptHeaderDate}</bdi>
             </span>
           </div>
 
-          {/* 3. المبلغ والعملة، وتاريخ سند الصرف فقط (تاريخ القبض أصبح في سطر العنوان) */}
-          <div className="receipt-a5-amount-row flex items-end gap-4 mt-4 mb-6 pb-3 border-b border-slate-200 justify-start">
-            <div className="flex flex-row items-center gap-2 text-right">
-              <span className="receipt-a5-currency text-xs font-bold text-slate-700 whitespace-nowrap">{currName}</span>
-              <div className="border-2 border-black rounded-full px-6 py-1.5 min-w-[150px] sm:min-w-[170px] text-center bg-white shadow-2xs">
-                <span className="font-mono font-black text-lg sm:text-xl text-black">
-                  {voucher.amount.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})} {currencySymbol}
+          {/* Compact amount table on the left, preserving the actual currency. */}
+          <div className="receipt-a5-amount-row">
+            <table className="receipt-a5-amount-table" dir="rtl">
+              <thead><tr><th scope="col">العملة</th><th scope="col">المبلغ</th></tr></thead>
+              <tbody><tr>
+                <td className="receipt-a5-currency">{currName}</td>
+                <td><bdi dir="ltr" className="font-mono receipt-a5-amount-value">
+                  {currencySymbol} {voucher.amount.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}
+                </bdi></td>
+              </tr></tbody>
+            </table>
+          </div>
+
+          {/* Consistent RTL labels, full values, and light internal rules. */}
+          <div className="receipt-a5-fields">
+            <div className="receipt-a5-field-row">
+              <span className="receipt-a5-field-label">{isPayment?'صرفنا إلى':'استلمنا من'}</span>
+              <span className="receipt-a5-field-value receipt-a5-party">{partyDisplayName}</span>
+            </div>
+            <div className="receipt-a5-field-row">
+              <span className="receipt-a5-field-label">المبلغ وقدره</span>
+              <span className="receipt-a5-field-value">{amountWords}</span>
+            </div>
+            {Number(voucher.discountAmount||0)>0 && (
+              <div className="receipt-a5-field-row">
+                <span className="receipt-a5-field-label">{isPayment?'خصم تسوية المورد':'خصم تسوية العميل'}</span>
+                <span className="receipt-a5-field-value">
+                  <bdi dir="ltr">{Number(voucher.discountAmount).toFixed(2)} {currencySymbol}</bdi>
+                  {' · إجمالي تخفيض الذمة: '}<bdi dir="ltr">{(Number(voucher.amount)+Number(voucher.discountAmount)).toFixed(2)} {currencySymbol}</bdi>
                 </span>
               </div>
+            )}
+            <div className="receipt-a5-field-row">
+              <span className="receipt-a5-field-label">وذلك عن</span>
+              <span className="receipt-a5-field-value">{voucherNote||'—'}</span>
             </div>
-          </div>
-
-          {Number(voucher.discountAmount||0)>0 && (
-            <div className="flex flex-wrap justify-between gap-2 px-3 py-2 mb-3 border border-slate-300 rounded-md text-sm font-bold">
-              <span>{isPayment?'خصم تسوية المورد:':'خصم تسوية العميل:'} <bdi dir="ltr">{Number(voucher.discountAmount).toFixed(2)} {currencySymbol}</bdi></span>
-              <span>إجمالي تخفيض الذمة: <bdi dir="ltr">{(Number(voucher.amount)+Number(voucher.discountAmount)).toFixed(2)} {currencySymbol}</bdi></span>
-            </div>
-          )}
-
-          {/* 4. بنود السند - أسطر نظيفة بدون أسطر نقاط */}
-          <div className="receipt-a5-fields space-y-4 my-6 text-sm sm:text-[15px]">
-            
-            {/* السطر الأول: إستلمت من / يصرف إلى (دون كود العميل) */}
-            <div className="flex items-baseline gap-2 py-1">
-              <span className="font-black text-black whitespace-nowrap text-base min-w-[100px]">
-                {isPayment ? 'صرفت إلى /' : 'إستلمت من /'}
-              </span>
-              <span className="font-bold text-slate-900 flex-1 px-1 text-right text-base sm:text-lg">
-                {partyDisplayName}
+            <div className="receipt-a5-field-row">
+              <span className="receipt-a5-field-label">{isPayment?'طريقة الصرف':'طريقة الدفع'}</span>
+              <span className="receipt-a5-field-value">
+                {receiptPaymentLabel}{paymentDetailNote&&<span> / {paymentDetailNote}</span>}
               </span>
             </div>
-
-            {/* السطر الثاني: مبلغ وقدره / */}
-            <div className="flex items-baseline gap-2 py-1">
-              <span className="font-black text-black whitespace-nowrap text-base min-w-[100px]">
-                مبلغ وقدره /
+            {voucher.paymentMethod==='cheque'&&<div className="receipt-a5-field-row">
+              <span className="receipt-a5-field-label">بيانات الشيك</span>
+              <span className="receipt-a5-field-value">
+                {voucher.chequeNumber||'—'} · {voucher.chequeBank||'—'} · استحقاق: {voucher.chequeDueDate||'—'}
               </span>
-              <span className="font-bold text-slate-900 flex-1 px-1 text-right">
-                {amountWords}
-              </span>
-            </div>
-
-            {/* Both document types have independent accounting and payment notes. */}
-          <div className="flex items-baseline gap-2 py-1">
-            <span className="font-black text-black whitespace-nowrap text-base min-w-[100px]">
-              {isPayment?'ملاحظة الصرف /':'ملاحظات /'}
-            </span>
-            <span className="font-bold text-slate-900 flex-1 px-1 text-right leading-relaxed">
-              {voucherNote||'—'}
-            </span>
-          </div>
-          <div className="flex items-baseline gap-2 py-1">
-            <span className="font-black text-black whitespace-nowrap text-base min-w-[100px]">
-              {isPayment?'طريقة الصرف /':'طريقة الدفع /'}
-            </span>
-            <span className="font-bold text-slate-900 flex-1 px-1 text-right leading-relaxed">
-              {receiptPaymentLabel}{paymentDetailNote&&<span> / {paymentDetailNote}</span>}
-            </span>
-          </div>
-          {voucher.paymentMethod==='cheque'&&<div className="flex items-baseline gap-2 py-1">
-            <span className="font-black text-black whitespace-nowrap text-base min-w-[100px]">بيانات الشيك /</span>
-            <span className="font-bold text-slate-900 flex-1 px-1 text-right leading-relaxed">
-              {voucher.chequeNumber||'—'} · {voucher.chequeBank||'—'} · استحقاق: {voucher.chequeDueDate||'—'}
-            </span>
-          </div>}
-          {(isPayment&&(voucher.receiptNumber||voucher.transferReference))&&
-            <div className="flex items-baseline gap-2 py-1">
-              <span className="font-black text-black whitespace-nowrap text-base min-w-[100px]">رقم الإيصال /</span>
-              <span className="font-bold text-slate-900 flex-1 px-1 text-right leading-relaxed">{voucher.receiptNumber||voucher.transferReference}</span>
             </div>}
-
+            {(isPayment&&(voucher.receiptNumber||voucher.transferReference))&&
+              <div className="receipt-a5-field-row">
+                <span className="receipt-a5-field-label">رقم الإيصال</span>
+                <span className="receipt-a5-field-value">{voucher.receiptNumber||voucher.transferReference}</span>
+              </div>}
           </div>
 
-          {/* 5. التوقيعات والختم (Signatures & Stamp Section) */}
+          {/* Approved ink effect: the seal is centered ON the word الختم,
+              and the accountant/recipient signature is on the same line. */}
           <div className="receipt-a5-signatures">
             <div className="receipt-a5-signature-grid" dir="rtl">
-              <div className="receipt-a5-signature-label">
-                {isPayment?'توقيع مستلم المبلغ':'توقيع المحاسب / المستلم'}
-              </div>
-              <div className="receipt-a5-hand-stamp">
-                <span className="receipt-a5-hand-stamp-label">الختم والتوقيع</span>
-                {settings.stampUrl&&
-                  <div className="receipt-a5-stamp-ink"><OfficialStamp size="4cm"/></div>}
+              <div className="receipt-a5-signature-area">
                 {settings.signatureUrl&&
                   <img src={settings.signatureUrl} alt="التوقيع المعتمد" className="receipt-a5-stamp-signature"/>}
+                <span className="receipt-a5-signature-label">
+                  {isPayment?'توقيع مستلم المبلغ':'توقيع المحاسب / المستلم'}
+                </span>
+              </div>
+              <div className="receipt-a5-hand-stamp">
+                <span className="receipt-a5-hand-stamp-label">الختم</span>
+                {settings.stampUrl&&
+                  <div className="receipt-a5-stamp-ink"><OfficialStamp size="4cm"/></div>}
               </div>
             </div>
           </div>
