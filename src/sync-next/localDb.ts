@@ -1,5 +1,5 @@
 import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../utils/voucherDate';
-import {prepareSettlementDateCorrection} from './settlementDateCorrection';
+import {prepareSettlementDateCorrection,rejectedSettlementWithInvalidDate,assertNoSettlementCorrectionDependencies} from './settlementDateCorrection';
 import {queuedSettlement,matchesPendingSettlement,completeSettlementReceipt} from './queuedSettlement';
 import {preparePrintRetry} from './queueSafety';
 import {workspacePublication} from '../utils/workspaceSettingsSync';
@@ -27,6 +27,8 @@ const RECORDS = 'records';
 const OUTBOX = 'outbox';
 const META = 'meta';
 const RECEIPTS = 'receipts';
+const QUARANTINE_PREFIX='quarantined-outbox-v1-';
+type QuarantinedOutboxArchive={id:string;workspaceId:string;resolution:string;originalCommands:SyncCommand[]};
 const CURSOR_KEY = 'serverCursor';
 const VERIFIED_EMPLOYEE_ROSTER_KEY = 'verifiedEmployeeRosterV1';
 const VERIFIED_OFFLINE_ACTOR_KEY = 'verifiedOfflineActorV1';
@@ -544,24 +546,85 @@ export class LocalSyncDb {
     const done=completed(tx);
     try{
       const outbox=tx.objectStore(OUTBOX),receipts=tx.objectStore(RECEIPTS);
-      const [cmd,all,receipt,audit]=await Promise.all([
+      const [cmd,all,receipt,audit,archives]=await Promise.all([
         request(outbox.get(expected.id)) as Promise<SyncCommand|undefined>,
         request(outbox.getAll()) as Promise<SyncCommand[]>,
         request(receipts.getKey(expected.id)),
-        request(receipts.getKey('settlement-date-correction-'+expected.id))
+        request(receipts.getKey('settlement-date-correction-'+expected.id)),
+        request(receipts.getAll(IDBKeyRange.bound(QUARANTINE_PREFIX,QUARANTINE_PREFIX+'\uffff'))) as Promise<QuarantinedOutboxArchive[]>
       ]);
-      if(!cmd||JSON.stringify(cmd)!==JSON.stringify(expected)||receipt!==undefined||audit!==undefined)
+      if(!cmd||cmd.workspaceId!==this.workspaceId||JSON.stringify(cmd)!==JSON.stringify(expected)||receipt!==undefined||audit!==undefined)
         throw Error('تغيرت العملية أو سبق تأكيدها. حدّث الطابور وراجع السند.');
       const corrected=prepareSettlementDateCorrection(cmd,date,getCurrentSessionActorId());
-      const id=cmd.changes[0].id;
-      if(all.some(other=>other.id!==cmd.id&&other.changes.some(c=>c.entity==='vouchers'&&c.id===id||
-          c.value?.referenceId===id))||
-         all.some(other=>other.id!==cmd.id&&matchesPendingSettlement(other,corrected.changes[0].value!)))
-        throw Error('توجد عملية أخرى مرتبطة بهذا السند أو مطابقة له. يلزم مراجعتها قبل التصحيح.');
+      assertNoSettlementCorrectionDependencies([...all,...this.archivedCommandsForCorrection(archives)],cmd,corrected);
       receipts.add({id:'settlement-date-correction-'+cmd.id,
         resolution:'LOCAL_SETTLEMENT_DATE_CORRECTION_REQUEST_NOT_SERVER_COMMITTED',
         originalCommand:cmd,correctedDate:date,at:new Date().toISOString()});
       outbox.put(corrected);
+      await done;
+      this.changed(false,cmd.changes);
+    }catch(error){try{tx.abort()}catch{}await done.catch(()=>{});throw error;}
+  }
+
+  private validCorrectionArchive(archive:QuarantinedOutboxArchive|undefined,archiveId:string):archive is QuarantinedOutboxArchive{
+    return !!archive&&archiveId.startsWith(QUARANTINE_PREFIX)&&archive.id===archiveId&&
+      archive.workspaceId===this.workspaceId&&archive.resolution==='OPERATOR_QUARANTINED_NOT_SERVER_COMMITTED'&&
+      Array.isArray(archive.originalCommands);
+  }
+
+  private archivedCommandsForCorrection(archives:QuarantinedOutboxArchive[]):SyncCommand[]{
+    return archives.filter(a=>this.validCorrectionArchive(a,a.id)).flatMap(a=>a.originalCommands);
+  }
+
+  /** Read only the selected archive, on explicit operator request. Neither
+   * ordinary synchronization nor startup reads archived financial payloads. */
+  async listArchivedSettlementDateCandidates(archiveId:string):Promise<SyncCommand[]>{
+    const actor=getCurrentSessionActorId();
+    if(!actor)return [];
+    const db=await this.getDb(),tx=db.transaction([OUTBOX,RECEIPTS],'readonly');
+    const outbox=tx.objectStore(OUTBOX),receipts=tx.objectStore(RECEIPTS);
+    const archive=await request(receipts.get(archiveId)) as QuarantinedOutboxArchive|undefined;
+    if(!this.validCorrectionArchive(archive,archiveId))return [];
+    const eligible=archive.originalCommands.filter(cmd=>cmd.workspaceId===this.workspaceId&&
+      cmd.actorId===actor&&rejectedSettlementWithInvalidDate(cmd));
+    const checks=await Promise.all(eligible.map(async cmd=>{
+      const keys=await Promise.all([request(outbox.getKey(cmd.id)),request(receipts.getKey(cmd.id)),
+        request(receipts.getKey('settlement-date-correction-'+cmd.id))]);
+      return keys.every(key=>key===undefined)?cmd:null;
+    }));
+    if(actor!==getCurrentSessionActorId())return [];
+    return checks.filter((cmd):cmd is SyncCommand=>cmd!==null);
+  }
+
+  /** Restore ONLY an explicitly selected, original rejected date-only request.
+   * Preserve the source archive verbatim, and atomically record a one-time
+   * audit marker plus the corrected pending command. The exact same guarded
+   * server route as active recovery proves absence of any prior posting. */
+  async restoreArchivedSettlementDate(archiveId:string,expected:SyncCommand,date:string):Promise<void>{
+    const db=await this.getDb();
+    const tx=durableWriteTransaction(db,[OUTBOX,RECEIPTS]);
+    const done=completed(tx);
+    try{
+      const outbox=tx.objectStore(OUTBOX),receipts=tx.objectStore(RECEIPTS);
+      const [archive,active,receiptKey,auditKey,all,archives]=await Promise.all([
+        request(receipts.get(archiveId)) as Promise<QuarantinedOutboxArchive|undefined>,
+        request(outbox.getKey(expected.id)),request(receipts.getKey(expected.id)),
+        request(receipts.getKey('settlement-date-correction-'+expected.id)),
+        request(outbox.getAll()) as Promise<SyncCommand[]>,
+        request(receipts.getAll(IDBKeyRange.bound(QUARANTINE_PREFIX,QUARANTINE_PREFIX+'\uffff'))) as Promise<QuarantinedOutboxArchive[]>
+      ]);
+      if(!this.validCorrectionArchive(archive,archiveId)||active!==undefined||receiptKey!==undefined||auditKey!==undefined)
+        throw Error('السند غير متاح للاستعادة أو سبق طلب تصحيحه أو تأكيده. حدّث الطابور وراجع السند.');
+      const originals=archive.originalCommands.filter(c=>c.id===expected.id);
+      const cmd=originals[0];
+      if(originals.length!==1||!cmd||cmd.workspaceId!==this.workspaceId||JSON.stringify(cmd)!==JSON.stringify(expected))
+        throw Error('تغيّر سجل الأرشيف. أعد فتحه وراجع السند.');
+      const corrected=prepareSettlementDateCorrection(cmd,date,getCurrentSessionActorId());
+      assertNoSettlementCorrectionDependencies([...all,...this.archivedCommandsForCorrection(archives)],cmd,corrected);
+      receipts.add({id:'settlement-date-correction-'+cmd.id,
+        resolution:'LOCAL_SETTLEMENT_DATE_CORRECTION_REQUEST_NOT_SERVER_COMMITTED',
+        sourceArchiveId:archiveId,originalCommand:cmd,correctedDate:date,at:new Date().toISOString()});
+      outbox.add(corrected);
       await done;
       this.changed(false,cmd.changes);
     }catch(error){try{tx.abort()}catch{}await done.catch(()=>{});throw error;}

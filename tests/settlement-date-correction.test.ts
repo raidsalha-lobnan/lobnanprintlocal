@@ -129,3 +129,136 @@ test('correction uses separate guarded endpoint; missing server update never fal
  await assert.rejects(remote.push(next),/SETTLEMENT_DATE_CORRECTION_SERVER_UPDATE_REQUIRED/);
  assert.deepEqual(calls,['/api/v1/vouchers/recover-date']);
 });
+
+test('the actual coordinator PermanentSyncError string exposes the correction form, not unrelated errors',async t=>{
+ const {legacy}=await legacyFixture(t);
+ const {PermanentSyncError}=await import('../src/sync-next/types');
+ const {SettlementDateCorrectionPanel}=await import('../src/components/SettlementDateCorrectionPanel');
+ const React=(await import('react')).default;
+ const {renderToStaticMarkup}=await import('react-dom/server');
+ const productionError=String(new PermanentSyncError('RECEIPT_DATE_OR_SERIAL_INVALID: 422'));
+ const cmd={...legacy,error:productionError};
+ assert.match(productionError,/^PermanentSyncError:/);
+ assert.ok(rejectedSettlementWithInvalidDate(cmd));
+ assert.equal(rejectedSettlementWithInvalidDate({...cmd,error:'PermanentSyncError: ENTITY_PERMISSION_DENIED: 403 — RECEIPT_DATE_OR_SERIAL_INVALID'}),null);
+ assert.equal(rejectedSettlementWithInvalidDate({...cmd,error:'Error: RECEIPT_DATE_OR_SERIAL_INVALID_OTHER: 422'}),null);
+ const html=renderToStaticMarkup(React.createElement(SettlementDateCorrectionPanel,{cmd,busy:false,onCorrect:async()=>{}}));
+ assert.match(html,/تصحيح تاريخ السند المرفوض/);
+ const foreign=renderToStaticMarkup(React.createElement(SettlementDateCorrectionPanel,{cmd:{...cmd,actorId:'another-user'},busy:false,onCorrect:async()=>{}}));
+ assert.match(foreign,/الطلب يخص حسابًا آخر/);
+ assert.doesNotMatch(foreign,/type="date"/);
+});
+
+for(const type of ['receipt','payment'] as const){
+ test(type+' reviewed archive: restore exactly once, preserve original, retry same guarded command and post only after ACK',async t=>{
+  const {db,legacy,dbName,workspace}=await legacyFixture(t,type);
+  const archive=await db.quarantineBlockedAfterBackup(await db.pending());
+  await db.markQuarantinedArchiveReviewed(archive.archiveId);
+  const before=await db.exportQuarantinedArchive(archive.archiveId);
+  assert.equal((await db.pending()).length,0);
+  assert.equal((await db.listVisible('vouchers')).length,0);
+  assert.deepEqual(await db.listArchivedSettlementDateCandidates(archive.archiveId),[legacy]);
+  await assert.rejects(db.restoreArchivedSettlementDate(archive.archiveId,{...legacy,attempts:9},validDate),/تغيّر/);
+  await assert.rejects(db.restoreArchivedSettlementDate(archive.archiveId,legacy,'2026-02-30'),/تاريخ/);
+  assert.deepEqual(await db.exportQuarantinedArchive(archive.archiveId),before);
+  const attempts=await Promise.allSettled([
+   db.restoreArchivedSettlementDate(archive.archiveId,legacy,validDate),
+   db.restoreArchivedSettlementDate(archive.archiveId,legacy,validDate)
+  ]);
+  assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
+  const pending=await db.pending();
+  assert.equal(pending.length,1);
+  const next=pending[0];
+  assert.equal(next.id,legacy.id);assert.equal(next.actorId,legacy.actorId);
+  assert.deepEqual(next.changes,[{...legacy.changes[0],value:{...legacy.changes[0].value,date:validDate}}]);
+  assert.deepEqual(next.settlementDateCorrection,{originalDate:''});
+  assert.deepEqual(await db.exportQuarantinedArchive(archive.archiveId),before);
+  assert.deepEqual(await db.listArchivedSettlementDateCandidates(archive.archiveId),[]);
+  assert.equal((await db.listVisible('vouchers')).length,0);
+  const raw=await req(indexedDB.open(dbName));
+  const audit:any=await req(raw.transaction('receipts').objectStore('receipts').get('settlement-date-correction-'+legacy.id));
+  raw.close();
+  assert.equal(audit.sourceArchiveId,archive.archiveId);
+  assert.deepEqual(audit.originalCommand,legacy);
+  const receipt:AppliedChange[]=[
+   {...next.changes[0],version:1,value:{...next.changes[0].value,voucherNumber:type==='receipt'?'RCT-00000001':'PAY-00000001'}},
+   {entity:'journalEntries',id:'fixture-journal',version:1,value:{referenceId:voucherId}},
+   {entity:'treasuries',id:'fixture-bank',version:1,value:{accountCode:'CASH-1102'}},
+   {entity:'parties',id:'test-party',version:1,value:{id:'test-party'}},
+   ...['account-a','account-b'].map(id=>({entity:'accounts' as const,id,version:1,value:{id}}))
+  ];
+  let sends=0;
+  const sync=new SyncCoordinator(db,{watchLatest:()=>()=>{},pull:async()=>[],push:async(cmd:SyncCommand)=>{
+   assert.equal(cmd.id,legacy.id);assert.deepEqual(cmd.changes,next.changes);
+   assert.deepEqual(cmd.settlementDateCorrection,{originalDate:''});
+   if(++sends===1)throw new TypeError('Failed to fetch');
+   return {commandId:cmd.id,changes:receipt};
+  }} as any,workspace);
+  try{
+   await sync.start();await sync.waitUntilIdle();
+   assert.equal((await db.listVisible('vouchers')).length,0);
+   await db.releasePendingRetryDelays(true);await sync.waitUntilIdle();
+   assert.equal(sends,2);
+   assert.equal((await db.pending()).length,0);
+   assert.equal((await db.listVisible('vouchers')).length,1);
+   assert.equal((await db.listVisible('journalEntries')).length,1);
+   await assert.rejects(db.restoreArchivedSettlementDate(archive.archiveId,legacy,validDate),/غير متاح/);
+   assert.deepEqual(await db.listArchivedSettlementDateCandidates(archive.archiveId),[]);
+   assert.deepEqual(await db.exportQuarantinedArchive(archive.archiveId),before);
+  }finally{sync.stop();}
+ });
+}
+
+test('archived restoration refuses foreign owner, a live command, and an archived dependent journal',async t=>{
+ const {db,legacy,dbName}=await legacyFixture(t);
+ const archive=await db.quarantineBlockedAfterBackup(await db.pending());
+ Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:()=> 'foreign-actor'}});
+ assert.deepEqual(await db.listArchivedSettlementDateCandidates(archive.archiveId),[]);
+ await assert.rejects(db.restoreArchivedSettlementDate(archive.archiveId,legacy,validDate),/الحساب الحالي/);
+ Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:()=> actor}});
+ const raw=await req(indexedDB.open(dbName));
+ const put=async(cmd:SyncCommand)=>{
+  const tx=raw.transaction('outbox','readwrite'),completed=done(tx);
+  tx.objectStore('outbox').put(cmd);await completed;
+ };
+ await put(legacy);
+ assert.deepEqual(await db.listArchivedSettlementDateCandidates(archive.archiveId),[]);
+ await assert.rejects(db.restoreArchivedSettlementDate(archive.archiveId,legacy,validDate),/غير متاح/);
+ const del=raw.transaction('outbox','readwrite'),deleted=done(del);
+ del.objectStore('outbox').delete(legacy.id);await deleted;
+ const dependent:SyncCommand={...legacy,id:'dependent-ledger',changes:[{entity:'journalEntries',id:'je-receipt-'+voucherId,expectedVersion:0,value:{referenceId:voucherId}}]};
+ await put(dependent);raw.close();
+ await db.quarantineBlockedAfterBackup(await db.pending());
+ await assert.rejects(db.restoreArchivedSettlementDate(archive.archiveId,legacy,validDate),/مرتبطة/);
+ assert.equal((await db.pending()).length,0);
+ assert.equal((await db.listVisible('journalEntries')).length,0);
+ assert.deepEqual((await db.exportQuarantinedArchive(archive.archiveId)).originalCommands,[legacy]);
+});
+
+test('archive UI exposes an explicit lazy restoration action without loading financial payloads at render',async()=>{
+ const React=(await import('react')).default;
+ const {renderToStaticMarkup}=await import('react-dom/server');
+ const {ArchivedSettlementDateRecovery}=await import('../src/components/SettlementDateCorrectionPanel');
+ let reads=0;
+ const html=renderToStaticMarkup(React.createElement(ArchivedSettlementDateRecovery,{
+  archiveId:'quarantined-outbox-v1-test',busy:false,db:{listArchivedSettlementDateCandidates:async()=>{reads++;return []}} as any,
+  onRestore:async()=>{}
+ }));
+ assert.equal(reads,0);
+ assert.match(html,/عرض السندات المرفوضة القابلة للاستعادة/);
+ const modal=readFileSync('src/components/SyncConflictModal.tsx','utf8');
+ assert.equal((modal.match(/<ArchivedSettlementDateRecovery /g)||[]).length,2);
+});
+
+test('a previously acknowledged archived command is never offered or posted again',async t=>{
+ const {db,legacy,dbName}=await legacyFixture(t);
+ const archive=await db.quarantineBlockedAfterBackup(await db.pending());
+ const raw=await req(indexedDB.open(dbName));
+ const tx=raw.transaction('receipts','readwrite'),saved=done(tx);
+ tx.objectStore('receipts').put({id:legacy.id,resolution:'SERVER_COMMITTED'});
+ await saved;raw.close();
+ assert.deepEqual(await db.listArchivedSettlementDateCandidates(archive.archiveId),[]);
+ await assert.rejects(db.restoreArchivedSettlementDate(archive.archiveId,legacy,validDate),/غير متاح/);
+ assert.equal((await db.pending()).length,0);
+ assert.deepEqual((await db.exportQuarantinedArchive(archive.archiveId)).originalCommands,[legacy]);
+});

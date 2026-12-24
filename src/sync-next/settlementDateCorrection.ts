@@ -1,5 +1,5 @@
 import type {SyncCommand} from './types';
-import {queuedSettlement} from './queuedSettlement';
+import {queuedSettlement,matchesPendingSettlement} from './queuedSettlement';
 import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../utils/voucherDate';
 
 /** Only new, standalone, unnumbered vouchers with an explicit date rejection.
@@ -8,7 +8,7 @@ import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../utils/voucherD
 export function rejectedSettlementWithInvalidDate(cmd:SyncCommand){
   const v=queuedSettlement(cmd);
   if(!v||cmd.status!=='rejected'||cmd.settlementDateCorrection||cmd.atomicInvoiceId||cmd.invoiceRevision||
-     !cmd.actorId||v.id!==cmd.changes[0].id||
+     v.id!==cmd.changes[0].id||
      !/^vch-[\w-]+$/.test(cmd.changes[0].id)||
      !/^receipt-post-[\w-]+$/.test(cmd.id)||
      (v.type==='receipt'?v.voucherNumber!=='AUTO-RECEIPT':
@@ -18,7 +18,11 @@ export function rejectedSettlementWithInvalidDate(cmd:SyncCommand){
      (v.date!=null&&typeof v.date!=='string')||isValidVoucherDate(v.date))return null;
   const allowed=v.type==='receipt'?['RECEIPT_DATE_OR_SERIAL_INVALID']:
     ['PAYMENT_DATE_INVALID','CUSTOMER_PAYMENT_DATE_INVALID','CUSTOMER_PAYMENT_INVALID'];
-  if(!allowed.includes(String(cmd.error||'').split(/[:\s]/)[0]))return null;
+  // The production coordinator stores String(PermanentSyncError), not
+  // just error.message. Accept only the exact leading backend code after
+  // the known JS error wrapper; never a code mentioned in unrelated detail.
+  const code=String(cmd.error||'').trim().replace(/^(?:PermanentSyncError|Error):\s*/,'').split(/[:\s]/)[0];
+  if(!allowed.includes(code))return null;
   return v;
 }
 export function prepareSettlementDateCorrection(cmd:SyncCommand,date:string,actorId:string):SyncCommand {
@@ -32,4 +36,25 @@ export function prepareSettlementDateCorrection(cmd:SyncCommand,date:string,acto
   return {...cmd,changes:[{...cmd.changes[0],value:{...voucher,date}}],
     settlementDateCorrection:{originalDate:typeof voucher.date==='string'?voucher.date:null},
     status:'pending',attempts:0,retryAt:0,error:undefined};
+}
+
+/** An archived request is never a general replay permission. Check active and
+ * archived dependencies before restoring even one standalone voucher. */
+export function assertNoSettlementCorrectionDependencies(commands:readonly SyncCommand[],original:SyncCommand,corrected:SyncCommand){
+  const id=original.changes[0].id;
+  const effectIds=new Set(['je-receipt-'+id,'je-payment-'+id,'tx-receipt-'+id,'tx-payment-'+id]);
+  for(const other of commands){
+    if(other.id===original.id){
+      if(JSON.stringify(other)!==JSON.stringify(original))
+        throw Error('توجد نسخة أخرى مختلفة من العملية الأصلية. يلزم مراجعتها قبل التصحيح.');
+      continue;
+    }
+    if(other.changes.some(c=>c.entity==='vouchers'&&c.id===id||
+      effectIds.has(c.id)||c.value?.referenceId===id||c.value?.voucherId===id||
+      (c.entity==='treasuries'&&Array.isArray(c.value?.transactions)&&
+       c.value.transactions.some((tx:any)=>tx?.referenceId===id||tx?.voucherId===id||effectIds.has(tx?.id))))||
+      matchesPendingSettlement(other,original.changes[0].value!)||
+      matchesPendingSettlement(other,corrected.changes[0].value!))
+      throw Error('توجد عملية أخرى مرتبطة بهذا السند أو مطابقة له. يلزم مراجعتها قبل التصحيح.');
+  }
 }
