@@ -1,5 +1,5 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import {gitHash,downloadPinnedFont} from './pinned-font-download.mjs';
 import { fileURLToPath } from 'node:url';
 const dir = fileURLToPath(new URL('../public/fonts/tax-invoice/', import.meta.url));
 await mkdir(dir, { recursive: true });
@@ -33,16 +33,12 @@ const assets = [
   ["IBMPlexSansArabic-Bold.ttf","211ff62d8d1778bff69a1b3a906b2ad1686564bc","https://raw.githubusercontent.com/google/fonts/5026800714d07231937d92eb4cceabf06e05d74e/ofl/ibmplexsansarabic/IBMPlexSansArabic-Bold.ttf"],
   ["IBM-Plex-Sans-Arabic-OFL.txt","c35c4c618fab33da8695177b3a6cefe0810b7b28","https://raw.githubusercontent.com/google/fonts/5026800714d07231937d92eb4cceabf06e05d74e/ofl/ibmplexsansarabic/OFL.txt"]
 ];
-const gitHash = bytes => createHash('sha1').update('blob '+bytes.length+'\\0'.replace('\\0','\0')).update(bytes).digest('hex');
 for (const [name, expected, url] of assets) {
   const path = dir+'/'+name;
   let bytes;
   try { bytes = await readFile(path); } catch {}
   if (!bytes || gitHash(bytes) !== expected) {
-    const response = await fetch(url,{signal:AbortSignal.timeout(30000)});
-    if (!response.ok) throw new Error('Cannot prepare invoice font: '+response.status);
-    bytes = Buffer.from(await response.arrayBuffer());
-    if (gitHash(bytes) !== expected) throw new Error('Invoice font asset hash mismatch: '+name);
+    bytes = await downloadPinnedFont(name,expected,url);
     await writeFile(path,bytes);
   }
 }
