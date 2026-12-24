@@ -4,6 +4,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import pg from 'pg';
 import {SyncService} from '../sync-service.mjs';
+import {resolveAccess} from '../access-policy.mjs';
+import {reviseVoucherTreasury} from '../voucher-treasury-revision.mjs';
 const url=process.env.TEST_DATABASE_URL;
 test('isolated PostgreSQL: supplier discount posts voucher, treasury, AP, earned discount and journal atomically',{skip:!url},async()=>{
  const pool=new pg.Pool({connectionString:url}),w='ci-supplier-settlement-'+crypto.randomUUID(),svc=new SyncService(pool);
@@ -64,5 +66,30 @@ test('linked foreign supplier invoice uses historic AP and cash carrying cost wi
  assert.equal(rows.filter(x=>x.entity==='journalEntries').length,3);
  assert.ok(rows.filter(x=>x.entity==='journalEntries').every(x=>Math.round(x.value.lines.reduce((n,l)=>n+l.debit-l.credit,0)*100)===0));
  console.log('LINKED_SUPPLIER_FX_VERIFIED: AP 350, native USD 100 paid, cash carrying cost 380, loss 30, no duplicate');
+ // Reclassification of the first independent settlement: purchased inventory,
+ // original exchange-rate relief, AP and realized FX are strictly unchanged.
+ await seed('roles',{id:'role1',code:'SYS_ADMIN',permissions:{view:true,view_accounting:true,edit:true,create_payment:true,view_purchases:true}});
+ for(const [id,code,book] of [['bank1','CASH-1106',380],['bank2','CASH-1107',400]]){
+   await seed('treasuries',{id,name:id,type:'bank_account',accountCode:code,status:'active',currency:'USD',balance:book,currencyBalances:{USD:100},transactions:[{id:'opening-'+id,type:'deposit',currency:'USD',amount:100,baseAmount:book,exchangeRate:book/100,date:'2026-12-01'}]});
+ }
+ await seed('accounts',{id:'bank-gl',code:'1102',name:'Bank',type:'asset',balance:780});
+ const access=await resolveAccess(pool,w,{id:'u1',status:'active',roleId:'role1',allowedBranchIds:['*']});
+ const first=(await snapshot()).find(x=>x.entity==='vouchers'&&x.id==='first');
+ const request={voucherId:'first',expectedVersion:first.version,commandId:'vtr-linked-purchase',treasuryAccountCode:'CASH-1106',confirmed:true};
+ const before=await snapshot();
+ await assert.rejects(reviseVoucherTreasury(svc,w,{...request,commandId:'vtr-fx-mismatch',treasuryAccountCode:'CASH-1107'},'u1',access),/FX_CARRYING_COST_POSTING_REQUIRED/);
+ assert.deepEqual(await snapshot(),before);
+ const revised=await reviseVoucherTreasury(svc,w,request,'u1',access);
+ assert.deepEqual(await reviseVoucherTreasury(svc,w,request,'u1',access),JSON.parse(JSON.stringify(revised)));
+ assert.deepEqual(await get('purchases','pur-fx'),p);
+ assert.equal((await get('accounts','account-fx-5298')).balance,30);
+ assert.equal((await get('parties','supplier')).balance,0);
+ assert.equal((await get('vouchers','first')).cashBookAmount,152);
+ assert.equal((await get('vouchers','first')).treasuryAccountCode,'CASH-1106');
+ assert.equal((await get('treasuries','treasury-cash-main')).balance,652);
+ assert.equal((await get('treasuries','bank1')).balance,228);
+ assert.equal((await get('accounts','cash')).balance,652);
+ assert.equal((await get('accounts','bank-gl')).balance,628);
+
  }finally{await pool.end()}
 });
