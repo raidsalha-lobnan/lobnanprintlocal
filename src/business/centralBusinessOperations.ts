@@ -1,3 +1,5 @@
+import {canonicalJson} from '../sync-next/settingsPatch';
+import {applyVoucherAdministrativePatch,receiptAdministrativePatch,type VoucherAdministrativePatch} from '../utils/voucherAdministration';
 import type {LocalHttpSyncTransport} from '../sync-next/httpTransport';
 import type {SyncCommand,CommitReceipt,StoredRecord,RecordVersion,ProposedChange,JsonObject,EntityName} from '../sync-next/types';
 import type {UnifiedRepository} from '../sync-next/repository';
@@ -145,11 +147,43 @@ export class CentralBusinessOperations {
     return this.remote.push(command);
   }
 
+  async queueVoucherAdministration(baseline:PaymentVoucher,patch:VoucherAdministrativePatch):Promise<PaymentVoucher>{
+    const id=baseline.id,key=recordKey('vouchers',id);
+    const current=(await this.repository.getVisibleByIds([{entity:'vouchers',id}]))[key];
+    if(!current?.value||current.version<1||current.pending)
+      throw Error('السند غير متاح أو له تعديل معلق؛ راجع مركز المعالجة.');
+    const old=current.value as unknown as PaymentVoucher;
+    // Preserve the exact stored snapshot; refuse edits of a stale form.
+    if(canonicalJson(old)!==canonicalJson(baseline))
+      throw Error('تغير السند؛ حدث البيانات وأعد فتحه قبل الحفظ.');
+    const next=applyVoucherAdministrativePatch(old,patch);
+    if(JSON.stringify(next)===JSON.stringify(old))return old;
+    await this.repository.commit([{entity:'vouchers',id,value:next as unknown as JsonObject}],
+      'voucher-admin-'+crypto.randomUUID(),undefined,new Map([[key,current.value]]));
+    return next;
+  }
+
   async amendReceiptAtomic(
     id:string,baseline:PaymentVoucher,updates:EditableReceipt,commandId:string
   ):Promise<CommitReceipt>{
     if(!id||!baseline||baseline.id!==id||baseline.type!=='receipt')
       throw new Error('CENTRAL_RECEIPT_AMENDMENT_IDENTITY_MISMATCH');
+    const metadata=receiptAdministrativePatch(baseline,updates);
+    if(metadata){
+      const rows=await this.remote.fetchRecordsById([{entity:'vouchers',id,version:1}]);
+      const row=rows.find(r=>r.entity==='vouchers'&&r.id===id&&r.value);
+      if(!row?.value||canonicalJson(row.value)!==canonicalJson(baseline))
+        throw Error('تغير السند؛ حدث البيانات وأعد فتحه.');
+      const next=applyVoucherAdministrativePatch(row.value as unknown as PaymentVoucher,metadata);
+      if(JSON.stringify(next)===JSON.stringify(row.value))return {commandId,changes:[row]};
+      const receipt=await this.remote.push({id:commandId,workspaceId:this.workspaceId,
+        changes:[{entity:'vouchers',id,expectedVersion:row.version,value:next as unknown as JsonObject}],
+        createdAt:Date.now(),attempts:0,retryAt:0,status:'pending'});
+      if(receipt.commandId!==commandId||!receipt.changes.some(r=>r.entity==='vouchers'&&r.id===id&&r.version>row.version))
+        throw Error('CENTRAL_RECEIPT_AMENDMENT_ACK_INVALID');
+      await this.repository.getLocalDb().ack(commandId,receipt.changes);
+      this.repository.requestSync();return receipt;
+    }
     const snapshot=await this.remote.fetchReceiptAmendmentContext(
       id,updates.partyId,updates.treasuryAccountCode);
     if(snapshot.linkedJournal&&baseline.treasuryAccountCode!==updates.treasuryAccountCode){

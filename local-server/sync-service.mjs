@@ -1,3 +1,4 @@
+import {isVoucherAdministrativeUpdate} from './voucher-administration.mjs';
 import {allocateVoucherNumber} from './voucher-numbering.mjs';
 import {claimNewExpense} from './expense-numbering.mjs';
 import {postNewCustomerPayment} from './atomic-customer-payment.mjs';
@@ -227,6 +228,7 @@ export class SyncService {
       if(expenseFinancial){const settlement=command.changes.find(c=>c.entity==='vouchers'&&c.expectedVersion===0&&c.value?.expensePaymentOrigin==='settlement'&&c.value?.type==='payment');if(settlement)expenseSerials.set(settlement.id,await allocateVoucherNumber(client,workspace,'PAY'));}
       let nextInvoice=Number(ws.rows[0].next_invoice);
       const applied=[];
+      let administrativeVoucherOnly=false;
       const hasInventoryUpdate=command.changes.some(change=>change.entity==='inventory');
       const warehouses=hasInventoryUpdate?(await client.query(
         "SELECT record_id AS id,value->>'name' AS name,value->>'branchId' AS branch_id,value->>'status' AS status FROM sync_records WHERE workspace=$1 AND entity='warehouses' AND value IS NOT NULL",
@@ -247,6 +249,10 @@ export class SyncService {
         if(authorizedWorkshopAllocation&&!verifiedWorkshopAllocation)
           throw new InputError('WORKSHOP_ALLOCATION_UNVERIFIED_CHANGE',403);
         const voucherTreasuryEdit=!!trustedVoucherTreasuryRevision&&change.entity==='vouchers'&&change.id===trustedVoucherTreasuryRevision.voucherId;
+        const voucherAdministrativeEdit=isVoucherAdministrativeUpdate(command,change,old?.value);
+        if(voucherAdministrativeEdit)administrativeVoucherOnly=true;
+        if(command.id.startsWith('voucher-admin-')&&!voucherAdministrativeEdit)
+          throw new InputError('VOUCHER_ADMINISTRATIVE_FIELDS_ONLY',409);
         // Keep original receipt/payment journals immutable once included in
         // a correction chain; only read an extra row on an actual journal edit.
         if(change.entity==='journalEntries'&&['receipt','payment'].includes(old?.value?.referenceType)&&
@@ -261,7 +267,7 @@ export class SyncService {
             change.value.voucherTreasuryRevisionId!==command.id||change.id!=='je-vtr-'+command.id||actual!==0))
           throw new InputError('VOUCHER_TREASURY_JOURNAL_SERVER_ONLY',403);
         if(change.entity==='vouchers'&&(old?.value?.treasuryRevisionHistory||change.value?.treasuryRevisionHistory)&&
-          !voucherTreasuryEdit&&!(authorizedVoucherReversalId===change.id&&isDeepStrictEqual(old?.value?.treasuryRevisionHistory,change.value?.treasuryRevisionHistory))&&!isDeepStrictEqual(old?.value,change.value))
+          !voucherTreasuryEdit&&!voucherAdministrativeEdit&&!(authorizedVoucherReversalId===change.id&&isDeepStrictEqual(old?.value?.treasuryRevisionHistory,change.value?.treasuryRevisionHistory))&&!isDeepStrictEqual(old?.value,change.value))
           throw new InputError('VOUCHER_TREASURY_HISTORY_SERVER_ONLY',409);
         if(change.entity==='journalEntries'&&old?.value?.referenceType==='cheque')
           throw new InputError('CHEQUE_JOURNAL_SERVER_ONLY',403);
@@ -649,7 +655,7 @@ export class SyncService {
           if(val.voucherNumber==='AUTO-PAYMENT'&&command.changes.length!==1)throw new InputError('PAYMENT_SINGLE_DOCUMENT_REQUIRED',409);
           if(val.voucherNumber!=='AUTO-PAYMENT'&&(Number(val.discountAmount||0)!==0||Number(val.baseDiscountAmount||0)!==0))throw new InputError('PAYMENT_DISCOUNT_REQUIRES_ATOMIC_POSTING',409);
         }
-        if(change.entity==='vouchers'&&old?.value?.type==='payment'&&old.value.postingVersion===2&&authorizedVoucherReversalId!==change.id&&!voucherTreasuryEdit&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_PAYMENT_REQUIRES_LEDGER_REVISION',409);
+        if(change.entity==='vouchers'&&old?.value?.type==='payment'&&old.value.postingVersion===2&&authorizedVoucherReversalId!==change.id&&!voucherTreasuryEdit&&!voucherAdministrativeEdit&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_PAYMENT_REQUIRES_LEDGER_REVISION',409);
         if(change.entity==='vouchers' && old?.value?.type==='receipt' &&
           ['amount','baseAmount','discountAmount','baseDiscountAmount','currency','exchangeRate','partyId','subCustomerId','subCustomerName','treasuryAccountCode','accountCode','referenceInvoiceId','fxLinkedReceiptVersion','receivableReliefBase','fxRealizedAmount'].some(key=>
             JSON.stringify(old.value[key]??null)!==JSON.stringify(val?.[key]??null))){
@@ -694,7 +700,7 @@ export class SyncService {
       // Durable notification is committed atomically with the accounting record.
       // No Telegram send takes place until PostgreSQL has committed.
       const telegramInput=trustedCashierRevision?applied.map(c=>c.entity===trustedCashierRevision.entity&&c.id===trustedCashierRevision.id?{...c,cashierRevision:true}:c):applied;
-      if (telegramRelevantChanges(telegramInput).length) {
+      if (!administrativeVoucherOnly&&telegramRelevantChanges(telegramInput).length) {
         const telegramChanges=await receiptTelegramOutboxChanges(client,workspace,telegramInput);
         await client.query('INSERT INTO sync_telegram_outbox(workspace,command_id,changes) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
           [workspace,command.id,JSON.stringify(telegramChanges)]);

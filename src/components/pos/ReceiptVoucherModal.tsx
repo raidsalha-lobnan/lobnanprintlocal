@@ -34,7 +34,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
  isOpen,onClose,defaultParty,defaultSubCustomerName='',defaultAmount=0,editingVoucher=null,onSwitchVoucherType,quickTelegram=false
 })=>{
  const {parties,employees,treasuries,currencies,settings,queueSettlementVoucher,createReceiptVoucherAtomic,
-  amendReceiptVoucher,setSelectedVoucherForPrint,
+  amendReceiptVoucher,amendVoucherAdministration,setSelectedVoucherForPrint,
   invoices,vouchers,journalEntries,purchases,purchaseReturns,salesReturns,
   printOrders,debtClearings,setActiveTab}=useAccounting();
  const [targetType,setTargetType]=useState<TargetType>('customer');
@@ -209,6 +209,25 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
     setError(error instanceof Error?error.message:'تعذّرت معاينة المستند المعتمد.');
    }
    return;
+  }
+  if(currentVoucher){
+   const v=currentVoucher,code=v.treasuryAccountCode||v.accountCode;
+   const originalRoute=code===MAIN_CASH_TREASURY_CODE?'cash':v.paymentMethod==='cheque'?'cheque':'bank';
+   const originalTarget=v.employeeId?'employee':v.partyType||(parties.find(p=>p.id===v.partyId)?.type==='supplier'?'supplier':'customer');
+   if(targetType===originalTarget&&partyId===(v.employeeId||v.partyId)&&
+      date===v.date&&entered===v.amount&&rebate===Number(v.discountAmount||0)&&
+      currency===(v.currency||settings.baseCurrencyCode||'ILS')&&Number(rate)===Number(v.exchangeRate||1)&&
+      subName.trim()===(v.subCustomerName||'').trim()&&paymentRoute===originalRoute&&
+      (paymentRoute==='cash'||bankCode===code)&&paymentNote.trim()===(v.transferReference||v.paymentNotes||'').trim()&&
+      (paymentRoute!=='cheque'||chequeNumber===(v.chequeNumber||'')&&chequeBank===(v.chequeBank||'')&&chequeDueDate===(v.chequeDueDate||today()))){
+    quickInFlight.current=true;setSaving(true);
+    try{
+     const result=await amendVoucherAdministration(v,{description:note.trim()});
+     if(!result.success){setError(result.message||'تعذر حفظ الملاحظة.');return;}
+     posSound.playSuccessBeep();onClose();
+    }finally{quickInFlight.current=false;setSaving(false);}
+    return;
+   }
   }
   if(!isValidVoucherDate(date)){setError(INVALID_VOUCHER_DATE_MESSAGE);return;}
   if(!selected){setError('اختر الجهة واسم صاحب السند من السجلات المعتمدة.');return;}

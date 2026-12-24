@@ -20,6 +20,7 @@ function makeDraft(t:RecoveryTarget,source?:JsonObject):RecoveryEdit{
   ...(kind==='voucher'?{amount:Number(v.amount??0),discount:Number(v.discountAmount??0),exchangeRate:Number(v.exchangeRate??1),partyId:String(v.partyId||'')}:{}),
   ...(canEditNewInvoice(t)?{partyId:inv.customerId,lines:inv.items.map(l=>({itemId:l.itemId,quantity:l.quantity,unitPrice:l.unitPrice,discount:l.discount||0}))}:{}),
   ...(kind==='revision'?{useLocalFinancials:false}:{}),
+  ...(kind==='administration'?{paymentNotes:String(v.paymentNotes||'')}:{}),
  };
 }
 function DocumentSummary({v,entity}:{v:JsonObject|null|undefined;entity:string}){
@@ -66,6 +67,8 @@ export function DocumentRecoveryCenter({repository}:{repository:UnifiedRepositor
   try{
    const result=await repository.inspectDocumentRecovery(selected);
    setInspection(result);
+   if(recoveryKind(selected)==='administration'&&result.record?.value)
+    setDraft({...makeDraft(selected),date:String(result.record.value.date||'')});
    if(recoveryKind(selected)==='revision'&&result.record?.value)
     setDraft({...makeDraft(selected,result.record.value),useLocalFinancials:false});
   }catch(e){setError('تعذر المقارنة مع السيرفر. تحقق من الاتصال وأن خدمة PostgreSQL محدثة. '+String(e));}
@@ -85,7 +88,7 @@ export function DocumentRecoveryCenter({repository}:{repository:UnifiedRepositor
   finally{setBusy(false);}
  }
  const canRestore=!!selected?.restorable&&!!inspection&&!inspection.committed&&kind!=='review'&&
-  (kind==='revision'?!!inspection.record?.value:!inspection.record);
+  (['revision','administration'].includes(kind)?!!inspection.record?.value:!inspection.record);
  const canKeep=!!selected?.restorable&&!!inspection?.record?.value&&kind!=='review';
  const patch=(p:Partial<RecoveryEdit>)=>setDraft(d=>d?{...d,...p}:d);
  const items=selected?.document.value?.items as unknown as Invoice['items']|undefined;
@@ -139,8 +142,9 @@ export function DocumentRecoveryCenter({repository}:{repository:UnifiedRepositor
      </label>}
      {kind==='invoice'&&!canEditNewInvoice(selected)?<p className="text-amber-200 text-xs">الفاتورة مرتبطة بتفاصيل خاصة؛ يُسمح بإعادة إرسال الحزمة الأصلية فقط مع التحقق من عدم ترحيلها.</p>:<>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-       <label className="text-xs">التاريخ<input type="date" className={field} value={draft.date} onChange={e=>patch({date:e.target.value})}/></label>
+       <label className="text-xs">التاريخ<input type="date" disabled={kind==='administration'} className={field} value={draft.date} onChange={e=>patch({date:e.target.value})}/></label>
        <label className="text-xs">البيان<input className={field} value={draft.notes} onChange={e=>patch({notes:e.target.value})}/></label>
+       {kind==='administration'&&<><p className="text-xs text-emerald-200">تعديل إداري فقط؛ المبالغ والصندوق والقيود من النسخة المعتمدة.</p><label className="text-xs">ملاحظة الدفع<input className={field} value={draft.paymentNotes||''} onChange={e=>patch({paymentNotes:e.target.value})}/></label></>}
        {(kind==='voucher'||kind==='invoice'&&canEditNewInvoice(selected))&&draft.partyId&&
          <label className="text-xs">الطرف
           <select className={field} value={draft.partyId} disabled={kind==='voucher'&&!!(selected.document.value?.referenceInvoiceId||selected.document.value?.relatedDocId||selected.document.value?.subCustomerId||selected.document.value?.subCustomerName)} onChange={e=>patch({partyId:e.target.value})}>

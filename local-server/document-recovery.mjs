@@ -1,3 +1,4 @@
+import {isVoucherAdministrativeUpdate} from './voucher-administration.mjs';
 import {InputError,validId,validateCommand,fingerprint} from './sync-domain.mjs';
 import {authorizeCommand} from './access-policy.mjs';
 import {validateAtomicInvoicePosting} from './atomic-invoice-posting.mjs';
@@ -53,6 +54,24 @@ export async function recoverDocument(service,workspace,body,actor,access){
  allowed(access,actor,original);
  const c=primary(command.changes.find(x=>x.entity===original.entity&&x.id===original.id));
  const v=c.value,o=original.value;
+ if(command.id.startsWith('voucher-admin-')){
+  if(original.entity!=='vouchers'||original.expectedVersion<1||c.expectedVersion<original.expectedVersion||
+     command.changes.length!==1||command.atomicInvoiceId||command.invoiceRevision)
+   fail('DOCUMENT_RECOVERY_INVALID_ADMINISTRATIVE_UPDATE',422);
+  return service.withTx(async client=>{
+   await client.query('INSERT INTO sync_workspaces(id) VALUES($1) ON CONFLICT(id) DO NOTHING',[workspace]);
+   await client.query('SELECT next_sequence FROM sync_workspaces WHERE id=$1 FOR UPDATE',[workspace]);
+   const {row,p,r}=await evidence(client,workspace,command.id,c,actor,access);
+   await authorizeCommand(client,workspace,access,command);
+   if(p){
+    if(p.fingerprint!==fingerprint(command))fail('DOCUMENT_RECOVERY_ALREADY_COMMITTED_DIFFERENT_REQUEST');
+    return service.pushInTx(workspace,command,actor,client);
+   }
+   if(r||!row?.value||Number(row.version)!==c.expectedVersion||!isVoucherAdministrativeUpdate(command,c,row.value))
+    fail('DOCUMENT_RECOVERY_INVALID_ADMINISTRATIVE_UPDATE');
+   return service.pushInTx(workspace,command,actor,client);
+  });
+ }
  if(c.expectedVersion!==0||original.expectedVersion!==0||command.invoiceRevision||
     command.changes.filter(x=>['invoices','vouchers'].includes(x.entity)).length!==1||
     !isValidVoucherDate(v.date))fail('DOCUMENT_RECOVERY_INVALID_NEW_DOCUMENT',422);

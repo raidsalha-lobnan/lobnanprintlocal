@@ -1,3 +1,4 @@
+import {canEditVoucherAdministration} from '../../utils/voucherAdministration';
 import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../../utils/voucherDate';
 import {displayVoucherNumber} from '../../utils/voucherNumbering';
 import {isCashSupplier} from '../../utils/cashSupplier';
@@ -38,7 +39,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
   const {
     parties,purchases,employees,expenses,treasuries,currencies,settings,vouchers,
     queueSettlementVoucher,createSupplierPaymentAtomic,createCounterpartyPaymentAtomic,
-    settleExpense,addEmployeeAdvance,setSelectedVoucherForPrint,setActiveTab,reviseVoucherTreasury
+    settleExpense,addEmployeeAdvance,setSelectedVoucherForPrint,setActiveTab,reviseVoucherTreasury,amendVoucherAdministration
   }=useAccounting();
 
   // A single recipient-aware form: switching type never switches to another modal
@@ -178,6 +179,10 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     (!voucherToEdit.relatedDocId&&!voucherToEdit.relatedDocType||voucherToEdit.relatedDocType==='purchase_settlement'&&!!voucherToEdit.relatedDocId)&&!voucherToEdit.referenceInvoiceId&&
     !voucherToEdit.employeeId&&!voucherToEdit.expensePaymentOrigin&&!voucherToEdit.paymentPurpose&&
     !!voucherToEdit.treasuryAccountCode;
+  const canEditNotes=!!voucherToEdit&&canEditVoucherAdministration(voucherToEdit);
+  const notesChanged=!!voucherToEdit&&(description.trim()!==(voucherToEdit.description||'').trim()||
+    paymentNote.trim()!==(voucherToEdit.paymentNotes||'').trim());
+  const routeChanged=!!voucherToEdit&&!!treasuryCode&&treasuryCode!==voucherToEdit.treasuryAccountCode;
   const routeLocked=saving||!!voucherToEdit&&!canCorrectTreasury;
   const eligibleTreasuries=treasuries.filter(t=>t.status==='active'&&
     (paymentMethod==='cash'
@@ -277,6 +282,16 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     // Existing official vouchers can be printed/exported without a new posting.
     if(voucherToEdit){
       if(action==='save'){
+        if(notesChanged){
+          if(!canEditNotes||routeChanged){setQuickError('احفظ الملاحظات الإدارية وتصحيح الصندوق كلًا على حدة.');return;}
+          quickBusy.current=true;setSaving(true);
+          try{
+            const result=await amendVoucherAdministration(voucherToEdit,{description,paymentNotes:paymentNote});
+            if(!result.success){setQuickError(result.message||'تعذر حفظ الملاحظات.');return;}
+            onClose();
+          }finally{quickBusy.current=false;setSaving(false);}
+          return;
+        }
         if(!canCorrectTreasury||!treasuryCode||treasuryCode===voucherToEdit.treasuryAccountCode){
           setQuickError('اختر صندوقًا مختلفًا لتصحيح سند الصرف المعتمد.');return;
         }
@@ -560,20 +575,20 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
      {paymentTarget==='employee'&&
       <div className="text-[11px] text-blue-700">صرف الموظف من هذه الشاشة سلفة قابلة للاسترداد. صرف الراتب يكون من مسير الرواتب المعتمد.</div>}
      <div><label className={field}>ملاحظة سند الصرف</label>
-      <input className={box} value={description} onChange={e=>setDescription(e.target.value)}
+      <input className={box} value={description} disabled={saving||!!voucherToEdit&&!canEditNotes} onChange={e=>setDescription(e.target.value)}
        placeholder="سبب الصرف أو تسوية الحساب..."/></div>
      {!!linkedOptions.length&&paymentTarget==='supplier'&&
       <div><label className={field}>ربط السداد بفاتورة شراء أجنبية</label>{purchasePicker}</div>}
      <div className="grid grid-cols-2 md:grid-cols-[1fr_1fr_1fr_1fr_1.4fr] gap-2 items-end">
       <div><label className={field}>العملة</label>
        <select className={box} value={currencyCode}
-        disabled={paymentTarget!=='supplier'||!!linkedPurchase||saving}
+        disabled={paymentTarget!=='supplier'||!!linkedPurchase||saving||!!voucherToEdit}
         onChange={e=>handleCurrencyChange(e.target.value)}>
         {currencies.map(c=><option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}
        </select></div>
       <div><label className={field}>سعر الصرف</label>
        <input className={box+' font-mono'} type="number" min="0.0001" step="any"
-        disabled={paymentTarget!=='supplier'||!!linkedPurchase||saving} value={exchangeRate}
+        disabled={paymentTarget!=='supplier'||!!linkedPurchase||saving||!!voucherToEdit} value={exchangeRate}
         onChange={e=>setExchangeRate(Number(e.target.value)||1)}/></div>
       <div><label className={field}>المبلغ</label>
        <input aria-label="مبلغ الصرف" className={box+' font-mono text-blue-800 font-bold text-base'}
@@ -619,7 +634,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
         </select>
        </div>
        <div><label className={field}>ملاحظة الصرف</label>
-        <input className={box} value={paymentNote} disabled={saving||!!voucherToEdit}
+        <input className={box} value={paymentNote} disabled={saving||!!voucherToEdit&&!canEditNotes}
          onChange={e=>setPaymentNote(e.target.value)}
          placeholder="تفاصيل الدفع أو بيانات المستلم"/></div>
        <div><label className={field}>{paymentMethod==='cheque'?'مرجع خصم البنك *':'رقم الإيصال'}</label>
@@ -664,7 +679,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
      <button type="button" onClick={onClose} disabled={saving}
       className="px-5 py-2.5 rounded-md border border-slate-300 font-bold bg-white hover:bg-slate-100 disabled:opacity-50">إلغاء</button>
      <div className="flex flex-wrap items-center gap-2">
-      <button type="button" disabled={saving||!!voucherToEdit&&(!canCorrectTreasury||!treasuryCode||treasuryCode===voucherToEdit.treasuryAccountCode)}
+      <button type="button" disabled={saving||!!voucherToEdit&&!(canEditNotes&&notesChanged||canCorrectTreasury&&routeChanged)}
        onClick={()=>void quickSubmit('save')}
        className="px-5 py-2.5 rounded-md bg-emerald-700 text-white font-bold disabled:opacity-50">
        {saving?'جارٍ الحفظ…':'حفظ'}</button>
