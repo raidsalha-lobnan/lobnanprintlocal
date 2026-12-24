@@ -6,14 +6,16 @@ import type {InventoryItem,Invoice,Party} from '../types';
 
 export type RecoveryTarget={command:SyncCommand;document:VersionedChange;archiveId?:string;archivedAt?:string;restorable:boolean};
 export type RecoveryInspection={record:AppliedChange|null;committed:boolean};
-export type RecoveryEdit={date:string;notes:string;amount?:number;discount?:number;exchangeRate?:number;
+export type RecoveryEdit={date:string;notes:string;paymentNotes?:string;amount?:number;discount?:number;exchangeRate?:number;
  partyId?:string;treasuryId?:string;bankTreasuryId?:string;lines?:{itemId:string;quantity:number;unitPrice:number;discount:number}[];useLocalFinancials?:boolean};
 const specialVoucher=(v:JsonObject)=>!!(v.workshopOrderId||v.workshopAdvanceVersion||v.paymentPurpose||v.postingVersion||v.employeeId||
  (v.referenceInvoiceId&&(v.type!=='receipt'||v.relatedDocId||v.relatedDocType))||
  ((v.relatedDocId||v.relatedDocType)&&!(v.type==='payment'&&v.relatedDocType==='purchase_settlement'&&v.relatedDocId&&v.fxLinkedPaymentVersion===1)));
-export function recoveryKind(t:RecoveryTarget):'voucher'|'invoice'|'revision'|'review' {
+export function recoveryKind(t:RecoveryTarget):'voucher'|'invoice'|'revision'|'administration'|'review' {
  const {command:c,document:d}=t,v=d.value;
  if(!v||v.id!==d.id)return 'review';
+ if(c.changes.length===1&&d.entity==='vouchers'&&d.expectedVersion>0&&c.id.startsWith('voucher-admin-')&&
+  !c.invoiceRevision&&!c.atomicInvoiceId)return 'administration';
  if(c.changes.length===1&&d.entity==='vouchers'&&d.expectedVersion===0&&c.id.startsWith('receipt-post-')&&
   d.id.startsWith('vch-')&&!specialVoucher(v)&&((v.type==='receipt'&&v.voucherNumber==='AUTO-RECEIPT')||
   (v.type==='payment'&&v.voucherNumber==='AUTO-PAYMENT')))return 'voucher';
@@ -58,7 +60,7 @@ export function prepareDocumentRecovery(t:RecoveryTarget,inspection:RecoveryInsp
  const {command,document:d}=t,old=d.value!;
  if(!actor||command.actorId!==actor||!t.restorable)throw Error('لا يمكن معالجة عملية مستخدم آخر أو عملية سبق استعادتها.');
  if(!isValidVoucherDate(edit.date))throw Error('أدخل تاريخًا صحيحًا للمستند.');
- if(inspection.committed||inspection.record&&recoveryKind(t)!=='revision')throw Error('المستند موجود على السيرفر؛ لا يمكن إعادة ترحيله. راجع النسخة المعتمدة.');
+ if(inspection.committed||inspection.record&&!['revision','administration'].includes(recoveryKind(t)))throw Error('المستند موجود على السيرفر؛ لا يمكن إعادة ترحيله. راجع النسخة المعتمدة.');
  const kind=recoveryKind(t);
  let changes:VersionedChange[];
  if(kind==='voucher'){
@@ -111,6 +113,15 @@ export function prepareDocumentRecovery(t:RecoveryTarget,inspection:RecoveryInsp
     expectedVersion:byKey.get(recordKey(c.entity,c.id))?.version||0}));
    if(changes[0].id!==d.id||changes[0].expectedVersion!==0)throw Error('تعذر إثبات هوية الفاتورة.');
   }
+ }else if(kind==='administration'){
+  const row=inspection.record;
+  if(!row?.value||row.id!==d.id||row.entity!=='vouchers'||row.version<d.expectedVersion||
+     edit.date!==row.value.date||edit.amount!==undefined||edit.discount!==undefined||edit.exchangeRate!==undefined||
+     edit.partyId!==undefined||edit.treasuryId||edit.bankTreasuryId||edit.lines)
+   throw Error('التعديل الإداري لا يسمح بتغيير أي بيانات مالية.');
+  const v={...row.value,description:edit.notes.trim(),...(edit.paymentNotes!==undefined?{paymentNotes:edit.paymentNotes.trim()}:{})};
+  if(v.description.length>1000||String(v.paymentNotes||'').length>1000)throw Error('الملاحظة طويلة جدًا.');
+  changes=[{...d,value:v,expectedVersion:row.version}];
  }else if(kind==='revision'){
   const row=inspection.record;
   if(!row?.value||row.id!==d.id||row.entity!=='invoices'||row.version<d.expectedVersion)throw Error('النسخة المعتمدة غير متاحة.');

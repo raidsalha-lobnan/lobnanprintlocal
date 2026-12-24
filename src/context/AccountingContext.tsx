@@ -1,3 +1,4 @@
+import {receiptAdministrativePatch,type VoucherAdministrativePatch} from '../utils/voucherAdministration';
 import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../utils/voucherDate';
 import {patchVisibleRows} from '../sync-next/patchVisibleRows';
 import {matchesPendingSettlement} from '../sync-next/queuedSettlement';
@@ -506,6 +507,7 @@ interface AccountingContextType {
   createCounterpartyPaymentAtomic: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => Promise<PaymentVoucher>;
   createSupplierPaymentAtomic: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => Promise<PaymentVoucher>;
   updatePaymentVoucher: (id: string, updates: Partial<PaymentVoucher>) => void;
+  amendVoucherAdministration: (baseline:PaymentVoucher,patch:VoucherAdministrativePatch)=>Promise<{success:boolean;message?:string}>;
   reviseVoucherTreasury: (baseline:PaymentVoucher,code:string)=>Promise<{success:boolean;message?:string}>;
   amendReceiptVoucher: (id: string, baseline: PaymentVoucher, updates: EditableReceipt) => Promise<{success:boolean;message?:string}>;
   deletePaymentVoucher: (id: string) => void;
@@ -8805,11 +8807,22 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return {success:false,message:error instanceof Error?error.message:'لم يتم تأكيد تصحيح الصندوق.'};
     }
   };
+  const amendVoucherAdministration=async(baseline:PaymentVoucher,patch:VoucherAdministrativePatch):Promise<{success:boolean;message?:string}>=>{
+    try{
+      const operations=operationsRef.current;
+      if(!operations)throw Error('CENTRAL_OPERATIONS_NOT_READY');
+      const updated=await operations.queueVoucherAdministration(baseline,patch);
+      setVouchers(prev=>prev.map(v=>v.id===updated.id?updated:v));
+      return {success:true};
+    }catch(error){return {success:false,message:error instanceof Error?error.message:'تعذر حفظ التعديل الإداري محليًا.'};}
+  };
   /** PostgreSQL-authoritative grouped receipt amendment (one transaction). */
   const amendReceiptVoucher = async (id:string,baseline:PaymentVoucher,updates:EditableReceipt):Promise<{success:boolean;message?:string}> => {
     try {
       const operations=operationsRef.current;
       if(!operations)throw Error('CENTRAL_OPERATIONS_NOT_READY');
+      const metadata=receiptAdministrativePatch(baseline,updates);
+      if(metadata)return await amendVoucherAdministration(baseline,metadata);
       const receipt=await operations.amendReceiptAtomic(
         id,baseline,updates,'receipt-amend-'+crypto.randomUUID());
       if(!Array.isArray(receipt.changes)||!receipt.changes.some(row=>row.entity==='vouchers'&&row.id===id))
@@ -10519,6 +10532,7 @@ return (
         createCounterpartyPaymentAtomic,
         updatePaymentVoucher,
         amendReceiptVoucher,
+        amendVoucherAdministration,
         reviseVoucherTreasury,
         deletePaymentVoucher,
         selectedVoucherForPrint,

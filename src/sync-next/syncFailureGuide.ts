@@ -56,6 +56,10 @@ export function explainSyncFailure(error:unknown,entity?:string):FailureGuide{
     return mk('review-ledger','منع تكرار قيد أو عملية سابقة',
       'الخادم اكتشف تسجيلًا سابقًا محتملًا أو طلبًا لا يطابق بصمة العملية الأصلية.',
       'لا تنشئ نسخة جديدة؛ طابِق معرّف العملية وقيود PostgreSQL قبل أي إعادة إرسال.');
+  if(/VOUCHER_ADMINISTRATIVE_FIELDS_ONLY|DOCUMENT_RECOVERY_INVALID_ADMINISTRATIVE_UPDATE/.test(raw))
+    return mk('reopen-authoritative','التعديل الإداري يحتاج مقارنة النسخة المعتمدة',
+      'لم يتم قبول طلب يحتوي على اختلاف خارج بيان السند أو ملاحظة الدفع؛ بقيت القيود والأرصدة كما هي.',
+      'افتح مركز معالجة المستندات وقارن مع السيرفر، ثم احفظ الملاحظة على النسخة المعتمدة فقط.');
   if(/VERSION_CONFLICT|SAME_FIELD_CHANGED_ON_TWO_DEVICES|INVOICE_CONCURRENT_MODIFICATION_REOPEN/.test(raw))
     return mk('reopen-authoritative','تغيّر السجل على جهاز آخر',
       'النسخة المفتوحة لديك أقدم من السجل المعتمد. يدمج محرك المزامنة الحقول الوصفية المنفصلة فقط إذا توفر أساس موثّق.',

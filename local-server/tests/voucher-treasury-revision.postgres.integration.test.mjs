@@ -55,7 +55,17 @@ for(const type of ['receipt','payment'])test('REAL PostgreSQL treasury correctio
   const j=after.find(r=>r.entity==='journalEntries'&&r.value.referenceType==='voucher_treasury_correction');
   await assert.rejects(push('forged-edit',[record('journalEntries',j.id,{...j.value,description:'forged'},j.version)]),/VOUCHER_TREASURY_JOURNAL_IMMUTABLE/);
   assert.equal(await svc.head(workspace),head+1);
-  const reversal=await reverseStandaloneVoucher(svc,workspace,{voucherId:id,expectedVersion:voucher.version+1,confirmed:true,reason:'Confirmed refund after reclassification'},'u1',access);
+  const corrected=read(after,'vouchers',id);
+  const edited={...corrected.value,description:'Edited note only',paymentNotes:'Administrative note'};
+  const metadata=await push('voucher-admin-note',[record('vouchers',id,edited,corrected.version)]);
+  assert.equal(metadata.changes.length,1);
+  assert.deepEqual(metadata.changes[0].value,edited);
+  const afterNotes=(await svc.bootstrap(workspace)).records;
+  assert.deepEqual(afterNotes.filter(r=>r.entity!=='vouchers'),after.filter(r=>r.entity!=='vouchers'));
+  await assert.rejects(push('voucher-admin-forged',[record('vouchers',id,{...edited,amount:41},corrected.version+1)]),/VOUCHER_ADMINISTRATIVE_FIELDS_ONLY/);
+  await assert.rejects(push('voucher-admin-history',[record('vouchers',id,{...edited,treasuryRevisionHistory:[]},corrected.version+1)]),/VOUCHER_ADMINISTRATIVE_FIELDS_ONLY/);
+  assert.equal(await svc.head(workspace),head+2);
+  const reversal=await reverseStandaloneVoucher(svc,workspace,{voucherId:id,expectedVersion:voucher.version+2,confirmed:true,reason:'Confirmed refund after reclassification'},'u1',access);
   assert.equal(reversal.changes.find(r=>r.entity==='vouchers').value.status,'reversed');
   const closed=(await svc.bootstrap(workspace)).records;
   assert.deepEqual(read(closed,'parties',p.id).value.balance,type==='receipt'?0:-100);
