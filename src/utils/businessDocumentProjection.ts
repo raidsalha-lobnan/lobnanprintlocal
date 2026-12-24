@@ -38,7 +38,7 @@ const native=(t:TreasuryTransaction)=>Math.abs(Number(t.actualAmount??t.amount))
 const curr=(t:TreasuryTransaction)=>t.currency||t.actualCurrency||'ILS';
 const base=(t:TreasuryTransaction)=>Math.abs(Number(t.baseAmount??native(t)*(t.exchangeRate||1)));
 const sameEffect=(a:Tx,b:Tx)=>a.treasuryId===b.treasuryId&&curr(a)===curr(b)&&direction(a)===-direction(b)&&close(native(a),native(b))&&close(base(a),base(b));
-const correctionTypes=new Set(['invoice_delete','purchase_delete','purchase_correction','sales_return_correction','purchase_return_correction','voucher_reversal']);
+const correctionTypes=new Set(['invoice_delete','purchase_delete','purchase_correction','sales_return_correction','purchase_return_correction','voucher_reversal','voucher_treasury_correction']);
 export function projectBusinessTreasury(t:Treasury,vouchers:readonly PaymentVoucher[]=[],expenses:readonly ExpenseItem[]=[],payrolls:readonly PayrollSheet[]=[]){
  const raw=(t.transactions||[]) as Tx[],hidden=new Set<string>(),replaced=new Map<string,Tx>();
  // Only suppress exact immutable reversal pairs, not real returns or transfers.

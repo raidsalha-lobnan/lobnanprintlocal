@@ -38,7 +38,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
   const {
     parties,purchases,employees,expenses,treasuries,currencies,settings,vouchers,
     queueSettlementVoucher,createSupplierPaymentAtomic,createCounterpartyPaymentAtomic,
-    settleExpense,addEmployeeAdvance,setSelectedVoucherForPrint,setActiveTab
+    settleExpense,addEmployeeAdvance,setSelectedVoucherForPrint,setActiveTab,reviseVoucherTreasury
   }=useAccounting();
 
   // A single recipient-aware form: switching type never switches to another modal
@@ -173,6 +173,12 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
   const recipientEntityType=paymentTarget==='expense'?'party':paymentTarget;
   const hasOfficialPaymentVoucher=paymentTarget==='supplier'||paymentTarget==='customer';
   const supportsCheque=paymentTarget==='supplier';
+  const canCorrectTreasury=!!voucherToEdit&&voucherToEdit.status!=='reversed'&&
+    voucherToEdit.type==='payment'&&voucherToEdit.paymentMethod!=='cheque'&&
+    !voucherToEdit.relatedDocId&&!voucherToEdit.relatedDocType&&!voucherToEdit.referenceInvoiceId&&
+    !voucherToEdit.employeeId&&!voucherToEdit.expensePaymentOrigin&&!voucherToEdit.paymentPurpose&&
+    !!voucherToEdit.treasuryAccountCode;
+  const routeLocked=saving||!!voucherToEdit&&!canCorrectTreasury;
   const eligibleTreasuries=treasuries.filter(t=>t.status==='active'&&
     (paymentMethod==='cash'
       ?t.accountCode===MAIN_CASH_TREASURY_CODE&&t.type==='cash_box'
@@ -259,7 +265,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     if(paymentMethod!=='cash')setTreasuryCode('');
   };
   const changeMethod=(method:'cash'|'bank_transfer'|'cheque')=>{
-    if(method==='cheque'&&!supportsCheque)return;
+    if(routeLocked||method==='cheque'&&(!supportsCheque||!!voucherToEdit))return;
     setPaymentMethod(method);
     setChequeClearedConfirmed(false);
     setTreasuryCode(method==='cash'?MAIN_CASH_TREASURY_CODE:'');
@@ -271,7 +277,17 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     // Existing official vouchers can be printed/exported without a new posting.
     if(voucherToEdit){
       if(action==='save'){
-        setQuickError('تعديل سند صرف معتمد يتطلب تسوية محاسبية موثقة.');return;
+        if(!canCorrectTreasury||!treasuryCode||treasuryCode===voucherToEdit.treasuryAccountCode){
+          setQuickError('اختر صندوقًا مختلفًا لتصحيح سند الصرف المعتمد.');return;
+        }
+        if(!window.confirm('سيتم تصحيح تصنيف الصندوق مع الاحتفاظ بالقيد الأصلي. هل تريد المتابعة؟'))return;
+        quickBusy.current=true;setSaving(true);
+        try{
+          const result=await reviseVoucherTreasury(voucherToEdit,treasuryCode);
+          if(!result.success){setQuickError(result.message||'لم يتم تأكيد التصحيح.');return;}
+          onClose();
+        }finally{quickBusy.current=false;setSaving(false);}
+        return;
       }
       try{
         queuePostedVoucherOutput(voucherToEdit.id,action==='print'?'print':'pdf');
@@ -445,7 +461,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
   // The parent may keep this component mounted even when the voucher is closed.
   // Without this guard its full-screen backdrop blocks every other control.
   if(!isOpen)return null;
-  if(quickTelegram)return <QuickVoucherFrame kind="payment" onClose={onClose} onSwitch={onSwitchVoucherType} footer={<>
+  if(quickTelegram&&!voucherToEdit)return <QuickVoucherFrame kind="payment" onClose={onClose} onSwitch={onSwitchVoucherType} footer={<>
    <button type="button" disabled={saving} onClick={onClose}>إلغاء</button>
    <button type="button" className="qv-save" disabled={saving} onClick={()=>void quickSubmit('save')}>حفظ</button>
    {hasOfficialPaymentVoucher&&<button type="button" className="qv-save" disabled={saving} onClick={()=>void quickSubmit('print')}>حفظ وطباعة</button>}
@@ -492,7 +508,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
    <section className="w-full max-w-6xl max-h-[94dvh] overflow-y-auto bg-white border border-slate-300 rounded-2xl shadow-2xl">
     <header className="flex items-center justify-between gap-3 px-5 py-3 bg-[#163e6a] text-white">
      <div className="flex items-center gap-2"><Receipt size={20}/>
-      <div><h2 className="font-bold text-base">{voucherToEdit?'عرض سند الصرف المعتمد':'إضافة سند صرف جديد'}</h2>
+      <div><h2 className="font-bold text-base">{voucherToEdit?(canCorrectTreasury?'تصحيح صندوق سند الصرف المعتمد':'عرض سند الصرف المعتمد'):'إضافة سند صرف جديد'}</h2>
        <p className="text-[11px] text-blue-100">المستفيد والمبلغ والحساب البنكي ضمن سند صرف واحد</p></div>
      </div>
      <div className="flex items-center gap-2 mr-auto flex-wrap">
@@ -581,11 +597,11 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
         <legend className={field}>طريقة الصرف</legend>
         <label className="flex items-center gap-2 font-bold text-emerald-800 cursor-pointer">
          <input type="radio" name="voucher-disbursement-route" checked={paymentMethod==='cash'}
-          disabled={saving||!!voucherToEdit} onChange={()=>changeMethod('cash')}/>نقدًا
+          disabled={routeLocked} onChange={()=>changeMethod('cash')}/>نقدًا
         </label>
         <label className="flex items-center gap-2 font-bold text-blue-800 cursor-pointer">
          <input type="radio" name="voucher-disbursement-route" checked={paymentMethod==='bank_transfer'}
-          disabled={saving||!!voucherToEdit} onChange={()=>changeMethod('bank_transfer')}/>بنكي
+          disabled={routeLocked} onChange={()=>changeMethod('bank_transfer')}/>بنكي
         </label>
         {supportsCheque&&<label className="flex items-center gap-2 font-bold text-amber-800 cursor-pointer">
          <input type="radio" name="voucher-disbursement-route" checked={paymentMethod==='cheque'}
@@ -594,7 +610,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
        </fieldset>
        <div><label className={field}>تحديد الصندوق / الحساب البنكي</label>
         <select aria-label="تحديد الصندوق" value={paymentMethod==='cash'?MAIN_CASH_TREASURY_CODE:treasuryCode}
-         disabled={paymentMethod==='cash'||saving||!!voucherToEdit}
+         disabled={paymentMethod==='cash'||routeLocked}
          onChange={e=>setTreasuryCode(e.target.value)} className={box+' disabled:bg-slate-100'}>
          {paymentMethod!=='cash'&&<option value="">اختر الحساب البنكي</option>}
          {eligibleTreasuries.map(t=><option key={t.id} value={t.accountCode}>
@@ -648,7 +664,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
      <button type="button" onClick={onClose} disabled={saving}
       className="px-5 py-2.5 rounded-md border border-slate-300 font-bold bg-white hover:bg-slate-100 disabled:opacity-50">إلغاء</button>
      <div className="flex flex-wrap items-center gap-2">
-      <button type="button" disabled={saving||!!voucherToEdit}
+      <button type="button" disabled={saving||!!voucherToEdit&&(!canCorrectTreasury||!treasuryCode||treasuryCode===voucherToEdit.treasuryAccountCode)}
        onClick={()=>void quickSubmit('save')}
        className="px-5 py-2.5 rounded-md bg-emerald-700 text-white font-bold disabled:opacity-50">
        {saving?'جارٍ الحفظ…':'حفظ'}</button>

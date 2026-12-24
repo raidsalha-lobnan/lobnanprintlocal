@@ -506,6 +506,7 @@ interface AccountingContextType {
   createCounterpartyPaymentAtomic: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => Promise<PaymentVoucher>;
   createSupplierPaymentAtomic: (voucher: Omit<PaymentVoucher, 'id' | 'voucherNumber'>) => Promise<PaymentVoucher>;
   updatePaymentVoucher: (id: string, updates: Partial<PaymentVoucher>) => void;
+  reviseVoucherTreasury: (baseline:PaymentVoucher,code:string)=>Promise<{success:boolean;message?:string}>;
   amendReceiptVoucher: (id: string, baseline: PaymentVoucher, updates: EditableReceipt) => Promise<{success:boolean;message?:string}>;
   deletePaymentVoucher: (id: string) => void;
 
@@ -8784,6 +8785,26 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
+  const applyVoucherTreasuryCorrection = (receipt: {changes: Array<{entity:string;id:string;value:unknown}>}) => {
+    for(const row of receipt.changes){
+      if(!row.value)continue;
+      if(row.entity==='vouchers')setVouchers(prev=>prev.map(v=>v.id===row.id?row.value as PaymentVoucher:v));
+      else if(row.entity==='treasuries')setTreasuries(prev=>prev.map(t=>t.id===row.id?row.value as Treasury:t));
+      else if(row.entity==='accounts')setAccounts(prev=>prev.map(a=>a.id===row.id?row.value as Account:a));
+      else if(row.entity==='journalEntries')setJournalEntries(prev=>[row.value as JournalEntry,...prev.filter(j=>j.id!==row.id)]);
+    }
+  };
+  const reviseVoucherTreasury = async (baseline:PaymentVoucher,code:string):Promise<{success:boolean;message?:string}>=>{
+    try{
+      const operations=operationsRef.current;
+      if(!operations)throw Error('CENTRAL_OPERATIONS_NOT_READY');
+      const receipt=await operations.reviseVoucherTreasuryAtomic(baseline,code,crypto.randomUUID());
+      applyVoucherTreasuryCorrection(receipt);
+      return {success:true};
+    }catch(error){
+      return {success:false,message:error instanceof Error?error.message:'لم يتم تأكيد تصحيح الصندوق.'};
+    }
+  };
   /** PostgreSQL-authoritative grouped receipt amendment (one transaction). */
   const amendReceiptVoucher = async (id:string,baseline:PaymentVoucher,updates:EditableReceipt):Promise<{success:boolean;message?:string}> => {
     try {
@@ -8793,17 +8814,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         id,baseline,updates,'receipt-amend-'+crypto.randomUUID());
       if(!Array.isArray(receipt.changes)||!receipt.changes.some(row=>row.entity==='vouchers'&&row.id===id))
         throw Error('لم يؤكد الخادم تحديث سند القبض.');
+      applyVoucherTreasuryCorrection(receipt);
       for(const row of receipt.changes){
-        if(!row.value)continue;
-        if(row.entity==='vouchers'){
-          const updated=row.value as unknown as PaymentVoucher;
-          setVouchers(prev=>prev.map(v=>v.id===row.id?updated:v));
-        }
-        if(row.entity==='treasuries'){
-          const updated=row.value as unknown as Treasury;
-          setTreasuries(prev=>prev.map(t=>t.id===row.id?updated:t));
-        }
-        if(row.entity==='parties'){
+        if(row.entity==='parties'&&row.value){
           const updated=row.value as unknown as Party;
           setParties(prev=>prev.map(p=>p.id===row.id?updated:p));
         }
@@ -10506,6 +10519,7 @@ return (
         createCounterpartyPaymentAtomic,
         updatePaymentVoucher,
         amendReceiptVoucher,
+        reviseVoucherTreasury,
         deletePaymentVoucher,
         selectedVoucherForPrint,
         setSelectedVoucherForPrint,
