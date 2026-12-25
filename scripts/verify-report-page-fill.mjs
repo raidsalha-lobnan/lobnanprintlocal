@@ -17,9 +17,9 @@ const head='<thead><tr>'+Array.from({length:6},(_,i)=>'<th>H'+i+'</th>').join(''
 const row=(id,attr='')=>'<tr '+attr+' data-row="'+id+'">'+cells(id)+'</tr>';
 const detail=(n)=>'<tr class="print-allow-break"><td colspan="6"><table class="report-sub-table"><thead><tr><th>Item</th></tr></thead><tbody>'+Array.from({length:n},(_,i)=>'<tr><td data-item="'+(i+1)+'">item '+(i+1)+'</td></tr>').join('')+'</tbody></table><div class="invoice-financial-strip" data-invoice-total>total</div></td></tr>';
 const fixtures=[
- {name:'employee-last-fits',mode:'employee',intro:211,items:2,orientation:'portrait',split:false},
- {name:'employee-split',mode:'employee',intro:205,items:15,orientation:'portrait',split:true},
- {name:'employee-landscape-split',mode:'employee',intro:112,items:15,orientation:'landscape',split:true},
+ {name:'employee-last-fits',mode:'employee',intro:214,items:2,orientation:'portrait',split:false},
+ {name:'employee-split',mode:'employee',intro:208,items:15,orientation:'portrait',split:true},
+ {name:'employee-landscape-split',mode:'employee',intro:115,items:15,orientation:'landscape',split:true},
  {name:'generic-last-row-fits',mode:'generic',intro:20,items:32,orientation:'portrait'},
  {name:'generic-landscape-last-row-fits',mode:'generic',intro:20,items:20,orientation:'landscape'},
  {name:'generic-direct-table-many-rows',mode:'generic',intro:20,items:70,orientation:'portrait',direct:true}

@@ -93,6 +93,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'PARTY_STATEMENT_PAGE_FILL_FAILED' }
           node scripts/verify-report-page-fill.mjs
           if ($LASTEXITCODE -ne 0) { throw 'REPORT_PAGE_FILL_FAILED' }
+          node scripts/verify-statement-closing-fit.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'STATEMENT_CLOSING_FIT_FAILED' }
       - name: Build matching Telegram report runtime and smoke-test real PDF output
         shell: pwsh
         run: |

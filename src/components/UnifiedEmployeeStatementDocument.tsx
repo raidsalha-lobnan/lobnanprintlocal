@@ -263,7 +263,7 @@ export const UnifiedEmployeeStatementDocument: React.FC<Props> = ({
             </tfoot>
           </table>
         </div>
-        <div className="mt-2 p-1.5 bg-slate-50 border border-slate-400 rounded-md space-y-1.5 shadow-2xs print:border-slate-300">
+        <div className="mt-2 p-1.5 bg-slate-50 border border-slate-400 rounded-md space-y-1.5 shadow-2xs print:border-slate-300 statement-closing-summary">
           <div className="grid grid-cols-4 gap-1.5 text-[10px]">
             {summary.map(([label,value],i) => (
               <div key={label} className="bg-white border border-slate-300 rounded p-1 sm:p-1.5 flex items-center justify-center gap-1.5">
@@ -281,7 +281,7 @@ export const UnifiedEmployeeStatementDocument: React.FC<Props> = ({
             currency={settings.currency}
           />
         </div>
-        <div className="pt-4 border-t border-slate-300 grid grid-cols-3 gap-4 text-center text-[10px] mt-4">
+        <div className="pt-4 border-t border-slate-300 grid grid-cols-3 gap-4 text-center text-[10px] mt-4 statement-closing-approval">
           <div className="flex flex-col items-center gap-3">
             <strong>إعداد وتدقيق المحاسب</strong>
             <div className="border-b border-dashed border-slate-400 w-28 mt-5" />

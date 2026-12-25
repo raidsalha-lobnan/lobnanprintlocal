@@ -269,12 +269,18 @@ export async function paginatePartyStatementPrint(root: HTMLElement): Promise<nu
   ending.className='statement-closing-blocks';
   ending.dataset.reportClosing='true';
   for(const block of finalBlocks)ending.appendChild(block);
+  // First measure the normal layout. If only the conclusion would overflow,
+  // reclaim whitespace on this sheet, without scaling fonts, stamps or images.
+  // The same measured classes are retained in print and the server PDF.
   p.body.appendChild(ending);
   if(!hasRoom(p)){
+    p.page.classList.add('statement-compact-closing');
+    if(!hasRoom(p))p.page.classList.add('statement-compact-rows');
+  }
+  if(!hasRoom(p)){
+    // Revert unsuccessful compaction; never evict an accepted ledger row.
+    p.page.classList.remove('statement-compact-closing','statement-compact-rows');
     ending.remove();
-    // Closing content must never evict an already accepted ledger transaction.
-    // Keep all completed invoice groups in their measured page; only the
-    // conclusion can flow onto the next sheet.
     p=newPage(false);
     if(!ending.parentElement){
       p.body.appendChild(ending);
@@ -351,6 +357,7 @@ export async function paginatePartyStatementPrint(root: HTMLElement): Promise<nu
      groups.reduce((n,g)=>n+Math.round(g.credit*100),0)!==
       pages.reduce((n,x)=>n+Math.round(x.credit*100),0))
     throw Error('STATEMENT_PRINT_DUPLICATE_LEDGER_AMOUNT');
+  for(const page of pages)if(!hasRoom(page))throw Error('STATEMENT_PRINT_PAGE_OVERFLOW');
   root.dataset.statementPaginated='true';
   return pages.length;
 }

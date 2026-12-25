@@ -4437,3 +4437,52 @@ div.a4-notes-box {
 [data-print-margins="invoices"] .invoice-a4-sheet:not(:first-child) {
   padding:var(--paper-next)!important;
 }
+
+/* Financial statements only: lower the physical footer by up to 3 mm while
+   leaving at least 3 mm at the page edge (PDF / printer safety). Keep 10 mm
+   reserved for the footer and a clear gap above it. User-set side/top
+   margins, other reports, invoices, and vouchers are not changed. */
+.report-a4-container.statement-paged-print > .statement-printed-page,
+.report-a4-container.report-generic-paged > .employee-statement-page {
+  --statement-footer-bottom: max(3mm, calc(var(--mb, 6mm) - 3mm));
+  padding-bottom: calc(var(--statement-footer-bottom) + 10mm) !important;
+}
+.report-a4-container.statement-paged-print .statement-page-footer,
+.report-a4-container.report-generic-paged .employee-statement-page .report-generic-footer {
+  bottom: var(--statement-footer-bottom) !important;
+}
+/* Account for margins on the closing block in the measured content height. */
+.statement-printed-page .statement-printed-content,
+.employee-statement-page .report-generic-content {
+  display: flow-root;
+}
+/* Only activated by a failed measured fit of the closing unit. Reclaim blank
+   space before touching ledger-row padding. Do not resize text, stamps,
+   signature images or invoice images, and do not transform the page. */
+.statement-compact-closing .statement-final-summary-wrap {
+  margin-top: 1mm;
+}
+.statement-compact-closing .statement-closing-summary {
+  margin-top: 1mm !important;
+  padding-block: 1mm !important;
+}
+.statement-compact-closing .statement-closing-summary > .grid > div,
+.statement-compact-closing [data-statement-closing-total] {
+  padding-block: 2px !important;
+}
+.statement-compact-closing .statement-closing-summary > [data-statement-closing-total] {
+  margin-block-start: 3px !important;
+}
+.statement-compact-closing .statement-closing-approval {
+  margin-top: 1mm !important;
+  padding-top: 1mm !important;
+}
+/* Second measured attempt, only on the last statement sheet. Retain the
+   existing line-height and column widths; leave nested table shells at zero
+   padding so the item-table alignment remains unchanged. */
+.statement-compact-rows .statement-page-table-wrap > .report-table > :is(thead, tbody, tfoot) > tr > :is(th, td):not(:has(table)) {
+  padding-block: 2.5px !important;
+}
+.statement-compact-rows .statement-page-table-wrap .report-sub-table > :is(thead, tbody, tfoot) > tr > :is(th, td) {
+  padding-block: 1.5px !important;
+}

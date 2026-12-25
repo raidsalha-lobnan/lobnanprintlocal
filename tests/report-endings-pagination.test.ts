@@ -51,3 +51,23 @@ test('employee and generic A4 print modes suppress empty repeated table heads',(
   assert.ok(generic.includes('table.remove()'));
   assert.ok(generic.includes('pages.splice(i,1)'));
 });
+
+test('financial statements try compact closing then ledger padding, undoing both before a new sheet',()=>{
+  const party=source('../src/utils/paginatePartyStatementPrint.ts');
+  const employee=source('../src/utils/paginateEmployeeStatementPrint.ts');
+  for(const [body,move] of [[party,'p=newPage(false)'],[employee,'current = newPage(false)']]){
+    const closing=body.indexOf("classList.add('statement-compact-closing')");
+    const rows=body.indexOf("classList.add('statement-compact-rows')",closing);
+    const restore=body.indexOf("classList.remove('statement-compact-closing'",rows);
+    const next=body.indexOf(move,restore);
+    assert.ok(closing>=0&&closing<rows&&rows<restore&&restore<next);
+  }
+  const css=source('../src/index.css');
+  assert.match(css,/--statement-footer-bottom:\s*max\(3mm, calc\(var\(--mb, 6mm\) - 3mm\)\)/);
+  assert.match(css,/padding-bottom: calc\(var\(--statement-footer-bottom\) \+ 10mm\)/);
+  const compactCss=css.slice(css.indexOf('.statement-compact-closing .statement-final-summary-wrap'));
+  assert.doesNotMatch(compactCss,/font-size|scale\(|transform:|\.official-stamp/);
+  const geometry=source('../scripts/verify-statement-closing-fit.mjs');
+  for(const marker of ['CLOSING_SHOULD_MERGE_IN_LAST_PAGE','GENUINE_OVERFLOW_MUST_GET_NEW_PAGE','CONTENT_OVERLAPS_FOOTER','STAMP_SIZE_CHANGED','MISSING_OR_DUPLICATE_LEDGER_ROWS'])
+    assert.ok(geometry.includes(marker));
+});
