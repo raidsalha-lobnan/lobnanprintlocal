@@ -36,7 +36,7 @@ function invoiceItems(n){
   '<div data-statement-invoice-financial class="invoice-financial-strip">قبل الخصم: 480.00 ₪ | الإجمالي: 480.00 ₪ | المتبقي: 480.00 ₪</div>'+
   '</td></tr>';
 }
-function docHtml({intro=0,n=4,prefix=false,type='invoice',note=false}){
+function docHtml({intro=0,n=4,prefix=false,type='invoice',note=false,closingHeight=20}){
  const normal=
   '<tbody><tr data-statement-opening-row><td>-</td><td>01/11/2026</td><td>رصيد افتتاحي</td>'+
     '<td>8412.50</td><td>-</td><td>8412.50</td></tr>'+
@@ -54,20 +54,20 @@ function docHtml({intro=0,n=4,prefix=false,type='invoice',note=false}){
     '<tbody class="statement-final-summary"><tr><td colspan="3">إجمالي الحركات بالفترة</td><td>480.00</td><td>0.00</td><td>8892.50</td></tr></tbody>'+
   '</table></div>'+
   '<div class="statement-summary" style="height:9mm">ملخص الكشف</div></div>'+
-  '<div class="closing" style="height:20mm">الختم والتوقيع - 4 سم</div>'+
+  '<div class="closing" style="height:'+closingHeight+'mm">الختم والتوقيع - 4 سم</div>'+
   '</div>';
 }
 const specs=[
- {name:'part-at-page-end',intro:218,n:4,note:true},
- {name:'supplier-invoice-part',intro:218,n:4,note:true,type:'purchase'},
- {name:'no-first-item-room',intro:245,n:4,prefix:true},
+ {name:'part-at-page-end',intro:221,n:4,note:true},
+ {name:'supplier-invoice-part',intro:221,n:4,note:true,type:'purchase'},
+ {name:'no-first-item-room',intro:248,n:4,prefix:true},
  {name:'invoice-fits-whole',intro:50,n:4},
- {name:'full-last-invoice-before-closing',intro:185,n:2,prefix:true},
+ {name:'full-last-invoice-before-closing',intro:188,n:2,prefix:true,closingHeight:45},
  {name:'long-invoice-42',intro:20,n:42},
  {name:'receipt-not-split',intro:15,n:0,type:'receipt'},
  // A nearly full page followed by totals and stamp should not repeat the
  // financial table heading on the separate closing sheet.
- {name:'closing-only-no-phantom-header',intro:247,n:0,type:'receipt'}
+ {name:'closing-only-no-phantom-header',intro:250,n:0,type:'receipt'}
 ];
 try{
  for(const spec of specs){

@@ -456,7 +456,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
               </div>
 
               {/* ملخص نهاية الكشف بعد الجدول بتنسيق رسمي ومضغوط سطر واحد للبنرات الأربعة */}
-              <div className="mt-2 p-1.5 bg-slate-50 border border-slate-400 rounded-md space-y-1.5 shadow-2xs print:border-slate-300">
+              <div className="mt-2 p-1.5 bg-slate-50 border border-slate-400 rounded-md space-y-1.5 shadow-2xs print:border-slate-300 statement-closing-summary">
                 <div className="grid grid-cols-4 gap-1.5 text-[10px]">
                   <div className="bg-white border border-slate-300 rounded p-1 sm:p-1.5 flex items-center justify-center gap-1.5 shadow-2xs">
                     <span className="font-bold text-slate-700 text-[10px] whitespace-nowrap">رصيد سابق:</span>
@@ -503,7 +503,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
 
               {/* Customer financial statement: only the stamp and signature */}
               {isCustomer ? (
-              <div className="statement-stamp-only flex justify-start pt-3 mt-3 border-t border-slate-300" dir="ltr">
+              <div className="statement-stamp-only flex justify-start pt-3 mt-3 border-t border-slate-300 statement-closing-approval" dir="ltr">
                 <div className="relative w-[4.3cm] h-[4.3cm] flex items-center justify-center" dir="rtl">
                   <span className="absolute inset-x-0 bottom-[0.85cm] z-0 text-center text-[11px] font-bold text-slate-600">الختم والتوقيع</span>
                   {settings.stampUrl && (
@@ -523,7 +523,7 @@ export const UnifiedPartyStatementDocument: React.FC<UnifiedPartyStatementProps>
               ) : (
                 <>
 {/* Official Signatures Section */}
-              <div className="pt-4 border-t border-slate-300 grid grid-cols-3 gap-4 text-center text-[10px] mt-4">
+              <div className="pt-4 border-t border-slate-300 grid grid-cols-3 gap-4 text-center text-[10px] mt-4 statement-closing-approval">
                 {/* Right Column */}
                 <div className="space-y-4 flex flex-col items-center justify-end">
                   <span className="font-bold text-slate-700 block mb-auto">إعداد وتدقيق المحاسب</span>

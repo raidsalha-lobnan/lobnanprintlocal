@@ -52,5 +52,9 @@ jobs:
           VITE_SYNC_BACKEND: local-postgres
       - name: Verify isolated browser customer page is a real route, not the accounting app
         run: node scripts/verify-browser-customer-display-route.mjs
+      - name: Verify physical financial statement closing fit
+        env:
+          CHROME_PATH: google-chrome
+        run: node scripts/verify-statement-closing-fit.mjs
       - name: Build shared Telegram report runtime from the same frontend
         run: node local-server/build-report-runtime.mjs

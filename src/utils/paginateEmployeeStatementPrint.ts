@@ -15,11 +15,13 @@ export async function paginateEmployeeStatementPrint(root: HTMLElement): Promise
     return (paperHeightMm-.4)*96/25.4-parseFloat(css.paddingTop)-parseFloat(css.paddingBottom);
   };
   const doc = root.ownerDocument;
-  const source = root.querySelector<HTMLTableElement>('table.report-table[data-employee-statement]');
-  if (!source) return 0;
+  // Pagination replaces the source table and removes its identifying attribute.
+  // Recognize the already-paginated root before looking up that source.
   if (root.dataset.employeeStatementPaginated === 'true') {
     return root.querySelectorAll('.report-generic-page').length;
   }
+  const source = root.querySelector<HTMLTableElement>('table.report-table[data-employee-statement]');
+  if (!source) return 0;
   if (!source.tHead || !source.tBodies.length) throw Error('STATEMENT_PRINT_EMPLOYEE_TABLE_INVALID');
   await Promise.race([
     doc.fonts?.ready || Promise.resolve(),
@@ -70,7 +72,7 @@ export async function paginateEmployeeStatementPrint(root: HTMLElement): Promise
   // A final-sheet totals/signatures section is not another ledger table.
   const newPage = (withTransactionTable = true) => {
     const page = doc.createElement('section');
-    page.className = 'report-generic-page' + (pages.length ? ' report-generic-follow' : ' report-generic-first');
+    page.className = 'report-generic-page employee-statement-page' + (pages.length ? ' report-generic-follow' : ' report-generic-first');
     page.dir = 'rtl';
     const body = doc.createElement('div');
     body.className = 'report-generic-content';
@@ -179,6 +181,12 @@ export async function paginateEmployeeStatementPrint(root: HTMLElement): Promise
     if (footer) target.table.appendChild(footer);
     target.body.appendChild(ending);
     if (fit(target)) return true;
+    // Match customer/supplier statements: compact only the final sheet if
+    // required, keeping the physical stamp and the ledger content unchanged.
+    target.page.classList.add('statement-compact-closing');
+    if (!fit(target)) target.page.classList.add('statement-compact-rows');
+    if (fit(target)) return true;
+    target.page.classList.remove('statement-compact-closing', 'statement-compact-rows');
     ending.remove();
     footer?.remove();
     return false;
