@@ -13,10 +13,11 @@ export async function paginatePartyStatementPrint(root: HTMLElement): Promise<nu
     return (paperHeightMm-.4)*96/25.4-parseFloat(css.paddingTop)-parseFloat(css.paddingBottom);
   };
   const doc=root.ownerDocument;
-  const table=root.querySelector<HTMLTableElement>('table.report-table[data-statement-opening-balance]');
-  if(!table)return 0;
+  // Already-paginated documents may no longer have the original table.
   if(root.dataset.statementPaginated==='true')
     return root.querySelectorAll('.statement-printed-page').length;
+  const table=root.querySelector<HTMLTableElement>('table.report-table[data-statement-opening-balance]');
+  if(!table)return 0;
   await Promise.race([doc.fonts.ready,new Promise<void>(resolve=>setTimeout(resolve,10000))]);
   await Promise.all(Array.from(root.querySelectorAll('img')).map(async img=>{
     if(!img.complete||!img.naturalWidth)

@@ -15,11 +15,13 @@ export async function paginateEmployeeStatementPrint(root: HTMLElement): Promise
     return (paperHeightMm-.4)*96/25.4-parseFloat(css.paddingTop)-parseFloat(css.paddingBottom);
   };
   const doc = root.ownerDocument;
-  const source = root.querySelector<HTMLTableElement>('table.report-table[data-employee-statement]');
-  if (!source) return 0;
+  // Pagination replaces the source table and removes its identifying attribute.
+  // Recognize the already-paginated root before looking up that source.
   if (root.dataset.employeeStatementPaginated === 'true') {
     return root.querySelectorAll('.report-generic-page').length;
   }
+  const source = root.querySelector<HTMLTableElement>('table.report-table[data-employee-statement]');
+  if (!source) return 0;
   if (!source.tHead || !source.tBodies.length) throw Error('STATEMENT_PRINT_EMPLOYEE_TABLE_INVALID');
   await Promise.race([
     doc.fonts?.ready || Promise.resolve(),

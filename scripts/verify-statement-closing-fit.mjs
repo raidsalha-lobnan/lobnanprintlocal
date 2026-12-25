@@ -18,7 +18,8 @@ const employee=(await transform(fs.readFileSync('src/utils/paginateEmployeeState
   {loader:'ts',format:'iife',globalName:'EmployeePager'})).code;
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'statement-closing-fit-'));
 const browserTest=async()=>{
- const assert=(condition,message)=>{if(!condition)throw Error(message);};
+ let scenario='';
+ const assert=(condition,message)=>{if(!condition)throw Error(scenario+' '+message);};
  const px=96/25.4;
  const specs=[
    {kind:'customer',orientation:'portrait'},
@@ -28,6 +29,7 @@ const browserTest=async()=>{
  ];
  const results=[];
  for(const {kind,orientation} of specs){
+  scenario=kind+' '+orientation;
   const staff=kind==='employee';
   const total=staff?'إجمالي الحركات في الفترة':'الإجمالي العام للحركات بالفترة';
   const pageHeight=orientation==='landscape'?210:297;
@@ -64,7 +66,8 @@ const browserTest=async()=>{
   const run=async(spacer)=>{
     const root=fixture(spacer);
     const count=await paginate(root);
-    assert(await paginate(root)===count,'NOT_IDEMPOTENT');
+    const repeated=await paginate(root);
+    assert(repeated===count,'NOT_IDEMPOTENT '+kind+' '+orientation+' spacer='+spacer+' first='+count+' repeated='+repeated);
     const pages=[...root.querySelectorAll(selector)];
     assert(count===pages.length,'PAGE_COUNT_MISMATCH');
     const ids=[...root.querySelectorAll('[data-fixture-row]')].map(row=>row.dataset.fixtureRow);

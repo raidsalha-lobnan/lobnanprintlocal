@@ -71,3 +71,11 @@ test('financial statements try compact closing then ledger padding, undoing both
   for(const marker of ['CLOSING_SHOULD_MERGE_IN_LAST_PAGE','GENUINE_OVERFLOW_MUST_GET_NEW_PAGE','CONTENT_OVERLAPS_FOOTER','STAMP_SIZE_CHANGED','MISSING_OR_DUPLICATE_LEDGER_ROWS'])
     assert.ok(geometry.includes(marker));
 });
+
+
+test('already paginated statements remain idempotent even when the source table was replaced',()=>{
+  const party=source('../src/utils/paginatePartyStatementPrint.ts');
+  const employee=source('../src/utils/paginateEmployeeStatementPrint.ts');
+  assert.ok(party.indexOf("root.dataset.statementPaginated==='true'")<party.indexOf("if(!table)return 0"));
+  assert.ok(employee.indexOf("root.dataset.employeeStatementPaginated === 'true'")<employee.indexOf("if (!source) return 0"));
+});
