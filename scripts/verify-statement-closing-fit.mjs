@@ -31,7 +31,10 @@ const browserTest=async()=>{
   const staff=kind==='employee';
   const total=staff?'إجمالي الحركات في الفترة':'الإجمالي العام للحركات بالفترة';
   const pageHeight=orientation==='landscape'?210:297;
-  const tall=pageHeight*.51;
+  // Make the first ledger group larger than the second. Their combined
+  // height forces two pages, but the second retains enough room for the
+  // complete uncompressed approval even in landscape orientation.
+  const tallFirst=pageHeight*.65,tallSecond=pageHeight*.42;
   const row=(i,height=0)=>'<tr data-fixture-row="'+i+'" '+(staff?'':('data-statement-transaction="'+i+'" data-statement-document-type="'+(kind==='supplier'?'payment':'receipt')+'" data-statement-debit="10" data-statement-credit="0" data-statement-balance="'+(10*i)+'"'))+
      (height?' style="height:'+height+'mm"':'')+'><td>'+i+'</td><td>2026-12-01</td><td>حركة مالية</td><td>10.00</td><td>0.00</td><td>'+10*i+'.00</td></tr>';
   const head='<thead><tr><th>م</th><th>التاريخ</th><th>البيان</th><th>مدين</th><th>دائن</th><th>رصيد</th></tr></thead>';
@@ -47,7 +50,7 @@ const browserTest=async()=>{
     }
     root.innerHTML='<div style="height:5mm">كشف حساب</div><div><div><table class="report-table" '+(staff?'data-employee-statement="true"':'data-statement-opening-balance="0"')+'>'+
       head+'<tbody><tr data-statement-opening-row><td>-</td><td>2026-12-01</td><td>رصيد سابق</td><td>0.00</td><td>0.00</td><td>0.00</td></tr>'+
-      row(1,tall)+row(2,tall)+row(3)+row(4)+'</tbody>'+
+      row(1,tallFirst)+row(2,tallSecond)+row(3)+row(4)+'</tbody>'+
       (staff?'<tfoot>'+footerRow+'</tfoot>':'<tbody class="statement-final-summary">'+footerRow+'</tbody>')+
       '</table></div><div class="mt-2 p-1.5 statement-closing-summary"><div class="grid grid-cols-4"><div>رصيد سابق 0.00</div><div>مدين 40.00</div><div>دائن 0.00</div><div>رصيد 40.00</div></div><div data-statement-closing-total>الإجمالي كلمات: أربعون شيكل | الإجمالي أرقام: 40.00</div></div>'+
       '<div class="statement-closing-approval pt-4 mt-4"><div data-fixture-spacer style="height:'+spacer+'px"></div><div class="official-stamp" data-fixture-stamp style="width:4cm;height:4cm;border:1px solid #000">الختم</div></div></div>';
@@ -79,7 +82,16 @@ const browserTest=async()=>{
       const b=body.getBoundingClientRect(),f=foot.getBoundingClientRect(),p=page.getBoundingClientRect();
       assert(b.height<=max+1&&b.bottom<=f.top-1,'CONTENT_OVERLAPS_FOOTER');
       assert(Math.abs(p.bottom-f.bottom-3*px)<1,'FOOTER_NOT_LOWERED');
-      return {remaining:max-b.height,compact:page.classList.contains('statement-compact-closing'),
+      let closingSaved=0,rowsSaved=0;
+      if(!spacer&&page.querySelector('[data-fixture-stamp]')){
+        page.classList.add('statement-compact-closing');
+        const compactHeight=body.getBoundingClientRect().height;
+        closingSaved=b.height-compactHeight;
+        page.classList.add('statement-compact-rows');
+        rowsSaved=compactHeight-body.getBoundingClientRect().height;
+        page.classList.remove('statement-compact-closing','statement-compact-rows');
+      }
+      return {remaining:max-b.height,closingSaved,rowsSaved,compact:page.classList.contains('statement-compact-closing'),
           rows:page.classList.contains('statement-compact-rows'),ids:[...page.querySelectorAll('[data-fixture-row]')].map(r=>r.dataset.fixtureRow),
           stamp:!!page.querySelector('[data-fixture-stamp]')};
     });
@@ -98,9 +110,15 @@ const browserTest=async()=>{
   const spare=normal[1].remaining;
   const compact=await run(Math.ceil(spare+6));
   assert(compact.length===2&&compact[1].compact&&compact[1].stamp&&!compact[0].compact,'CLOSING_SHOULD_MERGE_IN_LAST_PAGE');
-  const fallback=await run(Math.ceil(spare+85));
+  // Force the second compaction stage too; at least a few pixels are
+  // saved by the non-fixed-height ledger cells and header.
+  const rowSaved=normal[1].rowsSaved;
+  assert(rowSaved>3,'NO_LEDGER_PADDING_TO_RECLAIM');
+  const rowCompact=await run(Math.ceil(spare+normal[1].closingSaved+2));
+  assert(rowCompact.length===2&&rowCompact[1].compact&&rowCompact[1].rows&&rowCompact[1].stamp,'ROW_PADDING_SHOULD_MERGE_CLOSING');
+  const fallback=await run(Math.ceil(spare+normal[1].closingSaved+rowSaved+25));
   assert(fallback.length===3&&!fallback[1].compact&&fallback[2].stamp,'GENUINE_OVERFLOW_MUST_GET_NEW_PAGE');
-  results.push({kind,orientation,normal,compact,fallback});
+  results.push({kind,orientation,normal,compact,rowCompact,fallback});
  }
  return results;
 };
