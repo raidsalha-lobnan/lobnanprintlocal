@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import {telegramDriveStatusMessage} from './telegram-drive-admin.mjs';
 import {getTelegramChatControlCenter,telegramChatDashboardText,telegramChatAlertsText,telegramChatDashboardButtons,telegramChatAlertsButtons} from './telegram-chat-control-center.mjs';
-import {TELEGRAM_DRIVE_ADMIN_URL,TELEGRAM_REPORT_COMMANDS,telegramMainInlineMenu,telegramReportsText,isTelegramReportsMessage,isTelegramVoucherMessage,TELEGRAM_VOUCHERS_URL,TELEGRAM_LAUNCHER_URL,TELEGRAM_LAUNCHER_REVISION,telegramReportsInlineMenu,telegramPersistentMainMenuKeyboard,telegramMenuText,isTelegramMenuMessage,isTelegramStartMessage,isTelegramMainMenuCallback,isTelegramQuickInvoiceMessage,isTelegramDashboardMessage,isTelegramAlertsMessage,telegramQuickInvoiceUrl} from './telegram-bot-menu.mjs';
+import {TELEGRAM_DRIVE_ADMIN_URL,TELEGRAM_REPORT_COMMANDS,telegramMainInlineMenu,telegramReportsText,isTelegramReportsMessage,isTelegramVoucherMessage,TELEGRAM_VOUCHERS_URL,TELEGRAM_LAUNCHER_URL,TELEGRAM_LAUNCHER_REVISION,telegramReportsInlineMenu,telegramPersistentMainMenuKeyboard,telegramMenuText,isTelegramMenuMessage,isTelegramStartMessage,isTelegramMainMenuCallback,isTelegramQuickInvoiceMessage,isTelegramDashboardMessage,isTelegramAlertsMessage,telegramQuickInvoiceUrl,telegramCloudMenuButton} from './telegram-bot-menu.mjs';
+
+import {TELEGRAM_CLOUD_WEBHOOK_URL,TELEGRAM_CLOUD_SECRET_HEADER,validCloudSecret,privateTelegramUpdate} from './telegram-cloud-webhook.mjs';
 
 // A single server-side poller handles public Telegram /start and /stop even
 // when no sales dashboard is open. Interactive report commands are queued for
@@ -20,6 +22,7 @@ export class TelegramHub {
   this.botMenuConfiguredToken=null;
   this.botMenuAttemptedToken=null;
   this.botMenuNextCheck=0;
+  this.cloudWebhookToken=null;this.cloudWebhookNextCheck=0;this.cloudWebhookActive=false;
  }
  async configuration(){
   const r=await this.pool.query(
@@ -52,8 +55,8 @@ export class TelegramHub {
   });
  }
  async sendMainMenu(token,chatId,{persistent=false}={}){
-  // Telegram commands are the only four-option menu. Clear previously installed reply keyboards.
-  if(persistent)await this.sendReply(token,chatId,'استخدم زر المنيو بجانب خانة الكتابة.',telegramPersistentMainMenuKeyboard());
+  // Clear previously installed reply keyboards; the permanent Web App button is independent of polling.
+  if(persistent)await this.sendReply(token,chatId,'استخدم زر القائمة الرئيسية بجانب خانة الكتابة لفتح التطبيق مباشرة.',telegramPersistentMainMenuKeyboard());
   return this.sendReply(token,chatId,telegramMenuText,telegramMainInlineMenu(),true);
  }
  async sendChatPanel(token,chatId,messageId,text,markup){
@@ -80,15 +83,55 @@ export class TelegramHub {
    await this.callBotApi(token,'setMyCommands',{
     commands:TELEGRAM_REPORT_COMMANDS,scope:{type:'default'}
    });
-   // The native Telegram Menu must show chat commands, NOT launch a Web App.
-   // /menu returns a native inline-keyboard panel inside the conversation.
-   await this.callBotApi(token,'setChatMenuButton',{menu_button:{type:'commands'}});
+   // Stored by Telegram itself; no running local poller is required to launch.
+   await this.callBotApi(token,'setChatMenuButton',{menu_button:telegramCloudMenuButton()});
    this.botMenuConfiguredToken=token;
    this.botMenuNextCheck=Date.now()+6*60*60*1000;
   }catch(error){
    this.botMenuNextCheck=Date.now()+60000;
    throw error;
   }
+ }
+ // Never switch from polling until the deployed cloud endpoint proves
+ // possession of the same operator-configured secret. No token is uploaded.
+ async configureCloudWebhook(token,secret=process.env.TELEGRAM_WEBHOOK_SECRET){
+  if(!validCloudSecret(secret))return false;
+  if(this.cloudWebhookToken!==token){
+   this.cloudWebhookToken=token;this.cloudWebhookNextCheck=0;this.cloudWebhookActive=false;
+  }
+  if(Date.now()<this.cloudWebhookNextCheck)return this.cloudWebhookActive;
+  this.cloudWebhookNextCheck=Date.now()+60000;
+  try{
+   const response=await this.fetch(TELEGRAM_CLOUD_WEBHOOK_URL,{
+    method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),
+    headers:{'content-type':'application/json',[TELEGRAM_CLOUD_SECRET_HEADER]:secret},
+    body:JSON.stringify({probe:'telegram-cloud-v1'})
+   });
+   const proof=response.ok?await response.json():null;
+   if(proof?.ok!==true||proof.transport!=='telegram-cloud-v1')return this.cloudWebhookActive;
+   const result=await this.callBotApi(token,'setWebhook',{
+    url:TELEGRAM_CLOUD_WEBHOOK_URL,secret_token:secret,max_connections:1,
+    allowed_updates:['message','callback_query'],drop_pending_updates:false
+   });
+   if(result!==true)throw Error('TELEGRAM_WEBHOOK_NOT_CONFIRMED');
+   this.cloudWebhookActive=true;
+   this.cloudWebhookNextCheck=Date.now()+6*60*60*1000;
+   console.info('TELEGRAM_CLOUD_WEBHOOK_CONFIRMED');
+  }catch{
+   // Do not delete a live webhook or discard queued Telegram updates on a
+   // temporary probe failure. Initial unconfigured installs keep polling.
+   console.warn('Telegram cloud webhook setup not confirmed; will retry');
+  }
+  return this.cloudWebhookActive;
+ }
+ async ingestCloudUpdate(update){
+  if(!privateTelegramUpdate(update))return false;
+  const config=await this.configuration();
+  if(!config?.enabled||!config.botToken)return false;
+  const token=String(config.botToken),botId=token.split(':')[0];
+  if(!/^\d+$/.test(botId))return false;
+  await this.ingest(update,botId,token);
+  return true;
  }
  async navigateFromLauncher(telegramId,action){
   if(!/^\d{1,20}$/.test(String(telegramId))||!['main','reports'].includes(action))throw Error('TELEGRAM_MENU_INVALID');
@@ -285,6 +328,7 @@ export class TelegramHub {
    // long-poll start immediately, rather than waiting for two Bot API calls.
    void this.configureTelegramMenu(token).catch(error=>
     console.warn('telegram bot menu setup retry scheduled',String(error?.message||error).slice(0,90)));
+   if(await this.configureCloudWebhook(token)){this.nextPoll=Date.now()+60000;return 0;}
    const saved=await this.pool.query(
     'SELECT last_update_id FROM sync_telegram_bot_offsets WHERE workspace=$1 AND bot_id=$2',
     [this.workspace,botId]);

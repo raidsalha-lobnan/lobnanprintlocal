@@ -31,6 +31,7 @@ $secure=ConvertTo-SecureString -String $encryptedText
 $credential=New-Object System.Management.Automation.PSCredential('lobnan_pg_admin',$secure)
 $pwd=$credential.GetNetworkCredential().Password
 $driveWebCredentialsLoaded=$false
+$telegramCloudSecretLoaded=$false
 try{
   $env:DATABASE_URL='postgres://lobnan_pg_admin:'+([Uri]::EscapeDataString($pwd))+'@127.0.0.1:5432/lobnan_main'
   $env:SYNC_WORKSPACE='lobnan_main'
@@ -115,6 +116,19 @@ try{
     $driveWebCredentialsLoaded=$true
     $webOAuth=$null
   }
+  # Optional cloud command webhook: DPAPI file is readable only by this
+  # Windows user on this machine. Do not print it or pass it on the CLI.
+  $telegramSecretPath=Join-Path $pgRoot 'private\telegram-webhook-secret.dpapi'
+  if(Test-Path -LiteralPath $telegramSecretPath -PathType Leaf){
+    $encrypted=(Get-Content -LiteralPath $telegramSecretPath -Raw).Trim()
+    $credential=New-Object System.Management.Automation.PSCredential('telegram-webhook',(ConvertTo-SecureString -String $encrypted))
+    $secret=$credential.GetNetworkCredential().Password
+    if($secret -notmatch '^[A-Za-z0-9_-]{32,256}$'){throw 'Invalid Telegram webhook secret configuration'}
+    $env:TELEGRAM_WEBHOOK_SECRET=$secret
+    $telegramCloudSecretLoaded=$true
+    $secret=$null
+    $credential=$null
+  }
   $stdout=Join-Path $logdir 'sync-api.stdout.log'
   $stderr=Join-Path $logdir 'sync-api.stderr.log'
   $process=Start-Process -FilePath 'node.exe' -ArgumentList @('"' + $server + '"') -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
@@ -129,6 +143,7 @@ try{
   }
 }finally{
   $pwd=$null
+  if($telegramCloudSecretLoaded){Remove-Item Env:TELEGRAM_WEBHOOK_SECRET -ErrorAction SilentlyContinue}
   if($driveWebCredentialsLoaded){
     foreach($key in @('GOOGLE_OAUTH_CLIENT_ID','GOOGLE_OAUTH_CLIENT_SECRET',
         'GOOGLE_OAUTH_REDIRECT_URI','LOBNAN_RCLONE_WEB_OAUTH_ENABLED')){

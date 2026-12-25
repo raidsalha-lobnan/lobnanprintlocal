@@ -28,6 +28,7 @@ import {renderPrintSurfacePdf} from './print-surface-pdf.mjs';
 import {decodePdfSnapshot} from './pdf-snapshot-transport.mjs';
 import {TelegramDelivery} from './telegram-delivery.mjs';
 import {TelegramHub} from './telegram-hub.mjs';
+import {TELEGRAM_CLOUD_RELAY_PATH,TELEGRAM_CLOUD_SECRET_HEADER,matchesCloudSecret} from './telegram-cloud-webhook.mjs';
 import {telegramDriveAdminIdentity} from './telegram-drive-admin.mjs';
 import {TelegramMiniPos} from './telegram-mini-pos.mjs';
 import {getMiniControlCenter} from './telegram-mini-control-center.mjs';
@@ -353,7 +354,18 @@ const srv=http.createServer(async(req,res)=>{
         if(ping.rows?.[0]?.ready===1)database='connected';
       }catch(error){console.warn('SYNC_HEALTH_DATABASE_UNAVAILABLE',String(error));}
       return json(res,200,{ok:true,workspace,database,authMode:STRICT_AUTH?'users':'legacy',
+        telegramTransport:telegramHub.cloudWebhookActive?'cloud-webhook-configured':'polling',
         features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,documentRecoveryV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,pushChunksV2:true,gzipPushV1:GZIP_PUSH_ENABLED,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true}},cors);
+    }
+    if(STRICT_AUTH&&req.method==='POST'&&url.pathname===TELEGRAM_CLOUD_RELAY_PATH){
+      // A dedicated bot-update capability, never reusable as accounting auth.
+      if(!matchesCloudSecret(req.headers[TELEGRAM_CLOUD_SECRET_HEADER],process.env.TELEGRAM_WEBHOOK_SECRET))
+        return json(res,403,{ok:false,code:'TELEGRAM_CLOUD_AUTH_REQUIRED'},cors);
+      const update=await parseBody(req,65536);
+      if(update?.probe==='telegram-cloud-v1')return json(res,200,{ok:true,transport:'telegram-cloud-v1',probe:true},cors);
+      if(!await telegramHub.ingestCloudUpdate(update))
+        return json(res,503,{ok:false,code:'TELEGRAM_CLOUD_NOT_READY'},cors);
+      return json(res,200,{ok:true,updateId:update.update_id,transport:'telegram-cloud-v1'},cors);
     }
     const bearer=(req.headers.authorization||'').replace(/^Bearer /i,'');
     if(barcodeDeviceRequest){
