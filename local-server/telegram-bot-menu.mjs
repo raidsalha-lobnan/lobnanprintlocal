@@ -5,7 +5,8 @@ export const TELEGRAM_INVOICE_URL=TELEGRAM_MINI_POS_URL+'?mode=invoice';
 export const TELEGRAM_MAIN_MENU_LABEL = '📋 القائمة الرئيسية';
 export const TELEGRAM_PROGRAM_URL='https://lobnanprintlocal.vercel.app/?telegram=home';
 export const TELEGRAM_LAUNCHER_URL=TELEGRAM_MINI_POS_URL+'?mode=menu';
-export const TELEGRAM_LAUNCHER_REVISION='telegram-launcher-v1';
+export const TELEGRAM_LAUNCHER_REVISION='telegram-launcher-v2';
+export const telegramCloudMenuButton=()=>({type:'web_app',text:'القائمة الرئيسية',web_app:{url:TELEGRAM_LAUNCHER_URL}});
 export const TELEGRAM_VOUCHERS_URL='https://lobnanprintlocal.vercel.app/telegram-pos?mode=voucher';
 export const TELEGRAM_DRIVE_ADMIN_URL='https://lobnanprintlocal.vercel.app/?open=settings_backup';
 
@@ -64,7 +65,7 @@ export function telegramReportsInlineMenu(){
 // Remove the old reply keyboard from previously registered chats.
 export function telegramPersistentMainMenuKeyboard(){return {remove_keyboard:true};}
 
-export const telegramMenuText='القائمة الرئيسية — جميع الخيارات هنا في محادثة البوت. تفتح شاشة الإدخال فقط عند اختيار الفواتير أو السندات.';
+export const telegramMenuText='القائمة الرئيسية — يمكنك فتح الفواتير والسندات من الزر الدائم بجانب خانة الكتابة، حتى عند توقف السيرفر بعد تحميل بياناتك مسبقًا.';
 export const telegramReportsText='اختر الكشف أو التقرير المطلوب:';
 export function isTelegramDashboardMessage(text){
  const value=String(text||'').trim();

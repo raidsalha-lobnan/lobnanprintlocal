@@ -53,7 +53,7 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
  <div class="brand"><span class="logo">ل</span><div><strong>كاشير تلجرام</strong><small>مطبعة ومكتبة لبنان</small></div></div>
  <div style="display:flex;align-items:center;gap:6px">
   <button id="miniHomeButton" type="button" class="secondary hidden" style="min-height:31px;padding:4px 8px;font-size:12px" aria-label="الرجوع إلى الرئيسية داخل تلجرام">⌂ الرئيسية</button>
-  <span id="userBadge" class="small-badge">🔒 مستخدم معتمد</span>
+  <span id="userBadge" class="small-badge">جاري التحقق</span>
  </div>
 </header>
 <main>
@@ -63,7 +63,7 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
 </div>
 <div id="queueList" class="panel hidden" style="padding:5px;margin:0 0 5px;font-size:12px"><strong>عمليات محفوظة محليًا</strong><div id="queueRows"></div><button id="queueHide" type="button" class="secondary" style="min-height:26px;padding:2px 6px">إخفاء</button></div>
 
-<section id="launcherPanel" data-telegram-launcher="telegram-launcher-v1" class="panel hidden" style="padding:10px">
+<section id="launcherPanel" data-telegram-launcher="telegram-launcher-v2" class="panel hidden" style="padding:10px">
  <h2 style="margin-bottom:8px">مركز إدارة لبنان — داخل تلجرام</h2>
  <div class="mini-hub-actions">
   <button type="button" class="primary" data-launch="invoice">🧾 الفواتير والكاشير</button>
@@ -81,7 +81,7 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
   </select>
   <button type="button" id="miniDashboardRefresh" class="secondary" aria-label="تحديث لوحة المتابعة">↻ تحديث</button>
  </div>
- <p id="miniDashboardState" class="mini-hub-state" role="status">اضغط تحديث لقراءة الأرقام المعتمدة من PostgreSQL.</p>
+ <p id="miniDashboardState" class="mini-hub-state" role="status">يمكن فتح الفواتير والسندات دون اتصال بالسيرفر بعد تحميل بياناتها مرة واحدة. قراءة الأرقام المعتمدة تتطلب الاتصال.</p>
  <div id="miniDashboardOverview" class="mini-hub-section" aria-label="ملخص الإدارة">
   <div id="miniDashboardNumbers" class="mini-hub-summary"></div>
   <div id="miniDashboardTopAlerts" class="mini-hub-alerts"></div>
@@ -102,12 +102,12 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
 </section>
 <section id="notTelegram" class="panel hidden">
  <h2>افتح الكاشير من البوت</h2>
- <p>للحفاظ على صلاحيات المستخدم، يجب فتح هذه الصفحة من زر «➕ فاتورة جديدة» داخل بوت تلجرام، وليس من رابط خارجي.</p>
+ <p>للحفاظ على صلاحيات المستخدم، يجب فتح هذه الصفحة من زر «القائمة الرئيسية» أو الفواتير والسندات داخل بوت تلجرام، وليس من رابط خارجي.</p>
 </section>
 
 <section id="sessionExpired" class="panel hidden">
  <h2>انتهت جلسة فتح الكاشير، ولم ينتهِ ربط الحساب</h2>
- <p>أغلق هذه الصفحة وافتح الكاشير مرة أخرى من محادثة تلجرام عبر الأمر /invoice. لن تحتاج إلى رمز ربط جديد. يعمل البوت خارج أوقات الدوام ما دام الخادم واتصال الإنترنت يعملان.</p>
+ <p>أغلق هذه الصفحة وافتح الكاشير مرة أخرى من محادثة تلجرام عبر زر القائمة الرئيسية الدائم. لن تحتاج إلى رمز ربط جديد. يمكن فتح الإدخال ببيانات محلية صالحة عند توقف السيرفر، مع بقاء الترحيل معلقًا.</p>
  <button type="button" id="sessionClose" class="secondary">إغلاق الكاشير وإعادة فتحه من البوت</button>
 </section>
 
@@ -311,10 +311,10 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
 </section>
 </main>
 <script src="/telegram-outbox.js?v=4"></script>
-<script src="/telegram-offline.js?v=3"></script>
+<script src="/telegram-offline.js?v=4"></script>
 <script src="/vendor/html5-qrcode-2.3.8.min.js"></script>
 <script src="/telegram-barcode.js?v=2"></script>
 <script src="/active-server-config.js"></script>
-<script src="/telegram-pos.js?v=telegram-direct-entry-v1"></script>
+<script src="/telegram-pos.js?v=telegram-offline-entry-v2"></script>
 </body>
 </html>

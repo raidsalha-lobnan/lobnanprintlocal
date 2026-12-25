@@ -12,7 +12,9 @@ on:
       - 'tests/browser-customer-display-routing.test.ts'
       - 'scripts/verify-browser-customer-display-route.mjs'
       - 'local-server/**'
-      - 'tests/telegram-outbox.test.mjs'
+      - 'tests/telegram-*.test.mjs'
+      - 'api/**'
+      - 'scripts/verify-telegram-offline-entry.mjs'
       - 'package.json'
       - 'package-lock.json'
       - 'vite.config.ts'
@@ -41,7 +43,7 @@ jobs:
           node --check local-server/telegram-mini-pos.mjs
           node --check local-server/telegram-mini-vouchers.mjs
           node --check local-server/server.mjs
-          node --test tests/telegram-outbox.test.mjs
+          node --test tests/telegram-outbox.test.mjs tests/telegram-offline.test.mjs tests/telegram-cloud-webhook.test.mjs
       - name: Verify bounded receipt amendment context and server permissions
         run: node --test local-server/tests/receipt-amendment-context.test.mjs
       - name: Check TypeScript and accounting regression tests
@@ -52,6 +54,10 @@ jobs:
           VITE_SYNC_BACKEND: local-postgres
       - name: Verify isolated browser customer page is a real route, not the accounting app
         run: node scripts/verify-browser-customer-display-route.mjs
+      - name: Verify real Telegram offline entry, durable restart and reconnect
+        env:
+          CHROME_PATH: google-chrome
+        run: node scripts/verify-telegram-offline-entry.mjs
       - name: Verify physical financial statement closing fit
         env:
           CHROME_PATH: google-chrome

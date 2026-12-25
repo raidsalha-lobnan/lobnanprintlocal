@@ -1,4 +1,5 @@
 import serverLocation from '../config/serverLocation.cjs';
+import {TELEGRAM_CLOUD_SECRET_HEADER,matchesCloudSecret,validCloudSecret,routeCloudTelegramUpdate,probeCloudRelay} from '../local-server/telegram-cloud-webhook.mjs';
 
 // Vercel hosts the static application only. PostgreSQL stays on the owner's server.
 // Google consent can return via Vercel because public zrok GET requests show an
@@ -67,9 +68,36 @@ export async function relayGoogleDriveCallback(req,res,{
   }
 }
 
+
+export async function telegramCloudWebhook(req,res,{
+  secret=process.env.TELEGRAM_WEBHOOK_SECRET,fetcher=fetch
+}={}){
+  if(req.method!=='POST'){res.setHeader('Allow','POST');return res.status(405).json({ok:false});}
+  if(!validCloudSecret(secret))return res.status(503).json({ok:false});
+  if(!matchesCloudSecret(req.headers?.[TELEGRAM_CLOUD_SECRET_HEADER],secret))
+    return res.status(403).json({ok:false});
+  let body;
+  try{
+    const raw=typeof req.body==='string'?req.body:JSON.stringify(req.body);
+    if(!raw||Buffer.byteLength(raw)>65536)return res.status(400).json({ok:false});
+    body=JSON.parse(raw);
+  }catch{return res.status(400).json({ok:false});}
+  // The server verifies authenticated deployment before switching off polling.
+  if(body?.probe==='telegram-cloud-v1'){
+    // Verify the entire Vercel-to-private-server path before installing a
+    // webhook; matching environment variables alone do not prove delivery.
+    const reachable=await probeCloudRelay({fetcher,origin:API_FALLBACK,secret});
+    return res.status(reachable?200:503).json({ok:reachable,transport:'telegram-cloud-v1'});
+  }
+  const result=await routeCloudTelegramUpdate(body,{fetcher,origin:API_FALLBACK,secret});
+  return res.status(200).json(result);
+}
+
 export default async function handler(req,res) {
   res.setHeader('Cache-Control','no-store');
   res.setHeader('X-Content-Type-Options','nosniff');
+
+  if(req.url?.split('?')[0]==='/api/telegram/webhook')return telegramCloudWebhook(req,res);
 
   if(req.url?.split('?')[0]===CALLBACK)
     return relayGoogleDriveCallback(req,res);

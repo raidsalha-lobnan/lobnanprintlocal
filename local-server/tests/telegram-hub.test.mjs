@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {TelegramHub} from '../telegram-hub.mjs';
+import {telegramCloudMenuButton} from '../telegram-bot-menu.mjs';
 
 function makeMockHub() {
  const queries=[],replies=[];
@@ -90,7 +91,7 @@ test('bot report commands and Telegram menu button are set once per token',async
  // The same mocked fetch is used for all Bot API methods.
  const commands=f.replies[0].commands;
  assert.deepEqual(commands.map(x=>x.command),['menu','invoice','voucher','reports','dashboard','alerts','drive']);
- assert.deepEqual(f.replies[1].menu_button,{type:'commands'});
+ assert.deepEqual(f.replies[1].menu_button,telegramCloudMenuButton());
 });
 
 test('stopping disables only the requesting chat and cancels its pending broadcasts',async()=>{
@@ -140,10 +141,10 @@ test('reports shortcut opens only the report selection and vouchers opens the or
  assert.equal(f.queries.some(x=>x.sql.includes('INSERT INTO sync_telegram_inbox')),false);
 });
 
-test('Telegram menu always opens native chat commands even when Mini App is available',async()=>{
+test('Telegram menu persists a direct Mini App launch independent of the poller',async()=>{
  const f=makeMockHub(),original=f.hub.fetch;
  f.hub.fetch=async(url,options)=>url.includes('lobnanprintlocal.vercel.app')?{ok:true,text:async()=>'<html>old cashier</html>'}:original(url,options);
- await f.hub.configureTelegramMenu('100:dummy');assert.deepEqual(f.replies[1].menu_button,{type:'commands'});
+ await f.hub.configureTelegramMenu('100:dummy');assert.deepEqual(f.replies[1].menu_button,telegramCloudMenuButton());
 });
 
 test('slash invoice and voucher open the correct Telegram Mini App entry form directly',async()=>{

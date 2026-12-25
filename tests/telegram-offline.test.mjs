@@ -41,3 +41,30 @@ test('approximate Arabic customer lookup ranks exact codes and normalized names 
  assert.equal(policy.matchParties(parties,'CUST-0003')[0].id,'b');
  assert.equal(policy.matchParties(parties,'كركدن').length,0);
 });
+
+test('verified prior device starts from cache immediately; no network promise or stale balances',async()=>{
+ const now=Date.now(),cache={savedAt:now-1000,data:{ok:true,telegramUserId:'123',appUserId:'a',
+  parties:[{id:'p',name:'عميل',balance:150,phone:'private'}],
+  suppliers:[{id:'s',balance:300,phone:'private'}],drafts:[{draftId:'server-draft'}],
+  canReceipts:true,canPayments:true,canPurchases:true},items:[{id:'i'}]};
+ let calls=0;
+ const result=await policy.startup(cache,'123',now,()=>{calls++;return new Promise(()=>{});});
+ assert.equal(calls,0);assert.equal(result.verified,false);
+ assert.equal(result.data.parties[0].balance,undefined);assert.equal(result.data.parties[0].phone,undefined);
+ assert.equal(result.data.suppliers[0].balance,undefined);
+ assert.equal(result.data.drafts.length,0);
+ assert.equal(result.data.canReceipts,true);assert.equal(result.data.canPayments,true);
+ assert.equal(result.items[0].id,'i');
+});
+
+test('uncached, expired or mismatched Telegram account must bootstrap from server',async()=>{
+ const now=Date.now(),cache={savedAt:now-policy.MAX_CACHE_AGE,data:{ok:true,telegramUserId:'123',appUserId:'a',parties:[]},items:[]};
+ for(const c of [null,cache,{...cache,savedAt:now,data:{...cache.data,telegramUserId:'456'}}]){
+  let calls=0;
+  await assert.rejects(policy.startup(c,'123',now,async()=>{calls++;throw Error('OFFLINE_CACHE_REQUIRED');}),/OFFLINE_CACHE_REQUIRED/);
+  assert.equal(calls,1);
+ }
+ await assert.rejects(policy.startup(null,'123',now,async()=>({ok:true,telegramUserId:'456',appUserId:'other',parties:[]})),/OWNER_UNVERIFIED/);
+ const first=await policy.startup(null,'123',now,async()=>({ok:true,telegramUserId:'123',appUserId:'a',parties:[]}));
+ assert.equal(first.verified,true);
+});

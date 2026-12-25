@@ -10,6 +10,19 @@
  function validCache(cache,user,now){
   return !!cache&&/^\d+$/.test(user)&&cache.data?.ok===true&&String(cache.data.telegramUserId)===user&&!!cache.data.appUserId&&Array.isArray(cache.data.parties)&&Array.isArray(cache.items)&&Number.isFinite(cache.savedAt)&&now>=cache.savedAt&&now-cache.savedAt<MAX_CACHE_AGE;
  }
+ // A previously server-verified cache can open entry UI without waiting for
+ // a network timeout. It is a local draft capability, not a posting session.
+ function safeBootstrap(data){
+  return {...data,drafts:[],parties:(data.parties||[]).map(({phone,balance,...p})=>p),
+   suppliers:(data.suppliers||[]).map(({phone,balance,...p})=>p)};
+ }
+ async function startup(cached,user,now,loadVerified){
+  if(validCache(cached,user,now))return {data:safeBootstrap(cached.data),items:cached.items,verified:false,savedAt:cached.savedAt};
+  const data=await loadVerified();
+  if(data?.ok!==true||String(data.telegramUserId)!==user||!data.appUserId||!Array.isArray(data.parties))
+   throw Error('OUTBOX_OWNER_UNVERIFIED');
+  return {data,items:[],verified:true,savedAt:now};
+ }
  function cashCustomerId(parties){return parties.find(p=>p.code==='CUST-0001')?.id||'';}
  function searchCatalog(items,query){const q=String(query||'').trim().toLowerCase();return q?items.filter(x=>[x.name,x.code,x.barcode,x.id].some(v=>String(v||'').toLowerCase().includes(q))).slice(0,35):[];}
  function selectCustomerText(input){if(input&&typeof input.select==='function')input.select();}
@@ -34,6 +47,6 @@
    return {p,index,score};
   }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.index-b.index).slice(0,limit).map(x=>x.p);
  }
- const api={isUnavailable,validCache,cashCustomerId,searchCatalog,selectCustomerText,matchParties,MAX_CACHE_AGE};
+ const api={isUnavailable,validCache,safeBootstrap,startup,cashCustomerId,searchCatalog,selectCustomerText,matchParties,MAX_CACHE_AGE};
  if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.TelegramOffline=api;
 })(typeof window!=='undefined'?window:globalThis);
