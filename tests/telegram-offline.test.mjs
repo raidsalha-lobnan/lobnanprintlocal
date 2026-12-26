@@ -68,3 +68,16 @@ test('uncached, expired or mismatched Telegram account must bootstrap from serve
  const first=await policy.startup(null,'123',now,async()=>({ok:true,telegramUserId:'123',appUserId:'a',parties:[]}));
  assert.equal(first.verified,true);
 });
+
+
+test('Telegram offline and verified results use natural SKU before limit without changing queued objects',()=>{
+ const items=[{id:'44',code:'PRI-44',name:'item'},{id:'10',code:'PRI-10',name:'item'},
+  {id:'2',code:'PRI-2',name:'item'},{id:'1',code:'PRI-1',name:'item'}];
+ const before=JSON.stringify(items);
+ assert.deepEqual(Array.from(policy.searchCatalog(items,'PRI'),x=>x.id),['1','2','10','44']);
+ assert.deepEqual(Array.from(policy.orderCatalogMatches(items,'PRI'),x=>x.id),['1','2','10','44']);
+ assert.equal(policy.searchCatalog(items,'PRI-44')[0],items[0]);
+ const many=Array.from({length:80},(_,i)=>({id:String(80-i),code:'PRI-'+String(80-i),name:'item'}));
+ assert.deepEqual(Array.from(policy.searchCatalog(many,'PRI'),x=>x.id),Array.from({length:35},(_,i)=>String(i+1)));
+ assert.equal(JSON.stringify(items),before);
+});

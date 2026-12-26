@@ -1,3 +1,4 @@
+import {searchCashierItems} from '../utils/cashierItemSearch';
 import {flowMargins} from '../utils/printMargins';
 import {documentPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import {invoicePdfFilename} from '../utils/reportPdfEngine';
@@ -610,7 +611,7 @@ export const SpecialInvoiceView: React.FC<SpecialInvoiceViewProps> = ({ onClose 
                 </thead>
                 <tbody>
                   {items.map((item, idx) => {
-                    const itemResults = inventory.filter(i => i.name.includes(item.name) && item.name.trim() !== '');
+                    const itemResults = item.name.trim() ? searchCashierItems(inventory,item.name) : [];
                     return (
                       <tr key={`spec-item-${item.id || idx}-${idx}`} className="group">
                         <td className="py-1 border-b border-l border-[#1f375b] font-bold text-sm bg-slate-50/50">{idx + 1}</td>

@@ -16,7 +16,8 @@ import {
 } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
 import { comparePartiesByCode, sortPartiesByCode } from '../../utils/partyUtils';
-import type { Employee } from '../../types';
+import {compareInventoryByCode,sortInventoryForDisplay} from '../../utils/inventoryDisplayOrder';
+import type { Employee, InventoryItem } from '../../types';
 
 export interface ComboboxOption {
   id: string;
@@ -27,6 +28,8 @@ export interface ComboboxOption {
   /** Visible but deliberately not selectable (e.g. protected cash party). */
   disabled?: boolean;
   extraSearchCorpus?: string;
+  catalogName?: string;
+  catalogIdentifiers?: string[];
   raw?: any;
 }
 
@@ -99,7 +102,7 @@ function HighlightMatch({ text, query }: { text: string; query: string }) {
 }
 
 export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
-  items,
+  items: inputItems,
   selectedId,
   value,
   onSelect,
@@ -121,9 +124,22 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
   id,
   ariaLabel
 }) => {
-  const { addParty, addInventoryItem, addEmployee, employees, refreshEmployeeDirectory } = useAccounting();
+  const { addParty, addInventoryItem, addEmployee, employees, inventory, refreshEmployeeDirectory } = useAccounting();
 
   const [isOpen, setIsOpen] = useState(false);
+  // Legacy searchable native options often carry only IDs and display labels.
+  // Recover SKU by immutable catalog ID; do not parse labels or alter selections.
+  const items = useMemo(() => {
+    if(entityType!=='item'||!isOpen)return inputItems;
+    const byId=new Map<string,InventoryItem>(inventory.map(item=>[item.id,item] as const));
+    return inputItems.map(option=>{
+      const stock=byId.get(option.id);
+      return stock?{...option,code:stock.code,catalogName:stock.name,catalogIdentifiers:[stock.code,stock.barcode,
+        ...(stock.additionalBarcodes||[]),...(stock.legacyCodes||[]),...(stock.barcodeEntries||[]).map(x=>x?.barcode||'')].filter(Boolean),extraSearchCorpus:[option.extraSearchCorpus,stock.name,
+        stock.barcode,...(stock.additionalBarcodes||[]),...(stock.legacyCodes||[]),
+        ...(stock.barcodeEntries||[]).flatMap(x=>[x?.barcode,x?.label])].filter(Boolean).join(' ')}:option;
+    });
+  },[inputItems,inventory,entityType,isOpen]);
   const [showAllResults, setShowAllResults] = useState(false);
   const [inputText, setInputText] = useState(value || '');
   const [highlightedIndex, setHighlightedIndex] = useState<number>(-1);
@@ -201,7 +217,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
   // Rebuild normalized text only when a visible lookup needs a new directory.
   const needsSearch=isOpen && !!inputText.trim() && (!showAllResults || allowQuickAdd);
   const directory=useMemo(()=>needsSearch?items.map(item=>{
-    const nameNorm=normalizeText(item.name||'');
+    const nameNorm=normalizeText(item.catalogName||item.name||'');
     const codeNorm=normalizeText(item.code||'');
     const subNorm=normalizeText(item.subText||'');
     const extraNorm=normalizeText(item.extraSearchCorpus||'');
@@ -213,7 +229,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
     const rawQuery = showAllResults ? '' : inputText.trim();
     if (!rawQuery) {
       const options=entityType === 'customer' || entityType === 'supplier' || entityType === 'party'
-        ? sortPartiesByCode(items) : items;
+        ? sortPartiesByCode(items) : entityType === 'item' ? sortInventoryForDisplay(items) : items;
       // Showing a selected supplier must not silently hide everyone else.
       // Search remains available for very large directories.
       return showAllOnOpen && showAllResults ? options : options.slice(0, 40);
@@ -228,6 +244,12 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
         const matchesAll = tokens.every(token => fullCorpus.includes(token));
         if (!matchesAll) return null;
 
+        if(entityType==='item') {
+          const exact=codeNorm===normQuery||item.catalogIdentifiers?.some(code=>normalizeText(code)===normQuery);
+          const score=exact?4:nameNorm===normQuery?3:
+            (codeNorm.startsWith(normQuery)||nameNorm.startsWith(normQuery))?2:1;
+          return {item,score};
+        }
         let score = 10;
         if (nameNorm.startsWith(normQuery)) score += 60;
         else if (nameNorm.includes(normQuery)) score += 35;
@@ -236,7 +258,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
         return { item, score };
       })
       .filter((entry): entry is { item: ComboboxOption; score: number } => entry !== null)
-      .sort((a, b) => b.score - a.score || ((entityType === 'customer' || entityType === 'supplier' || entityType === 'party') ? comparePartiesByCode(a.item, b.item) : 0))
+      .sort((a, b) => b.score - a.score || ((entityType === 'customer' || entityType === 'supplier' || entityType === 'party') ? comparePartiesByCode(a.item, b.item) : entityType === 'item' ? compareInventoryByCode(a.item,b.item) : 0))
       .map(entry => entry.item);
   }, [items, inputText, entityType, showAllResults, showAllOnOpen, isOpen, directory]);
 

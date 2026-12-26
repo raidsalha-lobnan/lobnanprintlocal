@@ -1,4 +1,5 @@
 import type {InventoryItem} from '../types';
+import {compareInventoryByCode,isInventoryDisplayOrdered} from './inventoryDisplayOrder';
 
 export function normalizeArabic(text: string): string {
   if (!text) return '';
@@ -25,30 +26,43 @@ function nameOf(item:InventoryItem){
   return normalized;
 }
 
-export function searchCashierItems(inventory:readonly InventoryItem[],value:string){
-  if(!inventory?.length)return [];
+/** Prioritize exact identifiers/name, then prefix, then partial matches by SKU. */
+export function searchCashierItems(inventory:readonly InventoryItem[],value:string,limit=15,includeCategory=false){
+  if(!inventory?.length || limit<=0)return [];
   const query=normalizeArabic(value),raw=(value||'').trim().toLowerCase();
-  const limit=15;
-  if(!query)return inventory.slice(0,limit);
-  // Keep the first 15 under the original stable prefix/name ordering.
-  const best:{item:InventoryItem;name:string;rank:number}[]=[];
+  const ordered=isInventoryDisplayOrdered(inventory);
+  if(ordered&&!query)return inventory.slice(0,limit);
+  const buckets:InventoryItem[][]=[[],[],[],[]];
+  const best:{item:InventoryItem;rank:number}[]=[];
+  const compare=(a:typeof best[number],b:typeof best[number])=>a.rank-b.rank||compareInventoryByCode(a.item,b.item);
   for(const item of inventory){
     if(!item)continue;
-    const name=nameOf(item);
-    if(!name.includes(query)&&!(item.code||'').toLowerCase().includes(raw)&&
-       !(item.barcode||'').toLowerCase().includes(raw)&&
-       !item.additionalBarcodes?.some(b=>b&&b.toLowerCase().includes(raw))&&
-       !item.barcodeEntries?.some(b=>b.barcode?.toLowerCase().includes(raw)||b.label?.toLowerCase().includes(raw)))continue;
-    const rank=name.startsWith(query)?0:1;
-    let i=best.length;
-    while(i>0){
-      const previous=best[i-1];
-      if(previous.rank<rank||(previous.rank===rank&&previous.name.localeCompare(name)<=0))break;
-      i--;
+    let rank=0;
+    if(query){
+      const name=nameOf(item);
+      const code=(item.code||'').toLowerCase(), barcode=(item.barcode||'').toLowerCase();
+      const identifiers=[code,barcode,...(item.legacyCodes||[]).map(x=>(x||'').toLowerCase()),
+        ...(item.additionalBarcodes||[]).map(x=>(x||'').toLowerCase()),
+        ...(item.barcodeEntries||[]).map(x=>(x?.barcode||'').toLowerCase())];
+      if(identifiers.some(x=>x===raw))rank=0;
+      else if(name===query)rank=1;
+      else if(identifiers.some(x=>x.startsWith(raw))||name.startsWith(query))rank=2;
+      else if(name.includes(query)||identifiers.some(x=>x.includes(raw))||
+        item.barcodeEntries?.some(x=>(x?.label||'').toLowerCase().includes(raw))||
+        (includeCategory&&normalizeArabic(item.category||'').includes(query)))rank=3;
+      else continue;
     }
+    if(ordered){if(buckets[rank].length<limit)buckets[rank].push(item);continue;}
+    const entry={item,rank};
+    // The cashier keeps a bounded ordered top-K; the full directory sorts once.
+    if(limit>100){best.push(entry);continue;}
+    let i=best.length;
+    while(i>0&&compare(best[i-1],entry)>0)i--;
     if(i>=limit)continue;
-    best.splice(i,0,{item,name,rank});
+    best.splice(i,0,entry);
     if(best.length>limit)best.pop();
   }
-  return best.map(entry=>entry.item);
+  if(ordered)return buckets.flat().slice(0,limit);
+  if(limit>100)best.sort(compare);
+  return best.slice(0,limit).map(entry=>entry.item);
 }

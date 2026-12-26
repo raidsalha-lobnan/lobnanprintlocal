@@ -1,3 +1,4 @@
+import {searchCashierItems} from '../utils/cashierItemSearch';
 import {flowMargins} from '../utils/printMargins';
 import {documentPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import {invoicePdfFilename} from '../utils/reportPdfEngine';
@@ -452,7 +453,7 @@ export const ManualInvoiceView: React.FC = () => {
                     />
                     {/* Dropdown */}
                     {activeItemIndex === idx && (() => {
-                      const itemResults = inventory.filter(i => i.name.includes(item.name) && item.name.trim() !== '');
+                      const itemResults = item.name.trim() ? searchCashierItems(inventory,item.name) : [];
                       if (itemResults.length > 0) {
                         return (
                           <div className="absolute top-full right-0 w-full mt-1 bg-white border border-slate-200 rounded shadow-lg z-50 max-h-48 overflow-y-auto no-print text-right">

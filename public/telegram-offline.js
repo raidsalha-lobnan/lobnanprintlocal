@@ -24,7 +24,26 @@
   return {data,items:[],verified:true,savedAt:now};
  }
  function cashCustomerId(parties){return parties.find(p=>p.code==='CUST-0001')?.id||'';}
- function searchCatalog(items,query){const q=String(query||'').trim().toLowerCase();return q?items.filter(x=>[x.name,x.code,x.barcode,x.id].some(v=>String(v||'').toLowerCase().includes(q))).slice(0,35):[];}
+ // The same SKU display policy for server results and verified offline cache.
+ const skuCompare=new Intl.Collator('en',{numeric:true,sensitivity:'base'}).compare;
+ function catalogRank(item,q){
+  const code=String(item.code||'').trim().toLowerCase(),barcode=String(item.barcode||'').toLowerCase(),name=String(item.name||'').toLowerCase(),id=String(item.id||'').toLowerCase();
+  if(code===q||barcode===q||id===q)return 0;
+  if(name===q)return 1;
+  if(code.startsWith(q)||barcode.startsWith(q)||name.startsWith(q))return 2;
+  return 3;
+ }
+ function orderCatalogMatches(items,query){
+  const q=String(query||'').trim().toLowerCase();
+  return items.map(item=>({item,rank:q?catalogRank(item,q):0})).sort((a,b)=>{
+   const ac=String(a.item.code||'').trim(),bc=String(b.item.code||'').trim();
+   return a.rank-b.rank||Number(!ac)-Number(!bc)||skuCompare(ac,bc)||skuCompare(String(a.item.name||''),String(b.item.name||''))||skuCompare(String(a.item.id||''),String(b.item.id||''));
+  }).map(row=>row.item);
+ }
+ function searchCatalog(items,query){
+  const q=String(query||'').trim().toLowerCase();
+  return q?orderCatalogMatches(items.filter(x=>[x.name,x.code,x.barcode,x.id].some(v=>String(v||'').toLowerCase().includes(q))),q).slice(0,35):[];
+ }
  function selectCustomerText(input){if(input&&typeof input.select==='function')input.select();}
  // Arabic spelling variants, word fragments and small typos; exact codes rank first.
  const normalize=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[\u064b-\u065f\u0670\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/[ىئ]/g,'ي').replace(/ؤ/g,'و').replace(/ة/g,'ه').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
@@ -47,6 +66,6 @@
    return {p,index,score};
   }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.index-b.index).slice(0,limit).map(x=>x.p);
  }
- const api={isUnavailable,validCache,safeBootstrap,startup,cashCustomerId,searchCatalog,selectCustomerText,matchParties,MAX_CACHE_AGE};
+ const api={isUnavailable,validCache,safeBootstrap,startup,cashCustomerId,searchCatalog,orderCatalogMatches,selectCustomerText,matchParties,MAX_CACHE_AGE};
  if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.TelegramOffline=api;
 })(typeof window!=='undefined'?window:globalThis);

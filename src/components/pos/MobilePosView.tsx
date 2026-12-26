@@ -1,3 +1,4 @@
+import {searchCashierItems} from '../../utils/cashierItemSearch';
 import {invoiceCustomerLabel} from '../../utils/customerDisplayName';
 import {consumeCashierRequest} from '../../utils/cashierNavigation';
 import {isCashSupplier} from '../../utils/cashSupplier';
@@ -510,15 +511,8 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
   }, [inventory]);
 
   // Filtered inventory suggestions when typing
-  const filteredItems = useMemo(() => {
-    const q = searchBarcodeQuery.toLowerCase().trim();
-    if (!q) return [];
-    return inventory.filter(i =>
-      i.name.toLowerCase().includes(q) ||
-      (i.code && i.code.toLowerCase().includes(q)) ||
-      (i.barcode && i.barcode.toLowerCase().includes(q))
-    ).slice(0, 15);
-  }, [inventory, searchBarcodeQuery]);
+  const filteredItems = useMemo(() => searchBarcodeQuery.trim()
+    ? searchCashierItems(inventory, searchBarcodeQuery) : [], [inventory, searchBarcodeQuery]);
 
   // Direct Add Item via Barcode or Search
   const handleDirectAdd = (targetItem?: InventoryItem, scannedBarcode?: string) => {

@@ -17,7 +17,6 @@ import { ItemUnitSelector } from './ItemUnitSelector';
 import { posSound } from '../utils/audio';
 import { useHardwareBarcodeScanner } from '../utils/useBarcodeScanner';
 import { isCashCustomerParty } from '../utils/partyUtils';
-import { sortInventoryForDisplay } from '../utils/inventoryDisplayOrder';
 import { approvedCatalogCategories, approvedCatalogCounts } from '../utils/approvedCatalogOptions';
 import {
   generateSequentialSku,
@@ -380,7 +379,7 @@ export const InventoryView: React.FC = () => {
   );
 
   const filteredItems = useMemo(() => {
-    return sortInventoryForDisplay(inventory.filter(it => {
+    return inventory.filter(it => {
       const matchCat = categoryFilter === 'all' || it.category === categoryFilter;
       const isService = it.category === 'copy_scan' || it.category === 'services' || it.id === 'srv-delivery' || it.id === 'srv-delivery-mobile' || it.barcode === 'DELIVERY' || it.name === 'خدمة توصيل' || it.name?.trim().startsWith('توصيل');
       const isLowStock = !isService && it.stockQuantity <= it.minAlertQuantity;
@@ -406,7 +405,7 @@ export const InventoryView: React.FC = () => {
         Boolean(matchBarcode);
 
       return matchCat && matchSearch;
-    }), allCategories);
+    });
   }, [inventory, allCategories, categoryFilter, searchQuery, filterOnlyLowStock, filterOnlyFavorites, selectedWarehouseFilter]);
 
   // Render every filtered item in the compact table; scroll inside the list.

@@ -1,3 +1,4 @@
+import {searchCashierItems} from '../../utils/cashierItemSearch';
 import React, { useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { X, Search, Check, Tag } from 'lucide-react';
@@ -24,12 +25,7 @@ export const PriceEditModal: React.FC<PriceEditModalProps> = ({
 
   if (!isOpen) return null;
 
-  const filteredItems = (inventory || []).filter(it =>
-    it && (
-      (it.name && it.name.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (it.barcode && it.barcode.includes(searchTerm))
-    )
-  );
+  const filteredItems = searchCashierItems(inventory, searchTerm, Infinity);
 
   const handleSelectItem = (id: string, currentPrice: number) => {
     setSelectedItemId(id);
