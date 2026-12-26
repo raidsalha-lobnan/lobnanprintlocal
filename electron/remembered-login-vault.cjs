@@ -6,8 +6,7 @@ const valid=value=>value&&typeof value.identifier==='string'&&value.identifier.t
 function checked(value){
  if(!valid(value))throw Error('INVALID_REMEMBERED_LOGIN');
  return {identifier:value.identifier.trim(),password:value.password,
-  ...(typeof value.accountId==='string'&&value.accountId.length<=180&&value.accountId?{accountId:value.accountId}:{}),
-  ...(typeof value.displayName==='string'&&value.displayName.length<=200&&value.displayName.trim()?{displayName:value.displayName.trim()}: {})};
+  ...(typeof value.accountId==='string'&&value.accountId.length<=180&&value.accountId?{accountId:value.accountId}:{})};
 }
 /** Windows-only vault. The SQLite row is one DPAPI-encrypted document, so an
  * update cannot partially replace accounts. Old single-account rows/files
@@ -44,7 +43,7 @@ function createRememberedLoginVault({db,safeStorage,legacyFile,platform=process.
   return entries;
  }
  return {
-  list:()=>serial(async()=> (await load()).map(({identifier,displayName})=>({identifier,...(displayName?{displayName}:{})}))),
+  list:()=>serial(async()=> (await load()).map(({identifier})=>({identifier}))),
   read:(identifier)=>serial(async()=>{
    const entries=await load();
    const value=identifier===undefined?entries[0]:entries.find(entry=>normalize(entry.identifier)===normalize(identifier));

@@ -39,7 +39,7 @@ test('worker preserves pinned SQLite and encrypted remembered accounts across re
   ]);
   const list=await vault.list();
   assert.deepEqual(list.map((v:any)=>v.identifier),['CAROL','bob','Alice']);
-  assert.ok(list.every((v:any)=>!('password' in v)));
+  assert.ok(list.every((v:any)=>Object.keys(v).join(',')==='identifier'));
   assert.equal((await vault.read('ALICE')).password,'secret-alice');
   assert.equal((await vault.read('bob')).password,'secret-bob');
   assert.equal(await vault.read('missing'),null);

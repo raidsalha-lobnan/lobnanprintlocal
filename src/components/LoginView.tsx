@@ -4,7 +4,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 import { DesktopStorageStatus } from './DesktopStorageStatus';
 import { DesktopUpdateStatus } from './DesktopUpdateStatus';
 import { DesktopLoginTitleBar, isNativeWindow } from './DesktopWindowControls';
-import { AlertCircle, KeyRound, Lock, LogIn, Mail, RefreshCw, WifiOff, Trash2, UserRound } from 'lucide-react';
+import { AlertCircle, KeyRound, Lock, LogIn, Mail, RefreshCw, WifiOff, Trash2, ChevronDown } from 'lucide-react';
 import type { SystemUser } from '../types';
 import {loginLocalFirst,secureLoginEnabled,getCurrentSessionProfile,waitForLoginCheck,OfflineUnlockUnavailable} from '../services/secureAuth';
 import {
@@ -17,8 +17,8 @@ import {
 
 type Props = { onLocalLogin?: (id: string) => void };
 
-type RememberedLogin = { identifier: string; password: string; accountId?: string; displayName?: string };
-type RememberedAccount = Pick<RememberedLogin,'identifier'|'displayName'>;
+type RememberedLogin = { identifier: string; password: string; accountId?: string };
+type RememberedAccount = Pick<RememberedLogin,'identifier'>;
 type DesktopCredentialBridge = {
   isElectron?: boolean;
   rememberLogin?: (value: RememberedLogin) => Promise<boolean>;
@@ -34,7 +34,7 @@ async function rememberCredentials(identifier: string, password: string,user?:Sy
   const desktop = desktopCredentials();
   if (desktop?.isElectron) {
     if (!desktop.rememberLogin) throw Error('DESKTOP_CREDENTIAL_BRIDGE_UNAVAILABLE');
-    if(await desktop.rememberLogin({identifier,password,accountId:user?.id,displayName:user?.fullName})!==true)throw Error('DESKTOP_CREDENTIAL_WRITE_FAILED');
+    if(await desktop.rememberLogin({identifier,password,accountId:user?.id})!==true)throw Error('DESKTOP_CREDENTIAL_WRITE_FAILED');
     return;
   }
   const Constructor = passwordCredentialConstructor();
@@ -53,12 +53,24 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
   const [remember, setRemember] = useState(false);
   const [readingSaved, setReadingSaved] = useState(false);
   const isDesktop = Boolean(desktopCredentials()?.isElectron);
-  const accountButtonsAvailable=isDesktop&&typeof desktopCredentials()?.listRememberedLogins==='function';
+  const accountDropdownAvailable=isDesktop&&typeof desktopCredentials()?.listRememberedLogins==='function';
   const [savedAccounts,setSavedAccounts]=useState<RememberedAccount[]>([]);
-  const [loadingAccounts,setLoadingAccounts]=useState(accountButtonsAvailable);
+  const [loadingAccounts,setLoadingAccounts]=useState(accountDropdownAvailable);
   const savedAction=React.useRef(false);
+  const [accountsOpen,setAccountsOpen]=useState(false);
+  const dropdownId=React.useId();
+  const usernameInput=React.useRef<HTMLInputElement>(null);
+  const accountMenu=React.useRef<HTMLDivElement>(null);
+  const filledFor=React.useRef<string|null>(null);
+  const editIdentifier=(value:string)=>{
+    // Never carry an auto-filled password over to a different username.
+    if(filledFor.current!==null&&filledFor.current!==value){
+      filledFor.current=null;setPassword('');setRemember(false);
+    }
+    setIdentifier(value);
+  };
   useEffect(()=>{
-    if(!accountButtonsAvailable)return;
+    if(!accountDropdownAvailable)return;
     let active=true;
     void desktopCredentials()!.listRememberedLogins!().then(accounts=>{
       if(active)setSavedAccounts(accounts);
@@ -66,7 +78,7 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
       if(active)setError('تعذّر قراءة الحسابات المحفوظة محليًا. يمكنك تسجيل الدخول يدويًا.');
     }).finally(()=>{if(active)setLoadingAccounts(false)});
     return ()=>{active=false};
-  },[accountButtonsAvailable]);
+  },[accountDropdownAvailable]);
   const [users, setUsers] = useState<SystemUser[]>(() => secureLoginEnabled()?[]:readCachedUsers());
 
   useEffect(() => {
@@ -186,15 +198,22 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if(savedAction.current||readingSaved)return;
+    setAccountsOpen(false);
     // Read native form values so browser password-manager autofill is honored.
     const values = new FormData(event.currentTarget);
     await authenticate(String(values.get('username') || identifier), String(values.get('password') || password), remember);
   };
-  const useSavedLogin = async (selectedIdentifier?:string) => {
+  const fillSavedLogin = async (selectedIdentifier?:string) => {
     if (loading || readingSaved || savedAction.current || authenticating.current) return;
     savedAction.current=true;
     setError('');
+    setAccountsOpen(false);
     setReadingSaved(true);
+    filledFor.current=null;
+    setPassword('');
+    setRemember(false);
+    if(selectedIdentifier!==undefined)setIdentifier(selectedIdentifier);
     try {
       let saved: RememberedLogin | null = null;
       if (isDesktop) {
@@ -209,9 +228,12 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
         setError('لا توجد بيانات دخول محفوظة أو لم يتم اختيار حساب. سجّل الدخول أولًا وحدد خيار حفظ بيانات الدخول.');
         return;
       }
+      // Fill the two editable fields only; normal submit performs authentication.
+      // The selected password stays in the masked field, never in list metadata or persistent browser storage.
+      filledFor.current=saved.identifier;
       setIdentifier(saved.identifier);
-      setPassword('');
-      await authenticate(saved.identifier,saved.password,false);
+      setPassword(saved.password);
+      setRemember(true);
     } catch {
       setError(isDesktop ? 'تعذر استرجاع بيانات الدخول المحفوظة. أدخل بياناتك يدويًا.' : 'تعذر استرجاع بيانات الدخول. اختر الحساب من مدير كلمات المرور في Chrome أو أدخل بياناتك يدويًا.');
     } finally { savedAction.current=false;setReadingSaved(false); }
@@ -226,8 +248,9 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
       setSavedAccounts(previous=>selectedIdentifier?previous.filter(account=>account.identifier!==selectedIdentifier):[]);
       setError('');
       if(!selectedIdentifier||identifier.toLowerCase()===selectedIdentifier.toLowerCase()){
-        setRemember(false);setPassword('');setIdentifier('');
+        filledFor.current=null;setRemember(false);setPassword('');setIdentifier('');
       }
+      if(savedAccounts.length<=1||!selectedIdentifier)setAccountsOpen(false);
       setDirectoryNotice('تم حذف بيانات الدخول المحددة من هذا الجهاز فقط.');
     } catch { setError('تعذر حذف بيانات الدخول المحفوظة.'); }
     finally{savedAction.current=false;setReadingSaved(false);}
@@ -272,18 +295,61 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
         )}
         <form onSubmit={submit} className="space-y-4">
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">اسم المستخدم أو البريد الإلكتروني</label>
-            <div className="relative">
-              <Mail className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-              <input type="text" name="username" required dir="ltr" value={identifier} onChange={event => setIdentifier(event.target.value)}
-                autoComplete="username" placeholder="اسم المستخدم أو البريد" className="w-full pl-3 pr-9 py-3 text-sm bg-white/80 border border-white rounded-xl shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
+            <label htmlFor="login-username" className="block text-xs font-bold text-slate-700 mb-1">اسم المستخدم أو البريد الإلكتروني</label>
+            <div className="relative"
+              onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setAccountsOpen(false);}}
+              onKeyDown={event=>{
+                if(event.key==='Escape'&&accountsOpen){event.preventDefault();setAccountsOpen(false);usernameInput.current?.focus();}
+                if((event.key==='ArrowDown'||event.key==='ArrowUp')&&accountDropdownAvailable&&savedAccounts.length&&!loading&&!readingSaved){
+                  event.preventDefault();
+                  if(!accountsOpen){setAccountsOpen(true);requestAnimationFrame(()=>accountMenu.current?.querySelector<HTMLButtonElement>('[data-saved-username]')?.focus());}
+                  else{
+                    const options=Array.from<HTMLButtonElement>(accountMenu.current?.querySelectorAll<HTMLButtonElement>('[data-saved-username]')||[]);
+                    if(options.length){const current=options.indexOf(document.activeElement as HTMLButtonElement);const next=current<0?(event.key==='ArrowDown'?0:options.length-1):(current+(event.key==='ArrowDown'?1:-1)+options.length)%options.length;options[next]?.focus();}
+                  }
+                }
+              }}>
+              <Mail className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+              <input ref={usernameInput} id="login-username" type="text" name="username" required dir="ltr" value={identifier}
+                disabled={loading||readingSaved} onChange={event=>{editIdentifier(event.target.value);setAccountsOpen(false);}}
+                autoComplete="username" placeholder="اسم المستخدم أو البريد"
+                className={'w-full pr-9 py-3 text-sm bg-white/80 border border-white rounded-xl shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none '+(accountDropdownAvailable?'pl-11':'pl-3')} />
+              {accountDropdownAvailable&&(
+                <button type="button" aria-label="اختيار اسم مستخدم محفوظ" aria-expanded={accountsOpen}
+                  aria-controls={dropdownId} disabled={loading||readingSaved||loadingAccounts}
+                  onClick={()=>setAccountsOpen(open=>!open)}
+                  title="اختيار اسم مستخدم محفوظ"
+                  className="absolute left-1 top-1/2 -translate-y-1/2 h-9 w-9 flex items-center justify-center rounded-lg border-l-0 text-indigo-700 hover:bg-indigo-100/70 disabled:opacity-40">
+                  {loadingAccounts||readingSaved?<RefreshCw className="h-4 w-4 animate-spin"/>:<ChevronDown className={'h-5 w-5 transition-transform '+(accountsOpen?'rotate-180':'')}/>}
+                </button>
+              )}
+              {accountDropdownAvailable&&accountsOpen&&(
+                <div ref={accountMenu} id={dropdownId} role="group" aria-label="أسماء المستخدمين المحفوظة"
+                  className="absolute inset-x-0 top-full mt-1 max-h-56 overflow-y-auto z-30 rounded-xl border border-indigo-100 bg-white shadow-lg p-1">
+                  {savedAccounts.map(account=>(
+                    <div key={account.identifier} className="flex gap-1 rounded-lg">
+                      <button type="button" data-saved-username dir="ltr" title={account.identifier}
+                        onClick={()=>void fillSavedLogin(account.identifier)} disabled={loading||readingSaved}
+                        className="min-w-0 flex-1 truncate rounded-lg px-3 py-2.5 text-sm text-left text-slate-800 hover:bg-indigo-50 focus:bg-indigo-50 focus:outline-2 focus:outline-indigo-500">
+                        {account.identifier}
+                      </button>
+                      <button type="button" title="حذف بيانات هذا المستخدم من الجهاز" aria-label={'حذف '+account.identifier}
+                        onClick={()=>void forgetSavedLogin(account.identifier)} disabled={loading||readingSaved}
+                        className="shrink-0 rounded-lg px-2 text-slate-500 hover:bg-rose-50 hover:text-rose-600">
+                        <Trash2 className="h-4 w-4"/>
+                      </button>
+                    </div>
+                  ))}
+                  {!savedAccounts.length&&<p className="px-3 py-2 text-xs text-slate-500">لا توجد أسماء مستخدمين محفوظة بعد.</p>}
+                </div>
+              )}
             </div>
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">كلمة المرور</label>
+            <label htmlFor="login-password" className="block text-xs font-bold text-slate-700 mb-1">كلمة المرور</label>
             <div className="relative">
               <KeyRound className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-              <input type="password" name="password" required dir="ltr" value={password} onChange={event => setPassword(event.target.value)}
+              <input id="login-password" type="password" name="password" required dir="ltr" value={password} disabled={loading||readingSaved} onChange={event => setPassword(event.target.value)}
                 autoComplete="current-password" className="w-full pl-3 pr-9 py-3 text-sm bg-white/80 border border-white rounded-xl shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
             </div>
           </div>
@@ -297,40 +363,10 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
             {loading ? 'جارٍ التحقق من الحساب...' : 'تسجيل الدخول'}
           </button>
         </form>
-        {accountButtonsAvailable ? (
-          <div className="mt-4 border-t border-indigo-100 pt-3" aria-label="الحسابات المحفوظة على هذا الجهاز">
-            <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-xs font-bold text-slate-700">الحسابات المحفوظة على هذا الجهاز</h3>
-              {loadingAccounts&&<RefreshCw className="h-4 w-4 animate-spin text-indigo-500"/>}
-            </div>
-            <div className="space-y-2 max-h-56 overflow-y-auto">
-              {savedAccounts.map(account=>(
-                <div key={account.identifier} className="flex gap-1.5">
-                  <button type="button" onClick={()=>void useSavedLogin(account.identifier)}
-                    disabled={loading||readingSaved||loadingAccounts}
-                    className="min-w-0 flex-1 flex items-center gap-2 rounded-lg border border-indigo-200 bg-white/70 hover:bg-indigo-50 px-3 py-2 text-indigo-800 text-right disabled:opacity-50">
-                    <UserRound className="h-4 w-4 shrink-0"/>
-                    <span className="min-w-0 flex-1">
-                      {account.displayName&&<span className="block truncate text-sm font-bold">{account.displayName}</span>}
-                      <span dir="ltr" className="block truncate text-xs font-semibold text-right">{account.identifier}</span>
-                    </span>
-                    <LogIn className="h-4 w-4 shrink-0"/>
-                  </button>
-                  <button type="button" title="حذف بيانات هذا الحساب من الجهاز" aria-label={'حذف الحساب المحفوظ '+account.identifier}
-                    onClick={()=>void forgetSavedLogin(account.identifier)}
-                    disabled={loading||readingSaved||loadingAccounts}
-                    className="rounded-lg border border-slate-200 bg-white/65 px-2 text-slate-500 hover:text-rose-600 disabled:opacity-50">
-                    <Trash2 className="h-4 w-4"/>
-                  </button>
-                </div>
-              ))}
-              {!savedAccounts.length&&!loadingAccounts&&<p className="text-xs text-slate-500">سجّل الدخول مع تفعيل خيار الحفظ ليظهر زر الحساب هنا.</p>}
-            </div>
-          </div>
-        ) : (
+        {!accountDropdownAvailable && (
           <>
-            <button type="button" disabled={loading || readingSaved} onClick={() => void useSavedLogin()} className="mt-3 w-full py-2.5 bg-white/55 border border-indigo-200 text-indigo-700 hover:bg-white rounded-xl font-bold text-sm disabled:opacity-50">
-              {readingSaved ? 'جارٍ استرجاع بيانات الدخول...' : 'الدخول بالبيانات المحفوظة'}
+            <button type="button" disabled={loading || readingSaved} onClick={() => void fillSavedLogin()} className="mt-3 w-full py-2.5 bg-white/55 border border-indigo-200 text-indigo-700 hover:bg-white rounded-xl font-bold text-sm disabled:opacity-50">
+              {readingSaved ? 'جارٍ استرجاع بيانات الدخول...' : 'تعبئة بيانات الدخول المحفوظة'}
             </button>
             {isDesktop ? <button type="button" disabled={loading || readingSaved} onClick={() => void forgetSavedLogin()} className="mt-2 w-full text-xs text-slate-500 underline">حذف بيانات الدخول المحفوظة</button> : <p className="mt-2 text-xs text-slate-500 text-center">يتم الحفظ في مدير كلمات المرور في Chrome حسب إعدادات المتصفح. استخدمه لحذف البيانات المحفوظة.</p>}
           </>
