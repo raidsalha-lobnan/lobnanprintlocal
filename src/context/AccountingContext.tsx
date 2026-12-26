@@ -1,3 +1,4 @@
+import {sortInventoryForDisplay} from '../utils/inventoryDisplayOrder';
 import {receiptAdministrativePatch,type VoucherAdministrativePatch} from '../utils/voucherAdministration';
 import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../utils/voucherDate';
 import {patchVisibleRows} from '../sync-next/patchVisibleRows';
@@ -1730,6 +1731,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, []);
 
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
+  // Only the UI directory is ordered; canonical state, writes, backups and sync keep their identity/order.
+  const displayInventory = React.useMemo(() => sortInventoryForDisplay(inventory), [inventory]);
   useEffect(() => {
     if (!isCloudHydratedRef.current) {
       const loaded = safeLoadArray(`${STORAGE_KEY}_inventory`, initialInventory);
@@ -10424,7 +10427,7 @@ return (
         adjustTreasuryBalance,
         journalEntries,
         addJournalEntry,
-        inventory,
+        inventory: displayInventory,
         addInventoryItem,
         deleteInventoryItem,
         updateInventoryItem,

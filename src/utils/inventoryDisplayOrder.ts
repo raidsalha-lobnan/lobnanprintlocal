@@ -1,25 +1,32 @@
 import type {CategoryDefinition, InventoryItem} from '../types';
 
-type InventoryRow = Pick<InventoryItem, 'id' | 'code' | 'category' | 'name'>;
+type InventoryRow = Pick<InventoryItem, 'id' | 'name'> & {code?: string};
 type InventoryGroup = Pick<CategoryDefinition, 'id' | 'name'>;
 
-/** Immutable grouping by the configured category order and natural SKU order. */
-export function sortInventoryForDisplay<T extends InventoryRow>(
-  items: readonly T[],
-  categories: readonly InventoryGroup[],
-): T[] {
-  const order = new Map(categories.map((category, index) => [category.id, index]));
-  const compare = (a: string, b: string) =>
-    a.localeCompare(b, 'en', {numeric: true, sensitivity: 'base'});
-  return [...items].sort((a, b) => {
-    const aRank = order.get(a.category) ?? Number.MAX_SAFE_INTEGER;
-    const bRank = order.get(b.category) ?? Number.MAX_SAFE_INTEGER;
-    return aRank - bRank
-      || compare(a.category || '', b.category || '')
-      || compare(a.code || '', b.code || '')
-      || compare(a.name || '', b.name || '')
-      || compare(a.id || '', b.id || '');
-  });
+const orderedViews = new WeakSet<readonly InventoryRow[]>();
+const skuCollator = new Intl.Collator('en', {numeric: true, sensitivity: 'base'});
+const cmp = (a: string, b: string) => skuCollator.compare(a, b);
+
+/** Natural, deterministic SKU order. Unnumbered legacy rows follow coded rows. */
+export function compareInventoryByCode(a: InventoryRow, b: InventoryRow): number {
+  const ac = (a.code || '').trim(), bc = (b.code || '').trim();
+  return Number(!ac) - Number(!bc)
+    || cmp(ac, bc)
+    || cmp(a.name || '', b.name || '')
+    || cmp(a.id || '', b.id || '')
+    || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+/** Presentation only: never mutate, renumber or write catalog records. */
+export function sortInventoryForDisplay<T extends InventoryRow>(items: readonly T[]): T[] {
+  const ordered = [...items].sort(compareInventoryByCode);
+  orderedViews.add(ordered);
+  return ordered;
+}
+
+/** Ordered read-only directory arrays produced by the presentation helper. */
+export function isInventoryDisplayOrdered(items: readonly InventoryRow[]):boolean {
+  return orderedViews.has(items);
 }
 
 /** Include categories actually referenced by stock, including legacy/custom categories. */

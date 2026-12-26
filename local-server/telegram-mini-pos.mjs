@@ -328,7 +328,15 @@ export class TelegramMiniPos {
   const q=text(query,60);
   if(!q)return {items:[]};
   const r=await this.pool.query(
-   "SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='inventory' AND (value->>'name' ILIKE $2 OR value->>'code' ILIKE $2 OR value->>'barcode' ILIKE $2 OR record_id=$4) ORDER BY CASE WHEN value->>'code' ILIKE $3 THEN 0 ELSE 1 END,record_id LIMIT 35",
+   `SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='inventory'
+    AND (value->>'name' ILIKE $2 OR value->>'code' ILIKE $2 OR value->>'barcode' ILIKE $2 OR record_id=$4)
+    ORDER BY CASE WHEN lower(value->>'code')=lower($4) OR lower(value->>'barcode')=lower($4) OR record_id=$4 THEN 0
+      WHEN lower(value->>'name')=lower($4) THEN 1
+      WHEN value->>'code' ILIKE $3 OR value->>'name' ILIKE $3 OR value->>'barcode' ILIKE $3 THEN 2 ELSE 3 END,
+      CASE WHEN btrim(coalesce(value->>'code',''))='' THEN 1 ELSE 0 END,
+      lower(regexp_replace(btrim(coalesce(value->>'code','')),'[0-9]+$','')),
+      (substring(btrim(coalesce(value->>'code','')) from '([0-9]+)$'))::numeric NULLS FIRST,
+      lower(coalesce(value->>'code','')),lower(coalesce(value->>'name','')),record_id LIMIT 35`,
    [this.workspace,'%'+q+'%',q+'%',q]);
   const items=r.rows.filter(x=>x.value&&auth.access.canRead('inventory',x.value,x.record_id))
    .map(x=>({id:x.record_id,name:x.value.name,code:x.value.code,

@@ -479,7 +479,7 @@ const searchItems=async query=>{
   const map=new Map(localCatalog.map(x=>[x.id,x]));
   for(const x of result.items||[])map.set(x.id,x);
   localCatalog=[...map.values()];const c=readCache();if(c)saveCache(c.data);
-  render(result.items||[],true);
+  render(offline.orderCatalogMatches(result.items||[],query),true);
  }catch(error){
   if(offline.isUnavailable(error)){serverConnected=false;render(local,false);}
   else if(error.httpStatus===401||error.httpStatus===403)blockLocalAuthorization(error);

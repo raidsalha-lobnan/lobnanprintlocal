@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { InventoryItem } from '../../types';
+import {searchCashierItems} from '../../utils/cashierItemSearch';
 import { X, Search, Plus, Check, Star, Image as ImageIcon } from 'lucide-react';
 
 interface ItemSearchModalProps {
@@ -17,24 +18,9 @@ export const ItemSearchModal: React.FC<ItemSearchModalProps> = ({
   const { inventory, settings, updateInventoryItem } = useAccounting();
   const [searchTerm, setSearchTerm] = useState('');
 
+  const filtered = useMemo(() => isOpen ? searchCashierItems(inventory, searchTerm, Infinity, true) : [], [inventory, searchTerm, isOpen]);
+
   if (!isOpen) return null;
-
-  const filtered = (inventory || []).filter(it => {
-    if (!it) return false;
-    const term = searchTerm.toLowerCase().trim();
-    if (!term) return true;
-    const matchBarcode =
-      (it.barcode && it.barcode.toLowerCase().includes(term)) ||
-      (it.code && it.code.toLowerCase().includes(term)) ||
-      (it.additionalBarcodes && it.additionalBarcodes.some(b => b.toLowerCase().includes(term))) ||
-      (it.barcodeEntries && it.barcodeEntries.some(b => b.barcode.toLowerCase().includes(term) || (b.label && b.label.toLowerCase().includes(term))));
-
-    return (
-      (it.name && it.name.toLowerCase().includes(term)) ||
-      matchBarcode ||
-      (it.category && it.category.toLowerCase().includes(term))
-    );
-  });
 
   return (
     <div className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
