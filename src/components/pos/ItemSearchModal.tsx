@@ -15,10 +15,10 @@ export const ItemSearchModal: React.FC<ItemSearchModalProps> = ({
   onClose,
   onSelectItem
 }) => {
-  const { inventory, settings, updateInventoryItem } = useAccounting();
+  const { inventory, invoiceInventory, settings, updateInventoryItem } = useAccounting();
   const [searchTerm, setSearchTerm] = useState('');
 
-  const filtered = useMemo(() => isOpen ? searchCashierItems(inventory, searchTerm, Infinity, true) : [], [inventory, searchTerm, isOpen]);
+  const filtered = useMemo(() => isOpen ? searchCashierItems(invoiceInventory, searchTerm, Infinity, true) : [], [invoiceInventory, searchTerm, isOpen]);
 
   if (!isOpen) return null;
 

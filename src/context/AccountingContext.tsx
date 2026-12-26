@@ -1,4 +1,6 @@
-import {sortInventoryForDisplay} from '../utils/inventoryDisplayOrder';
+import {sortInventoryForDisplay,sortInventoryForSales} from '../utils/inventoryDisplayOrder';
+import {approvedCatalogCategories} from '../utils/approvedCatalogOptions';
+import {salesFrequency,salesDateWindow} from '../../local-server/inventory-sales-frequency.mjs';
 import {receiptAdministrativePatch,type VoucherAdministrativePatch} from '../utils/voucherAdministration';
 import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../utils/voucherDate';
 import {patchVisibleRows} from '../sync-next/patchVisibleRows';
@@ -243,6 +245,7 @@ interface AccountingContextType {
   addJournalEntry: (entry: Omit<JournalEntry, 'id' | 'entryNumber' | 'createdAt'>) => void;
   
   inventory: InventoryItem[];
+  invoiceInventory: InventoryItem[];
   addInventoryItem: (item: Omit<InventoryItem, 'id'>,publishProduction?:boolean) => Promise<InventoryItem>;
   updateInventoryItem: (id: string, updated: Partial<InventoryItem>) => Promise<void>;
   deleteInventoryItem: (id: string) => Promise<{ success: boolean; message: string }>;
@@ -1732,7 +1735,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   // Only the UI directory is ordered; canonical state, writes, backups and sync keep their identity/order.
-  const displayInventory = React.useMemo(() => sortInventoryForDisplay(inventory), [inventory]);
+  const displayInventory = React.useMemo(() => sortInventoryForDisplay(inventory,approvedCatalogCategories(settings.categories||[])), [inventory,settings.categories]);
   useEffect(() => {
     if (!isCloudHydratedRef.current) {
       const loaded = safeLoadArray(`${STORAGE_KEY}_inventory`, initialInventory);
@@ -1852,6 +1855,15 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return snapshotInvoices;
   });
   renderedInvoiceCountRef.current = invoices.length;
+  // Derived, non-persistent view. Defer historical sales scans away from saves.
+  const deferredSalesInvoices=React.useDeferredValue(invoices);
+  const [salesDay,setSalesDay]=useState(()=>salesDateWindow().today);
+  React.useEffect(()=>{
+    const timer=setInterval(()=>setSalesDay(salesDateWindow().today),60000);
+    return ()=>clearInterval(timer);
+  },[]);
+  const salesCounts=React.useMemo(()=>salesFrequency(deferredSalesInvoices,new Date(salesDay+'T12:00:00Z')),[deferredSalesInvoices,salesDay]);
+  const invoiceInventory=React.useMemo(()=>sortInventoryForSales(displayInventory,salesCounts),[displayInventory,salesCounts]);
 
   const [purchases, setPurchases] = useState<PurchaseInvoice[]>(() => {
     const loaded = safeLoadArray(`${STORAGE_KEY}_purchases`, initialPurchases);
@@ -10428,6 +10440,7 @@ return (
         journalEntries,
         addJournalEntry,
         inventory: displayInventory,
+        invoiceInventory,
         addInventoryItem,
         deleteInventoryItem,
         updateInventoryItem,

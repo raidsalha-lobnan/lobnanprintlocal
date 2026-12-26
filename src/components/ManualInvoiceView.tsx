@@ -11,7 +11,7 @@ import { OfficialStamp } from './common/OfficialStamp';
 
 
 export const ManualInvoiceView: React.FC = () => {
-    const { settings, addPosInvoice, addPosInvoiceOnline, invoices, inventory, parties, getItemPriceForCustomer } = useAccounting();
+    const { settings, addPosInvoice, addPosInvoiceOnline, invoices, inventory, invoiceInventory, parties, getItemPriceForCustomer } = useAccounting();
   
   const containerRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
@@ -453,7 +453,7 @@ export const ManualInvoiceView: React.FC = () => {
                     />
                     {/* Dropdown */}
                     {activeItemIndex === idx && (() => {
-                      const itemResults = item.name.trim() ? searchCashierItems(inventory,item.name) : [];
+                      const itemResults = searchCashierItems(invoiceInventory,item.name);
                       if (itemResults.length > 0) {
                         return (
                           <div className="absolute top-full right-0 w-full mt-1 bg-white border border-slate-200 rounded shadow-lg z-50 max-h-48 overflow-y-auto no-print text-right">

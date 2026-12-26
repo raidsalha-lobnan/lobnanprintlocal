@@ -11,6 +11,7 @@ interface ItemAutocompleteInputProps {
   inventoryItemId?: string;
   barcode?: string;
   inventory: InventoryItem[];
+  suggestionInventory?: InventoryItem[];
   pricingTier?: 'retail' | 'wholesale' | 'special';
   currency?: string;
   onChangeText: (text: string) => void;
@@ -54,6 +55,7 @@ export const ItemAutocompleteInput: React.FC<ItemAutocompleteInputProps> = ({
   inventoryItemId,
   barcode,
   inventory,
+  suggestionInventory=inventory,
   onChangeText,
   onSelectItem,
   onQuickAdd,
@@ -75,7 +77,7 @@ export const ItemAutocompleteInput: React.FC<ItemAutocompleteInputProps> = ({
   }, [inventory, inventoryItemId, barcode]);
 
   // Mounted rows do not need suggestions until their own menu opens.
-  const matches=useMemo(()=>isOpen?searchCashierItems(inventory,value):[],[isOpen,inventory,value]);
+  const matches=useMemo(()=>isOpen?searchCashierItems(suggestionInventory,value):[],[isOpen,suggestionInventory,value]);
 
   // Update floating dropdown coordinates
   const updatePosition = useCallback(() => {

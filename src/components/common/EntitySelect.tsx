@@ -6,6 +6,7 @@ type NativeSelectProps = React.SelectHTMLAttributes<HTMLSelectElement>;
 export interface EntitySelectProps extends Omit<NativeSelectProps,'onChange'|'onInput'> {
   onChange?: React.ChangeEventHandler<HTMLSelectElement>;
   entityType?: EntityType;
+  itemOrder?: 'catalog' | 'sales';
 }
 
 /** Read real JSX <option>s, including lists/fragments, and retain their IDs,
@@ -56,7 +57,7 @@ export function emitEntitySelectChange(
  * item by typing arbitrary text.
  */
 export const EntitySelect:React.FC<EntitySelectProps>=({
-  children,value,defaultValue,onChange,entityType='general',disabled,required,
+  children,value,defaultValue,onChange,entityType='general',itemOrder,disabled,required,
   className='',id,title,'aria-label':ariaLabel
 })=>{
   const options=useMemo(()=>entitySelectOptions(children),[children]);
@@ -70,6 +71,7 @@ export const EntitySelect:React.FC<EntitySelectProps>=({
         ariaLabel={ariaLabel}
         key={entityType}
         entityType={entityType}
+        itemOrder={itemOrder}
         items={options}
         selectedId={selectedId}
         value={selected?.name||''}

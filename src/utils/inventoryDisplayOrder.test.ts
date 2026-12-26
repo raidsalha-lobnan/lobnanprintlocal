@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {inventoryCategoryOptions, sortInventoryForDisplay} from './inventoryDisplayOrder';
+import {inventoryCategoryOptions, sortInventoryForDisplay,sortInventoryForSales} from './inventoryDisplayOrder';
 
 const stock = [
   {id:'5',code:'B-0010',name:'Ten',category:'b'},
@@ -12,9 +12,9 @@ const stock = [
 ];
 const groups = [{id:'b',name:'Group B'}, {id:'a',name:'Group A'}];
 
-test('inventory is globally ordered by natural SKU irrespective of insertion and category order',()=>{
-  const ordered=sortInventoryForDisplay(stock);
-  assert.deepEqual(ordered.map(x=>x.id),['1','2','3','4','5','6']);
+test('inventory follows configured category order then natural SKU',()=>{
+  const ordered=sortInventoryForDisplay(stock,groups);
+  assert.deepEqual(ordered.map(x=>x.id),['4','5','1','2','3','6']);
   assert.deepEqual(stock.map(x=>x.id),['5','3','1','4','2','6']);
 });
 test('filtering categories retains ascending SKU',()=>{
@@ -39,4 +39,19 @@ test('un-padded and missing codes have deterministic order without changing stoc
  assert.deepEqual(ordered.map(item=>item.id),['1','2','10','44','legacy']);
  assert.equal(JSON.stringify(rows),before);
  for(const item of ordered)assert.equal(item,rows.find(row=>row.id===item.id));
+});
+
+test('printing first, followed by other approved categories; sales ranking is a separate immutable view',()=>{
+ const rows=[
+  {id:'acc',category:'office_supplies',name:'Accessory',code:'ACC-1'},
+  {id:'p10',category:'print_raw',name:'Print 10',code:'PRI-10'},
+  {id:'book',category:'stationery',name:'Book',code:'BOK-1'},
+  {id:'p2',category:'print_raw',name:'Print 2',code:'PRI-2'},
+ ];
+ const ordered=sortInventoryForDisplay(Object.freeze(rows));
+ assert.deepEqual(ordered.map(x=>x.id),['p2','p10','book','acc']);
+ const frequency=new Map([['acc',8],['p10',3],['book',3]]);
+ assert.deepEqual(sortInventoryForSales(ordered,frequency).map(x=>x.id),['acc','p10','book','p2']);
+ assert.deepEqual(ordered.map(x=>x.id),['p2','p10','book','acc']);
+ assert.equal(rows[0].id,'acc');
 });

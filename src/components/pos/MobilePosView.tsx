@@ -99,6 +99,7 @@ export interface MobileHeldInvoice {
 export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,onCycleOperation }) => {
   const {
     inventory,
+    invoiceInventory,
     parties,
     employees,
     addParty,
@@ -467,6 +468,7 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
 
   // 3. Unified Search & Barcode Input State (دمج البحث والباركود في خانة واحدة ذكية)
   const [searchBarcodeQuery, setSearchBarcodeQuery] = useState<string>('');
+  const [itemSearchOpen,setItemSearchOpen]=useState(false);
   const [essentialQty, setEssentialQty] = useState<string>('1');
   const [essentialPrice, setEssentialPrice] = useState<string>('');
   const [matchedItem, setMatchedItem] = useState<InventoryItem | null>(null);
@@ -511,8 +513,8 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
   }, [inventory]);
 
   // Filtered inventory suggestions when typing
-  const filteredItems = useMemo(() => searchBarcodeQuery.trim()
-    ? searchCashierItems(inventory, searchBarcodeQuery) : [], [inventory, searchBarcodeQuery]);
+  const filteredItems = useMemo(() => itemSearchOpen||searchBarcodeQuery.trim()
+    ? searchCashierItems(invoiceInventory, searchBarcodeQuery) : [], [invoiceInventory, searchBarcodeQuery,itemSearchOpen]);
 
   // Direct Add Item via Barcode or Search
   const handleDirectAdd = (targetItem?: InventoryItem, scannedBarcode?: string) => {
@@ -1748,6 +1750,8 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
                   data-pos-barcode-input="true"
                   type="text"
                   value={searchBarcodeQuery}
+                  onFocus={()=>setItemSearchOpen(true)}
+                  onBlur={()=>setItemSearchOpen(false)}
                   onChange={e => setSearchBarcodeQuery(e.target.value)}
                   onKeyDown={e => {
                     const code = e.currentTarget.value.trim();
@@ -1825,12 +1829,14 @@ export const MobilePosView: React.FC<MobilePosViewProps> = ({ onSwitchToDesktop,
           </div>
 
           {/* Search suggestions dropdown when typing */}
-          {searchBarcodeQuery.trim() && !matchedItem && filteredItems.length > 0 && (
+          {(itemSearchOpen||searchBarcodeQuery.trim()) && !matchedItem && filteredItems.length > 0 && (
             <div className="max-h-40 overflow-y-auto space-y-1 divide-y divide-slate-100 bg-slate-50 rounded-xl p-1 border border-blue-200 shadow-md">
               {filteredItems.map((item, idx) => (
                 <div
                   key={`mob-bc-item-${item.id || idx}-${idx}`}
+                  onMouseDown={e=>e.preventDefault()}
                   onClick={() => {
+                    setItemSearchOpen(false);
                     handleDirectAdd(item);
                   }}
                   className="p-1.5 flex items-center justify-between text-xs hover:bg-blue-100/70 rounded-lg cursor-pointer transition-colors"
