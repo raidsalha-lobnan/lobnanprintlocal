@@ -89,7 +89,7 @@ test('duplicate desktop launches do not open SQLite and startup reports progress
  assert.match(main,/if\(!ownsSingleInstance\)app\.quit\(\);/);
  assert.match(main,/if\(ownsSingleInstance\)try\{/);
  assert.match(main,/app\.on\('second-instance',focusStartupOrMain\)/);
- assert.ok(main.indexOf('await showStartupWindow()')<main.indexOf('nativeDb=openPinnedSQLite(storage.root,storage.id)'));
+ assert.ok(main.indexOf('await showStartupWindow()')<main.indexOf('nativeDb=await openNativeStoreWorker(storage.root,storage.id'));
  assert.match(main,/startupMark\('sqlite-integrity-ready'\)/);
  assert.match(main,/startupMark\('main-interface-loaded'\)/);
  const startup=updater.split('async function applyOnNextLaunch(')[1].split('function start()')[0];

@@ -74,6 +74,7 @@ export interface SyncState {
 export class SyncCoordinator {
   private started = false;
   private busy = false;
+  private drainTimer: ReturnType<typeof setTimeout>|null=null;
   private requested = false;
   private queueMaintenance = false;
   // Avoid fetching a full PostgreSQL snapshot on every 30-second pass when
@@ -289,6 +290,8 @@ export class SyncCoordinator {
 
   stop() {
     this.started = false;
+    if(this.drainTimer!==null){clearTimeout(this.drainTimer);this.drainTimer=null;}
+    this.requested=false;
 
     if (this.timer) clearInterval(this.timer);
 
@@ -378,7 +381,18 @@ export class SyncCoordinator {
       })
     );
 
-    void this.drain();
+    this.scheduleDrain();
+  }
+
+  private scheduleDrain(){
+    if(this.busy||this.drainTimer!==null)return;
+    // Yield after the local-save receipt so keyboard/paint/input work does not
+    // start behind a chain of sync microtasks. Existing leader/queue checks remain.
+    if(typeof window==='undefined'){void this.drain();return;}
+    this.drainTimer=setTimeout(()=>{
+      this.drainTimer=null;
+      if(this.started)void this.drain();
+    },0);
   }
 
   private async drain() {
@@ -402,6 +416,7 @@ export class SyncCoordinator {
         // ordinary offline edit tries to write against an obsolete version.
         const pulledFirst=!!this.remote.fetchAuthoritativeBootstrap;
         if(pulledFirst)await this.pullAllPages();
+        if(!this.started||!this.cloudAllowed())break;
         // Only skip the second pull when no command could have written to
         // the server. Enqueues during this pass signal another drain iteration.
         const hasWork=typeof this.local.hasQueuedCommands==='function'
@@ -436,7 +451,7 @@ export class SyncCoordinator {
       this.report({ running: false });
 
       if (this.requested && this.started) {
-        void this.drain();
+        this.scheduleDrain();
       }
     }
   }
@@ -1007,27 +1022,33 @@ export class SyncCoordinator {
 
       if (page.length === 0) break;
 
-      // Commit each event atomically, then notify the UI once for the page.
-      // This avoids re-reading 500+ invoices for every single incoming event.
-      // Compatibility: test repositories without batch notifications retain
-      // the old per-event behavior.
-      const supportsBatch = typeof this.local.notifyAppliedChanges === 'function';
+      // Commit small event groups to amortize full SQLite recovery mirrors.
+      // Do not acknowledge, expose, or advance the cursor for an uncommitted group.
+      const supportsBatch=typeof this.local.notifyAppliedChanges==='function';
+      const batchSize=typeof this.local.applyEvents==='function'?8:1;
       const changedKeys: Array<{entity:StoredRecord['entity'];id:string}> = [];
       try {
-        for (const event of page) {
-          await this.local.applyEvent(event, !supportsBatch);
-          for (const change of event.changes){
-            this.recentlyPulledKeys.add(recordKey(change.entity,change.id));
-            if (supportsBatch) changedKeys.push({entity:change.entity,id:change.id});
+        for(let offset=0;offset<page.length;offset+=batchSize){
+          if(!this.started||!this.cloudAllowed())break;
+          const group=page.slice(offset,offset+batchSize);
+          if(typeof this.local.applyEvents==='function')await this.local.applyEvents(group,!supportsBatch);
+          else await this.local.applyEvent(group[0],!supportsBatch);
+          for(const event of group){
+            for(const change of event.changes){
+              this.recentlyPulledKeys.add(recordKey(change.entity,change.id));
+              if(supportsBatch)changedKeys.push({entity:change.entity,id:change.id});
+            }
+            this.emitApplied(event.changes);
+            cursor=event.cursor;
           }
-          this.emitApplied(event.changes);
-          cursor = event.cursor;
+          // Leave a browser task boundary between durable groups. Foreground
+          // IDB transactions and keyboard/paint work can make progress.
+          if(typeof window!=='undefined')await sleep(0);
         }
       } finally {
-        // Also notify already-committed events when a later event fails.
-        if(supportsBatch && changedKeys.length)
-          this.local.notifyAppliedChanges(changedKeys);
+        if(supportsBatch&&changedKeys.length)this.local.notifyAppliedChanges(changedKeys);
       }
+      if(!this.started||!this.cloudAllowed())break;
 
       if (page.length < 100) break;
     }

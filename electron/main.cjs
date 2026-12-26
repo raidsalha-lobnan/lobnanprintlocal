@@ -7,7 +7,9 @@ const {pathToFileURL}=require('node:url');
 const os=require('node:os');
 const {randomUUID}=require('node:crypto');
 const {spawn}=require('node:child_process');
-const {selectPinnedStorage,openPinnedSQLite}=require('./storage.cjs');
+const {selectPinnedStorage}=require('./storage.cjs');
+const {openNativeStoreWorker}=require('./native-store-client.cjs');
+const {createRememberedLoginVault}=require('./remembered-login-vault.cjs');
 const {createDesktopUpdateService}=require('./update-manager.cjs');
 const {downloadDifferential}=require('./differential-update.cjs');
 const {OwnerGoogleDesktopGrant}=require('./google-drive-owner-native.cjs');
@@ -541,38 +543,13 @@ function registerIpc(){
   trusted(event);return oneDrivePersonal.disconnect();
  });
 
- // Opt-in credentials are protected by the Windows user account via DPAPI.
- const credentialFile=path.join(storage.profileDir,'remembered-login.bin');
- const safeStorage=require('electron').safeStorage;
- ipcMain.handle('lobnan:remember-login', (event,credentials)=>{
-  trusted(event);
-  if(process.platform!=='win32'||!safeStorage.isEncryptionAvailable())throw Error('CREDENTIAL_ENCRYPTION_UNAVAILABLE');
-  if(!credentials||typeof credentials.identifier!=='string'||typeof credentials.password!=='string'||
-   !credentials.identifier.trim()||!credentials.password||credentials.identifier.length>512||credentials.password.length>4096)
-   throw Error('INVALID_REMEMBERED_LOGIN');
-  const encrypted=safeStorage.encryptString(JSON.stringify({identifier:credentials.identifier,password:credentials.password}));
-  nativeDb.writeAuth('remembered-login',encrypted.toString('base64'));
-  fs.rmSync(credentialFile,{force:true});
-  return true;
- });
- ipcMain.handle('lobnan:read-remembered-login',event=>{
-  trusted(event);
-  const stored=nativeDb.readAuth('remembered-login');
-  if(!stored&&!fs.existsSync(credentialFile))return null;
-  if(process.platform!=='win32'||!safeStorage.isEncryptionAvailable())throw Error('CREDENTIAL_ENCRYPTION_UNAVAILABLE');
-  const encrypted=stored?Buffer.from(stored,'base64'):fs.readFileSync(credentialFile);
-  const value=JSON.parse(safeStorage.decryptString(encrypted));
-  if(typeof value.identifier!=='string'||typeof value.password!=='string')throw Error('INVALID_REMEMBERED_LOGIN');
-  if(!stored){nativeDb.writeAuth('remembered-login',encrypted.toString('base64'));fs.rmSync(credentialFile,{force:true});}
-  return value;
- });
- ipcMain.handle('lobnan:forget-login',event=>{
-  trusted(event);
-  fs.rmSync(credentialFile,{force:true});
-  fs.rmSync(credentialFile+'.tmp',{force:true});
-  nativeDb.deleteAuth('remembered-login');
-  return true;
- });
+ // DPAPI-protected local account vault: list exposes metadata only.
+ const rememberedLogins=createRememberedLoginVault({db:nativeDb,safeStorage:require('electron').safeStorage,
+  legacyFile:path.join(storage.profileDir,'remembered-login.bin')});
+ ipcMain.handle('lobnan:remember-login',(event,credentials)=>{trusted(event);return rememberedLogins.remember(credentials);});
+ ipcMain.handle('lobnan:list-remembered-logins',event=>{trusted(event);return rememberedLogins.list();});
+ ipcMain.handle('lobnan:read-remembered-login',(event,identifier)=>{trusted(event);return rememberedLogins.read(identifier);});
+ ipcMain.handle('lobnan:forget-login',(event,identifier)=>{trusted(event);return rememberedLogins.forget(identifier);});
 
  ipcMain.handle('lobnan:desktop-update-status',event=>{
   trusted(event);
@@ -645,9 +622,9 @@ function registerIpc(){
    return true;
   }catch(error){restartRequested=false;updateHandoffActive=false;throw error;}
  });
- ipcMain.handle('lobnan:storage-info',event=>{
+ ipcMain.handle('lobnan:storage-info',async event=>{
   trusted(event);
-  if(!nativeDb||!nativeDb.healthCheck())throw Error('DESKTOP_SQLITE_NOT_AVAILABLE');
+  if(!nativeDb||!await nativeDb.healthCheck())throw Error('DESKTOP_SQLITE_NOT_AVAILABLE');
   return {installed:true,pinned:true,persistent:true,root:storage.root,
    databasePath:storage.databaseFile};
  });
@@ -863,7 +840,7 @@ app.whenReady().then(async()=>{
  await showStartupWindow();
  startupMark('startup-window-ready');
  if(!startupError&&storage){
-  try{nativeDb=openPinnedSQLite(storage.root,storage.id);startupMark('sqlite-integrity-ready');}
+  try{nativeDb=await openNativeStoreWorker(storage.root,storage.id,app.isPackaged?path.join(process.resourcesPath,'app.asar.unpacked','electron','native-store-worker.cjs'):path.join(__dirname,'native-store-worker.cjs'));startupMark('sqlite-integrity-ready');}
   catch(error){startupError=error;console.error('DESKTOP_STORAGE_STARTUP_BLOCKED',String(error));}
  }
  if(startupError||!nativeDb||!storage){
@@ -924,8 +901,15 @@ app.whenReady().then(async()=>{
 });
 app.on('window-all-closed',()=>{if(process.platform!=='darwin'&&!updateHandoffActive)app.quit();});
 app.on('activate',()=>{if(startupFinished&&!updateHandoffActive&&!mainWindow&&!startupError&&nativeDb)createWindow();});
+let closingNativeStore=false;
 app.on('before-quit',event=>{
  if(updateHandoffActive&&!updateHandoffQuitting){event.preventDefault();return;}
  desktopUpdater?.stop();
- if(nativeDb){nativeDb.close();nativeDb=null;}
+ if(closingNativeStore){event.preventDefault();return;}
+ if(nativeDb){
+  event.preventDefault();closingNativeStore=true;
+  const closing=nativeDb;nativeDb=null;
+  void closing.close().catch(error=>console.error('DESKTOP_SQLITE_CLOSE_FAILED',String(error)))
+   .finally(()=>{closingNativeStore=false;app.quit();});
+ }
 });

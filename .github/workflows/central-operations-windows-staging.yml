@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'electron/**'
+      - 'scripts/smoke-windows-remembered-login.cjs'
+      - 'tests/desktop-multi-account-worker.test.ts'
+      - 'tests/background-ui-performance.test.ts'
       - 'src/business/**'
       - 'src/data/**'
       - 'src/sync-next/boot.ts'
@@ -135,6 +139,8 @@ jobs:
           tests/treasury-durable-master.test.ts
           tests/manual-journal-queue-audit.test.ts
           tests/automatic-sync-recovery.test.ts
+          tests/desktop-multi-account-worker.test.ts
+          tests/background-ui-performance.test.ts
       - name: Verify safety of backup script and PowerShell syntax
         shell: pwsh
         run: |
@@ -200,6 +206,8 @@ jobs:
         run: |
           node scripts/check-packaged-sqlite.cjs
           if ($LASTEXITCODE -ne 0) { throw 'SQLITE_PERSISTENCE_CHECK_FAILED' }
+          node scripts/smoke-windows-remembered-login.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'REAL_ELECTRON_DPAPI_WORKER_SMOKE_FAILED' }
           node scripts/verify-packaged-frontend.cjs
           if ($LASTEXITCODE -ne 0) { throw 'WINDOWS_FRONTEND_INTEGRITY_FAILED' }
 

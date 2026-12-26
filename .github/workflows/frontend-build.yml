@@ -10,6 +10,7 @@ on:
       - 'public/customer-display.html'
       - 'vercel.json'
       - 'tests/browser-customer-display-routing.test.ts'
+      - 'scripts/smoke-saved-login-dropdown.mjs'
       - 'scripts/verify-browser-customer-display-route.mjs'
       - 'local-server/**'
       - 'tests/telegram-*.test.mjs'
@@ -36,6 +37,10 @@ jobs:
         run: npm run verify:clean
       - name: Verify saved users login regression cases
         run: node --experimental-strip-types --test tests/saved-users-login.test.mjs tests/postgres-only-entrypoints.test.mjs
+      - name: Verify saved username dropdown fills only the selected password, without sign-in
+        env:
+          CHROME_PATH: google-chrome
+        run: node scripts/smoke-saved-login-dropdown.mjs
       - name: Verify Telegram durable local queue and server entrypoints
         run: |
           node --check public/telegram-pos.js

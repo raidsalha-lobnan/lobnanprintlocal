@@ -1,3 +1,4 @@
+import {createDeferredCompatibilityMirror} from '../utils/deferredCompatibilityMirror';
 import {sortInventoryForDisplay,sortInventoryForSales} from '../utils/inventoryDisplayOrder';
 import {approvedCatalogCategories} from '../utils/approvedCatalogOptions';
 import {salesFrequency,salesDateWindow} from '../../local-server/inventory-sales-frequency.mjs';
@@ -1326,6 +1327,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const appliedEmployeeRead = React.useRef(0);
   const canonicalProjectionReadyRef = React.useRef(false);
   const lastLegacyMirrorRef = React.useRef<Map<string,unknown>>(new Map());
+  const compatibilityMirror=React.useMemo(()=>createDeferredCompatibilityMirror(),[]);
+  React.useEffect(()=>()=>compatibilityMirror.cancel(),[compatibilityMirror]);
   const renderedInvoiceCountRef = React.useRef<number>(0);
   const renderedEmployeeSnapshotRef = React.useRef<Employee[]>([]);
   // Prevent two click/keyboard submissions from creating two financial sales.
@@ -1526,18 +1529,20 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                 if(patch&&!grouped.has(name))
                   set(prev=>patchVisibleRows(prev,patch as unknown as ReadonlyMap<string,T|null>));
               };
-              update('invoices',setInvoices);
-              update('inventory',setInventory);
-              update('parties',setParties);
-              update('purchases',setPurchases);
-              update('vouchers',setVouchers);
-              update('journalEntries',setJournalEntries);
-              update('stockMovements',setStockMovements);
-              update('printOrders',setPrintOrders);
-              update('treasuries',setTreasuries);
-              update('salesReturns',setSalesReturns);
-              update('purchaseReturns',setPurchaseReturns);
-              update('expenses',setExpenses);
+              React.startTransition(()=>{
+                update('invoices',setInvoices);
+                update('inventory',setInventory);
+                update('parties',setParties);
+                update('purchases',setPurchases);
+                update('vouchers',setVouchers);
+                update('journalEntries',setJournalEntries);
+                update('stockMovements',setStockMovements);
+                update('printOrders',setPrintOrders);
+                update('treasuries',setTreasuries);
+                update('salesReturns',setSalesReturns);
+                update('purchaseReturns',setPurchaseReturns);
+                update('expenses',setExpenses);
+              });
             }catch(error){
               if(unmounted||repo!==unifiedRepoRef.current)return;
               console.warn('Targeted local read failed, refreshing affected collections',error);
@@ -2792,22 +2797,28 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [selectedReturnForPrint, setSelectedReturnForPrint] = useState<PurchaseReturn | null>(null);
   const [selectedSalesReturnForPrint, setSelectedSalesReturnForPrint] = useState<SalesReturn | null>(null);
 
-  // Legacy UI compatibility mirror. IndexedDB is the durable accounting store.
-  // Wait for canonical hydration before writing, then serialize only changed slices.
+  // Legacy UI compatibility mirror only. The durable IndexedDB/SQLite
+  // receipt is authoritative. Coalesce old compatibility copies and write
+  // one slice per idle task, rather than blocking input after every sale.
   useEffect(() => {
     if (!canonicalProjectionReadyRef.current || !unifiedRepoRef.current) return;
-    let changed=false;
     const mirror=(suffix:string,value:unknown,json=true)=>{
       const key=`${STORAGE_KEY}_${suffix}`;
-      if(lastLegacyMirrorRef.current.get(key)===value)return;
-      try{
-        const next=json?JSON.stringify(value):String(value??'');
-        if(localStorage.getItem(key)!==next)localStorage.setItem(key,next);
-        lastLegacyMirrorRef.current.set(key,value);
-        changed=true;
-      }catch(error){
-        console.warn('Legacy compatibility mirror deferred for '+suffix,error);
-      }
+      if(lastLegacyMirrorRef.current.get(key)===value){compatibilityMirror.delete(key);return;}
+      const actor=getCurrentSessionActorId();
+      compatibilityMirror.set(key,()=>{
+        // Never replay an old user's compatibility snapshot after account switch.
+        if(secureLoginEnabled()&&getCurrentSessionActorId()!==actor)return;
+        if(lastLegacyMirrorRef.current.get(key)===value)return;
+        try{
+          const next=json?JSON.stringify(value):String(value??'');
+          if(localStorage.getItem(key)!==next)localStorage.setItem(key,next);
+          lastLegacyMirrorRef.current.set(key,value);
+          localStorage.setItem(`${STORAGE_KEY}_last_local_save`,new Date().toLocaleTimeString('en-US'));
+        }catch(error){
+          console.warn('Legacy compatibility mirror deferred for '+suffix,error);
+        }
+      });
     };
     mirror('settings',settings);
     mirror('accounts',accounts);
@@ -2838,11 +2849,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     mirror('active_company_id',activeCompanyId,false);
     mirror('active_branch_id',activeBranchId,false);
     mirror('current_user_id',currentUserId,false);
-    if(changed){
-      try{localStorage.setItem(`${STORAGE_KEY}_last_local_save`,new Date().toLocaleTimeString('en-US'));}catch{}
-    }
     // Only SyncCoordinator may decide whether to sync the offline outbox.
-  }, [settings, accounts, treasuries, journalEntries, inventory, parties, employees, printOrders, invoices, purchases, purchaseReturns, salesReturns, vouchers, employeeAdvances, employeeDeductions, employeeIncentives, payrollSheets, stockMovements, companies, branches, warehouses, warehouseOperations, debtClearings, activeWarehouseId, roles, users, activeCompanyId, activeBranchId, currentUserId, unifiedRepository]);
+  }, [settings, accounts, treasuries, journalEntries, inventory, parties, employees, printOrders, invoices, purchases, purchaseReturns, salesReturns, vouchers, employeeAdvances, employeeDeductions, employeeIncentives, payrollSheets, stockMovements, companies, branches, warehouses, warehouseOperations, debtClearings, activeWarehouseId, roles, users, activeCompanyId, activeBranchId, currentUserId, unifiedRepository, compatibilityMirror]);
 
   // Continuous reactive reconciliation is for legacy unsynchronized data only.
   useEffect(() => {
@@ -6571,9 +6579,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           ?pending.invoiceId:'inv-pos-'+(draftId || crypto.randomUUID());
         const commandId=pending?.commandId||draftId||crypto.randomUUID();
         const createdAt=pending?.createdAt||new Date().toISOString();
-        const [stock,partiesSnapshot]=await Promise.all([
-          repo.all('inventory'),repo.all('parties')
-        ]);
+        // One read transaction and one pending-overlay scan, rather than
+        // cloning potentially large outbox entries twice during each sale.
+        const grouped=await repo.getLocalDb().listVisibleGrouped(['inventory','parties']);
+        const stock=grouped.inventory,partiesSnapshot=grouped.parties;
         const {posting,invoice}=buildNewAtomicPosSale({
           invoiceId,commandId,createdAt,items,customerId,customerName,paymentMethod,notes,
           options:extraOptions,vatRate:Number(settings.vatRate||0),
