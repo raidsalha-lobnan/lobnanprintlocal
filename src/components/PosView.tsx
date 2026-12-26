@@ -298,6 +298,7 @@ export const PosView: React.FC = () => {
 const CashierSession:React.FC<{ownerId:string}>=({ownerId})=>{
   const {
     inventory,
+    invoiceInventory,
     parties,
     addParty,
     updateParty,
@@ -6375,6 +6376,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
                                 inventoryItemId={line.inventoryItemId}
                                 barcode={line.barcode}
                                 inventory={inventory}
+                                suggestionInventory={invoiceInventory}
                                 pricingTier={pricingTier}
                                 currency={settings.currency}
                                 isActiveRow={isActive}

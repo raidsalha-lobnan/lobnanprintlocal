@@ -16,7 +16,7 @@ export interface SpecialInvoiceViewProps {
 }
 
 export const SpecialInvoiceView: React.FC<SpecialInvoiceViewProps> = ({ onClose }) => {
-  const { invoices, settings, parties, inventory, addPosInvoice, addPosInvoiceOnline, getItemPriceForCustomer } = useAccounting();
+  const { invoices, settings, parties, inventory, invoiceInventory, addPosInvoice, addPosInvoiceOnline, getItemPriceForCustomer } = useAccounting();
 
   // Floating Window State
   const [position, setPosition] = useState(() => {
@@ -611,7 +611,7 @@ export const SpecialInvoiceView: React.FC<SpecialInvoiceViewProps> = ({ onClose 
                 </thead>
                 <tbody>
                   {items.map((item, idx) => {
-                    const itemResults = item.name.trim() ? searchCashierItems(inventory,item.name) : [];
+                    const itemResults = activeItemIndex===idx?searchCashierItems(invoiceInventory,item.name):[];
                     return (
                       <tr key={`spec-item-${item.id || idx}-${idx}`} className="group">
                         <td className="py-1 border-b border-l border-[#1f375b] font-bold text-sm bg-slate-50/50">{idx + 1}</td>

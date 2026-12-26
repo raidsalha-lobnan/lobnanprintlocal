@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
 import { comparePartiesByCode, sortPartiesByCode } from '../../utils/partyUtils';
-import {compareInventoryByCode,sortInventoryForDisplay} from '../../utils/inventoryDisplayOrder';
+import {compareInventoryForDisplay} from '../../utils/inventoryDisplayOrder';
 import type { Employee, InventoryItem } from '../../types';
 
 export interface ComboboxOption {
@@ -45,6 +45,7 @@ export interface AutocompleteComboboxProps {
   quickAddButtonLabel?: string;
   allowQuickAdd?: boolean;
   entityType?: EntityType;
+  itemOrder?: 'catalog' | 'sales';
   placeholder?: string;
   disabled?: boolean;
   required?: boolean;
@@ -111,6 +112,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
   quickAddButtonLabel,
   allowQuickAdd = true,
   entityType = 'customer',
+  itemOrder='catalog',
   placeholder,
   disabled = false,
   required = false,
@@ -124,7 +126,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
   id,
   ariaLabel
 }) => {
-  const { addParty, addInventoryItem, addEmployee, employees, inventory, refreshEmployeeDirectory } = useAccounting();
+  const { addParty, addInventoryItem, addEmployee, employees, inventory, invoiceInventory, refreshEmployeeDirectory } = useAccounting();
 
   const [isOpen, setIsOpen] = useState(false);
   // Legacy searchable native options often carry only IDs and display labels.
@@ -140,6 +142,9 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
         ...(stock.barcodeEntries||[]).flatMap(x=>[x?.barcode,x?.label])].filter(Boolean).join(' ')}:option;
     });
   },[inputItems,inventory,entityType,isOpen]);
+  const itemRanks=useMemo(()=>new Map((entityType==='item'&&isOpen?(itemOrder==='sales'?invoiceInventory:inventory):[]).map((item,i)=>[item.id,i])),[entityType,isOpen,itemOrder,inventory,invoiceInventory]);
+  const compareItems=useCallback((a:ComboboxOption,b:ComboboxOption)=>
+    (itemRanks.get(a.id)??Number.MAX_SAFE_INTEGER)-(itemRanks.get(b.id)??Number.MAX_SAFE_INTEGER)||compareInventoryForDisplay(a,b),[itemRanks]);
   const [showAllResults, setShowAllResults] = useState(false);
   const [inputText, setInputText] = useState(value || '');
   const [highlightedIndex, setHighlightedIndex] = useState<number>(-1);
@@ -229,7 +234,7 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
     const rawQuery = showAllResults ? '' : inputText.trim();
     if (!rawQuery) {
       const options=entityType === 'customer' || entityType === 'supplier' || entityType === 'party'
-        ? sortPartiesByCode(items) : entityType === 'item' ? sortInventoryForDisplay(items) : items;
+        ? sortPartiesByCode(items) : entityType === 'item' ? [...items].sort(compareItems) : items;
       // Showing a selected supplier must not silently hide everyone else.
       // Search remains available for very large directories.
       return showAllOnOpen && showAllResults ? options : options.slice(0, 40);
@@ -258,9 +263,9 @@ export const AutocompleteCombobox: React.FC<AutocompleteComboboxProps> = ({
         return { item, score };
       })
       .filter((entry): entry is { item: ComboboxOption; score: number } => entry !== null)
-      .sort((a, b) => b.score - a.score || ((entityType === 'customer' || entityType === 'supplier' || entityType === 'party') ? comparePartiesByCode(a.item, b.item) : entityType === 'item' ? compareInventoryByCode(a.item,b.item) : 0))
+      .sort((a, b) => b.score - a.score || ((entityType === 'customer' || entityType === 'supplier' || entityType === 'party') ? comparePartiesByCode(a.item, b.item) : entityType === 'item' ? compareItems(a.item,b.item) : 0))
       .map(entry => entry.item);
-  }, [items, inputText, entityType, showAllResults, showAllOnOpen, isOpen, directory]);
+  }, [items, inputText, entityType, showAllResults, showAllOnOpen, isOpen, directory,compareItems]);
 
   // Check if typed text already exists exactly
   const exactMatchExists = useMemo(() => {

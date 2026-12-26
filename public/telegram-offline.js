@@ -24,7 +24,8 @@
   return {data,items:[],verified:true,savedAt:now};
  }
  function cashCustomerId(parties){return parties.find(p=>p.code==='CUST-0001')?.id||'';}
- // The same SKU display policy for server results and verified offline cache.
+ // The same sales-frequency and category policy for online and offline results.
+ const categoryRank=item=>Number.isInteger(item.categoryRank)?item.categoryRank:({print_raw:0,stationery:1,office_supplies:2}[item.category]??2147483647);
  const skuCompare=new Intl.Collator('en',{numeric:true,sensitivity:'base'}).compare;
  function catalogRank(item,q){
   const code=String(item.code||'').trim().toLowerCase(),barcode=String(item.barcode||'').toLowerCase(),name=String(item.name||'').toLowerCase(),id=String(item.id||'').toLowerCase();
@@ -37,12 +38,12 @@
   const q=String(query||'').trim().toLowerCase();
   return items.map(item=>({item,rank:q?catalogRank(item,q):0})).sort((a,b)=>{
    const ac=String(a.item.code||'').trim(),bc=String(b.item.code||'').trim();
-   return a.rank-b.rank||Number(!ac)-Number(!bc)||skuCompare(ac,bc)||skuCompare(String(a.item.name||''),String(b.item.name||''))||skuCompare(String(a.item.id||''),String(b.item.id||''));
+   return a.rank-b.rank||(Number(b.item.salesFrequency90)||0)-(Number(a.item.salesFrequency90)||0)||categoryRank(a.item)-categoryRank(b.item)||skuCompare(String(a.item.category||''),String(b.item.category||''))||Number(!ac)-Number(!bc)||skuCompare(ac,bc)||skuCompare(String(a.item.name||''),String(b.item.name||''))||skuCompare(String(a.item.id||''),String(b.item.id||''));
   }).map(row=>row.item);
  }
  function searchCatalog(items,query){
   const q=String(query||'').trim().toLowerCase();
-  return q?orderCatalogMatches(items.filter(x=>[x.name,x.code,x.barcode,x.id].some(v=>String(v||'').toLowerCase().includes(q))),q).slice(0,35):[];
+  return orderCatalogMatches(q?items.filter(x=>[x.name,x.code,x.barcode,x.id].some(v=>String(v||'').toLowerCase().includes(q))):items,q).slice(0,35);
  }
  function selectCustomerText(input){if(input&&typeof input.select==='function')input.select();}
  // Arabic spelling variants, word fragments and small typos; exact codes rank first.

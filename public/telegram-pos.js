@@ -455,7 +455,7 @@ function startBarcodeCamera(){
 }
 const searchItems=async query=>{
  const current=++searchEpoch;
- if(query.trim().length<1){el('results').replaceChildren();return;}
+ if(!query.trim()&&isReturnKind(state.kind)){el('results').replaceChildren();return;}
  const render=(items,verified,waiting=false)=>{
   if(current!==searchEpoch||authorizationBlocked)return;
   const list=el('results');list.replaceChildren();
@@ -1093,6 +1093,7 @@ el('subCustomer').addEventListener('change',()=>{
  if(!isNew)el('subCustomerNewName').value='';
  else el('subCustomerNewName').focus();
 });
+el('itemSearch').addEventListener('focus',()=>{if(!el('itemSearch').value.trim()&&!isReturnKind(state.kind))void searchItems('');});
 el('itemSearch').addEventListener('input',event=>{
  clearTimeout(searchTimer);searchTimer=setTimeout(()=>searchItems(event.target.value),180);
 });

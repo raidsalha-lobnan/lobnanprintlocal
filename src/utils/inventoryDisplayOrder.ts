@@ -1,6 +1,7 @@
 import type {CategoryDefinition, InventoryItem} from '../types';
+import {approvedCatalogCategories} from './approvedCatalogOptions';
 
-type InventoryRow = Pick<InventoryItem, 'id' | 'name'> & {code?: string};
+type InventoryRow = Pick<InventoryItem, 'id' | 'name'> & {code?: string; category?: string};
 type InventoryGroup = Pick<CategoryDefinition, 'id' | 'name'>;
 
 const orderedViews = new WeakSet<readonly InventoryRow[]>();
@@ -17,9 +18,25 @@ export function compareInventoryByCode(a: InventoryRow, b: InventoryRow): number
     || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
+const defaultGroups=approvedCatalogCategories();
+export function inventoryDisplayComparator(groups: readonly InventoryGroup[]=defaultGroups) {
+  const ranks=new Map(groups.map((g,i)=>[g.id,i]));
+  return (a:InventoryRow,b:InventoryRow) =>
+    (ranks.get(a.category||'')??Number.MAX_SAFE_INTEGER)-(ranks.get(b.category||'')??Number.MAX_SAFE_INTEGER)
+    || cmp(a.category||'',b.category||'') || compareInventoryByCode(a,b);
+}
+export const compareInventoryForDisplay=inventoryDisplayComparator();
+
 /** Presentation only: never mutate, renumber or write catalog records. */
-export function sortInventoryForDisplay<T extends InventoryRow>(items: readonly T[]): T[] {
-  const ordered = [...items].sort(compareInventoryByCode);
+export function sortInventoryForDisplay<T extends InventoryRow>(items: readonly T[],groups:readonly InventoryGroup[]=defaultGroups): T[] {
+  const ordered = [...items].sort(inventoryDisplayComparator(groups));
+  orderedViews.add(ordered);
+  return ordered;
+}
+
+// Stable ties retain category/SKU ordering from the catalog directory.
+export function sortInventoryForSales<T extends InventoryRow>(catalog:readonly T[],counts:ReadonlyMap<string,number>):T[] {
+  const ordered=[...catalog].sort((a,b)=>(counts.get(b.id)||0)-(counts.get(a.id)||0));
   orderedViews.add(ordered);
   return ordered;
 }

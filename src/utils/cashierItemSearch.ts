@@ -1,5 +1,5 @@
 import type {InventoryItem} from '../types';
-import {compareInventoryByCode,isInventoryDisplayOrdered} from './inventoryDisplayOrder';
+import {compareInventoryForDisplay,isInventoryDisplayOrdered} from './inventoryDisplayOrder';
 
 export function normalizeArabic(text: string): string {
   if (!text) return '';
@@ -34,7 +34,7 @@ export function searchCashierItems(inventory:readonly InventoryItem[],value:stri
   if(ordered&&!query)return inventory.slice(0,limit);
   const buckets:InventoryItem[][]=[[],[],[],[]];
   const best:{item:InventoryItem;rank:number}[]=[];
-  const compare=(a:typeof best[number],b:typeof best[number])=>a.rank-b.rank||compareInventoryByCode(a.item,b.item);
+  const compare=(a:typeof best[number],b:typeof best[number])=>a.rank-b.rank||compareInventoryForDisplay(a.item,b.item);
   for(const item of inventory){
     if(!item)continue;
     let rank=0;

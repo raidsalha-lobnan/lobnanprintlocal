@@ -81,3 +81,14 @@ test('Telegram offline and verified results use natural SKU before limit without
  assert.deepEqual(Array.from(policy.searchCatalog(many,'PRI'),x=>x.id),Array.from({length:35},(_,i)=>String(i+1)));
  assert.equal(JSON.stringify(items),before);
 });
+
+test('offline dropdown shows most sold items with exact searches and category/SKU ties',()=>{
+ const items=[{id:'acc',code:'ACC-1',name:'item',category:'office_supplies',salesFrequency90:5},
+  {id:'pri10',code:'PRI-10',name:'item',category:'print_raw',salesFrequency90:5},
+  {id:'pri2',code:'PRI-2',name:'item',category:'print_raw',salesFrequency90:5},
+  {id:'book',code:'BOK-1',name:'item',category:'stationery',salesFrequency90:9}];
+ const before=JSON.stringify(items);
+ assert.deepEqual(Array.from(policy.searchCatalog(items,''),x=>x.id),['book','pri2','pri10','acc']);
+ assert.equal(policy.searchCatalog(items,'ACC-1')[0].id,'acc');
+ assert.equal(JSON.stringify(items),before);
+});

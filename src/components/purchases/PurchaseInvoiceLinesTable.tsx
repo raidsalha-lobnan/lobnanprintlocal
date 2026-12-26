@@ -79,6 +79,7 @@ export const PurchaseInvoiceLinesTable:React.FC<Props>=({
          items={inventoryOptions}
          selectedId={row.itemId}
          entityType="item"
+         itemOrder="sales"
          placeholder="اسم الصنف / الكود / الباركود..."
          onSelect={option=>{
           if(!option.id)return;

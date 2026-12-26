@@ -1,3 +1,4 @@
+import {searchCashierItems} from '../utils/cashierItemSearch';
 import {ReportPdfButton} from './common/ReportPdfButton';
 import React, { useState, useMemo, useEffect } from 'react';
 import { 
@@ -143,7 +144,7 @@ export const NewPrintOrderView: React.FC<NewPrintOrderViewProps> = ({
     parties,
     employees,
     inventory,
-    invoices,
+    invoiceInventory,
     printOrders,
     createPrintOrder,
     currentUser,
@@ -451,52 +452,12 @@ export const NewPrintOrderView: React.FC<NewPrintOrderViewProps> = ({
   }, [targetType, employees, registeredSuppliers, registeredCustomers, customerSearch]);
 
   // =========================================================================
-  // خوارزمية ذكية لاحتساب أكثر 10 أصناف استخداماً من واقع فواتير وأوامر المطبعة
+  // أكثر الأصناف مبيعاً في آخر 90 يوماً، مع احترام التثبيت اليدوي.
   // =========================================================================
   const top10MostUsedItems = useMemo(() => {
-    if (!inventory || inventory.length === 0) return [];
-
-    const usageFrequency = new Map<string, number>();
-
-    (invoices || []).forEach(inv => {
-      (inv.items || []).forEach(it => {
-        const idKey = it.itemId;
-        const nameKey = it.itemName?.trim();
-        if (idKey) {
-          usageFrequency.set(idKey, (usageFrequency.get(idKey) || 0) + (it.count || it.quantity || 1));
-        }
-        if (nameKey) {
-          usageFrequency.set(nameKey, (usageFrequency.get(nameKey) || 0) + (it.count || it.quantity || 1));
-        }
-      });
-    });
-
-    (printOrders || []).forEach(po => {
-      (po.items || []).forEach(it => {
-        const idKey = it.itemId;
-        const nameKey = it.itemName?.trim();
-        if (idKey) {
-          usageFrequency.set(idKey, (usageFrequency.get(idKey) || 0) + (it.count || it.quantity || 1));
-        }
-        if (nameKey) {
-          usageFrequency.set(nameKey, (usageFrequency.get(nameKey) || 0) + (it.count || it.quantity || 1));
-        }
-      });
-    });
-
-    const sorted = [...inventory].sort((a, b) => {
-      const aPinned = pinnedItemIds.includes(a.id);
-      const bPinned = pinnedItemIds.includes(b.id);
-      if (aPinned && !bPinned) return -1;
-      if (!aPinned && bPinned) return 1;
-
-      const aScore = (usageFrequency.get(a.id) || 0) + (usageFrequency.get(a.name.trim()) || 0) + (a.isFavorite ? 30 : 0);
-      const bScore = (usageFrequency.get(b.id) || 0) + (usageFrequency.get(b.name.trim()) || 0) + (b.isFavorite ? 30 : 0);
-      return bScore - aScore;
-    });
-
-    return sorted.slice(0, 10);
-  }, [inventory, invoices, printOrders, pinnedItemIds]);
+    const pinned=new Set(pinnedItemIds);
+    return [...invoiceInventory].sort((a,b)=>Number(pinned.has(b.id))-Number(pinned.has(a.id))).slice(0,10);
+  }, [invoiceInventory,pinnedItemIds]);
 
   // Toggle pinning an item to top 10
   const togglePinItem = (itemId: string) => {
@@ -1399,9 +1360,7 @@ export const NewPrintOrderView: React.FC<NewPrintOrderViewProps> = ({
               <div className="space-y-1">
                 <div className="text-[10px] font-bold text-slate-400">نتائج البحث:</div>
                 <div className="grid grid-cols-2 gap-1.5">
-                  {inventory
-                    .filter(item => item.name.toLowerCase().includes(catalogSearch.toLowerCase()))
-                    .slice(0, 16)
+                  {searchCashierItems(invoiceInventory,catalogSearch,16)
                     .map((item, idx) => (
                       <button
                         key={`npo-cat-${item.id || idx}-${idx}`}

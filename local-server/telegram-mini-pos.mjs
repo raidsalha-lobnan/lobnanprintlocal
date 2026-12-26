@@ -1,3 +1,4 @@
+import {salesFrequency,salesDateWindow,catalogCategoryRanks} from './inventory-sales-frequency.mjs';
 import {peekExpenseNumber} from './expense-numbering.mjs';
 import {miniRevisionCapabilities} from './telegram-mini-revisions.mjs';
 import {peekPurchaseNumber} from './purchase-numbering.mjs';
@@ -143,6 +144,7 @@ export class TelegramMiniPos {
  constructor(pool,workspace,syncService,adminUserId=''){
   this.pool=pool;this.workspace=workspace;this.syncService=syncService;this.adminUserId=adminUserId;
   this.cachedBot=null;this.botFetched=0;
+  this.salesCache=null;this.salesPending=null;
  }
  async botToken(){
   if(this.cachedBot&&Date.now()-this.botFetched<20000)return this.cachedBot;
@@ -313,37 +315,74 @@ export class TelegramMiniPos {
   const auth=await this.session(initData);
   return commitMiniVoucher(this,auth,draftId,body);
  }
+ /** One bounded 90-day read per minute, shared across searches and catalog
+  * pages. Apply the current authenticated access policy on every use.
+  * No customer/payment/price/attachment data is pulled into the ranking cache. */
+ async catalogPopularity(auth){
+  const now=new Date(),{today,start}=salesDateWindow(now);
+  if(!this.salesCache||this.salesCache.today!==today||Date.now()-this.salesCache.loadedAt>=60000){
+   if(!this.salesPending){
+    this.salesPending=this.pool.query(
+     `SELECT entity,record_id,CASE WHEN entity='settings' THEN jsonb_build_object('categories',value->'categories') ELSE
+      jsonb_build_object('date',value->>'date','invoiceNumber',value->>'invoiceNumber',
+       'workflowStatus',value->>'workflowStatus','isOfficial',value->'isOfficial',
+       'isAccountingPosted',value->'isAccountingPosted','deletedAt',value->>'deletedAt','_deleted',value->'_deleted',
+       'companyId',value->>'companyId','branchId',value->>'branchId','defaultBranchId',value->>'defaultBranchId',
+       'items',coalesce((SELECT jsonb_agg(jsonb_build_object('itemId',line->>'itemId','quantity',line->'quantity'))
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(value->'items')='array' THEN value->'items' ELSE '[]'::jsonb END) AS line),'[]'::jsonb)) END AS value
+      FROM sync_records WHERE workspace=$1 AND
+      ((entity='invoices' AND value->>'date'>=$2 AND value->>'date'<$3)
+       OR (entity='settings' AND record_id IN ('global','workspace-settings')))`,
+     [this.workspace,start,new Date(Date.parse(today)+86400000).toISOString().slice(0,10)]).then(result=>{
+      this.salesCache={today,loadedAt:Date.now(),rows:result.rows};
+     }).catch(()=>{
+      // A transient analytics failure must never block ordinary catalog search.
+      this.salesCache={today,loadedAt:Date.now()-45000,rows:[]};
+     }).finally(()=>{this.salesPending=null;});
+   }
+   await this.salesPending;
+  }
+  const rows=this.salesCache?.rows||[];
+  const settings=rows.find(r=>r.entity==='settings'&&r.record_id==='global')||rows.find(r=>r.entity==='settings');
+  const ranks=catalogCategoryRanks(settings?.value?.categories);
+  const counts=salesFrequency(rows.filter(r=>r.entity==='invoices'&&r.value&&auth.access.canRead('invoices',r.value,r.record_id)).map(r=>({...r.value,id:r.record_id})),now);
+  return {counts,ranks};
+ }
  async offlineCatalog(initData,cursor,expectedOwner){
   const auth=await this.session(initData);
   if(expectedOwner!==auth.telegramUserId+':'+auth.user.id)fail('MINI_QUEUE_OWNER_CHANGED',403);
   if(typeof cursor!=='string'||cursor.length>180)fail('MINI_CATALOG_CURSOR_INVALID');
   const result=await this.pool.query("SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='inventory' AND record_id>$2 ORDER BY record_id LIMIT 201",[this.workspace,cursor]);
   const page=result.rows.slice(0,200);
-  const items=page.filter(x=>x.value&&x.value._deleted!==true&&auth.access.canRead('inventory',x.value,x.record_id)).map(x=>({id:x.record_id,name:x.value.name,code:x.value.code,barcode:x.value.barcode||'',sellingPrice:Number(x.value.sellingPrice||0),purchasePrice:Number(x.value.purchasePrice||0),stockQuantity:Number(x.value.stockQuantity||0),category:x.value.category,unit:x.value.unit||'',unitCalculationType:x.value.unitCalculationType||'unit'}));
+  const {counts,ranks}=await this.catalogPopularity(auth);
+  const items=page.filter(x=>x.value&&x.value._deleted!==true&&auth.access.canRead('inventory',x.value,x.record_id)).map(x=>({id:x.record_id,name:x.value.name,code:x.value.code,barcode:x.value.barcode||'',sellingPrice:Number(x.value.sellingPrice||0),purchasePrice:Number(x.value.purchasePrice||0),stockQuantity:Number(x.value.stockQuantity||0),category:x.value.category,categoryRank:ranks.get(x.value.category)??2147483647,salesFrequency90:counts.get(x.record_id)||0,unit:x.value.unit||'',unitCalculationType:x.value.unitCalculationType||'unit'}));
   return {ok:true,items,nextCursor:result.rows.length>200?page.at(-1).record_id:null};
  }
  async returnSources(initData,type){const auth=await this.session(initData);return listMiniReturnSources(this,auth,type);}
  async search(initData,query){
   const auth=await this.session(initData);
   const q=text(query,60);
-  if(!q)return {items:[]};
+  const {counts,ranks}=await this.catalogPopularity(auth);
   const r=await this.pool.query(
    `SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='inventory'
-    AND (value->>'name' ILIKE $2 OR value->>'code' ILIKE $2 OR value->>'barcode' ILIKE $2 OR record_id=$4)
-    ORDER BY CASE WHEN lower(value->>'code')=lower($4) OR lower(value->>'barcode')=lower($4) OR record_id=$4 THEN 0
+    AND value->>'_deleted' IS DISTINCT FROM 'true'
+    AND ($4='' OR value->>'name' ILIKE $2 OR value->>'code' ILIKE $2 OR value->>'barcode' ILIKE $2 OR record_id=$4)
+    ORDER BY CASE WHEN $4='' THEN 0 WHEN lower(value->>'code')=lower($4) OR lower(value->>'barcode')=lower($4) OR record_id=$4 THEN 0
       WHEN lower(value->>'name')=lower($4) THEN 1
       WHEN value->>'code' ILIKE $3 OR value->>'name' ILIKE $3 OR value->>'barcode' ILIKE $3 THEN 2 ELSE 3 END,
+      COALESCE(($5::jsonb->>record_id)::int,0) DESC,
+      COALESCE(($6::jsonb->>(value->>'category'))::int,2147483647),coalesce(value->>'category',''),
       CASE WHEN btrim(coalesce(value->>'code',''))='' THEN 1 ELSE 0 END,
       lower(regexp_replace(btrim(coalesce(value->>'code','')),'[0-9]+$','')),
       (substring(btrim(coalesce(value->>'code','')) from '([0-9]+)$'))::numeric NULLS FIRST,
       lower(coalesce(value->>'code','')),lower(coalesce(value->>'name','')),record_id LIMIT 35`,
-   [this.workspace,'%'+q+'%',q+'%',q]);
+   [this.workspace,'%'+q+'%',q+'%',q,JSON.stringify(Object.fromEntries(counts)),JSON.stringify(Object.fromEntries(ranks))]);
   const items=r.rows.filter(x=>x.value&&auth.access.canRead('inventory',x.value,x.record_id))
    .map(x=>({id:x.record_id,name:x.value.name,code:x.value.code,
     barcode:x.value.barcode||'',sellingPrice:Number(x.value.sellingPrice||0),
     purchasePrice:Number(x.value.purchasePrice||0),
     stockQuantity:Number(x.value.stockQuantity||0),
-    category:x.value.category,unit:x.value.unit||'',
+    category:x.value.category,categoryRank:ranks.get(x.value.category)??2147483647,salesFrequency90:counts.get(x.record_id)||0,unit:x.value.unit||'',
     unitCalculationType:x.value.unitCalculationType||'unit'}));
   return {items};
  }
