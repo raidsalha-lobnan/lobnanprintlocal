@@ -61,9 +61,9 @@ try{
     check(authCalls===0&&loginCalls===0,'SECOND_SELECTION_MUST_NOT_AUTHENTICATE');
     await open();
     query('button[aria-label="حذف fixture.one@example.test"]').click();
-    await until(()=>!accounts.has('fixture.one@example.test')&&!toggle().disabled,'DELETE_NOT_COMPLETED');
+    await until(()=>!accounts.has('fixture.one@example.test')&&!toggle().disabled&&(options().length===0||options().map(x=>x.textContent.trim()).join('|')==='fixture.two'),'DELETE_NOT_COMPLETED');
     if(!options().length)await open();
-    check(options().map(x=>x.textContent.trim()).join('|')==='fixture.two','DELETE_MUST_PRESERVE_OTHER_USERNAME');
+    await until(()=>options().map(x=>x.textContent.trim()).join('|')==='fixture.two','DELETE_MUST_PRESERVE_OTHER_USERNAME');
     check(username().value==='fixture.two'&&password().value==='fixture-secret-2','OTHER_SELECTED_PASSWORD_MUST_REMAIN');
     username().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
     await until(()=>options().length===0,'ESCAPE_MUST_CLOSE_DROPDOWN');
