@@ -939,6 +939,15 @@ export class LocalSyncDb {
   }
 
   async applyEvent(event: ServerEvent, notify = true): Promise<void> {
+    return this.applyEvents([event],notify);
+  }
+
+  /** Bounded incoming event batch, one durable transaction/mirror. All
+   * per-event version checks, acknowledgements and monotonic cursor logic
+   * run in their original order. If a batch fails no partial cursor advances. */
+  async applyEvents(events: readonly ServerEvent[],notify = true): Promise<void> {
+    if(!events.length)return;
+    if(events.length>8)throw Error('SYNC_EVENT_BATCH_TOO_LARGE');
     const db = await this.getDb();
 
     const tx = db.transaction(
@@ -950,74 +959,76 @@ export class LocalSyncDb {
     try {
       const records = tx.objectStore(RECORDS);
 
-      for (const c of event.changes) {
-        const key = recordKey(c.entity, c.id);
+      for(const event of events){
+        for (const c of event.changes) {
+          const key = recordKey(c.entity, c.id);
 
-        const previous = await request(
-          records.get(key)
-        ) as StoredRecord | undefined;
+          const previous = await request(
+            records.get(key)
+          ) as StoredRecord | undefined;
 
-        if (!previous || previous.version < c.version) {
-          records.put({
-            key,
-            entity: c.entity,
-            id: c.id,
-            version: c.version,
-            value: c.value
-          });
-          if(c.entity==='employees'){
-            // Preserve metadata explaining a later seven-vs-eight mismatch.
-            // Do not store employee names or payroll details in audit receipts.
-            tx.objectStore(RECEIPTS).put({
-              id:'employee-server-event-'+String(event.cursor.sequence)+'-'+c.id,
-              resolution:'AUTHORITATIVE_POSTGRES_EMPLOYEE_EVENT',
-              employeeId:c.id,version:c.version,
-              operation:c.value===null?'deleted':'upserted',
-              commandId:event.commandId,at:new Date().toISOString()
+          if (!previous || previous.version < c.version) {
+            records.put({
+              key,
+              entity: c.entity,
+              id: c.id,
+              version: c.version,
+              value: c.value
             });
+            if(c.entity==='employees'){
+              // Preserve metadata explaining a later seven-vs-eight mismatch.
+              // Do not store employee names or payroll details in audit receipts.
+              tx.objectStore(RECEIPTS).put({
+                id:'employee-server-event-'+String(event.cursor.sequence)+'-'+c.id,
+                resolution:'AUTHORITATIVE_POSTGRES_EMPLOYEE_EVENT',
+                employeeId:c.id,version:c.version,
+                operation:c.value===null?'deleted':'upserted',
+                commandId:event.commandId,at:new Date().toISOString()
+              });
+            }
           }
         }
+
+        const owned = await request(
+          tx.objectStore(OUTBOX).get(event.commandId)
+        ) as SyncCommand | undefined;
+
+        const settlement=owned&&queuedSettlement(owned);
+        const canAcknowledge=!owned?.documentRecovery&&!owned?.invoiceRevision&&
+          (!settlement||completeSettlementReceipt(settlement,event.changes));
+        if (canAcknowledge) tx.objectStore(OUTBOX).delete(event.commandId);
+
+        if (owned && canAcknowledge) {
+          const requestChanges = owned.changes.map(
+            ({ expectedVersion, ...rest }) => rest
+          );
+
+          tx.objectStore(RECEIPTS).put({
+            id: event.commandId,
+            requestChanges,
+            changes: event.changes
+          });
+        }
+
+        const meta = tx.objectStore(META);
+
+        const last = await request(
+          meta.get(CURSOR_KEY)
+        ) as { value: ServerCursor } | undefined;
+
+        if (
+          !last ||
+          compareCursor(last.value, event.cursor) < 0
+        ) {
+          meta.put({
+            key: CURSOR_KEY,
+            value: event.cursor
+          });
+        }
+
       }
-
-      const owned = await request(
-        tx.objectStore(OUTBOX).get(event.commandId)
-      ) as SyncCommand | undefined;
-
-      const settlement=owned&&queuedSettlement(owned);
-      const canAcknowledge=!owned?.documentRecovery&&!owned?.invoiceRevision&&
-        (!settlement||completeSettlementReceipt(settlement,event.changes));
-      if (canAcknowledge) tx.objectStore(OUTBOX).delete(event.commandId);
-
-      if (owned && canAcknowledge) {
-        const requestChanges = owned.changes.map(
-          ({ expectedVersion, ...rest }) => rest
-        );
-
-        tx.objectStore(RECEIPTS).put({
-          id: event.commandId,
-          requestChanges,
-          changes: event.changes
-        });
-      }
-
-      const meta = tx.objectStore(META);
-
-      const last = await request(
-        meta.get(CURSOR_KEY)
-      ) as { value: ServerCursor } | undefined;
-
-      if (
-        !last ||
-        compareCursor(last.value, event.cursor) < 0
-      ) {
-        meta.put({
-          key: CURSOR_KEY,
-          value: event.cursor
-        });
-      }
-
       await done;
-      if(notify) this.changed(true,event.changes);
+      if(notify) this.changed(true,events.flatMap(event=>event.changes));
     } catch (e) {
       try { tx.abort(); } catch {}
       await done.catch(() => {});

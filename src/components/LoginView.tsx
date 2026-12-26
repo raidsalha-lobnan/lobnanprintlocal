@@ -4,7 +4,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 import { DesktopStorageStatus } from './DesktopStorageStatus';
 import { DesktopUpdateStatus } from './DesktopUpdateStatus';
 import { DesktopLoginTitleBar, isNativeWindow } from './DesktopWindowControls';
-import { AlertCircle, KeyRound, Lock, LogIn, Mail, RefreshCw, WifiOff } from 'lucide-react';
+import { AlertCircle, KeyRound, Lock, LogIn, Mail, RefreshCw, WifiOff, Trash2, UserRound } from 'lucide-react';
 import type { SystemUser } from '../types';
 import {loginLocalFirst,secureLoginEnabled,getCurrentSessionProfile,waitForLoginCheck,OfflineUnlockUnavailable} from '../services/secureAuth';
 import {
@@ -17,22 +17,24 @@ import {
 
 type Props = { onLocalLogin?: (id: string) => void };
 
-type RememberedLogin = { identifier: string; password: string };
+type RememberedLogin = { identifier: string; password: string; accountId?: string; displayName?: string };
+type RememberedAccount = Pick<RememberedLogin,'identifier'|'displayName'>;
 type DesktopCredentialBridge = {
   isElectron?: boolean;
   rememberLogin?: (value: RememberedLogin) => Promise<boolean>;
-  readRememberedLogin?: () => Promise<RememberedLogin | null>;
-  forgetLogin?: () => Promise<boolean>;
+  listRememberedLogins?: () => Promise<RememberedAccount[]>;
+  readRememberedLogin?: (identifier?:string) => Promise<RememberedLogin | null>;
+  forgetLogin?: (identifier?:string) => Promise<boolean>;
 };
 const desktopCredentials = () => (globalThis as unknown as {electronAPI?: DesktopCredentialBridge}).electronAPI;
 const passwordCredentialConstructor = () => (globalThis as unknown as {
   PasswordCredential?: new (data: {id: string; password: string}) => Credential
 }).PasswordCredential;
-async function rememberCredentials(identifier: string, password: string) {
+async function rememberCredentials(identifier: string, password: string,user?:SystemUser) {
   const desktop = desktopCredentials();
   if (desktop?.isElectron) {
     if (!desktop.rememberLogin) throw Error('DESKTOP_CREDENTIAL_BRIDGE_UNAVAILABLE');
-    await desktop.rememberLogin({identifier,password});
+    if(await desktop.rememberLogin({identifier,password,accountId:user?.id,displayName:user?.fullName})!==true)throw Error('DESKTOP_CREDENTIAL_WRITE_FAILED');
     return;
   }
   const Constructor = passwordCredentialConstructor();
@@ -51,6 +53,20 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
   const [remember, setRemember] = useState(false);
   const [readingSaved, setReadingSaved] = useState(false);
   const isDesktop = Boolean(desktopCredentials()?.isElectron);
+  const accountButtonsAvailable=isDesktop&&typeof desktopCredentials()?.listRememberedLogins==='function';
+  const [savedAccounts,setSavedAccounts]=useState<RememberedAccount[]>([]);
+  const [loadingAccounts,setLoadingAccounts]=useState(accountButtonsAvailable);
+  const savedAction=React.useRef(false);
+  useEffect(()=>{
+    if(!accountButtonsAvailable)return;
+    let active=true;
+    void desktopCredentials()!.listRememberedLogins!().then(accounts=>{
+      if(active)setSavedAccounts(accounts);
+    }).catch(()=>{
+      if(active)setError('تعذّر قراءة الحسابات المحفوظة محليًا. يمكنك تسجيل الدخول يدويًا.');
+    }).finally(()=>{if(active)setLoadingAccounts(false)});
+    return ()=>{active=false};
+  },[accountButtonsAvailable]);
   const [users, setUsers] = useState<SystemUser[]>(() => secureLoginEnabled()?[]:readCachedUsers());
 
   useEffect(() => {
@@ -77,9 +93,9 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
     authenticating.current=true;
     setError('');
     setLoading(true);
-    const saveIfRequested = async () => {
+    const saveIfRequested = async (user:SystemUser) => {
       if (!shouldRemember) return;
-      try { await rememberCredentials(identifier.trim(), password); }
+      try { await rememberCredentials(identifier.trim(), password,user); }
       catch { window.alert(isDesktop ? 'تم التحقق من الحساب، لكن تعذر حفظ بيانات الدخول المشفرة على هذا الجهاز.' : 'تم التحقق من الحساب، لكن تعذر الحفظ تلقائيًا. يمكنك حفظ كلمة المرور من مدير كلمات المرور في Chrome.'); }
     };
     try {
@@ -96,8 +112,14 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
         localStorage.setItem('alnoor_press_accounting_v1_logged_in_user_id',matched.id);
         localStorage.setItem('alnoor_press_accounting_v1_current_user',JSON.stringify(safeUser));
         localStorage.setItem('alnoor_press_accounting_v1_session_admin','false');
-        if(shouldRemember)void waitForLoginCheck().then(()=>{
-          if(getCurrentSessionProfile()?.id===matched.id)return saveIfRequested();
+        // A successful local unlock or server login already verified the
+        // password and account. Persist the opt-in Windows vault BEFORE
+        // navigation; don't lose the save on reload or a slow background check.
+        if(shouldRemember&&isDesktop){
+          await saveIfRequested(matched);
+          if(getCurrentSessionProfile()?.id!==matched.id)throw Error('SESSION_LOGIN_REQUIRED');
+        }else if(shouldRemember)void waitForLoginCheck().then(()=>{
+          if(getCurrentSessionProfile()?.id===matched.id)return saveIfRequested(matched);
         });
         if(onLocalLogin)onLocalLogin(matched.id);else window.location.reload();
         return;
@@ -124,7 +146,7 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
       localStorage.setItem('alnoor_press_accounting_v1_logged_in_user_id', matched.id);
       localStorage.setItem('alnoor_press_accounting_v1_current_user', JSON.stringify(safeUser));
       localStorage.setItem('alnoor_press_accounting_v1_session_admin', matched.roleId === 'role-admin' ? 'true' : 'false');
-      await saveIfRequested();
+      await saveIfRequested(matched);
       if (onLocalLogin) onLocalLogin(matched.id);
       else window.location.reload();
     } catch (err) {
@@ -168,8 +190,9 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
     const values = new FormData(event.currentTarget);
     await authenticate(String(values.get('username') || identifier), String(values.get('password') || password), remember);
   };
-  const useSavedLogin = async () => {
-    if (loading || readingSaved) return;
+  const useSavedLogin = async (selectedIdentifier?:string) => {
+    if (loading || readingSaved || savedAction.current || authenticating.current) return;
+    savedAction.current=true;
     setError('');
     setReadingSaved(true);
     try {
@@ -177,7 +200,7 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
       if (isDesktop) {
         const bridge = desktopCredentials();
         if (!bridge?.readRememberedLogin) throw Error('DESKTOP_CREDENTIAL_BRIDGE_UNAVAILABLE');
-        saved = await bridge.readRememberedLogin();
+        saved = await bridge.readRememberedLogin(selectedIdentifier);
       } else if (passwordCredentialConstructor() && navigator.credentials) {
         const credential = await navigator.credentials.get({password:true,mediation:'required'} as CredentialRequestOptions & {password:boolean}) as (Credential & {password?:string}) | null;
         if (credential?.type === 'password' && credential.password) saved = {identifier:credential.id,password:credential.password};
@@ -187,23 +210,27 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
         return;
       }
       setIdentifier(saved.identifier);
-      setPassword(saved.password);
+      setPassword('');
       await authenticate(saved.identifier,saved.password,false);
     } catch {
       setError(isDesktop ? 'تعذر استرجاع بيانات الدخول المحفوظة. أدخل بياناتك يدويًا.' : 'تعذر استرجاع بيانات الدخول. اختر الحساب من مدير كلمات المرور في Chrome أو أدخل بياناتك يدويًا.');
-    } finally { setReadingSaved(false); }
+    } finally { savedAction.current=false;setReadingSaved(false); }
   };
-  const forgetSavedLogin = async () => {
+  const forgetSavedLogin = async (selectedIdentifier?:string) => {
+    if(loading||readingSaved||savedAction.current||authenticating.current)return;
+    savedAction.current=true;setReadingSaved(true);
     try {
       const bridge = desktopCredentials();
       if (!bridge?.forgetLogin) throw Error('DESKTOP_CREDENTIAL_BRIDGE_UNAVAILABLE');
-      await bridge.forgetLogin();
-      setRemember(false);
-      setPassword('');
-      setIdentifier('');
+      if(await bridge.forgetLogin(selectedIdentifier)!==true)throw Error('DESKTOP_CREDENTIAL_DELETE_FAILED');
+      setSavedAccounts(previous=>selectedIdentifier?previous.filter(account=>account.identifier!==selectedIdentifier):[]);
       setError('');
-      setDirectoryNotice('تم حذف بيانات الدخول المحفوظة من هذا الجهاز.');
+      if(!selectedIdentifier||identifier.toLowerCase()===selectedIdentifier.toLowerCase()){
+        setRemember(false);setPassword('');setIdentifier('');
+      }
+      setDirectoryNotice('تم حذف بيانات الدخول المحددة من هذا الجهاز فقط.');
     } catch { setError('تعذر حذف بيانات الدخول المحفوظة.'); }
+    finally{savedAction.current=false;setReadingSaved(false);}
   };
 
   return (
@@ -270,10 +297,44 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
             {loading ? 'جارٍ التحقق من الحساب...' : 'تسجيل الدخول'}
           </button>
         </form>
-        <button type="button" disabled={loading || readingSaved} onClick={() => void useSavedLogin()} className="mt-3 w-full py-2.5 bg-white/55 border border-indigo-200 text-indigo-700 hover:bg-white rounded-xl font-bold text-sm disabled:opacity-50">
-          {readingSaved ? 'جارٍ استرجاع بيانات الدخول...' : 'الدخول بالبيانات المحفوظة'}
-        </button>
-        {isDesktop ? <button type="button" disabled={loading || readingSaved} onClick={() => void forgetSavedLogin()} className="mt-2 w-full text-xs text-slate-500 underline">حذف بيانات الدخول المحفوظة</button> : <p className="mt-2 text-xs text-slate-500 text-center">يتم الحفظ في مدير كلمات المرور في Chrome حسب إعدادات المتصفح. استخدمه لحذف البيانات المحفوظة.</p>}
+        {accountButtonsAvailable ? (
+          <div className="mt-4 border-t border-indigo-100 pt-3" aria-label="الحسابات المحفوظة على هذا الجهاز">
+            <div className="mb-2 flex items-center justify-between">
+              <h3 className="text-xs font-bold text-slate-700">الحسابات المحفوظة على هذا الجهاز</h3>
+              {loadingAccounts&&<RefreshCw className="h-4 w-4 animate-spin text-indigo-500"/>}
+            </div>
+            <div className="space-y-2 max-h-56 overflow-y-auto">
+              {savedAccounts.map(account=>(
+                <div key={account.identifier} className="flex gap-1.5">
+                  <button type="button" onClick={()=>void useSavedLogin(account.identifier)}
+                    disabled={loading||readingSaved||loadingAccounts}
+                    className="min-w-0 flex-1 flex items-center gap-2 rounded-lg border border-indigo-200 bg-white/70 hover:bg-indigo-50 px-3 py-2 text-indigo-800 text-right disabled:opacity-50">
+                    <UserRound className="h-4 w-4 shrink-0"/>
+                    <span className="min-w-0 flex-1">
+                      {account.displayName&&<span className="block truncate text-sm font-bold">{account.displayName}</span>}
+                      <span dir="ltr" className="block truncate text-xs font-semibold text-right">{account.identifier}</span>
+                    </span>
+                    <LogIn className="h-4 w-4 shrink-0"/>
+                  </button>
+                  <button type="button" title="حذف بيانات هذا الحساب من الجهاز" aria-label={'حذف الحساب المحفوظ '+account.identifier}
+                    onClick={()=>void forgetSavedLogin(account.identifier)}
+                    disabled={loading||readingSaved||loadingAccounts}
+                    className="rounded-lg border border-slate-200 bg-white/65 px-2 text-slate-500 hover:text-rose-600 disabled:opacity-50">
+                    <Trash2 className="h-4 w-4"/>
+                  </button>
+                </div>
+              ))}
+              {!savedAccounts.length&&!loadingAccounts&&<p className="text-xs text-slate-500">سجّل الدخول مع تفعيل خيار الحفظ ليظهر زر الحساب هنا.</p>}
+            </div>
+          </div>
+        ) : (
+          <>
+            <button type="button" disabled={loading || readingSaved} onClick={() => void useSavedLogin()} className="mt-3 w-full py-2.5 bg-white/55 border border-indigo-200 text-indigo-700 hover:bg-white rounded-xl font-bold text-sm disabled:opacity-50">
+              {readingSaved ? 'جارٍ استرجاع بيانات الدخول...' : 'الدخول بالبيانات المحفوظة'}
+            </button>
+            {isDesktop ? <button type="button" disabled={loading || readingSaved} onClick={() => void forgetSavedLogin()} className="mt-2 w-full text-xs text-slate-500 underline">حذف بيانات الدخول المحفوظة</button> : <p className="mt-2 text-xs text-slate-500 text-center">يتم الحفظ في مدير كلمات المرور في Chrome حسب إعدادات المتصفح. استخدمه لحذف البيانات المحفوظة.</p>}
+          </>
+        )}
         <p className="mt-2 text-xs text-slate-500 text-center">استخدم الحفظ على جهازك الشخصي فقط.</p>
         <div className="mt-5 flex items-center justify-center gap-2 text-xs text-slate-500">
           <WifiOff className="w-4 h-4" /><span>{secureLoginEnabled() ? 'دخول PostgreSQL آمن — يدعم فتح الحساب دون اتصال بعد التفعيل الأول' : 'يتم تسجيل الدخول من خلال نظام المستخدمين الخاص بالبرنامج'}</span>

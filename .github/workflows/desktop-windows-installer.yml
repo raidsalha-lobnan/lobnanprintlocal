@@ -39,6 +39,8 @@ jobs:
         run: node --import tsx --test tests/onedrive-public-share.test.ts tests/onedrive-personal-import.test.ts tests/onedrive-direct-link-authenticated.test.ts
       - name: Test pinned database identity and Windows local storage
         run: node --test tests/desktop-storage.test.cjs
+      - name: Test multiple remembered accounts, pinned worker and background batching
+        run: node --import tsx --test tests/desktop-multi-account-worker.test.ts tests/background-ui-performance.test.ts
       - name: Test desktop mirror and existing browser financial storage
         run: node --import tsx --test tests/desktop-sqlite-mirror.test.ts tests/pos-attempt-indexeddb.test.ts tests/offline-auth-sqlite.test.ts tests/offline-login-transport.test.ts tests/local-first-login.test.ts tests/offline-login-durable-startup.test.ts tests/settlement-date-correction.test.ts tests/pinned-font-download.test.ts
       - name: Test SHA256-verified unattended updates and strict next-start install guard
@@ -122,6 +124,8 @@ jobs:
           }
           if (!(Test-Path 'dist-electron/win-unpacked/resources/LobnanUpdateHelper.exe')) { throw 'NATIVE_UPDATE_HELPER_NOT_PACKAGED' }
           Write-Host 'SQLITE_TESTED_APPLICATION_PACKAGE_PRESENT'
+      - name: Verify real Windows Electron DPAPI and unpacked SQLite worker
+        run: node scripts/smoke-windows-remembered-login.cjs
       - name: Verify exact built frontend inside Windows application archive
         run: node scripts/verify-packaged-frontend.cjs
       - name: Validate installer before publication

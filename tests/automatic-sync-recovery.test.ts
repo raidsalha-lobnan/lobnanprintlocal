@@ -140,7 +140,7 @@ test('after initial bootstrap, opening an already-initialized device uses event 
  assert.match(boot,/await coordinator\.start\(\)/);
  const coordinator=readFileSync(new URL('../src/sync-next/coordinator.ts',import.meta.url),'utf8');
  assert.match(coordinator,/let cursor = await this\.local\.cursor\(\)/);
- assert.match(coordinator,/await this\.local\.applyEvent\(event, !supportsBatch\)/);
+ assert.match(coordinator,/await this\.local\.applyEvents\(group,!supportsBatch\)/);
 });
 test('a desktop cashier active draft survives reload and preserves its invoice rows',()=>{
  const pos=readFileSync(new URL('../src/components/PosView.tsx',import.meta.url),'utf8');
