@@ -1116,7 +1116,9 @@ export type AccountTransferPartyType = 'customer' | 'supplier' | 'employee' | 'e
 export type AccountTransferBalanceSide = 'debit' | 'credit';
 export interface DebtClearingRecord {
   id: string;
-  transferVersion?: 2;
+  transferVersion?: 2 | 3;
+  sourceDiscount?: number; // independent settlement discount, base currency
+  targetDiscount?: number; // independent settlement discount, base currency
   expenseNativeAmount?:number;
   expenseCurrency?:string;
   sourceId?: string;

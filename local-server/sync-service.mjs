@@ -318,10 +318,10 @@ export class SyncService {
         // The originating device retains its pending command for recovery.
         if(change.entity==='debtClearings'&&actual===0&&authorizedAccountTransferId!==change.id)
           throw new InputError('CLEARING_CREATION_REQUIRES_ATOMIC_ENDPOINT',403);
-        if(change.entity==='debtClearings'&&(old?.value?.transferVersion===2||change.value?.transferVersion===2)&&
+        if(change.entity==='debtClearings'&&([2,3].includes(old?.value?.transferVersion)||[2,3].includes(change.value?.transferVersion))&&
           (authorizedAccountTransferId!==change.id||actual!==0))
           throw new InputError('ACCOUNT_TRANSFER_REQUIRES_ATOMIC_ENDPOINT',403);
-        if(change.entity==='journalEntries'&&(old?.value?.accountTransferVersion===2||change.value?.accountTransferVersion===2)&&
+        if(change.entity==='journalEntries'&&([2,3].includes(old?.value?.accountTransferVersion)||[2,3].includes(change.value?.accountTransferVersion))&&
           (authorizedAccountTransferId!==change.value?.referenceId||actual!==0))
           throw new InputError('ACCOUNT_TRANSFER_JOURNAL_REQUIRES_ATOMIC_ENDPOINT',403);
         if(['journalEntries','printOrders','debtClearings'].includes(change.entity))

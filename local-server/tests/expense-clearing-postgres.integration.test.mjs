@@ -184,3 +184,56 @@ test('isolated PostgreSQL: historical CLR years become exactly eight digits with
   assert.equal(proof.nextNumber,'CLR-00000004');
  }finally{await pool.end();}
 });
+
+test('isolated PostgreSQL: two independent clearing discounts, replay, replacement and exact reversal', {skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url}),w='clearing-discounts-'+crypto.randomUUID(),svc=new SyncService(pool),date=new Date().toISOString().slice(0,10);
+ const access={can:()=>true,canRead:()=>true,canChange:()=>true,profile:{fullName:'Admin'}};
+ const seed=(entity,id,value)=>pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[w,entity,id,value]);
+ const snapshot=async()=>(await svc.bootstrap(w)).records;
+ const get=async(e,id)=>(await snapshot()).find(r=>r.entity===e&&r.id===id)?.value;
+ const transfer=r=>postAccountTransfer(svc,w,r,'admin',access);
+ const input={requestId:crypto.randomUUID(),discountContract:1,date,source:{type:'customer',id:'customer-d'},target:{type:'supplier',id:'supplier-d'},amount:1000,sourceDiscount:50,targetDiscount:20,balanceSide:'debit',reason:'discounts',notes:''};
+ try{
+  await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+  await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[w]);
+  await seed('parties','customer-d',{id:'customer-d',code:'CUST-0020',name:'Customer',type:'customer',balance:1500});
+  await seed('parties','supplier-d',{id:'supplier-d',code:'SUP-0020',name:'Supplier',type:'supplier',balance:-1600});
+  for(const [code,type,balance] of [['1201','asset',1500],['2101','liability',1600],['1101','asset',100]])
+   await seed('accounts','a'+code,{code,type,balance,name:code});
+  await seed('treasuries','cash',{id:'cash',name:'Cash',accountCode:'CASH-1101',type:'cash_box',status:'active',balance:100,currencyBalances:{ILS:100},transactions:[]});
+  const cash=await get('treasuries','cash');
+  const account=async code=>(await snapshot()).find(x=>x.entity==='accounts'&&x.value.code===code)?.value.balance;
+  const original=await transfer(input);
+  assert.equal(original.record.transferVersion,3);assert.equal(original.record.sourceDiscount,50);assert.equal(original.record.targetDiscount,20);
+  assert.deepEqual(await transfer(input),original);
+  const afterFirst=await snapshot();
+  await assert.rejects(transfer({...input,sourceDiscount:51}),/ACCOUNT_TRANSFER_REQUEST_REUSED/);
+  await assert.rejects(transfer({...input,requestId:crypto.randomUUID(),discountContract:undefined}),/DISCOUNT_CONTRACT_REQUIRED/);
+  assert.deepEqual(await snapshot(),afterFirst);
+  assert.equal((await get('parties','customer-d')).balance,450);
+  assert.equal((await get('parties','supplier-d')).balance,-580);
+  assert.equal(await account('1201'),450);assert.equal(await account('2101'),580);
+  assert.equal(await account('5299'),50);assert.equal(await account('4299'),20);
+  const j=await get('journalEntries',original.record.journalEntryId);
+  assert.equal(j.lines.length,4);assert.equal(j.lines.reduce((s,l)=>s+l.debit,0),1070);assert.equal(j.lines.reduce((s,l)=>s+l.credit,0),1070);
+  const denied={requestId:crypto.randomUUID(),date,reversesId:original.record.id,reason:'old client',notes:''};
+  await assert.rejects(transfer(denied),/DISCOUNT_CONTRACT_REQUIRED/);
+  assert.deepEqual(await snapshot(),afterFirst);
+  const edit={...input,requestId:crypto.randomUUID(),amount:800,sourceDiscount:10,targetDiscount:0,replacesId:original.record.id};
+  const corrected=await transfer(edit);
+  assert.deepEqual(await transfer(edit),corrected);assert.equal(corrected.record.clearingNumber,original.record.clearingNumber);
+  assert.equal((await get('parties','customer-d')).balance,690);
+  assert.equal((await get('parties','supplier-d')).balance,-800);
+  assert.equal(await account('5299'),10);assert.equal(await account('4299'),0);
+  const reverse={requestId:crypto.randomUUID(),date,discountContract:1,reversesId:corrected.record.id,reason:'cancel',notes:''};
+  const reversal=await transfer(reverse);assert.deepEqual(await transfer(reverse),reversal);
+  assert.equal((await get('parties','customer-d')).balance,1500);
+  assert.equal((await get('parties','supplier-d')).balance,-1600);
+  assert.equal(await account('1201'),1500);assert.equal(await account('2101'),1600);assert.equal(await account('5299'),0);assert.equal(await account('4299'),0);
+  assert.deepEqual(await get('treasuries','cash'),cash);assert.equal(await account('1101'),100);
+  assert.equal((await snapshot()).filter(x=>x.entity==='vouchers').length,0);
+  await assert.rejects(transfer({...reverse,requestId:crypto.randomUUID()}),/ALREADY_REVERSED/);
+  const fresh=await transfer({...input,requestId:crypto.randomUUID(),sourceDiscount:0,targetDiscount:0});
+  assert.equal(fresh.record.transferVersion,2);assert.equal(fresh.record.clearingNumber,'CLR-00000002');
+ }finally{await pool.query('DELETE FROM sync_workspaces WHERE id=$1',[w]).catch(()=>{});await pool.end();}
+});

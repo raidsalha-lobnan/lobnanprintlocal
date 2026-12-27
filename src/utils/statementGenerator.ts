@@ -1,4 +1,5 @@
 import {displayVoucherNumber} from './voucherNumbering';
+import {clearingLegAmounts} from './clearingDiscounts';
 import {businessClearings,independentVouchers} from './businessDocumentProjection';
 import {
   Party,
@@ -725,6 +726,7 @@ export function generateAccountStatement(params: {
     return !subCustomerId||subCustomerId==='all'||subId===(targetSubCustObj?.id||subCustomerId);
   };
   businessClearings(debtClearings).forEach(clr => {
+    const legs=clearingLegAmounts(clr);
     // إذا كان الطرف هو العميل: مقاصة تسوية دائنة (بمثابة سداد/قبض يقلل مديونية العميل)
     if (clearingLegMatches(clr.customerId,clr.creditSubCustomerId) && clr.creditPartyType !== 'employee' && clr.creditPartyType !== 'expense') {
       allTx.push({
@@ -735,13 +737,13 @@ export function generateAccountStatement(params: {
         type: 'clearance',
         category: 'receipt',
         typeLabel: 'مقاصة',
-        description: `مقاصة تسوية مع ${clr.supplierName} - ${clr.reason || 'تسوية أرصدة متبادلة'}`,
+        description: `مقاصة تسوية مع ${clr.supplierName} - ${clr.reason || 'تسوية أرصدة متبادلة'}${legs.creditDiscount?' (خصم تسوية '+legs.creditDiscount.toFixed(2)+')':''}`,
         voucherNotes: clr.notes,
         counterPartyName: clr.supplierName+(clr.debitSubCustomerName?' / '+clr.debitSubCustomerName:''),
         subCustomerName:clr.creditSubCustomerName,
         reason: clr.reason,
         debit: 0,
-        credit: clr.amount
+        credit: legs.credit
       });
     }
 
@@ -755,12 +757,12 @@ export function generateAccountStatement(params: {
         type: 'clearance',
         category: 'disbursement',
         typeLabel: 'مقاصة',
-        description: `مقاصة تسوية مع ${clr.customerName} - ${clr.reason || 'تسوية أرصدة متبادلة'}`,
+        description: `مقاصة تسوية مع ${clr.customerName} - ${clr.reason || 'تسوية أرصدة متبادلة'}${legs.debitDiscount?' (خصم تسوية '+legs.debitDiscount.toFixed(2)+')':''}`,
         voucherNotes: clr.notes,
         counterPartyName: clr.customerName+(clr.creditSubCustomerName?' / '+clr.creditSubCustomerName:''),
         subCustomerName:clr.debitSubCustomerName,
         reason: clr.reason,
-        debit: clr.amount,
+        debit: legs.debit,
         credit: 0
       });
     }
@@ -1469,14 +1471,15 @@ export function generateEmployeeStatement(params: {
 
   // 10. Debt Clearings (تسويات الديون ومقاصة الحسابات)
   businessClearings(debtClearings || []).forEach(dc => {
-    if(dc.transferVersion===2){
+    if(dc.transferVersion===2||dc.transferVersion===3){
+      const legs=clearingLegAmounts(dc);
       const credit=dc.creditPartyType==='employee'&&dc.customerId===empId;
       const debit=dc.debitPartyType==='employee'&&dc.supplierId===empId;
       if(credit||debit)allTx.push({
         id:dc.id,date:dc.date,refNum:dc.clearingNumber,type:'debt_clearing',
         typeLabel:'مقاصة',
         description:'مقاصة مع '+(credit?dc.supplierName:dc.customerName)+' - '+dc.reason,
-        entitlement:credit?dc.amount:0,advance:0,deduction:0,disbursement:debit?dc.amount:0
+        entitlement:credit?legs.credit:0,advance:0,deduction:0,disbursement:debit?legs.debit:0
       });
       return;
     }

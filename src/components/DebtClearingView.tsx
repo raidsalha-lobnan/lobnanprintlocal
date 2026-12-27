@@ -1,4 +1,5 @@
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {clearingHasDiscounts,clearingLegAmounts} from '../utils/clearingDiscounts';
 import {clearingPdfFilename,type ClearingSaveAction} from '../utils/clearingActions';
 import {compareClearingNumbersDescending} from '../utils/clearingNumberOrder';
 import {useAccounting} from '../context/AccountingContext';
@@ -75,12 +76,12 @@ export const DebtClearingView:React.FC<{
  const count=Math.max(1,Math.ceil(rows.length/18)),current=Math.min(page,count),visible=rows.slice((current-1)*18,current*18);
  const totals=Object.entries(active.reduce((m,r)=>{const c=r.currency||settings.currency;m[c]=(m[c]||0)+r.amount;return m;},{} as Record<string,number>));
  const open=(m:'new'|'edit'|'delete',r?:DebtClearingRecord)=>{
-  if(r&&(r.transferVersion!==2||r.reversesId||reversed.has(r.id))){setNotice(r.transferVersion!==2?'السند القديم يحتاج تحققاً من القيد الأصلي قبل إلغائه أو تعديله.':'السند ملغى أو معكوس بالفعل.');return;}
+  if(r&&(![2,3].includes(r.transferVersion??0)||r.reversesId||reversed.has(r.id))){setNotice(![2,3].includes(r.transferVersion??0)?'السند القديم يحتاج تحققاً من القيد الأصلي قبل إلغائه أو تعديله.':'السند ملغى أو معكوس بالفعل.');return;}
   setChosen(r);setMode(m);setNotice('');
  };
  const print=async()=>{try{const root=document.querySelector<HTMLElement>('#clearing-print-document');if(!root)throw Error('لم يتم فتح المستند');await printReportSurface(root);}catch(e){alert(String(e));}};
  const head=['رقم السند','التاريخ','الحساب الدائن','الحساب المدين','البيان','المبلغ','المنفذ','الحالة'];
- const cell=(r:DebtClearingRecord)=>[r.clearingNumber,r.date,name(r,true),name(r,false),r.reason,money(r.amount)+' '+(r.currency||settings.currency),r.createdBy,status(r)];
+ const cell=(r:DebtClearingRecord)=>[r.clearingNumber,r.date,name(r,true),name(r,false),r.reason,money(r.amount)+' '+(r.currency||settings.currency)+(clearingHasDiscounts(r)?' | خصم ١: '+money(clearingLegAmounts(r).sourceDiscount)+' / ٢: '+money(clearingLegAmounts(r).targetDiscount):''),r.createdBy,status(r)];
  return <div dir="rtl" className="flex flex-col gap-2 text-xs">
   <style>{CLEARING_PRINT_CSS+CLEARING_PREVIEW_CSS}</style>
   <section className="flex flex-wrap items-center gap-2 rounded-lg border bg-white p-2">

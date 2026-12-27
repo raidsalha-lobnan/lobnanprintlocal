@@ -16,6 +16,7 @@ export function trafficRoute(path,method){
     if(route==='invoices/delete'||route==='purchases/delete')return ['remove',route];
     if(route==='push/chunks')return ['fragment','fragment'];
     if(route==='push/chunks/v2/commit')return ['write','push/chunks/commit'];
+    if(route==='account-transfers/discounts-v1')return ['write','account-transfers'];
     if(mutations.has(route))return ['write',route];
     if(route==='reports/official-pdf'||route==='reports/print-surface-pdf')return ['report','pdf'];
   }
