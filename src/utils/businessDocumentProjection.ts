@@ -1,3 +1,4 @@
+import {clearingLegAmounts} from './clearingDiscounts';
 import {isInvoicePaymentEvidence} from './invoicePaymentEvidence';
 import type {DebtClearingRecord,PaymentVoucher,ExpenseItem,PayrollSheet,Treasury,TreasuryTransaction} from '../types';
 
@@ -7,9 +8,10 @@ const close=(a:number,b:number)=>Number.isFinite(a)&&Number.isFinite(b)&&cents(a
 export function businessClearings(rows:readonly DebtClearingRecord[]){
  const hidden=new Set<string>();
  for(const r of rows){
-  if(!r.reversesId||r.transferVersion!==2)continue;
-  const o=rows.find(x=>x.id===r.reversesId&&x.transferVersion===2&&!x.reversesId);
+  if(!r.reversesId||![2,3].includes(r.transferVersion??0))continue;
+  const o=rows.find(x=>x.id===r.reversesId&&[2,3].includes(x.transferVersion??0)&&!x.reversesId);
   if(o&&rows.filter(x=>x.reversesId===o.id).length===1&&close(r.amount,o.amount)&&r.currency===o.currency&&
+   r.transferVersion===o.transferVersion&&close(clearingLegAmounts(r).debit,clearingLegAmounts(o).credit)&&close(clearingLegAmounts(r).credit,clearingLegAmounts(o).debit)&&
    r.customerId===o.supplierId&&r.supplierId===o.customerId&&r.creditPartyType===o.debitPartyType&&r.debitPartyType===o.creditPartyType&&
    (r.creditSubCustomerId||'')===(o.debitSubCustomerId||'')&&(r.debitSubCustomerId||'')===(o.creditSubCustomerId||'')){
    hidden.add(r.id);hidden.add(o.id);

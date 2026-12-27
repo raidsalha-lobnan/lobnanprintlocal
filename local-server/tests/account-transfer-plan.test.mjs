@@ -75,3 +75,40 @@ test('server allocator refuses old format before allocating a mixed series',asyn
  const client={async query(){return {rows:[{number:'CLR-2026-003'}]};}};
  await assert.rejects(()=>allocateClearingNumber(client,'lobnan_main'),/FORMAT_MIGRATION_REQUIRED/);
 });
+
+test('clearing with distinct discounts balances both subledgers and the established discount accounts',()=>{
+ const source=endpoint('customer','c'),target=endpoint('supplier','s');
+ const plan=buildAccountTransferPlan({source,target,amount:1000,sourceDiscount:50,targetDiscount:20});
+ assert.deepEqual(plan.accountDeltas,{'1201':-1050,'2101':-1020,'5299':50,'4299':20});
+ assert.equal(plan.lines.reduce((s,l)=>s+l.debit,0),1070);
+ assert.equal(plan.lines.reduce((s,l)=>s+l.credit,0),1070);
+ assert.equal(plan.effects.find(e=>e.id==='c').signedLedgerDelta,-1050);
+ assert.equal(plan.effects.find(e=>e.id==='s').signedLedgerDelta,1020);
+ assert.equal(plan.lines.find(l=>l.accountCode==='5299').debit,50);
+ assert.equal(plan.lines.find(l=>l.accountCode==='4299').credit,20);
+ for(const balanceSide of ['debit','credit']){
+  for(const [sourceDiscount,targetDiscount] of [[0,12.34],[23.45,0],[12.34,56.78]]){
+   const a=buildAccountTransferPlan({source,target,amount:1000.25,sourceDiscount,targetDiscount,balanceSide});
+   const b=buildAccountTransferPlan({source,target,amount:1000.25,sourceDiscount,targetDiscount,balanceSide:balanceSide==='debit'?'credit':'debit',reverseDiscounts:true});
+   for(const [code,delta] of Object.entries(a.accountDeltas))assert.equal(b.accountDeltas[code],-delta);
+   const signatures=(lines,reverse)=>lines.map(l=>[l.accountCode,l.counterpartyId??'',reverse?l.credit:l.debit,reverse?l.debit:l.credit].join('|')).sort();
+   assert.deepEqual(signatures(a.lines,true),signatures(b.lines,false));
+  }
+ }
+});
+test('discount validation prohibits negative, subcent, unsupported party, and expense clearing discounts',()=>{
+ const source=endpoint('customer','c'),target=endpoint('supplier','s');
+ for(const n of [-1,NaN,0.001,'3'])assert.throws(()=>buildAccountTransferPlan({source,target,amount:100,sourceDiscount:n}),/ACCOUNT_TRANSFER_/);
+ assert.throws(()=>buildAccountTransferPlan({source,target:endpoint('employee','e'),amount:100,targetDiscount:1}),/DISCOUNT_PARTY_UNSUPPORTED/);
+ assert.throws(()=>buildAccountTransferPlan({source,target:endpoint('expense','e'),amount:100,sourceDiscount:1}),/DISCOUNT_PARTY_UNSUPPORTED/);
+});
+
+test('discount contract is explicit; old pending requests preserve original normalized JSON',async()=>{
+ const {normalizeAccountTransferRequest}=await import('../account-transfer-posting.mjs');
+ const legacy={requestId:'test-legacy-id',date:'2026-12-27',source:{type:'customer',id:'c'},target:{type:'supplier',id:'s'},amount:100,balanceSide:'debit',reason:'old',notes:''};
+ assert.equal(JSON.stringify(normalizeAccountTransferRequest(legacy)),JSON.stringify(legacy));
+ assert.throws(()=>normalizeAccountTransferRequest({...legacy,sourceDiscount:10}),/DISCOUNT_CONTRACT_REQUIRED/);
+ const r=normalizeAccountTransferRequest({...legacy,discountContract:1,sourceDiscount:10,targetDiscount:0});
+ assert.equal(r.sourceDiscount,10);assert.equal(r.targetDiscount,0);
+ assert.throws(()=>normalizeAccountTransferRequest({requestId:legacy.requestId,date:legacy.date,reversesId:'clr-1',discountContract:1,sourceDiscount:10}),/DISCOUNT_REVERSAL_IMMUTABLE/);
+});

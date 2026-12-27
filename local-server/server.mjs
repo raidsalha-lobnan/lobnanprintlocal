@@ -985,9 +985,11 @@ const srv=http.createServer(async(req,res)=>{
         return json(res,200,await taxSave(pool,workspace,await parseBody(req,26_000_000),user.id,access),cors);
       }
     }
-    if(req.method==='POST' && url.pathname==='/api/v1/account-transfers'){
+    if(req.method==='POST' && (url.pathname==='/api/v1/account-transfers'||url.pathname==='/api/v1/account-transfers/discounts-v1')){
       if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
       const request=await parseBody(req,16000);
+      if(url.pathname.endsWith('/discounts-v1')?(request?.discountContract!==1):(request?.discountContract!==undefined||request?.sourceDiscount!==undefined||request?.targetDiscount!==undefined))
+       throw new InputError('ACCOUNT_TRANSFER_DISCOUNT_CONTRACT_REQUIRED',422);
       const result=await postAccountTransfer(service,workspace,request,user.id,access);
       return json(res,200,result,cors);
     }

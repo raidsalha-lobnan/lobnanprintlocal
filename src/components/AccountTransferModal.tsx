@@ -3,6 +3,7 @@ import type {ExpenseItem} from '../types';
 import React,{useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import './AccountTransferModal.css';
+import {clearingLegAmounts} from '../utils/clearingDiscounts';
 import {clearingShortcut,type ClearingSaveAction} from '../utils/clearingActions';
 import {useAccounting} from '../context/AccountingContext';
 import type {AccountTransferPartyType,AccountTransferBalanceSide,DebtClearingRecord} from '../types';
@@ -14,7 +15,7 @@ import {calculateEmployeeTrueBalance,calculatePartyTrueBalance} from '../utils/s
 
 export const transferTypeLabel=(type?:AccountTransferPartyType)=>type==='expense'?'مصروف':type==='employee'?'موظف':type==='supplier'?'مورد':'عميل';
 type Endpoint={type:AccountTransferPartyType;id:string;subCustomerId?:string};
-type Request={requestId:string;date:string;source:Endpoint;target:Endpoint;amount:number;balanceSide:AccountTransferBalanceSide;reason:string;notes:string;replacesId?:string;newExpense?:Omit<ExpenseItem,'id'|'createdAt'>}|{requestId:string;date:string;reversesId:string;reason:string;notes:string};
+type Request={requestId:string;date:string;discountContract?:1;sourceDiscount?:number;targetDiscount?:number;source:Endpoint;target:Endpoint;amount:number;balanceSide:AccountTransferBalanceSide;reason:string;notes:string;replacesId?:string;newExpense?:Omit<ExpenseItem,'id'|'createdAt'>}|{requestId:string;date:string;discountContract?:1;reversesId:string;reason:string;notes:string};
 const dateToday=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
 const types:AccountTransferPartyType[]=['customer','supplier','employee'];
 const fmt=(n:number)=>n.toFixed(2);
@@ -31,6 +32,8 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit,defaultSource
  const [target,setTarget]=useState<Endpoint>(()=>pending&&'target' in pending?pending.target:edit?{type:edit.targetType||'supplier',id:edit.targetId||edit.supplierId,subCustomerId:edit.targetSubCustomerId}:{type:'supplier',id:''});
  const [balanceSide,setBalanceSide]=useState<AccountTransferBalanceSide>(()=>pending&&'balanceSide' in pending?pending.balanceSide:edit?.balanceSide||'debit');
  const [amount,setAmount]=useState(()=>pending&&'amount' in pending?String(pending.amount):String(reverse?.expenseNativeAmount||edit?.expenseNativeAmount||reverse?.amount||edit?.amount||''));
+ const [sourceDiscount,setSourceDiscount]=useState(()=>pending&&'source' in pending?String(pending.sourceDiscount??''):String(edit?.sourceDiscount??''));
+ const [targetDiscount,setTargetDiscount]=useState(()=>pending&&'target' in pending?String(pending.targetDiscount??''):String(edit?.targetDiscount??''));
  const [date,setDate]=useState(pending?.date||edit?.date||dateToday());
  const [reason,setReason]=useState(pending?.reason||(reverse?'عكس سند '+reverse.clearingNumber:edit?.reason||''));
  const [notes,setNotes]=useState(pending?.notes||edit?.notes||'');
@@ -72,18 +75,37 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit,defaultSource
  const expenseBaseDue=(expense?.baseRemainingAmount||0)+(edit?.targetId===expense?.id?(edit?.amount||0):0);
  const baseNumeric=expense?(numeric===expenseDue?expenseBaseDue:Math.round(numeric*(expense.exchangeRate||1)*100)/100):numeric;
  const validAmount=Number.isFinite(numeric)&&numeric>0&&numeric<1e12&&Math.abs(numeric*100-Math.round(numeric*100))<0.00001;
+ const discountNumber=(v:string)=>v.trim()===''?0:Number(v);
+ const sourceDiscountNumber=discountNumber(sourceDiscount),targetDiscountNumber=discountNumber(targetDiscount);
+ const validDiscount=(n:number)=>Number.isFinite(n)&&n>=0&&n<1e12&&Math.abs(n*100-Math.round(n*100))<0.00001&&(numeric+n<1e12);
+ const discountSupported=(p:Endpoint)=>target.type!=='expense'&&(p.type==='customer'||p.type==='supplier');
  const same=(source.type==='employee')===(target.type==='employee')&&source.id===target.id&&!(source.type==='customer'&&target.type==='customer'&&String(source.subCustomerId||'')!==String(target.subCustomerId||''));
  const locked=!!pending||busy;
  const balanceText=(n:number|null)=>n===null?'—':fmt(Math.abs(n))+' '+settings.currency+' '+(n>0?'مدين':n<0?'دائن':'');
  const endpointControl=(p:Endpoint,set:(v:Endpoint)=>void,search:string,setSearch:(v:string)=>void,side:'source'|'target')=>{
-  const balance=getBalance(p),delta=(balanceSide==='debit'?-1:1)*(side==='source'?1:-1)*baseNumeric;
+  const discount=side==='source'?sourceDiscount:targetDiscount,setDiscount=side==='source'?setSourceDiscount:setTargetDiscount;
+  const n=side==='source'?sourceDiscountNumber:targetDiscountNumber;
+  const balance=getBalance(p),sign=(balanceSide==='debit'?-1:1)*(side==='source'?1:-1);
+  const other=side==='source'?target:source;
+  const includesOther=p.id&&p.id===other.id&&(p.type==='employee')===(other.type==='employee')&&(p.type==='expense')===(other.type==='expense')&&(!p.subCustomerId||p.subCustomerId===other.subCustomerId);
+  const delta=sign*(baseNumeric+n)-(includesOther?sign*(baseNumeric+(side==='source'?targetDiscountNumber:sourceDiscountNumber)):0);
+  // Current balances already include the edited clearing. Undo its OLD signed
+  // effect for this exact account/allocation before previewing the replacement.
+  const oldEffect=()=>{
+   if(!edit||pending)return 0;
+   const legs=clearingLegAmounts(edit),direction=edit.balanceSide==='credit'?1:-1;
+   const matches=(type:AccountTransferPartyType|undefined,id:string|undefined,sub?:string)=>
+    id===p.id&&(type==='employee')===(p.type==='employee')&&(type==='expense')===(p.type==='expense')&&(!p.subCustomerId||p.subCustomerId===sub);
+   return (matches(edit.sourceType,edit.sourceId,edit.sourceSubCustomerId)?direction*legs.sourceTotal:0)
+     -(matches(edit.targetType,edit.targetId,edit.targetSubCustomerId)?direction*legs.targetTotal:0);
+  };
   const list=options(p.type);
   const subSearch=side==='source'?sourceSubSearch:targetSubSearch;
   const setSubSearch=side==='source'?setSourceSubSearch:setTargetSubSearch;
   const subs=p.type==='customer'&&p.id?parties.filter(x=>x.isSubCustomer&&subCustomerParentId(x)===p.id&&!isInvoiceOnlySubCustomer(x)).map(x=>({id:x.id,name:x.name,code:x.code})):[];
   return <div className="transfer-party rounded-lg border bg-slate-50">
    <strong>{side==='source'?'الطرف الأول — من حساب':'الطرف الثاني — إلى حساب'}</strong>
-   <div className="transfer-party-types flex gap-1">{(side==='target'&&source.type==='customer'?[...types,'expense' as const]:types).map(t=><button type="button" key={t} disabled={locked} onClick={()=>{set({type:t,id:t==='expense'&&!edit?'new-expense':''});setSearch(t==='expense'&&!edit?'+ إنشاء مصروف جديد':'');setSubSearch('');if(t==='expense')setBalanceSide('debit');if(side==='source'&&t!=='customer'&&target.type==='expense'){setTarget({type:'supplier',id:''});setTargetSearch('');}}}
+   <div className="transfer-party-types flex gap-1">{(side==='target'&&source.type==='customer'?[...types,'expense' as const]:types).map(t=><button type="button" key={t} disabled={locked} onClick={()=>{set({type:t,id:t==='expense'&&!edit?'new-expense':''});setSearch(t==='expense'&&!edit?'+ إنشاء مصروف جديد':'');setSubSearch('');if(t==='expense'){setBalanceSide('debit');setSourceDiscount('');setTargetDiscount('');}else if(t==='employee')setDiscount('');if(side==='source'&&t!=='customer'&&target.type==='expense'){setTarget({type:'supplier',id:''});setTargetSearch('');}}}
     className={'flex-1 rounded border px-1 py-1 font-bold '+(t===p.type?'bg-indigo-600 text-white':'bg-white')}>{transferTypeLabel(t)}</button>)}</div>
    <AutocompleteCombobox items={list} selectedId={p.id} value={locked||p.type==='expense'&&p.id?(list.find(x=>x.id===p.id)?.name||search):search}
     entityType={p.type==='expense'?'general':p.type} showCode={false} allowQuickAdd={false} disabled={locked}
@@ -96,8 +118,13 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit,defaultSource
     placeholder="العميل الفرعي (اختياري)"
     onChangeText={text=>{setSubSearch(text);if(text!==subs.find(x=>x.id===p.subCustomerId)?.name)set({...p,subCustomerId:undefined});}}
     onSelect={opt=>{set({...p,subCustomerId:opt.id||undefined});setSubSearch(opt.name);}}/>}
+   <label className="transfer-field">خصم {side==='source'?'الطرف الأول':'الطرف الثاني'} ({settings.currency})
+    <input type="number" min="0" step="0.01" inputMode="decimal" disabled={locked||!discountSupported(p)}
+      value={discount} onChange={e=>setDiscount(e.target.value)} placeholder="0.00" className="block w-full rounded border bg-white p-2"/>
+   </label>
+   {validAmount&&validDiscount(n)&&n>0&&<div className="text-indigo-800">إجمالي تسوية هذا الطرف: <b>{fmt(baseNumeric+n)} {settings.currency}</b></div>}
    <div className="transfer-balances"><div>الرصيد الحالي: <b>{balanceText(balance)}</b></div>
-   <div>الرصيد المتوقع: <b>{balanceText(balance===null||!validAmount?null:balance+delta)}</b></div></div>
+   <div>الرصيد المتوقع: <b>{balanceText(balance===null||!validAmount||!validDiscount(n)?null:balance-oldEffect()+delta)}</b></div></div>
   </div>;
  };
  const reversal=!!reverse||!!(pending&&'reversesId' in pending);
@@ -117,12 +144,15 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit,defaultSource
    if(same){setError('يجب اختيار حسابين مختلفين لإجراء المقاصة.');return;}
    if(target.type==='expense'&&(source.type!=='customer'||balanceSide!=='debit'||(!newExpenseTarget&&(!expense||numeric>expenseDue)))){setError('اختر مصروفاً مستحقاً وأدخل مبلغاً لا يتجاوز المتبقي.');return;}
    if(!validAmount){setError('يرجى إدخال مبلغ صحيح أكبر من صفر، وبحد أقصى منزلتين عشريتين.');return;}
+   if(!validDiscount(sourceDiscountNumber)||!validDiscount(targetDiscountNumber)){setError('يرجى إدخال خصم صحيح غير سالب لكل طرف وبحد أقصى منزلتين عشريتين.');return;}
+   if(sourceDiscountNumber&&!discountSupported(source)||targetDiscountNumber&&!discountSupported(target)){setError('خصومات المقاصة متاحة لحسابات العملاء والموردين فقط، لا للمصروفات أو الموظفين.');return;}
    if(!reason.trim()){setError('البيان مطلوب: يرجى كتابة بيان التحويل قبل اعتماد المقاصة.');document.getElementById('account-transfer-reason')?.focus();return;}
   }
   if(!pending&&!newExpenseTarget&&!window.confirm(edit?'سيتم عكس السند القديم واعتماد البديل معاً. هل تؤكد التعديل؟':reverse?'سيُنشأ قيد عكسي مستقل دون حذف القيد الأصلي. هل تريد المتابعة؟':'هل تؤكد اتجاه التحويل والمبلغ؟ سيُرحّل قيد متوازن دون حركة نقدية.'))return;
+  const discountContract: {discountContract?:1}=(sourceDiscountNumber>0||targetDiscountNumber>0||edit?.transferVersion===3||reverse?.transferVersion===3)?{discountContract:1}:{};
   const request:Request=pending||(reverse?
-   {requestId:crypto.randomUUID(),date,reversesId:reverse.id,reason,notes}:
-   {requestId:crypto.randomUUID(),date,source,target,amount:numeric,balanceSide,reason,notes,...(edit?{replacesId:edit.id}:{})});
+   {requestId:crypto.randomUUID(),date,...discountContract,reversesId:reverse.id,reason,notes}:
+   {requestId:crypto.randomUUID(),date,source,target,amount:numeric,balanceSide,reason,notes,...discountContract,...(sourceDiscountNumber||targetDiscountNumber?{sourceDiscount:sourceDiscountNumber,targetDiscount:targetDiscountNumber}:{}),...(edit?{replacesId:edit.id}:{})});
   if(!pending&&newExpenseTarget&&'source' in request){setNewDraft({request,action});return;}
   await sendRequest(request,action);
  };
@@ -138,19 +168,21 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit,defaultSource
   try{
    const base=publicSyncApiUrl(),token=getCurrentSessionToken();
    if(!token)throw Error('SESSION_LOGIN_REQUIRED');
-   const response=await fetchWithSyncDeadline(base+'/api/v1/account-transfers',{
+   const response=await fetchWithSyncDeadline(base+'/api/v1/account-transfers'+(request.discountContract===1?'/discounts-v1':''),{
     method:'POST',headers:{...authHeaders(base,token),'Content-Type':'application/json'},
     body:JSON.stringify(request),cache:'no-store'
    },25000);
    const result=await response.json().catch(()=>({code:'INVALID_SERVER_REPLY'}));
    if(!response.ok){
     if(!pending&&response.status===422&&'source' in request&&request.newExpense&&['EXPENSE_CLEARING_DRAFT_INVALID','EXPENSE_CLEARING_DRAFT_REQUIRED','EXPENSE_CLEARING_EXCEEDS_DUE','ACCOUNT_TRANSFER_INVALID_TEXT'].includes(result.code)){try{localStorage.removeItem(pendingKey);}catch{}setPending(null);setError('لم تُعتمد العملية؛ راجع بيانات المصروف والمقاصة. '+result.code);return;}
+    if(response.status===422&&['ACCOUNT_TRANSFER_DISCOUNT_INVALID','ACCOUNT_TRANSFER_DISCOUNT_PARTY_UNSUPPORTED','ACCOUNT_TRANSFER_DISCOUNT_CONTRACT_INVALID'].includes(result.code)){try{localStorage.removeItem(pendingKey);}catch{}setPending(null);setError('تم رفض الخصم قبل الترحيل، راجع القيم. '+result.code);return;}
     if(response.status===404&&result.code==='NOT_FOUND')throw Error('ACCOUNT_TRANSFER_ROUTE_UNAVAILABLE');
     throw Error(String(result.code||response.status));
    }
    const record=result.record as DebtClearingRecord;
    if(result.commandId!=='account-transfer-'+request.requestId||record?.id!=='clr-transfer-'+request.requestId||
-      record.transferVersion!==2||!record.journalEntryId)throw Error('ACCOUNT_TRANSFER_RECEIPT_MISMATCH');
+      ![2,3].includes(record.transferVersion??0)||!record.journalEntryId||
+      ('source' in request&&((record.sourceDiscount??0)!==(request.sourceDiscount??0)||(record.targetDiscount??0)!==(request.targetDiscount??0))))throw Error('ACCOUNT_TRANSFER_RECEIPT_MISMATCH');
    // A confirmed PostgreSQL response is the only success path.
    try{localStorage.removeItem(pendingKey);}catch{}
    setPending(null);unifiedRepository?.requestSync();onSaved(record,action);
@@ -180,13 +212,13 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit,defaultSource
    {pending&&defaultSource&&'source' in pending&&
      (pending.source.id!==defaultSource.id||pending.source.subCustomerId!==defaultSource.subCustomerId)&&
      <p role="alert" className="transfer-notice rounded border border-rose-300 bg-rose-50">هناك مقاصة غير مكتملة لطرف مختلف محفوظة باسم هذا المستخدم. حفاظًا على القيد السابق ستُعرض المقاصة المعلقة أولاً، وليس العميل الذي طلبته. أكملها أو راجعها قبل فتح مقاصة جديدة.</p>}
-   {edit&&!pending&&<p className="transfer-notice rounded border border-amber-300 bg-amber-50">سيعكس النظام السند السابق ويرحّل البديل في معاملة واحدة. معاينة الأرصدة الحالية قبل عكس السند.</p>}
+   {edit&&!pending&&<p className="transfer-notice rounded border border-amber-300 bg-amber-50">سيعكس النظام السند السابق ويرحّل البديل في معاملة واحدة. الرصيد المتوقع يأخذ عكس السند السابق بالحسبان.</p>}
    {pending&&<p className="transfer-notice rounded border border-amber-300 bg-amber-50">يوجد طلب محفوظ لم يتأكد اعتماده بعد. إعادة المحاولة تستخدم المعرف نفسه؛ لن تنشئ قيداً ثانياً.</p>}
    {!reverse&&!(pending&&'reversesId' in pending)&&<>
     <div className="transfer-parties">{endpointControl(source,setSource,sourceSearch,setSourceSearch,'source')}{endpointControl(target,setTarget,targetSearch,setTargetSearch,'target')}</div>
-    <p className="transfer-balance-hint text-slate-500">الأرصدة حسب بيانات الجهاز؛ يعتمد الخادم بياناته الفعلية عند الحفظ.</p>
+    <p className="transfer-balance-hint text-slate-500">الخصم مستقل لكل طرف ويضاف إلى مبلغ تسويته؛ لا حركة نقدية. الأرصدة حسب بيانات الجهاز.</p>
     <div className="transfer-amount-row">
-    <button type="button" disabled={locked||target.type==='expense'} onClick={()=>{setSource(target);setTarget(source);setSourceSearch(targetSearch);setTargetSearch(sourceSearch);setSourceSubSearch(targetSubSearch);setTargetSubSearch(sourceSubSearch);}} className="rounded border px-2 py-1">عكس الطرفين ⇄</button>
+    <button type="button" disabled={locked||target.type==='expense'} onClick={()=>{setSource(target);setTarget(source);setSourceSearch(targetSearch);setTargetSearch(sourceSearch);setSourceSubSearch(targetSubSearch);setTargetSubSearch(sourceSubSearch);setSourceDiscount(targetDiscount);setTargetDiscount(sourceDiscount);}} className="rounded border px-2 py-1">عكس الطرفين ⇄</button>
     <div className="transfer-direction flex flex-wrap gap-2 items-center"><label>نوع الرصيد المنقول:</label>
      <label><input type="radio" disabled={locked} checked={balanceSide==='debit'} onChange={()=>setBalanceSide('debit')}/> مدين</label>
      <label><input type="radio" disabled={locked||target.type==='expense'} checked={balanceSide==='credit'} onChange={()=>setBalanceSide('credit')}/> دائن</label>
@@ -207,6 +239,7 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit,defaultSource
    <label className="transfer-field"><span>البيان {!reverse&&<span className="text-red-600 font-bold">(مطلوب) *</span>}</span><input id="account-transfer-reason" aria-required={!reverse} aria-invalid={!reverse&&!reason.trim()&&error.startsWith('البيان مطلوب')} disabled={locked} value={reason} placeholder="اكتب بيان التحويل" onChange={e=>{setReason(e.target.value);if(error.startsWith('البيان مطلوب'))setError('');}} className={'block w-full rounded border p-2 '+(!reverse&&!reason.trim()&&error.startsWith('البيان مطلوب')?'border-red-500 bg-rose-50':'')}/></label>
    <label className="transfer-field">ملاحظات<textarea rows={2} disabled={locked} value={notes} onChange={e=>setNotes(e.target.value)} className="block w-full rounded border p-2"/></label>
    </div>
+   {reverse?.transferVersion===3&&<p className="transfer-notice text-slate-700">سيعكس الإلغاء مبلغ المقاصة وخصم الطرف الأول ({fmt(reverse.sourceDiscount??0)}) وخصم الطرف الثاني ({fmt(reverse.targetDiscount??0)}) دون حذف القيد الأصلي.</p>}
    {error&&<div role="alert" className="transfer-notice rounded bg-rose-50 text-rose-800">{error}</div>}
    </div>
    <div className="transfer-footer flex flex-wrap gap-2 justify-start items-center">

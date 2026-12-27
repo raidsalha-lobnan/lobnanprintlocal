@@ -191,7 +191,7 @@ export function inspectEightDigitClearingRecords(clearings,journals){
   rootGroups.get(root).push(row);
   const j=journalsById.get(doc.journalEntryId);
   check(!!j&&j.value?.referenceType==='clearance'&&
-   j.value.accountTransferVersion===2&&j.value.referenceId===row.id,
+   [2,3].includes(doc.transferVersion)&&j.value.accountTransferVersion===doc.transferVersion&&j.value.referenceId===row.id,
    'CLEARING_EIGHT_DIGIT_JOURNAL_LINK_INVALID');
   const prefix='JV-'+doc.clearingNumber;
   check(j.value.entryNumber===doc.journalEntryNumber &&
@@ -206,7 +206,7 @@ export function inspectEightDigitClearingRecords(clearings,journals){
   seenJournalIds.add(j.id);seenJournalNumbers.add(j.value.entryNumber);
  }
  for(const j of journals){
-  if(j.value?.accountTransferVersion===2||j.value?.referenceType==='clearance')
+  if([2,3].includes(j.value?.accountTransferVersion)||j.value?.referenceType==='clearance')
    check(seenJournalIds.has(j.id),'CLEARING_EIGHT_DIGIT_UNLINKED_TRANSFER_JOURNAL');
  }
  const numbers=[];

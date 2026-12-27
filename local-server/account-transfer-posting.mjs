@@ -2,7 +2,7 @@ import {buildExpensePosting,expenseCommandId} from './expense-posting-builder.co
 import {applyExpenseClearing} from './expense-clearing.mjs';
 import {createHash} from 'node:crypto';
 import {InputError,validId} from './sync-domain.mjs';
-import {buildAccountTransferPlan,TRANSFER_ACCOUNTS} from './account-transfer-plan.mjs';
+import {buildAccountTransferPlan,TRANSFER_ACCOUNTS,TRANSFER_DISCOUNT_ACCOUNTS} from './account-transfer-plan.mjs';
 
 const fail=(code,status=422)=>{throw new InputError(code,status);};
 const money=n=>{
@@ -32,12 +32,22 @@ export function normalizeAccountTransferRequest(input){
   Number.isNaN(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)
   fail('ACCOUNT_TRANSFER_INVALID_DATE');
  const requestId=String(input.requestId);
+ if(input.discountContract!==undefined&&input.discountContract!==1)fail('ACCOUNT_TRANSFER_DISCOUNT_CONTRACT_INVALID');
+ const discountContract=input.discountContract===1?{discountContract:1}:{};
  if(input.reversesId!==undefined){
   if(!validId(input.reversesId))fail('ACCOUNT_TRANSFER_INVALID_REVERSAL');
-  return {requestId,date,reversesId:input.reversesId,reason:clean(input.reason||'عكس سند مقاصة',500),notes:clean(input.notes||'',2000)};
+  if(input.sourceDiscount!==undefined||input.targetDiscount!==undefined)fail('ACCOUNT_TRANSFER_DISCOUNT_REVERSAL_IMMUTABLE');
+  return {requestId,date,...discountContract,reversesId:input.reversesId,reason:clean(input.reason||'عكس سند مقاصة',500),notes:clean(input.notes||'',2000)};
  }
  const source=partyInput(input.source),target=partyInput(input.target);
  const amount=money(input.amount),balanceSide=input.balanceSide;
+ const sourceDiscount=input.sourceDiscount===undefined?0:money(input.sourceDiscount);
+ const targetDiscount=input.targetDiscount===undefined?0:money(input.targetDiscount);
+ if(sourceDiscount<0||targetDiscount<0)fail('ACCOUNT_TRANSFER_DISCOUNT_INVALID');
+ if((sourceDiscount||targetDiscount)&&input.discountContract!==1)fail('ACCOUNT_TRANSFER_DISCOUNT_CONTRACT_REQUIRED');
+ if((sourceDiscount||targetDiscount)&&(source.type==='expense'||target.type==='expense'||
+    sourceDiscount&&source.type==='employee'||targetDiscount&&target.type==='employee'))fail('ACCOUNT_TRANSFER_DISCOUNT_PARTY_UNSUPPORTED');
+ const discounts=sourceDiscount||targetDiscount?{sourceDiscount,targetDiscount}:{};
  if(source.type==='expense'||target.type==='expense'&&(source.type!=='customer'||balanceSide!=='debit'))fail('EXPENSE_CLEARING_CUSTOMER_TO_EXPENSE_ONLY');
  if(amount<=0||!['debit','credit'].includes(balanceSide))fail('ACCOUNT_TRANSFER_INVALID_DIRECTION_OR_AMOUNT');
  if(input.replacesId!==undefined&&!validId(input.replacesId))fail('ACCOUNT_TRANSFER_INVALID_REPLACEMENT');
@@ -45,7 +55,7 @@ export function normalizeAccountTransferRequest(input){
  if(isNew!==!!input.newExpense||isNew&&input.replacesId)fail('EXPENSE_CLEARING_DRAFT_REQUIRED');
  const newExpense=isNew?expenseDraft(input.newExpense):undefined;
  if(newExpense&&amount>newExpense.amount)fail('EXPENSE_CLEARING_EXCEEDS_DUE');
- return {requestId,date,source,target,amount,balanceSide,reason:clean(input.reason,500),notes:clean(input.notes||'',2000),...(input.replacesId?{replacesId:input.replacesId}:{}),...(newExpense?{newExpense}:{})};
+ return {requestId,date,source,target,amount,balanceSide,...discountContract,...discounts,reason:clean(input.reason,500),notes:clean(input.notes||'',2000),...(input.replacesId?{replacesId:input.replacesId}:{}),...(newExpense?{newExpense}:{})};
 }
 /** Public clearing serials are eight digits, global across years.
  * Reversals and amendments retain the original number and do not reserve one.
@@ -87,7 +97,7 @@ export async function postAccountTransfer(service,workspace,input,actorId,access
    const nested={withTx:fn=>fn(client),pushInTx:service.pushInTx.bind(service)};
    const original=(await client.query("SELECT value FROM sync_records WHERE workspace=$1 AND entity='debtClearings' AND record_id=$2",[workspace,r.replacesId])).rows[0]?.value;
    if(!original||!access.canRead('debtClearings',original,r.replacesId))fail('ACCOUNT_TRANSFER_REVERSAL_NOT_ALLOWED',409);
-   await postAccountTransfer(nested,workspace,{requestId:r.requestId+'-reverse',date:original.date,reversesId:r.replacesId,reason:'عكس سند للتعديل',notes:''},actorId,access);
+   await postAccountTransfer(nested,workspace,{requestId:r.requestId+'-reverse',date:original.date,reversesId:r.replacesId,...(r.discountContract?{discountContract:1}:{}),reason:'عكس سند للتعديل',notes:''},actorId,access);
    return postSingleAccountTransfer(nested,workspace,r,actorId,access);
   });
  }
@@ -112,18 +122,19 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
    const current=(await client.query(
     "SELECT value FROM sync_records WHERE workspace=$1 AND entity='debtClearings' AND record_id=$2",
     [workspace,id])).rows[0]?.value;
-   if(!current||current.transferVersion!==2)fail('ACCOUNT_TRANSFER_RECORD_MISSING',409);
+   if(!current||![2,3].includes(current.transferVersion))fail('ACCOUNT_TRANSFER_RECORD_MISSING',409);
    return {record:current,commandId};
   }
-  let source=r.source,target=r.target,amount=r.amount,balanceSide=r.balanceSide,originalTransfer;
+  let source=r.source,target=r.target,amount=r.amount,balanceSide=r.balanceSide,sourceDiscount=r.sourceDiscount??0,targetDiscount=r.targetDiscount??0,originalTransfer;
   if(r.reversesId){
    if(!access.can('edit'))fail('ACCOUNT_TRANSFER_PERMISSION_DENIED',403);
    const original=(await client.query(
     "SELECT value FROM sync_records WHERE workspace=$1 AND entity='debtClearings' AND record_id=$2",
     [workspace,r.reversesId])).rows[0]?.value;
-   if(!original||original.transferVersion!==2||original.reversesId||
+   if(!original||![2,3].includes(original.transferVersion)||original.reversesId||
      !access.canRead('debtClearings',original,r.reversesId))
     fail('ACCOUNT_TRANSFER_REVERSAL_NOT_ALLOWED',409);
+   if(original.transferVersion===3&&r.discountContract!==1)fail('ACCOUNT_TRANSFER_DISCOUNT_CONTRACT_REQUIRED',409);
    const prior=(await client.query(
     "SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='debtClearings' AND value->>'reversesId'=$2 LIMIT 1",
     [workspace,r.reversesId])).rows[0];
@@ -131,6 +142,8 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
    source=partyInput({type:original.sourceType,id:original.sourceId,subCustomerId:original.sourceSubCustomerId});
    target=partyInput({type:original.targetType,id:original.targetId,subCustomerId:original.targetSubCustomerId});
    originalTransfer=original;amount=money(original.amount);
+   sourceDiscount=money(original.sourceDiscount??0);targetDiscount=money(original.targetDiscount??0);
+   if(original.transferVersion===3&&!(sourceDiscount||targetDiscount))fail('ACCOUNT_TRANSFER_DISCOUNT_EVIDENCE_INVALID',409);
    balanceSide=original.balanceSide==='debit'?'credit':'debit';
   }
   const resolve=async p=>{
@@ -176,7 +189,17 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
    expenseEffect=applyExpenseClearing(expense,{id,date:r.date,nativeAmount,reverseOf:r.reversesId,originalBaseAmount:originalTransfer?.amount});
    amount=expenseEffect.baseAmount;
   }
-  const plan=buildAccountTransferPlan({source:a.party,target:b.party,amount,balanceSide});
+  const plan=buildAccountTransferPlan({source:a.party,target:b.party,amount,balanceSide,sourceDiscount,targetDiscount,reverseDiscounts:!!r.reversesId});
+  const transferVersion=sourceDiscount||targetDiscount?3:2;
+  // Discounted reversals must match the immutable original journal exactly,
+  // including subcustomer allocation and the original allowed/earned account.
+  if(r.reversesId&&transferVersion===3){
+   const oldJournal=(await client.query("SELECT value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND record_id=$2",[workspace,originalTransfer.journalEntryId])).rows[0]?.value;
+   const legs=plan.lines.map((line,i)=>{const p=i===0?(balanceSide==='debit'?b:a):i===1?(balanceSide==='debit'?a:b):null;return {...line,...(p?.party.subCustomerId?{subCustomerId:p.party.subCustomerId}: {})};});
+   const signatures=(lines,reverse)=>lines.map(l=>JSON.stringify([l.accountCode,l.counterpartyType??null,l.counterpartyId??null,l.subCustomerId??null,reverse?l.credit:l.debit,reverse?l.debit:l.credit])).sort();
+   if(oldJournal?.referenceId!==originalTransfer.id||oldJournal.accountTransferVersion!==3||!Array.isArray(oldJournal.lines)||JSON.stringify(signatures(oldJournal.lines,true))!==JSON.stringify(signatures(legs,false)))
+    fail('ACCOUNT_TRANSFER_DISCOUNT_EVIDENCE_INVALID',409);
+  }
   const now=new Date().toISOString();
   // Reversals and amendments are operations on the original clearing document.
   // They retain its public number; only a genuinely new clearing allocates one.
@@ -185,9 +208,10 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
    replaced=(await client.query(
     "SELECT value FROM sync_records WHERE workspace=$1 AND entity='debtClearings' AND record_id=$2",
     [workspace,r.replacesId])).rows[0]?.value;
-   if(!replaced||replaced.transferVersion!==2||replaced.reversesId||
+   if(!replaced||![2,3].includes(replaced.transferVersion)||replaced.reversesId||
       !access.canRead('debtClearings',replaced,r.replacesId))
     fail('ACCOUNT_TRANSFER_REPLACEMENT_NOT_ALLOWED',409);
+   if(replaced.transferVersion===3&&r.discountContract!==1)fail('ACCOUNT_TRANSFER_DISCOUNT_CONTRACT_REQUIRED',409);
   }
   const clearingNumber=r.reversesId?originalTransfer.clearingNumber
    :r.replacesId?replaced.clearingNumber
@@ -223,9 +247,16 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
    const rows=(await client.query(
     "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='accounts' AND value->>'code'=$2 FOR UPDATE",
     [workspace,code])).rows;
+   const discountAccount=Object.values(TRANSFER_DISCOUNT_ACCOUNTS).find(a=>a.code===code);
+   if(!rows.length&&discountAccount&&delta>0&&!r.reversesId){
+    const value={code,name:discountAccount.name,type:discountAccount.type,balance:delta,isSystem:true};
+    if(!access.canChange('accounts',value,null))fail('ACCOUNT_TRANSFER_PERMISSION_DENIED',403);
+    changes.push(create('accounts',discountAccount.id,value));continue;
+   }
    if(rows.length!==1)fail('ACCOUNT_TRANSFER_LEDGER_ACCOUNT_NOT_UNIQUE',409);
    const row=rows[0],value=row.value;
-   if(value.type!==(['2101','2190'].includes(code)?'liability':'asset'))fail('ACCOUNT_TRANSFER_LEDGER_ACCOUNT_TYPE_INVALID',409);
+   if(value._deleted||value.type!==(discountAccount?.type||(['2101','2190'].includes(code)?'liability':'asset'))||
+      discountAccount&&value.name!==discountAccount.name)fail('ACCOUNT_TRANSFER_LEDGER_ACCOUNT_TYPE_INVALID',409);
    const before=money(value.balance),after=money(Math.round((before+delta)*100)/100);
    if(delta===0)continue;
    const next={...value,balance:after};
@@ -239,7 +270,7 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
   const record={id,clearingNumber,journalEntryNumber,date:r.date,amount,reason:r.reason,notes:r.notes,
    createdBy:access.profile?.fullName||actorId,createdAt:now,
    ...(expense?{expenseNativeAmount:nativeAmount,expenseCurrency:expense.currency||'ILS'}:{}),
-   transferVersion:2,requestFingerprint:fingerprint,sourceId:a.party.id,sourceType:a.party.type,
+   transferVersion,...(transferVersion===3?{sourceDiscount,targetDiscount}:{}),requestFingerprint:fingerprint,sourceId:a.party.id,sourceType:a.party.type,
    sourceName:a.party.name,targetId:b.party.id,targetType:b.party.type,targetName:b.party.name,
    balanceSide,creditPartyType:credit.party.type,debitPartyType:debit.party.type,
    ...(a.party.subCustomerId?{sourceSubCustomerId:a.party.subCustomerId,sourceSubCustomerName:a.party.subCustomerName}:{}),
@@ -253,7 +284,7 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
    ...(r.reversesId?{reversesId:r.reversesId}:{}) ,...(r.replacesId?{replacesId:r.replacesId}:{})};
   const journal={id:journalId,entryNumber:journalEntryNumber,date:r.date,
    description:'مقاصة وتحويل حسابات: '+a.party.name+' / '+b.party.name+' - '+r.reason,
-   referenceType:'clearance',referenceId:id,accountTransferVersion:2,lines:plan.lines.map((line,i)=>{const leg=i===0?debit:credit;return {...line,...(leg.party.subCustomerId?{subCustomerId:leg.party.subCustomerId,subCustomerName:leg.party.subCustomerName}: {})};}),createdAt:now};
+   referenceType:'clearance',referenceId:id,accountTransferVersion:transferVersion,lines:plan.lines.map((line,i)=>{const leg=i===0?debit:i===1?credit:null;return {...line,...(leg?.party.subCustomerId?{subCustomerId:leg.party.subCustomerId,subCustomerName:leg.party.subCustomerName}: {})};}),createdAt:now};
   if(!access.canChange('debtClearings',record,null)||!access.canChange('journalEntries',journal,null))
    fail('ACCOUNT_TRANSFER_PERMISSION_DENIED',403);
   changes.push(create('debtClearings',id,record),create('journalEntries',journalId,journal));

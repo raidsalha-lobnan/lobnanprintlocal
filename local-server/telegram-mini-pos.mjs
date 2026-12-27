@@ -302,6 +302,9 @@ export class TelegramMiniPos {
   if(kind==='voucher')return {...await commitMiniVoucher(this,auth,draftId,body),draftId};
   if(kind==='clearing'){
    if(!uuid(draftId)||!body||body.replacesId||body.reversesId||!String(body.reason||'').trim())fail('MINI_CLEARING_INVALID');
+   // This legacy queue kind confirms a two-leg v2 clearing only. Never commit
+   // a discounted v3 request and then reject the receipt after posting.
+   if(body.discountContract!==undefined||body.sourceDiscount!==undefined||body.targetDiscount!==undefined)fail('MINI_CLEARING_DISCOUNT_UNSUPPORTED');
    const result=await postAccountTransfer(this.syncService,this.workspace,{...body,requestId:draftId},auth.user.id,auth.access);
    const record=result.record;
    if(record?.id!=='clr-transfer-'+draftId||result.commandId!=='account-transfer-'+draftId||record.transferVersion!==2||!record.journalEntryId)fail('MINI_CLEARING_CONFIRMATION_INVALID',409);
