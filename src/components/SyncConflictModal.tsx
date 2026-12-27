@@ -1,3 +1,4 @@
+import {DocumentAuditCenter} from './DocumentAuditCenter';
 import {DocumentRecoveryCenter} from './DocumentRecoveryCenter';
 import {SettlementDateCorrectionPanel,ArchivedSettlementDateRecovery} from './SettlementDateCorrectionPanel';
 import React, { useState, useEffect } from 'react';
@@ -10,10 +11,7 @@ import {
   HardDrive,
   X,
   ShieldAlert,
-  Eye,
-  Search,
-  Server,
-  Layers
+  Eye
 } from 'lucide-react';
 import { SyncCommand } from '../sync-next/types';
 import {summarizeEntityQueue,SYNC_ENTITY_LABELS} from '../sync-next/entityCoverage';
@@ -33,7 +31,7 @@ interface SyncConflictModalProps {
 }
 
 export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, onClose }) => {
-  const { unifiedRepository, isOnline, invoices } = useAccounting();
+  const { unifiedRepository, isOnline } = useAccounting();
   const [conflicts, setConflicts] = useState<SyncCommand[]>([]);
   const [pendingCommands, setPendingCommands] = useState<SyncCommand[]>([]);
   const byEntity=summarizeEntityQueue(pendingCommands);
@@ -45,8 +43,6 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
   const [isLoading, setIsLoading] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'queue' | 'diagnostic' | 'recovery'>('recovery');
-  const [searchQuery, setSearchQuery] = useState('INV-0063');
-  const [searchResult, setSearchResult] = useState<any[] | null>(null);
   const [storageHealth, setStorageHealth] = useState<{
     idbAvailable: boolean;
     persistent: boolean | null;
@@ -236,28 +232,6 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
       setFeedback('تعذرت المقارنة المركزية دون تعديل البيانات: '+String(err?.message||err));
     } finally {setIsLoading(false);}
   };
-  const handleSearchDiagnostic = async () => {
-    if (!searchQuery.trim() || !unifiedRepository) return;
-    setIsLoading(true);
-    try {
-      const q = searchQuery.trim().toLowerCase();
-      const allInvoices = await unifiedRepository.all('invoices');
-      const matches = allInvoices.filter(r => {
-        if (!r.value) return false;
-        const inv = r.value as any;
-        const idMatch = String(inv.id || '').toLowerCase().includes(q);
-        const numMatch = String(inv.invoiceNumber || '').toLowerCase().includes(q);
-        const tempMatch = String(inv.tempInvoiceNumber || '').toLowerCase().includes(q);
-        const custMatch = String(inv.customerName || '').toLowerCase().includes(q);
-        return idMatch || numMatch || tempMatch || custMatch;
-      });
-      setSearchResult(matches);
-    } catch (err: any) {
-      setFeedback(`فشل البحث التشخيصي: ${err?.message || 'خطأ غير معروف'}`);
-    } finally {
-      setIsLoading(false);
-    }
-  };
 
   if (!isOpen) return null;
 
@@ -388,7 +362,7 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
                 onClick={() => setActiveTab('diagnostic')}
                 className={`px-3 py-1 rounded-lg text-xs font-bold transition ${activeTab === 'diagnostic' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-400 hover:text-white'}`}
               >
-                الفحص والتحقيق (INV-0063/0064)
+                الفحص والتدقيق
               </button>
             </div>
 
@@ -844,112 +818,7 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({ isOpen, on
             </>
           )}
 
-          {activeTab === 'diagnostic' && (
-            <div className="space-y-6">
-              {/* Configuration Parity Spec Card */}
-              <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3">
-                <div className="flex items-center gap-2 text-xs font-bold text-blue-400">
-                  <Server className="w-4 h-4 text-blue-400" />
-                  <span>معلمات مطابقة الإعدادات السحابية والمساحة المعتمدة (Configuration Parity)</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono">
-                  <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
-                    <span className="text-slate-400 block text-[10px]">Database backend:</span>
-                    <span className="text-emerald-300 font-bold">PostgreSQL</span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
-                    <span className="text-slate-400 block text-[10px]">Synchronization API:</span>
-                    <span className="text-emerald-300 font-bold">/api/v1</span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
-                    <span className="text-slate-400 block text-[10px]">Workspace Namespace:</span>
-                    <span className="text-blue-300 font-bold">lobnan_main</span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
-                    <span className="text-slate-400 block text-[10px]">Sync Endpoint Path:</span>
-                    <span className="text-blue-300 font-bold">/api/v1/events?workspace=lobnan_main</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Diagnostic Search Tool */}
-              <div className="p-4 rounded-xl bg-slate-800/60 border border-slate-700/60 space-y-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-bold text-white">
-                    <Search className="w-4 h-4 text-amber-400" />
-                    <span>البحث والتحقيق التشخيصي بالفواتير بالمعرف الداخلي أو الرقم الرسمي (مثل INV-0063 / INV-0064)</span>
-                  </div>
-                  <span className="text-[11px] text-slate-400">إجمالي الفواتير بالمستودع الموحد: {invoices.length}</span>
-                </div>
-
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={e => setSearchQuery(e.target.value)}
-                    placeholder="أدخل رقم الفاتورة أو المعرف الداخلي (UUID)..."
-                    className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 font-mono"
-                  />
-                  <button
-                    onClick={handleSearchDiagnostic}
-                    disabled={isLoading}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white rounded-xl transition flex items-center gap-2 disabled:opacity-50"
-                  >
-                    <Search className="w-3.5 h-3.5" />
-                    <span>فحص وتحقيق</span>
-                  </button>
-                </div>
-
-                {searchResult && (
-                  <div className="space-y-3 mt-3">
-                    <div className="text-xs text-slate-300 font-bold flex items-center gap-2">
-                      <Layers className="w-3.5 h-3.5 text-blue-400" />
-                      <span>نتائج البحث ({searchResult.length} فاتورة):</span>
-                    </div>
-
-                    {searchResult.length === 0 ? (
-                      <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 text-xs text-amber-300 text-center">
-                        لم يتم العثور على أي فاتورة تطابق القيمة الموضحة ({searchQuery}).
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        {searchResult.map((res: any, idx) => {
-                          const val = res.value || {};
-                          return (
-                            <div key={res.id || idx} className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
-                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
-                                <div className="flex items-center gap-2">
-                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                                    الرقم الرسمي: {val.invoiceNumber || 'مؤقت'}
-                                  </span>
-                                  {val.tempInvoiceNumber && (
-                                    <span className="px-2 py-0.5 rounded-md text-[10px] bg-slate-800 text-slate-400 font-mono">
-                                      مؤقت: {val.tempInvoiceNumber}
-                                    </span>
-                                  )}
-                                  <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${res.pending ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'}`}>
-                                    {res.pending ? 'قيد الانتظار أوفلاين' : 'مؤكد سحابياً'}
-                                  </span>
-                                </div>
-                                <span className="text-[11px] font-mono text-slate-400">UUID ID: {res.id}</span>
-                              </div>
-
-                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                                <div><span className="text-slate-400">العميل:</span> <span className="text-white font-bold">{val.customerName || 'نقدي'}</span></div>
-                                <div><span className="text-slate-400">المبلغ الإجمالي:</span> <span className="text-emerald-400 font-bold">{val.totalAmount} ₪</span></div>
-                                <div><span className="text-slate-400">الإصدار (Version):</span> <span className="text-blue-300 font-mono font-bold">{res.version}</span></div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
+          {activeTab === 'diagnostic' && <DocumentAuditCenter/>}
         </div>
 
         {/* Footer */}

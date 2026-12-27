@@ -162,8 +162,12 @@ test('read projection has no storage, sync, transport or numbering side effects'
   assert.match(local,/const DB_VERSION = 3/);
   assert.match(local,/const OUTBOX = 'outbox'/);
   assert.match(local,/const RECEIPTS = 'receipts'/);
-  assert.equal((local.match(/projectLocalVisibleRecords\(/g)||[]).length,3,
-    'all three local read routes must share one projection');
+  assert.equal((local.match(/projectLocalVisibleRecords\(/g)||[]).length,4,
+    'all existing local read routes and the new actor-scoped audit must share one projection');
+  const audit=local.slice(local.indexOf('async readAuditRows('),local.indexOf('/** Whether IndexedDB'));
+  assert.match(audit,/transaction\(\[RECORDS,OUTBOX\],'readonly'\)/);
+  assert.match(audit,/outbox\.filter\(c=>c\.actorId===actor&&c\.workspaceId===this\.workspaceId\)/);
+  assert.doesNotMatch(audit,/\.put\(|\.delete\(|\bfetch\s*\(|\brequestSync\s*\(/);
   assert.match(local,/if\(!entities\.length\)return \{\}/,
     'empty grouped reads must not open and scan IndexedDB');
 });

@@ -1,3 +1,4 @@
+import {readDocumentAudit} from './document-audit.mjs';
 import {reviseVoucherTreasury} from './voucher-treasury-revision.mjs';
 import {inspectDocumentRecovery,recoverDocument} from './document-recovery.mjs';
 import {recoverSettlementDate} from './settlement-date-recovery.mjs';
@@ -1187,6 +1188,11 @@ const srv=http.createServer(async(req,res)=>{
       return json(res,200,{...receipt,changes:receipt.changes.map(c=>({
         ...c,value:stripPrivateFields(c.entity==='users'?stripUserSecrets(c.value):c.value)
       }))},cors);
+    }
+    if(req.method==='POST' && url.pathname==='/api/v1/documents/audit'){
+      if(!STRICT_AUTH)throw new InputError('SECURE_LOGIN_REQUIRED',403);
+      const result=await readDocumentAudit(pool,workspace,access,await parseBody(req,12000));
+      return json(res,200,result,cors);
     }
     if(req.method==='POST' && url.pathname==='/api/v1/documents/recovery/inspect'){
       if(!STRICT_AUTH)throw new InputError('SECURE_LOGIN_REQUIRED',403);

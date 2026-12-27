@@ -1,3 +1,4 @@
+import {validateAuditReply,type AuditEntity,type AuditRef,type AuditReply} from './documentAudit';
 import {matchesCommittedAtomicPosReceipt} from './atomicReceiptProof';
 import {isNewAtomicPosSale} from './atomicRecoveryPolicy';
 import type {RecoveryInspection} from './documentRecovery';
@@ -544,6 +545,11 @@ export class LocalHttpSyncTransport implements SyncTransport {
         !Number.isSafeInteger(r.version)||r.version<1))
       throw new Error('INVALID_POSTGRES_RECORD_MANIFEST');
     return data;
+  }
+  async fetchDocumentAudit(query:string,entities:readonly AuditEntity[],keys:readonly AuditRef[]):Promise<AuditReply>{
+    const data=await this.request<unknown>('documents/audit?workspace='+encodeURIComponent(this.workspaceId),
+      {method:'POST',body:JSON.stringify({query,entities,keys})});
+    return validateAuditReply(data,entities);
   }
   async fetchRecordsById(keys:readonly RecordVersion[]):Promise<StoredRecord[]>{
     const data=await this.request<{records:StoredRecord[]}>(
