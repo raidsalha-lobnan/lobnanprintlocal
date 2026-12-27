@@ -1,7 +1,7 @@
 import {documentPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import React, { useEffect, useRef, useState } from 'react';
 import { saveTaxInvoiceTwoUpPdf, prepareTaxInvoiceTwoUpImages, taxTwoUpLayout, taxStampTemplateSize } from '../utils/taxInvoiceTwoUpPdf';
-import { tafqeet } from '../utils/tafqeet';
+import {drawTaxCurrencyChecks,formatTaxSummary,taxWholeAmount,taxFractionAmount,taxAmountWords,taxPrintCurrencies,taxPrintCurrency,type TaxPrintCurrency} from '../utils/taxPrintCurrency';
 import templateUrl from '../assets/tax-invoice/original-clean.png?url';
 import { useAccounting } from '../context/AccountingContext';
 import {resizeAndCompressImage} from '../utils/imageCompress';
@@ -98,7 +98,7 @@ function renderTaxRecord(c:HTMLCanvasElement,documentSerial:string,data:TaxPrint
     const lineAmount=(l:Line)=>cents((Number(l.qty)||0)*(Number(l.price)||0));
     const total=active.reduce((sum,l)=>sum+lineAmount(l),0);
     const tax=Math.round(total*(Number(effectiveVat)||0)/100),grand=total+tax;
-    const amountWords=words.trim()||tafqeet(grand/100,'شيكل','أغورة');
+    const amountWords=words.trim()||taxAmountWords(grand,data.currency);
     if(!image)return false;
     c.width = 2048; c.height = 2910;
     const ctx = c.getContext('2d');
@@ -106,6 +106,7 @@ function renderTaxRecord(c:HTMLCanvasElement,documentSerial:string,data:TaxPrint
     ctx.scale(2,2);
     ctx.fillStyle = '#fff'; ctx.fillRect(0,0,W,H);
     ctx.drawImage(image,0,0,W,H);
+    drawTaxCurrencyChecks(ctx,data.currency);
     // Resize the original printed B glyph only; retain the original template elsewhere.
     ctx.fillStyle='#fff';ctx.fillRect(405,269,38,42);
     ctx.drawImage(image,409*image.width/W,271*image.height/H,28*image.width/W,35*image.height/H,416,275,22,28);
@@ -126,10 +127,9 @@ function renderTaxRecord(c:HTMLCanvasElement,documentSerial:string,data:TaxPrint
       ctx.translate(x+bounded(p.x,80),y+bounded(p.y,80));ctx.rotate(bounded(p.angle,15)*Math.PI/180);ctx.fillText(value,0,baseline-y,width - 4);
       ctx.restore();
     };
-    const split = (n: number, y: number, whole: number, frac: number, sz = size, map?:PlacementMap,key='') => {
-      const abs = Math.abs(n);
-      hand(String(Math.floor(abs/100)),whole,y,whole===342 ? 92 : 127,false,sz,34,positionOf(map,key+'Whole'));
-      hand(String(abs%100).padStart(2,'0'),frac,y,45,false,sz,34,positionOf(map,key+'Frac'));
+    const split = (n: number, y: number, whole: number, frac: number, sz = size, map?:PlacementMap,key='',withSymbol=false) => {
+      hand(taxWholeAmount(n,data.currency,withSymbol),whole,y,whole===342 ? 92 : 127,false,sz,34,positionOf(map,key+'Whole'));
+      hand(taxFractionAmount(n,data.currency),frac,y,45,false,sz,34,positionOf(map,key+'Frac'));
     };
     const parts = date.split('-');
     if (parts.length === 3) {
@@ -185,7 +185,7 @@ function renderTaxRecord(c:HTMLCanvasElement,documentSerial:string,data:TaxPrint
         ctx.stroke(); ctx.restore();
       }
     }
-    split(total,1181,154,258,headerSizes.total ?? size,positions,'total');
+    split(total,1181,154,258,headerSizes.total ?? size,positions,'total',true);
     {
       if (tax === 0) {
         // One centered dash per VAT amount cell, scaled to its actual width.
@@ -206,7 +206,7 @@ function renderTaxRecord(c:HTMLCanvasElement,documentSerial:string,data:TaxPrint
         split(tax,1234,154,258,headerSizes.vat ?? size,positions,'vat');
       }
     }
-    split(grand,1288,154,258,headerSizes.grand ?? size,positions,'grand');
+    split(grand,1288,154,258,headerSizes.grand ?? size,positions,'grand',true);
     if (Number(effectiveVat) > 0) hand(effectiveVat,416,1234,38,false,headerSizes.vat ?? 22,34,positionOf(positions,'vatRate'));
     hand(amountWords,793,1365,700,true,headerSizes.words ?? Math.min(size,26),34,positionOf(positions,'words'));
     // Size the official stamp to 40 mm on each actual A5 print copy.
@@ -284,6 +284,7 @@ export const TaxInvoicePrintView: React.FC = () => {
   const [address, setAddress] = useState('');
   const [lines, setLines] = useState<Line[]>([blank()]);
   const [vat, setVat] = useState('0');
+  const [currency,setCurrency]=useState<TaxPrintCurrency|undefined>('ILS');
   const effectiveVat=vat.trim()===''?'0':vat;
   const [note, setNote] = useState('');
   const [words, setWords] = useState('');
@@ -326,9 +327,9 @@ export const TaxInvoicePrintView: React.FC = () => {
   },[]);
   const perPage=Math.min(7,Math.max(1,Math.floor((availableHeight-320)/40)));
   const visiblePage=Math.min(rowPage,Math.max(0,Math.ceil(lines.length/perPage)-1));
-  const data:TaxPrintData={serial,date,customer,address,lines,vat:effectiveVat,note,words,size,cancelEmpty,headerSizes,style,playpenWeight,contextual,alternate,applyStamp,positions:Object.keys(positions).length?positions:undefined};
+  const data:TaxPrintData={serial,date,customer,address,lines,vat:effectiveVat,note,words,size,cancelEmpty,headerSizes,style,playpenWeight,contextual,alternate,applyStamp,positions:Object.keys(positions).length?positions:undefined,currency};
   const fingerprint=JSON.stringify(data);
-  const hasInput=!!((date!==initialDate)||customer||address||effectiveVat!=='0'||note||words||lines.some(l=>l.item||l.qty||l.price)||(!nextSerial&&serial));
+  const hasInput=!!((date!==initialDate)||customer||address||effectiveVat!=='0'||currency!== 'ILS'||note||words||lines.some(l=>l.item||l.qty||l.price)||(!nextSerial&&serial));
   const dirty=saved?saved.fingerprint!==fingerprint:hasInput;
   const refreshArchive=async()=>{
     try{
@@ -356,7 +357,7 @@ export const TaxInvoicePrintView: React.FC = () => {
   const total = active.reduce((sum,l) => sum + lineAmount(l),0);
   const tax = Math.round(total * (Number(effectiveVat) || 0) / 100);
   const grand = total + tax;
-  const amountWords = words.trim() || tafqeet(grand/100, 'شيكل', 'أغورة');
+  const amountWords = words.trim() || taxAmountWords(grand,currency);
   const saveBlockReason =
     stampUploading ? 'انتظر اعتماد الختم.' :
     !pendingReady ? 'انتظر قراءة الطلبات المحفوظة.' :
@@ -422,7 +423,7 @@ export const TaxInvoicePrintView: React.FC = () => {
 
   const renderInvoice=(c:HTMLCanvasElement,documentSerial:string)=>renderTaxRecord(c,documentSerial,data,image,stampImage,fontReady);
   // Coalesce rapid edits; final print/save still renders immediately at full resolution.
-  useEffect(()=>{const timer=window.setTimeout(()=>{if(canvas.current)renderInvoice(canvas.current,serial);},250);return()=>window.clearTimeout(timer);},[image,fontReady,style,serial,date,customer,customerWanted,address,addressWanted,lines,vat,note,words,size,headerSizes,cancelEmpty,playpenWeight,stampImage,applyStamp,positions]);
+  useEffect(()=>{const timer=window.setTimeout(()=>{if(canvas.current)renderInvoice(canvas.current,serial);},250);return()=>window.clearTimeout(timer);},[image,fontReady,style,serial,date,customer,customerWanted,address,addressWanted,lines,vat,note,words,size,headerSizes,cancelEmpty,playpenWeight,stampImage,applyStamp,positions,currency]);
 
   const finishPending=async(p:TaxPending)=>{
     if(p.status!=='done')return;
@@ -439,7 +440,7 @@ export const TaxInvoicePrintView: React.FC = () => {
       catch{setMessage('تم حفظ الفاتورة '+record.serial+' مركزيًا، لكن تعذر إخراج المستند. أعد الإخراج من السجل.');}
     }
     await acknowledgeTaxPending(p);setPending(undefined);
-    const summary:TaxPrintSummary={id:record.id,serial:record.serial,createdAt:record.createdAt,updatedAt:record.updatedAt,totalCents:record.totalCents,shared:true,customer:record.data.customer,date:record.data.date};
+    const summary:TaxPrintSummary={id:record.id,serial:record.serial,createdAt:record.createdAt,updatedAt:record.updatedAt,totalCents:record.totalCents,shared:true,customer:record.data.customer,date:record.data.date,currency:record.data.currency};
     setArchive(old=>[summary,...old.filter(row=>row.id!==record.id)].sort((a,b)=>Number(b.serial)-Number(a.serial)));
     if(!p.expectedUpdatedAt)setCentralCount(old=>old+1);
     setSharedOnline(true);setSequenceReady(true);
@@ -498,7 +499,7 @@ export const TaxInvoicePrintView: React.FC = () => {
     setSavedStamp(d.applyStamp?r.stampData:null);loadData(d);
   };
   const loadData=(d:TaxPrintData)=>{
-    setSerial(d.serial);setDate(d.date);setCustomer(d.customer);setAddress(d.address);setLines(d.lines);setVat(d.vat);setNote(d.note);setWords(d.words);setSize(d.size);setCancelEmpty(d.cancelEmpty);setHeaderSizes(d.headerSizes);setPositions(d.positions??{});setStyle(d.style);setPlaypenWeight(d.playpenWeight);setContextual(d.contextual);setAlternate(d.alternate);setApplyStamp(d.applyStamp);
+    setSerial(d.serial);setDate(d.date);setCustomer(d.customer);setAddress(d.address);setLines(d.lines);setVat(d.vat);setCurrency(taxPrintCurrency(d.currency));setNote(d.note);setWords(d.words);setSize(d.size);setCancelEmpty(d.cancelEmpty);setHeaderSizes(d.headerSizes);setPositions(d.positions??{});setStyle(d.style);setPlaypenWeight(d.playpenWeight);setContextual(d.contextual);setAlternate(d.alternate);setApplyStamp(d.applyStamp);
     setRowPage(0);setTab('edit');
   };
   const reviewConflict=async()=>{
@@ -605,7 +606,7 @@ export const TaxInvoicePrintView: React.FC = () => {
   };
   const print=()=>void saveInvoice('print');
   const field='w-full rounded border border-slate-300 px-2 py-1.5 text-sm bg-white text-slate-900';
-  const clearForm=(next:string)=>{setSaved(null);setSavedStamp(null);setRowPage(0);setTab('edit');setSerial(next);const today=todayTaxDate();setInitialDate(today);setDate(today);setCustomer('');setAddress('');setLines([blank()]);setVat('0');setNote('');setWords('');setApplyStamp(null);setPositions({});};
+  const clearForm=(next:string)=>{setSaved(null);setSavedStamp(null);setRowPage(0);setTab('edit');setSerial(next);const today=todayTaxDate();setInitialDate(today);setDate(today);setCustomer('');setAddress('');setLines([blank()]);setVat('0');setNote('');setWords('');setApplyStamp(null);setPositions({});setCurrency('ILS');};
   // Cancel only the current unsaved input, never a central document or an outbox request.
   const cancelEntry=()=>{
     if(!pendingReady||pending||archiveBusy||stampUploading||archiveLock.current)return;
@@ -642,7 +643,7 @@ export const TaxInvoicePrintView: React.FC = () => {
           {archiveError&&<p role="alert" className="text-red-700">{archiveError}</p>}
           <table className="tax-archive-table"><thead><tr><th>الرقم</th><th>التاريخ</th><th>العميل</th><th>الإجمالي</th><th>الإجراء</th></tr></thead><tbody>
           {!filteredArchive.length&&<tr><td colSpan={5}>لا توجد فواتير محفوظة مطابقة.</td></tr>}
-          {filteredArchive.slice(currentArchivePage*archivePageSize,(currentArchivePage+1)*archivePageSize).map(r=><tr key={r.id}><td>{r.serial}{!r.shared&&<small className="block text-amber-700">محلي — غير معتمد مركزيًا</small>}</td><td>{r.date}</td><td title={r.customer}>{r.customer}</td><td>{fmt(r.totalCents)}</td><td><button type="button" disabled={archiveBusy||!r.shared} onClick={()=>void openInvoice(r.id)}>تعديل</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id,'print')}>طباعة</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id)}>PDF</button></td></tr>)}
+          {filteredArchive.slice(currentArchivePage*archivePageSize,(currentArchivePage+1)*archivePageSize).map(r=><tr key={r.id}><td>{r.serial}{!r.shared&&<small className="block text-amber-700">محلي — غير معتمد مركزيًا</small>}</td><td>{r.date}</td><td title={r.customer}>{r.customer}</td><td><bdi>{formatTaxSummary(r.totalCents,r.currency)}</bdi></td><td><button type="button" disabled={archiveBusy||!r.shared} onClick={()=>void openInvoice(r.id)}>تعديل</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id,'print')}>طباعة</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id)}>PDF</button></td></tr>)}
           </tbody></table>
           <div className="tax-page-nav"><button disabled={currentArchivePage===0} onClick={()=>setArchivePage(currentArchivePage-1)}>السابق</button><span>{currentArchivePage+1} / {archivePages}</span><button disabled={currentArchivePage+1>=archivePages} onClick={()=>setArchivePage(currentArchivePage+1)}>التالي</button></div>
         </div>:<fieldset disabled={archiveBusy||stampUploading||!!pending||!pendingReady} className="tax-print-fields">
@@ -651,6 +652,7 @@ export const TaxInvoicePrintView: React.FC = () => {
           <div className="tax-date-field"><label><span>التاريخ <PlacementControl label="التاريخ" parts={[headerPart('dateDay','اليوم',headerSizes.date??23),headerPart('dateMonth','الشهر',headerSizes.date??23),headerPart('dateYear','السنة',headerSizes.date??23)]}/></span><input className={field} type="date" value={date} onChange={e=>setDate(e.target.value)}/></label></div>
           <label><span>الضريبة % {headerControl('نسبة الضريبة','vatRate',headerSizes.vat??22)}</span><input aria-label="نسبة الضريبة" className={field} type="number" min="0" max="100" step=".01" value={vat} onChange={e=>setVat(e.target.value)} onBlur={()=>{if(vat.trim()==='')setVat('0');}}/></label>
           <label><span>الملاحظات {headerControl('الملاحظات','note',headerSizes.note??size)}</span><input className={field} value={note} onChange={e=>setNote(e.target.value)} placeholder="اختياري"/></label>
+          <label>العملة<select aria-label="عملة الفاتورة" className={field} value={currency??''} onChange={e=>setCurrency(taxPrintCurrency(e.target.value))}>{currency===undefined&&<option value="">غير محددة (سابقة)</option>}{Object.entries(taxPrintCurrencies).map(([code,info])=><option key={code} value={code}>{info.name}</option>)}</select></label>
           <label>حجم الخط<select aria-label="حجم الخط العام" className={field} value={size} onChange={e=>setSize(Number(e.target.value))}>{Array.from({length:MAX_FONT_SIZE-11},(_,j)=>j+12).map(n=><option key={n} value={n}>{n}</option>)}</select></label>
         </div>
         <div className="tax-contact-fields" style={{gridTemplateColumns:'minmax(0,1fr) minmax(0,1fr)'}}>
@@ -667,7 +669,7 @@ export const TaxInvoicePrintView: React.FC = () => {
           </tr>;})}
         </tbody></table></div>
         <div className="tax-page-nav"><button type="button" disabled={lines.length>=MAX} onClick={()=>{setRowPage(Math.floor(lines.length/perPage));setLines(old=>[...old,blank()]);}}>+ إضافة بند</button><span>{lines.length} / 15 بنداً</span><button type="button" disabled={visiblePage===0} onClick={()=>setRowPage(visiblePage-1)}>السابق</button><span>{visiblePage+1} / {Math.ceil(lines.length/perPage)}</span><button type="button" disabled={(visiblePage+1)*perPage>=lines.length} onClick={()=>setRowPage(visiblePage+1)}>التالي</button></div>
-        <div className="tax-totals-compact"><span>المجموع: {fmt(total)} ₪ {splitControl('المجموع','total',headerSizes.total??size)}</span><span>الضريبة: {fmt(tax)} ₪ {splitControl('الضريبة','vat',headerSizes.vat??size)}</span><strong>الإجمالي: {fmt(grand)} ₪ {splitControl('الإجمالي','grand',headerSizes.grand??size)}</strong></div>
+        <div className="tax-totals-compact"><span>المجموع: <bdi>{formatTaxSummary(total,currency)}</bdi> {splitControl('المجموع','total',headerSizes.total??size)}</span><span>الضريبة: {fmt(tax)} {splitControl('الضريبة','vat',headerSizes.vat??size)}</span><strong>الإجمالي: <bdi>{formatTaxSummary(grand,currency)}</bdi> {splitControl('الإجمالي','grand',headerSizes.grand??size)}</strong></div>
         <label className="block"><span>المبلغ بالكلمات {headerControl('المبلغ بالكلمات','words',headerSizes.words??Math.min(size,26))}</span><input className={field} value={words} placeholder={amountWords} onChange={e=>setWords(e.target.value)}/></label>
         <div className="tax-inline-style">
         <div className="tax-inline-font">
@@ -692,7 +694,7 @@ export const TaxInvoicePrintView: React.FC = () => {
           {pending&&<div className="tax-page-nav"><span>طلب رقم {pending.record.serial}: {pending.status==='done'?'مؤكد':pending.status==='conflict'?'تعارض يحتاج مراجعة':'محفوظ محليًا بانتظار المزامنة'}</span>{pending.status==='conflict'?<><span className="text-red-700" title={pending.error}>الطلب مرفوض من الخادم</span><button type="button" disabled={archiveBusy} onClick={closeRejectedRequest} className="text-red-700">إغلاق الطلب المتعارض</button><button type="button" disabled={archiveBusy} onClick={()=>void downloadRejectedCopy()}>نسخة استرداد</button></>:<button type="button" disabled={archiveBusy} onClick={()=>void retryPending()}>متابعة الطلب</button>}{pending.status==='conflict'&&!pending.expectedUpdatedAt&&['TAX_SERIAL_EXISTS','TAX_SEQUENCE_CHANGED'].includes(pending.error||'')&&<button disabled={archiveBusy} onClick={()=>void reviewConflict()}>مراجعة الرقم الجديد</button>}</div>}
           {pending?.status==='conflict'&&confirmRejectedId===pending.requestId&&<div role="group" aria-label="تأكيد إغلاق الطلب" className="border border-amber-300 bg-amber-50 rounded p-2 text-xs">
             <p>إغلاق الطلب المرفوض رقم {pending.record.serial} فقط، دون حذف أو تعديل أي فاتورة مركزية. ستبقى نسخة استرداد محفوظة محليًا.</p>
-            {archive.filter(row=>row.shared&&Number(row.serial)===Number(pending.record.serial)).map(row=><p key={row.id}>الفاتورة الموجودة بالسجل: {row.serial} — {row.customer} — {fmt(row.totalCents)} شيكل.</p>)}
+            {archive.filter(row=>row.shared&&Number(row.serial)===Number(pending.record.serial)).map(row=><p key={row.id}>الفاتورة الموجودة بالسجل: {row.serial} — {row.customer} — <bdi>{formatTaxSummary(row.totalCents,row.currency)}</bdi>.</p>)}
             <div className="tax-page-nav"><button type="button" disabled={archiveBusy} onClick={()=>void confirmCloseRejectedRequest()} className="text-red-700">{archiveBusy?'جارٍ التحقق…':'تأكيد الإغلاق'}</button><button type="button" disabled={archiveBusy} onClick={()=>setConfirmRejectedId(null)}>رجوع</button></div>
           </div>}
           <div className="tax-footer-bar"><nav className="tax-print-tabs"><button type="button" onClick={()=>setTab('edit')} aria-pressed={tab==='edit'}>البيانات</button><button type="button" onClick={()=>{if(tab==='archive'){setTab('edit');}else{setTab('archive');void refreshArchive();}}} aria-pressed={tab==='archive'}>سجل الفواتير ({centralCount})</button><button type="button" onClick={reset} disabled={archiveBusy||!!pending}>نموذج جديد</button></nav><div className="tax-output-actions"><button type="button" onClick={cancelEntry} disabled={tab==='archive'||!pendingReady||!!pending||archiveBusy||stampUploading} className="border border-red-300 text-red-700 bg-white rounded">إلغاء</button><button type="button" disabled={!ready||archiveBusy} onClick={()=>void saveInvoice()} className="bg-emerald-700 text-white rounded">{archiveBusy&&!pending?'جارٍ المعالجة…':saved?'حفظ التعديلات':'حفظ الفاتورة'}</button><button type="button" disabled={!ready||archiveBusy} onClick={print} className="bg-blue-700 text-white rounded">طباعة</button><button type="button" disabled={!ready||archiveBusy} onClick={exportPdf} className="bg-slate-800 text-white rounded">حفظ PDF</button>{lastSavedId&&!saved&&<><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId,'print')} className="border rounded">طباعة آخر فاتورة ({lastSavedSerial})</button><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId)} className="border rounded">PDF الأخيرة</button></>}</div>

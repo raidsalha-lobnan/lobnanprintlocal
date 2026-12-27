@@ -95,7 +95,7 @@ export function flushTaxPending():Promise<TaxPending|undefined>{
   try{
    const snapshot=await get<TaxSnapshot>('snapshot:'+p.actor);
    if(snapshot){
-    const summary:TaxPrintSummary={id:record.id,serial:record.serial,createdAt:record.createdAt,updatedAt:record.updatedAt,totalCents:record.totalCents,shared:true,customer:record.data.customer,date:record.data.date};
+    const summary:TaxPrintSummary={id:record.id,serial:record.serial,createdAt:record.createdAt,updatedAt:record.updatedAt,totalCents:record.totalCents,shared:true,customer:record.data.customer,date:record.data.date,currency:record.data.currency};
     await write('snapshot:'+p.actor,{...snapshot,next:reply.next,records:[summary,...snapshot.records.filter(row=>row.id!==record.id)]});
    }
   }catch{}

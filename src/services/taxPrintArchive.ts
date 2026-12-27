@@ -1,10 +1,11 @@
+import type {TaxPrintCurrency} from '../utils/taxPrintCurrency';
 import {durableWriteTransaction} from '../sync-next/durableWriteTransaction';
 export type TaxTextPlacement={x?:number;y?:number;angle?:number;size?:number};
 export type TaxTextPlacementMap=Partial<Record<string,TaxTextPlacement>>;
 export type TaxInvoiceLine={item:string;qty:string;price:string;fontSize?:number;positions?:TaxTextPlacementMap};
 export type TaxHandStyle='ruqaa'|'lemonada'|'katibeh'|'lateef'|'playpen'|'mikhak'|'marhey'|'ruwudu'|'rakkas'|'alkalami';
 export type TaxHeaderFontKey='customer'|'address'|'date'|'note'|'total'|'vat'|'grand'|'words';
-export type TaxPrintData={serial:string;date:string;customer:string;address:string;lines:TaxInvoiceLine[];vat:string;note:string;words:string;size:number;cancelEmpty:boolean;headerSizes:Partial<Record<TaxHeaderFontKey,number>>;style:TaxHandStyle;playpenWeight:number;contextual:boolean;alternate:'standard'|'ss01'|'ss02';applyStamp:boolean;positions?:TaxTextPlacementMap};
+export type TaxPrintData={serial:string;date:string;customer:string;address:string;lines:TaxInvoiceLine[];vat:string;note:string;words:string;size:number;cancelEmpty:boolean;headerSizes:Partial<Record<TaxHeaderFontKey,number>>;style:TaxHandStyle;playpenWeight:number;contextual:boolean;alternate:'standard'|'ss01'|'ss02';applyStamp:boolean;positions?:TaxTextPlacementMap;currency?:TaxPrintCurrency};
 export type TaxPrintRecord={id:string;createdAt:string;updatedAt:string;data:TaxPrintData;stampData:string;totalCents:number;renderedPng:Blob;serial:string;shared?:boolean;templateVersion?:'tax-v1';fieldsOnly?:boolean};
 const DB='lobnan-tax-print-archive-v1',STORE='documents';
 export function nextTaxSerial(serials:readonly string[]):string{
@@ -67,11 +68,11 @@ export async function saveTaxPrintRecord(record:TaxPrintRecord,expectedUpdatedAt
   }catch(error){try{tx.abort();}catch{}await finished.catch(()=>{});throw error;}
  }finally{db.close();}
 }
-export type TaxPrintSummary=Omit<TaxPrintRecord,'renderedPng'|'stampData'|'data'>&{customer:string;date:string};
+export type TaxPrintSummary=Omit<TaxPrintRecord,'renderedPng'|'stampData'|'data'>&{customer:string;date:string;currency?:TaxPrintCurrency};
 export async function listTaxPrintRecords():Promise<TaxPrintSummary[]>{
  const db=await openTaxArchive();try{
   const tx=db.transaction(STORE,'readonly'),finished=done(tx),out:TaxPrintSummary[]=[];
-  await new Promise<void>((resolve,reject)=>{const cursor=tx.objectStore(STORE).openCursor();cursor.onerror=()=>reject(cursor.error);cursor.onsuccess=()=>{const c=cursor.result;if(!c){resolve();return;}const r=c.value as TaxPrintRecord;out.push({id:r.id,serial:r.serial,createdAt:r.createdAt,updatedAt:r.updatedAt,totalCents:r.totalCents,shared:r.shared,customer:r.data.customer,date:r.data.date});c.continue();};});
+  await new Promise<void>((resolve,reject)=>{const cursor=tx.objectStore(STORE).openCursor();cursor.onerror=()=>reject(cursor.error);cursor.onsuccess=()=>{const c=cursor.result;if(!c){resolve();return;}const r=c.value as TaxPrintRecord;out.push({id:r.id,serial:r.serial,createdAt:r.createdAt,updatedAt:r.updatedAt,totalCents:r.totalCents,shared:r.shared,customer:r.data.customer,date:r.data.date,currency:r.data.currency});c.continue();};});
   await finished;return out.sort((a,b)=>b.date.localeCompare(a.date)||b.updatedAt.localeCompare(a.updatedAt));
  }finally{db.close();}
 }

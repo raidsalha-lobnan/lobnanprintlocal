@@ -27,7 +27,8 @@ test('isolated PostgreSQL tax archive: concurrent serial conflict, idempotency, 
   const legacyEdit=await taxGet(pool,workspace,winner.record.id,access,true);
   assert.equal(legacyEdit.renderedPng,'');assert.equal(legacyEdit.fieldsOnly,true);assert.deepEqual(legacyEdit.data,winner.record.data);
   assert.deepEqual(await taxGet(pool,workspace,winner.record.id,access),winner.record);
-  const next={requestId:crypto.randomUUID(),record:{...make('000552'),renderedPng:'',templateVersion:'tax-v1'}};
+  const nextData=make('000552');
+  const next={requestId:crypto.randomUUID(),record:{...nextData,data:{...nextData.data,currency:'USD'},renderedPng:'',templateVersion:'tax-v1'}};
   const compactNew=await taxSave(pool,workspace,{...next,compactReceipt:true},'actor-b',access);
   assert.deepEqual(compactNew,{record:{id:next.record.id,serial:next.record.serial,updatedAt:next.record.updatedAt},next:'000553'});
   assert.deepEqual(await taxGet(pool,workspace,next.record.id,access),next.record);
@@ -38,6 +39,9 @@ test('isolated PostgreSQL tax archive: concurrent serial conflict, idempotency, 
   assert.equal((await taxList(pool,workspace,access)).records.find(x=>x.id===winner.record.id).customer,'تعديل');
   await assert.rejects(taxSave(pool,workspace,{...edit,requestId:crypto.randomUUID()},actor,access),/TAX_RECORD_CHANGED/);
   const list=await taxList(pool,workspace,access);assert.equal(list.records.length,2);assert.equal(list.next,'000553');
+  assert.equal(list.records.find(x=>x.id===next.record.id).currency,'USD');
+  assert.equal(list.records.find(x=>x.id===next.record.id).totalCents,next.record.totalCents);
+  assert.equal(list.records.find(x=>x.id===winner.record.id).currency,undefined);
   for(const table of ['sync_records','sync_events','sync_commands','invoice_claims'])assert.equal(Number((await pool.query('SELECT count(*) FROM '+table+' WHERE workspace=$1',[workspace])).rows[0].count),0);
  }finally{await pool.query('DELETE FROM tax_print_requests WHERE workspace=$1',[workspace]).catch(()=>{});await pool.query('DELETE FROM tax_print_archive WHERE workspace=$1',[workspace]).catch(()=>{});await pool.end();}
 });

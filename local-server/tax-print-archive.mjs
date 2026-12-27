@@ -11,6 +11,7 @@ export function nextSerial(serial){
 export function validateTaxRecord(r){
  if(!r||!idOk(r.id)||!serialOk(r.serial)||r.data?.serial!==r.serial||!(png(r.renderedPng)||(r.templateVersion==='tax-v1'&&r.renderedPng===''))||!Number.isSafeInteger(r.totalCents)||r.totalCents<0||r.totalCents>9999999999)fail('TAX_INVALID_RECORD');
  if(typeof r.data.customer!=='string'||!r.data.customer.trim()||r.data.customer.length>1000||typeof r.data.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(r.data.date)||!Array.isArray(r.data.lines)||r.data.lines.length>15||JSON.stringify(r.data).length>100000)fail('TAX_INVALID_DATA');
+ if(r.data.currency!==undefined&&!['ILS','USD','JOD'].includes(r.data.currency))fail('TAX_INVALID_CURRENCY');
  if(r.data.applyStamp?!png(r.stampData):r.stampData!=='')fail('TAX_INVALID_STAMP');
  for(const k of ['createdAt','updatedAt'])if(typeof r[k]!=='string'||!Number.isFinite(Date.parse(r[k]))||r[k].length>40)fail('TAX_INVALID_DATE');
  return {id:r.id,serial:r.serial,data:r.data,stampData:r.stampData,totalCents:r.totalCents,renderedPng:r.renderedPng,createdAt:r.createdAt,updatedAt:r.updatedAt,...(r.templateVersion==='tax-v1'?{templateVersion:r.templateVersion}:{})};
@@ -24,8 +25,8 @@ async function currentNext(client,workspace){
 }
 export async function taxList(pool,workspace,access){
  taxAccess(access);
- const rows=(await pool.query("SELECT id,serial,payload->>'createdAt' AS \"createdAt\",payload->>'updatedAt' AS \"updatedAt\",payload->'data'->>'customer' AS customer,payload->'data'->>'date' AS date,(payload->>'totalCents')::bigint AS total FROM tax_print_archive WHERE workspace=$1 ORDER BY serial_num DESC",[workspace])).rows;
- return {records:rows.map(({total,...r})=>({...r,totalCents:Number(total)})),next:nextSerial(rows[0]?.serial),dataOnlyVersion:'tax-v1'};
+ const rows=(await pool.query("SELECT id,serial,payload->>'createdAt' AS \"createdAt\",payload->>'updatedAt' AS \"updatedAt\",payload->'data'->>'customer' AS customer,payload->'data'->>'date' AS date,payload->'data'->>'currency' AS currency,(payload->>'totalCents')::bigint AS total FROM tax_print_archive WHERE workspace=$1 ORDER BY serial_num DESC",[workspace])).rows;
+ return {records:rows.map(({total,currency,...r})=>({...r,totalCents:Number(total),...(currency?{currency}:{})})),next:nextSerial(rows[0]?.serial),dataOnlyVersion:'tax-v1'};
 }
 export async function taxGet(pool,workspace,id,access,fieldsOnly=false){
  taxAccess(access);if(!idOk(id))fail('TAX_INVALID_ID');
