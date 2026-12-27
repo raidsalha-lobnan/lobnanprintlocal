@@ -1,3 +1,5 @@
+import {taxAuditValue,auditMatches,AUDIT_LIMIT} from '../../local-server/document-audit-projection.mjs';
+import type {AuditLocalRow,AuditRef} from '../sync-next/documentAudit';
 import {authHeaders,getCurrentSessionActorId,getCurrentSessionToken,publicSyncApiUrl} from './secureAuth';
 import {fetchWithSyncDeadline} from '../sync-next/requestDeadline';
 import {durableWriteTransaction} from '../sync-next/durableWriteTransaction';
@@ -152,4 +154,37 @@ export async function readSharedTaxRecord(id:string,shared:boolean,fieldsOnly=fa
   const snapshot=await get<TaxSnapshot>('snapshot:'+actor),summary=snapshot?.records.find(row=>row.id===id);
   const cached=await readTaxPrintRecord(id);if(summary&&cached?.shared&&cached.updatedAt===summary.updatedAt)return cached;
   throw Error('TAX_DOCUMENT_NOT_CACHED');}
+}
+
+/** Actor-scoped tax audit. Never refresh/migrate/cache a document or flush the
+ * tax outbox. Legacy unscoped browser documents are not disclosed here. */
+export async function findTaxAuditRefs(query:string):Promise<{keys:AuditRef[];truncated:boolean}>{
+ const actor=getCurrentSessionActorId();if(!actor)throw Error('TAX_LOGIN_REQUIRED');
+ const [snapshot,pending]=await Promise.all([get<TaxSnapshot>('snapshot:'+actor),getTaxPending()]);
+ if(actor!==getCurrentSessionActorId())throw Error('TAX_ACTOR_CHANGED');
+ const refs=new Map<string,AuditRef>();
+ for(const r of snapshot?.records||[]){
+  if(auditMatches('taxInvoices',r.id,{serial:r.serial,customerName:r.customer,date:r.date},query))
+   refs.set(r.id,{entity:'taxInvoices',id:r.id});
+  if(refs.size>AUDIT_LIMIT)break;
+ }
+ if(pending?.actor===actor&&auditMatches('taxInvoices',pending.record.id,taxAuditValue(pending.record),query))
+   refs.set(pending.record.id,{entity:'taxInvoices',id:pending.record.id});
+ return {keys:[...refs.values()].slice(0,AUDIT_LIMIT),truncated:refs.size>AUDIT_LIMIT};
+}
+export async function readTaxAuditLocal(ids:readonly string[]):Promise<AuditLocalRow[]>{
+ if(!ids.length)return [];
+ const actor=getCurrentSessionActorId();if(!actor)throw Error('TAX_LOGIN_REQUIRED');
+ const [snapshot,pending]=await Promise.all([get<TaxSnapshot>('snapshot:'+actor),getTaxPending()]);
+ const authorized=new Map((snapshot?.records||[]).map(r=>[r.id,r]));
+ const rows:AuditLocalRow[]=[];
+ for(const id of [...new Set(ids)]){
+  const p=pending?.actor===actor&&pending.record.id===id?pending:undefined;
+  const r=p?.record||(authorized.has(id)?await readTaxPrintRecord(id):undefined);
+  if(!r||(!p&&(!r.shared||r.updatedAt!==authorized.get(id)?.updatedAt)))continue;
+  rows.push({entity:'taxInvoices',id,version:r.updatedAt,value:taxAuditValue(r) as import('../sync-next/types').JsonObject,
+   pending:!!p&&p.status!=='done',queueStatus:p&&p.status!=='done'?p.status:undefined});
+ }
+ if(actor!==getCurrentSessionActorId())throw Error('TAX_ACTOR_CHANGED');
+ return rows;
 }

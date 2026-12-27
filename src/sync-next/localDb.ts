@@ -1665,6 +1665,39 @@ export class LocalSyncDb {
     }));
   }
 
+  /** Explicit audit-only read: one snapshot, current actor's queue only.
+   * Never projects another user's speculative edits into an audit result. */
+  async readAuditRows(keys: readonly SyncRecordRef[],actor:string):Promise<Array<SyncRecordRef&LocalView&{queueStatus?:string}>>{
+    if(!actor||actor!==getCurrentSessionActorId())throw Error('AUDIT_ACTOR_CHANGED');
+    const unique=[...new Map(keys.map(k=>[recordKey(k.entity,k.id),k])).entries()];
+    if(!unique.length)return [];
+    const db=await this.getDb(),tx=db.transaction([RECORDS,OUTBOX],'readonly'),done=completed(tx);
+    const [stored,outbox]=await Promise.all([
+      Promise.all(unique.map(([key])=>request(tx.objectStore(RECORDS).get(key)) as Promise<StoredRecord|undefined>)),
+      request(tx.objectStore(OUTBOX).getAll()) as Promise<SyncCommand[]>
+    ]);
+    await done;
+    if(actor!==getCurrentSessionActorId())throw Error('AUDIT_ACTOR_CHANGED');
+    const requested=new Set(unique.map(([key])=>key));
+    const mine=outbox.filter(c=>c.actorId===actor&&c.workspaceId===this.workspaceId);
+    const queue=new Map<string,SyncCommand['status']>();
+    const blocked=new Map<string,VersionedChange>();
+    for(const cmd of mine)for(const change of cmd.changes){
+      const key=recordKey(change.entity,change.id);
+      if(!requested.has(key))continue;
+      if(!queue.has(key)||cmd.status!=='pending')queue.set(key,cmd.status);
+      if(change.value!==null)blocked.set(key,change);
+    }
+    const projected=projectLocalVisibleRecords(stored.filter((r):r is StoredRecord=>!!r),mine,(e,id)=>requested.has(recordKey(e,id)));
+    return unique.flatMap(([key,k])=>{
+      const r=projected.get(k.entity)?.get(k.id),draft=blocked.get(key),queueStatus=queue.get(key);
+      if(r?.value)return [{...k,...r,queueStatus}];
+      // A blocked new document is not authoritative; expose it only with its
+      // queue status (never as an acknowledged/posted local record).
+      return draft?.value?[{...k,value:draft.value,version:draft.expectedVersion,pending:true,queueStatus}]:[];
+    });
+  }
+
   /** Whether IndexedDB has already been initialized (including an empty cloud).
    * Never use the invoice list alone as a proxy for database emptiness.
    */

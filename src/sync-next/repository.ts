@@ -1,3 +1,5 @@
+import type {AuditEntity,AuditRef,AuditReply,AuditLocalRow} from './documentAudit';
+import {AUDIT_LIMIT,auditMatches,auditKey} from '../../local-server/document-audit-projection.mjs';
 import {prepareDocumentRecovery,recoveryCatalogKeys,type RecoveryTarget,type RecoveryEdit,type RecoveryInspection} from './documentRecovery';
 import {getCurrentSessionActorId} from '../services/secureAuth';
 import type {CashierRevisionTarget,RevisionEntity,RevisionDocument} from '../utils/cashierRevision';
@@ -61,6 +63,38 @@ export class UnifiedRepository {
         ? [{entity:key.entity,id:key.id,version:onServer!.version}]
         : [];
     });
+  }
+
+  /** Explicit read-only audit. Never installs snapshots or acknowledges a queue entry. */
+  async fetchDocumentAudit(query:string,entities:readonly AuditEntity[],keys:readonly AuditRef[]):Promise<AuditReply>{
+    const actor=getCurrentSessionActorId();
+    if(!actor)throw Error('LOGIN_REQUIRED');
+    const remote=(this.sync as any).remote;
+    if(typeof remote?.fetchDocumentAudit!=='function')throw Error('DOCUMENT_AUDIT_API_UPDATE_REQUIRED');
+    const reply=await remote.fetchDocumentAudit(query,entities,keys);
+    if(actor!==getCurrentSessionActorId())throw Error('AUDIT_ACTOR_CHANGED');
+    return reply;
+  }
+  async findAuditQueueRefs(query:string,entities:readonly AuditEntity[]):Promise<{keys:AuditRef[];truncated:boolean}>{
+    const actor=getCurrentSessionActorId();if(!actor)throw Error('LOGIN_REQUIRED');
+    const queue=await this.local.pending();
+    if(actor!==getCurrentSessionActorId())throw Error('AUDIT_ACTOR_CHANGED');
+    const refs=new Map<string,AuditRef>();
+    for(const cmd of queue)if(cmd.actorId===actor)for(const c of cmd.changes){
+      const entity=c.entity as AuditEntity;
+      if(!entities.includes(entity)||!auditMatches(entity,c.id,c.value,query))continue;
+      refs.set(auditKey(entity,c.id),{entity,id:c.id});
+      if(refs.size>AUDIT_LIMIT)return {keys:[...refs.values()].slice(0,AUDIT_LIMIT),truncated:true};
+    }
+    return {keys:[...refs.values()],truncated:false};
+  }
+  async readLocalDocumentAudit(keys:readonly AuditRef[]):Promise<AuditLocalRow[]>{
+    const actor=getCurrentSessionActorId();
+    if(!actor)throw Error('LOGIN_REQUIRED');
+    const refs=keys.filter((k):k is AuditRef&{entity:EntityName}=>k.entity!=='taxInvoices');
+    const rows=await this.local.readAuditRows(refs,actor);
+    if(actor!==getCurrentSessionActorId())throw Error('AUDIT_ACTOR_CHANGED');
+    return rows.flatMap(r=>r.value?[{entity:r.entity as AuditEntity,id:r.id,value:r.value,version:r.version,pending:r.pending,queueStatus:r.queueStatus}]:[]);
   }
 
   async all(entity: EntityName): Promise<LocalView[]> {
