@@ -15,6 +15,9 @@ on:
       - 'local-server/**'
       - 'tests/telegram-*.test.mjs'
       - 'api/**'
+      - 'scripts/update-all-versions.ps1'
+      - 'scripts/wait-for-update-readiness.mjs'
+      - 'tests/update-webhook-readiness.test.mjs'
       - 'scripts/verify-telegram-offline-entry.mjs'
       - 'scripts/verify-clearing-preview-stability.mjs'
       - 'package.json'
@@ -50,6 +53,8 @@ jobs:
           node --check local-server/telegram-mini-vouchers.mjs
           node --check local-server/server.mjs
           node --test tests/telegram-outbox.test.mjs tests/telegram-offline.test.mjs tests/telegram-cloud-webhook.test.mjs
+      - name: Verify bounded server update and Telegram webhook readiness
+        run: node --test tests/update-webhook-readiness.test.mjs
       - name: Verify bounded receipt amendment context and server permissions
         run: node --test local-server/tests/receipt-amendment-context.test.mjs
       - name: Check TypeScript and accounting regression tests
