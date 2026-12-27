@@ -26,7 +26,7 @@ try{
   " return {excluded:document.querySelector('aside')?.getAttribute('data-lobnan-pdf-exclude'),title:report.querySelector('h1')?.textContent};",
   "};",
   "let taxSheet:any;",
-  "(window as any).prepareTax=async()=>{const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=1455;const ctx=canvas.getContext('2d')!;ctx.fillStyle='#fff';ctx.fillRect(0,0,1024,1455);ctx.fillStyle='#000';ctx.fillRect(100,100,100,100);ctx.fillRect(130,280,100,10);taxSheet=await mountTaxPdfSheet(canvas.toDataURL('image/png'));active=scopeOriginalPrint(taxSheet.root);await Promise.all(Array.from(taxSheet.root.querySelectorAll('img') as NodeListOf<HTMLImageElement>).map(img=>img.decode()));return true;};",
+  "(window as any).prepareTax=async(format='two-up')=>{const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=1455;const ctx=canvas.getContext('2d')!;ctx.fillStyle='#fff';ctx.fillRect(0,0,1024,1455);ctx.fillStyle='#000';ctx.fillRect(100,100,100,100);ctx.fillRect(130,280,100,10);taxSheet=await mountTaxPdfSheet(canvas.toDataURL('image/png'),format);active=scopeOriginalPrint(taxSheet.root);await Promise.all(Array.from(taxSheet.root.querySelectorAll('img') as NodeListOf<HTMLImageElement>).map(img=>img.decode()));return true;};",
   "(window as any).restoreTax=()=>{active?.restore();taxSheet?.restore();return !document.getElementById('lobnan-tax-pdf-sheet');};",
   "(window as any).restore=()=>{active?.restore();return !document.querySelector('[data-lobnan-pdf-active]')&&!document.querySelector('[data-lobnan-pdf-exclude]');};"
  ].join('\n'));
@@ -59,6 +59,12 @@ try{
  "  const pages=[...raw.matchAll(/\\/Type\\s*\\/Page\\b/g)];assert.equal(pages.length,1);",
  "  const size=raw.match(/\\/MediaBox\\s*\\[\\s*0\\s+0\\s+([\\d.]+)\\s+([\\d.]+)\\s*\\]/);assert.ok(size&&Math.abs(+size[1]-842)<3&&Math.abs(+size[2]-595)<3);",
  "  assert.ok((raw.match(/\\/Subtype\\s*\\/Image\\b/g)||[]).length>=2);",
+ "  assert.equal(await w.webContents.executeJavaScript('window.restoreTax()'),true);",
+ "  assert.equal(await w.webContents.executeJavaScript(\"window.prepareTax('original')\"),true);",
+ "  assert.equal(await w.webContents.executeJavaScript(\"document.querySelectorAll('#lobnan-tax-pdf-sheet img').length\"),1);",
+ "  const single=assertPdf(await w.webContents.printToPDF(nativePdfOptions())).toString('latin1');",
+ "  assert.equal([...single.matchAll(/\\/Type\\s*\\/Page\\b/g)].length,1);",
+ "  const singleSize=single.match(/\\/MediaBox\\s*\\[\\s*0\\s+0\\s+([\\d.]+)\\s+([\\d.]+)\\s*\\]/);assert.ok(singleSize&&Math.abs(+singleSize[1]-420)<3&&Math.abs(+singleSize[2]-595)<3);",
  "  assert.equal(await w.webContents.executeJavaScript('window.restoreTax()'),true);",
  "  console.log('ORIGINAL_PRINT_PDF_SMOKE_OK');app.exit(0);",
  " }catch(e){console.error(e);app.exit(1);}",

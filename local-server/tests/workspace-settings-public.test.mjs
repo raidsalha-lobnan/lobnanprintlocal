@@ -60,3 +60,9 @@ test('cashier may read public workspace settings while server blocks settings wr
  const events=filterEvents([{changes:[{entity:'settings',id:'global',value:data}],cursor:1}],auth);
  assert.equal(events[0].changes.length,1);
 });
+
+test('non-administrative settings projection preserves the two distinct stamp assets',()=>{
+ const result=settingsVisibleToUser({...data,stampUrl:'GENERAL',taxStampUrl:'TAX'},{can:()=>false});
+ assert.equal(result.stampUrl,'GENERAL');assert.equal(result.taxStampUrl,'TAX');
+ assert.equal(result.sqlServerConfig,undefined);
+});

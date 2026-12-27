@@ -79,7 +79,7 @@ export function classifyQueueSafety(cmd:SyncCommand):QueueSafetyClassification {
 }
 
 const printKeys=new Set(['reportHeaderHeightMm','reportHeaderGapMm','reportPaperOrientation',
-  'printMargins','reportPaperOrientationOverrides','headerImageUrl','stampUrl','signatureUrl','logoUrl']);
+  'printMargins','reportPaperOrientationOverrides','headerImageUrl','stampUrl','taxStampUrl','signatureUrl','logoUrl']);
 
 export function isRejectedPrintPatch(cmd:SyncCommand):boolean {
   if(cmd.status!=='rejected'||cmd.invoiceRevision||cmd.atomicInvoiceId||cmd.changes.length!==1||

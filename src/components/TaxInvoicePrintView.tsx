@@ -1,6 +1,6 @@
 import {documentPdfFilename} from '../../local-server/pdf-filename-policy.mjs';
 import React, { useEffect, useRef, useState } from 'react';
-import { saveTaxInvoiceTwoUpPdf, prepareTaxInvoiceTwoUpImages, taxTwoUpLayout, taxStampTemplateSize } from '../utils/taxInvoiceTwoUpPdf';
+import { saveTaxInvoiceTwoUpPdf, saveTaxInvoiceOriginalPdf, prepareTaxInvoiceTwoUpImages, taxTwoUpLayout, taxStampTemplateSize } from '../utils/taxInvoiceTwoUpPdf';
 import {drawTaxCurrencyChecks,formatTaxSummary,taxWholeAmount,taxFractionAmount,taxAmountWords,taxPrintCurrencies,taxPrintCurrency,type TaxPrintCurrency} from '../utils/taxPrintCurrency';
 import templateUrl from '../assets/tax-invoice/original-clean.png?url';
 import { useAccounting } from '../context/AccountingContext';
@@ -246,9 +246,11 @@ async function taxRecordImage(record:TaxPrintRecord):Promise<string>{
  }finally{document.fonts.delete(face);}
 }
 
-async function downloadTaxPdf(record:TaxPrintRecord){
+async function downloadTaxPdf(record:TaxPrintRecord,format:'pdf'|'pdf-original'='pdf'){
  const dataUrl=await taxRecordImage(record);
- await saveTaxInvoiceTwoUpPdf(dataUrl,documentPdfFilename('فاتورة ضريبية',record.serial,record.data.customer,record.data.date));
+ const filename=documentPdfFilename('فاتورة ضريبية',record.serial,record.data.customer,record.data.date);
+ if(format==='pdf-original')await saveTaxInvoiceOriginalPdf(dataUrl,filename.replace(/\.pdf$/i,' - الأصل فقط.pdf'));
+ else await saveTaxInvoiceTwoUpPdf(dataUrl,filename);
 }
 
 export const TaxInvoicePrintView: React.FC = () => {
@@ -256,7 +258,7 @@ export const TaxInvoicePrintView: React.FC = () => {
   const { settings,updateSettings,hasPermission } = useAccounting();
   const canReplaceStamp=hasPermission('view_settings')&&hasPermission('edit');
   const [savedStamp,setSavedStamp]=useState<string|null>(null);
-  const stampUrl = savedStamp ?? (settings.stampUrl?.trim() || '');
+  const stampUrl = savedStamp ?? (settings.taxStampUrl?.trim() || '');
   const [style,setStyle] = useState<HandStyle>('playpen');
   const [playpenWeight,setPlaypenWeight] = useState(300);
   const [contextual,setContextual] = useState(true);
@@ -435,8 +437,8 @@ export const TaxInvoicePrintView: React.FC = () => {
     }else clearForm(next);
     setMessage('تم تأكيد حفظ الفاتورة '+record.serial+' في السجل المشترك.'+(!p.expectedUpdatedAt&&next?' — الرقم التالي '+next:''));
     // The committed record is kept locally until the user has a chance to export.
-    if(p.action==='pdf'||p.action==='print'){
-      try{if(p.action==='pdf')await downloadTaxPdf(record);else await printImage(await taxRecordImage(record));}
+    if(p.action==='pdf'||p.action==='pdf-original'||p.action==='print'){
+      try{if(p.action==='print')await printImage(await taxRecordImage(record));else await downloadTaxPdf(record,p.action);}
       catch{setMessage('تم حفظ الفاتورة '+record.serial+' مركزيًا، لكن تعذر إخراج المستند. أعد الإخراج من السجل.');}
     }
     await acknowledgeTaxPending(p);setPending(undefined);
@@ -572,16 +574,21 @@ export const TaxInvoicePrintView: React.FC = () => {
     }catch{setArchiveError('تعذر فتح الفاتورة المشتركة. تحقق من الاتصال أو نقل النسخة المحلية.');}
     finally{archiveLock.current=false;setArchiveBusy(false);}
   };
-  const archivedPdf=async(id:string,action:'pdf'|'print'='pdf')=>{
+  const archivedPdf=async(id:string,action:'pdf'|'pdf-original'|'print'='pdf')=>{
     if(archiveLock.current)return;archiveLock.current=true;setArchiveBusy(true);
     try{
       const r=await readSharedTaxRecord(id,archive.find(row=>row.id===id)?.shared!==false);if(!r)throw Error('NOT_FOUND');
       if(action==='print'){await printImage(await taxRecordImage(r));return;}
-      await downloadTaxPdf(r);
+      await downloadTaxPdf(r,action);
     }catch{setArchiveError('تعذر إخراج النسخة المحفوظة.');}finally{archiveLock.current=false;setArchiveBusy(false);}
   };
   const update = (index: number,key: 'item' | 'qty' | 'price',value: string) => setLines(old => old.map((l,i) => i===index ? {...l,[key]:value} : l));
-  const exportPdf=()=>void saveInvoice('pdf');
+  // Re-export an unchanged committed document without a new database revision.
+  // Otherwise keep the chosen PDF format in the durable save request.
+  const exportPdf=(format:'pdf'|'pdf-original')=>{
+    if(saved&&!dirty)void archivedPdf(saved.id,format);
+    else void saveInvoice(format);
+  };
   const printImage = async(dataUrl:string) => {
     // Use the same A5 positions and copy mask as the PDF exporter.
     const {copy,width,height}=await prepareTaxInvoiceTwoUpImages(dataUrl);
@@ -622,16 +629,26 @@ export const TaxInvoicePrintView: React.FC = () => {
     setMessage('تم إلغاء المدخلات؛ رقم الفاتورة '+currentSerial+' محفوظ للنموذج الحالي.');
   };
   const reset=async()=>{if(pending||archiveLock.current||(dirty&&!window.confirm('توجد تعديلات غير محفوظة. هل تريد نموذجاً جديداً؟')))return;archiveLock.current=true;setArchiveBusy(true);try{const snapshot=await refreshArchive();if(!snapshot)throw Error('TAX_SEQUENCE_UNAVAILABLE');clearForm(snapshot.next);setMessage(snapshot.next?'رقم الفاتورة التالية: '+snapshot.next:'');}catch{setMessage('تعذر قراءة الرقم التالي؛ تم الاحتفاظ بالنموذج الحالي.');}finally{archiveLock.current=false;setArchiveBusy(false);}};
-  const replaceOfficialStamp=async(file:File)=>{
+  const replaceTaxStamp=async(file:File)=>{
     if(!canReplaceStamp||archiveLock.current||stampUploading)return;
-    if(!window.confirm('سيُستبدل الختم الرسمي في إعدادات المنشأة لجميع الأجهزة والمستندات الجديدة. هل تريد المتابعة؟'))return;
+    if(!window.confirm('سيُعتمد هذا الختم للفواتير الضريبية الجديدة فقط على جميع الأجهزة. لن يتغير ختم الكشوفات أو السندات. هل تريد المتابعة؟'))return;
     archiveLock.current=true;setStampUploading(true);
     try{
       const url=await resizeAndCompressImage(file,600,600,.96);
-      if(!await updateSettings({stampUrl:url}))throw Error('STAMP_SETTINGS_NOT_CONFIRMED');
+      if(!await updateSettings({taxStampUrl:url}))throw Error('STAMP_SETTINGS_NOT_CONFIRMED');
       if(!saved){setSavedStamp(null);setApplyStamp(null);}
-      setMessage('تم اعتماد الختم الرسمي الجديد في الإعدادات؛ الفواتير السابقة تحتفظ بختمها.');
-    }catch{setMessage('تعذر تأكيد تغيير الختم الرسمي. تحقق من الإعدادات والاتصال.');}
+      setMessage('تم اعتماد الختم الضريبي للفواتير الجديدة فقط؛ الفواتير السابقة تحتفظ بختمها.');
+    }catch{setMessage('تعذر تأكيد تغيير الختم الضريبي. تحقق من الإعدادات والاتصال.');}
+    finally{archiveLock.current=false;setStampUploading(false);}
+  };
+  const adoptArchivedTaxStamp=async()=>{
+    if(!canReplaceStamp||archiveLock.current||stampUploading||!savedStamp||!savedStamp.startsWith('data:image/png;base64,'))return;
+    if(!window.confirm('اعتماد ختم هذه الفاتورة للفواتير الضريبية الجديدة فقط؟ لن يتغير ختم الكشوفات أو الفاتورة المحفوظة.'))return;
+    archiveLock.current=true;setStampUploading(true);
+    try{
+      if(!await updateSettings({taxStampUrl:savedStamp}))throw Error('STAMP_SETTINGS_NOT_CONFIRMED');
+      setMessage('تم اعتماد الختم المحفوظ كختم ضريبي مستقل.');
+    }catch{setMessage('تعذر تأكيد اعتماد الختم الضريبي. بقي الختم المحفوظ كما هو.');}
     finally{archiveLock.current=false;setStampUploading(false);}
   };
   return <section ref={host} dir="rtl" className="tax-print-workspace print:hidden">
@@ -643,7 +660,7 @@ export const TaxInvoicePrintView: React.FC = () => {
           {archiveError&&<p role="alert" className="text-red-700">{archiveError}</p>}
           <table className="tax-archive-table"><thead><tr><th>الرقم</th><th>التاريخ</th><th>العميل</th><th>الإجمالي</th><th>الإجراء</th></tr></thead><tbody>
           {!filteredArchive.length&&<tr><td colSpan={5}>لا توجد فواتير محفوظة مطابقة.</td></tr>}
-          {filteredArchive.slice(currentArchivePage*archivePageSize,(currentArchivePage+1)*archivePageSize).map(r=><tr key={r.id}><td>{r.serial}{!r.shared&&<small className="block text-amber-700">محلي — غير معتمد مركزيًا</small>}</td><td>{r.date}</td><td title={r.customer}>{r.customer}</td><td><bdi>{formatTaxSummary(r.totalCents,r.currency)}</bdi></td><td><button type="button" disabled={archiveBusy||!r.shared} onClick={()=>void openInvoice(r.id)}>تعديل</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id,'print')}>طباعة</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id)}>PDF</button></td></tr>)}
+          {filteredArchive.slice(currentArchivePage*archivePageSize,(currentArchivePage+1)*archivePageSize).map(r=><tr key={r.id}><td>{r.serial}{!r.shared&&<small className="block text-amber-700">محلي — غير معتمد مركزيًا</small>}</td><td>{r.date}</td><td title={r.customer}>{r.customer}</td><td><bdi>{formatTaxSummary(r.totalCents,r.currency)}</bdi></td><td><button type="button" disabled={archiveBusy||!r.shared} onClick={()=>void openInvoice(r.id)}>تعديل</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id,'print')}>طباعة</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id)}>PDF نسختان</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id,'pdf-original')}>PDF الأصل</button></td></tr>)}
           </tbody></table>
           <div className="tax-page-nav"><button disabled={currentArchivePage===0} onClick={()=>setArchivePage(currentArchivePage-1)}>السابق</button><span>{currentArchivePage+1} / {archivePages}</span><button disabled={currentArchivePage+1>=archivePages} onClick={()=>setArchivePage(currentArchivePage+1)}>التالي</button></div>
         </div>:<fieldset disabled={archiveBusy||stampUploading||!!pending||!pendingReady} className="tax-print-fields">
@@ -677,7 +694,7 @@ export const TaxInvoicePrintView: React.FC = () => {
         <label className="block text-sm">نمط الخط العربي<select className={field} value={style} onChange={e=>setStyle(e.target.value as HandStyle)}><option value="ruqaa">رقعة — Aref Ruqaa</option><option value="lemonada">خط عربي حر خفيف — Lemonada</option><option value="katibeh">خط عربي بقلم عريض — Katibeh</option><option value="lateef">خط عربي لين — Lateef</option><option value="playpen">كتابة يدوية عربية — Playpen Sans Arabic</option><option value="mikhak">Mikhak Light — شبه يدوي خفيف</option><option value="marhey">Marhey Light — حروف مرسومة يدويًا</option><option value="ruwudu">Ruwudu — كتابة عربية تقليدية</option><option value="rakkas">Rakkas — رقعة حرة</option><option value="alkalami">Alkalami — كتابة بالقلم</option></select></label>
         <div className="tax-font-row"><label><input type="checkbox" checked={cancelEmpty} onChange={e=>setCancelEmpty(e.target.checked)}/> شطب Z</label></div>
         </div>
-        <div className="tax-inline-stamp"><strong>الختم الرسمي — 4 سم</strong><div className="tax-stamp-content">{stampImage?<img src={stampUrl} alt="الختم الرسمي المعتمد"/>:<span className="text-xs text-slate-500">{stampUrl?'الختم قيد التحميل أو غير متاح':'لا يوجد ختم معتمد'}</span>}<div><p>{applyStamp?'سيظهر على هذه الفاتورة':'هذه الفاتورة بدون ختم'}</p>{canReplaceStamp&&<label className="tax-stamp-upload">{stampUploading?'جارٍ الاعتماد…':'إرفاق / تغيير الختم'}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={stampUploading||archiveBusy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void replaceOfficialStamp(file);}}/></label>}<label className="flex items-center gap-1"><input type="checkbox" checked={applyStamp} disabled={!stampUrl&&!applyStamp} onChange={e=>setApplyStamp(e.target.checked)}/> وضع الختم على الفاتورة</label></div></div>{stampFailed&&<p role="alert" className="text-red-700">تعذر تحميل الختم المعتمد؛ لم يُلغَ.</p>}</div>
+        <div className="tax-inline-stamp"><strong>ختم الفاتورة الضريبية — 4 سم</strong><div className="tax-stamp-content">{stampImage?<img src={stampUrl} alt="الختم الضريبي المعتمد"/>:<span className="text-xs text-slate-500">{stampUrl?'الختم قيد التحميل أو غير متاح':'لا يوجد ختم ضريبي معتمد'}</span>}<div><p>{applyStamp?'سيظهر على هذه الفاتورة':'هذه الفاتورة بدون ختم'}</p>{canReplaceStamp&&<label className="tax-stamp-upload">{stampUploading?'جارٍ الاعتماد…':'إرفاق / تغيير الختم'}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={stampUploading||archiveBusy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void replaceTaxStamp(file);}}/></label>}{canReplaceStamp&&savedStamp&&savedStamp!==settings.taxStampUrl&&<button type="button" disabled={stampUploading||archiveBusy} className="tax-stamp-upload" onClick={()=>void adoptArchivedTaxStamp()}>اعتماد ختم الفاتورة للفواتير الضريبية الجديدة</button>}<label className="flex items-center gap-1"><input type="checkbox" checked={applyStamp} disabled={!stampUrl&&!applyStamp} onChange={e=>setApplyStamp(e.target.checked)}/> وضع الختم على الفاتورة</label></div></div>{stampFailed&&<p role="alert" className="text-red-700">تعذر تحميل الختم المعتمد؛ لم يُلغَ.</p>}</div>
         </div>
         <div className="tax-compact-font-settings" role="group" aria-label="إعدادات الخط المتقدمة">
           {style==='playpen'&&<>
@@ -697,7 +714,7 @@ export const TaxInvoicePrintView: React.FC = () => {
             {archive.filter(row=>row.shared&&Number(row.serial)===Number(pending.record.serial)).map(row=><p key={row.id}>الفاتورة الموجودة بالسجل: {row.serial} — {row.customer} — <bdi>{formatTaxSummary(row.totalCents,row.currency)}</bdi>.</p>)}
             <div className="tax-page-nav"><button type="button" disabled={archiveBusy} onClick={()=>void confirmCloseRejectedRequest()} className="text-red-700">{archiveBusy?'جارٍ التحقق…':'تأكيد الإغلاق'}</button><button type="button" disabled={archiveBusy} onClick={()=>setConfirmRejectedId(null)}>رجوع</button></div>
           </div>}
-          <div className="tax-footer-bar"><nav className="tax-print-tabs"><button type="button" onClick={()=>setTab('edit')} aria-pressed={tab==='edit'}>البيانات</button><button type="button" onClick={()=>{if(tab==='archive'){setTab('edit');}else{setTab('archive');void refreshArchive();}}} aria-pressed={tab==='archive'}>سجل الفواتير ({centralCount})</button><button type="button" onClick={reset} disabled={archiveBusy||!!pending}>نموذج جديد</button></nav><div className="tax-output-actions"><button type="button" onClick={cancelEntry} disabled={tab==='archive'||!pendingReady||!!pending||archiveBusy||stampUploading} className="border border-red-300 text-red-700 bg-white rounded">إلغاء</button><button type="button" disabled={!ready||archiveBusy} onClick={()=>void saveInvoice()} className="bg-emerald-700 text-white rounded">{archiveBusy&&!pending?'جارٍ المعالجة…':saved?'حفظ التعديلات':'حفظ الفاتورة'}</button><button type="button" disabled={!ready||archiveBusy} onClick={print} className="bg-blue-700 text-white rounded">طباعة</button><button type="button" disabled={!ready||archiveBusy} onClick={exportPdf} className="bg-slate-800 text-white rounded">حفظ PDF</button>{lastSavedId&&!saved&&<><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId,'print')} className="border rounded">طباعة آخر فاتورة ({lastSavedSerial})</button><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId)} className="border rounded">PDF الأخيرة</button></>}</div>
+          <div className="tax-footer-bar"><nav className="tax-print-tabs"><button type="button" onClick={()=>setTab('edit')} aria-pressed={tab==='edit'}>البيانات</button><button type="button" onClick={()=>{if(tab==='archive'){setTab('edit');}else{setTab('archive');void refreshArchive();}}} aria-pressed={tab==='archive'}>سجل الفواتير ({centralCount})</button><button type="button" onClick={reset} disabled={archiveBusy||!!pending}>نموذج جديد</button></nav><div className="tax-output-actions"><button type="button" onClick={cancelEntry} disabled={tab==='archive'||!pendingReady||!!pending||archiveBusy||stampUploading} className="border border-red-300 text-red-700 bg-white rounded">إلغاء</button><button type="button" disabled={!ready||archiveBusy} onClick={()=>void saveInvoice()} className="bg-emerald-700 text-white rounded">{archiveBusy&&!pending?'جارٍ المعالجة…':saved?'حفظ التعديلات':'حفظ الفاتورة'}</button><button type="button" disabled={!ready||archiveBusy} onClick={print} className="bg-blue-700 text-white rounded">طباعة</button><button type="button" disabled={!ready||archiveBusy} onClick={()=>exportPdf('pdf')} className="bg-slate-800 text-white rounded">PDF نسختان</button><button type="button" disabled={!ready||archiveBusy} onClick={()=>exportPdf('pdf-original')} className="bg-slate-800 text-white rounded">PDF الأصل فقط</button>{lastSavedId&&!saved&&<><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId,'print')} className="border rounded">طباعة آخر فاتورة ({lastSavedSerial})</button><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId)} className="border rounded">PDF الأخيرة (نسختان)</button><button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(lastSavedId,'pdf-original')} className="border rounded">PDF الأخيرة (الأصل)</button></>}</div>
           </div>
     </footer>
       </div>

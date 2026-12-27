@@ -17,7 +17,7 @@ const SAFE_SHARED_KEYS = new Set([
  'appTitle','businessName','businessNameEn','activityType','taxNumber','crNumber',
  'showTaxNumberInPrints','showCrNumberInPrints','phone','email','address','logoUrl',
  'reportHeaderHeightMm','reportHeaderGapMm','reportPaperOrientation','printMargins','reportPaperOrientationOverrides',
- 'headerImageUrl','stampUrl','signatureUrl','addresses','phones','name','description',
+ 'headerImageUrl','stampUrl','taxStampUrl','signatureUrl','addresses','phones','name','description',
  'invoiceFooter','currency','baseCurrencyCode','vatRate','invoiceFooterNote',
  'logoText','currencies','unitsOfMeasure','defaultPosLayout','defaultPosButtons',
  'defaultPosColumnWidths','userScreenConfigs','homeShortcuts','categories',
@@ -50,6 +50,7 @@ export function applyWorkspaceSettings(
     headerImageUrl: typeof values.headerImageUrl === 'string' ? values.headerImageUrl : '',
     logoUrl: typeof values.logoUrl === 'string' ? values.logoUrl : '',
     stampUrl: typeof values.stampUrl === 'string' ? values.stampUrl : '',
+    taxStampUrl: typeof values.taxStampUrl === 'string' ? values.taxStampUrl : '',
     signatureUrl: typeof values.signatureUrl === 'string' ? values.signatureUrl : '',
   };
   // Preserve device-local SQL connector data, but NEVER retain a prior

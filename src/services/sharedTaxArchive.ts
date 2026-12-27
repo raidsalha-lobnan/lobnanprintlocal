@@ -3,7 +3,7 @@ import {fetchWithSyncDeadline} from '../sync-next/requestDeadline';
 import {durableWriteTransaction} from '../sync-next/durableWriteTransaction';
 import {openTaxArchive,req,done,cacheSharedTaxRecord,listTaxPrintRecords,readTaxPrintRecord,type TaxPrintRecord,type TaxPrintSummary} from './taxPrintArchive';
 type WireRecord=Omit<TaxPrintRecord,'renderedPng'|'shared'>&{renderedPng:string};
-export type TaxPending={requestId:string;actor:string;record:TaxPrintRecord;expectedUpdatedAt?:string;action:'save'|'pdf'|'print';status:'pending'|'done'|'conflict';error?:string;next?:string};
+export type TaxPending={requestId:string;actor:string;record:TaxPrintRecord;expectedUpdatedAt?:string;action:'save'|'pdf'|'pdf-original'|'print';status:'pending'|'done'|'conflict';error?:string;next?:string};
 type TaxSnapshot={records:TaxPrintSummary[];next:string;dataOnlyVersion?:'tax-v1'};
 const accessFailure=(e:unknown)=>/^(TAX_LOGIN_REQUIRED|LOGIN_REQUIRED|UNAUTHORIZED|TAX_ARCHIVE_PERMISSION_DENIED|TAX_HTTP_401|TAX_HTTP_403|SESSION_LOGIN_REQUIRED|TAX_ACTOR_CHANGED)$/.test((e as Error)?.message);
 export function resolveTaxDraftSerial(current:string,next:string,sharedCount:number,online:boolean):string{

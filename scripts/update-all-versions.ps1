@@ -4,6 +4,16 @@ $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 Set-Location $root
 function Assert-Exit([string]$Message){if($LASTEXITCODE -ne 0){throw $Message}}
+# Remember whether cloud Telegram is expected before the restart. Never read
+# or print the encrypted secret; its presence is sufficient.
+$expectWebhook=Test-Path -LiteralPath 'D:\LobnanData\private\telegram-webhook-secret.dpapi' -PathType Leaf
+if($env:TELEGRAM_WEBHOOK_SECRET){$expectWebhook=$true}
+try {
+ $before=Invoke-RestMethod 'http://127.0.0.1:4577/api/v1/health' -TimeoutSec 5
+ if($before.telegramTransport -eq 'cloud-webhook-configured'){$expectWebhook=$true}
+} catch {
+ # The old API may already be offline. Keep the configuration-based decision.
+}
 git fetch origin main
 Assert-Exit 'FETCH_FAILED'
 if(git status --porcelain --untracked-files=no){throw 'LOCAL_CHANGES_FOUND'}
@@ -37,5 +47,12 @@ foreach($file in @('server.mjs','telegram-report-worker.mjs','official-report-re
 }
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\scripts\restart-secure-sync-windows.ps1'
 Assert-Exit 'RESTART_FAILED'
-Invoke-RestMethod 'http://127.0.0.1:4577/api/v1/health' | ConvertTo-Json -Depth 5
-Write-Host ('SERVER_AND_TELEGRAM_UPDATED: '+$target) -ForegroundColor Green
+# A healthy private API may start before Telegram's cloud handshake completes.
+$readinessScript=Join-Path $root 'scripts\wait-for-update-readiness.mjs'
+if($expectWebhook){
+ & node.exe $readinessScript --expect-webhook
+}else{
+ & node.exe $readinessScript
+}
+Assert-Exit 'SERVER_READINESS_FAILED'
+Write-Host ('SERVER_UPDATE_COMPLETED: '+$target) -ForegroundColor Green
