@@ -1,5 +1,6 @@
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {clearingHasDiscounts,clearingLegAmounts} from '../utils/clearingDiscounts';
+import {attachClearingPreviewFit} from '../utils/clearingPreviewFit';
 import {clearingPdfFilename,type ClearingSaveAction} from '../utils/clearingActions';
 import {compareClearingNumbersDescending} from '../utils/clearingNumberOrder';
 import {useAccounting} from '../context/AccountingContext';
@@ -27,30 +28,16 @@ export const DebtClearingView:React.FC<{
  const [register,setRegister]=useState(false);
  const [fitPreview,setFitPreview]=useState(true);
  const viewportRef=useRef<HTMLDivElement>(null);
+ const previewSlotRef=useRef<HTMLDivElement>(null);
  const paperRef=useRef<HTMLDivElement>(null);
  const outputRequest=useRef<{id:string;action:'print'|'pdf'}|null>(null);
  const [outputBusy,setOutputBusy]=useState(false);
  const isPreviewOpen=!!preview||register;
  useLayoutEffect(()=>{
   if(!isPreviewOpen)return;
-  const viewport=viewportRef.current,paper=paperRef.current;
-  if(!viewport||!paper)return;
-  let frame=0;
-  const measure=()=>{
-   const width=paper.offsetWidth,height=paper.offsetHeight;
-   if(!width||!height)return;
-   const widthFit=Math.max(0.1,(viewport.clientWidth-24)/width);
-   // On handheld screens and multi-page registers fit width, not total height.
-   const heightFit=register||viewport.clientWidth<560?1:Math.max(0.1,(viewport.clientHeight-24)/height);
-   const scale=fitPreview?Math.min(1,widthFit,heightFit):1;
-   viewport.style.setProperty('--clearing-preview-scale',String(scale));
-  };
-  const schedule=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(measure);};
-  measure();
-  const observer=new ResizeObserver(schedule);
-  observer.observe(viewport);observer.observe(paper);
-  window.addEventListener('resize',schedule);
-  return ()=>{observer.disconnect();window.removeEventListener('resize',schedule);cancelAnimationFrame(frame);};
+  const viewport=viewportRef.current,slot=previewSlotRef.current,paper=paperRef.current;
+  if(!viewport||!slot||!paper)return;
+  return attachClearingPreviewFit(viewport,slot,paper,fitPreview,register);
  },[isPreviewOpen,preview?.id,register,fitPreview]);
  const [notice,setNotice]=useState('');
  const [showHistory,setShowHistory]=useState(false);
@@ -125,11 +112,13 @@ export const DebtClearingView:React.FC<{
     <button disabled={outputBusy} title="إغلاق" aria-label="إغلاق المعاينة" onClick={()=>{setPreview(undefined);setRegister(false);setFitPreview(true);}}><X size={18}/></button>
    </div>
    <div ref={viewportRef} className="clearing-preview-viewport">
+   <div ref={previewSlotRef} className="clearing-preview-slot">
    <div ref={paperRef} id="clearing-print-document" className="clearing-paper" data-pdf-document data-no-modal-expand>
     <PrintHeader showBorder={false}/>
     {preview?<><div dangerouslySetInnerHTML={{__html:renderClearingBody(preview,settings.currency,status(preview))}}/>
      <div className="clr-sign"><div>توقيع الطرف الأول<span className="clr-line"/></div><div>توقيع الطرف الثاني<span className="clr-line"/></div><div>الختم والتوقيع<span className="clr-line"/><div className="clr-stamp"><OfficialStamp size="4cm"/></div></div></div>
      <div className="clr-foot">تسوية محاسبية دون حركة نقدية أو بنكية.</div></>:<><h2 className="clr-section text-center">سجل المقاصة والتحويل بين الحسابات</h2><table><thead><tr>{head.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map(r=><tr key={r.id}>{cell(r).map((v,i)=><td key={i}>{v}</td>)}</tr>)}</tbody></table></>}
+   </div>
    </div>
    </div>
    </div>
