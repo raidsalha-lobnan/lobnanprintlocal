@@ -16,6 +16,7 @@ on:
       - 'tests/telegram-*.test.mjs'
       - 'api/**'
       - 'scripts/verify-telegram-offline-entry.mjs'
+      - 'scripts/verify-clearing-preview-stability.mjs'
       - 'package.json'
       - 'package-lock.json'
       - 'vite.config.ts'
@@ -67,5 +68,9 @@ jobs:
         env:
           CHROME_PATH: google-chrome
         run: node scripts/verify-statement-closing-fit.mjs
+      - name: Verify stable clearing preview and unscaled printing
+        env:
+          CHROME_PATH: google-chrome
+        run: node scripts/verify-clearing-preview-stability.mjs
       - name: Build shared Telegram report runtime from the same frontend
         run: node local-server/build-report-runtime.mjs

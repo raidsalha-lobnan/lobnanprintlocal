@@ -5,6 +5,7 @@ import {generateAccountStatement} from '../src/utils/statementGenerator';
 import {clearingLegAmounts} from '../src/utils/clearingDiscounts';
 import {businessClearings} from '../src/utils/businessDocumentProjection';
 import {renderClearingBody} from '../src/utils/clearingPrintDocument';
+import {clearingPdfFilename} from '../src/utils/clearingActions';
 const customer={id:'customer-a',name:'Customer',type:'customer',openingBalance:1500,balance:450} as Party;
 const supplier={id:'supplier-b',name:'Supplier',type:'supplier',openingBalance:-1600,balance:-580} as Party;
 const doc={id:'clr-1',clearingNumber:'CLR-00000001',date:'2026-12-27',createdAt:'2026-12-27T00:00:00Z',transferVersion:3,sourceType:'customer',sourceId:customer.id,targetType:'supplier',targetId:supplier.id,balanceSide:'debit',customerId:customer.id,customerName:customer.name,supplierId:supplier.id,supplierName:supplier.name,creditPartyType:'customer',debitPartyType:'supplier',amount:1000,sourceDiscount:50,targetDiscount:20,customerOldBalance:1500,customerNewBalance:450,supplierOldBalance:-1600,supplierNewBalance:-580,reason:'offset',notes:'',createdBy:'admin'} as DebtClearingRecord;
@@ -32,4 +33,28 @@ test('legacy records without discounts retain their two equal legs',()=>{
  assert.equal(clearingLegAmounts(legacy).debit,1000);
  assert.equal(clearingLegAmounts(legacy).credit,1000);
  assert.doesNotMatch(renderClearingBody(legacy,'ILS'),/الخصم المستقل|5299|4299/);
+});
+
+test('original and replacement clearing print exactly the same reference and filename, without exposing internal journal identifiers',()=>{
+ for(const clearingNumber of ['CLR-00000009','CLR-2026-009']){
+  const original={...doc,clearingNumber,journalEntryId:'entry-internal-original',journalEntryNumber:'JV-'+clearingNumber};
+  const firstEdit={...original,id:'internal-edit-1',replacesId:original.id,journalEntryId:'entry-internal-edit-1',journalEntryNumber:'JV-'+clearingNumber+'-EDIT-0016055b-8a8b-4975-88c3-2ae584dbc1c2'};
+  const secondEdit={...firstEdit,id:'internal-edit-2',replacesId:firstEdit.id,journalEntryId:'entry-internal-edit-2',journalEntryNumber:'JV-'+clearingNumber+'-EDIT-aaabbbcc-1111-2222-3333-444455556666'};
+  const html=renderClearingBody(original,'ILS');
+  for(const record of [original,firstEdit,secondEdit,{...secondEdit,journalEntryNumber:undefined}]){
+   assert.equal(renderClearingBody(record,'ILS'),html);
+   assert.equal(clearingPdfFilename(record),clearingPdfFilename(original));
+   const statement=generateAccountStatement({party:customer,invoices:[],debtClearings:[record]});
+   assert.equal(statement.rows.find(r=>r.type==='clearance')?.referenceNumber,clearingNumber);
+  }
+  assert.ok(html.includes(`<bdi>JV-${clearingNumber}</bdi>`));
+  assert.ok(html.includes(`<span dir="ltr">${clearingNumber}</span>`));
+  assert.doesNotMatch(html,/-EDIT-|-REV-|entry-internal|aaabbbcc/);
+  const reversal={...reversed,clearingNumber,journalEntryNumber:'JV-'+clearingNumber+'-REV-reversal-internal'};
+  const reversalHtml=renderClearingBody(reversal,'ILS','قيد عكسي');
+  assert.ok(reversalHtml.includes(`<bdi>JV-${clearingNumber}</bdi>`));
+  assert.doesNotMatch(reversalHtml,/-REV-|reversal-internal/);
+  assert.match(reversalHtml,/قيد عكسي/);
+  assert.match(firstEdit.journalEntryNumber,/-EDIT-/);
+ }
 });
