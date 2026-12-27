@@ -799,7 +799,8 @@ export interface BusinessSettings {
   printMargins?: import('../utils/printMargins').PrintMargins;
   reportPaperOrientation?: 'portrait' | 'landscape'; // الاتجاه العام لجميع مطبوعات A4 القابلة للتدوير
   reportPaperOrientationOverrides?: Record<string, 'portrait' | 'landscape'>; // حقل قديم لا يُستخدم في الطباعة
-  stampUrl?: string;          // ختم المنشأة (Base64 أو رابط)
+  stampUrl?: string;          // الختم العام للكشوفات والسندات
+  taxStampUrl?: string;       // ختم الفاتورة الضريبية فقط (Base64 أو رابط)
   signatureUrl?: string;      // توقيع المدير/المخول (Base64 أو رابط)
   addresses?: string[];       // قائمة عناوين وفروع المنشأة المتعددة
   phones?: string[];          // قائمة أرقام الهواتف والجوالات المتعددة

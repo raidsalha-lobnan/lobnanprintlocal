@@ -115,3 +115,7 @@
 /* Currency selection shares the compact invoice header; never squeeze the date input. */
 .tax-top-fields{grid-template-columns:minmax(60px,.75fr) minmax(145px,1.65fr) minmax(45px,.45fr) minmax(75px,1.2fr) minmax(65px,.65fr) minmax(49px,.5fr)}
 @media(max-width:950px){.tax-top-fields{grid-template-columns:minmax(65px,1fr) minmax(145px,2.2fr) minmax(45px,.7fr)}.tax-top-fields>label:nth-child(4){grid-column:auto}}
+
+/* Four archive actions wrap inside their column instead of clipping at narrow widths. */
+.tax-archive-table :is(th,td):last-child{white-space:normal;overflow:hidden}
+.tax-archive-table td:last-child button{white-space:nowrap;margin:1px 0}

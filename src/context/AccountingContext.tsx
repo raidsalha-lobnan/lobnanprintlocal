@@ -1476,7 +1476,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               setSettings(prev => {
                 const next = applyWorkspaceSettings(prev, savedSettings.value);
                 if (JSON.stringify(prev) === JSON.stringify(next)) return prev;
-                const imageKeys = ['headerImageUrl', 'logoUrl', 'stampUrl', 'signatureUrl'] as const;
+                const imageKeys = ['headerImageUrl', 'logoUrl', 'stampUrl', 'taxStampUrl', 'signatureUrl'] as const;
                 if (imageKeys.some(key => prev[key] && prev[key] !== next[key])) {
                   const backupKey = `${STORAGE_KEY}_settings_legacy_device_backup`;
                   try {
@@ -1485,6 +1485,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                         headerImageUrl: prev.headerImageUrl || '',
                         logoUrl: prev.logoUrl || '',
                         stampUrl: prev.stampUrl || '',
+                        taxStampUrl: prev.taxStampUrl || '',
                         signatureUrl: prev.signatureUrl || '',
                       }));
                     }

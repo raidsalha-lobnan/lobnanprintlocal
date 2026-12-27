@@ -654,7 +654,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
                   hint:'ترويسة عالية الدقة للمطبوعات'
                 },
                 {
-                  key:'stamp',title:'الختم الرسمي (4 سم)',value:stampUrl,
+                  key:'stamp',title:'الختم العام للكشوفات والسندات (4 سم)',value:stampUrl,
                   onUpload:handleStampUpload,
                   onRemove:() => {setStampUrl('');markPrintChanged();},
                   hint:'الختم المستخدم في الفواتير والسندات'

@@ -6,7 +6,7 @@ export const PUBLIC_WORKSPACE_SETTINGS = new Set([
   'appTitle','businessName','businessNameEn','name','activityType',
   'taxNumber','crNumber','showTaxNumberInPrints','showCrNumberInPrints',
   'phone','phones','email','address','addresses','description',
-  'logoUrl','headerImageUrl','stampUrl','signatureUrl','logoText',
+  'logoUrl','headerImageUrl','stampUrl','taxStampUrl','signatureUrl','logoText',
    'reportHeaderHeightMm','reportHeaderGapMm','reportPaperOrientation','printMargins',
   'invoiceFooter','invoiceFooterNote','currency','baseCurrencyCode',
   'vatRate','currencies','unitsOfMeasure','categories',

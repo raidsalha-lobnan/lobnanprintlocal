@@ -109,3 +109,13 @@ test('authenticated receipt verification requires exact fingerprint and matching
     {id:'a1b2c3d4-1111',fingerprint:'c'.repeat(64)},
   ]),[]);
 });
+
+test('tax stamp patch cannot overwrite general stamp; concurrent general/tax updates merge independently',()=>{
+ const state={...baseline,stampUrl:'general',taxStampUrl:'old-tax'};
+ const changed=applySettingsFieldPatch({...state,stampUrl:'new-general'},patch('taxStampUrl','old-tax','new-tax'),5,3);
+ assert.equal(changed.stampUrl,'new-general');assert.equal(changed.taxStampUrl,'new-tax');
+ assert.equal(changed.currency,state.currency);
+ assert.throws(()=>applySettingsFieldPatch(changed,patch('taxStampUrl','old-tax','other-tax'),6,3),/SETTINGS_FIELD_CONFLICT/);
+ const general=applySettingsFieldPatch(changed,patch('stampUrl','new-general','next-general'),7,6);
+ assert.equal(general.taxStampUrl,'new-tax');
+});

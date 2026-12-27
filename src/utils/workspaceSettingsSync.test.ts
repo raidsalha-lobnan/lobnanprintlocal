@@ -130,3 +130,15 @@ test('two installations converge on shared margins and do not retain device-spec
  assert.equal(reset.reportHeaderHeightMm,undefined);
  assert.equal(reset.reportHeaderGapMm,undefined);
 });
+
+test('tax-only stamp is synced independently and never inherits the general stamp',()=>{
+ const general='data:image/png;base64,GENERAL',tax='data:image/png;base64,TAX';
+ const legacy=applyWorkspaceSettings({...local,taxStampUrl:'stale'},{id:'global',stampUrl:general});
+ assert.equal(legacy.stampUrl,general);assert.equal(legacy.taxStampUrl,'');
+ const updated=mergeWorkspaceSettingsDraft({id:'global',stampUrl:general,currency:'ILS'},{taxStampUrl:tax});
+ assert.equal(updated.stampUrl,general);assert.equal(updated.taxStampUrl,tax);assert.equal(updated.currency,'ILS');
+ const device=applyWorkspaceSettings(local,updated);
+ assert.equal(device.taxStampUrl,tax);assert.equal(device.stampUrl,general);
+ const generalUpdate=mergeWorkspaceSettingsDraft(updated,{stampUrl:'new-general'});
+ assert.equal(generalUpdate.taxStampUrl,tax);
+});

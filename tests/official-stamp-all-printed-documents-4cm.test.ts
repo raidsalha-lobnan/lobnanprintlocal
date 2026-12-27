@@ -63,7 +63,7 @@ test('2-up tax invoice stamp renders as 40mm within physical A5 copies',()=>{
  }
  const view=src('src/components/TaxInvoicePrintView.tsx');
  assert.match(view,/const maxSize=taxStampTemplateSize\(\)/);
- assert.match(view,/الختم الرسمي — 4 سم/);
+ assert.match(view,/ختم الفاتورة الضريبية — 4 سم/);
  assert.match(view,/ctx\.drawImage\(stampImage,-sw\/2,-sh\/2,sw,sh\)/);
 });
 
