@@ -210,5 +210,36 @@ test('Telegram employee credit and named customer expense commit and replay agai
   assert.equal((await get('treasuries',cash.id)).balance,87);
   assert.equal((await snapshot()).filter(r=>r.entity==='vouchers').length,2);
   assert.equal((await get('inventory',stock.id)).stockQuantity,20);
+  // Activate a second existing stock partition, then exercise the version-2
+  // Mini API with native USD and a real ILS settlement in the same workspace.
+  await seed('warehouses','wh2',{id:'wh2',name:'second',status:'active',branchId:'b1'});
+  await seed('settings','global',{currencies:[{code:'USD',name:'Dollar',symbol:'$',rateAgainstBase:4}],vatRate:0});
+  const currentStock=await get('inventory',stock.id);
+  await pool.query("UPDATE sync_records SET value=$4 WHERE workspace=$1 AND entity=$2 AND record_id=$3",[w,'inventory',stock.id,{...currentStock,warehouseStock:{wh:12,wh2:8},warehouseStocks:{main:12,second:8}}]);
+  const fxPost=async(kind,party,type,price,cashAmount,quantity=1)=>{
+   const draft=crypto.randomUUID(),body={documentType:kind,date,customerId:party.id,counterpartyKind:type,financialContract:2,currency:'USD',exchangeRate:4,cashCurrency:'USD',cashExchangeRate:4,bankCurrency:'ILS',bankExchangeRate:1,warehouseId:'wh2',cashPaidAmount:cashAmount,bankPaidAmount:0,expenseAccountCode:'5202',expenseCategory:'maintenance',items:[{itemId:stock.id,quantity,unitPrice:price,hasDimensions:false}]};
+   const first=await mini.queuedCommit('signed',draft,'invoice',body,'123:admin');
+   const before=await snapshot(),again=await mini.queuedCommit('signed',draft,'invoice',body,'123:admin');
+   assert.equal(again.alreadyPosted,true);assert.equal(again.invoiceId,first.invoiceId);assert.deepEqual(await snapshot(),before);
+   return first;
+  };
+  const fxSale=await fxPost('sale',customer,'customer',10,3);
+  assert.equal((await get('invoices',fxSale.invoiceId)).basePaidAmount,12);
+  assert.equal((await get('treasuries',cash.id)).currencyBalances.USD,3);
+  assert.deepEqual((await get('inventory',stock.id)).warehouseStock,{wh:12,wh2:7});
+  assert.equal((await get('parties',customer.id)).balance,88);
+  const fxPurchase=await fxPost('purchase',emp,'employee',5,1,2);
+  assert.equal((await get('purchases',fxPurchase.invoiceId)).baseTotalAmount,40);
+  assert.equal((await get('treasuries',cash.id)).currencyBalances.USD,2);
+  assert.deepEqual((await get('inventory',stock.id)).warehouseStock,{wh:12,wh2:9});
+  assert.equal((await get('accounts','a1104')).balance,-23);
+  const voucherDraft=crypto.randomUUID(),vbody={type:'receipt',partyId:customer.id,date,amount:2,discount:1,method:'cash',financialContract:2,currency:'USD',exchangeRate:4};
+  const v=await mini.queuedCommit('signed',voucherDraft,'voucher',vbody,'123:admin');
+  assert.equal((await get('vouchers',v.voucherId)).baseAmount,8);
+  assert.equal((await get('treasuries',cash.id)).currencyBalances.USD,4);
+  assert.equal((await get('parties',customer.id)).balance,76);
+  const snap=await snapshot();
+  assert.equal((await mini.queuedCommit('signed',voucherDraft,'voucher',vbody,'123:admin')).alreadyPosted,true);
+  assert.deepEqual(await snapshot(),snap);
  }finally{await pool.query('DELETE FROM sync_workspaces WHERE id=$1',[w]).catch(()=>{});await pool.end();}
 });

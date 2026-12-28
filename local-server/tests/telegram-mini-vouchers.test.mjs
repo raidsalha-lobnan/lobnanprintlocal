@@ -66,3 +66,13 @@ test('customer payment accepts exact subcustomer, unsupported receipt types fail
 });
 
 test('supplier voucher allows settlement discount, other payment parties cannot claim it',()=>{assert.equal(normalizeMiniVoucher({...body,type:'payment',partyType:'supplier'}).discount,10);assert.throws(()=>normalizeMiniVoucher({...body,type:'payment',partyType:'employee'}),/MINI_VOUCHER_DISCOUNT_SUPPLIER_ONLY/);});
+
+test('v2 voucher validates currency/rate without changing legacy request shape',()=>{
+ const b={type:'receipt',partyId:'cust-2',date:'2026-11-14',amount:20,discount:5,method:'cash'};
+ const legacy=normalizeMiniVoucher(b);
+ assert.equal(legacy.financialContract,undefined);
+ const foreign=normalizeMiniVoucher({...b,financialContract:2,currency:'USD',exchangeRate:3.5});
+ assert.equal(foreign.currency,'USD');assert.equal(foreign.exchangeRate,3.5);
+ assert.throws(()=>normalizeMiniVoucher({...b,financialContract:2,currency:'ILS',exchangeRate:3.5}),/CURRENCY_RATE_INVALID/);
+ assert.throws(()=>normalizeMiniVoucher({...b,financialContract:2,currency:'USD',exchangeRate:0}),/CURRENCY_RATE_INVALID/);
+});

@@ -91,3 +91,21 @@ test('rejected forged receipts, wrong payment amount, account edits, or extra vo
   ...ledgerChange,value:{...ledgerChange.value,balance:ledgerChange.value.balance+100}
  },ledger.find(r=>r.record_id===ledgerChange.id).value),/MINI_RECEIPT_LEDGER_BALANCE_MISMATCH/);
 });
+
+test('USD invoice with USD cash and ILS wallet posts exact native and base amounts',()=>{
+ const {posting}=buildNewAtomicPosSale({invoiceId:invId,commandId:draft,createdAt:date+'T14:00:00Z',
+  items:[{item:stocks[0].value,quantity:1,unitPrice:10}],customerId:parties[0].id,customerName:'Client',paymentMethod:'bank_transfer',
+  options:{date,currency:'USD',currencySymbol:'$',exchangeRate:4,cashPaidAmount:2,bankPaidAmount:12,paidAmount:5,cashCurrency:'USD',cashExchangeRate:4,bankCurrency:'ILS',bankExchangeRate:1,cashTreasuryCode:'CASH-1101',bankTreasuryCode:'CASH-1106'},vatRate:0,inventory:stocks,parties});
+ posting.invoice.value.financialContract=2;
+ const settlement=miniSaleReceiptChanges({invoice:posting.invoice.value,postings:posting,draftId:draft,treasuryRows:[cash,bank],accountRows:ledger});
+ const versions=new Map([...stocks,...parties,cash,bank,...ledger].map(r=>[r.record_id||r.id,r.version]));
+ const changes=[posting.invoice,...posting.journals,...posting.stockMovements,...posting.partyChanges,...posting.inventoryChanges,...settlement].map(c=>({...c,expectedVersion:versions.get(c.id)||0}));
+ const command={id:draft,workspaceId:'lobnan_main',atomicInvoiceId:invId,miniSaleSettlement:true,changes};
+ assert.equal(validateAtomicInvoicePosting(command),true);
+ const updated=settlement.find(c=>c.entity==='treasuries'&&c.id===cash.record_id);
+ assert.deepEqual(updated.value.currencyBalances,{ILS:100,USD:2});
+ assert.equal(updated.value.balance,108);assert.equal(posting.invoice.value.basePaidAmount,20);
+ assert.equal(authoritativeMiniSaleSettlementEffect(command,updated,cash.value),true);
+ const forged=structuredClone(updated);forged.value.currencyBalances.ILS++;
+ assert.throws(()=>authoritativeMiniSaleSettlementEffect(command,forged,cash.value),/TREASURY_BALANCE_MISMATCH/);
+});

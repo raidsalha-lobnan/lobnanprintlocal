@@ -1,3 +1,5 @@
+import {miniFinancialOptions,miniMoney,miniCurrencies,verifyMiniCurrencies,selectMiniWarehouse} from './telegram-mini-financial-options.mjs';
+import {planInitialSaleWarehouseStock} from './multi-warehouse-initial-sale.mjs';
 import {salesFrequency,salesDateWindow,catalogCategoryRanks} from './inventory-sales-frequency.mjs';
 import {peekExpenseNumber} from './expense-numbering.mjs';
 import {miniRevisionCapabilities} from './telegram-mini-revisions.mjs';
@@ -82,9 +84,11 @@ export function normalizeMiniSaleBody(body){
  });
  const paidAmount=body.paidAmount===null||body.paidAmount===''||body.paidAmount===undefined
   ?null:number(Number(body.paidAmount),'PAID',0,1e9);
+ const financial=miniFinancialOptions(body);
  const split=body.cashPaidAmount!==undefined||body.bankPaidAmount!==undefined;
  const cashPaidAmount=split?number(Number(body.cashPaidAmount||0),'CASH_PAID',0,1e9):0;
  const bankPaidAmount=split?number(Number(body.bankPaidAmount||0),'BANK_PAID',0,1e9):0;
+ if(financial.financialContract===2&&(!split||[cashPaidAmount,bankPaidAmount].some(n=>Math.abs(n-miniMoney(n))>1e-7)))fail('MINI_FINANCIAL_TENDER_INVALID');
  const cashTreasuryCode=body.cashTreasuryCode||'';
  const bankTreasuryCode=body.bankTreasuryCode||'';
  if(split&&bankPaidAmount>0&&!/^CASH-\d{4,}$/.test(bankTreasuryCode))
@@ -95,7 +99,7 @@ export function normalizeMiniSaleBody(body){
   customerId:uid(body.customerId)?body.customerId:'',
   date,documentType,items:normalizedItems,
   paymentMethod:split?(bankPaidAmount>0?'bank_transfer':cashPaidAmount>0?'cash':'credit'):paymentMethod,
-  paidAmount:split?Math.round((cashPaidAmount+bankPaidAmount)*100)/100:paidAmount,
+  paidAmount:financial.financialContract===2?miniMoney((miniMoney(cashPaidAmount*financial.cashExchangeRate)+miniMoney(bankPaidAmount*financial.bankExchangeRate))/financial.exchangeRate):split?Math.round((cashPaidAmount+bankPaidAmount)*100)/100:paidAmount,
   cashPaidAmount,bankPaidAmount,cashTreasuryCode,bankTreasuryCode,hasPaymentSplit:split,
   overallDiscount:number(Number(body.overallDiscount||0),'DISCOUNT',0,1e9),
   notes:text(body.notes,1200),
@@ -108,7 +112,8 @@ export function normalizeMiniSaleBody(body){
    ?body.counterpartyKind:(['sale','print'].includes(documentType)?'customer':'supplier'),
   supplierInvoiceNumber:text(body.supplierInvoiceNumber,100),
   expenseCategory:Object.hasOwn(MINI_EXPENSE_CATEGORIES,body.expenseCategory)?body.expenseCategory:'other',
-  expenseAccountCode:uid(body.expenseAccountCode)?body.expenseAccountCode:''
+  expenseAccountCode:uid(body.expenseAccountCode)?body.expenseAccountCode:'',
+  ...financial
  };
 }
 
@@ -274,16 +279,16 @@ export class TelegramMiniPos {
   const treasuries=rows.rows.filter(r=>r.entity==='treasuries'&&
     r.value?.status==='active'&&auth.access.canRead('treasuries',r.value,r.record_id))
    .map(r=>({id:r.record_id,name:r.value.name,accountCode:r.value.accountCode,
-    type:r.value.type,status:r.value.status,isDefault:r.value.isDefault}));
+    type:r.value.type,status:r.value.status,isDefault:r.value.isDefault,currency:r.value.currency||'ILS'}));
   const warehouses=rows.rows.filter(r=>r.entity==='warehouses'&&
-    r.value&&r.value._deleted!==true&&auth.access.canRead('warehouses',r.value,r.record_id))
-   .map(r=>({id:r.record_id,name:r.value.name||'الرئيسي'}));
+    r.value&&r.value._deleted!==true&&(!r.value.status||r.value.status==='active')&&auth.access.canRead('warehouses',r.value,r.record_id))
+   .map(r=>({id:r.record_id,name:r.value.name||'الرئيسي',branchId:r.value.branchId}));
   const settings=rows.rows.find(r=>r.entity==='settings'&&['global','workspace-settings'].includes(r.record_id))?.value||{};
 
   return {ok:true,linked:true,linkExpires:false,appUserId:auth.user.id,telegramUserId:auth.telegramUserId,displayName:auth.user.name||auth.name,
-   parties,subCustomers,suppliers,employees,expenseAccounts,treasuries,warehouses,
+   parties,subCustomers,suppliers,employees,expenseAccounts,treasuries,warehouses,currencies:miniCurrencies(settings),
    revisionKinds:miniRevisionCapabilities(auth.access),
-   canPurchases:auth.access.can('view_inventory')&&auth.access.can('view_accounting')&&auth.access.can('add')&&warehouses.length===1,
+   canPurchases:auth.access.can('view_inventory')&&auth.access.can('view_accounting')&&auth.access.can('add')&&warehouses.length>0,
    canSalesReturns:auth.access.can('view_invoices')&&auth.access.can('view_inventory')&&auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('edit'),
    canPurchaseReturns:auth.access.can('view_inventory')&&auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('edit'),
    canExpenses:auth.access.can('view_accounting')&&auth.access.can('add'),
@@ -461,7 +466,7 @@ export class TelegramMiniPos {
     if(!prev.rows.length)fail('MINI_POS_POSTED_RECEIPT_MISSING',503);
     const invoice=prev.rows[0].value;
     return {ok:true,alreadyPosted:true,invoiceNumber:invoice.invoiceNumber,
-     invoiceId,totalAmount:invoice.totalAmount,customerName:invoice.customerName};
+     invoiceId,totalAmount:invoice.totalAmount,customerName:invoice.customerName,...(invoice.financialContract===2?{currency:invoice.currency}:{})};
    }
    let body=normalizeMiniSaleBody(draft.body);
    // Serialize sales before reading account and treasury versions. The same
@@ -477,8 +482,10 @@ export class TelegramMiniPos {
    const accounts=await client.query("SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='accounts'",[this.workspace]);
    body=resolveMiniCashBox(body,treasuries.rows,auth.access);
    const warehouses=await client.query("SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='warehouses'",[this.workspace]);
-   if(warehouses.rows.length!==1)fail('MINI_POS_SINGLE_WAREHOUSE_REQUIRED',409);
-   const warehouseName=text(warehouses.rows[0].value?.name,120);
+   const selectedWarehouse=selectMiniWarehouse(body,warehouses.rows,auth);
+   const warehouseName=text(selectedWarehouse.value?.name,120);
+   const currencies=verifyMiniCurrencies(body,settings.rows[0]?.value,treasuries.rows);
+   const directory=warehouses.rows.map(r=>({...r.value,id:r.record_id}));
    if(!warehouseName)fail('MINI_POS_WAREHOUSE_NAME_MISSING',409);
    if(stock.rows.length!==ids.length)fail('MINI_POS_ITEM_NOT_FOUND',409);
    const recipeTime=new Date().toISOString();
@@ -514,8 +521,9 @@ export class TelegramMiniPos {
    }
    const options={
     userId:auth.user.id,userName:auth.user.name||auth.user.username||'Telegram',
-    branchId:auth.user.allowedBranchIds?.find(x=>x!=='*')||auth.user.branchId||undefined,
-    currency:'ILS',currencySymbol:'₪',exchangeRate:1,
+    branchId:selectedWarehouse.value.branchId||auth.user.allowedBranchIds?.find(x=>x!=='*')||auth.user.branchId||undefined,
+    currency:body.currency||'ILS',currencySymbol:currencies.find(c=>c.code===(body.currency||'ILS'))?.symbol||'₪',exchangeRate:body.exchangeRate||1,
+    ...(body.financialContract===2?{cashCurrency:body.cashCurrency,cashExchangeRate:body.cashExchangeRate,bankCurrency:body.bankCurrency,bankExchangeRate:body.bankExchangeRate}:{}),
     date:body.date||new Date(draft.created_at).toISOString().slice(0,10),
     warehouse:warehouseName,
     overallDiscount:body.overallDiscount,
@@ -563,6 +571,18 @@ export class TelegramMiniPos {
     vatRate:Number(settings.rows[0]?.value?.vatRate||0),
     inventory,parties:partyViews
    });
+   if(body.financialContract===2){
+    Object.assign(posting.invoice.value,{warehouseId:selectedWarehouse.record_id,warehouseName,financialContract:2});
+    for(const move of posting.stockMovements){
+     const m=move.value;
+     Object.assign(m,{warehouseId:selectedWarehouse.record_id,warehouseName});
+     if(directory.length>1){
+      const plan=planInitialSaleWarehouseStock(posting.invoice.value,directory,byId.get(m.itemId).value,m.quantity);
+      Object.assign(m,{warehouseBalanceBefore:plan.warehouseBalanceBefore,warehouseBalanceAfter:plan.warehouseBalanceAfter});
+      Object.assign(posting.inventoryChanges.find(c=>c.id===m.itemId).value,{warehouseStock:plan.warehouseStock,warehouseStocks:plan.warehouseStocks});
+     }
+    }
+   }
    if(type==='supplier'&&body.customerId===CASH_SUPPLIER_ID&&Number(posting.invoice.value.remainingAmount||0)>0)
     fail('CASH_SUPPLIER_REQUIRES_FULL_PAYMENT',409);
    const versionMap=new Map([...stock.rows,...parties.rows,...treasuries.rows,...accounts.rows]
@@ -573,7 +593,7 @@ export class TelegramMiniPos {
    const ledgerJournals=mapMiniTreasuryJournalAccounts(posting.journals,body);
    const settlement=miniSaleReceiptChanges({
     invoice:posting.invoice.value,postings:{...posting,journals:ledgerJournals},
-    draftId,treasuryRows:treasuries.rows,accountRows:accounts.rows,
+    draftId,treasuryRows:treasuries.rows,accountRows:accounts.rows,currencies,
     createdAt:new Date(draft.created_at).toISOString()
    });
    const changes=[posting.invoice,...ledgerJournals,...posting.stockMovements,
@@ -595,7 +615,7 @@ export class TelegramMiniPos {
     [this.workspace,draftId,invoiceId]);
    if(updated.rowCount!==1)fail('MINI_POS_COMMIT_CHECKPOINT_FAILED',503);
    return {ok:true,invoiceNumber:invoice.invoiceNumber,invoiceId,
-    totalAmount:invoice.totalAmount,customerName:invoice.customerName};
+    totalAmount:invoice.totalAmount,customerName:invoice.customerName,...(invoice.financialContract===2?{currency:invoice.currency}:{})};
   });
  }
  // Purchase and expense invoices are separate authoritative business entities.
@@ -614,7 +634,7 @@ export class TelegramMiniPos {
    if(!doc)fail('MINI_FINANCIAL_POSTED_RECEIPT_NOT_FOUND',503);
    return {ok:true,alreadyPosted:true,documentType:type,
     invoiceNumber:doc.invoiceNumber,invoiceId:id,
-    customerName:doc.supplierName||doc.beneficiary,totalAmount:doc.totalAmount};
+    customerName:doc.supplierName||doc.beneficiary,totalAmount:doc.totalAmount,...(body.financialContract===2?{currency:doc.currency}:{})};
   }
   if(!auth.access.can('add')||!auth.access.can('view_accounting')||
     (type==='purchase'&&!auth.access.can('view_inventory')))
@@ -677,18 +697,13 @@ export class TelegramMiniPos {
     fail('MINI_FINANCIAL_TREASURY_NOT_AUTHORIZED',403);
   }
   const warehouses=rows.filter(r=>r.entity==='warehouses');
-  if(type==='purchase'&&warehouses.length!==1)
-   fail('MINI_PURCHASE_SINGLE_WAREHOUSE_REQUIRED',409);
-  const selectedWarehouse=warehouses[0];
-  if(selectedWarehouse&&type==='purchase'&&
-    !auth.access.canRead('warehouses',selectedWarehouse.value,selectedWarehouse.record_id))
-   fail('MINI_PURCHASE_WAREHOUSE_NOT_AUTHORIZED',403);
-  const settings=rows.find(r=>r.entity==='settings'&&r.record_id==='global')?.
-    value||rows.find(r=>r.entity==='settings')?.value||{};
+  const selectedWarehouse=type==='purchase'?selectMiniWarehouse(body,warehouses,auth):null;
+  const settings=rows.find(r=>r.entity==='settings'&&r.record_id==='global')?.value||rows.find(r=>r.entity==='settings')?.value||{};
+  const currencies=verifyMiniCurrencies(body,settings,treasuryRows);
   const vatRate=Number(settings.vatRate||0);
   const documentNumber=type==='purchase'?await peekPurchaseNumber(client,this.workspace):await peekExpenseNumber(client,this.workspace);
   const actor={id:auth.user.id,name:auth.user.name||auth.name,
-   branchId:auth.user.allowedBranchIds?.find(x=>x!=='*')||auth.user.branchId};
+   branchId:selectedWarehouse?.value?.branchId||auth.user.allowedBranchIds?.find(x=>x!=='*')||auth.user.branchId};
   const output=miniFinancialChanges({
    workspace:this.workspace,body,draftId,
    createdAt:new Date(draft.created_at).toISOString(),
@@ -696,7 +711,7 @@ export class TelegramMiniPos {
    stockRows:inventoryRows,accountRows,treasuryRows,
    warehouseId:selectedWarehouse?.record_id,
    warehouseName:selectedWarehouse?.value?.name||'الرئيسي',
-   vatRate,actor
+   vatRate,actor,currencies,warehouses:warehouses.map(r=>({...r.value,id:r.record_id,status:r.value.status||'active'}))
   });
   await authorizeCommand(this.pool,this.workspace,auth.access,output.command);
   const receipt=await this.syncService.pushInTx(
@@ -709,7 +724,7 @@ export class TelegramMiniPos {
    [this.workspace,draftId,id]);
   if(updated.rowCount!==1)fail('MINI_FINANCIAL_CHECKPOINT_FAILED',503);
   return {ok:true,documentType:type,invoiceNumber:documentNumber,invoiceId:id,
-   customerName:output.partyName,totalAmount:output.amount.totalAmount};
+   customerName:output.partyName,totalAmount:output.amount.totalAmount,...(body.financialContract===2?{currency:body.currency}:{})};
  }
  // Print orders use the program's nonfinancial printOrders record. No sales
  // invoice, inventory movement, receipt, voucher or journal is ever generated.
