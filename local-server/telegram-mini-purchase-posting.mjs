@@ -1,3 +1,5 @@
+import {TRANSFER_ACCOUNTS} from './account-transfer-plan.mjs';
+import {CASH_SUPPLIER_ID} from './cash-supplier.mjs';
 import {nativeBalances} from './treasury-currency-book.compiled.mjs';
 // Server-only Telegram mini purchase/expense posting. All values are computed
 // from authoritative SQL records and become one atomic sync command.
@@ -83,8 +85,15 @@ export function miniFinancialChanges(input){
  if(!counterparty)fail('MINI_FINANCIAL_COUNTERPARTY_MISSING');
  const counterpartyName=counterparty.name;
  const paidMinor=cents(amount.paidAmount),remainingMinor=cents(amount.remainingAmount);
- if(body.counterpartyKind!=='supplier'&&remainingMinor>0)
-  fail('MINI_NON_SUPPLIER_PURCHASE_EXPENSE_CREDIT_NOT_SUPPORTED');
+ const kind=body.counterpartyKind;
+ if(!['supplier','customer','employee'].includes(kind)||
+    (kind==='employee'?employeeRow?.record_id!==body.customerId:supplierRow?.record_id!==body.customerId||![kind,'both'].includes(supplierRow?.value?.type)))
+  fail('MINI_FINANCIAL_COUNTERPARTY_MISSING');
+ if(kind==='supplier'&&body.customerId===CASH_SUPPLIER_ID&&remainingMinor>0)
+  fail('CASH_SUPPLIER_REQUIRES_FULL_PAYMENT');
+ if(kind==='customer'&&(counterparty.code==='CUST-0001'||['pt-cust-1','cust-0001','c-0001','1'].includes(body.customerId.toLowerCase())))
+  fail('MINI_FINANCIAL_CASH_CUSTOMER_INVALID');
+ const counterpartyLedger=TRANSFER_ACCOUNTS[kind].code;
  const accountByCode=new Map(accountRows.map(row=>[row.value?.code,row]));
  const expAccount=type==='expense'?accountByCode.get(body.expenseAccountCode):null;
  if(type==='expense'&&(!expAccount||!['expense'].includes(expAccount.value.type)||
@@ -113,7 +122,7 @@ export function miniFinancialChanges(input){
  const value={
   id,source:'telegram-mini',
   counterpartyType:body.counterpartyKind,
-  counterpartyId:body.customerId,
+  counterpartyId:body.customerId,counterpartyName,
   ...(employeeRow?{employeeId:employeeRow.record_id}:{}),
   date:body.date||createdAt.slice(0,10),
   notes:body.notes,items:amount.items,overallDiscountAmount:amount.overallDiscount,
@@ -175,12 +184,16 @@ export function miniFinancialChanges(input){
  if(tax>0)push('2103',tax,0,'ضريبة مدخلات');
  for(const leg of legs)push(leg.kind==='cash'?'1101':'1102',0,cents(leg.amount),
   leg.kind==='cash'?'سداد نقدي':'سداد بنكي أو محفظة');
- if(remainingMinor>0)push('2101',0,remainingMinor,'ذمم دائنة');
+ if(remainingMinor>0){
+  push(counterpartyLedger,0,remainingMinor,'تسوية ذمة الطرف — '+counterpartyName);
+  Object.assign(journal.at(-1),{counterpartyType:kind,counterpartyId:body.customerId});
+ }
  const jvalue={id:journalId,
   entryNumber:'JE-'+documentNumber,date:value.date,
   description:(type==='purchase'?'فاتورة شراء ':'فاتورة مصروف ')+documentNumber+
    ' — '+counterpartyName,
-  referenceType:type==='purchase'?'purchase':'expense',referenceId:id,lines:journal,createdAt};
+  referenceType:type==='purchase'?'purchase':'expense',referenceId:id,lines:journal,createdAt,
+  ...(type==='expense'?{miniExpenseCounterpartyVersion:1}:{})};
  validateJournal(jvalue);
  accountingChanges.push({entity:'journalEntries',id:journalId,expectedVersion:0,value:jvalue});
  if(type==='purchase'){
@@ -208,14 +221,14 @@ export function miniFinancialChanges(input){
      type:'in_purchase',quantity:qty.quantity,balanceBefore:oldStock,
      balanceAfter:newStock,date:value.date,time:createdAt.slice(11,16),
      unitPrice:unitCost,totalValue:qty.cost,
-     referenceType:'purchase',referenceNumber:documentNumber,
+     referenceType:'purchase',referenceNumber:documentNumber,referenceId:id,sourcePurchaseId:id,
      warehouseId,warehouseName,performedBy:actor.name||'Telegram'}
    });
   }
  }
- if(remainingMinor>0&&supplierRow&&body.counterpartyKind==='supplier'){
+ if(remainingMinor>0&&supplierRow&&kind!=='employee'){
   const old=Number(supplierRow.value.balance||0);
-  if(!Number.isFinite(old))fail('MINI_FINANCIAL_SUPPLIER_BALANCE_INVALID');
+  if(!Number.isFinite(old))fail('MINI_FINANCIAL_PARTY_BALANCE_INVALID');
   accountingChanges.push({entity:'parties',id:supplierRow.record_id,
    expectedVersion:Number(supplierRow.version),
    value:{...supplierRow.value,balance:money(cents(Math.abs(old))*(old<0?-1:1)-remainingMinor)}});
@@ -232,22 +245,24 @@ export function miniFinancialChanges(input){
   const balance=money(cents(Math.abs(base))*(base<0?-1:1)-paid);
   const currencyBalance=money(cents(Math.abs(original))*(original<0?-1:1)-paid);
   const txId='tx-mini-'+draftId+'-'+leg.kind;
+  const voucherId='vch-mini-'+draftId+'-'+leg.kind;
+  const voucherNumber='PAY-'+documentNumber+'-'+leg.kind.toUpperCase();
   const tx={id:txId,treasuryId:t.id,treasuryName:t.name,date:value.date,
    type:'withdrawal',amount:leg.amount,currency:'ILS',currencySymbol:'₪',
    exchangeRate:1,baseCurrency:'ILS',baseAmount:-leg.amount,
    balanceAfter:balance,balanceAfterCurrency:currencyBalance,
    partyName:counterpartyName,description:documentNumber+' — '+(body.paymentNotes||'سداد'),
-   referenceType:type,referenceId:id};
+   referenceType:type,referenceId:type==='expense'?voucherId:id,voucherNumber};
   accountingChanges.push({entity:'treasuries',id:row.record_id,
    expectedVersion:Number(row.version),
    value:{...t,balance,currencyBalances:{...balances,ILS:currencyBalance},
     transactions:[tx,...(Array.isArray(t.transactions)?t.transactions:[])]}});
-  const voucherId='vch-mini-'+draftId+'-'+leg.kind;
   accountingChanges.push({entity:'vouchers',id:voucherId,expectedVersion:0,value:{
-   id:voucherId,voucherNumber:'PAY-'+documentNumber+'-'+leg.kind.toUpperCase(),
+   id:voucherId,voucherNumber,
    type:'payment',date:value.date,partyId:employeeRow?.record_id||supplierRow.record_id,
-   partyName:counterpartyName,amount:leg.amount,paymentMethod:leg.kind==='cash'?'cash':'bank_transfer',
-   accountCode:type==='purchase'?'1301':expAccount.value.code,
+   partyName:counterpartyName,partyType:kind,...(employeeRow?{employeeId:employeeRow.record_id}:{}),amount:leg.amount,paymentMethod:leg.kind==='cash'?'cash':'bank_transfer',
+   accountCode:type==='purchase'?counterpartyLedger:expAccount.value.code,
+   ...(type==='expense'?{expensePaymentOrigin:'initial'}:{}),
    treasuryAccountCode:leg.code,currency:'ILS',
    currencySymbol:'₪',baseAmount:leg.amount,relatedDocType:type,
    relatedDocId:id,description:documentNumber+' — '+(body.paymentNotes||'سداد')

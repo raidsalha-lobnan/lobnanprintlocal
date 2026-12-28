@@ -1,3 +1,4 @@
+import {isMiniExpenseCounterpartyJournal} from './statementGenerator';
 import {reportMoney} from './reportNumbers';
 import {directoryStatementIndex} from './statementIndex';
 import {isCashSupplier} from './cashSupplier';
@@ -71,7 +72,7 @@ export type EmployeeLedgerSource={
 export type EmployeePeriodRow={entity:Employee;opening:number;entitlements:number;advances:number;deductions:number;payments:number;movement:number;closing:number;documentCount:number};
 export function employeePeriodRows(source:EmployeeLedgerSource,filter:DirectoryDateFilter,search='',status='all'):EmployeePeriodRow[]{
  const bounds=directoryBounds(filter),q=search.trim().toLowerCase();
- const manualEntries=source.journalEntries.filter(e=>e.referenceType==='manual');
+ const manualEntries=source.journalEntries.filter(e=>e.referenceType==='manual'||isMiniExpenseCounterpartyJournal(e));
  return source.employees.filter(e=>(status==='all'||e.status===status)&&
   (!q||[e.code,e.name,e.jobTitle,e.phone,e.nationalId].some(v=>String(v||'').toLowerCase().includes(q))))
   .sort(sortBySerial).map(entity=>{

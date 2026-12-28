@@ -496,10 +496,10 @@ const formBody=()=>{
  if(state.kind!=='print'&&(!Number.isFinite(cash)||!Number.isFinite(bank)||cash<0||bank<0))throw Error('أدخل مبالغ سداد صحيحة');
  if(state.kind!=='print'&&paid>total+.005)throw Error('المدفوع لا يمكن أن يتجاوز الإجمالي');
  if(state.kind!=='print'&&bank>0&&!el('bankTreasury').value)throw Error('اختر حساب البنك');
- if(state.kind==='sale'&&state.partyType==='employee'&&paid<total-.005)
-  throw Error('البيع على الموظف يتطلب السداد الكامل حتى لا تتكوّن ذمة غير مرتبطة.');
- if(['purchase','expense'].includes(state.kind)&&state.partyType!=='supplier'&&paid<total-.005)
-  throw Error('الشراء أو المصروف على عميل/موظف يتطلب السداد الكامل؛ اختر موردًا لتسجيل ذمة آجلة.');
+ if(state.kind!=='print'&&state.partyType==='supplier'&&person.id==='pt-cash-supplier'&&paid<total-.005)
+  throw Error('المورد النقدي العام يتطلب سداد كامل الفاتورة. اختر المورد الفعلي أو المورد الفرعي لتسجيل المديونية.');
+ if(['purchase','expense'].includes(state.kind)&&state.partyType==='customer'&&(person.code==='CUST-0001'||['pt-cust-1','cust-0001','c-0001','1'].includes(person.id.toLowerCase())))
+  throw Error('اختر حساب عميل فعليًا وليس حساب الكاشير النقدي العام.');
  if(state.kind==='expense'&&!el('expenseAccount').value)
   throw Error('اختر حساب المصروف المعتمد.');
  const subChoice=state.subOpen&&state.partyType==='customer'&&['sale','print'].includes(state.kind)?el('subCustomer').value:'';
@@ -1254,11 +1254,11 @@ el('vSave').onclick=vSave;el('vNew').onclick=()=>{if(vBusy)return;el('vSave').te
 el('vClose').onclick=()=>miniGoHome();
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.vparty'))el('vMatches').classList.add('hidden');});
 let cId='',cPending=null,cBusy=false;
-const cFields=['cSourceType','cSourceQuery','cSource','cSourceSub','cTargetType','cTargetQuery','cTarget','cTargetSub','cSide','cSwap','cAmount','cDate','cReason','cNotes'];
+const cFields=['cSourceType','cSourceQuery','cSource','cSourceSub','cTargetType','cTargetQuery','cTarget','cTargetSub','cSide','cSwap','cAmount','cSourceDiscount','cTargetDiscount','cDate','cReason','cNotes'];
 function cList(kind){return kind==='customer'?vData?.parties||[]:kind==='supplier'?vData?.suppliers||[]:vData?.employees||[];}
 function cOptions(side,selected='',sub=''){
  const type=el('c'+side+'Type').value,query=el('c'+side+'Query').value.trim().toLowerCase(),list=cList(type);
- const matches=list.filter(p=>p.code!=='CUST-0001'&&(!query||String(p.name).toLowerCase().includes(query)||String(p.code).toLowerCase().includes(query)||p.id===selected));
+ const matches=list.filter(p=>p.code!=='CUST-0001'&&p.id!=='pt-cash-supplier'&&(!query||String(p.name).toLowerCase().includes(query)||String(p.code).toLowerCase().includes(query)||p.id===selected));
  el('c'+side).replaceChildren(new Option('اختر الحساب',''),...matches.map(p=>new Option(p.name+' — '+p.code,p.id)));
  if(matches.some(p=>p.id===selected))el('c'+side).value=selected;
  cSubs(side,sub);
@@ -1274,7 +1274,9 @@ function cEndpoint(side){const type=el('c'+side+'Type').value,id=el('c'+side).va
 function cSummary(){
  const a=cEndpoint('Source'),b=cEndpoint('Target'),credit=el('cSide').value==='credit',amount=Number(el('cAmount').value)||0;
  const describe=p=>{const row=cList(p.type).find(r=>r.id===p.id);return row?.name||'—';};
- el('cSummary').textContent='مدين: '+describe(credit?a:b)+' | دائن: '+describe(credit?b:a)+' | '+format(amount)+' · دون حركة نقدية';
+ for(const side of ['Source','Target']){const input=el('c'+side+'Discount');const employee=el('c'+side+'Type').value==='employee';if(employee)input.value='';input.disabled=employee||cBusy;}
+ const sd=Number(el('cSourceDiscount').value)||0,td=Number(el('cTargetDiscount').value)||0;
+ el('cSummary').textContent='مدين: '+describe(credit?a:b)+' '+format(amount+(credit?sd:td))+' | دائن: '+describe(credit?b:a)+' '+format(amount+(credit?td:sd))+' · دون حركة نقدية';
 }
 function openClearing(){
  el('clearingPdf').classList.add('hidden');
@@ -1285,7 +1287,7 @@ function openClearing(){
  for(const id of cFields)el(id).disabled=false;
  el('cSourceType').value='customer';el('cTargetType').value='supplier';
  el('cSourceQuery').value='';el('cTargetQuery').value='';el('cSide').value='debit';
- el('cAmount').value='';el('cDate').value=todayLocal();el('cReason').value='';el('cNotes').value='';
+ el('cAmount').value='';el('cSourceDiscount').value='';el('cTargetDiscount').value='';el('cDate').value=todayLocal();el('cReason').value='';el('cNotes').value='';
  cOptions('Source');cOptions('Target');cSummary();
  el('cSave').textContent='اعتماد المقاصة';el('cSave').classList.remove('hidden');el('cNew').classList.add('hidden');msg('سند مقاصة وتحويل حسابات');
 }
@@ -1294,20 +1296,23 @@ for(const side of ['Source','Target']){
  el('c'+side+'Query').oninput=()=>cOptions(side,el('c'+side).value,el('c'+side+'Sub').value);
  el('c'+side).onchange=()=>cSubs(side);
 }
-el('cSide').onchange=cSummary;el('cAmount').oninput=cSummary;
+el('cSide').onchange=cSummary;for(const id of ['cAmount','cSourceDiscount','cTargetDiscount'])el(id).oninput=cSummary;
 el('cSwap').onclick=()=>{
  const a=cEndpoint('Source'),b=cEndpoint('Target');
+ const sd=el('cSourceDiscount').value,td=el('cTargetDiscount').value;
  for(const [side,p] of [['Source',b],['Target',a]]){el('c'+side+'Type').value=p.type;el('c'+side+'Query').value='';cOptions(side,p.id,p.subCustomerId);}
- cSummary();
+ el('cSourceDiscount').value=td;el('cTargetDiscount').value=sd;cSummary();
 };
 async function cSave(){
  if(cBusy)return;
  if(!cPending){
   const source=cEndpoint('Source'),target=cEndpoint('Target'),amount=Number(el('cAmount').value),reason=el('cReason').value.trim();
+  const sourceDiscount=Number(el('cSourceDiscount').value||0),targetDiscount=Number(el('cTargetDiscount').value||0);
+  if(![sourceDiscount,targetDiscount].every(n=>Number.isFinite(n)&&n>=0&&Math.abs(n*100-Math.round(n*100))<.00001)){msg('أدخل خصمًا صحيحًا لكل طرف.','error');return;}
   if(!source.id||!target.id||!Number.isFinite(amount)||amount<=0||!reason||!el('cDate').value){msg('اختر الطرفين وأدخل المبلغ والتاريخ والبيان.','error');return;}
   if(source.id===target.id&&String(source.subCustomerId||'')===String(target.subCustomerId||'')){msg('لا يمكن المقاصة مع نفس الحساب.','error');return;}
   if(!confirm('تأكيد اتجاه التحويل والمبلغ؟ سيُحفظ قيد متوازن دون حركة نقدية.'))return;
-  cPending={source,target,amount,date:el('cDate').value,balanceSide:el('cSide').value,reason,notes:el('cNotes').value};
+  cPending={source,target,amount,...(sourceDiscount||targetDiscount?{discountContract:1,sourceDiscount,targetDiscount}:{}),date:el('cDate').value,balanceSide:el('cSide').value,reason,notes:el('cNotes').value};
  }
  cBusy=true;for(const id of cFields)el(id).disabled=true;el('cSave').disabled=true;
  for(const id of ['vReceipt','vPayment','vClearing'])el(id).disabled=true;
