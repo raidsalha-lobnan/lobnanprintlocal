@@ -124,6 +124,16 @@ export interface StatementResult {
   statementDate: string;
 }
 
+/** Only the explicitly linked subledger line of a new Telegram expense is
+ * projected. Its paid portion is already in the journal/initial voucher. */
+export function isMiniExpenseCounterpartyJournal(entry:JournalEntry):boolean {
+  return entry.referenceType==='expense'&&String(entry.referenceId||'').startsWith('exp-mini-')&&
+    entry.id==='je-mini-'+String(entry.referenceId).slice(9)&&
+    (entry as JournalEntry & {miniExpenseCounterpartyVersion?:number}).miniExpenseCounterpartyVersion===1;
+}
+const miniExpenseCounterparty=(line:JournalEntry['lines'][number])=>
+  line as typeof line & {counterpartyType?:string;counterpartyId?:string};
+
 export function generateAccountStatement(params: {
   party: Party;
   fromDate?: string;
@@ -687,6 +697,20 @@ export function generateAccountStatement(params: {
         accountCode:line.accountCode,
         debit:Number(line.debit||0),credit:Number(line.credit||0)
       });
+    });
+  });
+
+  // A named expense invoice credits only the unpaid part to the party.
+  // Do not include the linked initial payment twice or match descriptions.
+  journalEntries.filter(isMiniExpenseCounterpartyJournal).forEach(entry=>{
+    entry.lines.forEach((line,index)=>{
+      const leg=miniExpenseCounterparty(line);
+      const expected=leg.counterpartyType==='supplier'?'2101':leg.counterpartyType==='customer'?'1201':'';
+      if(!expected||leg.accountCode!==expected||!directParty(leg.counterpartyId)||
+         (!supplierMode&&subCustomerId&&subCustomerId!=='all'&&subCustomerId!==party.id))return;
+      allTx.push({id:entry.id+'-'+index,date:entry.date,refNum:entry.entryNumber.replace(/^JE-/,''),
+        createdAt:entry.createdAt,type:'journal',category:'withdrawal',typeLabel:'ذمة فاتورة مصروف',
+        description:entry.description,accountCode:line.accountCode,debit:line.debit,credit:line.credit});
     });
   });
 
@@ -1497,6 +1521,18 @@ export function generateEmployeeStatement(params: {
         disbursement: dc.amount < 0 ? Math.abs(dc.amount) : 0
       });
     }
+  });
+
+  // Expense reimbursement owed to a named employee is an entitlement;
+  // only the explicit 1104 residual is included, never the expense or cash leg.
+  journalEntries.filter(isMiniExpenseCounterpartyJournal).forEach(entry=>{
+    entry.lines.forEach((line,index)=>{
+      const leg=miniExpenseCounterparty(line);
+      if(leg.accountCode!=='1104'||leg.counterpartyType!=='employee'||leg.counterpartyId!==empId)return;
+      allTx.push({id:entry.id+'-'+index,date:entry.date,refNum:entry.entryNumber.replace(/^JE-/,''),
+        type:'journal_entry',typeLabel:'ذمة فاتورة مصروف',description:entry.description,
+        entitlement:line.credit,advance:0,deduction:0,disbursement:line.debit});
+    });
   });
 
   // 11. Explicitly authorized employee advance adjustments ONLY.

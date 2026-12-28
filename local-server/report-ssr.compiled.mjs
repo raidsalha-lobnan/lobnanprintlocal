@@ -2126,6 +2126,10 @@ function compareStatementChronology(a, b) {
 }
 
 // src/utils/statementGenerator.ts
+function isMiniExpenseCounterpartyJournal(entry) {
+  return entry.referenceType === "expense" && String(entry.referenceId || "").startsWith("exp-mini-") && entry.id === "je-mini-" + String(entry.referenceId).slice(9) && entry.miniExpenseCounterpartyVersion === 1;
+}
+var miniExpenseCounterparty = (line) => line;
 function generateAccountStatement(params) {
   const {
     party,
@@ -2503,6 +2507,26 @@ function generateAccountStatement(params) {
         accountCode: line.accountCode,
         debit: Number(line.debit || 0),
         credit: Number(line.credit || 0)
+      });
+    });
+  });
+  journalEntries.filter(isMiniExpenseCounterpartyJournal).forEach((entry) => {
+    entry.lines.forEach((line, index) => {
+      const leg = miniExpenseCounterparty(line);
+      const expected = leg.counterpartyType === "supplier" ? "2101" : leg.counterpartyType === "customer" ? "1201" : "";
+      if (!expected || leg.accountCode !== expected || !directParty(leg.counterpartyId) || !supplierMode && subCustomerId && subCustomerId !== "all" && subCustomerId !== party.id) return;
+      allTx.push({
+        id: entry.id + "-" + index,
+        date: entry.date,
+        refNum: entry.entryNumber.replace(/^JE-/, ""),
+        createdAt: entry.createdAt,
+        type: "journal",
+        category: "withdrawal",
+        typeLabel: "\u0630\u0645\u0629 \u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0635\u0631\u0648\u0641",
+        description: entry.description,
+        accountCode: line.accountCode,
+        debit: line.debit,
+        credit: line.credit
       });
     });
   });
@@ -3117,6 +3141,24 @@ function generateEmployeeStatement(params) {
         disbursement: dc.amount < 0 ? Math.abs(dc.amount) : 0
       });
     }
+  });
+  journalEntries.filter(isMiniExpenseCounterpartyJournal).forEach((entry) => {
+    entry.lines.forEach((line, index) => {
+      const leg = miniExpenseCounterparty(line);
+      if (leg.accountCode !== "1104" || leg.counterpartyType !== "employee" || leg.counterpartyId !== empId) return;
+      allTx.push({
+        id: entry.id + "-" + index,
+        date: entry.date,
+        refNum: entry.entryNumber.replace(/^JE-/, ""),
+        type: "journal_entry",
+        typeLabel: "\u0630\u0645\u0629 \u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0635\u0631\u0648\u0641",
+        description: entry.description,
+        entitlement: line.credit,
+        advance: 0,
+        deduction: 0,
+        disbursement: line.debit
+      });
+    });
   });
   (journalEntries || []).forEach((entry) => {
     if (entry.referenceType !== "manual" || entry.referenceId !== empId) return;

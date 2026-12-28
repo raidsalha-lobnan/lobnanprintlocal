@@ -1,5 +1,6 @@
 import type {Invoice, Party, PaymentVoucher, PurchaseInvoice, PurchaseReturn, SalesReturn, JournalEntry, PrintJobOrder} from '../types';
 import {invoiceParentCustomerId,subCustomerParentId} from './subCustomerIdentity';
+import {isMiniExpenseCounterpartyJournal} from './statementGenerator';
 import {independentVouchers} from './businessDocumentProjection';
 
 function group<T>(rows:readonly T[],key:(row:T)=>string|undefined){
@@ -29,7 +30,7 @@ export function directoryStatementIndex(source:DirectorySource){
   const orders=group(source.printOrders,o=>o.customerId);
   const eligible=independentVouchers(source.vouchers);
   const vouchers=group(eligible,v=>v.partyId);
-  const journalEntries=source.journalEntries.filter(e=>!e.referenceType||e.referenceType==='manual'||e.referenceType==='cheque');
+  const journalEntries=source.journalEntries.filter(e=>!e.referenceType||e.referenceType==='manual'||e.referenceType==='cheque'||isMiniExpenseCounterpartyJournal(e));
   return (party:Party)=>{
     const id=party.id;
     const parent=party.isSubCustomer?subCustomerParentId(party):'';

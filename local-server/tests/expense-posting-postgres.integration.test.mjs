@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import pg from 'pg';
 import {SyncService} from '../sync-service.mjs';
+import {TelegramMiniPos} from '../telegram-mini-pos.mjs';
 import {miniFinancialChanges} from '../telegram-mini-purchase-posting.mjs';
 import {buildExpensePosting,expenseCommandId} from '../expense-posting-builder.compiled.mjs';
 const url=process.env.TEST_DATABASE_URL;
@@ -165,4 +166,49 @@ test('new expense invoice discounts, currency, initial evidence and later offici
   assert.equal((await get('accounts','account-accrued-expenses-2190')).balance,0);
   assert.equal((await get('expenses',newId)).expenseDetails[0].notes,'January');
  }finally{await pool.end()}
+});
+
+
+test('Telegram employee credit and named customer expense commit and replay against PostgreSQL without duplicate ledger or treasury effects',{skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url}),w='ci-mini-parity-'+crypto.randomUUID(),svc=new SyncService(pool);
+ const seed=(entity,id,value)=>pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[w,entity,id,value]);
+ const snapshot=async()=>(await svc.bootstrap(w)).records;
+ const get=async(e,id)=>(await snapshot()).find(r=>r.entity===e&&r.id===id)?.value;
+ const emp={id:'employee-x',name:'Employee',status:'active'},customer={id:'customer-x',name:'Customer',type:'customer',code:'CUST-0020',balance:100};
+ const stock={id:'item-x',name:'Paper',code:'PRI-0020',category:'printing',unit:'piece',stockQuantity:20,purchasePrice:2,sellingPrice:10,warehouseStock:{wh:20},warehouseStocks:{main:20}};
+ const access={can:()=>true,canRead:()=>true,canChange:()=>true,profile:{id:'admin',roleId:'admin'}};
+ const mini=new TelegramMiniPos(pool,w,svc);
+ mini.session=async()=>({telegramUserId:'123',user:{id:'admin',name:'Admin',branchId:'b1'},access});
+ const post=async(kind,party,counterpartyKind,qty,price,paid)=>{
+  const draft=crypto.randomUUID(),body={documentType:kind,date,customerId:party.id,counterpartyKind,overallDiscount:0,paymentMethod:paid?'cash':'credit',paidAmount:paid,cashPaidAmount:paid,bankPaidAmount:0,items:[{itemId:stock.id,quantity:qty,unitPrice:price,hasDimensions:false}],expenseAccountCode:'5202',expenseCategory:'maintenance'};
+  const first=await mini.queuedCommit('signed',draft,'invoice',body,'123:admin');
+  const before=await snapshot();
+  const replay=await mini.queuedCommit('signed',draft,'invoice',body,'123:admin');
+  assert.equal(replay.invoiceId,first.invoiceId);assert.equal(replay.alreadyPosted,true);
+  assert.deepEqual(await snapshot(),before);return first;
+ };
+ try{
+  await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+  await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[w]);
+  await seed('employees',emp.id,emp);await seed('parties',customer.id,customer);await seed('inventory',stock.id,stock);
+  await seed('warehouses','wh',{id:'wh',name:'main',status:'active',branchId:'b1'});
+  await seed('treasuries',cash.id,{...cash,balance:100,currencyBalances:{ILS:100},transactions:[]});
+  for(const [code,type,balance] of [['1104','asset',0],['1201','asset',100],['2101','liability',0],['1101','asset',100],['1102','asset',0],['4101','revenue',0],['5101','expense',0],['1301','asset',40],['5202','expense',0],['2103','asset',0]])await seed('accounts','a'+code,{...a(code,type,balance),id:'a'+code});
+  const sale=await post('sale',emp,'employee',2,10,0);
+  assert.equal((await get('invoices',sale.invoiceId)).remainingAmount,20);
+  assert.equal((await get('accounts','a1104')).balance,20);
+  assert.equal((await get('treasuries',cash.id)).balance,100);
+  assert.equal((await snapshot()).filter(r=>r.entity==='vouchers').length,0);
+  const purchase=await post('purchase',emp,'employee',2,5,3);
+  assert.equal((await get('purchases',purchase.invoiceId)).remainingAmount,7);
+  assert.equal((await get('accounts','a1104')).balance,13);
+  assert.equal((await get('treasuries',cash.id)).balance,97);
+  const expense=await post('expense',customer,'customer',1,50,10);
+  assert.equal((await get('expenses',expense.invoiceId)).remainingAmount,40);
+  assert.equal((await get('parties',customer.id)).balance,60);
+  assert.equal((await get('accounts','a1201')).balance,60);
+  assert.equal((await get('treasuries',cash.id)).balance,87);
+  assert.equal((await snapshot()).filter(r=>r.entity==='vouchers').length,2);
+  assert.equal((await get('inventory',stock.id)).stockQuantity,20);
+ }finally{await pool.query('DELETE FROM sync_workspaces WHERE id=$1',[w]).catch(()=>{});await pool.end();}
 });

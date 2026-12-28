@@ -6,6 +6,8 @@ import {returnType,normalizeMiniReturnBody,commitMiniReturn,listMiniReturnSource
 import crypto from 'node:crypto';
 import {commitMiniVoucher} from './telegram-mini-vouchers.mjs';
 import {postAccountTransfer} from './account-transfer-posting.mjs';
+import {TRANSFER_ACCOUNTS} from './account-transfer-plan.mjs';
+import {CASH_SUPPLIER_ID} from './cash-supplier.mjs';
 import {InputError} from './sync-domain.mjs';
 import {resolveAccess,authorizeCommand} from './access-policy.mjs';
 import {validateAtomicInvoicePosting} from './atomic-invoice-posting.mjs';
@@ -255,7 +257,7 @@ export class TelegramMiniPos {
     auth.access.canRead('accounts',r.value,r.record_id))
    .map(r=>({id:r.record_id,code:r.value.code,name:r.value.name}));
   const employees=financialRows.rows.filter(r=>r.entity==='employees'&&r.value&&
-    r.value.status!=='inactive'&&auth.access.canRead('employees',r.value,r.record_id))
+    !r.value._deleted&&!['inactive','terminated'].includes(r.value.status)&&auth.access.canRead('employees',r.value,r.record_id))
    .map(r=>({id:r.record_id,name:r.value.name,code:r.value.code||''}));
   const parties=rows.rows.filter(r=>r.entity==='parties'&&
     r.value&&!r.value.isSubCustomer&&['customer','both'].includes(r.value.type)&&
@@ -302,12 +304,11 @@ export class TelegramMiniPos {
   if(kind==='voucher')return {...await commitMiniVoucher(this,auth,draftId,body),draftId};
   if(kind==='clearing'){
    if(!uuid(draftId)||!body||body.replacesId||body.reversesId||!String(body.reason||'').trim())fail('MINI_CLEARING_INVALID');
-   // This legacy queue kind confirms a two-leg v2 clearing only. Never commit
-   // a discounted v3 request and then reject the receipt after posting.
-   if(body.discountContract!==undefined||body.sourceDiscount!==undefined||body.targetDiscount!==undefined)fail('MINI_CLEARING_DISCOUNT_UNSUPPORTED');
+   // Keep old sealed v2 requests unchanged; discounted requests confirm v3.
+   const expectedVersion=Number(body.sourceDiscount||0)||Number(body.targetDiscount||0)?3:2;
    const result=await postAccountTransfer(this.syncService,this.workspace,{...body,requestId:draftId},auth.user.id,auth.access);
    const record=result.record;
-   if(record?.id!=='clr-transfer-'+draftId||result.commandId!=='account-transfer-'+draftId||record.transferVersion!==2||!record.journalEntryId)fail('MINI_CLEARING_CONFIRMATION_INVALID',409);
+   if(record?.id!=='clr-transfer-'+draftId||result.commandId!=='account-transfer-'+draftId||record.transferVersion!==expectedVersion||!record.journalEntryId)fail('MINI_CLEARING_CONFIRMATION_INVALID',409);
    return {ok:true,draftId,voucherId:record.id,voucherNumber:record.clearingNumber,partyName:record.sourceName+' / '+record.targetName,amount:record.amount};
   }
   if(kind!=='invoice')fail('MINI_QUEUE_KIND_INVALID');
@@ -491,7 +492,7 @@ export class TelegramMiniPos {
       selected.value?.status!=='inactive'
     :selected?.entity==='parties'&&(type==='supplier'||!selected.value?.isSubCustomer)&&
       [type,'both'].includes(selected.value?.type);
-   if(!partyAllowed)fail('MINI_POS_COUNTERPARTY_INVALID',409);
+   if(!partyAllowed||selected.value?._deleted)fail('MINI_POS_COUNTERPARTY_INVALID',409);
    // A selected sub-customer must be an existing child of the selected main
    // customer. Never trust names or relationships submitted by the browser.
    if(type!=='customer'&&(body.subCustomerId||body.subCustomerName))
@@ -562,8 +563,8 @@ export class TelegramMiniPos {
     vatRate:Number(settings.rows[0]?.value?.vatRate||0),
     inventory,parties:partyViews
    });
-   if(type==='employee'&&Number(posting.invoice.value.remainingAmount||0)>0)
-    fail('MINI_EMPLOYEE_SALE_CREDIT_NOT_SUPPORTED',409);
+   if(type==='supplier'&&body.customerId===CASH_SUPPLIER_ID&&Number(posting.invoice.value.remainingAmount||0)>0)
+    fail('CASH_SUPPLIER_REQUIRES_FULL_PAYMENT',409);
    const versionMap=new Map([...stock.rows,...parties.rows,...treasuries.rows,...accounts.rows]
     .map(r=>[r.record_id,Number(r.version)]));
    // Treasury identifiers (CASH-1101, CASH-1102, wallets...) are not GL
@@ -645,7 +646,7 @@ export class TelegramMiniPos {
    ?rows.find(r=>r.entity==='parties'&&r.record_id===body.customerId):null;
   if(employeeRow){
    if(!auth.access.canRead('employees',employeeRow.value,employeeRow.record_id)||
-     employeeRow.value.status==='inactive')
+     ['inactive','terminated'].includes(employeeRow.value.status))
     fail('MINI_FINANCIAL_EMPLOYEE_NOT_AUTHORIZED',403);
   }else if(!supplierRow||
     ![body.counterpartyKind,'both'].includes(supplierRow.value.type)||
@@ -656,7 +657,7 @@ export class TelegramMiniPos {
   const accountRows=rows.filter(r=>r.entity==='accounts');
   const treasuryRows=rows.filter(r=>r.entity==='treasuries');
   body=resolveMiniCashBox(body,treasuryRows,auth.access);
-  const accountCodes=new Set(['1301','2101','2103',body.expenseAccountCode,
+  const accountCodes=new Set(['1301',TRANSFER_ACCOUNTS[body.counterpartyKind].code,'2103',body.expenseAccountCode,
    body.cashPaidAmount>0?'1101':null,
    body.bankPaidAmount>0?'1102':null].filter(Boolean));
   for(const code of accountCodes){

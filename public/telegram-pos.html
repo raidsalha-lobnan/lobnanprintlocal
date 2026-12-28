@@ -147,6 +147,7 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
   <div class="vrow hidden" id="cTargetSubRow"><label>الفرعي</label><select id="cTargetSub"></select></div>
   <div class="vrow"><label>الرصيد</label><select id="cSide"><option value="debit">مدين</option><option value="credit">دائن</option></select><button id="cSwap" type="button">عكس الطرفين ⇄</button></div>
   <div class="vrow"><div class="vfield"><label>المبلغ</label><input id="cAmount" type="number" inputmode="decimal" min=".01" step=".01"/></div><div class="vfield"><label>التاريخ</label><input id="cDate" type="date"/></div></div>
+  <div class="vrow"><div class="vfield"><label>خصم الطرف الأول</label><input id="cSourceDiscount" type="number" inputmode="decimal" min="0" step=".01" placeholder="0"/></div><div class="vfield"><label>خصم الطرف الثاني</label><input id="cTargetDiscount" type="number" inputmode="decimal" min="0" step=".01" placeholder="0"/></div></div>
   <div class="vrow"><label>البيان *</label><input id="cReason" maxlength="500" placeholder="بيان التحويل مطلوب"/></div>
   <div class="vrow"><label>ملاحظات</label><input id="cNotes" maxlength="2000" placeholder="اختياري"/></div>
   <div class="vsum" id="cSummary">تسوية دون حركة نقدية.</div>
@@ -315,6 +316,6 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
 <script src="/vendor/html5-qrcode-2.3.8.min.js"></script>
 <script src="/telegram-barcode.js?v=2"></script>
 <script src="/active-server-config.js"></script>
-<script src="/telegram-pos.js?v=telegram-offline-entry-v2-catalog-sales-v1"></script>
+<script src="/telegram-pos.js?v=telegram-offline-entry-v2-accounting-parity-v1"></script>
 </body>
 </html>

@@ -11,7 +11,7 @@ const sku={id:'item-a',name:'ورق مقوى',code:'PRI-00002',category:'printin
 const acc=(code,type='asset')=>({record_id:'account-'+code,version:1,
  value:{code,name:'حساب '+code,type,balance:0}});
 const accounts=[acc('1301'),acc('2101','liability'),acc('2103','asset'),
- acc('1101'),acc('1102'),acc('5105','expense')];
+ acc('1101'),acc('1102'),acc('5105','expense'),acc('1104'),acc('1201')];
 const t=(id,code,type)=>({record_id:id,version:2,
  value:{id,name:'صندوق '+code,type,accountCode:code,status:'active',balance:800,
  currencyBalances:{ILS:800},transactions:[]}});
@@ -101,18 +101,32 @@ test('unpaid supplier expense is a payable and not a cash withdrawal or stock re
  assert.equal(change(out,'expenses')[0].value.status,'unpaid');
  assert.equal(change(out,'journalEntries')[0].value.lines.at(-1).accountCode,'2101');
 });
-test('employee may receive fully paid expense but not a supplier debt',()=>{
- const out=run({documentType:'expense',expenseAccountCode:'5105',
-  expenseCategory:'other',counterpartyKind:'employee',cashPaidAmount:480,
-  cashTreasuryCode:'CASH-1101'},{
-  supplierRow:null,employeeRow:{record_id:employee.id,version:1,value:employee}
- });
- assert.equal(change(out,'expenses')[0].value.employeeId,employee.id);
- assert.equal(change(out,'parties').length,0);
- assert.throws(()=>run({documentType:'expense',expenseAccountCode:'5105',
-  expenseCategory:'other',counterpartyKind:'employee'},{
-  supplierRow:null,employeeRow:{record_id:employee.id,version:1,value:employee}
- }),/MINI_NON_SUPPLIER_PURCHASE_EXPENSE_CREDIT_NOT_SUPPORTED/);
+test('employee and customer purchasing/expense credit uses actual counterparty ledger and only real payment legs',()=>{
+ const customer={id:'cust-2',name:'Customer',type:'customer',code:'CUST-0002',balance:100};
+ for(const type of ['purchase','expense'])for(const kind of ['employee','customer'])for(const paid of [0,100,480]){
+  const person=kind==='employee'?employee:customer;
+  const record={record_id:person.id,version:1,value:person};
+  const out=run({documentType:type,expenseAccountCode:'5105',expenseCategory:'other',counterpartyKind:kind,customerId:person.id,
+   cashPaidAmount:paid,cashTreasuryCode:paid?'CASH-1101':''},{
+   supplierRow:kind==='customer'?record:null,employeeRow:kind==='employee'?record:null});
+  const doc=change(out,type==='purchase'?'purchases':'expenses')[0].value;
+  assert.equal(doc.counterpartyId,person.id);
+  assert.equal(doc.remainingAmount,480-paid);
+  const code=kind==='employee'?'1104':'1201';
+  if(paid<480){
+   const ledger=change(out,'journalEntries')[0].value.lines.find(x=>x.accountCode===code);
+   assert.equal(ledger.credit,480-paid);assert.equal(ledger.counterpartyId,person.id);
+   if(kind==='customer')assert.equal(change(out,'parties')[0].value.balance,100-(480-paid));
+  }
+  assert.equal(change(out,'parties').length,kind==='customer'&&paid<480?1:0);
+  assert.equal(change(out,'vouchers').length,paid?1:0);
+  assert.equal(change(out,'treasuries').length,paid?1:0);
+  assert.deepEqual(sums(change(out,'journalEntries')[0].value.lines),{debit:480,credit:480});
+ }
+});
+test('public cash accounts cannot carry credit while named suppliers may',()=>{
+ const general={...supplier,id:'pt-cash-supplier',code:'SUPP-0001'};
+ assert.throws(()=>run({customerId:general.id},{supplierRow:{...supplierRow,record_id:general.id,value:general}}),/CASH_SUPPLIER_REQUIRES_FULL_PAYMENT/);
 });
 test('expense account must be configured and an actual expense account',()=>{
  assert.throws(()=>run({documentType:'expense',expenseAccountCode:'1101'}),
