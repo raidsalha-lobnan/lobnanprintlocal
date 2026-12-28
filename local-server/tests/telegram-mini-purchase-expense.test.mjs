@@ -148,3 +148,29 @@ test('never allow a nonstock delivery service to fake a warehouse purchase',()=>
   {stockRows:[{record_id:fake.id,value:fake,version:2}]}),
   /MINI_PURCHASE_SERVICE_USE_EXPENSE/);
 });
+
+test('v2 foreign purchase uses the desktop purchase builder with selected stock and native tender',()=>{
+ const options={financialContract:2,currency:'USD',exchangeRate:4,cashCurrency:'USD',cashExchangeRate:4,bankCurrency:'ILS',bankExchangeRate:1,warehouseId:'second',cashPaidAmount:10,cashTreasuryCode:'CASH-1101',bankPaidAmount:20,bankTreasuryCode:'CASH-1102'};
+ const cash=t('treasury-cash-main','CASH-1101','cash_box');cash.value.currencyBalances={ILS:400,USD:100};
+ const row={...stock[0],value:{...sku,warehouseStock:{main:60,second:40},warehouseStocks:{main:60,second:40}}};
+ const result=run(options,{warehouseId:'second',warehouseName:'second',warehouses:[{id:'main',name:'main',status:'active'},{id:'second',name:'second',status:'active'}],stockRows:[row],treasuryRows:[cash,t('bank','CASH-1102','bank')],currencies:[{code:'USD',symbol:'$'},{code:'ILS',symbol:'₪'}]});
+ const find=(e,id)=>result.command.changes.find(c=>c.entity===e&&(!id||c.id===id)).value;
+ assert.equal(find('purchases').baseTotalAmount,1920);assert.equal(find('purchases').basePaidAmount,60);assert.equal(find('purchases').paidAmount,15);
+ assert.deepEqual(find('inventory').warehouseStock,{main:60,second:44});
+ assert.equal(find('stockMovements').warehouseBalanceBefore,40);assert.equal(find('stockMovements').warehouseBalanceAfter,44);
+ assert.equal(find('treasuries','treasury-cash-main').currencyBalances.USD,90);
+ assert.equal(find('treasuries','treasury-cash-main').balance,760);
+ assert.equal(find('parties').balance,-1870);
+ assert.equal(find('journalEntries').lines.reduce((n,l)=>n+l.debit-l.credit,0),0);
+});
+test('v2 foreign expense uses base ledger with no inventory, and rejects unavailable native cash',()=>{
+ const fields={documentType:'expense',expenseAccountCode:'5105',financialContract:2,currency:'USD',exchangeRate:4,cashCurrency:'USD',cashExchangeRate:4,bankCurrency:'ILS',bankExchangeRate:1,cashPaidAmount:10,cashTreasuryCode:'CASH-1101'};
+ const cash=t('treasury-cash-main','CASH-1101','cash_box');cash.value.currencyBalances={ILS:400,USD:100};
+ const result=run(fields,{treasuryRows:[cash],currencies:[{code:'USD',symbol:'$'}]});
+ const find=e=>result.command.changes.find(c=>c.entity===e)?.value;
+ assert.equal(find('expenses').baseTotalAmount,1920);assert.equal(find('expenses').basePaidAmount,40);
+ assert.equal(find('inventory'),undefined);assert.equal(find('treasuries').currencyBalances.USD,90);
+ assert.equal(find('parties').balance,-1890);
+ assert.equal(find('journalEntries').lines.reduce((n,l)=>n+l.debit-l.credit,0),0);
+ assert.throws(()=>run(fields),/FX_INSUFFICIENT_NATIVE_BALANCE/);
+});

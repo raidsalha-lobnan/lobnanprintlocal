@@ -234,10 +234,10 @@ export class SyncService {
         "SELECT record_id AS id,value->>'name' AS name,value->>'branchId' AS branch_id,value->>'status' AS status FROM sync_records WHERE workspace=$1 AND entity='warehouses' AND value IS NOT NULL",
         [workspace])).rows:[];
       const singleWarehouseId=warehouses.length===1?warehouses[0].id:null;
-      // This context exists ONLY for the server-validated transition of
-      // an already saved invoice. New POS sales retain their tested behavior.
-      const initialWarehouseDirectory=authorizedInitialPostingId!==null &&
-        authorizedInitialPostingId===command.atomicInvoiceId&&warehouses.length>1
+      // Only server-validated initial posting and trusted version-2 Telegram
+      // sales may apply the exact multi-warehouse partition in this lock.
+      const initialWarehouseDirectory=((authorizedInitialPostingId!==null &&
+        authorizedInitialPostingId===command.atomicInvoiceId)||(trustedMiniSale===true&&command.miniSaleSettlement===true&&command.changes.some(c=>c.entity==='invoices'&&c.value?.financialContract===2)))&&warehouses.length>1
         ?warehouses.map(w=>({id:w.id,name:w.name,
           branchId:w.branch_id,status:w.status})):null;
       for(const change of command.changes) {

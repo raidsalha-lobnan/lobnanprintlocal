@@ -21,7 +21,41 @@ if(approvedApi.protocol!=='https:'||approvedApi.origin!==API_ORIGIN||
   throw new Error('TELEGRAM_SYNC_API_CONFIGURATION_MISSING');
 const API=API_ORIGIN+'/api/v1/telegram/mini/';
 const el=id=>document.getElementById(id);
-const format=v=>(revisionTarget?(el('revisionCurrency')?.value||revisionTarget.currency||'ILS')+' ':'₪ ')+Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const defaultMiniCurrency={code:'ILS',name:'شيكل',symbol:'₪',rateAgainstBase:1};
+let entryCurrencies=[defaultMiniCurrency],entryContractAvailable=false;
+const formatCurrency=(v,code='ILS')=>(entryCurrencies.find(c=>c.code===code)?.symbol||code)+' '+Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const format=v=>formatCurrency(v,revisionTarget?(el('revisionCurrency')?.value||revisionTarget.currency||'ILS'):isReturnKind(state.kind)?miniReturnSource?.currency||'ILS':state.kind==='print'?'ILS':el('invoiceCurrency').value||'ILS');
+const fxRate=id=>Number(el(id).value);
+function populateCurrencyFields(result){
+ entryContractAvailable=Array.isArray(result.currencies);
+ entryCurrencies=result.currencies?.length?result.currencies:[defaultMiniCurrency];
+ for(const id of ['invoiceCurrency','cashCurrency','bankCurrency','vCurrency']){
+  const old=el(id).value;el(id).replaceChildren(...entryCurrencies.map(c=>new Option(c.name+' — '+c.code,c.code)));el(id).value=entryCurrencies.some(c=>c.code===old)?old:'ILS';
+ }
+}
+function currencyRate(select,rate,code){
+ el(select).value=code||'ILS';el(rate).value=entryCurrencies.find(c=>c.code===code)?.rateAgainstBase||1;el(rate).readOnly=code==='ILS';
+}
+function restoreEntryFinance(b={}){
+ for(const [field,rate,currKey,rateKey] of [['invoiceCurrency','invoiceRate','currency','exchangeRate'],['cashCurrency','cashRate','cashCurrency','cashExchangeRate'],['bankCurrency','bankRate','bankCurrency','bankExchangeRate']]){
+  const code=b[currKey]||'ILS';
+  if(!entryCurrencies.some(c=>c.code===code))throw Error('العملة المحفوظة غير متاحة: '+code);
+  currencyRate(field,rate,code);if(b[rateKey])el(rate).value=b[rateKey];
+ }
+ el('entryWarehouse').value=b.warehouseId||(state.warehouses.length===1?state.warehouses[0].id:'');
+}
+function entryBankCurrency(){
+ const t=state.treasuries.find(t=>t.accountCode===el('bankTreasury').value);
+ if(t)currencyRate('bankCurrency','bankRate',t.currency||'ILS');
+}
+function getEntryFinance(){
+ const currency=el('invoiceCurrency').value,exchangeRate=fxRate('invoiceRate'),cashCurrency=el('cashCurrency').value,cashExchangeRate=fxRate('cashRate'),bankCurrency=el('bankCurrency').value,bankExchangeRate=fxRate('bankRate'),warehouseId=el('entryWarehouse').value;
+ for(const [c,r] of [[currency,exchangeRate],[cashCurrency,cashExchangeRate],[bankCurrency,bankExchangeRate]])if(!entryCurrencies.some(x=>x.code===c)||!Number.isFinite(r)||r<=0||r>1e6||c==='ILS'&&r!==1)throw Error('راجع العملة وسعر الصرف.');
+ if(!entryContractAvailable&&!warehouseId&&currency==='ILS'&&cashCurrency==='ILS'&&bankCurrency==='ILS')return {};
+ if(['sale','purchase'].includes(state.kind)&&!warehouseId)throw Error('اختر المستودع.');
+ if(paidValue('bankPaid')>0&&(state.treasuries.find(t=>t.accountCode===el('bankTreasury').value)?.currency||'ILS')!==bankCurrency)throw Error('عملة السداد البنكي يجب أن تطابق عملة الحساب.');
+ return {financialContract:2,currency,exchangeRate,cashCurrency,cashExchangeRate,bankCurrency,bankExchangeRate,warehouseId};
+}
 const round=n=>Math.round((n+Number.EPSILON)*100)/100;
 const todayLocal=()=>{
  const d=new Date();
@@ -207,7 +241,7 @@ async function flushQueue(){
     serverConnected=true;
     if(r.kind==='invoice'&&state.draftId===r.id&&state.saved){
      state.lastReceipt=receipt;el('receiptNumber').textContent=receipt.invoiceNumber;
-     el('receiptDetails').textContent=receipt.customerName+' • '+format(receipt.totalAmount);
+     el('receiptDetails').textContent=receipt.customerName+' • '+formatCurrency(receipt.totalAmount,receipt.currency||r.body.currency||r.body._localReturnSource?.currency||'ILS');
      el('success').querySelector('h2').textContent='تم الحفظ في PostgreSQL';
      el('success').querySelector('.hint').textContent='تم استلام الرقم الرسمي من السيرفر.';
     }
@@ -345,7 +379,7 @@ const totals=()=>{
  const vat=round(base*state.vatRate/100);
  const total=round(base+vat);
  const cash=paidValue('cashPaid'),bank=paidValue('bankPaid');
- const paid=round(cash+bank),remaining=round(total-paid);
+ const paid=state.kind==='print'?0:round((round(cash*fxRate('cashRate'))+round(bank*fxRate('bankRate')))/fxRate('invoiceRate')),remaining=round(total-paid);
  el('subtotal').textContent=format(subtotal);
  el('discountSummary').textContent=format(discount);
  el('vatSummary').textContent=format(vat);
@@ -404,7 +438,7 @@ const addItem=item=>{
  clearTimeout(searchTimer);
  searchEpoch++; // Invalidate slow search replies before they can repopulate an old list.
  state.lines.push({itemId:item.id,name:item.name,code:item.code,unit:item.unit,
-  unitPrice:Number((['purchase','expense'].includes(state.kind)?item.purchasePrice:item.sellingPrice)||0),
+  unitPrice:round(Number((['purchase','expense'].includes(state.kind)?item.purchasePrice:item.sellingPrice)||0)/(revisionTarget?Number(el('revisionRate').value||1):state.kind==='print'?1:fxRate('invoiceRate')||1)),
   unitCalculationType:item.unitCalculationType||'unit',quantity:1,
   hasDimensions:/(م²|م2|m²|m2|sqm|متر مربع)/i.test(String(item.unit||'')),
   length:1,width:1,count:1,notes:''});
@@ -464,7 +498,7 @@ const searchItems=async query=>{
    const b=document.createElement('button');b.type='button';b.className='result';
    b.innerHTML='<span><strong>'+escapeHtml(item.name)+'</strong><small>'+
     escapeHtml(item.code)+(verified?' • الرصيد: ':' • آخر رصيد محلي: ')+escapeHtml(item.stockQuantity)+'</small></span>'+
-    '<span class="price">'+format(['purchase','expense'].includes(state.kind)?item.purchasePrice:item.sellingPrice)+'</span>';
+    '<span class="price">'+format(round(Number((['purchase','expense'].includes(state.kind)?item.purchasePrice:item.sellingPrice)||0)/(revisionTarget?Number(el('revisionRate').value||1):state.kind==='print'?1:fxRate('invoiceRate')||1)))+'</span>';
    b.addEventListener('click',()=>addItem(item));list.appendChild(b);
   }
  };
@@ -492,9 +526,10 @@ const formBody=()=>{
  if(!person)throw Error(state.kind==='purchase'||state.kind==='expense'?'اختر المورد أو المستفيد':'اختر العميل الرئيسي');
  if(!state.lines.length)throw Error('أضف صنفًا واحدًا على الأقل');
  const {total,cash,bank,paid}=totals();
+ const finance=state.kind==='print'?{}:getEntryFinance();
  if(state.kind!=='print'&&total<=0)throw Error('إجمالي الفاتورة يجب أن يكون أكبر من صفر');
  if(state.kind!=='print'&&(!Number.isFinite(cash)||!Number.isFinite(bank)||cash<0||bank<0))throw Error('أدخل مبالغ سداد صحيحة');
- if(state.kind!=='print'&&paid>total+.005)throw Error('المدفوع لا يمكن أن يتجاوز الإجمالي');
+ if(state.kind!=='print'&&(paid>total+.005||round(cash*(finance.cashExchangeRate||1))+round(bank*(finance.bankExchangeRate||1))>round(total*(finance.exchangeRate||1))+.005))throw Error('المدفوع لا يمكن أن يتجاوز الإجمالي');
  if(state.kind!=='print'&&bank>0&&!el('bankTreasury').value)throw Error('اختر حساب البنك');
  if(state.kind!=='print'&&state.partyType==='supplier'&&person.id==='pt-cash-supplier'&&paid<total-.005)
   throw Error('المورد النقدي العام يتطلب سداد كامل الفاتورة. اختر المورد الفعلي أو المورد الفرعي لتسجيل المديونية.');
@@ -517,7 +552,7 @@ const formBody=()=>{
   supplierInvoiceNumber:el('supplierInvoiceNumber').value.trim(),
   expenseAccountCode:el('expenseAccount').value,expenseCategory:el('expenseCategory').value,
   subCustomerId:sub?.id||'',subCustomerName:sub?.name||newSubName,
-  paymentMethod,paidAmount:cashLeg+bankLeg,
+  paymentMethod,paidAmount:state.kind==='print'?0:paid,...finance,
   cashPaidAmount:cashLeg,bankPaidAmount:bankLeg,
   cashTreasuryCode:'',
   bankTreasuryCode:bankLeg>0?el('bankTreasury').value:'',
@@ -578,7 +613,7 @@ const startNew=()=>{
  el('discount').value='0';el('paid').value='';el('notes').value='';
  el('cashPaid').value='';el('bankPaid').value='';el('paymentNotes').value='';
  setInvoiceDate(todayLocal());
- state.subOpen=false;state.kind='sale';selectKind('sale');resetCashCustomer();updateSubVisibility();closeItemPicker();
+ restoreEntryFinance();entryBankCurrency();state.subOpen=false;state.kind='sale';selectKind('sale');resetCashCustomer();updateSubVisibility();closeItemPicker();
   renderSubCustomers();renderLines();show('cashier');msg('ابدأ بإضافة الأصناف.','success');
 };
 const initQuick=async()=>{
@@ -603,8 +638,8 @@ const initQuick=async()=>{
   addItem(exact[0]);state.lines[addedIndex].quantity=Number(match[2]);
   if(match[3]!==undefined)state.lines[addedIndex].unitPrice=Number(match[3]);
   if(match[4]==='آجل'){el('cashPaid').value='';el('bankPaid').value='';}
-  else if(match[4]==='نقدي'){el('cashPaid').value=String(totals().total);el('bankPaid').value='';}
-  else if(match[4]==='بنكي'){el('bankPaid').value=String(totals().total);el('cashPaid').value='';}
+  else if(match[4]==='نقدي'){el('cashPaid').value=String(round(totals().total*fxRate('invoiceRate')/fxRate('cashRate')));el('bankPaid').value='';}
+  else if(match[4]==='بنكي'){el('bankPaid').value=String(round(totals().total*fxRate('invoiceRate')/fxRate('bankRate')));el('cashPaid').value='';}
   renderLines();msg('تم تجهيز الفاتورة السريعة. راجع التفاصيل واضغط حفظ واعتماد.','success');
  }catch(error){el('itemSearch').value=match[1];if(offline.isUnavailable(error)){serverConnected=false;await searchItems(match[1]);}}
 };
@@ -612,6 +647,7 @@ const bootstrap=async()=>{
  try{
   const result=await prepareSession();
   if(!localSessionUsable())throw Error('OFFLINE_CACHE_REQUIRED');
+  populateCurrencyFields(result);
   if(voucherMode){openVoucher(result);el('userBadge').textContent='🔒 '+(result.displayName||'مستخدم مرتبط')+(serverConnected?' • تم التحقق':' • بيانات محلية');if(!serverConnected)msg('غير متصل: البيانات المخزنة مؤقتًا، والحفظ محلي حتى المزامنة.');void flushQueue();return;}
   setInvoiceDate(todayLocal());
   state.customers=result.parties||[];
@@ -619,8 +655,8 @@ const bootstrap=async()=>{
   state.employees=result.employees||[];
   state.expenseAccounts=result.expenseAccounts||[];
   state.warehouses=result.warehouses||[];
-  el('purchaseWarehouseInfo').textContent=state.warehouses.length===1
-   ?'المخزن: '+state.warehouses[0].name:'المخزن الرئيسي غير متاح';
+  el('entryWarehouse').replaceChildren(new Option('اختر المستودع',''),...state.warehouses.map(w=>new Option(w.name,w.id)));
+  restoreEntryFinance();
   state.people=state.customers;
   state.subCustomers=result.subCustomers||[];
   state.treasuries=result.treasuries||[];
@@ -655,6 +691,7 @@ const bootstrap=async()=>{
     bankBox.value=selected.accountCode;
   }
   bankBox.disabled=nonCashOptions.length===0;
+  entryBankCurrency();
   el('userBadge').textContent='🔒 '+(result.displayName||'مستخدم مرتبط')+(serverConnected?' • تم التحقق':' • بيانات محلية');
   if(state.saved)startNew();
   closeItemPicker();renderLines();show('cashier');if(serverConnected)msg('حساب تلجرام مرتبط بحساب البرنامج. لا يلزم إعادة الربط عند انتهاء الرمز المؤقت.','success');
@@ -662,6 +699,7 @@ const bootstrap=async()=>{
   const draftToResume=(result.drafts||[]).find(x=>x.status==='draft'&&!x.body?._queueSealed&&!localIds.has(x.draftId));
   if(draftToResume&&window.confirm('توجد مسودة سابقة. هل تريد استكمالها؟')){
    state.draftId=draftToResume.draftId;const b=draftToResume.body;
+   restoreEntryFinance(b);
    if(['print','purchase','expense'].includes(b.documentType))
     selectKind(b.documentType);
    if(['customer','supplier','employee'].includes(b.counterpartyKind))
@@ -784,7 +822,7 @@ function selectReturnKind(kind){
  el('returnSourceField').classList.remove('hidden');
  el('returnSearch').value='';el('customerSearch').value='';el('customerSearch').readOnly=true;el('partyType').disabled=true;el('addCustomerButton').disabled=true;el('subCustomerToggle').disabled=true;
  el('discount').value='0';el('discount').disabled=true;el('purchaseMetaPanel').classList.add('hidden');el('expenseMetaPanel').classList.add('hidden');
- el('settlementPanel').dataset.flow=kind==='saleReturn'?'payment':'receipt';el('settlementPanel').classList.remove('hidden');
+ el('financialFields').classList.add('hidden');el('settlementPanel').dataset.flow=kind==='saleReturn'?'payment':'receipt';el('settlementPanel').classList.remove('hidden');
  el('cashPaid').setAttribute('aria-label',kind==='saleReturn'?'مبلغ الصرف النقدي':'مبلغ القبض النقدي');el('bankPaid').setAttribute('aria-label',kind==='saleReturn'?'مبلغ الصرف البنكي':'مبلغ القبض البنكي');
  el('modeNotice').classList.add('hidden');el('saveButton').textContent='✓ اعتماد المرتجع';el('savePdfButton').classList.remove('hidden');if(!revisionTarget)void loadReturnSources(kind);
 }
@@ -868,7 +906,8 @@ if(changed)void stopBarcodeCamera();
  const enabled=sale||(print&&state.canPrint)||
   (purchase&&(state.canPurchases||revisionTarget?.kind==='purchase'))||(expense&&state.canExpenses&&state.expenseAccounts.length>0);
  el('purchaseMetaPanel').classList.toggle('hidden',!purchase&&!expense);
- el('purchaseWarehouseInfo').classList.toggle('hidden',!purchase);
+ el('purchaseWarehouseInfo').classList.add('hidden');
+ el('financialFields').classList.toggle('hidden',print||!!revisionTarget);el('entryWarehouseRow').classList.toggle('hidden',expense);
  el('expenseMetaPanel').classList.toggle('hidden',!expense);
  el('settlementPanel').classList.remove('hidden');
  el('settlementPanel').dataset.flow=sale?'receipt':print?'none':'payment';
@@ -879,8 +918,8 @@ if(changed)void stopBarcodeCamera();
  if(print)el('modeNotice').textContent=enabled
   ?'أمر طباعة غير محاسبي؛ لا يُرحّل إلى المبيعات أو المخزون.'
   :'ليست لديك صلاحية إضافة أوامر الطباعة.';
- else if(!enabled)el('modeNotice').textContent=purchase&&state.warehouses.length!==1
-  ?'المشتريات تتطلب وجود مخزن رئيسي واحد مصرح به.':expense&&state.expenseAccounts.length===0
+ else if(!enabled)el('modeNotice').textContent=purchase&&state.warehouses.length===0
+  ?'المشتريات تتطلب مستودعًا مصرحًا به.':expense&&state.expenseAccounts.length===0
   ?'يجب إعداد حساب مصروف مسموح به في دليل الحسابات أولًا.'
   :'لا توجد صلاحية كافية لاعتماد هذه العملية من الحساب الحالي.';
  el('saveButton').disabled=!enabled;
@@ -946,7 +985,7 @@ async function openRevision(kind,id){
   returnEpoch++;searchEpoch++;state.draftId=crypto.randomUUID();state.lines=[];miniReturnQty={};miniReturnSource=null;state.saved=false;state.lastReceipt=null;
   for(const f of ['notes','paymentNotes','cashPaid','bankPaid'])el(f).value='';
   el('discount').value='0';selectKind(kind);setInvoiceDate(d.date);
-  el('revisionCurrency').value=d.currency||'ILS';el('revisionRate').value=d.exchangeRate||1;
+  el('financialFields').classList.add('hidden');el('revisionCurrency').value=d.currency||'ILS';el('revisionRate').value=d.exchangeRate||1;
   el('revisionCurrency').readOnly=!purchase;el('revisionRate').readOnly=!purchase;
   el('revisionPurchaseFields').classList.toggle('hidden',!purchase);
   if(purchase){
@@ -1138,6 +1177,19 @@ el('items').addEventListener('input',event=>{
 });
 for(const name of ['discount','cashPaid','bankPaid'])el(name).addEventListener('input',totals);
 for(const name of ['cashTreasury','bankTreasury'])el(name).addEventListener('change',persistUi);
+let previousInvoiceCurrency='ILS',previousInvoiceRate=1;
+el('invoiceCurrency').addEventListener('focus',()=>{previousInvoiceCurrency=el('invoiceCurrency').value;previousInvoiceRate=fxRate('invoiceRate');});
+el('invoiceCurrency').addEventListener('change',()=>{
+ const code=el('invoiceCurrency').value;
+ if(state.lines.length&&!window.confirm('تغيير عملة الفاتورة؟ ستُحوّل أسعار البنود والخصم وفق سعر الصرف المحدد.')){el('invoiceCurrency').value=previousInvoiceCurrency;return;}
+ const old=previousInvoiceRate||1;currencyRate('invoiceCurrency','invoiceRate',code);const rate=fxRate('invoiceRate');
+ for(const line of state.lines)line.unitPrice=round(line.unitPrice*old/rate);
+ el('discount').value=round(Number(el('discount').value||0)*old/rate);previousInvoiceCurrency=code;previousInvoiceRate=rate;
+ renderLines();
+});
+for(const [select,rate] of [['cashCurrency','cashRate'],['bankCurrency','bankRate']])el(select).addEventListener('change',()=>{currencyRate(select,rate,el(select).value);totals();});
+for(const rate of ['invoiceRate','cashRate','bankRate'])el(rate).addEventListener('input',totals);
+el('bankTreasury').addEventListener('change',()=>{if(!revisionTarget&&!isReturnKind(state.kind)){entryBankCurrency();totals();}});
 el('draftButton').addEventListener('click',()=>draft(false));
 el('saveButton').addEventListener('click',()=>draft(true));
  el('savePdfButton').addEventListener('click',()=>draft(true,true));
@@ -1146,12 +1198,12 @@ el('newButton').addEventListener('click',startNew);
 el('closeButton').addEventListener('click',()=>miniGoHome());
 // Voucher mode shares the exact existing signed Telegram session and pairing.
 let vData=null,vKind='receipt',vMethod='cash',vPartyType='customer',vPartyId='',vId='',vBusy=false,vPending=null;
-const vfields=['vReceipt','vPayment','vClearing','vDate','vPartyType','vParty','vSub','vAmount','vDiscount','vCash','vBank','vTreasury','vReference','vNote'];
+const vfields=['vReceipt','vPayment','vClearing','vDate','vPartyType','vParty','vSub','vAmount','vDiscount','vCurrency','vRate','vCash','vBank','vTreasury','vReference','vNote'];
 function vParties(){return vPartyType==='customer'?vData?.parties||[]:vPartyType==='supplier'?vData?.suppliers||[]:vData?.employees||[];}
 function vSummary(){
  const party=vParties().find(p=>p.id===vPartyId);
  const amount=Number(el('vAmount').value)||0,discount=(vKind==='receipt'||vPartyType==='supplier')?(Number(el('vDiscount').value)||0):0;
- el('vSummary').textContent=(party&&serverConnected&&Number.isFinite(party.balance)?'الرصيد المسجل عند فتح الشاشة: '+format(party.balance)+' · ':'')+'التسوية: '+format(amount+discount)+(vMethod==='cash'?' · الصندوق الرئيسي':'');
+ el('vSummary').textContent=(party&&serverConnected&&Number.isFinite(party.balance)?'الرصيد المسجل عند فتح الشاشة: '+formatCurrency(party.balance,'ILS')+' · ':'')+'التسوية: '+formatCurrency(amount+discount,el('vCurrency').value)+' ≈ '+formatCurrency(round((amount+discount)*fxRate('vRate')),'ILS')+(vMethod==='cash'?' · الصندوق الرئيسي':'');
 }
 function vSetMethod(method){
  vMethod=method;
@@ -1182,6 +1234,7 @@ async function restoreInvoiceDraft(id,b){
   if(isReturnKind(b.documentType)){if(!b._localReturnSource)throw Error('RETURN_SOURCE_CACHE_REQUIRED');restoreReturnDraft(id,b);return;}
   const items=(b.items||[]).map(line=>{const item=localCatalog.find(x=>x.id===line.itemId)||(b._localItems||[]).find(x=>x.id===line.itemId);if(!item)throw Error('الصنف غير متاح في الذاكرة المحلية: '+line.itemId);return {...item,...line,name:item.name,code:item.code,unit:item.unit,unitCalculationType:item.unitCalculationType};});
   state.lines=[];miniReturnQty={};miniReturnSource=null;for(const field of ['notes','paymentNotes','cashPaid','bankPaid'])el(field).value='';state.saved=false;state.lastReceipt=null;el('invoicePdf').classList.add('hidden');selectKind(b.documentType||'sale');applyPartyType(b.counterpartyKind||'customer');state.draftId=id;
+  restoreEntryFinance(b);
   el('customer').value=b.customerId;syncPartyText();state.subOpen=!!(b.subCustomerId||b.subCustomerName);updateSubVisibility();renderSubCustomers(b.subCustomerId||(b.subCustomerName?'__new__':''),b.subCustomerName||'');
   setInvoiceDate(b.date);el('discount').value=b.overallDiscount||0;el('notes').value=b.notes||'';el('paymentNotes').value=b.paymentNotes||'';
   el('cashPaid').value=b.cashPaidAmount||'';el('bankPaid').value=b.bankPaidAmount||'';el('bankTreasury').value=b.bankTreasuryCode||'';
@@ -1213,7 +1266,7 @@ function vSearch(){
 }
 function openVoucher(result){
  el('voucherPdf').classList.add('hidden');
- vData=result;vId=crypto.randomUUID();vPending=null;vBusy=false;
+ populateCurrencyFields(result);currencyRate('vCurrency','vRate','ILS');vData=result;vId=crypto.randomUUID();vPending=null;vBusy=false;
  if(!result.canReceipts&&!result.canPayments&&!result.canClearings){show('notTelegram');msg('لا توجد صلاحية لإدخال السندات.','error');return;}
  show('voucherPanel');msg('السندات المالية');
  for(const id of vfields)el(id).disabled=false;
@@ -1229,7 +1282,9 @@ async function vSave(){
  if(!vPending){
   const amount=Number(el('vAmount').value),discount=(vKind==='receipt'||vPartyType==='supplier')?Number(el('vDiscount').value||0):0;
   if(!vPartyId||!el('vDate').value||!Number.isFinite(amount)||amount<=0||!Number.isFinite(discount)||discount<0||(vMethod!=='cash'&&!el('vTreasury').value)){msg('أكمل بيانات السند واختر الجهة والصندوق.','error');return;}
-  vPending={type:vKind,date:el('vDate').value,partyId:vPartyId,partyType:vPartyType,...(vPartyType==='customer'&&el('vSub').value?{subCustomerId:el('vSub').value}:{}),amount,discount,method:vMethod,treasuryCode:el('vTreasury').value,description:el('vNote').value,paymentNotes:el('vReference').value};
+  const currency=el('vCurrency').value,exchangeRate=fxRate('vRate');
+  if(!Number.isFinite(exchangeRate)||exchangeRate<=0||exchangeRate>1e6||currency==='ILS'&&exchangeRate!==1||vMethod!=='cash'&&(vData.treasuries.find(t=>t.accountCode===el('vTreasury').value)?.currency||'ILS')!==currency){msg('راجع العملة وسعر الصرف وعملة الحساب.','error');return;}
+  vPending={financialContract:2,currency,exchangeRate,type:vKind,date:el('vDate').value,partyId:vPartyId,partyType:vPartyType,...(vPartyType==='customer'&&el('vSub').value?{subCustomerId:el('vSub').value}:{}),amount,discount,method:vMethod,treasuryCode:el('vTreasury').value,description:el('vNote').value,paymentNotes:el('vReference').value};
  }
  vBusy=true;for(const id of vfields)el(id).disabled=true;el('vSave').disabled=true;
  msg('جارٍ الحفظ المحلي...');
@@ -1249,7 +1304,9 @@ el('vReceipt').onclick=()=>vSetKind('receipt');el('vPayment').onclick=()=>vSetKi
 el('vCash').onclick=()=>vSetMethod('cash');el('vBank').onclick=()=>vSetMethod('bank_transfer');
 el('vPartyType').onchange=()=>vSetPartyType(el('vPartyType').value);
 el('vParty').onfocus=vSearch;el('vParty').oninput=()=>{vPartyId='';vSubOptions();vSearch();vSummary();};
-for(const id of ['vAmount','vDiscount'])el(id).oninput=vSummary;
+for(const id of ['vAmount','vDiscount','vRate'])el(id).oninput=vSummary;
+el('vCurrency').onchange=()=>{currencyRate('vCurrency','vRate',el('vCurrency').value);vSummary();};
+el('vTreasury').onchange=()=>{const t=vData?.treasuries?.find(t=>t.accountCode===el('vTreasury').value);if(t)currencyRate('vCurrency','vRate',t.currency||'ILS');vSummary();};
 el('vSave').onclick=vSave;el('vNew').onclick=()=>{if(vBusy)return;el('vSave').textContent='اعتماد السند';openVoucher(vData);};
 el('vClose').onclick=()=>miniGoHome();
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.vparty'))el('vMatches').classList.add('hidden');});
@@ -1276,7 +1333,7 @@ function cSummary(){
  const describe=p=>{const row=cList(p.type).find(r=>r.id===p.id);return row?.name||'—';};
  for(const side of ['Source','Target']){const input=el('c'+side+'Discount');const employee=el('c'+side+'Type').value==='employee';if(employee)input.value='';input.disabled=employee||cBusy;}
  const sd=Number(el('cSourceDiscount').value)||0,td=Number(el('cTargetDiscount').value)||0;
- el('cSummary').textContent='مدين: '+describe(credit?a:b)+' '+format(amount+(credit?sd:td))+' | دائن: '+describe(credit?b:a)+' '+format(amount+(credit?td:sd))+' · دون حركة نقدية';
+ el('cSummary').textContent='مدين: '+describe(credit?a:b)+' '+formatCurrency(amount+(credit?sd:td),'ILS')+' | دائن: '+describe(credit?b:a)+' '+formatCurrency(amount+(credit?td:sd),'ILS')+' · دون حركة نقدية';
 }
 function openClearing(){
  el('clearingPdf').classList.add('hidden');

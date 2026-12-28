@@ -1,3 +1,4 @@
+import {buildPurchasePostingChanges} from './purchase-revision-core.compiled.mjs';
 import {TRANSFER_ACCOUNTS} from './account-transfer-plan.mjs';
 import {CASH_SUPPLIER_ID} from './cash-supplier.mjs';
 import {nativeBalances} from './treasury-currency-book.compiled.mjs';
@@ -46,7 +47,7 @@ export function miniPurchaseAmounts(body,stockById,vatRate){
  const total=subtotal+tax;
  if(total<=0)fail('MINI_PURCHASE_TOTAL_MUST_BE_POSITIVE');
  const paid=cents(Number(body.paidAmount||0));
- if(paid>total)fail('MINI_PURCHASE_PAYMENT_EXCEEDS_TOTAL');
+ if(body.financialContract!==2&&paid>total)fail('MINI_PURCHASE_PAYMENT_EXCEEDS_TOTAL');
  let allocatedNet=0,allocatedTax=0;
  const items=source.map((r,index)=>{
   const last=index===source.length-1;
@@ -69,13 +70,13 @@ export function miniPurchaseAmounts(body,stockById,vatRate){
  if(items.some(row=>row.total<0||row.tax<0))fail('MINI_PURCHASE_LINE_ALLOCATION_INVALID');
  return {items,subtotal:money(subtotal),taxAmount:money(tax),
   totalAmount:money(total),paidAmount:money(paid),
-  remainingAmount:money(total-paid),overallDiscount:money(discount),
+  remainingAmount:money(Math.max(0,total-paid)),overallDiscount:money(discount),
   taxRate:vatRate};
 }
 
 export function miniFinancialChanges(input){
  const {body,draftId,createdAt,documentNumber,supplierRow,stockRows,treasuryRows,
-  accountRows,warehouseId,warehouseName,vatRate,actor,employeeRow}=input;
+  accountRows,warehouseId,warehouseName,vatRate,actor,employeeRow,currencies=[],warehouses=[]}=input;
  const type=body.documentType;
  if(!['purchase','expense'].includes(type))fail('MINI_FINANCIAL_TYPE_INVALID');
  const id=(type==='purchase'?'pur-mini-':'exp-mini-')+draftId;
@@ -84,7 +85,12 @@ export function miniFinancialChanges(input){
  const counterparty=employeeRow?.value||supplierRow?.value;
  if(!counterparty)fail('MINI_FINANCIAL_COUNTERPARTY_MISSING');
  const counterpartyName=counterparty.name;
- const paidMinor=cents(amount.paidAmount),remainingMinor=cents(amount.remainingAmount);
+ const fx=body.exchangeRate||1,currency=body.currency||'ILS';
+ const cashBase=cents((body.cashPaidAmount||0)*(body.cashExchangeRate||1)),bankBase=cents((body.bankPaidAmount||0)*(body.bankExchangeRate||1));
+ const paidMinor=body.financialContract===2?cashBase+bankBase:cents(amount.paidAmount);
+ const totalBase=cents(amount.totalAmount*fx),remainingMinor=totalBase-paidMinor;
+ if(remainingMinor<0)fail('MINI_PURCHASE_PAYMENT_EXCEEDS_TOTAL');
+ const symbol=c=>currencies.find(x=>x.code===c)?.symbol||(c==='ILS'?'₪':c);
  const kind=body.counterpartyKind;
  if(!['supplier','customer','employee'].includes(kind)||
     (kind==='employee'?employeeRow?.record_id!==body.customerId:supplierRow?.record_id!==body.customerId||![kind,'both'].includes(supplierRow?.value?.type)))
@@ -114,9 +120,11 @@ export function miniFinancialChanges(input){
    fail('MINI_FINANCIAL_CASH_TREASURY_TYPE');
   if(leg.kind==='bank'&&row.value.type==='cash_box')
    fail('MINI_FINANCIAL_BANK_TREASURY_TYPE');
-  return {...leg,row};
+  const currency=body[leg.kind+'Currency']||'ILS',rate=body[leg.kind+'ExchangeRate']||1;
+  if(leg.kind==='bank'&&(row.value.currency||'ILS')!==currency)fail('MINI_FINANCIAL_BANK_CURRENCY_MISMATCH');
+  return {...leg,row,currency,rate,base:money(cents(leg.amount*rate))};
  });
- const legTotal=legs.reduce((s,leg)=>s+cents(leg.amount),0);
+ const legTotal=legs.reduce((s,leg)=>s+cents(leg.base),0);
  if(legTotal!==paidMinor)fail('MINI_FINANCIAL_SETTLEMENT_MISMATCH');
  const accountingChanges=[];
  const value={
@@ -126,18 +134,18 @@ export function miniFinancialChanges(input){
   ...(employeeRow?{employeeId:employeeRow.record_id}:{}),
   date:body.date||createdAt.slice(0,10),
   notes:body.notes,items:amount.items,overallDiscountAmount:amount.overallDiscount,
-  currency:'ILS',currencySymbol:'₪',exchangeRate:1,
+  currency,currencySymbol:symbol(currency),exchangeRate:fx,
   subtotal:amount.subtotal,taxRate:amount.taxRate,taxAmount:amount.taxAmount,
   totalAmount:amount.totalAmount,paidAmount:amount.paidAmount,
-  baseTotalAmount:amount.totalAmount,basePaidAmount:amount.paidAmount,
+  baseTotalAmount:money(totalBase),basePaidAmount:money(paidMinor),
   remainingAmount:amount.remainingAmount,paymentMethod:body.paymentMethod,
   status:remainingMinor===0?'paid':paidMinor>0?'partial':'unpaid',
   cashPaidAmount:body.cashPaidAmount||0,bankPaidAmount:body.bankPaidAmount||0,
-  cashPaymentCurrency:'ILS',bankPaymentCurrency:'ILS',
-  cashPaymentExchangeRate:1,bankPaymentExchangeRate:1,
+  cashPaymentCurrency:body.cashCurrency||'ILS',bankPaymentCurrency:body.bankCurrency||'ILS',
+  cashPaymentExchangeRate:body.cashExchangeRate||1,bankPaymentExchangeRate:body.bankExchangeRate||1,
   cashTreasuryAccountCode:body.cashTreasuryCode||'',
   bankTreasuryAccountCode:body.bankTreasuryCode||'',
-  cashBasePaidAmount:body.cashPaidAmount||0,bankBasePaidAmount:body.bankPaidAmount||0,
+  cashBasePaidAmount:money(cashBase),bankBasePaidAmount:money(bankBase),
   paymentReceiptNote:body.paymentNotes,createdAt,
   ...(legs.length===1?{treasuryAccountCode:legs[0].code}:{}),
   ...(actor.branchId?{branchId:actor.branchId}:{})
@@ -149,6 +157,26 @@ export function miniFinancialChanges(input){
    customerId:body.counterpartyKind==='customer'?supplierRow?.record_id:undefined,
    supplierName:counterpartyName,warehouse:warehouseName,
    supplierInvoiceNumber:body.supplierInvoiceNumber||undefined});
+  if(body.financialContract===2){
+   Object.assign(value,{warehouseId,warehouseName,financialContract:2});
+   const groupedItems=new Map(),stockValuesBase=new Map();
+   for(const line of amount.items){
+    const prior=groupedItems.get(line.itemId)||{quantity:0,net:0};
+    groupedItems.set(line.itemId,{quantity:qty3(prior.quantity+line.quantity),net:prior.net+cents(line.total)});
+   }
+   let allocated=0,index=0;
+   for(const [itemId,g] of groupedItems){
+    const subtotal=cents(amount.subtotal*fx);
+    const cost=++index===groupedItems.size?subtotal-allocated:Math.round(g.net*fx);
+    if(cost<0)fail('MINI_PURCHASE_LINE_ALLOCATION_INVALID');
+    allocated+=cost;stockValuesBase.set(itemId,money(cost));
+   }
+   const versionMap=new Map([...stockRows,...accountRows,...treasuryRows,...(supplierRow?[supplierRow]:[])].map(r=>[r.record_id,Number(r.version)]));
+   const changes=buildPurchasePostingChanges({newPur:value,groupedItems,stockValuesBase,inventory:stockRows.map(r=>({...r.value,id:r.record_id})),parties:supplierRow?[{...supplierRow.value,id:supplierRow.record_id}]:[],accounts:accountRows.map(r=>r.value),accountIds:new Map(accountRows.map(r=>[r.value.code,r.record_id])),currencies,warehouses,verifiedPayments:legs.map(l=>({...l,treasuryCode:l.code,treasury:{...l.row.value,id:l.row.record_id}})),baseTotalAmount:money(totalBase),baseSubtotal:money(cents(amount.subtotal*fx)),baseTaxAmount:money(totalBase-cents(amount.subtotal*fx)),unpaidBase:money(remainingMinor),now:createdAt}).map(c=>({...c,expectedVersion:versionMap.get(c.id)||0}));
+   const command={id:draftId,workspaceId:input.workspace,actorId:actor.id,createdAt:Date.parse(createdAt),attempts:0,retryAt:0,status:'pending',changes};
+   validateCommand(command,input.workspace);
+   return {command,id,documentNumber,amount,partyName:counterpartyName};
+  }
   accountingChanges.push({entity:'purchases',id,expectedVersion:0,value});
  }else{
   Object.assign(value,{
@@ -178,11 +206,11 @@ export function miniFinancialChanges(input){
   journal.push({accountCode:code,accountName:account.value.name,
    debit:money(debit),credit:money(credit),description});
  };
- const subtotal=cents(amount.subtotal),tax=cents(amount.taxAmount);
+ const subtotal=cents(amount.subtotal*fx),tax=totalBase-subtotal;
  push(type==='purchase'?'1301':expAccount.value.code,subtotal,0,
   type==='purchase'?'مشتريات مخزنية':'فاتورة مصروف');
  if(tax>0)push('2103',tax,0,'ضريبة مدخلات');
- for(const leg of legs)push(leg.kind==='cash'?'1101':'1102',0,cents(leg.amount),
+ for(const leg of legs)push(leg.kind==='cash'?'1101':'1102',0,cents(leg.base),
   leg.kind==='cash'?'سداد نقدي':'سداد بنكي أو محفظة');
  if(remainingMinor>0){
   push(counterpartyLedger,0,remainingMinor,'تسوية ذمة الطرف — '+counterpartyName);
@@ -237,25 +265,26 @@ export function miniFinancialChanges(input){
   const row=leg.row,t=row.value;
   const paid=cents(leg.amount);
   const balances=nativeBalances(t);
-  if(leg.kind==='bank'&&t.currency&&t.currency!=='ILS')fail('MINI_FINANCIAL_TREASURY_BALANCE_INVALID');
-  const original=Number(balances.ILS??0);
+  if(leg.kind==='bank'&&t.currency&&t.currency!==leg.currency)fail('MINI_FINANCIAL_TREASURY_BALANCE_INVALID');
+  const original=Number(balances[leg.currency]??0);
   const base=Number(t.balance||0);
   if(!Number.isFinite(original)||!Number.isFinite(base))
    fail('MINI_FINANCIAL_TREASURY_BALANCE_INVALID');
-  const balance=money(cents(Math.abs(base))*(base<0?-1:1)-paid);
+  if(leg.currency!=='ILS'&&original<leg.amount)fail('FX_INSUFFICIENT_NATIVE_BALANCE');
+  const balance=money(cents(Math.abs(base))*(base<0?-1:1)-cents(leg.base));
   const currencyBalance=money(cents(Math.abs(original))*(original<0?-1:1)-paid);
   const txId='tx-mini-'+draftId+'-'+leg.kind;
   const voucherId='vch-mini-'+draftId+'-'+leg.kind;
   const voucherNumber='PAY-'+documentNumber+'-'+leg.kind.toUpperCase();
   const tx={id:txId,treasuryId:t.id,treasuryName:t.name,date:value.date,
-   type:'withdrawal',amount:leg.amount,currency:'ILS',currencySymbol:'₪',
-   exchangeRate:1,baseCurrency:'ILS',baseAmount:-leg.amount,
+   type:'withdrawal',amount:leg.amount,currency:leg.currency,currencySymbol:symbol(leg.currency),
+   exchangeRate:leg.rate,baseCurrency:'ILS',baseAmount:-leg.base,
    balanceAfter:balance,balanceAfterCurrency:currencyBalance,
    partyName:counterpartyName,description:documentNumber+' — '+(body.paymentNotes||'سداد'),
    referenceType:type,referenceId:type==='expense'?voucherId:id,voucherNumber};
   accountingChanges.push({entity:'treasuries',id:row.record_id,
    expectedVersion:Number(row.version),
-   value:{...t,balance,currencyBalances:{...balances,ILS:currencyBalance},
+   value:{...t,balance,currencyBalances:{...balances,[leg.currency]:currencyBalance},
     transactions:[tx,...(Array.isArray(t.transactions)?t.transactions:[])]}});
   accountingChanges.push({entity:'vouchers',id:voucherId,expectedVersion:0,value:{
    id:voucherId,voucherNumber,
@@ -263,8 +292,8 @@ export function miniFinancialChanges(input){
    partyName:counterpartyName,partyType:kind,...(employeeRow?{employeeId:employeeRow.record_id}:{}),amount:leg.amount,paymentMethod:leg.kind==='cash'?'cash':'bank_transfer',
    accountCode:type==='purchase'?counterpartyLedger:expAccount.value.code,
    ...(type==='expense'?{expensePaymentOrigin:'initial'}:{}),
-   treasuryAccountCode:leg.code,currency:'ILS',
-   currencySymbol:'₪',baseAmount:leg.amount,relatedDocType:type,
+   treasuryAccountCode:leg.code,currency:leg.currency,
+   currencySymbol:symbol(leg.currency),baseAmount:leg.base,...(body.financialContract===2?{exchangeRate:leg.rate}:{}),relatedDocType:type,
    relatedDocId:id,description:documentNumber+' — '+(body.paymentNotes||'سداد')
   }});
  }

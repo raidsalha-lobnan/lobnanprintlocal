@@ -127,7 +127,7 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
  <div class="vbody">
   <div class="vrow"><button id="vReceipt" type="button" aria-pressed="true">قبض</button><button id="vPayment" type="button" aria-pressed="false">صرف</button><button id="vClearing" type="button" aria-pressed="false">مقاصة</button></div>
   <div class="vbody" id="vStandard">
-  <div class="vrow"><div class="vfield"><label for="vDate">التاريخ</label><input id="vDate" type="date"/></div><span>₪ شيكل</span></div>
+  <div class="vrow"><div class="vfield"><label for="vDate">التاريخ</label><input id="vDate" type="date"/></div><div class="vfield"><label for="vCurrency">العملة</label><select id="vCurrency"><option value="ILS">شيكل</option></select></div><div class="vfield"><label for="vRate">سعر الصرف</label><input id="vRate" type="number" min=".000001" step="any" value="1"/></div></div>
   <div class="vrow"><select id="vPartyType" aria-label="نوع الجهة" style="flex:0 0 72px"><option value="customer">عميل</option><option value="supplier">مورد</option><option value="employee">موظف</option></select><label id="vPartyLabel" for="vParty" style="display:none">العميل</label><div class="vparty"><input id="vParty" autocomplete="off" placeholder="ابحث بالاسم أو الكود"/><div id="vMatches" class="hidden"></div></div></div>
   <div class="vrow hidden" id="vSubRow"><label for="vSub">الفرعي</label><select id="vSub"></select></div>
   <div class="vrow"><div class="vfield"><label for="vAmount">المبلغ</label><input id="vAmount" type="number" min="0.01" step=".01" inputmode="decimal" placeholder="0.00"/></div><div class="vfield" id="vDiscountField"><label for="vDiscount">الخصم</label><input id="vDiscount" type="number" min="0" step=".01" inputmode="decimal" value="0"/></div></div>
@@ -230,6 +230,12 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
    </div>
    <input id="newCustomerPhone" maxlength="35" type="tel" placeholder="الهاتف (اختياري)" style="margin-top:6px"/>
   </div>
+  <div id="financialFields" style="margin-top:8px">
+   <div class="compact-mode-row"><label for="invoiceCurrency">عملة الفاتورة</label><select id="invoiceCurrency"><option value="ILS">شيكل</option></select><label for="invoiceRate">الصرف</label><input id="invoiceRate" type="number" min=".000001" step="any" value="1"/></div>
+   <div class="compact-mode-row" id="entryWarehouseRow"><label for="entryWarehouse">المستودع</label><select id="entryWarehouse"><option value="">اختر المستودع</option></select></div>
+   <div class="compact-mode-row"><label for="cashCurrency">عملة النقد</label><select id="cashCurrency"><option value="ILS">شيكل</option></select><label for="cashRate">الصرف</label><input id="cashRate" type="number" min=".000001" step="any" value="1"/></div>
+   <div class="compact-mode-row"><label for="bankCurrency">عملة البنك</label><select id="bankCurrency"><option value="ILS">شيكل</option></select><label for="bankRate">الصرف</label><input id="bankRate" type="number" min=".000001" step="any" value="1"/></div>
+  </div>
   <div id="purchaseMetaPanel" class="compact-mode-row hidden">
    <label for="supplierInvoiceNumber">فاتورة المورد</label>
    <input id="supplierInvoiceNumber" maxlength="100" autocomplete="off" placeholder="رقم فاتورة المورد (اختياري)"/>
@@ -316,6 +322,6 @@ label{display:block;font-size:12px;color:#3a5663;margin:12px 0 4px;font-weight:6
 <script src="/vendor/html5-qrcode-2.3.8.min.js"></script>
 <script src="/telegram-barcode.js?v=2"></script>
 <script src="/active-server-config.js"></script>
-<script src="/telegram-pos.js?v=telegram-offline-entry-v2-accounting-parity-v1"></script>
+<script src="/telegram-pos.js?v=telegram-offline-entry-v2-financial-contract-v2"></script>
 </body>
 </html>

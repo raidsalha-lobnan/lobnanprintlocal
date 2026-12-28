@@ -28,9 +28,9 @@ export async function listMiniReturnSources(service,auth,type){
   try{
    const doc=r.value,calc=sale?quoteLinkedSalesReturn(doc,previous,moves,[]):calculateLinkedPurchaseReturn(doc,previous,[]);
    const items=calc.available.filter(x=>x.remaining>0).map(x=>({itemId:x.itemId,itemName:x.itemName,quantity:x.quantity,remaining:x.remaining,net:x.net,tax:x.tax}));
-   if(!items.length||items.length>25||doc.currency&&doc.currency!=='ILS')continue;
+   if(!items.length||items.length>25)continue;
    // Only public financial selection data, never historical cost or customer balances.
-   result.push({id:r.record_id,number:doc.invoiceNumber,date:doc.date,partyName:doc.customerName||doc.counterpartyName||doc.supplierName,items,previous:previous.filter(p=>p[sourceKey]===doc.id).flatMap(p=>p.items.map(i=>({itemId:i.itemId,quantity:i.quantity})))});
+   result.push({id:r.record_id,number:doc.invoiceNumber,date:doc.date,currency:doc.currency||'ILS',exchangeRate:doc.exchangeRate||1,partyName:doc.customerName||doc.counterpartyName||doc.supplierName,items,previous:previous.filter(p=>p[sourceKey]===doc.id).flatMap(p=>p.items.map(i=>({itemId:i.itemId,quantity:i.quantity})))});
   }catch{}
  }
  return {ok:true,sources:result};
@@ -41,13 +41,13 @@ export async function commitMiniReturn(service,client,auth,draftId,draft){
  if(draft.status==='posted'){
   const record=(await client.query('SELECT value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',[service.workspace,entity,id])).rows[0]?.value;
   if(!record||!auth.access.canRead(entity,record,id))fail('MINI_RETURN_RECEIPT_NOT_FOUND',409);
-  return {ok:true,alreadyPosted:true,invoiceId:id,invoiceNumber:record.returnNumber,customerName:record.customerName||record.supplierName,totalAmount:record.totalAmount};
+  return {ok:true,alreadyPosted:true,invoiceId:id,invoiceNumber:record.returnNumber,customerName:record.customerName||record.supplierName,totalAmount:record.totalAmount,...(record.currency&&record.currency!=='ILS'?{currency:record.currency}:{})};
  }
  await client.query('INSERT INTO sync_workspaces(id) VALUES($1) ON CONFLICT(id) DO NOTHING',[service.workspace]);
  await client.query('SELECT next_sequence FROM sync_workspaces WHERE id=$1 FOR UPDATE',[service.workspace]);
  const sourceEntity=sourceFor(body.documentType);
  const source=(await client.query('SELECT value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',[service.workspace,sourceEntity,body.sourceId])).rows[0]?.value;
- if(!source||!auth.access.canRead(sourceEntity,source,body.sourceId)||source.currency&&source.currency!=='ILS')fail('MINI_RETURN_SOURCE_NOT_AUTHORIZED',403);
+ if(!source||!auth.access.canRead(sourceEntity,source,body.sourceId))fail('MINI_RETURN_SOURCE_NOT_AUTHORIZED',403);
  const now=new Date().toISOString(),doc={id,postingVersion:2,date:body.date,createdAt:now,[sale?'invoiceId':'purchaseInvoiceId']:body.sourceId,items:body.items,settlementType:body.settlementType,treasuryAccountCode:body.treasuryAccountCode,notes:body.notes};
  const {expected,byKey}=await buildReturnEffectsFromSnapshot(client,service.workspace,{entity,id,value:doc});
  const record=expected.find(c=>c.entity===entity&&c.id===id)?.value;
@@ -58,5 +58,5 @@ export async function commitMiniReturn(service,client,auth,draftId,draft){
  const saved=receipt.changes.find(c=>c.entity===entity&&c.id===id)?.value;
  if(!saved||!saved.isOfficial)fail('MINI_RETURN_CONFIRMATION_INVALID',409);
  await client.query("UPDATE sync_telegram_pos_drafts SET status='posted',invoice_id=$3,updated_at=now() WHERE workspace=$1 AND draft_id=$2",[service.workspace,draftId,id]);
- return {ok:true,invoiceId:id,invoiceNumber:saved.returnNumber,customerName:saved.customerName||saved.supplierName,totalAmount:saved.totalAmount};
+ return {ok:true,invoiceId:id,invoiceNumber:saved.returnNumber,customerName:saved.customerName||saved.supplierName,totalAmount:saved.totalAmount,...(saved.currency&&saved.currency!=='ILS'?{currency:saved.currency}:{})};
 }
