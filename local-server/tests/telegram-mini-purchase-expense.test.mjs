@@ -174,3 +174,11 @@ test('v2 foreign expense uses base ledger with no inventory, and rejects unavail
  assert.equal(find('journalEntries').lines.reduce((n,l)=>n+l.debit-l.credit,0),0);
  assert.throws(()=>run(fields),/FX_INSUFFICIENT_NATIVE_BALANCE/);
 });
+
+test('first receipt into one of multiple warehouses persists explicit zero partitions for later sales',()=>{
+ const fresh={...stock[0],value:{...sku,stockQuantity:0,warehouseStock:{}}};
+ const result=run({financialContract:2,currency:'ILS',exchangeRate:1,warehouseId:'second'},{warehouseId:'second',warehouseName:'second',warehouses:[{id:'main',name:'main',status:'active'},{id:'second',name:'second',status:'active'}],stockRows:[fresh]});
+ const item=result.command.changes.find(c=>c.entity==='inventory').value;
+ assert.deepEqual(item.warehouseStock,{main:0,second:4});
+ assert.deepEqual(item.warehouseStocks,{main:0,second:4});
+});

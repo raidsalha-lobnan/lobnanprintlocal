@@ -173,6 +173,16 @@ export function miniFinancialChanges(input){
    }
    const versionMap=new Map([...stockRows,...accountRows,...treasuryRows,...(supplierRow?[supplierRow]:[])].map(r=>[r.record_id,Number(r.version)]));
    const changes=buildPurchasePostingChanges({newPur:value,groupedItems,stockValuesBase,inventory:stockRows.map(r=>({...r.value,id:r.record_id})),parties:supplierRow?[{...supplierRow.value,id:supplierRow.record_id}]:[],accounts:accountRows.map(r=>r.value),accountIds:new Map(accountRows.map(r=>[r.value.code,r.record_id])),currencies,warehouses,verifiedPayments:legs.map(l=>({...l,treasuryCode:l.code,treasury:{...l.row.value,id:l.row.record_id}})),baseTotalAmount:money(totalBase),baseSubtotal:money(cents(amount.subtotal*fx)),baseTaxAmount:money(totalBase-cents(amount.subtotal*fx)),unpaidBase:money(remainingMinor),now:createdAt}).map(c=>({...c,expectedVersion:versionMap.get(c.id)||0}));
+   // The desktop receipt builder treats an absent registered stock key as
+   // zero only after proving the aggregate. Materialize those zero entries so
+   // a subsequent strict, server-verified multi-warehouse sale can use the
+   // newly received item without asking the user to reconcile it again.
+   if(warehouses.length>1)for(const c of changes.filter(x=>x.entity==='inventory')){
+    const map=c.value.warehouseStock;
+    if(!map||Math.abs(Object.values(map).reduce((n,v)=>n+Number(v),0)-c.value.stockQuantity)>0.000001)fail('MINI_PURCHASE_WAREHOUSE_AGGREGATE_MISMATCH');
+    c.value.warehouseStock=Object.fromEntries(warehouses.map(w=>[w.id,map[w.id]??0]));
+    c.value.warehouseStocks=Object.fromEntries(warehouses.map(w=>[w.name,c.value.warehouseStock[w.id]]));
+   }
    const command={id:draftId,workspaceId:input.workspace,actorId:actor.id,createdAt:Date.parse(createdAt),attempts:0,retryAt:0,status:'pending',changes};
    validateCommand(command,input.workspace);
    return {command,id,documentNumber,amount,partyName:counterpartyName};
