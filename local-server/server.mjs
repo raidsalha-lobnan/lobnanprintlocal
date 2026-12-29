@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import pg from 'pg';
 import {SyncService} from './sync-service.mjs';
+import {accountBootstrapScope,accountBootstrapManifest,assertAccountBootstrapDirectory,validateAccountBootstrapRequest,verifiedAccountBootstrapPage} from './account-bootstrap-pages.mjs';
 import {readReceiptAmendmentContext} from './receipt-amendment-context.mjs';
 import {reverseStandaloneVoucher} from './standalone-voucher-reversal.mjs';
 import {applyWorkshopAdvanceToInvoice} from './workshop-advance-application-service.mjs';
@@ -357,7 +358,7 @@ const srv=http.createServer(async(req,res)=>{
       }catch(error){console.warn('SYNC_HEALTH_DATABASE_UNAVAILABLE',String(error));}
       return json(res,200,{ok:true,workspace,database,authMode:STRICT_AUTH?'users':'legacy',
         telegramTransport:telegramHub.cloudWebhookActive?'cloud-webhook-configured':'polling',
-        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,documentRecoveryV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,pushChunksV2:true,gzipPushV1:GZIP_PUSH_ENABLED,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true,backgroundDevicePostingV1:STRICT_AUTH}},cors);
+        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,documentRecoveryV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,pushChunksV2:true,gzipPushV1:GZIP_PUSH_ENABLED,recordManifestV1:true,accountBootstrapPagesV1:STRICT_AUTH,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true,backgroundDevicePostingV1:STRICT_AUTH}},cors);
     }
     if(STRICT_AUTH&&req.method==='POST'&&url.pathname===TELEGRAM_CLOUD_RELAY_PATH){
       // A dedicated bot-update capability, never reusable as accounting auth.
@@ -942,6 +943,29 @@ const srv=http.createServer(async(req,res)=>{
       const current=await currentWorkspaceSettings(pool,workspace,access,
         {id:knownId,version:knownVersion});
       return await sendSyncTransportJson(res,200,current,cors,req,{enabled:SYNC_GZIP_READS});
+    }
+    // Initial account activation uses small verified pages, not one giant
+    // response over the public tunnel. All three reads require a normal user
+    // session; the background posting grant cannot read any of these routes.
+    if(req.method==='GET' && url.pathname==='/api/v1/bootstrap/manifest'){
+      if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
+      const scope=accountBootstrapScope(workspace,access);
+      const snapshot=await service.bootstrap(workspace);
+      const authorized=safeSnapshot(filterSnapshot(snapshot,access),access);
+      assertAccountBootstrapDirectory(authorized,workspace,access,scope);
+      return await sendSyncTransportJson(res,200,accountBootstrapManifest(authorized,scope),cors,req,{enabled:true});
+    }
+    if(req.method==='POST' && url.pathname==='/api/v1/bootstrap/records'){
+      if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
+      const scope=accountBootstrapScope(workspace,access);
+      const keys=validateAccountBootstrapRequest(await parseBody(req,192000),scope);
+      const rows=await service.resolveAccountBootstrapRecords(workspace,keys);
+      const authorized=safeSnapshot(filterSnapshot({records:rows},access),access);
+      return await sendSyncTransportJson(res,200,verifiedAccountBootstrapPage(authorized.records,keys,scope),cors,req,{enabled:true});
+    }
+    if(req.method==='GET' && url.pathname==='/api/v1/bootstrap/scope'){
+      if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
+      return json(res,200,{scope:accountBootstrapScope(workspace,access)},cors);
     }
     if(req.method==='GET' && url.pathname==='/api/v1/bootstrap'){
       const snapshot=await service.bootstrap(workspace);

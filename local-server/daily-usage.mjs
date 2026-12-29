@@ -7,6 +7,7 @@ const calendar=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles',y
 export const quotaDay=date=>calendar.format(date);
 const routes=new Map(Object.entries({
   '/api/v1/bootstrap':'bootstrap','/api/v1/records/manifest':'manifest',
+  '/api/v1/bootstrap/manifest':'manifest','/api/v1/bootstrap/records':'bootstrap','/api/v1/bootstrap/scope':'other',
   '/api/v1/events':'events','/api/v1/head':'head','/api/v1/settings/current':'settings',
   '/api/v1/records/resolve':'other','/api/v1/invoices/record':'other',
   '/api/v1/auth/directory':'other','/api/v1/receipts/amendment-context':'other',

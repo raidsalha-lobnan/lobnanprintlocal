@@ -98,6 +98,32 @@ test('isolated PostgreSQL server enforces login, branch ACL, no secret leakage, 
   assert.equal(JSON.stringify(cashierSnap.data).includes('test-admin-only'),false);
   assert.equal(JSON.stringify(cashierSnap.data).includes('test-cashier-only'),false);
   assert.equal((await api('/api/v1/bootstrap',{token:worker.data.token,Origin:'https://attacker.example'})).status,403);
+  // The bounded initial-activation API must return the identical read-only
+  // projection as the original snapshot, with the same ACL and cursor.
+  const workerManifest=await api('/api/v1/bootstrap/manifest',{token:worker.data.token});
+  assert.equal(workerManifest.status,200);
+  assert.deepEqual(workerManifest.data.cursor,cashierSnap.data.cursor);
+  assert.equal(workerManifest.data.records.length,cashierSnap.data.records.length);
+  assert.equal(JSON.stringify(workerManifest.data).includes('totalAmount'),false);
+  assert.equal(workerManifest.data.records.some(r=>r.id==='inv2'),false);
+  const workerPage=await api('/api/v1/bootstrap/records',{method:'POST',token:worker.data.token,
+    body:{scope:workerManifest.data.scope,keys:workerManifest.data.records}});
+  assert.equal(workerPage.status,200);
+  assert.deepEqual(workerPage.data.records,cashierSnap.data.records);
+  const scopeCheck=await api('/api/v1/bootstrap/scope',{token:worker.data.token});
+  assert.equal(scopeCheck.data.scope,workerManifest.data.scope);
+  const adminManifest=await api('/api/v1/bootstrap/manifest',{token:admin.data.token});
+  assert.equal(adminManifest.status,200);
+  const forbiddenKey=adminManifest.data.records.find(r=>r.id==='inv2');
+  assert.ok(forbiddenKey);
+  assert.equal((await api('/api/v1/bootstrap/records',{method:'POST',token:worker.data.token,
+    body:{scope:workerManifest.data.scope,keys:[forbiddenKey]}})).status,409);
+  assert.equal((await api('/api/v1/bootstrap/records',{method:'POST',token:worker.data.token,
+    body:{scope:adminManifest.data.scope,keys:[forbiddenKey]}})).status,409);
+  assert.equal((await api('/api/v1/bootstrap/manifest')).status,401);
+  assert.equal((await api('/api/v1/bootstrap/manifest',{token:background.token})).status,403);
+  assert.equal((await api('/api/v1/bootstrap/manifest',{token:worker.data.token,Origin:'https://attacker.example'})).status,403);
+
   const forbidden={
     id:'command-crossbranch-0001',workspaceId:'lobnan_main',
     changes:[{entity:'invoices',id:'new2',expectedVersion:0,

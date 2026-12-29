@@ -97,6 +97,20 @@ export class SyncService {
       return {records:parseRows(r.rows),cursor:makeCursor(w.rows[0]?.next_sequence ?? 0)};
     },'REPEATABLE READ READ ONLY');
   }
+  /** Exact rows for an authenticated bootstrap manifest; include tombstones
+   * so the initial cursor keeps the same semantics as the full snapshot.
+   * The HTTP boundary validates bounded keys and checks the exact versions. */
+  async resolveAccountBootstrapRecords(workspace,keys){
+    const entities=keys.map(k=>k.entity),ids=keys.map(k=>k.id);
+    const result=await this.pool.query(
+      `SELECT records.entity,records.record_id,records.version,records.value
+       FROM unnest($2::text[],$3::text[]) AS requested(entity,record_id)
+       JOIN sync_records AS records
+         ON records.workspace=$1 AND records.entity=requested.entity
+         AND records.record_id=requested.record_id`,
+      [workspace,entities,ids]);
+    return parseRows(result.rows);
+  }
   /** Lightweight, consistent SQL identity/version catalogue. The HTTP route
    * applies the CURRENT authenticated user's read/branch policy before exposing
    * any IDs. Values never leave the server in the manifest.
