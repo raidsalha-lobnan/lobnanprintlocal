@@ -324,3 +324,51 @@ test('a changed role locks the account and replaces old confirmed scope only aft
  assert.equal(commands[0].error,'AUTHORIZATION_SCOPE_CHANGED_REVIEW_REQUIRED');
  assert.equal(await layer.local.canOpenVerifiedOfflineCache(alice.id),true);
 });
+
+test('activated cached Windows account remains locally writable while server login and native drain never respond; no sync before view is ready', {timeout:10000},async()=>{
+ const paths:string[]=[],phases:string[]=[];let drainCalls=0,reservations=0;
+ const bridge=(globalThis as any).electronAPI;
+ bridge.backgroundSyncAcquire=async(actor:string)=>{assert.equal(actor,alice.id);reservations++;return 'local-lease';};
+ bridge.backgroundSyncDrain=()=>{drainCalls++;return new Promise(()=>{});};
+ bridge.backgroundSyncRelease=async()=>{};
+ let finish!:(response:Response)=>void;
+ globalThis.fetch=async(input)=>{
+  const path=new URL(String(input)).pathname;paths.push(path);
+  if(path.endsWith('/auth/login'))return new Promise<Response>(resolve=>{finish=resolve;});
+  if(path.endsWith('/auth/directory'))return Response.json({records:directory});
+  return down();
+ };
+ assert.equal((await runtime.loginLocalFirst(alice.email,'correct')).id,alice.id);
+ layer=await runtime.createUnifiedDataLayer(workspace,{deferBackgroundWork:true,onProgress:phase=>phases.push(phase)});
+ const grouped=await layer.repository.getAllVisibleGrouped();
+ assert.ok(grouped.roles.some(r=>r.id===alice.roleId));
+ assert.equal(reservations,1);assert.equal(drainCalls,0);
+ assert.equal(phases.at(-1),'projection');
+ assert.deepEqual(paths,['/api/v1/auth/login']);
+ await layer.local.enqueue([invoice('local-before-sync')],'stable-local-startup-command');
+ assert.ok(nativeStores.outbox.some(c=>c.id==='stable-local-startup-command'));
+ finish(down());await runtime.waitForLoginCheck();
+ assert.equal(paths.includes('/api/v1/auth/directory'),false);
+ layer.startBackgroundWork();
+ await eventually(()=>drainCalls===1);
+ assert.equal(paths.some(path=>path.endsWith('/push')),false);
+ assert.equal((await layer.local.pending()).length,2);
+ assert.equal(runtime.getCurrentSessionProfile()?.id,alice.id);
+});
+
+test('verified saved account can open from a restarted SQLite profile with the internet completely disconnected',async()=>{
+ (navigator as any).onLine=false;
+ const requests:string[]=[];
+ globalThis.fetch=async(input)=>{requests.push(String(input));throw Error('network must not be used');};
+ const original=structuredClone(nativeStores.outbox);
+ assert.equal((await runtime.loginLocalFirst(alice.email,'correct')).id,alice.id);
+ layer=await runtime.createUnifiedDataLayer(workspace,{deferBackgroundWork:true});
+ const grouped=await layer.repository.getAllVisibleGrouped();
+ assert.deepEqual(grouped.users.map(user=>user.id),[alice.id]);assert.ok(grouped.roles.some(role=>role.id===alice.roleId));
+ assert.deepEqual(requests,[]);
+ assert.deepEqual(nativeStores.outbox,original);
+ await layer.local.enqueue([invoice('airplane-mode-sale')],'airplane-mode-original-id');
+ assert.ok(nativeStores.outbox.some(c=>c.id==='airplane-mode-original-id'));
+ layer.startBackgroundWork();await new Promise(r=>setTimeout(r,5));
+ assert.deepEqual(requests,[]);
+});

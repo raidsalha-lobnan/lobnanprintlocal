@@ -110,6 +110,8 @@ class NativeStore{
   this.authDelete=db.prepare('DELETE FROM local_auth WHERE key=?');
   this.write=db.prepare('INSERT INTO idb_store_snapshots(database_name,store_name,data_json,saved_at) VALUES(?,?,?,?) ON CONFLICT(database_name,store_name) DO UPDATE SET data_json=excluded.data_json,saved_at=excluded.saved_at');
   this.list=db.prepare('SELECT store_name,data_json FROM idb_store_snapshots WHERE database_name=?');
+  this.manifest=db.prepare("SELECT store_name,CASE WHEN json_valid(data_json) THEN json_type(data_json) ELSE 'invalid' END AS kind FROM idb_store_snapshots WHERE database_name=?");
+  this.pendingSnapshot=db.prepare("SELECT data_json FROM idb_store_snapshots WHERE database_name=? AND store_name='outbox'");
   this.attemptRead=db.prepare('SELECT data_json FROM pos_attempts WHERE key=?');
   this.attemptWrite=db.prepare('INSERT INTO pos_attempts(key,data_json,saved_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET data_json=excluded.data_json,saved_at=excluded.saved_at');
   this.attemptRemove=db.prepare('DELETE FROM pos_attempts WHERE key=?');
@@ -120,6 +122,20 @@ class NativeStore{
   this.backgroundReceiptList=db.prepare("SELECT o.command_id AS commandId,o.fingerprint,o.status,o.attempts,o.error,o.receipt_json AS receiptJson FROM idb_store_snapshots s JOIN json_each(s.data_json) c JOIN desktop_background_outcomes o ON o.database_name=s.database_name AND o.command_id=json_extract(c.value,'$.id') WHERE s.database_name=? AND s.store_name='outbox'");
   this.backgroundOutcomeWrite=db.prepare("INSERT INTO desktop_background_outcomes(database_name,command_id,fingerprint,status,attempts,error,receipt_json,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(database_name,command_id,fingerprint) DO UPDATE SET status=excluded.status,attempts=excluded.attempts,error=excluded.error,receipt_json=excluded.receipt_json,updated_at=excluded.updated_at WHERE desktop_background_outcomes.status<>'committed'");
 
+ }
+ readStoreManifest(name){
+  requireWorkspace(name);
+  const present=[];
+  for(const row of this.manifest.all(name)){
+   if(!STORE_NAMES.includes(row.store_name))continue;
+   if(row.kind!=='array')throw Error('DESKTOP_SQLITE_INCOMPLETE_SNAPSHOT_REVIEW_REQUIRED');
+   present.push(row.store_name);
+  }
+  const pending=this.pendingSnapshot.get(name);
+  const outboxIds=pending?JSON.parse(pending.data_json).map(row=>row?.id):[];
+  if(outboxIds.some(id=>typeof id!=='string'||!id)||new Set(outboxIds).size!==outboxIds.length)
+   throw Error('DESKTOP_SQLITE_PENDING_OUTBOX_RECONCILIATION_REQUIRED');
+  return {present,outboxIds};
  }
  readStores(name){
   requireWorkspace(name);

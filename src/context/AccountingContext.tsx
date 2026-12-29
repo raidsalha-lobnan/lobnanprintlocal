@@ -27,7 +27,8 @@ import {bindInventoryUnit} from '../utils/catalogUnitIdentity';
 import { TelegramService } from '../services/TelegramService';
 import { onlineInvoicePostingService } from '../services/onlineInvoicePostingService';
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { createUnifiedDataLayer } from '../sync-next/boot';
+import { createUnifiedDataLayer,type AccountStartupPhase } from '../sync-next/boot';
+import {AccountStartupScreen,accountStartupErrorCode} from '../components/AccountStartupScreen';
 import {repositoryStartupNeedsManualAction,repositoryStartupRetryDelay} from '../sync-next/repositoryStartupRetry';
 import { clearSession,secureLoginEnabled,getCurrentSessionActorId,getCurrentSessionProfile,sameAccess,invalidateSession,getCurrentSessionToken } from '../services/secureAuth';
 import {getBinaryAttachment,deleteBinaryAttachment,listBinaryAttachmentIds} from '../utils/fileStorage';
@@ -1302,6 +1303,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const [unifiedRepository, setUnifiedRepository] = useState<UnifiedRepository | null>(null);
+  const [startupPhase,setStartupPhase]=useState<AccountStartupPhase>('local-cache');
+  const [startupError,setStartupError]=useState<string|null>(null);
+  const [localProjectionReady,setLocalProjectionReady]=useState(false);
+  const startupRetryRef=React.useRef<()=>void>(()=>{});
   const [syncCoordinatorState, setSyncCoordinatorState] = useState<SyncState>({
     running: false,
     pending: 0,
@@ -1348,16 +1353,19 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let retries = 0;
     let initializationInFlight = false;
+    let projectionRetryTimer:ReturnType<typeof setTimeout>|null=null;
+    let backgroundStartTimer:ReturnType<typeof setTimeout>|null=null;
 
     const initLayer = async () => {
       // A slow IndexedDB or PostgreSQL startup must not spawn overlapping
       // layers with separate listeners and writers.
       if (unmounted || initializationInFlight || unifiedRepoRef.current) return;
       initializationInFlight = true;
+      setStartupError(null);
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
       try {
         const workspaceId = 'lobnan_main';
-        const layer = await createUnifiedDataLayer(workspaceId);
+        const layer = await createUnifiedDataLayer(workspaceId,{deferBackgroundWork:secureLoginEnabled(),onProgress:phase=>{if(!unmounted)setStartupPhase(phase);}});
         if (unmounted) {
           layer.stop();
           return;
@@ -1382,6 +1390,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             // is meaningful: do not display an old localStorage list as cloud truth.
             const canonical = (await repo.getLocalDb().bootstrapStatus()) === 'initialized';
             if (unmounted) return;
+            if(secureLoginEnabled()&&!canonical)throw Error('ACCOUNT_LOCAL_SNAPSHOT_NOT_READY');
             if(secureLoginEnabled()&&canonical&&(grouped.users||grouped.roles)){
               const profile=getCurrentSessionProfile();
               if(!profile)return;
@@ -1429,8 +1438,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               // a stale or incomplete IndexedDB projection. Compare missing
               // identifiers with PostgreSQL and recover only confirmed staff.
               // A real deletion verified on the server is still honored.
-              const decision=await reconcileUnexpectedEmployeeLoss<Employee>(
-                repo,renderedEmployeeSnapshotRef.current,grouped.employees);
+              // The initial secure projection trusts only the authenticated
+              // account's local records, not demo/compatibility employees
+              // from another session. A roster network audit cannot hold login.
+              const decision=secureLoginEnabled()&&!canonicalProjectionReadyRef.current
+                ? {employees:grouped.employees as Employee[]}
+                : await reconcileUnexpectedEmployeeLoss<Employee>(repo,renderedEmployeeSnapshotRef.current,grouped.employees);
               if(unmounted||repo!==unifiedRepoRef.current)return;
               if(employeeRead>appliedEmployeeRead.current){
                 appliedEmployeeRead.current=employeeRead;
@@ -1497,9 +1510,25 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               });
             }
             if (Array.isArray(grouped.roles) && (canonical || grouped.roles.length > 0)) setRoles(prev => unchanged(prev, grouped.roles) ? prev : grouped.roles);
-            canonicalProjectionReadyRef.current=true;
+            if(!canonicalProjectionReadyRef.current){
+              if(secureLoginEnabled()&&(!grouped.users||!grouped.roles||!grouped.roles.some(row=>row.id===getCurrentSessionProfile()?.roleId&&row.permissions)))
+                throw Error('ACCOUNT_LOCAL_SNAPSHOT_NOT_READY');
+              canonicalProjectionReadyRef.current=true;
+              setLocalProjectionReady(true);setStartupError(null);
+              if(projectionRetryTimer){clearTimeout(projectionRetryTimer);projectionRetryTimer=null;}
+              // Open the authenticated local view first, only then allow
+              // directory verification, receipt reconciliation and posting.
+              backgroundStartTimer=setTimeout(()=>{if(!unmounted)layer.startBackgroundWork();},0);
+            }
           } catch (e) {
             console.warn('Repository sync to React state notice:', e);
+            if(!unmounted&&!canonicalProjectionReadyRef.current){
+              setStartupError(accountStartupErrorCode(e));
+              if(!projectionRetryTimer)projectionRetryTimer=setTimeout(()=>{
+                projectionRetryTimer=null;
+                if(!unmounted)void refreshView();
+              },2000);
+            }
           }
         };
 
@@ -1584,6 +1613,11 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             reading=false;
           }
         };
+        startupRetryRef.current=()=>{
+          if(unmounted||reading)return;
+          if(projectionRetryTimer){clearTimeout(projectionRetryTimer);projectionRetryTimer=null;}
+          setStartupError(null);void refreshView();
+        };
         unsubscribeRepo=layer.repository.subscribe((recordsChanged,keys)=>{
           if(recordsChanged)void refreshView(keys);
         });
@@ -1608,6 +1642,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           // Network, login and IndexedDB startup can fail transiently. Never
           // leave an apparently connected cashier permanently uninitialized.
           // Preserve all local records and queued commands; retry startup only.
+          setStartupError(accountStartupErrorCode(e));
           setSyncCoordinatorState(prev => ({
             ...prev, running: false,
             lastError: 'REPOSITORY_STARTUP_FAILED: ' + String(e).slice(0,180)
@@ -1633,6 +1668,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     // Restore service as soon as a new authenticated connection is available;
     // a green network indicator is NOT proof that the local repository exists.
     window.addEventListener('online', wakeUpInitialization);
+    startupRetryRef.current=wakeUpInitialization;
     void initLayer();
 
     return () => {
@@ -1640,6 +1676,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       canonicalProjectionReadyRef.current=false;
       window.removeEventListener('online', wakeUpInitialization);
       if (retryTimer) clearTimeout(retryTimer);
+      if (projectionRetryTimer) clearTimeout(projectionRetryTimer);
+      if (backgroundStartTimer) clearTimeout(backgroundStartTimer);
+      startupRetryRef.current=()=>{};
       if (unsubscribeRepo) unsubscribeRepo();
       if (unsubscribeState) unsubscribeState();
       if (stopFn) stopFn();
@@ -1796,6 +1835,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, []);
 
   const [employees, setEmployees] = useState<Employee[]>(() => {
+    if(secureLoginEnabled())return [];
     return safeLoadArray(`${STORAGE_KEY}_employees`, initialEmployees);
   });
   renderedEmployeeSnapshotRef.current=employees;
@@ -10332,11 +10372,10 @@ return (
         stats
       }}
     >
-      {secureLoginEnabled()&&(!unifiedRepository||!roles.some(role=>role.id===currentUser.roleId))
-        ? <div role="status" dir="rtl" className="p-5 text-center">
-            {syncCoordinatorState.lastError?'تعذّر فتح بيانات الحساب بأمان. تحقق من الاتصال أو أعد تسجيل الدخول.':'جارٍ فتح بيانات الحساب وصلاحياته…'}
-            <button className="mx-2 underline" onClick={()=>{clearSession();window.location.reload();}}>العودة لتسجيل الدخول</button>
-          </div> : children}
+      {secureLoginEnabled()&&(!unifiedRepository||!localProjectionReady||!roles.some(role=>role.id===currentUser.roleId))
+        ? <AccountStartupScreen phase={startupPhase} error={startupError}
+            onRetry={()=>startupRetryRef.current()}
+            onLogout={()=>{clearSession();window.location.reload();}}/> : children}
     </AccountingContext.Provider>
   );
 };

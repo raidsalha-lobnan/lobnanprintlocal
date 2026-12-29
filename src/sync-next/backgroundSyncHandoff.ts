@@ -11,6 +11,7 @@ export type BackgroundOutcome={commandId:string;fingerprint:string;status:'commi
 export type BackgroundStatus={running:boolean;pending?:number;committed?:number;review?:number;authorizationRequired?:number};
 type Bridge={
   backgroundSyncAcquire?:(actor:string)=>Promise<string|null>;
+  backgroundSyncDrain?:(lease:string)=>Promise<void>;
   backgroundSyncRelease?:(lease:string)=>Promise<void>;
   backgroundSyncOutcomes?:(lease:string,token:string)=>Promise<BackgroundOutcome[]>;
   backgroundSyncStatus?:()=>Promise<BackgroundStatus>;
@@ -56,7 +57,7 @@ export async function holdBackgroundActor(){
     if(lease)await bridge?.backgroundSyncRelease?.(lease);
   };
   if(lease&&actor!==getCurrentSessionActorId()){await release();throw Error('SESSION_CHANGED_DURING_BACKGROUND_HANDOFF');}
-  return {release,async reconcile(local:LocalSyncDb){
+  return {release,async drain(){if(lease&&!released)await bridge?.backgroundSyncDrain?.(lease);},async reconcile(local:LocalSyncDb){
     if(!lease||released||actor!==getCurrentSessionActorId())return;
     const token=getCurrentSessionToken();
     if(!token)return;

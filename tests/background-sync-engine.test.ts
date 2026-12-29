@@ -100,3 +100,28 @@ test('an HTML gateway error is transient, not a permanent rejection or revocatio
  assert.deepEqual(s.db.listBackgroundOutcomes(namespace('a')),[]);
  now+=31000;healthy=true;assert.equal((await engine.tick()).committed,1);await engine.stop();
 });
+
+test('native reserve does not await a stalled in-flight network request; drain is isolated from login',async t=>{
+ const s=setup(t);const a=command('a','first');s.seed('a',[a]);
+ let entered!:()=>void,finish!:()=>void;const started=new Promise<void>(r=>entered=r);
+ const engine=createBackgroundEngine({store:s.db,origin,fetchImpl:async(_url:string,init:any)=>{
+  entered();await new Promise<void>(resolve=>finish=resolve);
+  assert.equal(init.signal.aborted,true);throw Error('transport cancelled');
+ }});
+ engine.setGrant(grant('a'));const pass=engine.tick();await started;
+ engine.reserve('a','local-view');
+ let drained=false;const drain=engine.drain('a','local-view').then(()=>{drained=true;});
+ await Promise.resolve();assert.equal(drained,false);
+ assert.deepEqual(s.db.readStores(namespace('a')).outbox,[a]);
+ finish();await pass;await drain;
+ assert.equal(drained,true);assert.deepEqual(s.db.listBackgroundOutcomes(namespace('a')),[]);
+ engine.release('local-view');await engine.stop();
+});
+
+test('native SQLite login manifest returns only store names and original outbox identities',t=>{
+ const s=setup(t);const a=command('a','manifest-original');
+ s.seed('a',[a]);s.db.writeStores(namespace('a'),{records:[{key:'invoices\u001fhuge',value:{image:'x'.repeat(250000)}}]});
+ assert.deepEqual([...s.db.readStoreManifest(namespace('a')).present].sort(),['meta','outbox','receipts','records']);
+ assert.deepEqual(s.db.readStoreManifest(namespace('a')).outboxIds,[a.id]);
+ assert.deepEqual(s.db.readStores(namespace('a')).outbox,[a]);
+});
