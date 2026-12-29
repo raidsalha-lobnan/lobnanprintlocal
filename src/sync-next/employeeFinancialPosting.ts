@@ -152,3 +152,6 @@ export function buildEmployeeFinancialPosting(rows:EmployeePostingRows,op:Employ
  }else fail('EMPLOYEE_OPERATION_INVALID');
  const result=[...changes.values()];validateChanges(result);return result;
 }
+
+// Telegram payroll drafts use the same allocation and rounding primitives as Windows.
+export {suggestedAllocations,applyPayrollAllocations,eligibleAdvances,outstandingAdvance,payrollMoney} from '../utils/employeeAdvanceRecovery';

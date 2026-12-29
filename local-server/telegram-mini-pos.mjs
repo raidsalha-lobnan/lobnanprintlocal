@@ -1,3 +1,4 @@
+import {commitMiniFinance,miniFinanceCapabilities} from './telegram-mini-finance.mjs';
 import {miniFinancialOptions,miniMoney,miniCurrencies,verifyMiniCurrencies,selectMiniWarehouse} from './telegram-mini-financial-options.mjs';
 import {planInitialSaleWarehouseStock} from './multi-warehouse-initial-sale.mjs';
 import {salesFrequency,salesDateWindow,catalogCategoryRanks} from './inventory-sales-frequency.mjs';
@@ -242,7 +243,7 @@ export class TelegramMiniPos {
   // sequential PostgreSQL round trips; preserve all per-record access checks.
   const [rows,financialRows,draftRows]=await Promise.all([
    this.pool.query(
-    "SELECT entity,record_id,value FROM sync_records WHERE workspace=$1 AND entity IN ('settings','parties','treasuries','warehouses')",
+    "SELECT entity,record_id,value FROM sync_records WHERE workspace=$1 AND (entity IN ('settings','parties','treasuries','warehouses') OR entity='branches')",
     [this.workspace]),
    this.pool.query(
     "SELECT entity,record_id,value FROM sync_records WHERE workspace=$1 AND entity IN ('accounts','employees')",
@@ -288,6 +289,8 @@ export class TelegramMiniPos {
   return {ok:true,linked:true,linkExpires:false,appUserId:auth.user.id,telegramUserId:auth.telegramUserId,displayName:auth.user.name||auth.name,
    parties,subCustomers,suppliers,employees,expenseAccounts,treasuries,warehouses,currencies:miniCurrencies(settings),
    revisionKinds:miniRevisionCapabilities(auth.access),
+   financeCapabilities:miniFinanceCapabilities(auth.access),
+   financeBranches:rows.rows.filter(r=>r.entity==='branches'&&r.value&&!r.value._deleted&&auth.access.canRead('branches',r.value,r.record_id)).map(r=>({id:r.record_id,name:r.value.name||r.record_id})),
    canPurchases:auth.access.can('view_inventory')&&auth.access.can('view_accounting')&&auth.access.can('add')&&warehouses.length>0,
    canSalesReturns:auth.access.can('view_invoices')&&auth.access.can('view_inventory')&&auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('edit'),
    canPurchaseReturns:auth.access.can('view_inventory')&&auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('edit'),
@@ -306,6 +309,7 @@ export class TelegramMiniPos {
  async queuedCommit(initData,draftId,kind,body,expectedOwner){
   const auth=await this.session(initData);
   if(expectedOwner!==auth.telegramUserId+':'+auth.user.id)fail('MINI_QUEUE_OWNER_CHANGED',403);
+  if(['cheque','employee','treasury'].includes(kind))return commitMiniFinance(this,auth,draftId,kind,body);
   if(kind==='voucher')return {...await commitMiniVoucher(this,auth,draftId,body),draftId};
   if(kind==='clearing'){
    if(!uuid(draftId)||!body||body.replacesId||body.reversesId||!String(body.reason||'').trim())fail('MINI_CLEARING_INVALID');

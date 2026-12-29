@@ -26,6 +26,7 @@ export function telegramMainInlineMenu(){
   // informational screens are native Telegram inline buttons in this chat.
   [{text:'🧾 فواتير المبيعات والمشتريات',web_app:{url:TELEGRAM_INVOICE_URL}}],
   [{text:'💳 سند قبض أو صرف',web_app:{url:TELEGRAM_VOUCHERS_URL}}],
+  [{text:'الشيكات والرواتب والخزائن',web_app:{url:TELEGRAM_LAUNCHER_URL}}],
   [{text:'📊 لوحة المتابعة',callback_data:'chat_dashboard_today'},
    {text:'🔔 التنبيهات',callback_data:'chat_alerts'}],
   [{text:'📑 الكشوفات والتقارير',callback_data:'menu_reports'},

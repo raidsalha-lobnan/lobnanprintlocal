@@ -84,3 +84,24 @@ test('PDF intent waits for official invoice and concurrent claims cannot duplica
  await q.finishPdf(id,'d',true);
  const saved=await q.read(id);assert.equal(saved.status,'confirmed');assert.equal(saved.pdfDelivery.status,'sent');assert.equal(saved.body._localPdf,true);
 });
+
+test('cheque, employee and treasury receipts must identify the exact sealed financial operation',async()=>{
+ const db=new IDBFactory(),outbox=createOutbox(await openIndexedStore(db),owner);
+ const cases=[
+  ['cheque',{action:'receive'},'chq-tg-'+id,'cheque-cmd-cact-tg-'+id],
+  ['employee',{action:'approvePayroll',recordId:'prs-one',expectedVersion:2},'prs-one','employee-posting-approvePayroll-prs-one-2026-01-01T01:00:00.000Z'],
+  ['treasury',{action:'transfer'},'je-trf-'+id,'treasury-transfer-trf-'+id]
+ ];
+ for(let index=0;index<cases.length;index++){
+  const [kind,body,recordId,commandId]=cases[index],q=createOutbox(await openIndexedStore(new IDBFactory()),owner);
+  await q.put(id,kind,body,true);
+  const receipt={ok:true,kind,draftId:id,recordId,commandId,number:'official',status:'posted'};
+  await assert.rejects(q.confirm(id,{...receipt,recordId:'wrong'}),/OFFICIAL_CONFIRMATION_REQUIRED/);
+  await assert.rejects(q.confirm(id,{...receipt,commandId:'wrong'}),/OFFICIAL_CONFIRMATION_REQUIRED/);
+  assert.equal((await q.read(id)).status,'pending');
+  await q.confirm(id,receipt);await q.confirm(id,receipt);
+  assert.equal((await q.read(id)).status,'confirmed');
+  await assert.rejects(q.confirm(id,{...receipt,number:'another'}),/OFFICIAL_CONFIRMATION_REQUIRED/);
+ }
+ assert.equal((await outbox.list()).length,0);
+});

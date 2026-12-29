@@ -274,3 +274,17 @@ CREATE TABLE IF NOT EXISTS tax_print_requests (
  workspace text NOT NULL, request_id text NOT NULL, actor_id text NOT NULL,
  fingerprint text NOT NULL, PRIMARY KEY(workspace,request_id)
 );
+
+-- Durable, immutable confirmation for Telegram financial operations. Written
+-- in the same transaction as the canonical Windows-compatible command.
+CREATE TABLE IF NOT EXISTS sync_telegram_financial_requests (
+ workspace text NOT NULL REFERENCES sync_workspaces(id),
+ request_id uuid NOT NULL,
+ telegram_user_id text NOT NULL,
+ app_user_id text NOT NULL,
+ kind text NOT NULL,
+ fingerprint text NOT NULL,
+ receipt jsonb NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(workspace,request_id)
+);

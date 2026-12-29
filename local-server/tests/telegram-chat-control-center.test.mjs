@@ -16,9 +16,9 @@ const fakeData={
  notices:{drafts:0,deliveryPending:1,failedReports:0},
  alerts:[{code:'TELEGRAM_PENDING',level:'info',label:'إشعارات بانتظار التسليم',count:1}]
 };
-test('Telegram native menu has all basic choices, opening forms only for invoice/voucher',()=>{
+test('Telegram native menu has all basic choices, opening authenticated entry forms and finance launcher',()=>{
  const buttons=telegramMainInlineMenu().inline_keyboard.flat();
- assert.equal(buttons.filter(b=>b.web_app).length,2);
+ assert.equal(buttons.filter(b=>b.web_app).length,3);
  assert.ok(buttons.filter(b=>b.web_app).every(b=>b.web_app.url.includes('/telegram-pos')));
  for(const callback of ['chat_dashboard_today','chat_alerts','menu_reports','admin_drive_status'])
   assert.ok(buttons.some(b=>b.callback_data===callback));

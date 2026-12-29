@@ -93,7 +93,7 @@ test('bot has Mini App entry and quick-message opener but not public financial p
  const menu=telegramMainInlineMenu();
  assert.match(menu.inline_keyboard[0][0].text,/فواتير.*مبيعات.*مشتريات/);
  assert.match(menu.inline_keyboard[1][0].text,/سند قبض.*صرف/);
- assert.equal(menu.inline_keyboard.flat().filter(b=>b.web_app).length,2);
+ assert.equal(menu.inline_keyboard.flat().filter(b=>b.web_app).length,3);
  assert.equal(menu.inline_keyboard[0][0].web_app.url,'https://lobnanprintlocal.vercel.app/telegram-pos?mode=invoice');
  assert.match(menu.inline_keyboard[1][0].web_app.url,/mode=voucher/);
  assert.ok(menu.inline_keyboard.flat().some(b=>b.callback_data==='menu_reports'));
