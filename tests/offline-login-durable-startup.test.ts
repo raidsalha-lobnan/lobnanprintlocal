@@ -12,12 +12,13 @@ import type {StoredRecord} from '../src/sync-next/types';
 // import.meta.env). No stubbed verifiedCache callback or server requests.
 type Runtime=typeof import('../src/services/secureAuth') &
   typeof import('../src/sync-next/localDb') &
-  typeof import('../src/sync-next/boot');
+  typeof import('../src/sync-next/boot') & typeof import('../src/data/dataRuntime');
 let runtime:Runtime;
 let temp:string;
 const namespace='lobnan-offline-postgres-v1';
 const workspace='lobnan_main';
-const dbName=namespace+'-'+workspace;
+let dbName:string;
+let scopedNamespace:string;
 const alice={id:'alice',username:'alice',email:'alice@example.invalid',
   status:'active',fullName:'Alice',roleId:'cashier',allowedBranchIds:['one']};
 const record=(entity:StoredRecord['entity'],id:string,value:StoredRecord['value']):StoredRecord=>
@@ -39,6 +40,7 @@ const response=(token:string,user=alice)=>Response.json({token,user,expiresInSec
 const down=()=>new Response(null,{status:502});
 let restore=()=>{};
 let nativeStores:Record<string,any[]>;
+let allNative:Map<string,Record<string,any[]>>;
 let auth:Map<string,string>;
 let windowEvents:EventTarget;
 let layer:Awaited<ReturnType<Runtime['createUnifiedDataLayer']>>|undefined;
@@ -51,12 +53,15 @@ test.before(async()=>{
    export * from './src/services/secureAuth';
    export * from './src/sync-next/localDb';
    export * from './src/sync-next/boot';
+   export * from './src/data/dataRuntime';
   `,resolveDir:process.cwd()},
   bundle:true,platform:'node',format:'esm',outfile,
   define:{'import.meta.env.VITE_SYNC_LOGIN_MODE':'"users"'}
  });
  runtime=await import(pathToFileURL(outfile).href);
  assert.equal(runtime.secureLoginEnabled(),true);
+ scopedNamespace=await runtime.accountOfflineNamespace(alice.id);
+ dbName=scopedNamespace+'-'+workspace;
 });
 test.after(async()=>{if(temp)await rm(temp,{recursive:true,force:true})});
 test.beforeEach(async()=>{
@@ -64,14 +69,14 @@ test.beforeEach(async()=>{
  const original=global.fetch;
  const keys=['indexedDB','localStorage','sessionStorage','navigator','electronAPI','window','document'];
  const old=keys.map(k=>Object.getOwnPropertyDescriptor(global,k));
- auth=new Map();nativeStores={};
- const enrolled=auth,pinned=nativeStores;
+ auth=new Map();nativeStores={};allNative=new Map([[dbName,nativeStores]]);
+ const enrolled=auth,pinned=allNative;
  windowEvents=new EventTarget();
  const values=[new IDBFactory(),storage(),storage(),{onLine:true},{
    sqliteLocalStorage:true,
-   readStores:async(name:string)=>{assert.equal(name,dbName);return structuredClone(pinned);},
+   readStores:async(name:string)=>structuredClone(pinned.get(name)||{}),
    writeStores:async(name:string,patch:Record<string,any[]>)=>{
-     assert.equal(name,dbName);Object.assign(pinned,structuredClone(patch));return true;
+     const stores=pinned.get(name)||{};Object.assign(stores,structuredClone(patch));pinned.set(name,stores);return true;
    },
    readOfflineAuth:async(key:string)=>enrolled.get(key)??null,
    writeOfflineAuth:async(key:string,value:string)=>{enrolled.set(key,value);return true;}
@@ -83,10 +88,10 @@ test.beforeEach(async()=>{
  };
  global.fetch=async()=>response('original-token');
  await runtime.loginOnline(alice.email,'correct');
- const db=new runtime.LocalSyncDb(workspace,namespace);
+ const db=new runtime.LocalSyncDb(workspace,scopedNamespace,alice.id);
  try{
-  await db.initializeAuthoritativeSnapshot([...directory,
-   record('invoices','confirmed',{id:'confirmed',invoiceNumber:'INV-001',totalAmount:250})],cursor);
+  await db.initializeAuthorizedAccountSnapshot([...directory,
+   record('invoices','confirmed',{id:'confirmed',invoiceNumber:'INV-001',totalAmount:250})],cursor,[]);
   await db.refreshAuthorizedDirectory(directory,alice.id);
   await db.enqueue([invoice('pending-before-restart')],'stable-old-command');
  }finally{await db.close();}
@@ -199,6 +204,123 @@ test('confirmed denial after immediate local unlock closes the session; preserve
  finish(new Response(null,{status:401}));
  await runtime.waitForLoginCheck();
  assert.equal(runtime.getCurrentSessionProfile(),null);
- assert.equal((await layer.local.pending())[0].id,'stable-old-command');
+ await assert.rejects(layer.local.pending(),/SESSION_LOGIN_REQUIRED/);
+ assert.equal(nativeStores.outbox[0].id,'stable-old-command');
  await assert.rejects(runtime.loginOffline(alice.email,'correct'));
+});
+
+test('two independent accounts migrate only their own commands; offline relaunch uses separate SQLite data and cursors', {timeout:15000},async()=>{
+ const bob={...alice,id:'bob',username:'bob',email:'bob@example.invalid',roleId:'role-bob',allowedBranchIds:['branch-bob']};
+ const charlie={...alice,id:'charlie',username:'charlie',email:'charlie@example.invalid',roleId:'role-charlie',allowedBranchIds:['branch-charlie']};
+ const people=[bob,charlie];
+ const dir=(user:typeof bob)=>[
+   record('users',user.id,user),
+   record('roles',user.roleId,{id:user.roleId,code:'CASHIER',permissions:{view:true,viewInvoices:true}})
+ ];
+ const snapshots=people.map((user,i)=>({records:[...dir(user),
+   record('invoices','confirmed-'+user.id,{id:'confirmed-'+user.id,totalAmount:100+i})],
+   cursor:{...cursor,sequence:50+i}
+ }));
+ const legacy=new runtime.LocalSyncDb(workspace,namespace);
+ let boots=0;
+ const sent:string[]=[];
+ globalThis.fetch=async(input,options)=>{
+  const path=new URL(String(input)).pathname;
+  if(path.endsWith('/auth/login')){
+   const user=people.find(u=>u.email===JSON.parse(String(options?.body)).identifier)!;
+   assert.ok(user);
+   return response('token-'+user.id,user);
+  }
+  if(path.endsWith('/bootstrap')){
+   const user=runtime.getCurrentSessionProfile()!;
+   const i=people.findIndex(u=>u.id===user.id);
+   assert.ok(i>=0);
+   boots++;
+   // Simulate losing connectivity as soon as the authorized snapshot arrives.
+   (navigator as any).onLine=false;
+   return Response.json(snapshots[i]);
+  }
+  sent.push(path);
+  return down();
+ };
+ const original:any[]=[];
+ try{
+  for(const user of people){
+   await runtime.loginOnline(user.email,'correct');
+   if(user===bob)await legacy.initializeAuthoritativeSnapshot(people.flatMap(dir),cursor);
+   original.push(await legacy.enqueue([invoice('legacy-'+user.id)],'legacy-command-'+user.id));
+  }
+  runtime.clearSession();
+  original.push(await legacy.enqueue([invoice('legacy-unowned')],'legacy-command-unowned'));
+  for(let i=0;i<people.length;i++){
+   const user=people[i];
+   (navigator as any).onLine=true;
+   await runtime.loginOnline(user.email,'correct');
+   layer=await runtime.createUnifiedDataLayer(workspace);
+   assert.equal((await layer.local.cursor())?.sequence,50+i);
+   assert.deepEqual(await layer.local.pending(),[original[i]]);
+   assert.deepEqual((await layer.local.listVisible('invoices')).map(x=>x.id).sort(),['confirmed-'+user.id,'legacy-'+user.id].sort());
+   await layer.local.enqueue([invoice('new-'+user.id)],'new-command-'+user.id);
+   const old=layer.local;
+   layer.stop();await old.close();layer=undefined;runtime.clearSession();
+   await assert.rejects(old.pending(),/SESSION_LOGIN_REQUIRED|LOCAL_STORAGE_SESSION_CLOSED/);
+  }
+  assert.equal(boots,2);
+  assert.deepEqual(await legacy.pending(),original);
+  assert.deepEqual(sent,[]);
+  Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:new IDBFactory()});
+  (navigator as any).onLine=false;
+  globalThis.fetch=async()=>{throw Error('OFFLINE_NETWORK_MUST_NOT_BE_USED');};
+  for(let i=0;i<people.length;i++){
+   const user=people[i];
+   await assert.rejects(runtime.loginLocalFirst(user.email,'wrong'),/BAD_USERNAME_OR_PASSWORD/);
+   assert.equal((await runtime.loginLocalFirst(user.email,'correct')).id,user.id);
+   layer=await runtime.createUnifiedDataLayer(workspace);
+   assert.equal((await layer.local.cursor())?.sequence,50+i);
+   assert.deepEqual((await layer.local.pending()).map(c=>[c.id,c.actorId]),[
+    ['legacy-command-'+user.id,user.id],['new-command-'+user.id,user.id]
+   ]);
+   assert.deepEqual((await layer.local.listVisible('invoices')).map(x=>x.id).sort(),
+    ['confirmed-'+user.id,'legacy-'+user.id,'new-'+user.id].sort());
+   layer.stop();await layer.local.close();layer=undefined;runtime.clearSession();
+  }
+  assert.equal(boots,2);
+ }finally{await legacy.close();}
+});
+
+test('a changed role locks the account and replaces old confirmed scope only after online authentication',async()=>{
+ (navigator as any).onLine=false;
+ await runtime.loginLocalFirst(alice.email,'correct');
+ layer=await runtime.createUnifiedDataLayer(workspace);
+ const nextRole={id:'cashier',permissions:{viewInvoices:false}};
+ const oldOutbox=structuredClone(nativeStores.outbox);
+ await assert.rejects(layer.local.applyEvents([{
+  commandId:'role-update',changes:[{entity:'roles',id:'cashier',value:nextRole,version:2}],
+  cursor:{...cursor,sequence:18}
+ }]),/SESSION_ACCESS_CHANGED/);
+ assert.equal(runtime.getCurrentSessionProfile(),null);
+ assert.deepEqual(nativeStores.outbox,oldOutbox);
+ assert.equal(nativeStores.meta.find(r=>r.key==='serverCursor').value.sequence,17);
+ layer.stop();await layer.local.close();layer=undefined;
+ await assert.rejects(runtime.loginLocalFirst(alice.email,'correct'));
+ (navigator as any).onLine=true;
+ globalThis.fetch=async(input)=>{
+  const path=new URL(String(input)).pathname;
+  if(path.endsWith('/auth/login'))return response('revalidated');
+  if(path.endsWith('/bootstrap')){
+   (navigator as any).onLine=false;
+   return Response.json({records:[directory[0],{...directory[1],version:2,value:nextRole}],cursor:{...cursor,sequence:18}});
+  }
+  throw Error('unexpected network call '+path);
+ };
+ await runtime.loginOnline(alice.email,'correct');
+ layer=await runtime.createUnifiedDataLayer(workspace);
+ assert.deepEqual(await layer.local.listVisible('invoices'),[]);
+ const commands=await layer.local.pending();
+ assert.equal(commands.length,1);
+ assert.equal(commands[0].id,oldOutbox[0].id);
+ assert.deepEqual(commands[0].changes,oldOutbox[0].changes);
+ assert.equal(commands[0].status,'conflict');
+ assert.equal(commands[0].error,'AUTHORIZATION_SCOPE_CHANGED_REVIEW_REQUIRED');
+ assert.equal(await layer.local.canOpenVerifiedOfflineCache(alice.id),true);
 });

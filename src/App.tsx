@@ -996,7 +996,7 @@ export default function App() {
   }
 
   return (
-    <AccountingProvider>
+    <AccountingProvider key={localUserId}>
       {new URLSearchParams(window.location.search).get('telegram')==='voucher' ? <TelegramVoucherEntry /> : <MainLayout />}
     </AccountingProvider>
   );

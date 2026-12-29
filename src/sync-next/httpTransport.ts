@@ -27,7 +27,7 @@ export {URL_KEY,TOKEN_KEY,WORKSPACE_KEY,getLocalSyncConfig} from '../data/active
 export class LocalHttpSyncTransport implements SyncTransport {
   private stopped=false;
   private gzipPushCapability:Promise<boolean>|null=null;
-  constructor(private url:string, private token:string, readonly workspaceId:string){}
+  constructor(private url:string, private token:string, readonly workspaceId:string,private readonly ownerActorId?:string){}
   private async request<T>(path:string, options:RequestInit={}):Promise<T> {
     // In-memory measurement is OFF until explicitly started in the sync audit
     // screen. No extra request, full-database download, device storage, queue
@@ -56,6 +56,7 @@ export class LocalHttpSyncTransport implements SyncTransport {
         ...(hasBodyLength?{reportedHttpBodyBytes:size,gzipEncoded:isGzip}:{})});
     };
     const initialActor=secureLoginEnabled()?getCurrentSessionActorId():'';
+    if(this.ownerActorId&&initialActor!==this.ownerActorId)throw Error('SESSION_LOGIN_REQUIRED');
     if(secureLoginEnabled())await waitForLoginCheck();
     if(secureLoginEnabled()&&initialActor!==getCurrentSessionActorId())throw Error('SESSION_LOGIN_REQUIRED');
     const sentToken=secureLoginEnabled()?getCurrentSessionToken():this.token;
@@ -161,6 +162,7 @@ export class LocalHttpSyncTransport implements SyncTransport {
       }
       throw new Error(`LOCAL_SYNC_HTTP_${response.status}`);
     }
+    if(this.ownerActorId&&getCurrentSessionActorId()!==this.ownerActorId)throw Error('SESSION_LOGIN_REQUIRED');
     return data as T;
   }
   async supportsLegacyInvoiceDeleteRecovery():Promise<boolean>{

@@ -1,3 +1,4 @@
+import {accountCompatibilityStorageKey} from '../services/secureAuth';
 import {DailyUsagePanel} from './DailyUsagePanel';
 import type {WorkspacePublication} from '../utils/workspaceSettingsSync';
 import type {PrintSettingsDraft} from '../types';
@@ -305,13 +306,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
   const [generalDirty, setGeneralDirty] = useState(false);
   const [legacyImageBackup, setLegacyImageBackup] = useState<Record<string, string> | null>(() => {
     try {
-      const raw = localStorage.getItem('alnoor_press_accounting_v1_settings_legacy_device_backup');
+      const raw = localStorage.getItem(accountCompatibilityStorageKey()+'_settings_legacy_device_backup');
       return raw ? JSON.parse(raw) : null;
     } catch { return null; }
   });
   React.useEffect(() => {
     try {
-      const raw = localStorage.getItem('alnoor_press_accounting_v1_settings_legacy_device_backup');
+      const raw = localStorage.getItem(accountCompatibilityStorageKey()+'_settings_legacy_device_backup');
       const backup: Record<string, string> | null = raw ? JSON.parse(raw) : null;
       const keys = ['headerImageUrl', 'logoUrl', 'stampUrl', 'signatureUrl'] as const;
       if (backup && keys.some(key => backup[key] && backup[key] !== (settings[key] || ''))) {
@@ -335,7 +336,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
     const accepted = await updateSettings(restored);
     setIsSavingSettings(false);
     if (accepted) {
-      try { localStorage.removeItem('alnoor_press_accounting_v1_settings_legacy_device_backup'); } catch {}
+      try { localStorage.removeItem(accountCompatibilityStorageKey()+'_settings_legacy_device_backup'); } catch {}
       setLegacyImageBackup(null);
       setPrintDirty(false);
       trackSave(restored);

@@ -27,6 +27,10 @@ export function publicSyncApiUrl():string {
   if(!/^https:\/\//.test(url))throw new Error('SECURE_SYNC_API_MUST_USE_HTTPS');
   return url;
 }
+export function accountCompatibilityStorageKey(){
+  const base='alnoor_press_accounting_v1';
+  return secureLoginEnabled()?base+'_account_'+encodeURIComponent(getCurrentSessionActorId()):base;
+}
 /** An advisory local outbox owner. PostgreSQL authenticates every request independently. */
 export function getCurrentSessionActorId(): string {
   try{return sessionStorage.getItem(SESSION_ACTOR_KEY)||'';}catch{return '';}
@@ -196,6 +200,11 @@ export function sameAccess(a:SystemUser,b:SystemUser):boolean{
     u.shareDriveAttachments,Object.entries(u.customPermissions||{}).sort(([x],[y])=>x.localeCompare(y))];
   return JSON.stringify(fields(a))===JSON.stringify(fields(b));
 }
+export function sameRoleAccess(a:any,b:any):boolean{
+  if(!a||!b||a.id!==b.id||a.code!==b.code||!a.permissions||!b.permissions)return false;
+  const sorted=(v:Record<string,unknown>)=>Object.entries(v).sort(([x],[y])=>x.localeCompare(y));
+  return JSON.stringify(sorted(a.permissions))===JSON.stringify(sorted(b.permissions));
+}
 export function invalidateSession(token:string){
   if(!token||token!==sessionStorage.getItem(AUTH_TOKEN_KEY))return;
   const user=getCurrentSessionProfile();
@@ -226,7 +235,10 @@ export async function loginLocalFirst(identifier:string,password:string,
     user=await loginOffline(identifier,password);
     let verified:boolean;
     try{verified=await verifiedCache(user);}
-    catch(cause){throw Error('OFFLINE_LOCAL_STORAGE_UNAVAILABLE',{cause});}
+    catch(cause){
+      if(cause instanceof Error&&cause.message==='OFFLINE_ACCOUNT_SETUP_REQUIRED')throw cause;
+      throw Error('OFFLINE_LOCAL_STORAGE_UNAVAILABLE',{cause});
+    }
     if(!verified||getCurrentSessionProfile()?.id!==user.id)throw Error('OFFLINE_CACHE_INVALID');
   }catch(error){
     clearSession();

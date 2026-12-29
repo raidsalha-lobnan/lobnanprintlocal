@@ -1,3 +1,4 @@
+import {accountCompatibilityStorageKey} from '../services/secureAuth';
 import {createDeferredCompatibilityMirror} from '../utils/deferredCompatibilityMirror';
 import {sortInventoryForDisplay,sortInventoryForSales} from '../utils/inventoryDisplayOrder';
 import {approvedCatalogCategories} from '../utils/approvedCatalogOptions';
@@ -1208,6 +1209,8 @@ export function auditAndRecalculateTreasuries(
 // Data persistence guarantee: Code updates must NEVER purge or reset user-entered invoices or documents.
 
 export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [STORAGE_KEY]=useState(accountCompatibilityStorageKey);
+  const dailySheetsKey=secureLoginEnabled()?STORAGE_KEY+'_daily_entry_sheets':'accounting_daily_entry_sheets_v1';
   const [settings, setSettings] = useState<BusinessSettings>(() => {
     const loaded = safeLoadObject(`${STORAGE_KEY}_settings`, initialSettings);
     // Ensure base currency is Palestinian Shekel (₪ / ILS) as requested
@@ -1388,7 +1391,6 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                 return;
               }
             }
-            if (Array.isArray(grouped.roles) && (canonical || grouped.roles.length > 0)) setRoles(prev => unchanged(prev, grouped.roles) ? prev : grouped.roles);
             // A transient empty IndexedDB read is not proof that PostgreSQL has
             // deleted every invoice. Never make an already displayed ledger
             // disappear merely because one local projection was empty.
@@ -1494,6 +1496,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                 return next;
               });
             }
+            if (Array.isArray(grouped.roles) && (canonical || grouped.roles.length > 0)) setRoles(prev => unchanged(prev, grouped.roles) ? prev : grouped.roles);
             canonicalProjectionReadyRef.current=true;
           } catch (e) {
             console.warn('Repository sync to React state notice:', e);
@@ -1848,6 +1851,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   });
 
   const [invoices, setInvoices] = useState<Invoice[]>(() => {
+    if(secureLoginEnabled())return [];
     const rawStored = localStorage.getItem(`${STORAGE_KEY}_invoices`);
     if (rawStored !== null) {
       try {
@@ -2016,7 +2020,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   // Daily Entry Sheets State (كشف الإدخال اليومي)
   const [dailyEntrySheets, setDailyEntrySheets] = useState<Record<string, DailyEntrySheet>>(() => {
     try {
-      const saved = localStorage.getItem('accounting_daily_entry_sheets_v1');
+      const saved = localStorage.getItem(dailySheetsKey);
       if (saved) return JSON.parse(saved);
     } catch (e) {
       console.warn('Failed to load daily entry sheets:', e);
@@ -2061,7 +2065,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const updated: Record<string, DailyEntrySheet> = { ...dailyEntrySheetsRef.current, [date]: sheetData };
     dailyEntrySheetsRef.current = updated;
     setDailyEntrySheets(updated);
-    try { localStorage.setItem('accounting_daily_entry_sheets_v1', JSON.stringify(updated)); } catch {}
+    try { localStorage.setItem(dailySheetsKey, JSON.stringify(updated)); } catch {}
 
     // مزامنة سحابية فورية لكشف الإدخال اليومي عبر retiredCloudRoute ليعمل متزامناً لدى كافة المستخدمين
     try {
@@ -2090,7 +2094,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const next = { ...prev };
       delete next[date];
       try {
-        localStorage.setItem('accounting_daily_entry_sheets_v1', JSON.stringify(next));
+        localStorage.setItem(dailySheetsKey, JSON.stringify(next));
       } catch (err) {
         console.warn('Failed to update daily entry sheets in localStorage', err);
       }

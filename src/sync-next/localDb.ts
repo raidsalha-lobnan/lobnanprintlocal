@@ -4,7 +4,7 @@ import {prepareSettlementDateCorrection,rejectedSettlementWithInvalidDate,assert
 import {queuedSettlement,matchesPendingSettlement,completeSettlementReceipt} from './queuedSettlement';
 import {preparePrintRetry} from './queueSafety';
 import {workspacePublication} from '../utils/workspaceSettingsSync';
-import type {BusinessSettings} from '../types';
+import type {BusinessSettings,SystemUser} from '../types';
 import {
   AppliedChange, EntityName, JsonObject, LocalView,
   ProposedChange, VersionedChange, RecordVersion, recordKey, ServerCursor,
@@ -13,7 +13,7 @@ import {
 } from './types';
 import {type VerifiedSettingsReceipt} from './settingsPatch';
 import {projectLocalVisibleRecords} from './localVisibleProjection';
-import {getCurrentSessionActorId,secureLoginEnabled} from '../services/secureAuth';
+import {getCurrentSessionActorId,getCurrentSessionProfile,getCurrentSessionToken,invalidateSession,sameAccess,sameRoleAccess,secureLoginEnabled} from '../services/secureAuth';
 import {isProtectedRejectedBulkPartySnapshot,isVerifiedRejectedBulkBystander,rejectedBulkBystanderKey} from './rejectedBulkBystanders';
 import {planBlockedCommandQuarantine} from './blockedQueueQuarantine';
 import {previewConfirmedQuantities,isVerifiedQuantityConfirmationReceipt,type ConfirmedQuantityServerProof} from './quantityConfirmationProof';
@@ -33,6 +33,8 @@ type QuarantinedOutboxArchive={id:string;workspaceId:string;resolution:string;or
 const CURSOR_KEY = 'serverCursor';
 const VERIFIED_EMPLOYEE_ROSTER_KEY = 'verifiedEmployeeRosterV1';
 const VERIFIED_OFFLINE_ACTOR_KEY = 'verifiedOfflineActorV1';
+const ACCOUNT_BOOTSTRAP_KEY='accountScopedBootstrapV1';
+const SCOPE_REFRESH_KEY='accountScopeRefreshRequiredV1';
 
 /** Identifies one record whose local visible projection may have changed.
  * IDs only: never broadcast financial values or credentials between tabs.
@@ -67,7 +69,7 @@ export class LocalSyncDb {
   private listeners = new Set<(recordsChanged: boolean, keys?: readonly SyncRecordRef[]) => void>();
   private channel: BroadcastChannel | null = null;
 
-  constructor(private workspaceId: string, namespace = 'lobnan-offline-v1') {
+  constructor(private workspaceId: string, namespace = 'lobnan-offline-v1',private readonly ownerActorId?:string) {
     if (!workspaceId || /[/\u001f]/.test(workspaceId)) {
       throw new Error('Invalid workspace ID');
     }
@@ -76,8 +78,12 @@ export class LocalSyncDb {
     this.dbPromise = this.openDatabase();
 
     if (typeof BroadcastChannel !== 'undefined') {
-      this.channel = new BroadcastChannel(`lobnan-sync-${workspaceId}`);
+      this.channel = new BroadcastChannel(`lobnan-sync-${ownerActorId?this.databaseName:workspaceId}`);
       this.channel.onmessage = event => {
+        if(event.data?.scopeInvalidated===true&&this.ownerActorId===getCurrentSessionActorId()){
+          invalidateSession(getCurrentSessionToken());
+          return;
+        }
         // Outbox retry metadata is not a change to any accounting record.
         const recordsChanged = event.data?.recordsChanged !== false;
         const keys = Array.isArray(event.data?.keys) &&
@@ -90,6 +96,8 @@ export class LocalSyncDb {
       };
     }
   }
+
+  get coordinationKey(){return this.ownerActorId?this.databaseName:this.workspaceId;}
 
   private openDatabase(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
@@ -156,13 +164,19 @@ export class LocalSyncDb {
   // Probe only an empty readonly transaction. If this cached connection
   // closed because of browser lifecycle or a database upgrade, reopen it.
   // Never automatically replay any partially executed financial write.
+  private assertOwner(){
+    if(this.ownerActorId&&(this.ownerActorId!==getCurrentSessionActorId()||!getCurrentSessionToken()))
+      throw Error('SESSION_LOGIN_REQUIRED');
+  }
   private async getDb(): Promise<IDBDatabase> {
+    this.assertOwner();
     if (this.disposed) throw new Error('LOCAL_STORAGE_SESSION_CLOSED');
     const db = await this.dbPromise;
     if(!this.desktopHydration)
       this.desktopHydration=hydrateFromPinnedSqlite(db);
     // All desktop reads and writes wait for recovery/identity checks.
     await this.desktopHydration;
+    this.assertOwner();
     try {
       const probe = db.transaction(META, 'readonly');
       probe.abort();
@@ -235,6 +249,7 @@ export class LocalSyncDb {
       throw new Error('Invalid command ID');
     }
 
+    const actorId=this.ownerActorId||(secureLoginEnabled()?getCurrentSessionActorId():undefined);
     const safeChanges = changes.map(c => ({
       ...c,
       value: c.value === null
@@ -401,8 +416,7 @@ export class LocalSyncDb {
       const cmd: SyncCommand = {
         id: commandId,
         workspaceId: this.workspaceId,
-        ...(secureLoginEnabled()&&getCurrentSessionActorId()
-          ? {actorId:getCurrentSessionActorId()} : {}),
+        ...(actorId ? {actorId} : {}),
         ...(revisionVersion !== undefined ? {invoiceRevision: true as const} : {}),
         ...(atomicInvoiceId ? { atomicInvoiceId } : {}),
         changes: versioned,
@@ -413,6 +427,7 @@ export class LocalSyncDb {
         status: 'pending'
       };
 
+      this.assertOwner();
       tx.objectStore(OUTBOX).add(cmd);
 
       await done;
@@ -958,7 +973,26 @@ export class LocalSyncDb {
 
     try {
       const records = tx.objectStore(RECORDS);
-
+      if(this.ownerActorId){
+        const profile=getCurrentSessionProfile(),token=getCurrentSessionToken();
+        if(!profile||profile.id!==this.ownerActorId)throw Error('SESSION_LOGIN_REQUIRED');
+        for(const event of events)for(const c of event.changes){
+          const ownUser=c.entity==='users'&&c.id===profile.id;
+          const ownRole=c.entity==='roles'&&c.id===profile.roleId;
+          if(!ownUser&&!ownRole)continue;
+          const previous=await request(records.get(recordKey(c.entity,c.id))) as StoredRecord|undefined;
+          if(previous&&previous.version>=c.version)continue;
+          if((ownUser&&!sameAccess(profile,c.value as unknown as SystemUser))||
+             (ownRole&&!sameRoleAccess(previous?.value,c.value))){
+            tx.objectStore(META).put({key:SCOPE_REFRESH_KEY,value:true});
+            await done;
+            this.channel?.postMessage({scopeInvalidated:true});
+            invalidateSession(token);
+            throw Error('SESSION_ACCESS_CHANGED');
+          }
+        }
+      }
+      this.assertOwner();
       for(const event of events){
         for (const c of event.changes) {
           const key = recordKey(c.entity, c.id);
@@ -1165,11 +1199,13 @@ export class LocalSyncDb {
     const db=await this.getDb();
     const tx=db.transaction(META,'readonly');
     const store=tx.objectStore(META);
-    const [identity,bootstrap,legacyIdentity,cursor]=await Promise.all([
+    const [identity,bootstrap,legacyIdentity,cursor,account,refreshRequired]=await Promise.all([
       request(store.get(VERIFIED_OFFLINE_ACTOR_KEY)) as Promise<{value?:{actorId?:string}}|undefined>,
       request(store.get('authoritativeBootstrap')) as Promise<{value?:boolean}|undefined>,
       request(store.get(VERIFIED_EMPLOYEE_ROSTER_KEY)) as Promise<{value?:{actorId?:string}}|undefined>,
-      request(store.get(CURSOR_KEY)) as Promise<{value?:ServerCursor}|undefined>
+      request(store.get(CURSOR_KEY)) as Promise<{value?:ServerCursor}|undefined>,
+      request(store.get(ACCOUNT_BOOTSTRAP_KEY)) as Promise<{value?:{actorId?:string}}|undefined>,
+      request(store.get(SCOPE_REFRESH_KEY))
     ]);
     // Do not trust a stale sessionStorage flag or a single directory record:
     // both independently SQL-verified actor identities and an authoritative
@@ -1178,7 +1214,7 @@ export class LocalSyncDb {
       (cursor!.value!.sequence>=0) &&
       identity?.value?.actorId===actorId &&
       legacyIdentity?.value?.actorId===actorId;
-    if(!matchingProofs)return false;
+    if(!matchingProofs||refreshRequired||(this.ownerActorId&&account?.value?.actorId!==actorId))return false;
     if(bootstrap?.value===true)return true;
     // Login itself needs this proof, so boot.ts cannot be the only place
     // that repairs a missing marker. The repair rechecks both actor proofs,
@@ -1303,7 +1339,7 @@ export class LocalSyncDb {
       ['global','workspace-settings'].includes(r.id)&&
       r.value!==null&&Number.isSafeInteger(r.version)&&r.version>0);
     if(!valid.length)return;
-    const db=await this.dbPromise;
+    const db=await this.getDb();
     const tx=db.transaction(RECORDS,'readwrite');
     const done=completed(tx);
     try{
@@ -1328,7 +1364,7 @@ export class LocalSyncDb {
    */
   async acknowledgeVerifiedSettingsReceipts(proofs:VerifiedSettingsReceipt[]):Promise<number>{
     if(!proofs.length)return 0;
-    const db=await this.dbPromise;
+    const db=await this.getDb();
     const tx=db.transaction([OUTBOX,RECEIPTS,RECORDS],'readwrite');
     const done=completed(tx);
     try{
@@ -1372,7 +1408,7 @@ export class LocalSyncDb {
    * was already stored. Preserve a permanent local reconciliation receipt.
    */
   async reconcileAlreadyConfirmed(commandId:string,authoritative:StoredRecord[],reason:string):Promise<boolean> {
-    const db=await this.dbPromise;
+    const db=await this.getDb();
     const tx=durableWriteTransaction(db,[RECORDS, OUTBOX, RECEIPTS]);
     const done=completed(tx);
     try {
@@ -1413,7 +1449,7 @@ export class LocalSyncDb {
    */
   async rebaseContactChange(commandId:string,authoritative:StoredRecord,
     value:JsonObject):Promise<boolean>{
-    const db=await this.dbPromise;
+    const db=await this.getDb();
     const tx=durableWriteTransaction(db,[RECORDS, OUTBOX, RECEIPTS]);
     const done=completed(tx);
     try{
@@ -1765,6 +1801,73 @@ export class LocalSyncDb {
     } catch (error) {
       try { tx.abort(); } catch {}
       await done.catch(() => {});
+      throw error;
+    }
+  }
+
+  async markAccountScopeRefreshRequired(){
+    if(!this.ownerActorId)return;
+    const db=await this.getDb(),tx=durableWriteTransaction(db,[META]),done=completed(tx);
+    tx.objectStore(META).put({key:SCOPE_REFRESH_KEY,value:true});
+    await done;
+    this.channel?.postMessage({scopeInvalidated:true});
+  }
+
+  /** Only an authenticated and actor-filtered snapshot can initialize this
+   * partition. The old database is retained unchanged, including its queue.
+   * Refreshing reduced permissions replaces confirmed records only and
+   * quarantines previous pending commands without changing IDs or payloads.
+   */
+  async initializeAuthorizedAccountSnapshot(records:StoredRecord[],cursor:ServerCursor,
+    legacyCommands:readonly SyncCommand[],refresh=false):Promise<boolean>{
+    const actor=this.ownerActorId,profile=getCurrentSessionProfile();
+    if(!actor||!profile||profile.id!==actor||!Number.isSafeInteger(cursor?.sequence)||cursor.sequence<0)
+      throw Error('INVALID_ACCOUNT_BOOTSTRAP');
+    const person=records.find(r=>r.entity==='users'&&r.id===actor)?.value;
+    const role=records.find(r=>r.entity==='roles'&&r.id===profile.roleId)?.value;
+    if(!sameAccess(profile,person as unknown as SystemUser)||!role?.permissions)
+      throw Error('INVALID_ACCOUNT_BOOTSTRAP_DIRECTORY');
+    const seen=new Set<string>();
+    for(const row of records){
+      if(row.key!==recordKey(row.entity,row.id)||seen.has(row.key)||
+         !Number.isSafeInteger(row.version)||row.version<1)throw Error('INVALID_ACCOUNT_BOOTSTRAP_RECORD');
+      seen.add(row.key);
+    }
+    const db=await this.getDb(),tx=durableWriteTransaction(db,[RECORDS,OUTBOX,META]),done=completed(tx);
+    try{
+      const meta=tx.objectStore(META),store=tx.objectStore(RECORDS),outbox=tx.objectStore(OUTBOX);
+      const [initialized,existing,commands]=await Promise.all([
+        request(meta.get(ACCOUNT_BOOTSTRAP_KEY)),request(store.count()),
+        request(outbox.getAll()) as Promise<SyncCommand[]>
+      ]);
+      if(initialized&&!refresh){await done;return false;}
+      if(!initialized&&(existing||commands.length))throw Error('ACCOUNT_CACHE_REQUIRES_REVIEW');
+      this.assertOwner();
+      if(refresh&&initialized){
+        // A previous role could authorize entirely different records.
+        // Keep the full old operations for review, never auto-send under a new scope.
+        store.clear();
+        for(const c of commands)if(c.status==='pending')outbox.put({...c,status:'conflict',
+          error:'AUTHORIZATION_SCOPE_CHANGED_REVIEW_REQUIRED'});
+      }
+      for(const row of records)store.put(row);
+      if(!initialized)for(const cmd of legacyCommands){
+        if(cmd.actorId!==actor||cmd.workspaceId!==this.workspaceId)throw Error('LEGACY_QUEUE_OWNER_MISMATCH');
+        outbox.add(cmd);
+      }
+      meta.put({key:CURSOR_KEY,value:cursor});
+      meta.put({key:ACCOUNT_BOOTSTRAP_KEY,value:{actorId:actor,legacyImported:true}});
+      meta.put({key:VERIFIED_OFFLINE_ACTOR_KEY,value:{actorId:actor,origin:'authenticated-account-bootstrap'}});
+      meta.put({key:VERIFIED_EMPLOYEE_ROSTER_KEY,value:{actorId:actor,sequence:cursor.sequence,
+        ids:records.filter(r=>r.entity==='employees'&&r.value!==null).map(r=>r.id)}});
+      meta.put({key:'authoritativeBootstrap',value:true});
+      meta.delete(SCOPE_REFRESH_KEY);
+      await done;
+      this.changed();
+      return true;
+    }catch(error){
+      try{tx.abort()}catch{}
+      await done.catch(()=>{});
       throw error;
     }
   }
