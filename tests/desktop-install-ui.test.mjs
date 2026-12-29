@@ -88,7 +88,14 @@ test('duplicate desktop launches do not open SQLite and startup reports progress
  const updater=read('electron/update-manager.cjs');
  assert.match(main,/if\(!ownsSingleInstance\)app\.quit\(\);/);
  assert.match(main,/if\(ownsSingleInstance\)try\{/);
- assert.match(main,/app\.on\('second-instance',focusStartupOrMain\)/);
+ // A normally launched second instance opens the UI of the existing
+ // headless worker; an automatic startup duplicate is silent.
+ const second=main.split("app.on('second-instance'")[1].split('// A duplicate click')[0];
+ assert.match(second,/if\(argv\?\.includes\('--lobnan-background-sync'\)\)return;/);
+ assert.match(second,/openInterfaceRequested=true/);
+ assert.match(second,/startupFinished&&!mainWindow&&!updateHandoffActive&&!startupError&&nativeDb\)createWindow\(\)/);
+ assert.match(second,/else focusStartupOrMain\(\)/);
+ assert.doesNotMatch(second,/openNativeStoreWorker|selectPinnedStorage/);
  assert.ok(main.indexOf('await showStartupWindow()')<main.indexOf('nativeDb=await openNativeStoreWorker(storage.root,storage.id'));
  assert.match(main,/startupMark\('sqlite-integrity-ready'\)/);
  assert.match(main,/startupMark\('main-interface-loaded'\)/);
@@ -168,8 +175,26 @@ test('explicit desktop restart installs after safe close and never relaunches th
  assert.match(restart,/applyOnNextLaunch\(\{expectedVersion:version,interactive:recovery\}\)/);
  assert.ok(restart.indexOf('updateHandoffActive=true')<restart.indexOf('window.close()'));
  assert.ok(restart.indexOf('if(!accepted)throw')<restart.indexOf('updateHandoffQuitting=true'));
- assert.match(main,/window-all-closed',\(\)=>\{if\(process\.platform!=='darwin'&&!updateHandoffActive\)app\.quit\(\)/);
+ const close=main.split("app.on('window-all-closed'")[1].split("app.on('activate'")[0];
+ assert.match(close,/if\(process\.platform!=='darwin'&&!updateHandoffActive&&!backgroundSync\?\.status\(\)\.running\)app\.quit\(\)/);
+ // A true quit (including the explicit update handoff) stops the worker
+ // before closing native SQLite and allowing the installer to proceed.
+ const quit=main.split("app.on('before-quit'")[1];
+ assert.match(quit,/if\(updateHandoffActive&&!updateHandoffQuitting\)\{event.preventDefault\(\);return;\}/);
+ assert.ok(quit.indexOf('worker?.stop()')>=0);
+ assert.ok(quit.indexOf('worker?.stop()')<quit.indexOf('closing.close()'));
+ assert.ok(quit.indexOf('closing.close()')<quit.indexOf('app.quit()'));
  assert.match(main,/!process\.argv\.includes\('--lobnan-update-return'\)/);
  assert.match(manager,/options\.expectedVersion&&candidate\.version!==options\.expectedVersion/);
  assert.match(manager,/-ArgumentList @\("--lobnan-update-return"\)/);
+});
+
+test('Windows headless sync starts at operating-system sign-in without opening an accounting window',()=>{
+ const main=read('electron/main.cjs');
+ assert.match(main,/const headlessRequested=process.argv.includes\('--lobnan-background-sync'\)/);
+ assert.match(main,/let openInterfaceRequested=!headlessRequested/);
+ assert.match(main,/if\(openInterfaceRequested\)await showStartupWindow\(\)/);
+ assert.match(main,/setLoginItemSettings\(\{openAtLogin:true,path:app.getPath\('exe'\),args:\['--lobnan-background-sync'\]\}\)/);
+ assert.match(main,/registerIpc\(\);\s*startupFinished=true;\s*if\(openInterfaceRequested\)\{\s*createWindow\(\)/);
+ assert.match(main,/mainWindow.on\('closed',\(\)=>\{[^\n]*backgroundSync\?\.releaseAll\(\)/);
 });
