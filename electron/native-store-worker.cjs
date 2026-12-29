@@ -4,7 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {openPinnedSQLite,DB_FILE}=require('./storage.cjs');
 const METHODS=new Set(['readStores','writeStores','readAuth','writeAuth','deleteAuth',
- 'readPosAttempt','writePosAttempt','deletePosAttempt','healthCheck','close']);
+ 'readPosAttempt','writePosAttempt','deletePosAttempt','readBackgroundGrants','writeBackgroundGrant','listBackgroundOutcomes','healthCheck','close']);
 let store;
 try{
  // selectPinnedStorage has already created and validated the installation.

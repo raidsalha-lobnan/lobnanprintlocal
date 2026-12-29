@@ -9,6 +9,7 @@ const {randomUUID}=require('node:crypto');
 const {spawn}=require('node:child_process');
 const {selectPinnedStorage}=require('./storage.cjs');
 const {openNativeStoreWorker}=require('./native-store-client.cjs');
+const {startBackgroundSync}=require('./background-sync-client.cjs');
 const {createRememberedLoginVault}=require('./remembered-login-vault.cjs');
 const {createDesktopUpdateService}=require('./update-manager.cjs');
 const {downloadDifferential}=require('./differential-update.cjs');
@@ -42,7 +43,9 @@ function driveReconnectStatus(){
   return /^[A-Z0-9_]{5,100}$/.test(status)?status:'NOT_STARTED';
  }catch{return 'NOT_STARTED';}
 }
-let mainWindow=null,storage=null,nativeDb=null,startupError=null,desktopUpdater=null;
+let mainWindow=null,storage=null,nativeDb=null,startupError=null,desktopUpdater=null,backgroundSync=null;
+const headlessRequested=process.argv.includes('--lobnan-background-sync');
+let openInterfaceRequested=!headlessRequested;
 let nativeCloseConfirmed=false;
 let nativeClosePromptOpen=false;
 
@@ -103,7 +106,9 @@ async function confirmNativeAppClose(window){
    outbox||snapshot.hasUnsentChanges
     ?'هناك عمليات محفوظة محليًا لم يؤكد السيرفر اعتمادها: '+pending+' معلقة، '+conflict+' متعارضة، '+archived+' للمراجعة.'
     :'العمليات المحفوظة محليًا لا تُحذف بسبب الإغلاق.',
-   'ستظل العمليات المحفوظة في تخزين هذا الجهاز. عند فتح البرنامج مجددًا والاتصال بنفس الحساب والخادم ستُستأنف محاولة مزامنة العمليات المعلقة.',
+   backgroundSync?.status().running
+    ?'ستستمر المزامنة في الخلفية لجميع الحسابات المفعلة حتى بعد إغلاق النافذة عند توفر الاتصال بالخادم.'
+    :'ستظل العمليات المحفوظة في تخزين هذا الجهاز. عند فتح البرنامج مجددًا والاتصال بنفس الحساب والخادم ستُستأنف محاولة مزامنة العمليات المعلقة.',
    'التعارضات أو العمليات المرفوضة قد تحتاج مراجعة يدوية.',
    Number(snapshot.activeDrafts)>0?'المسودات المحفوظة محليًا: '+snapshot.activeDrafts+'.':'',
    'احفظ أي مدخلات غير محفوظة في نماذج الفواتير أو السندات قبل المتابعة.'
@@ -158,7 +163,12 @@ function focusStartupOrMain(){
 // Never run two desktop sessions on the same pinned SQLite profile. In
 // particular, an update cannot begin while a second POS window stays open.
 const ownsSingleInstance=app.requestSingleInstanceLock();
-app.on('second-instance',focusStartupOrMain);
+app.on('second-instance',(_event,argv)=>{
+ if(argv?.includes('--lobnan-background-sync'))return;
+ openInterfaceRequested=true;
+ if(startupFinished&&!mainWindow&&!updateHandoffActive&&!startupError&&nativeDb)createWindow();
+ else focusStartupOrMain();
+});
 // A duplicate click never opens or checks the shared database.
 if(!ownsSingleInstance)app.quit();
 if(ownsSingleInstance)try{
@@ -630,6 +640,20 @@ function registerIpc(){
  });
  ipcMain.handle('lobnan:read-offline-auth',(event,key)=>{trusted(event);if(!/^offline:[a-f0-9]{64}$/.test(key))throw Error('DESKTOP_INVALID_AUTH_KEY');return nativeDb.readAuth(key);});
  ipcMain.handle('lobnan:write-offline-auth',(event,key,value)=>{trusted(event);if(!/^offline:[a-f0-9]{64}$/.test(key))throw Error('DESKTOP_INVALID_AUTH_KEY');return nativeDb.writeAuth(key,value);});
+ // Native background leases ensure the active renderer and the worker do
+ // not concurrently submit/rewrite the same actor's durable commands.
+ ipcMain.handle('lobnan:background-sync-acquire',(event,actor)=>{
+  trusted(event);return backgroundSync?.status().running?backgroundSync.acquire(actor):null;
+ });
+ ipcMain.handle('lobnan:background-sync-release',(event,lease)=>{
+  trusted(event);return backgroundSync?.release(lease);
+ });
+ ipcMain.handle('lobnan:background-sync-outcomes',(event,lease,token)=>{
+  trusted(event);return backgroundSync?backgroundSync.outcomes(lease,token):[];
+ });
+ ipcMain.handle('lobnan:background-sync-status',event=>{
+  trusted(event);return backgroundSync?.status()||{running:false};
+ });
  ipcMain.handle('lobnan:read-stores',(event,name)=>{
   trusted(event);return nativeDb.readStores(name);
  });
@@ -664,15 +688,36 @@ function registerIpc(){
    const local=await invoiceReader.read(url,headers,MAX_API_BYTES);
    if(local)return local;
   }
+  // Add the pinned installation ID only in native code after the renderer's
+  // ordinary login submission. The returned posting grant never reaches JS.
+  const nativeLogin=method==='POST'&&url.pathname==='/api/v1/auth/login';
+  let outgoing=request.body;
+  if(nativeLogin){
+   const input=JSON.parse(Buffer.from(request.body||[]).toString('utf8'));
+   if(!input||typeof input!=='object'||Array.isArray(input))throw Error('DESKTOP_API_INVALID_LOGIN');
+   delete input.backgroundDeviceId;
+   if(backgroundSync?.status().running)input.backgroundDeviceId=storage.id;
+   outgoing=Buffer.from(JSON.stringify(input),'utf8');
+  }
   let response,body;
   try{response=await fetch(url,{
-   method,headers,body:['GET','HEAD'].includes(method)?undefined:request.body,
+   method,headers,body:['GET','HEAD'].includes(method)?undefined:outgoing,
    redirect:'error',signal:AbortSignal.timeout(60000)
   });
   invoiceReader.observe(response);
   body=new Uint8Array(await response.arrayBuffer());
   }catch(error){if(error instanceof TypeError||['AbortError','TimeoutError'].includes(error?.name))throw Error('DESKTOP_API_TRANSPORT_UNAVAILABLE');throw error;}
   if(body.byteLength>MAX_API_BYTES)throw Error('DESKTOP_API_RESPONSE_TOO_LARGE');
+  if(nativeLogin&&response.ok){
+   const reply=JSON.parse(Buffer.from(body).toString('utf8'));
+   const grant=reply.backgroundGrant;
+   delete reply.backgroundGrant;
+   body=new Uint8Array(Buffer.from(JSON.stringify(reply),'utf8'));
+   if(grant&&backgroundSync){
+    try{await backgroundSync.remember(grant,reply.user?.id);}
+    catch{console.warn('BACKGROUND_GRANT_ENROLLMENT_LOCAL_FAILED');}
+   }
+  }
   const responseHeaders={};
   for(const [key,value] of response.headers)
    if(['content-type','content-disposition','etag','cache-control'].includes(key.toLowerCase()))
@@ -833,18 +878,18 @@ function createWindow(){
   event.preventDefault();
   if(/^https:\/\//i.test(url))void shell.openExternal(url);
  });
- mainWindow.on('closed',()=>{closeCustomerDisplay();mainWindow=null;});
+ mainWindow.on('closed',()=>{closeCustomerDisplay();mainWindow=null;void backgroundSync?.releaseAll().catch(()=>{});});
 }
 app.whenReady().then(async()=>{
  if(!ownsSingleInstance){app.quit();return;}
- await showStartupWindow();
+ if(openInterfaceRequested)await showStartupWindow();
  startupMark('startup-window-ready');
  if(!startupError&&storage){
   try{nativeDb=await openNativeStoreWorker(storage.root,storage.id,app.isPackaged?path.join(process.resourcesPath,'app.asar.unpacked','electron','native-store-worker.cjs'):path.join(__dirname,'native-store-worker.cjs'));startupMark('sqlite-integrity-ready');}
   catch(error){startupError=error;console.error('DESKTOP_STORAGE_STARTUP_BLOCKED',String(error));}
  }
  if(startupError||!nativeDb||!storage){
-  dialog.showErrorBox('قاعدة البيانات المحلية غير متاحة',
+  if(openInterfaceRequested)dialog.showErrorBox('قاعدة البيانات المحلية غير متاحة',
    'توقف البرنامج لحماية بياناتك. لم يتم إنشاء قاعدة بديلة أو تغيير القرص تلقائيًا.\n\n'+
    String(startupError));
   dismissStartupWindow();
@@ -886,20 +931,35 @@ app.whenReady().then(async()=>{
   // The installed accounting app always remains usable if updates fail.
  }
  startupMark('startup-update-check-complete');
+ if(process.platform==='win32'){
+  try{
+   backgroundSync=await startBackgroundSync({db:nativeDb,safeStorage:require('electron').safeStorage,storage,origin:API_ORIGIN,
+    workerScript:app.isPackaged?path.join(process.resourcesPath,'app.asar.unpacked','electron','background-sync-worker.cjs'):path.join(__dirname,'background-sync-worker.cjs')});
+   if(backgroundSync&&app.isPackaged){
+    // DPAPI is scoped to the Windows account. Start silently at Windows sign-in,
+    // not under SYSTEM or an invented administrative database identity.
+    app.setLoginItemSettings({openAtLogin:true,path:app.getPath('exe'),args:['--lobnan-background-sync']});
+   }
+  }catch{console.warn('BACKGROUND_SYNC_STARTUP_UNAVAILABLE');}
+ }
  registerIpc();
- createWindow();
  startupFinished=true;
- const window=mainWindow;
- window.webContents.once('did-finish-load',()=>{
-  startupMark('main-interface-loaded');
-  dismissStartupWindow();
-  if(!window.isDestroyed()){window.show();window.focus();}
- });
- window.webContents.once('did-fail-load',()=>dismissStartupWindow());
- window.once('closed',()=>dismissStartupWindow());
+ if(openInterfaceRequested){
+  createWindow();
+  const window=mainWindow;
+  window.webContents.once('did-finish-load',()=>{
+   startupMark('main-interface-loaded');
+   dismissStartupWindow();
+   if(!window.isDestroyed()){window.show();window.focus();}
+  });
+  window.webContents.once('did-fail-load',()=>dismissStartupWindow());
+  window.once('closed',()=>dismissStartupWindow());
+ }else if(!backgroundSync){app.quit();return;}
  desktopUpdater.start(); // Check and download only. NEVER install mid-session.
 });
-app.on('window-all-closed',()=>{if(process.platform!=='darwin'&&!updateHandoffActive)app.quit();});
+app.on('window-all-closed',()=>{
+ if(process.platform!=='darwin'&&!updateHandoffActive&&!backgroundSync?.status().running)app.quit();
+});
 app.on('activate',()=>{if(startupFinished&&!updateHandoffActive&&!mainWindow&&!startupError&&nativeDb)createWindow();});
 let closingNativeStore=false;
 app.on('before-quit',event=>{
@@ -909,7 +969,9 @@ app.on('before-quit',event=>{
  if(nativeDb){
   event.preventDefault();closingNativeStore=true;
   const closing=nativeDb;nativeDb=null;
-  void closing.close().catch(error=>console.error('DESKTOP_SQLITE_CLOSE_FAILED',String(error)))
+  const worker=backgroundSync;backgroundSync=null;
+  void Promise.resolve(worker?.stop()).catch(()=>console.warn('BACKGROUND_SYNC_CLOSE_FAILED'))
+   .then(()=>closing.close()).catch(error=>console.error('DESKTOP_SQLITE_CLOSE_FAILED',String(error)))
    .finally(()=>{closingNativeStore=false;app.quit();});
  }
 });

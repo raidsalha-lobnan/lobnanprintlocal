@@ -30,7 +30,7 @@
     "directories": {
       "output": "dist-electron"
     },
-    "asarUnpack": ["electron/native-store-worker.cjs", "electron/storage.cjs"],
+    "asarUnpack": ["electron/native-store-worker.cjs", "electron/storage.cjs", "electron/background-sync-worker.cjs", "electron/background-sync-core.cjs"],
     "files": [
       "dist/**/*",
       "config/active-server.json",

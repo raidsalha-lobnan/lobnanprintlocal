@@ -1086,6 +1086,9 @@ export class LocalSyncDb {
         const saved=await request(tx.objectStore(OUTBOX).get(commandId)) as SyncCommand|undefined;
         if(!saved || saved.id!==verifiedOriginal.id ||
            saved.actorId!==verifiedOriginal.actorId ||
+           saved.workspaceId!==verifiedOriginal.workspaceId ||
+           saved.invoiceRevision!==verifiedOriginal.invoiceRevision ||
+           JSON.stringify(saved.settlementDateCorrection)!==JSON.stringify(verifiedOriginal.settlementDateCorrection) ||
            saved.atomicInvoiceId!==verifiedOriginal.atomicInvoiceId ||
            JSON.stringify(saved.documentRecovery)!==JSON.stringify(verifiedOriginal.documentRecovery) ||
            JSON.stringify(saved.changes)!==JSON.stringify(verifiedOriginal.changes))

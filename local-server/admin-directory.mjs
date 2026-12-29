@@ -52,6 +52,7 @@ export async function adminDirectoryCommand(pool,workspace,access,payload){
         value={...previous,status:'inactive',updatedAt:new Date().toISOString()};
         await client.query("UPDATE sync_auth_users SET status='inactive' WHERE workspace=$1 AND user_id=$2",[workspace,id]);
         await client.query("DELETE FROM sync_auth_sessions WHERE workspace=$1 AND user_id=$2",[workspace,id]);
+        await client.query("DELETE FROM sync_background_grants WHERE workspace=$1 AND user_id=$2",[workspace,id]);
       }else{
         const username=text(source.username,100),fullName=text(source.fullName,200);
         if(!username||!fullName)deny('USER_NAME_REQUIRED');
@@ -91,8 +92,10 @@ export async function adminDirectoryCommand(pool,workspace,access,payload){
           await client.query(`UPDATE sync_auth_users SET username_normalized=$3,email_normalized=$4,display_name=$5,
            role_id=$6,status=$7,password_hash=COALESCE($8,password_hash)
            WHERE workspace=$1 AND user_id=$2`,[workspace,id,normalized,email,fullName,roleId,source.status,pwHash]);
-          if(source.status!=='active'||pwHash)
+          if(source.status!=='active'||pwHash){
             await client.query('DELETE FROM sync_auth_sessions WHERE workspace=$1 AND user_id=$2',[workspace,id]);
+            await client.query('DELETE FROM sync_background_grants WHERE workspace=$1 AND user_id=$2',[workspace,id]);
+          }
         }
       }
       entity='users';
