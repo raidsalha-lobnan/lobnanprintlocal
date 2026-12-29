@@ -67,3 +67,73 @@ test('isolated payroll: variable installments, zero deduction, atomic replay, re
   for(const r of (await records()).filter(r=>r.entity==='journalEntries'))assert.equal(r.value.lines.reduce((sum,l)=>sum+l.debit-l.credit,0),0);
  }finally{await pool.end()}
 });
+
+test('Telegram shared financial posting: exact receipts, payroll approval/reversal, cheque custody, treasury transfer and replay',{skip:!url},async()=>{
+ const {commitMiniFinance,listMiniFinance,previewMiniPayroll}=await import('../telegram-mini-finance.mjs');
+ const pool=new pg.Pool({connectionString:url}),w='ci-tg-finance-'+crypto.randomUUID(),svc=new SyncService(pool),service={pool,workspace:w,syncService:svc};
+ const auth={telegramUserId:'123',user:{id:'accountant'},access:{admin:true,profile:{id:'accountant'},can:()=>true,canRead:()=>true,canChange:()=>true}};
+ const seed=(entity,value)=>pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[w,entity,value.id,value]);
+ const row=async(entity,id)=>(await pool.query('SELECT version,value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',[w,entity,id])).rows[0];
+ const value=async(entity,id)=>(await row(entity,id))?.value;
+ const post=async(kind,body,request=crypto.randomUUID())=>{
+  const receipt=await commitMiniFinance(service,auth,request,kind,body);
+  assert.deepEqual(await commitMiniFinance(service,auth,request,kind,body),receipt);
+  assert.equal(receipt.kind,kind);assert.equal(receipt.draftId,request);return receipt;
+ };
+ const day=new Date().toISOString().slice(0,10);
+ try{
+  await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+  await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[w]);
+  await seed('branches',{id:'br-1',name:'Main'});
+  await seed('employees',{id:'emp-1',code:'EMP-0001',name:'Employee',status:'active',salaryType:'monthly',salaryAmount:500,allowances:50,paymentHistory:[]});
+  await seed('parties',{id:'customer-one',code:'CUST-001',name:'Customer',type:'customer',balance:8000});
+  for(const [id,accountCode,type,balance] of [['treasury-cash-main','CASH-1101','cash_box',10000],['bank','CASH-1102','bank_account',2000]])await seed('treasuries',{id,accountCode,type,name:id,status:'active',isDefault:id==='treasury-cash-main',currency:'ILS',balance,currencyBalances:{ILS:balance},transactions:[]});
+  for(const [code,type,balance] of [['1101','asset',10000],['1102','asset',2000],['1104','asset',0],['5201','expense',0],['1201','asset',8000]])await seed('accounts',{id:'a'+code,code,name:code,type,balance});
+  const request=crypto.randomUUID(),body={action:'createAdvance',employeeId:'emp-1',amount:200,date:day,reason:'test',treasuryCode:'CASH-1101',disburse:true,plan:{mode:'fixed',period:'monthly',startDate:day,value:50}};
+  const advance=await post('employee',body,request);
+  await assert.rejects(commitMiniFinance(service,auth,request,'employee',{...body,amount:500}),/MINI_FINANCE_REQUEST_REUSED/);
+  await assert.rejects(commitMiniFinance(service,{...auth,telegramUserId:'456'},request,'employee',body),/OWNER_MISMATCH/);
+  assert.equal((await value('employeeAdvances',advance.recordId)).remainingAmount,200);
+  await post('employee',{action:'createDeduction',employeeId:'emp-1',date:day,amount:20,reason:'test'});
+  await post('employee',{action:'createIncentive',employeeId:'emp-1',date:day,amount:30,reason:'test'});
+  const period={calculationSystem:'monthly',startDate:day,endDate:day,employeeIds:['emp-1']};
+  const preview=await previewMiniPayroll(service,auth,period);
+  assert.equal(preview.items[0].netSalary,510);
+  assert.equal(preview.items[0].advancesDeducted,50);
+  const draft=await post('employee',{...period,action:'createPayroll',title:'Payroll',treasuryCode:'CASH-1101',items:preview.items});
+  assert.equal(draft.status,'draft');
+  assert.equal((await value('treasuries','treasury-cash-main')).balance,9800);
+  await assert.rejects(commitMiniFinance(service,auth,crypto.randomUUID(),'employee',{action:'approvePayroll',recordId:draft.recordId,expectedVersion:99,treasuryCode:'CASH-1101'}),/VERSION_CHANGED/);
+  const approval=await post('employee',{action:'approvePayroll',recordId:draft.recordId,expectedVersion:Number((await row('payrollSheets',draft.recordId)).version),treasuryCode:'CASH-1101'});
+  assert.equal(approval.status,'approved');
+  assert.equal((await value('employeeAdvances',advance.recordId)).remainingAmount,150);
+  assert.equal((await value('treasuries','treasury-cash-main')).balance,9290);
+  const reversal=await post('employee',{action:'reversePayroll',recordId:draft.recordId,expectedVersion:Number((await row('payrollSheets',draft.recordId)).version)});
+  assert.equal(reversal.status,'reversed');
+  assert.equal((await value('employeeAdvances',advance.recordId)).remainingAmount,200);
+  assert.equal((await value('treasuries','treasury-cash-main')).balance,9800);
+  await post('employee',{action:'repayAdvance',recordId:advance.recordId,expectedVersion:Number((await row('employeeAdvances',advance.recordId)).version),amount:25,date:day,treasuryCode:'CASH-1102'});
+  assert.equal((await value('employeeAdvances',advance.recordId)).remainingAmount,175);
+  const cheque=await post('cheque',{action:'receive',branchId:'br-1',date:day,dueDate:day,chequeNumber:'TG-1',bankName:'Bank',drawerName:'Drawer',amount:300,currency:'ILS',exchangeRate:1,customerId:'customer-one'});
+  assert.match(cheque.number,/^CHQ-IN-/);
+  assert.equal((await value('parties','customer-one')).balance,7700);
+  assert.equal((await value('treasuries','bank')).balance,2025);
+  await post('cheque',{action:'deposit',chequeId:cheque.recordId,expectedVersion:Number((await row('cheques',cheque.recordId)).version),date:day,bankTreasuryCode:'CASH-1102'});
+  assert.equal((await value('treasuries','bank')).balance,2025);
+  await post('cheque',{action:'clear_incoming',chequeId:cheque.recordId,expectedVersion:Number((await row('cheques',cheque.recordId)).version),date:day,exchangeRate:1,bankReference:'bank proof'});
+  assert.equal((await value('treasuries','bank')).balance,2325);
+  await post('treasury',{action:'transfer',sourceTreasuryId:'treasury-cash-main',destTreasuryId:'bank',amount:100,currency:'ILS',exchangeRate:1,date:day});
+  assert.equal((await value('treasuries','bank')).balance,2425);
+  assert.equal((await value('treasuries','treasury-cash-main')).balance,9700);
+  assert.equal((await value('accounts','a1101')).balance,9700);
+  assert.equal((await value('accounts','a1102')).balance,2425);
+  assert.equal((await value('accounts','a1104')).balance,175);
+  const list=await listMiniFinance(service,auth,'employees');
+  assert.equal(list.records.payrollSheets[0].status,'reversed');
+  assert.ok(!('paymentHistory' in list.records.employees[0]));
+  const hidden=await listMiniFinance(service,{...auth,access:{...auth.access,canRead:(entity)=>entity!=='employees'}},'employees');
+  assert.deepEqual(hidden.records.payrollSheets,[]);assert.deepEqual(hidden.records.employeeAdvances,[]);
+  const all=(await svc.bootstrap(w)).records;
+  for(const r of all.filter(r=>r.entity==='journalEntries'))assert.equal(r.value.lines.reduce((n,l)=>n+Math.round(l.debit*100)-Math.round(l.credit*100),0),0);
+ }finally{await pool.end();}
+});

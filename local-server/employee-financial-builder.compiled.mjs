@@ -34,6 +34,7 @@ var ledgerAccountForTreasury = (kind) => kind === "cash" ? "1101" : "1102";
 
 // src/utils/employeeAdvanceRecovery.ts
 var payrollMoney = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+var flexibleRecovery = (date) => ({ mode: "flexible", period: "any", startDate: date });
 function validateRecoveryPlan(p) {
   if (!p || !["manual", "flexible", "full", "fixed", "count", "percent"].includes(p.mode) || !["any", "daily", "weekly", "monthly"].includes(p.period) || !/^\d{4}-\d{2}-\d{2}$/.test(p.startDate) || !Number.isFinite(Date.parse(p.startDate)) || new Date(p.startDate).toISOString().slice(0, 10) !== p.startDate || p.paused !== void 0 && typeof p.paused !== "boolean") throw Error("ADVANCE_RECOVERY_PLAN_INVALID");
   if (["fixed", "count", "percent"].includes(p.mode) && (!Number.isFinite(p.value) || Number(p.value) <= 0 || p.mode === "count" && !Number.isSafeInteger(p.value) || p.mode === "percent" && Number(p.value) > 100)) throw Error("ADVANCE_RECOVERY_VALUE_INVALID");
@@ -48,6 +49,31 @@ function eligibleAdvances(advances, employeeId, date, period) {
   return advances.filter((a) => a.employeeId === employeeId && a.employeePostingVersion === 3 && a.status === "pending" && a.disbursedImmediately && outstandingAdvance(a) > 0 && (a.disbursedAt || a.date) <= date && !a.recoveryPlan?.paused && a.recoveryPlan?.mode !== "manual" && (a.recoveryPlan?.startDate || a.date) <= date && (a.recoveryPlan?.period === "any" || !a.recoveryPlan?.period || a.recoveryPlan.period === period)).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
 }
 var beforeAdvance = (line) => payrollMoney(line.basicSalary + line.allowances + line.incentives - line.deductions);
+function suggestedAllocations(advances, employeeId, date, period, net) {
+  let available = Math.max(0, net);
+  const allocations = [];
+  for (const a of eligibleAdvances(advances, employeeId, date, period)) {
+    const p = a.recoveryPlan || flexibleRecovery(a.date), remaining = outstandingAdvance(a);
+    const suggested = p.mode === "full" ? remaining : p.mode === "fixed" ? Number(p.value) : p.mode === "count" ? Math.ceil(a.amount * 100 / Number(p.value)) / 100 : p.mode === "percent" ? payrollMoney(Math.max(0, net) * Number(p.value) / 100) : 0;
+    const amount2 = payrollMoney(Math.min(remaining, available, Math.max(0, suggested || 0)));
+    if (amount2 > 0) allocations.push({ advanceId: a.id, amount: amount2 });
+    available = payrollMoney(available - amount2);
+  }
+  return allocations;
+}
+function applyPayrollAllocations(line, allocations, advances, date, period) {
+  const available = Math.max(0, beforeAdvance(line));
+  let room = available;
+  const eligible = eligibleAdvances(advances, line.employeeId, date, period);
+  const clean = [];
+  for (const a of eligible) {
+    const requested = Number(allocations.find((x) => x.advanceId === a.id)?.amount || 0);
+    const amount2 = payrollMoney(Math.min(outstandingAdvance(a), room, Math.max(0, Number.isFinite(requested) ? requested : 0)));
+    if (amount2 > 0) clean.push({ advanceId: a.id, amount: amount2 });
+    room = payrollMoney(room - amount2);
+  }
+  return { ...line, advanceAllocations: clean, advancesDeducted: payrollMoney(available - room), netSalary: room };
+}
 
 // src/sync-next/types.ts
 var recordKey = (entity, id) => `${entity}${id}`;
@@ -293,6 +319,11 @@ function buildEmployeeFinancialPosting(rows, op, now) {
 }
 export {
   EMPLOYEE_POSTING_ENTITIES,
+  applyPayrollAllocations,
   buildEmployeeFinancialPosting,
-  employeePostingCommandId
+  eligibleAdvances,
+  employeePostingCommandId,
+  outstandingAdvance,
+  payrollMoney,
+  suggestedAllocations
 };

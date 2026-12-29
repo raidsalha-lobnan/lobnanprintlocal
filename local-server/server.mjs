@@ -1,3 +1,4 @@
+import {listMiniFinance,previewMiniPayroll} from './telegram-mini-finance.mjs';
 import {readDocumentAudit} from './document-audit.mjs';
 import {reviseVoucherTreasury} from './voucher-treasury-revision.mjs';
 import {inspectDocumentRecovery,recoverDocument} from './document-recovery.mjs';
@@ -436,6 +437,11 @@ const srv=http.createServer(async(req,res)=>{
          pool,workspace:WORKSPACE,auth,period:data?.period||'today'
         }),cors);
        }
+      if(method==='finance/list'||method==='finance/payroll-preview'){
+       const auth=await telegramMiniPos.session(data?.initData);
+       const result=method==='finance/list'?await listMiniFinance(telegramMiniPos,auth,data?.section):await previewMiniPayroll(telegramMiniPos,auth,data?.body);
+       return json(res,200,result,cors);
+      }
       if(method==='search')return json(res,200,await telegramMiniPos.search(data?.initData,data?.query),cors);
       if(method==='revision/list'||method==='revision/open'||method==='revision/commit'){
        const auth=await telegramMiniPos.session(data?.initData);
