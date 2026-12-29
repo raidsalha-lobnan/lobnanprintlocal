@@ -3,7 +3,7 @@
 (function(root){
  'use strict';
  const labels={receive:'استلام شيك',receive_transfer:'استلام وتسليم مباشر',issue:'إنشاء شيك صادر',deposit:'إيداع للتحصيل',endorse:'تظهير',clear_incoming:'تحصيل وارد',clear_endorsed:'تحصيل مظهر',return_incoming:'إرجاع وارد',reaccept:'إعادة استلام',deliver:'تسليم صادر',clear_outgoing:'صرف صادر',return_outgoing:'إرجاع صادر',cancel_draft:'إلغاء المسودة',createAdvance:'سلفة جديدة',disburseAdvance:'صرف السلفة',cancelAdvance:'إلغاء السلفة',updatePlan:'تعديل خطة الاسترداد',repayAdvance:'تسديد السلفة',createPayroll:'مسير رواتب جديد',editPayroll:'تعديل مسير الرواتب',deletePayroll:'حذف المسودة',approvePayroll:'اعتماد وصرف الرواتب',reversePayroll:'عكس صرف الرواتب',createDeduction:'خصم جديد',createIncentive:'حافز جديد',cancelDeduction:'إلغاء الخصم',cancelIncentive:'إلغاء الحافز',transfer:'تحويل بين الخزائن',exchange:'صرف عملات'};
- const statuses={held:'في الخزينة',deposited:'برسم التحصيل',endorsed:'مظهر',returned:'مرتجع',draft:'مسودة',delivered:'مسلم',cleared:'محصل / مصروف',collected:'محصل',cleared_endorsed:'تم التحصيل',cancelled:'ملغى',pending:'معلق',deducted:'مقتطع',paid:'مدفوع',approved:'معتمد ومصروف',reversed:'معكوس'};
+ const statuses={held:'في الخزينة',deposited:'برسم التحصيل',endorsed:'مظهر',returned:'مرتجع',draft:'مسودة',delivered:'مسلم',cleared:'محصل / مصروف',collected:'محصل',endorsed_collected:'تم التحصيل لدى المستفيد',cancelled:'ملغى',pending:'معلق',deducted:'مقتطع',paid:'مدفوع',approved:'معتمد ومصروف',reversed:'معكوس'};
  const transitions={held:['deposit','endorse','return_incoming'],deposited:['clear_incoming','return_incoming'],endorsed:['clear_endorsed','return_incoming'],draft:['deliver','cancel_draft'],delivered:['clear_outgoing','return_outgoing']};
  const today=()=>new Date().toISOString().slice(0,10);
  const round=n=>Math.round((n+Number.EPSILON)*100)/100;
@@ -89,11 +89,11 @@
      const types=[{value:'customer',label:'عميل'},{value:'supplier',label:'مورد'}];
      const sourceType=select(f,'نوع الطرف الأول',types,'customer'),sourceId=select(f,'الطرف الأول',partyOptions('customer'));
      const targetType=select(f,'نوع المستفيد',[...types,{value:'employee',label:'موظف'},{value:'expense',label:'مصروف معتمد'}],'supplier'),targetId=select(f,'المستفيد',partyOptions('supplier'));
-     const expense=select(f,'المصروف المعتمد (عند الموظف / المصروف)',options((records.expenses||[]).filter(x=>x.expensePostingVersion===1&&x.status!=='reversed').map(x=>({...x,name:(x.expenseNumber||x.id)+' — '+(x.description||'')}))),'',false);
+     const expense=select(f,'المصروف المعتمد (عند الموظف / المصروف)',options((records.expenses||[]).filter(x=>x.expensePostingVersion===1&&x.status!=='reversed'&&Number(x.remainingAmount)>0).map(x=>({...x,name:(x.expenseNumber||x.id)+' — '+(x.description||'')}))),'',false);
      const proof=field(f,'إثبات التسليم','text'),endorseRate=field(f,'سعر تسوية المستفيد','number',1);endorseRate.step='any';
      function repopulate(e,opts){e.replaceChildren();const blank=node('option','اختر…');blank.value='';e.append(blank);for(const o of opts){const opt=node('option',o.label);opt.value=o.value;e.append(opt);}}
      sourceType.onchange=()=>repopulate(sourceId,partyOptions(sourceType.value));
-     const targetChanged=()=>{const t=targetType.value;repopulate(targetId,t==='employee'?employeeOptions():t==='expense'?options((records.expenses||[]).filter(x=>x.expensePostingVersion===1&&x.status!=='reversed').map(x=>({...x,name:x.expenseNumber||x.id}))):partyOptions(t));expense.disabled=t!=='employee';expense.required=t==='employee';};
+     const targetChanged=()=>{const t=targetType.value;repopulate(targetId,t==='employee'?employeeOptions():t==='expense'?options((records.expenses||[]).filter(x=>x.expensePostingVersion===1&&x.status!=='reversed'&&Number(x.remainingAmount)>0).map(x=>({...x,name:x.expenseNumber||x.id}))):partyOptions(t));expense.disabled=t!=='employee';expense.required=t==='employee';};
      targetType.onchange=targetChanged;targetChanged();
      fields=()=>({sourceType:sourceType.value,sourceId:sourceId.value,targetType:targetType.value,targetId:targetId.value,handOverProof:proof.value,endorsementExchangeRate:Number(endorseRate.value),...(['employee','expense'].includes(targetType.value)?{expenseId:targetType.value==='expense'?targetId.value:expense.value}:{})});
     }

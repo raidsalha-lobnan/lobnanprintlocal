@@ -20,6 +20,9 @@ test('Telegram payroll preview matches Windows calculation and eligible advance 
  assert.equal(p.items[0].netSalary,1035);
  assert.deepEqual(p.items[0].advanceAllocations,[{advanceId:'adv',amount:25}]);
  assert.equal(p.items[0].eligible[0].remaining,100);
+ for(const hidden of ['employeeAdvances','employeeDeductions','employeeIncentives']){
+  await assert.rejects(previewMiniPayroll(service,{...auth,access:{...auth.access,canRead:e=>e!==hidden}},{startDate:date,endDate:date,calculationSystem:'monthly',employeeIds:['emp']}),/PAYROLL_SCOPE_DENIED/);
+ }
  await assert.rejects(previewMiniPayroll(service,{...auth,access:{...auth.access,canRead:()=>false}},{startDate:date,endDate:date,calculationSystem:'monthly',employeeIds:['emp']}),/NOT_VISIBLE/);
 });
 test('read models and capabilities respect financial permissions and do not expose payment histories',async()=>{

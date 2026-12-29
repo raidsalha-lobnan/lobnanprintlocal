@@ -77,12 +77,20 @@ function payrollLines(rows,auth,body,now){
   const e=employeeVisible(rows,auth,key);
   if(calculationSystem!=='all'&&e.salaryType!==calculationSystem)fail('MINI_FINANCE_PAYROLL_SALARY_TYPE_CHANGED');
   const basicSalary=money(payrollMoney((e.salaryAmount||0)*(e.salaryType==='daily'?days:e.salaryType==='weekly'&&calculationSystem==='all'?weeks:1))),allowances=money(e.allowances||0);
-  const total=entity=>payrollMoney(values(rows,entity).filter(x=>x.employeeId===e.id&&x.status==='pending'&&x.date<=cutoff).reduce((n,x)=>n+x.amount,0));
+  const total=entity=>{
+   const relevant=(rows[entity]||[]).filter(r=>r.value.employeeId===e.id&&r.value.status==='pending'&&r.value.date<=cutoff);
+   // Never omit hidden adjustments from a financial calculation and never
+   // disclose their amounts. A fully authorized payroll operator must review.
+   if(relevant.some(r=>!auth.access.canRead(entity,r.value,r.id)))fail('MINI_FINANCE_PAYROLL_SCOPE_DENIED',403);
+   return payrollMoney(relevant.reduce((n,r)=>n+r.value.amount,0));
+  };
   const incentives=total('employeeIncentives'),deductions=total('employeeDeductions');
   const advances=values(rows,'employeeAdvances'),available=payrollMoney(Math.max(0,basicSalary+allowances+incentives-deductions));
+  const eligible=eligibleAdvances(advances,e.id,cutoff,salaryType);
+  if(eligible.some(a=>!auth.access.canRead('employeeAdvances',a,a.id)))fail('MINI_FINANCE_PAYROLL_SCOPE_DENIED',403);
   const allocations=suggestedAllocations(advances,e.id,cutoff,salaryType,available);
   const advancesDeducted=payrollMoney(allocations.reduce((n,x)=>n+x.amount,0));
-  return {id:'psi-'+e.id,employeeId:e.id,employeeName:e.name,employeeCode:e.code,department:e.department,jobTitle:e.jobTitle,salaryType:e.salaryType,...(e.salaryType==='daily'?{workDays:days}:{}),basicSalary,allowances,incentives,deductions,advanceAllocations:allocations,advancesDeducted,netSalary:payrollMoney(available-advancesDeducted),isIncluded:true,eligible:eligibleAdvances(advances,e.id,cutoff,salaryType).map(a=>({id:a.id,date:a.date,remaining:outstandingAdvance(a),reason:a.reason}))};
+  return {id:'psi-'+e.id,employeeId:e.id,employeeName:e.name,employeeCode:e.code,department:e.department,jobTitle:e.jobTitle,salaryType:e.salaryType,...(e.salaryType==='daily'?{workDays:days}:{}),basicSalary,allowances,incentives,deductions,advanceAllocations:allocations,advancesDeducted,netSalary:payrollMoney(available-advancesDeducted),isIncluded:true,eligible:eligible.map(a=>({id:a.id,date:a.date,remaining:outstandingAdvance(a),reason:a.reason}))};
  });
 }
 export async function previewMiniPayroll(service,auth,body){
@@ -103,7 +111,7 @@ function planPayrollDraft(rows,auth,body,now,key,old){
   if(item.basicSalary+item.allowances+item.incentives<item.deductions)fail('PAYROLL_DEDUCTIONS_EXCEED_ENTITLEMENT');
   const allocations=i.advanceAllocations||[];
   if(!Array.isArray(allocations)||new Set(allocations.map(a=>a.advanceId)).size!==allocations.length)fail('PAYROLL_ADVANCE_DUPLICATE');
-  const clean=allocations.map(a=>({advanceId:id(a.advanceId),amount:positive(a.amount)}));
+  const clean=allocations.map(a=>({advanceId:requireVisible(rows,auth,'employeeAdvances',a.advanceId).id,amount:positive(a.amount)}));
   const normalized=applyPayrollAllocations(item,clean,values(rows,'employeeAdvances'),cutoff,salaryType);
   if(clean.length!==normalized.advanceAllocations.length||clean.some(a=>!normalized.advanceAllocations.some(x=>x.advanceId===a.advanceId&&x.amount===a.amount)))fail('PAYROLL_ADVANCE_CHANGED_REOPEN');
   return normalized;
