@@ -18,7 +18,7 @@ test('existing authorized offline cache becomes writable before any remote direc
   'after validating the SAME actor, the cashier must start from IDB without awaiting network directory');
  assert.match(boot,/await local\.canOpenVerifiedOfflineCache\(actorId\)/);
  assert.match(boot,/if\(secureLoginEnabled\(\) && !verifiedCachedActor\)\{[\s\S]*?await syncDirectory\(\)/);
- assert.match(boot,/if\(status==='empty'\)[\s\S]*?await remote\.fetchAuthoritativeBootstrap\(\)/);
+ assert.match(boot,/if\(status==='empty'\|\|accountRefresh\)[\s\S]*?await remote\.fetchAuthoritativeBootstrap\(\)/);
  assert.equal(boot.split('await remote.fetchAuthoritativeBootstrap()').length-1,1);
 });
 

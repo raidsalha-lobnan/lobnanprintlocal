@@ -182,7 +182,7 @@ export class SyncCoordinator {
     private workspaceId: string = 'default'
   ) {
     if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
-      this.coordChannel = new BroadcastChannel(`lobnan-coord-${this.workspaceId}`);
+      this.coordChannel = new BroadcastChannel(`lobnan-coord-${this.local.coordinationKey??this.workspaceId}`);
       this.coordChannel.onmessage = (ev) => {
         if (ev.data === 'REQUEST_SYNC' && this.state.isLeader) {
           this.requestSync();
@@ -247,7 +247,7 @@ export class SyncCoordinator {
     if (typeof window !== 'undefined' && typeof navigator !== 'undefined' && (navigator as any).locks?.request) {
       this.lockAbortController = new AbortController();
       (navigator as any).locks.request(
-        `lobnan_sync_leader_${this.workspaceId}`,
+        `lobnan_sync_leader_${this.local.coordinationKey??this.workspaceId}`,
         { signal: this.lockAbortController.signal },
         async () => {
           this.report({ isLeader: true });
@@ -641,7 +641,7 @@ export class SyncCoordinator {
       this.workspaceId,getCurrentSessionActorId(),
       ...unresolved.map(cmd=>[cmd.id,cmd.status,cmd.error||''])
     ]);
-    const storageKey='lobnan_conflict_review_'+this.workspaceId;
+    const storageKey='lobnan_conflict_review_'+(this.local.coordinationKey??this.workspaceId);
     let previouslyReviewed=this.lastReviewedConflictSignature===identity;
     if(!previouslyReviewed && typeof sessionStorage!=='undefined'){
       try{previouslyReviewed=sessionStorage.getItem(storageKey)===identity;}

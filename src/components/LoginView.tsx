@@ -174,6 +174,8 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
           ? 'محاولات كثيرة لتسجيل الدخول. حاول بعد 15 دقيقة.'
           : message === 'OFFLINE_LOGIN_NOT_ENROLLED'
           ? 'لا يمكن تسجيل الدخول أوفلاين قبل تسجيل الدخول مرة واحدة بالإنترنت على هذا الجهاز.'
+          : message === 'OFFLINE_ACCOUNT_SETUP_REQUIRED'
+          ? 'يلزم تفعيل النسخة المحلية المستقلة لهذا الحساب مرة واحدة بعد التحديث عند توفر الاتصال. بياناتك والعمليات السابقة محفوظة.'
           : message === 'OFFLINE_LOGIN_EXPIRED'
           ? 'انتهت صلاحية الدخول دون اتصال. يلزم الاتصال بالخادم لتجديد الجلسة.'
           : message === 'OFFLINE_LOCAL_STORAGE_UNAVAILABLE' || message === 'OFFLINE_CACHE_INVALID'

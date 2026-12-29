@@ -37,7 +37,7 @@ test('no routine whole-database download was added by business command routing',
   const boot=read('src/sync-next/boot.ts');
   const bus=read('src/business/businessCommandBus.ts');
   assert.equal((boot.match(/await remote\.fetchAuthoritativeBootstrap\(\)/g)||[]).length,1);
-  assert.match(boot,/if\(status==='empty'\)/);
+  assert.match(boot,/if\(status==='empty'\|\|accountRefresh\)/);
   assert.doesNotMatch(bus,/fetchAuthoritativeBootstrap|fetchCloudSnapshot|fetchRecordsById/);
   const coordinator=read('src/sync-next/coordinator.ts');
   assert.match(coordinator,/await this\.remote\.pull\(/);

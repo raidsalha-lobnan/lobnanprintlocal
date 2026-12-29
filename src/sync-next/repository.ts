@@ -1,7 +1,7 @@
 import type {AuditEntity,AuditRef,AuditReply,AuditLocalRow} from './documentAudit';
 import {AUDIT_LIMIT,auditMatches,auditKey} from '../../local-server/document-audit-projection.mjs';
 import {prepareDocumentRecovery,recoveryCatalogKeys,type RecoveryTarget,type RecoveryEdit,type RecoveryInspection} from './documentRecovery';
-import {getCurrentSessionActorId} from '../services/secureAuth';
+import {getCurrentSessionActorId,secureLoginEnabled} from '../services/secureAuth';
 import type {CashierRevisionTarget,RevisionEntity,RevisionDocument} from '../utils/cashierRevision';
 import { LocalSyncDb, type SyncRecordRef } from './localDb';
 import {canArchiveHistoricalSyncEvent} from './historicalSyncAuditReview';
@@ -433,7 +433,7 @@ export class UnifiedRepository {
     // only for operator-led recovery, without creating financial or HR records.
     let legacyOnly:Array<{id:string;code:string;name:string}>=[];
     try{
-      if(typeof localStorage!=='undefined'){
+      if(typeof localStorage!=='undefined'&&!secureLoginEnabled()){
         const legacy=JSON.parse(localStorage.getItem('alnoor_press_accounting_v1_employees')||'[]');
         if(Array.isArray(legacy))legacyOnly=legacy
           .filter(row=>row && typeof row.id==='string' && row.id &&

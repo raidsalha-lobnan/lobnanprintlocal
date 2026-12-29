@@ -58,8 +58,10 @@ test('there is exactly one production wiring point, used by existing AccountingP
  const context=read('src/context/AccountingContext.tsx');
  assert.match(boot,/createCanonicalDataRuntime\(workspaceId\)/);
  assert.match(context,/createUnifiedDataLayer/);
- assert.match(factory,/new LocalSyncDb\(workspaceId,source\.localNamespace\)/);
- assert.match(factory,/new LocalHttpSyncTransport\(source\.url,source\.token,workspaceId\)/);
+ assert.match(factory,/new LocalSyncDb\(workspaceId,namespace,actor\)/);
+ assert.match(factory,/const scoped=secureLoginEnabled\(\)&&!legacyArchive/);
+ assert.match(factory,/namespace=scoped\?await accountOfflineNamespace\(actor!\):source\.localNamespace/);
+ assert.match(factory,/new LocalHttpSyncTransport\(source\.url,source\.token,workspaceId,secureLoginEnabled\(\)\?getCurrentSessionActorId\(\):undefined\)/);
  assert.match(factory,/new SyncCoordinator\(local,remote,workspaceId\)/);
  assert.match(factory,/new UnifiedRepository\(local,coordinator\)/);
  assert.match(factory,/if\(source\.workspace!==workspaceId\)throw new Error\('WORKSPACE_MISMATCH'\)/);

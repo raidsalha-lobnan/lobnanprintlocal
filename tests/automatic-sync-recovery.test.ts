@@ -133,9 +133,9 @@ test('local revision enqueue does not trigger the hazardous unbootstrapped migra
 
 test('after initial bootstrap, opening an already-initialized device uses event cursor, not a full database download',()=>{
  const boot=readFileSync(new URL('../src/sync-next/boot.ts',import.meta.url),'utf8');
- assert.match(boot,/if\(status==='empty'\)/);
+ assert.match(boot,/if\(status==='empty'\|\|accountRefresh\)/);
  assert.equal(boot.split('await remote.fetchAuthoritativeBootstrap()').length-1,1,
-  'Only uninitialized devices may request the full PostgreSQL snapshot');
+  'Only a new partition or a changed authorization scope may request the full PostgreSQL snapshot');
  assert.doesNotMatch(boot,/await local\.refreshAuthoritativeSnapshot\(/);
  assert.match(boot,/await coordinator\.start\(\)/);
  const coordinator=readFileSync(new URL('../src/sync-next/coordinator.ts',import.meta.url),'utf8');

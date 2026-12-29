@@ -1,12 +1,12 @@
 import {registerLocalRepositoryWriter} from '../services/localRepositoryWrites';
-import {createCanonicalDataRuntime,matchingLocalDirectory} from '../data/dataRuntime';
+import {createCanonicalDataRuntime,matchingLocalDirectory,readOwnedLegacyCommands} from '../data/dataRuntime';
 import type {EntityName,JsonObject} from './types';
 import type {SystemUser} from '../types';
-import {secureLoginEnabled,getCurrentSessionActorId,getCurrentSessionToken,getCurrentSessionProfile,invalidateSession,sameAccess,waitForLoginCheck} from '../services/secureAuth';
+import {secureLoginEnabled,getCurrentSessionActorId,getCurrentSessionToken,getCurrentSessionProfile,invalidateSession,sameAccess,sameRoleAccess,waitForLoginCheck} from '../services/secureAuth';
 
 /** New database is intentionally isolated from historical old cloud IndexedDB queues. */
 export async function createUnifiedDataLayer(workspaceId:string){
-  const {local,remote,coordinator,repository,commandBus,operations}=createCanonicalDataRuntime(workspaceId);
+  const {local,remote,coordinator,repository,commandBus,operations}=await createCanonicalDataRuntime(workspaceId);
   // Best-effort protection against browser quota eviction. This does not
   // override private-mode deletion or explicit clearing of site storage.
   if(typeof navigator!=='undefined' && navigator.storage?.persist){
@@ -65,10 +65,18 @@ export async function createUnifiedDataLayer(workspaceId:string){
         at:new Date().toISOString()
       }));
     } catch { /* Browsers may disable session storage. */ }
-    if(status==='empty') {
+    const actor=getCurrentSessionActorId();
+    const accountRefresh=secureLoginEnabled()&&status!=='empty'&&
+      (!(await local.canOpenVerifiedOfflineCache(actor))||
+       !(await matchingLocalDirectory(local,getCurrentSessionProfile())));
+    if(status==='empty'||accountRefresh) {
       // Never upload historical device localStorage or retired cloud cache automatically.
       const snapshot=await remote.fetchAuthoritativeBootstrap();
-      await local.initializeAuthoritativeSnapshot(snapshot.records,snapshot.cursor);
+      if(secureLoginEnabled()){
+        const legacy=status==='empty'?await readOwnedLegacyCommands(actor,snapshot.records):[];
+        await local.initializeAuthorizedAccountSnapshot(snapshot.records,snapshot.cursor,legacy,accountRefresh);
+      }else await local.initializeAuthoritativeSnapshot(snapshot.records,snapshot.cursor);
+      status='initialized';
     } else if(status==='existing-data' && !(await local.cursor())) {
       localStorage.setItem('lobnan_postgres_reconciliation_required','true');
       throw new Error('EXISTING_LOCAL_DATA_REQUIRES_RECONCILIATION');
@@ -111,6 +119,13 @@ export async function createUnifiedDataLayer(workspaceId:string){
       const person=directory.records.find(r=>r.entity==='users'&&r.id===actorId)?.value;
       const role=directory.records.find(r=>r.entity==='roles'&&r.id===profile?.roleId)?.value;
       if(!profile||!role?.permissions||!sameAccess(profile,person as unknown as SystemUser)){
+        await local.markAccountScopeRefreshRequired();
+        invalidateSession(token);
+        throw Error('SESSION_ACCESS_CHANGED');
+      }
+      const cached=await local.listVisibleByKeys([{entity:'roles',id:profile.roleId}]);
+      if(!sameRoleAccess(cached['roles\u001f'+profile.roleId]?.value,role)){
+        await local.markAccountScopeRefreshRequired();
         invalidateSession(token);
         throw Error('SESSION_ACCESS_CHANGED');
       }
