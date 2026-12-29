@@ -113,6 +113,13 @@ class NativeStore{
   this.attemptRead=db.prepare('SELECT data_json FROM pos_attempts WHERE key=?');
   this.attemptWrite=db.prepare('INSERT INTO pos_attempts(key,data_json,saved_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET data_json=excluded.data_json,saved_at=excluded.saved_at');
   this.attemptRemove=db.prepare('DELETE FROM pos_attempts WHERE key=?');
+  this.backgroundGrantWrite=db.prepare('INSERT INTO desktop_background_grants(actor_id,encrypted_data) VALUES(?,?) ON CONFLICT(actor_id) DO UPDATE SET encrypted_data=excluded.encrypted_data');
+  this.backgroundGrantList=db.prepare('SELECT actor_id,encrypted_data FROM desktop_background_grants ORDER BY actor_id');
+  this.backgroundQueuesRead=db.prepare("SELECT database_name,store_name,data_json FROM idb_store_snapshots WHERE database_name GLOB 'lobnan-offline-postgres-v1-account-*-lobnan_main' AND store_name IN ('meta','outbox') ORDER BY database_name,store_name");
+  this.backgroundOutcomeRead=db.prepare('SELECT fingerprint,status,attempts,error FROM desktop_background_outcomes WHERE database_name=? AND command_id=? AND fingerprint=?');
+  this.backgroundReceiptList=db.prepare("SELECT o.command_id AS commandId,o.fingerprint,o.status,o.attempts,o.error,o.receipt_json AS receiptJson FROM idb_store_snapshots s JOIN json_each(s.data_json) c JOIN desktop_background_outcomes o ON o.database_name=s.database_name AND o.command_id=json_extract(c.value,'$.id') WHERE s.database_name=? AND s.store_name='outbox'");
+  this.backgroundOutcomeWrite=db.prepare("INSERT INTO desktop_background_outcomes(database_name,command_id,fingerprint,status,attempts,error,receipt_json,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(database_name,command_id,fingerprint) DO UPDATE SET status=excluded.status,attempts=excluded.attempts,error=excluded.error,receipt_json=excluded.receipt_json,updated_at=excluded.updated_at WHERE desktop_background_outcomes.status<>'committed'");
+
  }
  readStores(name){
   requireWorkspace(name);
@@ -158,6 +165,37 @@ class NativeStore{
  readAuth(key){this.validAuthKey(key);return this.authRead.get(key)?.encrypted_data||null;}
  writeAuth(key,value){this.validAuthKey(key);if(typeof value!=='string'||value.length>250000||! /^[a-zA-Z0-9+/=]+$/.test(value))throw Error('DESKTOP_INVALID_AUTH_DATA');this.authWrite.run(key,value);return true;}
  deleteAuth(key){this.validAuthKey(key);this.authDelete.run(key);return true;}
+ // Native-only grants and receipt staging. None of these methods overwrite
+ // authoritative records, the renderer outbox, or its replay cursor.
+ readBackgroundGrants(){return this.backgroundGrantList.all();}
+ writeBackgroundGrant(actorId,encrypted){
+  if(typeof actorId!=='string'||!actorId||actorId.length>200||typeof encrypted!=='string'||
+    encrypted.length>10000||!/^[A-Za-z0-9+/=]+$/.test(encrypted))throw Error('BACKGROUND_GRANT_INVALID');
+  this.backgroundGrantWrite.run(actorId,encrypted);return true;
+ }
+ listBackgroundQueues(){
+  const groups=new Map();
+  for(const row of this.backgroundQueuesRead.all()){
+   if(!/^lobnan-offline-postgres-v1-account-[a-f0-9]{64}-lobnan_main$/.test(row.database_name))continue;
+   const item=groups.get(row.database_name)||{name:row.database_name};
+   item[row.store_name]=JSON.parse(row.data_json);groups.set(row.database_name,item);
+  }
+  return [...groups.values()];
+ }
+ backgroundOutcome(name,id,fingerprint){requireWorkspace(name);return this.backgroundOutcomeRead.get(name,id,fingerprint)||null;}
+ listBackgroundOutcomes(name){
+  requireWorkspace(name);
+  return this.backgroundReceiptList.all(name).map(({receiptJson,...r})=>({...r,receipt:receiptJson?JSON.parse(receiptJson):null}));
+ }
+ storeBackgroundOutcome(name,id,fingerprint,status,attempts,error,receipt){
+  requireWorkspace(name);
+  if(typeof id!=='string'||!id||id.length>200||!/^[a-f0-9]{64}$/.test(fingerprint)||
+    !['committed','conflict','rejected'].includes(status)||!Number.isSafeInteger(attempts)||attempts<0||
+    (status==='committed'&&(!receipt||receipt.commandId!==id||!Array.isArray(receipt.changes))))
+   throw Error('BACKGROUND_OUTCOME_INVALID');
+  this.backgroundOutcomeWrite.run(name,id,fingerprint,status,attempts,String(error||'').slice(0,200),
+    receipt?JSON.stringify(receipt):null,new Date().toISOString());return true;
+ }
  healthCheck(){
   // Live read-only query on the existing pinned handle; no new DB file and no
   // mutation. Application startup already performs PRAGMA quick_check.
@@ -184,7 +222,9 @@ function openPinnedSQLite(root,identity,Driver){
    'CREATE TABLE IF NOT EXISTS desktop_identity (singleton INTEGER PRIMARY KEY CHECK(singleton=1),installation_id TEXT NOT NULL,schema_version INTEGER NOT NULL);',
    'CREATE TABLE IF NOT EXISTS idb_store_snapshots (database_name TEXT NOT NULL,store_name TEXT NOT NULL,data_json TEXT NOT NULL,saved_at TEXT NOT NULL,PRIMARY KEY(database_name,store_name));',
    'CREATE TABLE IF NOT EXISTS local_auth (key TEXT PRIMARY KEY,encrypted_data TEXT NOT NULL);',
-   'CREATE TABLE IF NOT EXISTS pos_attempts (key TEXT PRIMARY KEY,data_json TEXT NOT NULL,saved_at TEXT NOT NULL);'
+   'CREATE TABLE IF NOT EXISTS pos_attempts (key TEXT PRIMARY KEY,data_json TEXT NOT NULL,saved_at TEXT NOT NULL);',
+   'CREATE TABLE IF NOT EXISTS desktop_background_grants (actor_id TEXT PRIMARY KEY,encrypted_data TEXT NOT NULL);',
+   'CREATE TABLE IF NOT EXISTS desktop_background_outcomes (database_name TEXT NOT NULL,command_id TEXT NOT NULL,fingerprint TEXT NOT NULL,status TEXT NOT NULL,attempts INTEGER NOT NULL,error TEXT NOT NULL,receipt_json TEXT,updated_at TEXT NOT NULL,PRIMARY KEY(database_name,command_id,fingerprint));'
   ].join('\n'));
   const current=db.prepare('SELECT installation_id,schema_version FROM desktop_identity WHERE singleton=1').get();
   if(current&&(current.installation_id!==identity||current.schema_version!==1))

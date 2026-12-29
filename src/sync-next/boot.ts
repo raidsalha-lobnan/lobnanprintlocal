@@ -1,3 +1,4 @@
+import {holdBackgroundActor} from './backgroundSyncHandoff';
 import {registerLocalRepositoryWriter} from '../services/localRepositoryWrites';
 import {createCanonicalDataRuntime,matchingLocalDirectory,readOwnedLegacyCommands} from '../data/dataRuntime';
 import type {EntityName,JsonObject} from './types';
@@ -6,7 +7,9 @@ import {secureLoginEnabled,getCurrentSessionActorId,getCurrentSessionToken,getCu
 
 /** New database is intentionally isolated from historical old cloud IndexedDB queues. */
 export async function createUnifiedDataLayer(workspaceId:string){
-  const {local,remote,coordinator,repository,commandBus,operations}=await createCanonicalDataRuntime(workspaceId);
+  const background=await holdBackgroundActor();
+  const runtime=await createCanonicalDataRuntime(workspaceId).catch(async error=>{await background.release().catch(()=>{});throw error;});
+  const {local,remote,coordinator,repository,commandBus,operations}=runtime;
   // Best-effort protection against browser quota eviction. This does not
   // override private-mode deletion or explicit clearing of site storage.
   if(typeof navigator!=='undefined' && navigator.storage?.persist){
@@ -131,6 +134,7 @@ export async function createUnifiedDataLayer(workspaceId:string){
       }
       await local.refreshAuthorizedDirectory(directory.records,getCurrentSessionActorId());
       try{sessionStorage.setItem(directoryKey,actorId)}catch{ /* optional session hint */ }
+      await background.reconcile(local).catch(()=>console.warn('BACKGROUND_RECEIPT_HANDOFF_DEFERRED'));
     };
     // A valid PostgreSQL-cached, SAME-user IndexedDB is fully functional
     // without the internet. Do not await a network directory fetch (which may
@@ -185,7 +189,7 @@ export async function createUnifiedDataLayer(workspaceId:string){
     coordinator.stop();
     void local.close().catch(closeError => {
       console.warn('Unable to close failed repository startup', closeError);
-    });
+    }).finally(()=>background.release().catch(()=>{}));
     console.error('Local server initialization failed; no hidden legacy cloud fallback',error);
     throw error;
   }
@@ -196,6 +200,6 @@ export async function createUnifiedDataLayer(workspaceId:string){
     coordinator.stop();
     void local.close().catch(closeError => {
       console.warn('Unable to close stopped repository', closeError);
-    });
+    }).finally(()=>background.release().catch(()=>{}));
   }};
 }

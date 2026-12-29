@@ -41,7 +41,7 @@ import {InputError} from './sync-domain.mjs';
 import {stageSyncPart,commitSyncParts,identifyChunkedRequest,receivedSyncParts} from './chunked-sync-ingest.mjs';
 import {decodeGzipSyncPushBody} from './sync-gzip-push.mjs';
 import {listHeldPosInvoices,storeHeldPosInvoice,deleteHeldPosInvoice} from './held-pos-invoices.mjs';
-import {UserAuth,stripUserSecrets} from './user-auth.mjs';
+import {UserAuth,stripUserSecrets,isBackgroundGrant,backgroundRouteAllowed} from './user-auth.mjs';
 import {RemoteBarcodeRelay} from './barcode-remote-relay.mjs';
 import {TrustedBarcodeDevices} from './trusted-barcode-devices.mjs';
 import {resolveAccess,filterSnapshot,filterEvents,authorizeCommand} from './access-policy.mjs';
@@ -357,7 +357,7 @@ const srv=http.createServer(async(req,res)=>{
       }catch(error){console.warn('SYNC_HEALTH_DATABASE_UNAVAILABLE',String(error));}
       return json(res,200,{ok:true,workspace,database,authMode:STRICT_AUTH?'users':'legacy',
         telegramTransport:telegramHub.cloudWebhookActive?'cloud-webhook-configured':'polling',
-        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,documentRecoveryV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,pushChunksV2:true,gzipPushV1:GZIP_PUSH_ENABLED,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true}},cors);
+        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,documentRecoveryV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,pushChunksV2:true,gzipPushV1:GZIP_PUSH_ENABLED,recordManifestV1:true,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true,backgroundDevicePostingV1:STRICT_AUTH}},cors);
     }
     if(STRICT_AUTH&&req.method==='POST'&&url.pathname===TELEGRAM_CLOUD_RELAY_PATH){
       // A dedicated bot-update capability, never reusable as accounting auth.
@@ -370,6 +370,9 @@ const srv=http.createServer(async(req,res)=>{
       return json(res,200,{ok:true,updateId:update.update_id,transport:'telegram-cloud-v1'},cors);
     }
     const bearer=(req.headers.authorization||'').replace(/^Bearer /i,'');
+    const background=STRICT_AUTH&&isBackgroundGrant(bearer);
+    if(background&&!backgroundRouteAllowed(req.method,url.pathname))
+      return json(res,403,{code:'BACKGROUND_GRANT_ROUTE_DENIED'},cors);
     if(barcodeDeviceRequest){
       const body=await parseBody(req,22000);
       const path=url.pathname;
@@ -413,7 +416,7 @@ const srv=http.createServer(async(req,res)=>{
       const payload=await parseBody(req,4096);
       const key=String(req.socket.remoteAddress||'unknown')+':'+String(payload?.identifier||'').toLocaleLowerCase();
       if(loginBlocked(key))return json(res,429,{code:'LOGIN_RATE_LIMIT'},cors);
-      const session=await userAuth.login(payload?.identifier,payload?.password);
+      const session=await userAuth.login(payload?.identifier,payload?.password,payload?.backgroundDeviceId);
       if(!session){failedLogin(key);return json(res,401,{code:'LOGIN_DENIED'},cors);}
       authAttempts.delete(key);
       return json(res,200,session,cors);
@@ -503,7 +506,7 @@ const srv=http.createServer(async(req,res)=>{
       if(method==='voucher/commit')return json(res,200,await telegramMiniPos.commitVoucher(data?.initData,data?.draftId,data?.body),cors);
       throw new InputError('TELEGRAM_MINI_ROUTE_UNKNOWN',404);
     }
-    const user=STRICT_AUTH?await userAuth.authenticate(bearer):null;
+    const user=STRICT_AUTH?(background?await userAuth.authenticateBackground(bearer):await userAuth.authenticate(bearer)):null;
     if(STRICT_AUTH&&!user)return json(res,401,{code:'LOGIN_REQUIRED'},cors);
     const access=STRICT_AUTH?await resolveAccess(pool,workspace,user,ADMIN_USER_ID):null;
     if(!STRICT_AUTH&&!safeEq(bearer,TOKEN))return json(res,401,{code:'UNAUTHORIZED'},cors);
@@ -789,6 +792,11 @@ const srv=http.createServer(async(req,res)=>{
     }
     if(STRICT_AUTH && req.method==='GET' && url.pathname==='/api/v1/auth/me')
       return json(res,200,{user},cors);
+    if(STRICT_AUTH && req.method==='POST' && url.pathname==='/api/v1/auth/background/revoke'){
+      const input=await parseBody(req,1024);
+      if(!await userAuth.revokeBackground(user.id,input?.deviceId))throw new InputError('INVALID_BACKGROUND_DEVICE',422);
+      return json(res,200,{ok:true},cors);
+    }
     if(STRICT_AUTH && req.method==='POST' && url.pathname==='/api/v1/auth/logout'){
       await userAuth.logout(bearer);
       return json(res,200,{ok:true},cors);
@@ -1167,6 +1175,7 @@ const srv=http.createServer(async(req,res)=>{
       const manifest=await parseBody(req,1024);
       const receipt=await commitSyncParts(pool,workspace,user.id,manifest,
         async({kind,request})=>{
+          if(background&&!["push","invoices/revise"].includes(kind))throw new InputError('BACKGROUND_GRANT_ROUTE_DENIED',403);
           if(kind==='push'){
             res.syncPushKind=pushKind(request?.changes);
             if(request?.changes?.some(c=>c?.entity==='users'||c?.entity==='roles'))

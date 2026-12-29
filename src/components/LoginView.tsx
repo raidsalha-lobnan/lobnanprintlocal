@@ -1,3 +1,4 @@
+import {backgroundBridge,type BackgroundStatus} from '../sync-next/backgroundSyncHandoff';
 import React, { useEffect, useState } from 'react';
 import { DesktopDownloadButton } from './DesktopDownloadButton';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -53,6 +54,15 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
   const [remember, setRemember] = useState(false);
   const [readingSaved, setReadingSaved] = useState(false);
   const isDesktop = Boolean(desktopCredentials()?.isElectron);
+  const [backgroundStatus,setBackgroundStatus]=useState<BackgroundStatus|null>(null);
+  useEffect(()=>{
+    const bridge=backgroundBridge();
+    if(!bridge?.backgroundSyncStatus)return;
+    let active=true;
+    const refresh=()=>void bridge.backgroundSyncStatus!().then(s=>{if(active)setBackgroundStatus(s);}).catch(()=>{});
+    refresh();const timer=setInterval(refresh,10000);
+    return ()=>{active=false;clearInterval(timer);};
+  },[]);
   const accountDropdownAvailable=isDesktop&&typeof desktopCredentials()?.listRememberedLogins==='function';
   const [savedAccounts,setSavedAccounts]=useState<RememberedAccount[]>([]);
   const [loadingAccounts,setLoadingAccounts]=useState(accountDropdownAvailable);
@@ -373,6 +383,12 @@ export const LoginView: React.FC<Props> = ({ onLocalLogin }) => {
             {isDesktop ? <button type="button" disabled={loading || readingSaved} onClick={() => void forgetSavedLogin()} className="mt-2 w-full text-xs text-slate-500 underline">حذف بيانات الدخول المحفوظة</button> : <p className="mt-2 text-xs text-slate-500 text-center">يتم الحفظ في مدير كلمات المرور في Chrome حسب إعدادات المتصفح. استخدمه لحذف البيانات المحفوظة.</p>}
           </>
         )}
+        {backgroundStatus?.running && <div role="status" className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-xs text-slate-700">
+          <p className="font-semibold text-emerald-700">المزامنة الخلفية لجميع الحسابات تعمل</p>
+          <p className="mt-1">انتظار: {backgroundStatus.pending||0} · معتمد على الخادم: {backgroundStatus.committed||0}</p>
+          {!!backgroundStatus.authorizationRequired && <p className="mt-1 text-amber-700">تحتاج تجديد اعتماد الحساب: {backgroundStatus.authorizationRequired} عملية</p>}
+          {!!backgroundStatus.review && <p className="mt-1 text-amber-700">للمراجعة: {backgroundStatus.review} عملية محفوظة</p>}
+        </div>}
         <p className="mt-2 text-xs text-slate-500 text-center">استخدم الحفظ على جهازك الشخصي فقط.</p>
         <div className="mt-5 flex items-center justify-center gap-2 text-xs text-slate-500">
           <WifiOff className="w-4 h-4" /><span>{secureLoginEnabled() ? 'دخول PostgreSQL آمن — يدعم فتح الحساب دون اتصال بعد التفعيل الأول' : 'يتم تسجيل الدخول من خلال نظام المستخدمين الخاص بالبرنامج'}</span>

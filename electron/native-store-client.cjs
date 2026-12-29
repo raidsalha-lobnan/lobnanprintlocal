@@ -2,7 +2,7 @@
 const path=require('node:path');
 const {Worker}=require('node:worker_threads');
 const METHODS=['readStores','writeStores','readAuth','writeAuth','deleteAuth',
- 'readPosAttempt','writePosAttempt','deletePosAttempt','healthCheck'];
+ 'readPosAttempt','writePosAttempt','deletePosAttempt','readBackgroundGrants','writeBackgroundGrant','listBackgroundOutcomes','healthCheck'];
 /** All SQLite I/O and full snapshot JSON processing run outside Electron's
  * window/event loop. Requests are FIFO; no durable success is returned early. */
 async function openNativeStoreWorker(root,identity,workerScript=path.join(__dirname,'native-store-worker.cjs')){

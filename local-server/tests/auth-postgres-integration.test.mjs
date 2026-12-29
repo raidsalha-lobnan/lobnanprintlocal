@@ -81,9 +81,14 @@ test('isolated PostgreSQL server enforces login, branch ACL, no secret leakage, 
   assert.equal(admin.data.user.id,'admin-id');
   assert.equal(Object.hasOwn(admin.data.user,'password'),false);
   const worker=(await api('/api/v1/auth/login',{method:'POST',
-    body:{identifier:'cashier',password:'test-cashier-only'}}));
+    body:{identifier:'cashier',password:'test-cashier-only',backgroundDeviceId:'4bcb872a-7941-4eae-98eb-154d428e173f'}}));
   assert.equal(worker.status,200);
   assert.ok(worker.data.token);
+  const background=worker.data.backgroundGrant;
+  assert.ok(background?.token?.startsWith('bg1.'));
+  assert.equal(background.actorId,'cash-id');
+  assert.equal((await api('/api/v1/bootstrap',{token:background.token})).status,403);
+  assert.equal((await api('/api/v1/auth/me',{token:background.token})).status,403);
   const adminSnap=(await api('/api/v1/bootstrap?workspace=lobnan_main',{token:admin.data.token}));
   assert.equal(adminSnap.status,200);
   assert.equal(adminSnap.data.records.filter(r=>r.entity==='invoices').length,2);
@@ -99,17 +104,20 @@ test('isolated PostgreSQL server enforces login, branch ACL, no secret leakage, 
       value:{id:'new2',branchId:'b2',companyId:'comp1',totalAmount:18}}]
   };
   assert.equal((await api('/api/v1/push',{method:'POST',token:worker.data.token,body:forbidden})).status,403);
+  assert.equal((await api('/api/v1/push',{method:'POST',token:background.token,body:forbidden})).status,403);
   const accepted={
     id:'command-localbranch-0001',workspaceId:'lobnan_main',
     changes:[{entity:'invoices',id:'new1',expectedVersion:0,
       value:{id:'new1',branchId:'b1',companyId:'comp1',totalAmount:18,invoiceNumber:'TEMP-new1'}}]
   };
-  const push=await api('/api/v1/push',{method:'POST',token:worker.data.token,body:accepted});
+  const push=await api('/api/v1/push',{method:'POST',token:background.token,body:accepted});
   assert.equal(push.status,200,'PostgreSQL push response: '+JSON.stringify(push.data));
   assert.equal(push.data.changes[0].value.invoiceNumber,'INV-00000003');
   const replay=await api('/api/v1/push',{method:'POST',token:worker.data.token,body:accepted});
   assert.equal(replay.status,200);
   assert.deepEqual(replay.data,push.data);
+  const backgroundReplay=await api('/api/v1/push',{method:'POST',token:background.token,body:accepted});
+  assert.equal(backgroundReplay.status,200);assert.deepEqual(backgroundReplay.data,push.data);
   const otherUserReplay=await api('/api/v1/push',{
     method:'POST',token:admin.data.token,body:accepted
   });
@@ -154,9 +162,13 @@ test('isolated PostgreSQL server enforces login, branch ACL, no secret leakage, 
   const duplicate=await api('/api/v1/admin/directory',{token:admin.data.token,
     method:'POST',body:directoryRequest});
   assert.equal(duplicate.data.id,created.data.id);
+  const enrolled=await api('/api/v1/auth/login',{method:'POST',body:{identifier:extraProfile.username,password:directoryRequest.password,backgroundDeviceId:'4bcb872a-7941-4eae-98eb-154d428e173f'}});
+  assert.equal(enrolled.status,200);
+  assert.ok(enrolled.data.backgroundGrant?.token);
   const disabled=await api('/api/v1/admin/directory',{token:admin.data.token,
     method:'POST',body:{action:'user.disable',requestId:'integration-user-disable-0001',id:created.data.id}});
   assert.equal(disabled.status,200);
+  assert.equal((await api('/api/v1/push',{method:'POST',token:enrolled.data.backgroundGrant.token,body:accepted})).status,401);
   const loginDisabled=await api('/api/v1/auth/login',{method:'POST',
     body:{identifier:extraProfile.username,password:directoryRequest.password}});
   assert.equal(loginDisabled.status,401);

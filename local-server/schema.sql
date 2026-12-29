@@ -115,6 +115,22 @@ CREATE TABLE IF NOT EXISTS sync_auth_sessions (
   FOREIGN KEY(workspace,user_id) REFERENCES sync_auth_users(workspace,user_id)
 );
 CREATE INDEX IF NOT EXISTS sync_auth_sessions_expiry_idx ON sync_auth_sessions(expires_at);
+-- Device grants are not interactive sessions. Only the background posting
+-- allowlist recognizes these hashes. They cannot open a financial report,
+-- directory, Telegram credentials, user management, or a normal UI session.
+CREATE TABLE IF NOT EXISTS sync_background_grants (
+  workspace text NOT NULL,
+  user_id text NOT NULL,
+  device_id text NOT NULL,
+  grant_hash text NOT NULL,
+  password_fingerprint text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(workspace,user_id,device_id),
+  UNIQUE(workspace,grant_hash),
+  FOREIGN KEY(workspace,user_id) REFERENCES sync_auth_users(workspace,user_id)
+);
+
 
 -- Transactionally queued, post-commit Telegram confirmations.
 -- This is NOT a separate database; it is an outbox table in lobnan_main.
