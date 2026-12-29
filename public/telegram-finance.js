@@ -2,7 +2,7 @@
  * computes or updates official balances; PostgreSQL executes shared posting. */
 (function(root){
  'use strict';
- const labels={receive:'استلام شيك',receive_transfer:'استلام وتسليم مباشر',issue:'إنشاء شيك صادر',deposit:'إيداع للتحصيل',endorse:'تظهير',clear_incoming:'تحصيل وارد',clear_endorsed:'تحصيل مظهر',return_incoming:'إرجاع وارد',reaccept:'إعادة استلام',deliver:'تسليم صادر',clear_outgoing:'صرف صادر',return_outgoing:'إرجاع صادر',cancel_draft:'إلغاء المسودة',createAdvance:'سلفة جديدة',disburseAdvance:'صرف السلفة',cancelAdvance:'إلغاء السلفة',updatePlan:'تعديل خطة الاسترداد',repayAdvance:'تسديد السلفة',createPayroll:'مسير رواتب جديد',editPayroll:'تعديل مسير الرواتب',deletePayroll:'حذف المسودة',approvePayroll:'اعتماد وصرف الرواتب',reversePayroll:'عكس صرف الرواتب',createDeduction:'خصم جديد',createIncentive:'حافز جديد',cancelDeduction:'إلغاء الخصم',cancelIncentive:'إلغاء الحافز',transfer:'تحويل بين الخزائن',exchange:'صرف عملات'};
+ const labels={receive:'استلام شيك',receive_transfer:'استلام وتسليم مباشر',issue:'إنشاء شيك صادر',deposit:'إيداع للتحصيل',endorse:'تظهير',clear_incoming:'تحصيل وارد',clear_endorsed:'تحصيل مظهر',return_incoming:'إرجاع وارد',reaccept:'إعادة استلام',deliver:'تسليم صادر',clear_outgoing:'صرف صادر',return_outgoing:'إرجاع صادر',cancel_draft:'إلغاء المسودة',createAdvance:'سلفة جديدة',disburseAdvance:'صرف السلفة',cancelAdvance:'إلغاء السلفة',updatePlan:'تعديل خطة الاسترداد',repayAdvance:'تسديد السلفة',createPayroll:'مسير رواتب جديد',editPayroll:'تعديل مسير الرواتب',deletePayroll:'حذف المسودة',approvePayroll:'اعتماد وصرف الرواتب',reversePayroll:'عكس صرف الرواتب',createDeduction:'خصم جديد',createIncentive:'حافز جديد',cancelDeduction:'إلغاء الخصم',cancelIncentive:'إلغاء الحافز',standaloneDeposit:'إيداع مستقل',standaloneWithdrawal:'سحب مستقل',transfer:'تحويل بين الخزائن',exchange:'صرف عملات'};
  const statuses={held:'في الخزينة',deposited:'برسم التحصيل',endorsed:'مظهر',returned:'مرتجع',draft:'مسودة',delivered:'مسلم',cleared:'محصل / مصروف',collected:'محصل',endorsed_collected:'تم التحصيل لدى المستفيد',cancelled:'ملغى',pending:'معلق',deducted:'مقتطع',paid:'مدفوع',approved:'معتمد ومصروف',reversed:'معكوس'};
  const transitions={held:['deposit','endorse','return_incoming'],deposited:['clear_incoming','return_incoming'],endorsed:['clear_endorsed','return_incoming'],draft:['deliver','cancel_draft'],delivered:['clear_outgoing','return_outgoing']};
  const today=()=>new Date().toISOString().slice(0,10);
@@ -49,7 +49,7 @@
      const body=getBody();if(!body)return;
      if(body.amount!==undefined&&(!Number.isFinite(body.amount)||body.amount<=0))throw Error('أدخل مبلغًا موجبًا.');
      if(body.exchangeRate!==undefined&&(!Number.isFinite(body.exchangeRate)||body.exchangeRate<=0))throw Error('أدخل سعر صرف صحيحًا.');
-     if(kind==='treasury'&&body.action!=='exchange'&&body.sourceTreasuryId===body.destTreasuryId)throw Error('اختر خزانتين مختلفتين.');
+     if(kind==='treasury'&&body.action==='transfer'&&body.sourceTreasuryId===body.destTreasuryId)throw Error('اختر خزانتين مختلفتين.');
      if(kind==='treasury'&&body.action==='exchange'){
       if(body.currency===body.destinationCurrency||!(body.destinationAmount>0))throw Error('حدد عملتين مختلفتين والمبلغ المستلم.');
       const source=body.currency==='ILS'?body.amount:body.amount*body.exchangeRate;
@@ -180,6 +180,14 @@
   }
   function treasuryForm(action){
    const f=form(labels[action]);if(!f)return;
+   if(['standaloneDeposit','standaloneWithdrawal'].includes(action)){
+    const incoming=action==='standaloneDeposit',kind=incoming?'deposit':'withdrawal';
+    const treasury=select(f,'الخزينة',options(bootstrap.treasuries)),contra=select(f,'الحساب المحاسبي المقابل',options(bootstrap.standaloneTreasuryAccounts?.[kind]||[],'code'));
+    const date=field(f,'التاريخ','date',today()),amount=field(f,'المبلغ','number'),{currency,rate}=currencyInput(f),party=field(f,incoming?'اسم المودع':'اسم المستفيد','text','',false),notes=field(f,'البيان','text','',false);
+    line(f,'يُحفظ سند القبض أو الصرف والقيد وحركة الخزينة معًا. لا يغير هذا المستند ذمة عميل أو مورد.');
+    return finish(f,'treasury',()=>({action,treasuryId:treasury.value,contraAccountCode:contra.value,date:date.value,amount:Number(amount.value),currency:currency.value,exchangeRate:Number(rate.value),partyName:party.value,notes:notes.value}));
+   }
+
    const opts=options(bootstrap.treasuries),source=select(f,'من الخزينة',opts),dest=select(f,'إلى الخزينة',opts),date=field(f,'تاريخ العملية','date',today()),amount=field(f,'المبلغ الصادر','number'),{currency,rate}=currencyInput(f),notes=field(f,'البيان','text','',false);
    let get=()=>({});
    if(action==='exchange'){
@@ -192,9 +200,8 @@
   }
   function renderRecords(){
    const host=el('financeRecords');host.replaceChildren();
-   if(section==='treasury')return;
-   const groups=section==='cheques'?['cheques']:['payrollSheets','employeeAdvances','employeeDeductions','employeeIncentives'];
-   const names={cheques:'الشيكات',payrollSheets:'مسيرات الرواتب',employeeAdvances:'السلف',employeeDeductions:'الخصومات',employeeIncentives:'الحوافز'};
+   const groups=section==='treasury'?['treasuryVouchers']:section==='cheques'?['cheques']:['payrollSheets','employeeAdvances','employeeDeductions','employeeIncentives'];
+   const names={treasuryVouchers:'سندات الإيداع والسحب المستقلة',cheques:'الشيكات',payrollSheets:'مسيرات الرواتب',employeeAdvances:'السلف',employeeDeductions:'الخصومات',employeeIncentives:'الحوافز'};
    for(const group of groups){
     host.append(node('h3',names[group]));
     const list=records[group]||[];
@@ -203,11 +210,20 @@
     const listBox=node('div');host.append(listBox);
     function draw(){
      listBox.replaceChildren();
-     const query=search.value.trim().toLowerCase(),matches=list.filter(r=>[r.id,r.serial,r.chequeNumber,r.sheetNumber,r.title,r.employeeName,r.status,r.drawerName].some(v=>String(v||'').toLowerCase().includes(query)));
+     const query=search.value.trim().toLowerCase(),matches=list.filter(r=>[r.id,r.serial,r.chequeNumber,r.sheetNumber,r.title,r.employeeName,r.status,r.drawerName,r.voucherNumber,r.partyName].some(v=>String(v||'').toLowerCase().includes(query)));
      for(const r of matches.slice(0,100)){
       const box=node('div');box.style.cssText='border:1px solid #cdd7e1;padding:8px;margin:6px 0;border-radius:5px';
-      box.append(node('strong',(r.serial||r.sheetNumber||r.employeeName||r.id)+(r.chequeNumber?' — '+r.chequeNumber:'')+(r.title?' — '+r.title:'')));
-      line(box,(statuses[r.status]||r.status)+' • '+(r.amount??r.totalNet??0)+' '+(r.currency||'₪')+' • '+(r.date||r.startDate||'')+(r.remainingAmount!==undefined?' • المتبقي '+r.remainingAmount:''));
+      box.append(node('strong',(r.serial||r.sheetNumber||r.voucherNumber||r.employeeName||r.partyName||r.id)+(r.chequeNumber?' — '+r.chequeNumber:'')+(r.title?' — '+r.title:'')));
+      line(box,(statuses[r.status]||r.status||(r.type==='receipt'?'إيداع':'سحب'))+' • '+(r.amount??r.totalNet??0)+' '+(r.currency||'₪')+' • '+(r.date||r.startDate||'')+(r.remainingAmount!==undefined?' • المتبقي '+r.remainingAmount:''));
+      const pdfKind={cheques:'cheque',payrollSheets:'payroll',treasuryVouchers:'treasuryVoucher'}[group];
+      if(pdfKind&&r.version>0){
+       const pdf=node('button','إرسال PDF إلى Telegram');pdf.type='button';box.append(pdf);
+       pdf.onclick=async()=>{if(pdf.disabled)return;pdf.disabled=true;
+        try{const result=await api('finance/pdf',{kind:pdfKind,recordId:r.id,expectedVersion:r.version},150000);if(result?.ok!==true)throw Error('PDF_NOT_SENT');msg('تم إرسال الملف إلى المحادثة.','success');}
+        catch(error){msg('تعذر إرسال PDF؛ حدّث السجلات وأعد المحاولة. البيانات المالية لم تتغير: '+error.message,'error');}
+        finally{pdf.disabled=false;}
+       };
+      }
       if(group==='cheques'){
        const actions=r.status==='returned'&&r.direction==='incoming'?['reaccept']:(transitions[r.status]||[]);
        for(const a of actions.filter(canCheque))clickable(box,labels[a],()=>chequeForm(a,r));
@@ -227,7 +243,7 @@
    }
   }
   async function refresh(){
-   if(loading||section==='treasury')return;
+   if(loading)return;
    const token=generation,selected=section;loading=true;el('financeHint').textContent='جاري قراءة السجلات المركزية… يمكنك إدخال عملية جديدة أثناء القراءة.';renderRecords();
    try{
     const result=await api('finance/list',{section:selected},10000);
@@ -245,13 +261,13 @@
    if(!caps()[next]){msg('هذه الوظيفة غير متاحة لصلاحيات الحساب الحالي، أو يلزم الاتصال لتحميل التحديث.','error');return;}
    generation++;loading=false;
    if(section!==next){section=next;records={};clearForm();}
-   el('financeTitle').textContent={cheques:'إدارة الشيكات',employees:'الرواتب والسلف والخصومات',treasury:'تحويل الخزائن والعملات'}[section];
+   el('financeTitle').textContent={cheques:'إدارة الشيكات',employees:'الرواتب والسلف والخصومات',treasury:'الخزائن والإيداع والسحب والعملات'}[section];
    el('financeHint').textContent='الحفظ محلي أولًا. لا تعتبر العملية معتمدة حتى تأكيد PostgreSQL.';
    const buttons=el('financeActions');buttons.replaceChildren();
    if(section==='cheques')for(const a of ['receive','receive_transfer','issue'].filter(canCheque))clickable(buttons,labels[a],()=>chequeForm(a));
    if(section==='employees'&&caps().add)for(const a of ['createPayroll','createAdvance','createDeduction','createIncentive'])clickable(buttons,labels[a],()=>employeeForm(a));
-   if(section==='treasury')for(const a of ['transfer','exchange'])clickable(buttons,labels[a],()=>treasuryForm(a));
-   else clickable(buttons,'تحديث السجلات',()=>void refresh());
+   if(section==='treasury')for(const a of ['standaloneDeposit','standaloneWithdrawal','transfer','exchange'].filter(a=>!a.startsWith('standalone')||caps()[a]))clickable(buttons,labels[a],()=>treasuryForm(a));
+   clickable(buttons,'تحديث السجلات',()=>void refresh());
    show('financePanel');renderRecords();void refresh();
   }
   function confirmed(){if(!el('financePanel').classList.contains('hidden')&&!formOpen)void refresh();}

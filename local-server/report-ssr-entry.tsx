@@ -1,3 +1,5 @@
+import {PayrollPrintModal} from '../src/components/PayrollPrintModal';
+import {ChequePrintDocument} from '../src/components/ChequePrintDocument';
 import {marginVars} from '../src/utils/printMargins';
 import {buildInvoiceQrParts} from '../src/utils/invoiceQr';
 import {InvoiceQrAppendix} from '../src/components/common/InvoiceQrCode';
@@ -48,8 +50,9 @@ export function renderReport(snapshot,options={}){
 
 /** Use the original components and shared physical row pagination, not a second financial template. */
 export function renderDocument(snapshot:any,kind:string,record:any){
- globalThis.__reportSnapshot={...snapshot,selectedVoucherForPrint:kind==='voucher'?record:null,selectedPurchaseForPrint:kind==='purchase'?record:null,selectedReturnForPrint:kind==='purchaseReturn'?record:null,selectedSalesReturnForPrint:kind==='saleReturn'?record:null};
+ globalThis.__reportSnapshot={...snapshot,selectedPayrollSheetForPrint:kind==='payroll'?record:null,selectedVoucherForPrint:kind==='voucher'?record:null,selectedPurchaseForPrint:kind==='purchase'?record:null,selectedReturnForPrint:kind==='purchaseReturn'?record:null,selectedSalesReturnForPrint:kind==='saleReturn'?record:null};
  try{
+  if(kind==='cheque'||kind==='payroll')return {html:renderToStaticMarkup(kind==='cheque'?<ChequePrintDocument cheque={record}/>:<PayrollPrintModal/>),filename:documentPdfFilename(kind==='cheque'?'بيان شيك':'مسير رواتب',record.serial||record.sheetNumber,undefined,record.date||record.createdAt),script:"document.documentElement.dataset.printReady='true';",css:'@media print {thead {display:table-header-group} tr {break-inside:avoid} }'};
   if(kind==='voucher')return {html:renderToStaticMarkup(React.createElement(VoucherPrintModal)),filename:documentPdfFilename(record.type==='payment'?'سند صرف':'سند قبض',record.voucherNumber,undefined,record.date),script:"document.documentElement.dataset.printReady='true';",css:''};
   if(kind==='clearing'){
    const reversed=snapshot.debtClearings.some((r:any)=>r.reversesId===record.id);

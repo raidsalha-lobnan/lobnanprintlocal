@@ -140,11 +140,42 @@ export async function generateOfficialReportPdf({pool,workspace,access,driveStor
  }finally{await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});}
 }
 
-export async function generateOfficialDocumentPdf({pool,workspace,access,kind,id}){
+// Fetch the requested version and all payroll employee permissions from one
+// read-only snapshot; never render a newer financial record under an old receipt.
+export async function financeDocumentSnapshot(pool,workspace,access,entity,id,expectedVersion){
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  const result=await client.query("SELECT entity,record_id,version,value FROM sync_records WHERE workspace=$1 AND ((entity=$2 AND record_id=$3) OR (entity='settings' AND record_id IN ('global','workspace-settings')))",[workspace,entity,id]);
+  const row=result.rows.find(r=>r.entity===entity&&r.record_id===id);
+  if(!row?.value||row.value._deleted||Number(row.version)!==expectedVersion||!access.canRead(entity,row.value,id))throw Error('OFFICIAL_DOCUMENT_NOT_AUTHORIZED_OR_CHANGED');
+  const record=row.value;
+  const snapshot=Object.fromEntries([...entities,'cheques'].filter(k=>k!=='settings').map(k=>[k,[]]));
+  snapshot[entity]=[record];
+  const active=result.rows.find(r=>r.entity==='settings'&&r.record_id==='global'&&r.value)?.value||result.rows.find(r=>r.entity==='settings'&&r.record_id==='workspace-settings'&&r.value)?.value;
+  snapshot.settings=active?settingsVisibleToUser(active,access):{};
+  if(entity==='payrollSheets'){
+   const ids=[...new Set((record.items||[]).map(x=>x.employeeId))];
+   const employees=await client.query("SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='employees' AND record_id=ANY($2::text[])",[workspace,ids]);
+   if(!ids.every(e=>employees.rows.some(r=>r.record_id===e&&r.value&&!r.value._deleted&&access.canRead('employees',r.value,e))))throw Error('OFFICIAL_DOCUMENT_NOT_AUTHORIZED');
+   snapshot.employees=employees.rows.map(r=>r.value);
+  }
+  if(entity==='vouchers'){
+   if(record.treasuryStandaloneVersion!==1||!access.can('transfer_funds'))throw Error('OFFICIAL_DOCUMENT_NOT_AUTHORIZED');
+   const treasuries=await client.query("SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='treasuries'",[workspace]);
+   snapshot.treasuries=treasuries.rows.filter(r=>r.value&&access.canRead('treasuries',r.value,r.record_id)).map(r=>r.value);
+  }
+  await client.query('COMMIT');return {snapshot,record};
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}finally{client.release();}
+}
+
+export async function generateOfficialDocumentPdf({pool,workspace,access,kind,id,expectedVersion}){
  if(!access?.can('view')||!access.can('view_accounting'))throw Error('OFFICIAL_REPORT_PERMISSION_DENIED');
- const entity={invoice:'invoices',purchase:'purchases',saleReturn:'salesReturns',purchaseReturn:'purchaseReturns',voucher:'vouchers',clearing:'debtClearings'}[kind];
+ const entity={invoice:'invoices',purchase:'purchases',saleReturn:'salesReturns',purchaseReturn:'purchaseReturns',voucher:'vouchers',clearing:'debtClearings',cheque:'cheques',payroll:'payrollSheets'}[kind];
  if(!entity)throw Error('OFFICIAL_DOCUMENT_KIND_INVALID');
- const snapshot=await settingsAndRecords(pool,workspace,access),record=snapshot[entity].find(x=>x.id===id);
+ const finance=['cheque','payroll'].includes(kind)||kind==='voucher'&&expectedVersion!==undefined;
+ if(finance&&(!Number.isSafeInteger(expectedVersion)||expectedVersion<1))throw Error('OFFICIAL_DOCUMENT_VERSION_REQUIRED');
+ const {snapshot,record}=finance?await financeDocumentSnapshot(pool,workspace,access,entity,id,expectedVersion):await settingsAndRecords(pool,workspace,access).then(snapshot=>({snapshot,record:snapshot[entity].find(x=>x.id===id)}));
  if(!record||String(record.returnNumber||record.invoiceNumber||'').startsWith('TEMP-')||(kind==='invoice'&&record.workflowStatus==='quotation'))throw Error('OFFICIAL_DOCUMENT_NOT_AUTHORIZED');
  const runtime=await currentReportRuntime();
  if(typeof runtime.renderDocument!=='function')throw Error('REPORT_RUNTIME_REBUILD_REQUIRED');

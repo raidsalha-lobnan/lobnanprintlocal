@@ -1,3 +1,4 @@
+import {validateStandaloneTreasuryCommand,assertStandaloneEvidence} from './treasury-standalone-validation.mjs';
 import {isVoucherAdministrativeUpdate} from './voucher-administration.mjs';
 import {allocateVoucherNumber} from './voucher-numbering.mjs';
 import {claimNewExpense} from './expense-numbering.mjs';
@@ -211,10 +212,11 @@ export class SyncService {
       await validateProductionSaleFromCatalog(client,workspace,command,authorizedInitialPostingId);
       const expenseFinancial=await validateExpensePostingCommand(client,workspace,command,{trustedMiniPurchase:trustedMiniExpense,authorizedAccountTransferId});
       await validateTreasuryTransferCommand(client,workspace,command);
+      const standaloneTreasury=await validateStandaloneTreasuryCommand(client,workspace,command);
       await validatePartyOpeningCommand(client,workspace,command);
       await validateFinancialOpeningCommand(client,workspace,command);
       const employeeFinancial=await validateEmployeeFinancialCommand(client,workspace,command);
-      if(!expenseFinancial&&!employeeFinancial&&command.changes.some(c=>c.entity==='vouchers'&&c.expectedVersion===0&&c.value?.type==='receipt'&&!internalReceipt(c)) && command.changes.length!==1)
+      if(!expenseFinancial&&!employeeFinancial&&!standaloneTreasury&&command.changes.some(c=>c.entity==='vouchers'&&c.expectedVersion===0&&c.value?.type==='receipt'&&!internalReceipt(c)) && command.changes.length!==1)
         throw new InputError('RECEIPT_SERVER_ATOMIC_POSTING_REQUIRES_SINGLE_VOUCHER',422);
       const partyOnlyBulk=command.changes.length>10 &&
         command.changes.every(change=>change.entity==='parties');
@@ -283,7 +285,7 @@ export class SyncService {
           const tagged=change.value?.workshopOrderId!==undefined||
             change.value?.workshopAdvanceVersion!==undefined;
           if(tagged&&(actual===0&&(change.value?.type!=='receipt'||
-             expenseFinancial||employeeFinancial||internalReceipt(change))||
+             expenseFinancial||employeeFinancial||standaloneTreasury||internalReceipt(change))||
              actual>0&&old?.value?.workshopAdvanceVersion!==1))
             throw new InputError('WORKSHOP_ADVANCE_RECEIPT_ORIGIN_INVALID',409);
           // Preserve authenticated workshop-advance receipt provenance. A
@@ -352,7 +354,7 @@ export class SyncService {
         if(!expenseFinancial&&['journalEntries','vouchers'].includes(change.entity)&&old?.value?.expensePostingVersion===1&&JSON.stringify(old.value)!==JSON.stringify(change.value))throw new InputError('EXPENSE_POSTING_EVIDENCE_IMMUTABLE',409);
         if(!expenseFinancial&&!employeeFinancial&&['journalEntries','vouchers'].includes(change.entity)&&old?.value?.employeePostingVersion===3&&JSON.stringify(old.value)!==JSON.stringify(change.value))
           throw new InputError('EMPLOYEE_POSTING_EVIDENCE_IMMUTABLE',409);
-        if(!expenseFinancial&&!employeeFinancial&&change.entity==='journalEntries'&&actual===0&&change.value?.referenceType==='receipt')
+        if(!expenseFinancial&&!employeeFinancial&&!standaloneTreasury&&change.entity==='journalEntries'&&actual===0&&change.value?.referenceType==='receipt')
           throw new InputError('RECEIPT_JOURNAL_IS_SERVER_MANAGED',409);
         const isFieldPatch=change.entity==='settings'&&isSettingsFieldPatch(change.value);
         // A NEW atomic invoice may be based on an older version of an
@@ -668,6 +670,7 @@ export class SyncService {
         // Enforce selected CASH-#### on every newly posted financial document,
         // regardless of device/browser version. Cash is always CASH-1101;
         // noncash must identify an existing noncash treasury explicitly.
+        assertStandaloneEvidence(change.entity,old?.value,val,standaloneTreasury);
         if(change.entity==='treasuries')validateNativeTreasuryTransition(old?.value,val,command,trustedVoucherTreasuryRevision);
         if(actual===0&&val)
           val=await validateNewFinancialTreasuries(client,workspace,change.entity,val);
@@ -676,7 +679,7 @@ export class SyncService {
         applied.push({entity:change.entity,id:change.id,value:val,version:actual+1,...(isTrustedDeletion(trustedInvoiceDeletion,change)?{deletionScope:{branchId:old.value.branchId||trustedInvoiceDeletion.branchId||null,companyId:old.value.companyId||trustedInvoiceDeletion.companyId||null}}:{})});
         if(registryEdit)await applyRegistryItemChanges(client,workspace,registryEdit.itemChanges,applied);
         if(change.entity==='vouchers'&&actual===0&&val?.type==='receipt'){
-          if(!expenseFinancial&&!employeeFinancial&&!internalReceipt(change))await postNewCustomerReceipt(client,workspace,val,applied);
+          if(!expenseFinancial&&!employeeFinancial&&!standaloneTreasury&&!internalReceipt(change))await postNewCustomerReceipt(client,workspace,val,applied);
         }
         if(change.entity==='vouchers'&&actual===0&&val?.type==='payment'&&val.voucherNumber==='AUTO-PAYMENT'){
           if(val.partyType==='customer')await postNewCustomerPayment(client,workspace,val,applied);else await postNewSupplierPayment(client,workspace,val,applied);

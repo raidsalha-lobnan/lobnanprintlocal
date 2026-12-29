@@ -1,4 +1,4 @@
-import {commitMiniFinance,miniFinanceCapabilities} from './telegram-mini-finance.mjs';
+import {commitMiniFinance,miniFinanceCapabilities,standaloneTreasuryAccountOptions} from './telegram-mini-finance.mjs';
 import {miniFinancialOptions,miniMoney,miniCurrencies,verifyMiniCurrencies,selectMiniWarehouse} from './telegram-mini-financial-options.mjs';
 import {planInitialSaleWarehouseStock} from './multi-warehouse-initial-sale.mjs';
 import {salesFrequency,salesDateWindow,catalogCategoryRanks} from './inventory-sales-frequency.mjs';
@@ -290,6 +290,7 @@ export class TelegramMiniPos {
    parties,subCustomers,suppliers,employees,expenseAccounts,treasuries,warehouses,currencies:miniCurrencies(settings),
    revisionKinds:miniRevisionCapabilities(auth.access),
    financeCapabilities:miniFinanceCapabilities(auth.access),
+   standaloneTreasuryAccounts:standaloneTreasuryAccountOptions(financialRows.rows,auth.access),
    financeBranches:rows.rows.filter(r=>r.entity==='branches'&&r.value&&!r.value._deleted&&auth.access.canRead('branches',r.value,r.record_id)).map(r=>({id:r.record_id,name:r.value.name||r.record_id})),
    canPurchases:auth.access.can('view_inventory')&&auth.access.can('view_accounting')&&auth.access.can('add')&&warehouses.length>0,
    canSalesReturns:auth.access.can('view_invoices')&&auth.access.can('view_inventory')&&auth.access.can('view_accounting')&&auth.access.can('add')&&auth.access.can('edit'),

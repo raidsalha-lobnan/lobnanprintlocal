@@ -155,7 +155,76 @@ function buildTreasuryTransferPosting(rows, r) {
   validateChanges(changes);
   return changes;
 }
+var STANDALONE_TREASURY_ACCOUNTS = { deposit: ["3101", "3102", "3201", "4201", "4101"], withdrawal: ["3102", "5205", "1104", "5201", "5202", "5203"] };
+var standaloneTreasuryCommandId = (r) => "treasury-standalone-" + r.id;
+var standaloneTypes = { "3101": "equity", "3102": "equity", "3201": "equity", "4201": "revenue", "4101": "revenue", "5205": "expense", "1104": "asset", "5201": "expense", "5202": "expense", "5203": "expense" };
+function standaloneTreasuryContraAllowed(account, operation) {
+  const code = account.code;
+  if (STANDALONE_TREASURY_ACCOUNTS[operation].includes(code)) return standaloneTypes[code] === account.type;
+  return !account.isSystem && !Object.hasOwn(standaloneTypes, code) && !["4198", "5298"].includes(code) && ["equity", "revenue", "expense"].includes(account.type);
+}
+function buildStandaloneTreasuryPosting(rows, r) {
+  if (!/^trf-[0-9a-f-]{36}$/i.test(r.id) || !["deposit", "withdrawal"].includes(r.operationType) || !/^\d{4}-\d{2}-\d{2}$/.test(r.date) || !Number.isFinite(Date.parse(r.date)) || new Date(r.date).toISOString().slice(0, 10) !== r.date || !Number.isFinite(Date.parse(r.now)) || r.date > r.now.slice(0, 10)) fail("TREASURY_STANDALONE_REQUEST_INVALID");
+  const n = money(r.amount), rate = r.exchangeRate, currency = r.currencyCode, deposit = r.operationType === "deposit";
+  if (n <= 0 || n > 1e8 || !/^[A-Z]{3}$/.test(currency) || !Number.isFinite(rate) || rate <= 0 || rate > 1e6 || currency === "ILS" && rate !== 1) fail("TREASURY_STANDALONE_AMOUNT_RATE_INVALID");
+  const tr = (rows.treasuries || []).filter((x) => x.id === r.treasuryId || x.value?.accountCode === r.treasuryId);
+  if (tr.length !== 1 || tr[0].value.status !== "active" || tr[0].value._deleted || !canonicalTreasuryCode(tr[0].value.accountCode)) fail("TREASURY_STANDALONE_TREASURY_INVALID");
+  const { id: tid, value: t } = tr[0];
+  const cash = t.type === "cash_box";
+  if (cash !== (t.accountCode === "CASH-1101") || cash && tid !== "treasury-cash-main" || !supportsTreasuryCurrency(t, currency)) fail("TREASURY_STANDALONE_CURRENCY_OR_TREASURY_INVALID");
+  const ac = rows.accounts || [], findAccount = (code, type2) => {
+    const found = ac.filter((x) => x.value?.code === code && !x.value?._deleted);
+    if (found.length !== 1 || found[0].value.type !== type2) fail("TREASURY_STANDALONE_LEDGER_INVALID_" + code);
+    money(found[0].value.balance);
+    return found[0];
+  };
+  const candidate = ac.filter((x) => x.value?.code === r.contraAccountCode && !x.value?._deleted);
+  if (candidate.length !== 1 || !standaloneTreasuryContraAllowed(candidate[0].value, r.operationType)) fail("TREASURY_STANDALONE_CONTRA_INVALID");
+  const gl = findAccount(ledgerAccountForTreasury(cash ? "cash" : "noncash"), "asset"), contra = findAccount(r.contraAccountCode, candidate[0].value.type);
+  const actual = money(round(n * rate));
+  if (actual <= 0) fail("TREASURY_STANDALONE_ZERO_BASE");
+  const balances = nativeBalances(t), old = money(Number(balances[currency] ?? 0));
+  if (!deposit && old < n) fail("TREASURY_STANDALONE_INSUFFICIENT_BALANCE");
+  const book = deposit ? actual : verifiedCurrencyIssueMinor(t, currency, n) / 100, sign = deposit ? 1 : -1;
+  const after = money(round(old + sign * n)), baseAfter = money(round(t.balance + sign * book));
+  balances[currency] = after;
+  const vid = "vch-" + r.id, jid = "je-" + r.id, txid = "tx-" + r.id;
+  const num = (deposit ? "DEP-" : "WTH-") + r.date.replaceAll("-", "") + "-" + r.id.slice(4).replaceAll("-", "").slice(0, 16).toUpperCase();
+  if ((rows.vouchers || []).some((x) => x.id === vid || x.value?.voucherNumber === num) || (rows.journalEntries || []).some((x) => x.id === jid) || (t.transactions || []).some((x) => x.id === txid)) fail("TREASURY_STANDALONE_ALREADY_POSTED");
+  const partyName = String(r.partyName || contra.value.name).trim().slice(0, 200) || contra.value.name;
+  const description = (deposit ? "\u0625\u064A\u062F\u0627\u0639 \u0641\u064A " : "\u0633\u062D\u0628 \u0645\u0646 ") + t.name + " \u2014 " + partyName + (r.notes ? " \u2014 " + String(r.notes).slice(0, 400) : "");
+  const type = deposit ? "receipt" : "payment", currencySymbol = currency === "ILS" ? "\u20AA" : currency;
+  const marker = { treasuryStandaloneVersion: 1, treasuryStandaloneRequest: r };
+  const lines = [
+    { accountCode: gl.value.code, accountName: gl.value.name, debit: deposit ? book : 0, credit: deposit ? 0 : book, description, treasuryId: tid, treasuryAccountCode: t.accountCode },
+    { accountCode: contra.value.code, accountName: contra.value.name, debit: deposit ? 0 : actual, credit: deposit ? actual : 0, description, treasuryId: "", treasuryAccountCode: "" }
+  ];
+  const changes = [];
+  const put = (entity, id, value) => changes.push({ entity, id, value: JSON.parse(JSON.stringify(value)) });
+  const gain = deposit ? 0 : money(round(actual - book));
+  if (gain) {
+    const code = gain > 0 ? "4198" : "5298", type2 = gain > 0 ? "revenue" : "expense", name = gain > 0 ? "\u0623\u0631\u0628\u0627\u062D \u0641\u0631\u0648\u0642 \u0627\u0644\u0639\u0645\u0644\u0629" : "\u062E\u0633\u0627\u0626\u0631 \u0641\u0631\u0648\u0642 \u0627\u0644\u0639\u0645\u0644\u0629";
+    const found = ac.filter((x) => x.value?.code === code), id = "account-fx-" + code;
+    if (found.length > 1 || found.length === 1 && (found[0].value.type !== type2 || found[0].value.name !== name || found[0].value._deleted) || !found.length && ac.some((x) => x.id === id)) fail("FX_LEDGER_ACCOUNT_CONFLICT");
+    const a = found[0] || { id, value: { code, name, type: type2, balance: 0, isSystem: true } };
+    put("accounts", a.id, { ...a.value, balance: money(round(a.value.balance + Math.abs(gain))) });
+    lines.push({ accountCode: code, accountName: name, debit: gain < 0 ? -gain : 0, credit: gain > 0 ? gain : 0, description, treasuryId: "", treasuryAccountCode: "" });
+  }
+  const tx = { id: txid, treasuryId: tid, treasuryName: t.name, date: r.date, type: r.operationType, amount: n, currency, currencySymbol, exchangeRate: rate, baseCurrency: "ILS", baseAmount: sign * book, balanceAfter: baseAfter, balanceAfterCurrency: after, voucherNumber: num, partyName, description, referenceType: type, referenceId: vid, contraAccountCode: contra.value.code, contraAccountName: contra.value.name, treasuryStandaloneVersion: 1 };
+  put("treasuries", tid, { ...t, balance: baseAfter, currencyBalances: balances, transactions: [tx, ...t.transactions || []] });
+  put("accounts", gl.id, { ...gl.value, balance: money(round(gl.value.balance + sign * book)) });
+  const contraDelta = (["asset", "expense"].includes(contra.value.type) ? -sign : sign) * actual;
+  put("accounts", contra.id, { ...contra.value, balance: money(round(contra.value.balance + contraDelta)) });
+  put("vouchers", vid, { id: vid, voucherNumber: num, type, date: r.date, partyId: "treasury-party", partyName, amount: n, currency, currencySymbol, exchangeRate: rate, baseAmount: actual, cashBookAmount: book, fxRealizedAmount: gain, paymentMethod: cash ? "cash" : t.type === "digital_wallet" ? "e_wallet" : "bank_transfer", accountCode: contra.value.code, treasuryAccountCode: t.accountCode, description, relatedDocType: "treasury_standalone", relatedDocId: r.id, treasuryStandaloneVersion: 1 });
+  put("journalEntries", jid, { id: jid, entryNumber: "JV-" + num, date: r.date, createdAt: r.now, description, referenceType: type, referenceId: vid, ...marker, lines });
+  validateChanges(changes);
+  return changes;
+}
 export {
+  STANDALONE_TREASURY_ACCOUNTS,
+  buildStandaloneTreasuryPosting,
   buildTreasuryTransferPosting,
+  standaloneTreasuryCommandId,
+  standaloneTreasuryContraAllowed,
   treasuryTransferCommandId
 };

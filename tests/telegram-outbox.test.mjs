@@ -105,3 +105,15 @@ test('cheque, employee and treasury receipts must identify the exact sealed fina
  }
  assert.equal((await outbox.list()).length,0);
 });
+
+test('standalone treasury waits for both the journal and exact voucher confirmation without dropping an older transfer',async()=>{
+ const q=createOutbox(await openIndexedStore(new IDBFactory()),owner);
+ await q.put(id,'treasury',{action:'standaloneDeposit'},true);
+ const r={ok:true,kind:'treasury',draftId:id,recordId:'je-trf-'+id,commandId:'treasury-standalone-trf-'+id,number:'DEP-1',status:'posted',version:1,voucherId:'vch-trf-'+id,voucherNumber:'DEP-1',voucherVersion:1};
+ await assert.rejects(q.confirm(id,{...r,voucherId:'wrong'}),/OFFICIAL_CONFIRMATION_REQUIRED/);
+ await assert.rejects(q.confirm(id,{...r,voucherVersion:undefined}),/OFFICIAL_CONFIRMATION_REQUIRED/);
+ assert.equal((await q.read(id)).status,'pending');
+ await q.confirm(id,r);await q.confirm(id,r);
+ await assert.rejects(q.confirm(id,{...r,voucherVersion:2}),/OFFICIAL_CONFIRMATION_REQUIRED/);
+ assert.equal((await q.read(id)).status,'confirmed');
+});

@@ -1,3 +1,4 @@
+import {ChequePrintDocument} from './ChequePrintDocument';
 import {EntitySelect} from './common/EntitySelect';
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {BookOpenCheck,CheckCircle2,Clock3,FileWarning,Landmark,Plus,Search,ArrowLeftRight} from 'lucide-react';
@@ -73,6 +74,7 @@ export const ChequesView:React.FC=()=>{
  const [filter,setFilter]=useState<'all'|'incoming'|'outgoing'>('all');
  const [query,setQuery]=useState('');
  const [selectedId,setSelectedId]=useState('');
+ const [printCheque,setPrintCheque]=useState<ChequeRecord|null>(null);
  const [creating,setCreating]=useState(false);
  const [draft,setDraft]=useState<Draft>(()=>blank());
  const [selectedAction,setSelectedAction]=useState<ActionKind|null>(null);
@@ -529,7 +531,7 @@ export const ChequesView:React.FC=()=>{
       سعر الصرف عند التحصيل: {cheque.clearingExchangeRate} — المعادل: {fmt(cheque.clearingBaseAmount||0)} ₪
       {cheque.bankBookAmount!==undefined?' — القيمة الدفترية المخصومة من البنك: '+fmt(cheque.bankBookAmount)+' ₪':''}
      </p>}</div>
-    <button type="button" onClick={()=>{setSelectedId('');resetAction(null);}} className="border rounded px-3 py-1 text-xs">إغلاق التفاصيل</button>
+    <div className="flex gap-2"><button type="button" disabled={!!selected.pending||selected.version<1} onClick={()=>setPrintCheque(cheque)} className="border rounded px-3 py-1 text-xs">طباعة / PDF</button><button type="button" onClick={()=>{setSelectedId('');resetAction(null);}} className="border rounded px-3 py-1 text-xs">إغلاق التفاصيل</button></div>
    </div>
    <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs bg-slate-50 border rounded p-3">
     <div><span className="text-slate-500">الساحب</span><p className="font-bold">{cheque.drawerName}</p></div>
@@ -605,6 +607,7 @@ export const ChequesView:React.FC=()=>{
       </tr>)}</tbody>
     </table></div>
    </section>}
+  {printCheque&&<ChequePrintDocument cheque={printCheque} onClose={()=>setPrintCheque(null)}/>}
   {notice&&<div role="status" className="rounded border border-blue-200 bg-blue-50 text-blue-900 text-xs p-3">{notice}</div>}
   {error&&<div role="alert" className="rounded border border-red-200 bg-red-50 text-red-900 text-xs p-3">{error}</div>}
   <div className="flex flex-wrap items-start gap-2 text-xs text-slate-600">
