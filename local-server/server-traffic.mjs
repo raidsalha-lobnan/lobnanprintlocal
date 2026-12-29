@@ -1,6 +1,7 @@
 // Fixed route labels only. Never retain URLs, command data, user or device IDs.
 const reads=new Map(Object.entries({
-  'head':'head','settings/current':'settings','bootstrap':'bootstrap','records/manifest':'manifest',
+  'head':'head','settings/current':'settings','bootstrap':'bootstrap',
+  'bootstrap/manifest':'bootstrap-manifest','bootstrap/records':'bootstrap-page','bootstrap/scope':'bootstrap-scope','records/manifest':'manifest',
   'records/resolve':'resolve','events':'events','invoices/record':'invoice','auth/directory':'directory',
   'receipts/amendment-context':'context','receipts/check':'receipts','pos/receipts/check':'receipts',
   'pos/held':'held','tax-print-archive':'tax','push/chunks/v2/status':'chunk-status'

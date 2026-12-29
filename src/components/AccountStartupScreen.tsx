@@ -17,10 +17,14 @@ const messages:Record<string,string>={
  DESKTOP_SQLITE_PENDING_OUTBOX_RECONCILIATION_REQUIRED:'توجد عمليات محلية تحتاج إلى مطابقة آمنة بين نسختي التخزين. بقيت العمليات محفوظة ولم يتم حذفها.',
  ACCOUNT_CACHE_REQUIRES_REVIEW:'بيانات هذا الحساب تحتاج إلى مراجعة آمنة قبل فتحها. لم يتم تغيير القيود أو الطابور.',
  LOCAL_SYNC_HTTP_TIMEOUT:'تعذر الاتصال بالسيرفر لإكمال تهيئة هذا الحساب. الحسابات المفعّلة محليًا لا تحتاج هذا الاتصال.',
+ ACCOUNT_BOOTSTRAP_SNAPSHOT_CHANGED:'تغيّرت بعض البيانات أثناء التهيئة. أعد المحاولة؛ لم تُعتمد نسخة ناقصة.',
+ ACCOUNT_BOOTSTRAP_SCOPE_CHANGED:'تغيّرت صلاحيات الحساب أثناء التهيئة. أعد تسجيل الدخول دون حذف البيانات.',
+ ACCOUNT_BOOTSTRAP_INVALID_PAGE:'لم تجتز دفعة البيانات فحص المطابقة. لم تُعتمد نسخة ناقصة.',
+ ACCOUNT_BOOTSTRAP_RECORD_TOO_LARGE:'يوجد سجل كبير يتطلب معالجة نقل خاصة. لم تُحذف السجلات أو العمليات المعلقة.',
  INDEXEDDB_OPEN_BLOCKED:'هناك نافذة أخرى تستخدم قاعدة البيانات. أغلق النافذة الأخرى ثم أعد المحاولة.',
  ACCOUNT_LOCAL_SNAPSHOT_NOT_READY:'لم تكتمل قراءة النسخة المحلية المعتمدة. أعد المحاولة دون حذف التخزين.'
 };
-export function AccountStartupScreen({phase,error,onRetry,onLogout}:{phase:AccountStartupPhase;error:string|null;onRetry:()=>void;onLogout:()=>void}){
+export function AccountStartupScreen({phase,error,download,onRetry,onLogout}:{phase:AccountStartupPhase;error:string|null;download?:{received:number;total:number}|null;onRetry:()=>void;onLogout:()=>void}){
  const [slow,setSlow]=useState(false);
  useEffect(()=>{setSlow(false);const timer=setTimeout(()=>setSlow(true),12000);return()=>clearTimeout(timer);},[phase,error]);
  const info=phases[phase];
@@ -38,6 +42,12 @@ export function AccountStartupScreen({phase,error,onRetry,onLogout}:{phase:Accou
      </span><span className={i===info.step?'font-semibold':''}>{label}</span>
     </div>)}
    </div>
+   {phase==='initial-download'&&download&&download.total>0&&<div className="space-y-2 mb-4">
+    <div className="flex justify-between text-xs text-slate-600"><span>السجلات المطابقة</span><span dir="ltr">{download.received.toLocaleString()} / {download.total.toLocaleString()}</span></div>
+    <div role="progressbar" aria-label="تحميل السجلات المعتمدة" aria-valuemin={0} aria-valuemax={download.total} aria-valuenow={download.received} className="h-2 overflow-hidden rounded-full bg-slate-100">
+     <div className="h-full rounded-full bg-indigo-600 transition-all" style={{width:Math.round(download.received/download.total*100)+'%'}}/>
+    </div>
+   </div>}
    {error?<p dir="ltr" className="select-all break-all rounded-lg bg-amber-50 px-3 py-2 text-center text-xs text-amber-800">{error}</p>:slow&&<p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">تستغرق قراءة البيانات وقتًا أطول من المعتاد. لا يتم انتظار المزامنة لفتح حساب جاهز محليًا.</p>}
    <div className="mt-5 flex flex-col gap-2">
     {error&&<button type="button" onClick={onRetry} className="flex items-center justify-center gap-2 rounded-lg bg-indigo-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-800"><RefreshCw size={16}/> إعادة المحاولة</button>}

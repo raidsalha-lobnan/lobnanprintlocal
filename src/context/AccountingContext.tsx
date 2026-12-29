@@ -1305,6 +1305,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [unifiedRepository, setUnifiedRepository] = useState<UnifiedRepository | null>(null);
   const [startupPhase,setStartupPhase]=useState<AccountStartupPhase>('local-cache');
   const [startupError,setStartupError]=useState<string|null>(null);
+  const [startupDownload,setStartupDownload]=useState<{received:number;total:number}|null>(null);
   const [localProjectionReady,setLocalProjectionReady]=useState(false);
   const startupRetryRef=React.useRef<()=>void>(()=>{});
   const [syncCoordinatorState, setSyncCoordinatorState] = useState<SyncState>({
@@ -1361,11 +1362,11 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       // layers with separate listeners and writers.
       if (unmounted || initializationInFlight || unifiedRepoRef.current) return;
       initializationInFlight = true;
-      setStartupError(null);
+      setStartupError(null);setStartupDownload(null);
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
       try {
         const workspaceId = 'lobnan_main';
-        const layer = await createUnifiedDataLayer(workspaceId,{deferBackgroundWork:secureLoginEnabled(),onProgress:phase=>{if(!unmounted)setStartupPhase(phase);}});
+        const layer = await createUnifiedDataLayer(workspaceId,{deferBackgroundWork:secureLoginEnabled(),onProgress:phase=>{if(!unmounted)setStartupPhase(phase);},onDownloadProgress:value=>{if(!unmounted)setStartupDownload(value);}});
         if (unmounted) {
           layer.stop();
           return;
@@ -10373,7 +10374,7 @@ return (
       }}
     >
       {secureLoginEnabled()&&(!unifiedRepository||!localProjectionReady||!roles.some(role=>role.id===currentUser.roleId))
-        ? <AccountStartupScreen phase={startupPhase} error={startupError}
+        ? <AccountStartupScreen phase={startupPhase} error={startupError} download={startupDownload}
             onRetry={()=>startupRetryRef.current()}
             onLogout={()=>{clearSession();window.location.reload();}}/> : children}
     </AccountingContext.Provider>

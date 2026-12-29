@@ -1,3 +1,4 @@
+import {downloadVerifiedAccountSnapshot,type AccountBootstrapProgress,type BootstrapManifest,type BootstrapPage} from './accountBootstrapPages';
 import {validateAuditReply,type AuditEntity,type AuditRef,type AuditReply} from './documentAudit';
 import {matchesCommittedAtomicPosReceipt} from './atomicReceiptProof';
 import {isNewAtomicPosSale} from './atomicRecoveryPolicy';
@@ -535,6 +536,20 @@ export class LocalHttpSyncTransport implements SyncTransport {
 
   async fetchAuthoritativeBootstrap():Promise<{records:StoredRecord[];cursor:ServerCursor}> {
     return this.request(`bootstrap?workspace=${encodeURIComponent(this.workspaceId)}`);
+  }
+  /** Secure first activation only. A valid same-user local cache never
+   * reaches this method. Older servers retain their existing snapshot API. */
+  async fetchAccountBootstrap(progress?:(value:AccountBootstrapProgress)=>void):Promise<{records:StoredRecord[];cursor:ServerCursor}>{
+    const health=await this.request<{ok?:boolean;features?:{accountBootstrapPagesV1?:boolean}}>('health');
+    if(health?.ok!==true)throw Error('ACCOUNT_BOOTSTRAP_SERVER_NOT_READY');
+    if(health.features?.accountBootstrapPagesV1!==true)return this.fetchAuthoritativeBootstrap();
+    const workspace=encodeURIComponent(this.workspaceId);
+    return downloadVerifiedAccountSnapshot({
+      manifest:()=>this.request<BootstrapManifest>('bootstrap/manifest?workspace='+workspace),
+      page:(scope,keys)=>this.request<BootstrapPage>('bootstrap/records?workspace='+workspace,{
+        method:'POST',body:JSON.stringify({scope,keys})}),
+      scope:()=>this.request<{scope:string}>('bootstrap/scope?workspace='+workspace)
+    },progress);
   }
   /** Identity/version catalogue only: a missing local record is recovered by
    * exact ID, not by re-downloading every invoice or financial movement.

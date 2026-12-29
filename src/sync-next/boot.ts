@@ -1,3 +1,4 @@
+import type {AccountBootstrapProgress} from './accountBootstrapPages';
 import {holdBackgroundActor} from './backgroundSyncHandoff';
 import {registerLocalRepositoryWriter} from '../services/localRepositoryWrites';
 import {createCanonicalDataRuntime,matchingLocalDirectory,readOwnedLegacyCommands} from '../data/dataRuntime';
@@ -6,7 +7,7 @@ import type {SystemUser} from '../types';
 import {secureLoginEnabled,getCurrentSessionActorId,getCurrentSessionToken,getCurrentSessionProfile,invalidateSession,sameAccess,sameRoleAccess,waitForLoginCheck} from '../services/secureAuth';
 
 export type AccountStartupPhase='local-cache'|'permissions'|'initial-download'|'projection';
-type StartupOptions={onProgress?:(phase:AccountStartupPhase)=>void;deferBackgroundWork?:boolean};
+type StartupOptions={onProgress?:(phase:AccountStartupPhase)=>void;onDownloadProgress?:(value:AccountBootstrapProgress)=>void;deferBackgroundWork?:boolean};
 /** New database is intentionally isolated from historical old cloud IndexedDB queues. */
 export async function createUnifiedDataLayer(workspaceId:string,options:StartupOptions={}){
   options.onProgress?.('local-cache');
@@ -80,7 +81,7 @@ export async function createUnifiedDataLayer(workspaceId:string,options:StartupO
     if(status==='empty'||accountRefresh) {
       options.onProgress?.('initial-download');
       // Never upload historical device localStorage or retired cloud cache automatically.
-      const snapshot=await remote.fetchAuthoritativeBootstrap();
+      const snapshot=secureLoginEnabled()?await remote.fetchAccountBootstrap(options.onDownloadProgress):await remote.fetchAuthoritativeBootstrap();
       if(secureLoginEnabled()){
         const legacy=status==='empty'?await readOwnedLegacyCommands(actor,snapshot.records):[];
         await local.initializeAuthorizedAccountSnapshot(snapshot.records,snapshot.cursor,legacy,accountRefresh);

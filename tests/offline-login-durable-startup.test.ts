@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {build} from 'esbuild';
+import {createHash} from 'node:crypto';
 import {IDBFactory} from 'fake-indexeddb';
 import type {StoredRecord} from '../src/sync-next/types';
 
@@ -231,6 +232,7 @@ test('two independent accounts migrate only their own commands; offline relaunch
    assert.ok(user);
    return response('token-'+user.id,user);
   }
+  if(path.endsWith('/health'))return Response.json({ok:true,features:{accountBootstrapPagesV1:false}});
   if(path.endsWith('/bootstrap')){
    const user=runtime.getCurrentSessionProfile()!;
    const i=people.findIndex(u=>u.id===user.id);
@@ -307,6 +309,7 @@ test('a changed role locks the account and replaces old confirmed scope only aft
  globalThis.fetch=async(input)=>{
   const path=new URL(String(input)).pathname;
   if(path.endsWith('/auth/login'))return response('revalidated');
+  if(path.endsWith('/health'))return Response.json({ok:true,features:{accountBootstrapPagesV1:false}});
   if(path.endsWith('/bootstrap')){
    (navigator as any).onLine=false;
    return Response.json({records:[directory[0],{...directory[1],version:2,value:nextRole}],cursor:{...cursor,sequence:18}});
@@ -371,4 +374,49 @@ test('verified saved account can open from a restarted SQLite profile with the i
  assert.ok(nativeStores.outbox.some(c=>c.id==='airplane-mode-original-id'));
  layer.startBackgroundWork();await new Promise(r=>setTimeout(r,5));
  assert.deepEqual(requests,[]);
+});
+
+test('healthy gateway with unusable monolithic bootstrap activates a fresh account by exact pages, then reopens completely offline',{timeout:15000},async()=>{
+ const bob={...alice,id:'paged-bob',username:'paged-bob',email:'paged-bob@example.invalid',roleId:'paged-role'};
+ const rows=[record('users',bob.id,bob),record('roles',bob.roleId,{id:bob.roleId,code:'CASHIER',permissions:{viewInvoices:true}}),
+  ...Array.from({length:260},(_,i)=>record('invoices','paged-invoice-'+i,{id:'paged-invoice-'+i,totalAmount:i}))];
+ const proofs=rows.map(row=>{
+  const body=JSON.stringify(row);
+  return {entity:row.entity,id:row.id,version:row.version,bytes:Buffer.byteLength(body),digest:createHash('sha256').update(body).digest('hex')};
+ });
+ const scope='b'.repeat(64),paths:string[]=[];
+ let pageRequests=0;
+ globalThis.fetch=async(input,options)=>{
+  const path=new URL(String(input)).pathname;paths.push(path);
+  if(path.endsWith('/auth/login'))return response('paged-bob-token',bob);
+  if(path.endsWith('/health'))return Response.json({ok:true,features:{accountBootstrapPagesV1:true}});
+  if(path.endsWith('/bootstrap/manifest'))return Response.json({scope,cursor,records:proofs});
+  if(path.endsWith('/bootstrap/records')){
+   pageRequests++;
+   const req=JSON.parse(String(options?.body));
+   assert.equal(req.scope,scope);
+   assert.ok(req.keys.length<=128);
+   return Response.json({scope,records:req.keys.map(k=>rows.find(r=>r.entity===k.entity&&r.id===k.id))});
+  }
+  if(path.endsWith('/bootstrap/scope')){
+   (navigator as any).onLine=false;
+   return Response.json({scope});
+  }
+  throw Error('UNEXPECTED_OR_MONOLITHIC_REQUEST '+path);
+ };
+ await runtime.loginOnline(bob.email,'correct');
+ layer=await runtime.createUnifiedDataLayer(workspace,{deferBackgroundWork:true});
+ assert.ok(pageRequests>=3);
+ assert.equal(paths.includes('/api/v1/bootstrap'),false);
+ assert.equal((await layer.local.listVisible('invoices')).length,260);
+ assert.equal(await layer.local.canOpenVerifiedOfflineCache(bob.id),true);
+ await layer.local.enqueue([invoice('new-paged-offline')],'paged-original-command');
+ let old=layer.local;layer.stop();await old.close();layer=undefined;runtime.clearSession();
+ Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:new IDBFactory()});
+ globalThis.fetch=async()=>{throw Error('OFFLINE_NETWORK_MUST_NOT_BE_USED');};
+ assert.equal((await runtime.loginLocalFirst(bob.email,'correct')).id,bob.id);
+ layer=await runtime.createUnifiedDataLayer(workspace,{deferBackgroundWork:true});
+ assert.equal((await layer.local.listVisible('invoices')).length,261);
+ assert.deepEqual((await layer.local.pending()).map(c=>c.id),['paged-original-command']);
+ assert.equal((await layer.local.cursor())?.sequence,cursor.sequence);
 });
