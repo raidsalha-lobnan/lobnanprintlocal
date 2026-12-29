@@ -105,10 +105,13 @@ export class LocalSyncDb {
         this.databaseName,
         DB_VERSION
       );
+      let failed=false;
+      const fail=(error:unknown)=>{if(!failed){failed=true;reject(error);}};
 
       r.onupgradeneeded = () => {
         const db = r.result;
         const tx = r.transaction!;
+        if(failed){tx.abort();return;}
 
         const records = db.objectStoreNames.contains(RECORDS)
           ? tx.objectStore(RECORDS)
@@ -145,6 +148,8 @@ export class LocalSyncDb {
       };
 
       r.onsuccess = () => {
+        // A blocked/abandoned request must not leak an IndexedDB connection.
+        if(failed||this.disposed){r.result.close();fail(Error('LOCAL_STORAGE_SESSION_CLOSED'));return;}
         r.result.onversionchange = () => {
           r.result.close();
           if (!this.disposed) {
@@ -155,9 +160,8 @@ export class LocalSyncDb {
         resolve(r.result);
       };
 
-      r.onerror = () => reject(r.error);
-      r.onblocked = () =>
-        console.warn('IndexedDB upgrade is blocked');
+      r.onerror = () => fail(r.error);
+      r.onblocked = () => fail(Error('INDEXEDDB_OPEN_BLOCKED'));
     });
   }
 

@@ -3,7 +3,7 @@ const {parentPort,workerData}=require('node:worker_threads');
 const fs=require('node:fs');
 const path=require('node:path');
 const {openPinnedSQLite,DB_FILE}=require('./storage.cjs');
-const METHODS=new Set(['readStores','writeStores','readAuth','writeAuth','deleteAuth',
+const METHODS=new Set(['readStores','readStoreManifest','writeStores','readAuth','writeAuth','deleteAuth',
  'readPosAttempt','writePosAttempt','deletePosAttempt','readBackgroundGrants','writeBackgroundGrant','listBackgroundOutcomes','healthCheck','close']);
 let store;
 try{

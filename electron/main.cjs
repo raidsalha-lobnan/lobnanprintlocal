@@ -645,6 +645,9 @@ function registerIpc(){
  ipcMain.handle('lobnan:background-sync-acquire',(event,actor)=>{
   trusted(event);return backgroundSync?.status().running?backgroundSync.acquire(actor):null;
  });
+ ipcMain.handle('lobnan:background-sync-drain',(event,lease)=>{
+  trusted(event);return backgroundSync?.drain(lease);
+ });
  ipcMain.handle('lobnan:background-sync-release',(event,lease)=>{
   trusted(event);return backgroundSync?.release(lease);
  });
@@ -653,6 +656,9 @@ function registerIpc(){
  });
  ipcMain.handle('lobnan:background-sync-status',event=>{
   trusted(event);return backgroundSync?.status()||{running:false};
+ });
+ ipcMain.handle('lobnan:read-store-manifest',(event,name)=>{
+  trusted(event);return nativeDb.readStoreManifest(name);
  });
  ipcMain.handle('lobnan:read-stores',(event,name)=>{
   trusted(event);return nativeDb.readStores(name);

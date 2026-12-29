@@ -78,3 +78,27 @@ test('normal Chrome IndexedDB path never calls native SQLite methods',async()=>{
   assert.ok(true);
  }finally{db.close();await remove(name);}
 });
+test('normal existing desktop cache login checks key manifest without cloning or rewriting the financial ledger',async()=>{
+ const name='lobnan-offline-v1-test-'+crypto.randomUUID();
+ const db=await opened(name);
+ let fullReads=0,writes=0;
+ try{
+  const tx=db.transaction(names,'readwrite');
+  tx.objectStore('records').put({key:'invoices\u001finvoice',value:{image:'x'.repeat(250000)}});
+  tx.objectStore('outbox').put({id:'stable-original',changes:[{entity:'invoices',id:'invoice'}]});
+  tx.objectStore('meta').put({key:'serverCursor',value:{sequence:17}});
+  await completed(tx);
+  let nativeOnly=false;
+  (globalThis as any).electronAPI={
+   sqliteLocalStorage:true,
+   readStoreManifest:async()=>({present:names,outboxIds:nativeOnly?['stable-original','missing-pending']:['stable-original']}),
+   readStores:async()=>{fullReads++;throw Error('NO_FULL_READ');},
+   writeStores:async()=>{writes++;throw Error('UNEXPECTED_WRITE');}
+  };
+  await hydrateFromPinnedSqlite(db);
+  assert.equal(fullReads,0);assert.equal(writes,0);
+  nativeOnly=true;
+  await assert.rejects(hydrateFromPinnedSqlite(db),/DESKTOP_SQLITE_PENDING_OUTBOX_RECONCILIATION_REQUIRED/);
+  assert.equal(fullReads,0);assert.equal(writes,0);
+ }finally{db.close();await remove(name);delete (globalThis as any).electronAPI;}
+});

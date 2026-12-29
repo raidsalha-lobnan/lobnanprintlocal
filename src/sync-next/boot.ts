@@ -5,8 +5,11 @@ import type {EntityName,JsonObject} from './types';
 import type {SystemUser} from '../types';
 import {secureLoginEnabled,getCurrentSessionActorId,getCurrentSessionToken,getCurrentSessionProfile,invalidateSession,sameAccess,sameRoleAccess,waitForLoginCheck} from '../services/secureAuth';
 
+export type AccountStartupPhase='local-cache'|'permissions'|'initial-download'|'projection';
+type StartupOptions={onProgress?:(phase:AccountStartupPhase)=>void;deferBackgroundWork?:boolean};
 /** New database is intentionally isolated from historical old cloud IndexedDB queues. */
-export async function createUnifiedDataLayer(workspaceId:string){
+export async function createUnifiedDataLayer(workspaceId:string,options:StartupOptions={}){
+  options.onProgress?.('local-cache');
   const background=await holdBackgroundActor();
   const runtime=await createCanonicalDataRuntime(workspaceId).catch(async error=>{await background.release().catch(()=>{});throw error;});
   const {local,remote,coordinator,repository,commandBus,operations}=runtime;
@@ -46,6 +49,7 @@ export async function createUnifiedDataLayer(workspaceId:string){
   });
   let stopped=false;
   let disposeVerification=()=>{};
+  let startBackgroundWork=()=>{};
   try {
     let status=await local.bootstrapStatus();
     // A historic browser can retain thousands of SQL-proven records, a
@@ -68,11 +72,13 @@ export async function createUnifiedDataLayer(workspaceId:string){
         at:new Date().toISOString()
       }));
     } catch { /* Browsers may disable session storage. */ }
+    options.onProgress?.('permissions');
     const actor=getCurrentSessionActorId();
     const accountRefresh=secureLoginEnabled()&&status!=='empty'&&
       (!(await local.canOpenVerifiedOfflineCache(actor))||
        !(await matchingLocalDirectory(local,getCurrentSessionProfile())));
     if(status==='empty'||accountRefresh) {
+      options.onProgress?.('initial-download');
       // Never upload historical device localStorage or retired cloud cache automatically.
       const snapshot=await remote.fetchAuthoritativeBootstrap();
       if(secureLoginEnabled()){
@@ -134,6 +140,7 @@ export async function createUnifiedDataLayer(workspaceId:string){
       }
       await local.refreshAuthorizedDirectory(directory.records,getCurrentSessionActorId());
       try{sessionStorage.setItem(directoryKey,actorId)}catch{ /* optional session hint */ }
+      await background.drain();
       await background.reconcile(local).catch(()=>console.warn('BACKGROUND_RECEIPT_HANDOFF_DEFERRED'));
     };
     // A valid PostgreSQL-cached, SAME-user IndexedDB is fully functional
@@ -151,7 +158,9 @@ export async function createUnifiedDataLayer(workspaceId:string){
       await syncDirectory();
     }
     if(!verifiedCachedActor){
-      if(!stopped&&actorId===getCurrentSessionActorId())await coordinator.start();
+      startBackgroundWork=()=>{
+        if(!stopped&&actorId===getCurrentSessionActorId())void coordinator.start().catch(()=>{});
+      };
     }else{
       // A local unlock can accept durable writes immediately. Keep the
       // outbox paused until the server verifies the same active user and role.
@@ -159,7 +168,6 @@ export async function createUnifiedDataLayer(workspaceId:string){
       let retry:ReturnType<typeof setTimeout>|undefined;
       const count=()=>{if(!started)void coordinator.refreshCounts().catch(()=>{});};
       const unsubscribe=local.subscribe(count);
-      count();
       const verify=()=>{
         if(stopped||busy||actorId!==getCurrentSessionActorId())return;
         clearTimeout(retry);
@@ -173,14 +181,21 @@ export async function createUnifiedDataLayer(workspaceId:string){
           if(!stopped&&actorId===getCurrentSessionActorId())retry=setTimeout(verify,20000);
         }).finally(()=>{busy=false;});
       };
-      if(typeof window!=='undefined')window.addEventListener('online',verify);
+      let activated=false;
+      startBackgroundWork=()=>{
+        if(activated||stopped)return;
+        activated=true;
+        if(typeof window!=='undefined')window.addEventListener('online',verify);
+        count();verify();
+      };
       disposeVerification=()=>{
         unsubscribe();
         clearTimeout(retry);
         if(typeof window!=='undefined')window.removeEventListener('online',verify);
       };
-      verify();
     }
+    options.onProgress?.('projection');
+    if(!options.deferBackgroundWork)startBackgroundWork();
   }catch(error){
     unregister();
     // An unsuccessful bootstrap previously leaked its IndexedDB connection,
@@ -201,5 +216,5 @@ export async function createUnifiedDataLayer(workspaceId:string){
     void local.close().catch(closeError => {
       console.warn('Unable to close stopped repository', closeError);
     }).finally(()=>background.release().catch(()=>{}));
-  }};
+  },startBackgroundWork};
 }

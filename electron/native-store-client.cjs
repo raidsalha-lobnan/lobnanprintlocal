@@ -1,7 +1,7 @@
 'use strict';
 const path=require('node:path');
 const {Worker}=require('node:worker_threads');
-const METHODS=['readStores','writeStores','readAuth','writeAuth','deleteAuth',
+const METHODS=['readStores','readStoreManifest','writeStores','readAuth','writeAuth','deleteAuth',
  'readPosAttempt','writePosAttempt','deletePosAttempt','readBackgroundGrants','writeBackgroundGrant','listBackgroundOutcomes','healthCheck'];
 /** All SQLite I/O and full snapshot JSON processing run outside Electron's
  * window/event loop. Requests are FIFO; no durable success is returned early. */

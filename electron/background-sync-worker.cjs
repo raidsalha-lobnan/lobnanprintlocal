@@ -10,7 +10,7 @@ try{
 }catch(error){parentPort.postMessage({ready:false,error:'BACKGROUND_STORAGE_UNAVAILABLE'});parentPort.close();}
 if(engine)parentPort.on('message',async({id,method,args})=>{
  try{
-  if(!['setGrant','hold','release','releaseAll','tick','start','stop'].includes(method))throw Error('BACKGROUND_METHOD_DENIED');
+  if(!['setGrant','hold','reserve','drain','release','releaseAll','tick','start','stop'].includes(method))throw Error('BACKGROUND_METHOD_DENIED');
   const result=await engine[method](...args);
   if(id)parentPort.postMessage({id,result});
   if(method==='stop'){store.close();parentPort.close();}

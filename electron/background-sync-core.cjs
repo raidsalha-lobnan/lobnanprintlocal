@@ -101,11 +101,18 @@ function createBackgroundEngine({store,origin,fetchImpl=fetch,now=Date.now,notif
   grants.set(grant.actorId,grant);backoff.delete(grant.actorId);return true;
  }
  const held=actor=>[...leases.values()].includes(actor);
- async function hold(actor,lease){
+ function reserve(actor,lease){
   if(typeof actor!=='string'||!actor||typeof lease!=='string'||!lease)throw Error('BACKGROUND_LEASE_INVALID');
   leases.set(lease,actor);
-  if(inFlight?.actor===actor){const current=inFlight;current.controller.abort();await current.done;}
+  // Stop starting new requests for this actor immediately. The in-flight
+  // request is cancelled, but waiting for its transport is NOT a login gate.
+  if(inFlight?.actor===actor)inFlight.controller.abort();
  }
+ async function drain(actor,lease){
+  if(leases.get(lease)!==actor)throw Error('BACKGROUND_LEASE_REQUIRED');
+  if(inFlight?.actor===actor)await inFlight.done;
+ }
+ async function hold(actor,lease){reserve(actor,lease);await drain(actor,lease);}
  function release(lease){leases.delete(lease);}
  function releaseAll(){leases.clear();}
  async function pass(){
@@ -171,6 +178,6 @@ function createBackgroundEngine({store,origin,fetchImpl=fetch,now=Date.now,notif
  }
  function start(){if(timer||stopped)return;void tick().catch(()=>{});timer=setInterval(()=>void tick().catch(()=>{}),15000);timer.unref?.();}
  async function stop(){stopped=true;clearInterval(timer);inFlight?.controller.abort();await running?.catch(()=>{});}
- return {setGrant,hold,release,releaseAll,tick,start,stop};
+ return {setGrant,hold,reserve,drain,release,releaseAll,tick,start,stop};
 }
 module.exports={namespace,identity,fingerprint,queueActor,validCommand,validReceipt,createPostingTransport,createBackgroundEngine,BackgroundHttpError};

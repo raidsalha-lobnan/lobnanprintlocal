@@ -13,6 +13,7 @@ const STORES=['records','outbox','meta','receipts'] as const;
 type StoreName=typeof STORES[number];
 type NativeBridge={
  sqliteLocalStorage?:boolean;
+ readStoreManifest?:(name:string)=>Promise<{present:StoreName[];outboxIds:string[]}>;
  readStores:(name:string)=>Promise<Partial<Record<StoreName,unknown[]>>>;
  writeStores:(name:string,rows:Partial<Record<StoreName,unknown[]>>)=>Promise<boolean>;
 };
@@ -72,6 +73,34 @@ export async function mirrorCompletedTransaction(tx:IDBTransaction,scope:'all'|'
 export async function hydrateFromPinnedSqlite(db:IDBDatabase):Promise<void>{
  const api=native();
  if(!api)return;
+ // Compare existence and original command identities with key-only reads;
+ // do not clone two full financial ledgers on every normal desktop login.
+ // Empty/legacy profiles and missing stores still use the established
+ // complete recovery path, never an optimistic overwrite of the outbox.
+ if(api.readStoreManifest){
+  const tx=db.transaction([...STORES],'readonly'),done=completed(tx);
+  const [counts,localIds,ackIds,saved]=await Promise.all([
+   Promise.all(STORES.map(name=>request(tx.objectStore(name).count()))),
+   request(tx.objectStore('outbox').getAllKeys()),
+   request(tx.objectStore('receipts').getAllKeys()),
+   api.readStoreManifest(db.name),done
+  ]);
+  if(!saved||!Array.isArray(saved.present)||!Array.isArray(saved.outboxIds)||
+     saved.present.some(key=>!STORES.includes(key))||
+     saved.outboxIds.some(id=>typeof id!=='string'||!id))
+   throw Error('DESKTOP_SQLITE_INCOMPLETE_SNAPSHOT_REVIEW_REQUIRED');
+  if(counts.some(count=>count>0)&&saved.present.length){
+   const localOutbox=new Set(localIds.map(String)),receipts=new Set(ackIds.map(String));
+   if(saved.outboxIds.some(id=>!localOutbox.has(id)&&!receipts.has(id)))
+    throw Error('DESKTOP_SQLITE_PENDING_OUTBOX_RECONCILIATION_REQUIRED');
+   const known=new Set(saved.outboxIds);
+   const mismatch=localOutbox.size!==saved.outboxIds.length||[...localOutbox].some(id=>!known.has(id));
+   const patch=STORES.filter(key=>!saved.present.includes(key)||(key==='outbox'&&mismatch));
+   if(patch.length&&await api.writeStores(db.name,await snapshot(db,patch))!==true)
+    throw Error('DESKTOP_SQLITE_REPAIR_NOT_DURABLE');
+   return;
+  }
+ }
  const local=await snapshot(db,STORES);
  const count=STORES.reduce((sum,key)=>sum+(local[key]?.length||0),0);
  const saved=await api.readStores(db.name);
