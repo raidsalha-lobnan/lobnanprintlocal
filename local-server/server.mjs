@@ -437,6 +437,16 @@ const srv=http.createServer(async(req,res)=>{
          pool,workspace:WORKSPACE,auth,period:data?.period||'today'
         }),cors);
        }
+      if(method==='finance/pdf'){
+       const auth=await telegramMiniPos.session(data?.initData);
+       const kind=({cheque:'cheque',payroll:'payroll',treasuryVoucher:'voucher'})[data?.kind],id=data?.recordId,version=data?.expectedVersion;
+       if(!kind||typeof id!=='string'||id.length>200||!id||/[<>\x00-\x1f]/.test(id)||!Number.isSafeInteger(version)||version<1)throw new InputError('MINI_FINANCE_PDF_INVALID',422);
+       const {pdf,filename}=await generateOfficialDocumentPdf({pool,workspace:WORKSPACE,access:auth.access,kind,id,expectedVersion:version});
+       const {botToken}=await telegramReportGateway.config();
+       const form=new FormData();form.append('chat_id',String(auth.telegramUserId));form.append('document',new Blob([pdf],{type:'application/pdf'}),filename);
+       await telegramReportGateway.telegramRequest(botToken,'sendDocument',form,75000);
+       return json(res,200,{ok:true,filename},cors);
+      }
       if(method==='finance/list'||method==='finance/payroll-preview'){
        const auth=await telegramMiniPos.session(data?.initData);
        const result=method==='finance/list'?await listMiniFinance(telegramMiniPos,auth,data?.section):await previewMiniPayroll(telegramMiniPos,auth,data?.body);

@@ -33,12 +33,12 @@
      const action=rec.body.action;
      const expected=rec.kind==='cheque'?(['receive','receive_transfer','issue'].includes(action)?'chq-tg-'+id:rec.body.chequeId):
       rec.kind==='treasury'?'je-trf-'+id:({createAdvance:'adv-',createPayroll:'prs-',createDeduction:'ded-',createIncentive:'inc-'}[action]?({createAdvance:'adv-',createPayroll:'prs-',createDeduction:'ded-',createIncentive:'inc-'}[action])+id:rec.body.recordId);
-     const command=rec.kind==='cheque'?'cheque-cmd-cact-tg-'+id:rec.kind==='treasury'?'treasury-transfer-trf-'+id:
+     const command=rec.kind==='cheque'?'cheque-cmd-cact-tg-'+id:rec.kind==='treasury'?(['standaloneDeposit','standaloneWithdrawal'].includes(action)?'treasury-standalone-trf-'+id:'treasury-transfer-trf-'+id):
       ['createPayroll','editPayroll','deletePayroll','createDeduction','createIncentive','cancelDeduction','cancelIncentive'].includes(action)?'mini-employee-'+id:null;
      const good=receipt?.ok===true&&receipt.draftId===id&&receipt.kind===rec.kind&&receipt.recordId===expected&&typeof receipt.number==='string'&&!!receipt.number.trim()&&typeof receipt.status==='string'&&!!receipt.status&&typeof receipt.commandId==='string'&&(command?receipt.commandId===command:receipt.commandId.startsWith('employee-posting-'+action+'-'+expected+'-'));
-     if(!good)throw Error('OUTBOX_OFFICIAL_CONFIRMATION_REQUIRED');
+     if(!good||rec.kind==='treasury'&&['standaloneDeposit','standaloneWithdrawal'].includes(action)&&(receipt.voucherId!=='vch-trf-'+id||typeof receipt.voucherNumber!=='string'||!receipt.voucherNumber||!Number.isSafeInteger(receipt.voucherVersion)||receipt.voucherVersion<1||!Number.isSafeInteger(receipt.version)||receipt.version<1))throw Error('OUTBOX_OFFICIAL_CONFIRMATION_REQUIRED');
      if(rec.status==='confirmed'){
-      if(rec.receipt.commandId===receipt.commandId&&rec.receipt.recordId===receipt.recordId&&rec.receipt.number===receipt.number&&rec.receipt.status===receipt.status)return rec;
+      if(rec.receipt.commandId===receipt.commandId&&rec.receipt.recordId===receipt.recordId&&rec.receipt.number===receipt.number&&rec.receipt.status===receipt.status&&rec.receipt.voucherId===receipt.voucherId&&rec.receipt.voucherNumber===receipt.voucherNumber&&rec.receipt.voucherVersion===receipt.voucherVersion&&rec.receipt.version===receipt.version)return rec;
       throw Error('OUTBOX_OFFICIAL_CONFIRMATION_REQUIRED');
      }
      if(rec.status!=='pending')throw Error('OUTBOX_NOT_APPROVED');

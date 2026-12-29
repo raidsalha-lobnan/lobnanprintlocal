@@ -3,7 +3,7 @@ import {InputError} from './sync-domain.mjs';
 import {authorizeCommand} from './access-policy.mjs';
 import {CHEQUE_ACTIONS} from './cheque-domain.mjs';
 import {EMPLOYEE_POSTING_ENTITIES,buildEmployeeFinancialPosting,employeePostingCommandId,suggestedAllocations,eligibleAdvances,outstandingAdvance,payrollMoney,applyPayrollAllocations} from './employee-financial-builder.compiled.mjs';
-import {buildTreasuryTransferPosting,treasuryTransferCommandId} from './treasury-transfer-builder.compiled.mjs';
+import {buildTreasuryTransferPosting,treasuryTransferCommandId,buildStandaloneTreasuryPosting,standaloneTreasuryCommandId,standaloneTreasuryContraAllowed,STANDALONE_TREASURY_ACCOUNTS} from './treasury-transfer-builder.compiled.mjs';
 import {miniCurrencies,miniCurrencyFields} from './telegram-mini-financial-options.mjs';
 
 const fail=(code,status=409)=>{throw new InputError(code,status)};
@@ -26,7 +26,10 @@ const employeeActions=new Set(['createAdvance','disburseAdvance','cancelAdvance'
 const salaryTypes=['daily','weekly','monthly'];
 export function miniFinanceCapabilities(access){
  const can=p=>access.can(p),accounting=can('view_accounting'),add=can('add');
- return {cheques:accounting,employees:accounting,treasury:accounting&&can('transfer_funds'),receive:accounting&&add&&can('create_receipt'),issue:accounting&&add&&can('create_payment'),moveCheque:accounting&&add&&can('transfer_funds'),add:accounting&&add,edit:accounting&&can('edit'),remove:accounting&&can('soft_delete')};
+ return {cheques:accounting,employees:accounting,treasury:accounting&&can('transfer_funds'),receive:accounting&&add&&can('create_receipt'),issue:accounting&&add&&can('create_payment'),moveCheque:accounting&&add&&can('transfer_funds'),add:accounting&&add,edit:accounting&&can('edit'),remove:accounting&&can('soft_delete'),standaloneDeposit:accounting&&add&&can('edit')&&can('transfer_funds')&&can('create_receipt'),standaloneWithdrawal:accounting&&add&&can('edit')&&can('transfer_funds')&&can('create_payment')};
+}
+export function standaloneTreasuryAccountOptions(rows,access){
+ return Object.fromEntries(Object.keys(STANDALONE_TREASURY_ACCOUNTS).map(kind=>[kind,rows.filter(r=>r.entity==='accounts'&&r.value&&!r.value._deleted&&standaloneTreasuryContraAllowed(r.value,kind)&&access.canRead('accounts',r.value,r.record_id)).filter(r=>rows.filter(x=>x.entity==='accounts'&&x.value?.code===r.value.code&&!x.value?._deleted).length===1).map(r=>({code:r.value.code,name:r.value.name})).sort((a,b)=>a.code.localeCompare(b.code,'en',{numeric:true}))]));
 }
 async function readRows(db,workspace,entities){
  const q=await db.query("SELECT entity,record_id,version,value FROM sync_records WHERE workspace=$1 AND entity=ANY($2::text[]) AND value IS NOT NULL",[workspace,entities]);
@@ -54,6 +57,11 @@ function visibleRecord(auth,rows,e,r){
 export async function listMiniFinance(service,auth,section){
  permitted(auth,'view_accounting');
  if(!['cheques','employees','treasury'].includes(section))fail('MINI_FINANCE_SECTION_INVALID',422);
+ if(section==='treasury'){
+  permitted(auth,'transfer_funds');
+  const q=await service.pool.query("SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND value->>'treasuryStandaloneVersion'='1' ORDER BY value->>'date' DESC,record_id DESC",[service.workspace]);
+  return {ok:true,records:{treasuryVouchers:q.rows.filter(r=>live(r)&&auth.access.canRead('vouchers',r.value,r.record_id)).map(r=>({id:r.record_id,version:Number(r.version),...selectFields(r.value,['voucherNumber','type','date','partyName','amount','currency','status','description'])}))}};
+ }
  const entities=section==='cheques'?['cheques','branches','expenses']:section==='employees'?['employees','employeeAdvances','employeeDeductions','employeeIncentives','payrollSheets']:['branches'];
  const rows=await readRows(service.pool,service.workspace,entities);
  return {ok:true,records:Object.fromEntries(entities.map(e=>[e,rows[e].filter(r=>visibleRecord(auth,rows,e,r)).sort((a,b)=>String(b.value.date||b.value.createdAt||'').localeCompare(String(a.value.date||a.value.createdAt||''))||a.id.localeCompare(b.id)).map(r=>({id:r.id,version:r.version,...selectFields(r.value,LIST_FIELDS[e]),...(e==='employeeAdvances'?{remainingAmount:outstandingAdvance(r.value)}:{}),...(e==='payrollSheets'?{items:(r.value.items||[]).map(i=>selectFields(i,['employeeId','employeeName','employeeCode','jobTitle','department','salaryType','workDays','basicSalary','allowances','incentives','deductions','advanceAllocations','advancesDeducted','netSalary','isIncluded','notes']))}:{})}))]))};
@@ -181,8 +189,22 @@ function employeePlan(rows,auth,draftId,b,now){
  let changes;try{changes=buildEmployeeFinancialPosting(rows,op,now)}catch(e){fail(String(e.message||e));}
  return {entity,recordId:root,commandId:employeePostingCommandId(op,now),changes:changes.map(c=>({...c,expectedVersion:find(rows,c.entity,c.id)?.version||0}))};
 }
+const standaloneActions=new Set(['standaloneDeposit','standaloneWithdrawal']);
 function treasuryPlan(rows,auth,draftId,b,now){
  permitted(auth,'transfer_funds');
+ if(standaloneActions.has(b.action)){
+  const operationType=b.action==='standaloneDeposit'?'deposit':'withdrawal';
+  permitted(auth,operationType==='deposit'?'create_receipt':'create_payment');
+  const t=requireVisible(rows,auth,'treasuries',b.treasuryId);
+  const matches=rows.accounts.filter(a=>a.value.code===b.contraAccountCode);
+  if(matches.length!==1)fail('TREASURY_STANDALONE_CONTRA_INVALID');
+  requireVisible(rows,auth,'accounts',matches[0].id);
+  const r={id:'trf-'+draftId,operationType,treasuryId:t.id,contraAccountCode:str(b.contraAccountCode),amount:positive(b.amount),currencyCode:b.currency,exchangeRate:b.exchangeRate,date:date(b.date),partyName:str(b.partyName),notes:str(b.notes,400),now};
+  currency(rows,b.currency,b.exchangeRate);
+  let changes;try{changes=buildStandaloneTreasuryPosting(rows,r)}catch(e){fail(String(e.message||e));}
+  return {entity:'journalEntries',recordId:'je-'+r.id,commandId:standaloneTreasuryCommandId(r),voucherId:'vch-'+r.id,changes:changes.map(c=>({...c,expectedVersion:find(rows,c.entity,c.id)?.version||0}))};
+ }
+
  requireVisible(rows,auth,'treasuries',b.sourceTreasuryId);requireVisible(rows,auth,'treasuries',b.destTreasuryId);
  if(!['deposit','withdrawal','transfer','exchange'].includes(b.action))fail('MINI_FINANCE_TREASURY_ACTION_INVALID',422);
  const r={id:'trf-'+draftId,operationType:b.action,sourceTreasuryId:b.sourceTreasuryId,destTreasuryId:b.destTreasuryId,amount:positive(b.amount),currencyCode:b.currency,exchangeRate:b.exchangeRate,date:date(b.date),notes:str(b.notes,400),now};
@@ -209,7 +231,7 @@ export async function commitMiniFinance(service,auth,draftId,kind,body){
    if(previous.fingerprint!==hash||previous.kind!==kind)fail('MINI_FINANCE_REQUEST_REUSED');
    return previous.receipt;
   }
-  const entities=kind==='cheque'?['cheques','branches','settings']:kind==='employee'?EMPLOYEE_POSTING_ENTITIES:['treasuries','accounts','journalEntries','settings'];
+  const entities=kind==='cheque'?['cheques','branches','settings']:kind==='employee'?EMPLOYEE_POSTING_ENTITIES:['treasuries','accounts','journalEntries','settings',...(standaloneActions.has(body.action)?['vouchers']:[])];
   const rows=await readRows(client,workspace,entities),now=new Date().toISOString();
   const plan=kind==='cheque'?chequePlan(rows,auth,draftId,body):kind==='employee'?employeePlan(rows,auth,draftId,body,now):treasuryPlan(rows,auth,draftId,body,now);
   if(!plan.changes.length||plan.changes.length>80)fail('MINI_FINANCE_TOO_MANY_EFFECTS');
@@ -220,7 +242,9 @@ export async function commitMiniFinance(service,auth,draftId,kind,body){
   if(!root||(!plan.deleted&&!root.value)||(plan.deleted&&root.value!==null))fail('MINI_FINANCE_CONFIRMATION_MISSING',503);
   const record=root.value||{},number=record.serial||record.sheetNumber||record.voucherNumber||record.entryNumber||plan.number||plan.recordId;
   if(kind==='cheque'&&!record.history?.some(h=>h.id==='cact-tg-'+draftId))fail('MINI_FINANCE_CONFIRMATION_MISSING',503);
-  const receipt={ok:true,kind,draftId,commandId:plan.commandId,recordId:plan.recordId,number,status:plan.deleted?'deleted':record.status||'posted'};
+  const voucher=plan.voucherId?result.changes.find(c=>c.entity==='vouchers'&&c.id===plan.voucherId):null;
+  if(plan.voucherId&&(!voucher?.value||voucher.value.treasuryStandaloneVersion!==1))fail('MINI_FINANCE_CONFIRMATION_MISSING',503);
+  const receipt={ok:true,kind,draftId,commandId:plan.commandId,recordId:plan.recordId,number:voucher?.value.voucherNumber||number,status:plan.deleted?'deleted':record.status||'posted',version:root.version,...(voucher?{voucherId:voucher.id,voucherNumber:voucher.value.voucherNumber,voucherVersion:voucher.version}:{})};
   await client.query('INSERT INTO sync_telegram_financial_requests(workspace,request_id,telegram_user_id,app_user_id,kind,fingerprint,receipt) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)',[workspace,draftId,auth.telegramUserId,auth.user.id,kind,hash,JSON.stringify(receipt)]);
   return receipt;
  });

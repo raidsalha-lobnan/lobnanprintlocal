@@ -71,3 +71,73 @@ export function buildTreasuryTransferPosting(rows:TreasuryTransferRows,r:Treasur
  add('journalEntries',jid,{id:jid,entryNumber:'JV-'+r.id,date:r.date,createdAt:r.now,description,referenceType:'transfer',referenceId:r.id,treasuryTransferVersion:1,treasuryTransferRequest:r,...(exchange?{fxRealizedAmount:variance}:{}),lines});
  validateChanges(changes);return changes;
 }
+
+// Standalone cash-in/cash-out is not a transfer between two treasuries.
+// This single posting is shared by the desktop offline repository and Telegram.
+export const STANDALONE_TREASURY_ACCOUNTS={deposit:['3101','3102','3201','4201','4101'],withdrawal:['3102','5205','1104','5201','5202','5203']} as const;
+export type StandaloneTreasuryRequest={id:string;operationType:'deposit'|'withdrawal';treasuryId:string;contraAccountCode:string;amount:number;currencyCode:string;exchangeRate:number;date:string;partyName?:string;notes?:string;now:string};
+export const standaloneTreasuryCommandId=(r:StandaloneTreasuryRequest)=>'treasury-standalone-'+r.id;
+const standaloneTypes:Record<string,Account['type']>={'3101':'equity','3102':'equity','3201':'equity','4201':'revenue','4101':'revenue','5205':'expense','1104':'asset','5201':'expense','5202':'expense','5203':'expense'};
+// Custom non-control ledger accounts retain the desktop's flexibility; receivables,
+ // payables, other treasuries, stock and cheque control accounts require their own workflows.
+export function standaloneTreasuryContraAllowed(account:Pick<Account,'code'|'type'|'isSystem'>,operation:'deposit'|'withdrawal'){
+ const code=account.code;
+ if((STANDALONE_TREASURY_ACCOUNTS[operation] as readonly string[]).includes(code))return standaloneTypes[code]===account.type;
+ return !account.isSystem&&!Object.hasOwn(standaloneTypes,code)&&!['4198','5298'].includes(code)&&['equity','revenue','expense'].includes(account.type);
+}
+export function buildStandaloneTreasuryPosting(rows:TreasuryTransferRows,r:StandaloneTreasuryRequest):ProposedChange[]{
+ if(!/^trf-[0-9a-f-]{36}$/i.test(r.id)||!['deposit','withdrawal'].includes(r.operationType)||!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||!Number.isFinite(Date.parse(r.date))||new Date(r.date).toISOString().slice(0,10)!==r.date||!Number.isFinite(Date.parse(r.now))||r.date>r.now.slice(0,10))fail('TREASURY_STANDALONE_REQUEST_INVALID');
+ const n=money(r.amount),rate=r.exchangeRate,currency=r.currencyCode,deposit=r.operationType==='deposit';
+ if(n<=0||n>1e8||! /^[A-Z]{3}$/.test(currency)||!Number.isFinite(rate)||rate<=0||rate>1e6||currency==='ILS'&&rate!==1)fail('TREASURY_STANDALONE_AMOUNT_RATE_INVALID');
+
+ const tr=(rows.treasuries||[]).filter(x=>x.id===r.treasuryId||x.value?.accountCode===r.treasuryId);
+ if(tr.length!==1||tr[0].value.status!=='active'||tr[0].value._deleted||!canonicalTreasuryCode(tr[0].value.accountCode))fail('TREASURY_STANDALONE_TREASURY_INVALID');
+ const {id:tid,value:t}=tr[0] as {id:string;value:Treasury};
+ const cash=t.type==='cash_box';if(cash!==(t.accountCode==='CASH-1101')||cash&&tid!=='treasury-cash-main'||!supportsTreasuryCurrency(t,currency))fail('TREASURY_STANDALONE_CURRENCY_OR_TREASURY_INVALID');
+ const ac=rows.accounts||[],findAccount=(code:string,type:Account['type'])=>{
+  const found=ac.filter(x=>x.value?.code===code&&!x.value?._deleted);
+  if(found.length!==1||found[0].value.type!==type)fail('TREASURY_STANDALONE_LEDGER_INVALID_'+code);
+  money(found[0].value.balance);return found[0] as {id:string;value:Account};
+ };
+ const candidate=ac.filter(x=>x.value?.code===r.contraAccountCode&&!x.value?._deleted);
+ if(candidate.length!==1||!standaloneTreasuryContraAllowed(candidate[0].value,r.operationType))fail('TREASURY_STANDALONE_CONTRA_INVALID');
+ const gl=findAccount(ledgerAccountForTreasury(cash?'cash':'noncash'),'asset'),contra=findAccount(r.contraAccountCode,candidate[0].value.type);
+ const actual=money(round(n*rate));if(actual<=0)fail('TREASURY_STANDALONE_ZERO_BASE');
+ const balances=nativeBalances(t),old=money(Number(balances[currency]??0));
+ if(!deposit&&old<n)fail('TREASURY_STANDALONE_INSUFFICIENT_BALANCE');
+ const book=deposit?actual:verifiedCurrencyIssueMinor(t,currency,n)/100,sign=deposit?1:-1;
+ const after=money(round(old+sign*n)),baseAfter=money(round(t.balance+sign*book));balances[currency]=after;
+ const vid='vch-'+r.id,jid='je-'+r.id,txid='tx-'+r.id;
+ // Stable public number separate from the full internal UUID, with collision check.
+ const num=(deposit?'DEP-':'WTH-')+r.date.replaceAll('-','')+'-'+r.id.slice(4).replaceAll('-','').slice(0,16).toUpperCase();
+ if((rows.vouchers||[]).some(x=>x.id===vid||x.value?.voucherNumber===num)||(rows.journalEntries||[]).some(x=>x.id===jid)||(t.transactions||[]).some(x=>x.id===txid))fail('TREASURY_STANDALONE_ALREADY_POSTED');
+ const partyName=String(r.partyName||contra.value.name).trim().slice(0,200)||contra.value.name;
+ const description=(deposit?'إيداع في ':'سحب من ')+t.name+' — '+partyName+(r.notes?' — '+String(r.notes).slice(0,400):'');
+ const type=deposit?'receipt':'payment',currencySymbol=currency==='ILS'?'₪':currency;
+ const marker={treasuryStandaloneVersion:1,treasuryStandaloneRequest:r};
+ const lines=[
+  {accountCode:gl.value.code,accountName:gl.value.name,debit:deposit?book:0,credit:deposit?0:book,description,treasuryId:tid,treasuryAccountCode:t.accountCode},
+  {accountCode:contra.value.code,accountName:contra.value.name,debit:deposit?0:actual,credit:deposit?actual:0,description,treasuryId:'',treasuryAccountCode:''}
+ ];
+ const changes:ProposedChange[]=[];
+ const put=(entity:ProposedChange['entity'],id:string,value:object)=>changes.push({entity,id,value:JSON.parse(JSON.stringify(value))});
+ const gain=deposit?0:money(round(actual-book));
+ // A foreign withdrawal releases the weighted carrying value. The actual
+ // rate values the contra account, with the difference posted to FX P/L.
+ if(gain){
+  const code=gain>0?'4198':'5298',type=gain>0?'revenue':'expense',name=gain>0?'أرباح فروق العملة':'خسائر فروق العملة';
+  const found=ac.filter(x=>x.value?.code===code),id='account-fx-'+code;
+  if(found.length>1||found.length===1&&(found[0].value.type!==type||found[0].value.name!==name||found[0].value._deleted)||!found.length&&ac.some(x=>x.id===id))fail('FX_LEDGER_ACCOUNT_CONFLICT');
+  const a=found[0]||{id,value:{code,name,type,balance:0,isSystem:true}};
+  put('accounts',a.id,{...a.value,balance:money(round(a.value.balance+Math.abs(gain)))});
+  lines.push({accountCode:code,accountName:name,debit:gain<0?-gain:0,credit:gain>0?gain:0,description,treasuryId:'',treasuryAccountCode:''});
+ }
+ const tx={id:txid,treasuryId:tid,treasuryName:t.name,date:r.date,type:r.operationType,amount:n,currency,currencySymbol,exchangeRate:rate,baseCurrency:'ILS',baseAmount:sign*book,balanceAfter:baseAfter,balanceAfterCurrency:after,voucherNumber:num,partyName,description,referenceType:type,referenceId:vid,contraAccountCode:contra.value.code,contraAccountName:contra.value.name,treasuryStandaloneVersion:1};
+ put('treasuries',tid,{...t,balance:baseAfter,currencyBalances:balances,transactions:[tx,...(t.transactions||[])]});
+ put('accounts',gl.id,{...gl.value,balance:money(round(gl.value.balance+sign*book))});
+ const contraDelta=(['asset','expense'].includes(contra.value.type)?-sign:sign)*actual;
+ put('accounts',contra.id,{...contra.value,balance:money(round(contra.value.balance+contraDelta))});
+ put('vouchers',vid,{id:vid,voucherNumber:num,type,date:r.date,partyId:'treasury-party',partyName,amount:n,currency,currencySymbol,exchangeRate:rate,baseAmount:actual,cashBookAmount:book,fxRealizedAmount:gain,paymentMethod:cash?'cash':t.type==='digital_wallet'?'e_wallet':'bank_transfer',accountCode:contra.value.code,treasuryAccountCode:t.accountCode,description,relatedDocType:'treasury_standalone',relatedDocId:r.id,treasuryStandaloneVersion:1});
+ put('journalEntries',jid,{id:jid,entryNumber:'JV-'+num,date:r.date,createdAt:r.now,description,referenceType:type,referenceId:vid,...marker,lines});
+ validateChanges(changes);return changes;
+}

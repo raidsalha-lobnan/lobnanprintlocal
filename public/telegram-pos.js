@@ -213,6 +213,9 @@ async function refreshQueue(){
   const financeConfirmed=allRecords.filter(x=>x.status==='confirmed'&&['cheque','employee','treasury'].includes(x.kind));
    for(const r of financeConfirmed.slice(-10).reverse()){
     const row=document.createElement('div');row.textContent='معتمد: '+r.receipt.number+' | '+r.receipt.status;row.style.cssText='padding:4px;border-top:1px solid #dce5e8';rows.append(row);
+    const k=r.kind==='cheque'?'cheque':r.kind==='employee'&&/Payroll$/.test(r.body.action)&&r.receipt.status!=='deleted'?'payroll':r.kind==='treasury'&&r.receipt.voucherId?'treasuryVoucher':null;
+    const version=k==='treasuryVoucher'?r.receipt.voucherVersion:r.receipt.version;
+    if(k&&Number.isSafeInteger(version)&&version>0){const b=document.createElement('button');b.type='button';b.textContent='PDF';b.onclick=async()=>{if(b.disabled)return;b.disabled=true;try{const result=await api('finance/pdf',{kind:k,recordId:k==='treasuryVoucher'?r.receipt.voucherId:r.receipt.recordId,expectedVersion:version},150000);if(result?.ok!==true)throw Error('PDF_NOT_SENT');msg('تم إرسال PDF إلى المحادثة.','success');}catch(e){msg('تعذر PDF؛ إذا عُدّل المستند افتحه من السجلات الحالية. '+e.message,'error');}finally{b.disabled=false;}};row.append(b);}
    }
    const pdfEligible=allRecords.filter(x=>x.status==='confirmed'&&(['voucher','clearing'].includes(x.kind)||x.kind==='invoice'&&pdfKind(x.body.documentType)));
    const recent=new Set(pdfEligible.slice(-10).map(x=>x.id));
@@ -1526,7 +1529,8 @@ document.addEventListener('visibilitychange',()=>{
 });
 async function prepareFinanceSession(){
  const cached=await prepareSession();
- if(cached.financeCapabilities)return cached;
+ if(cached.financeCapabilities&&cached.standaloneTreasuryAccounts)return cached;
+ if(cached.financeCapabilities&&!serverConnected)return cached;
  // Existing installations may still have a pre-finance bootstrap in storage.
  // Obtain only this user's current capability directory; never bypass pairing.
  const data=await api('bootstrap',{},10000);

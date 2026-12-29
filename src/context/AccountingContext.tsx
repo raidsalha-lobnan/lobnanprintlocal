@@ -16,7 +16,7 @@ import {buildPartyOpeningPosting,partyOpeningCommandId,signedPartyOpening,type O
 import {partyProfileChanges,type PartyProfilePatch} from '../sync-next/partyOpeningPosting';
 import {nativeBalances} from '../utils/treasuryCurrencyBook';
 import {buildExpensePosting,expenseCommandId,type ExpenseOperation,type ExpenseRevisionData} from '../sync-next/expensePosting';
-import {buildTreasuryTransferPosting,treasuryTransferCommandId,type TreasuryTransferRequest} from '../sync-next/treasuryTransferPosting';
+import {buildTreasuryTransferPosting,treasuryTransferCommandId,type TreasuryTransferRequest,buildStandaloneTreasuryPosting,standaloneTreasuryCommandId,type StandaloneTreasuryRequest} from '../sync-next/treasuryTransferPosting';
 import {buildEmployeeFinancialPosting,EMPLOYEE_POSTING_ENTITIES,employeePostingCommandId,type EmployeeOperation} from '../sync-next/employeeFinancialPosting';
 import {flexibleRecovery} from '../utils/employeeAdvanceRecovery';
 import type {AdvanceRecoveryPlan} from '../types';
@@ -201,7 +201,7 @@ interface AccountingContextType {
     depositorName?: string;
     notes?: string;
     date?: string;
-  }) => { success: boolean; message?: string; voucherNumber?: string; entryNumber?: string; voucher?: PaymentVoucher };
+  }) => Promise<{ success: boolean; message?: string; voucherNumber?: string; entryNumber?: string; voucher?: PaymentVoucher }>;
   withdrawFromTreasury: (params: {
     treasuryId: string;
     amount: number;
@@ -212,7 +212,7 @@ interface AccountingContextType {
     notes?: string;
     date?: string;
     allowNegativeBalance?: boolean;
-  }) => { success: boolean; message?: string; voucherNumber?: string; entryNumber?: string; voucher?: PaymentVoucher };
+  }) => Promise<{ success: boolean; message?: string; voucherNumber?: string; entryNumber?: string; voucher?: PaymentVoucher }>;
   executeTreasuryOperation: (params: {
     operationType: 'deposit' | 'withdrawal' | 'transfer' | 'exchange';
     sourceTreasuryId: string;
@@ -4176,362 +4176,30 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
   };
 
-  const depositIntoTreasury = (params: {
-    treasuryId: string;
-    amount: number;
-    currencyCode?: string;
-    exchangeRate?: number;
-    contraAccountCode?: string;
-    depositorName?: string;
-    notes?: string;
-    date?: string;
-  }): { success: boolean; message?: string; voucherNumber?: string; entryNumber?: string; voucher?: PaymentVoucher } => {
-    const { treasuryId, amount, currencyCode, exchangeRate, contraAccountCode, depositorName, notes, date } = params;
-
-    if (amount <= 0) {
-      return { success: false, message: 'مبلغ الإيداع يجب أن يكون أكبر من الصفر' };
-    }
-
-    const target = treasuries.find(t => t.id === treasuryId || t.accountCode === treasuryId);
-    if (!target) {
-      return { success: false, message: 'الخزنة أو الصندوق المحدد غير موجود' };
-    }
-
-    const curr = currencyCode || 'ILS';
-    const currInfo = currencies.find(c => c.code === curr);
-    const rate = exchangeRate !== undefined ? exchangeRate : (curr === 'ILS' ? 1.0 : (currInfo?.rateAgainstBase || 1.0));
-    const symbol = curr === 'ILS' ? '₪' : (currInfo?.symbol || curr);
-    const baseEquivalent = Number((amount * rate).toFixed(2));
-    const txDate = date || new Date().toISOString().split('T')[0];
-
-    const voucherNumber = `DEP-${Date.now().toString().slice(-6)}`;
-    const entryNumber = `JV-DEP-${Date.now().toString().slice(-6)}`;
-
-    // Contra Account (default: 3101 Paid-in Capital / Owner Equity, or 3102 Owner Account, or 4201 Other Revenues)
-    const contraCode = contraAccountCode || '3101';
-    const contraAcc = accounts.find(a => a.code === contraCode);
-    const contraName = contraAcc?.name || 'رأس المال / تمويل المالك';
-
-    const opTitle = `إيداع نقدي (${amount.toLocaleString()} ${symbol}) في (${target.name})`;
-    const fullDesc = `إيداع نقدي في ${target.name} من ${depositorName || contraName}${notes ? ` - ${notes}` : ''}`;
-
-    // 1. Post double-entry Journal Entry:
-    // Debit: Treasury Account (Asset +)
-    // Credit: Contra Account (Equity or Revenue +)
-    const newJournal: JournalEntry = {
-      id: 'entry-dep-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
-      entryNumber,
-      date: txDate,
-      description: `${opTitle}${notes ? ` [${notes}]` : ''}`,
-      referenceType: 'receipt',
-      referenceId: voucherNumber,
-      lines: [
-        {
-          accountCode: target.accountCode,
-          accountName: target.name,
-          debit: baseEquivalent,
-          credit: 0,
-          description: `إيداع نقدي وارد في ${target.name} (${amount.toLocaleString()} ${symbol})`
-        },
-        {
-          accountCode: contraCode,
-          accountName: contraName,
-          debit: 0,
-          credit: baseEquivalent,
-          description: `مقابل إيداع نقدي في ${target.name} (${amount.toLocaleString()} ${symbol})`
-        }
-      ],
-      createdAt: new Date().toISOString()
-    };
-    setJournalEntries(prev => [newJournal, ...prev]);
-
-    // 2. Update Accounts in Chart of Accounts
-    setAccounts(prev =>
-      prev.map(acc => {
-        if (acc.code === target.accountCode) {
-          // Asset: increases by debit
-          return { ...acc, balance: Number((acc.balance + baseEquivalent).toFixed(2)) };
-        }
-        if (acc.code === contraCode) {
-          // If equity/revenue/liability: increases by credit. If asset/expense: decreases by credit
-          const delta = (acc.type === 'asset' || acc.type === 'expense') ? -baseEquivalent : baseEquivalent;
-          return { ...acc, balance: Number((acc.balance + delta).toFixed(2)) };
-        }
-        return acc;
-      })
-    );
-
-    // 3. Update Treasury Balance & Currency Balances & Add TreasuryTransaction
-    const txId = 'tx-dep-' + Date.now();
-    setTreasuries(prev =>
-      prev.map(t => {
-        if (t.id === target.id) {
-          const currentBalances = nativeBalances(t);
-          if (currentBalances[curr] === undefined) {
-            currentBalances[curr] = 0;
-          }
-          const prevBal = currentBalances[curr];
-          const newCurrBal = Number((prevBal + amount).toFixed(2));
-          currentBalances[curr] = newCurrBal;
-
-          const totalEstimatedBase = Number((t.balance + (baseEquivalent)).toFixed(2));
-
-          const tx: TreasuryTransaction = {
-            id: txId,
-            treasuryId: t.id,
-            treasuryName: t.name,
-            date: txDate,
-            type: 'deposit',
-            amount,
-            actualAmount: amount,
-            currency: curr,
-            actualCurrency: curr,
-            currencySymbol: symbol,
-            exchangeRate: rate,
-            baseCurrency: 'ILS',
-            baseAmount: baseEquivalent,
-            balanceAfter: totalEstimatedBase,
-            balanceAfterCurrency: newCurrBal,
-            voucherNumber,
-            partyName: depositorName || contraName,
-            description: fullDesc,
-            referenceType: 'receipt',
-            referenceId: voucherNumber,
-            contraAccountCode: contraCode,
-            contraAccountName: contraName
-          };
-
-          return {
-            ...t,
-            balance: totalEstimatedBase,
-            currencyBalances: currentBalances,
-            transactions: [tx, ...(t.transactions || [])]
-          };
-        }
-        return t;
-      })
-    );
-
-    // 4. Create official PaymentVoucher (سند قبض)
-    const newVoucher: PaymentVoucher = {
-      id: 'vch-dep-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
-      voucherNumber,
-      type: 'receipt',
-      date: txDate,
-      partyId: 'treasury-party',
-      partyName: depositorName || contraName,
-      amount,
-      paymentMethod: target.type === 'bank_account' || target.type === 'bank_app' ? 'bank_transfer' : 'cash',
-      accountCode: contraCode,
-      treasuryAccountCode: target.accountCode,
-      description: fullDesc,
-      currency: curr,
-      currencySymbol: symbol,
-      exchangeRate: rate,
-      baseAmount: baseEquivalent
-    };
-    setVouchers(prev => {
-      const next = [newVoucher, ...prev];
-      broadcastEntityChange('vouchers', next);
-      pushToServerSync('vouchers', newVoucher);
-      return next;
-    });
-    persistLocalRecord(localRecordRef( 'vouchers', newVoucher.id), sanitizeLocalAccountingRecord(newVoucher)).catch(() => {});
-
-    return {
-      success: true,
-      message: `تم إيداع مبلغ (${amount.toLocaleString()} ${symbol}) في (${target.name}) بنجاح، وقيدت المحاسبة برقم ${entryNumber}، وسند القبض برقم ${voucherNumber}.`,
-      voucherNumber,
-      entryNumber,
-      voucher: newVoucher
-    };
+  const postStandaloneTreasury=async(operationType:'deposit'|'withdrawal',params:{
+    treasuryId:string;amount:number;currencyCode?:string;exchangeRate?:number;contraAccountCode?:string;
+    partyName?:string;notes?:string;date?:string;
+  }):ReturnType<AccountingContextType['depositIntoTreasury']>=>{
+    if(!hasPermission('view_accounting')||!hasPermission('transfer_funds')||!hasPermission('add')||!hasPermission('edit')||!hasPermission(operationType==='deposit'?'create_receipt':'create_payment'))return {success:false,message:'TREASURY_STANDALONE_PERMISSION_DENIED'};
+    if(treasuryTransferInFlight.current)return {success:false,message:'TREASURY_TRANSFER_IN_PROGRESS'};
+    treasuryTransferInFlight.current=true;
+    try{
+      const repo=unifiedRepoRef.current;if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
+      const rows=await repo.getLocalDb().listVisibleGrouped(['treasuries','accounts','vouchers','journalEntries']);
+      const now=new Date().toISOString(),currencyCode=params.currencyCode||'ILS';
+      const rate=params.exchangeRate??(currencyCode==='ILS'?1:currencies.find(c=>c.code===currencyCode)?.rateAgainstBase);
+      if(!rate||currencyCode!=='ILS'&&!currencies.some(c=>c.code===currencyCode&&c.isActive!==false))throw Error('TREASURY_STANDALONE_CURRENCY_INVALID');
+      const request:StandaloneTreasuryRequest={id:'trf-'+crypto.randomUUID(),operationType,treasuryId:params.treasuryId,contraAccountCode:params.contraAccountCode||(operationType==='deposit'?'3101':'3102'),amount:params.amount,currencyCode,exchangeRate:rate,date:params.date||now.slice(0,10),now,partyName:params.partyName||'',notes:params.notes||''};
+      const changes=buildStandaloneTreasuryPosting(rows,request);
+      const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
+      await queueCanonicalChanges(changes,standaloneTreasuryCommandId(request),undefined,expected);
+      const voucher=changes.find(c=>c.entity==='vouchers')?.value as unknown as PaymentVoucher;
+      const entry=changes.find(c=>c.entity==='journalEntries')?.value as unknown as JournalEntry;
+      return {success:true,message:'تم حفظ السند والقيد وحركة الخزينة محليًا معًا؛ ينتظر تأكيد PostgreSQL.',voucherNumber:voucher.voucherNumber,entryNumber:entry.entryNumber,voucher};
+    }catch(e){return {success:false,message:e instanceof Error?e.message:String(e)}}finally{treasuryTransferInFlight.current=false;}
   };
-
-  const withdrawFromTreasury = (params: {
-    treasuryId: string;
-    amount: number;
-    currencyCode?: string;
-    exchangeRate?: number;
-    contraAccountCode?: string;
-    recipientName?: string;
-    notes?: string;
-    date?: string;
-    allowNegativeBalance?: boolean;
-  }): { success: boolean; message?: string; voucherNumber?: string; entryNumber?: string; voucher?: PaymentVoucher } => {
-    const { treasuryId, amount, currencyCode, exchangeRate, contraAccountCode, recipientName, notes, date, allowNegativeBalance } = params;
-
-    if (amount <= 0) {
-      return { success: false, message: 'مبلغ السحب يجب أن يكون أكبر من الصفر' };
-    }
-
-    const target = treasuries.find(t => t.id === treasuryId || t.accountCode === treasuryId);
-    if (!target) {
-      return { success: false, message: 'الخزنة أو الصندوق المحدد غير موجود' };
-    }
-
-    const curr = currencyCode || 'ILS';
-    const currInfo = currencies.find(c => c.code === curr);
-    const rate = exchangeRate !== undefined ? exchangeRate : (curr === 'ILS' ? 1.0 : (currInfo?.rateAgainstBase || 1.0));
-    const symbol = curr === 'ILS' ? '₪' : (currInfo?.symbol || curr);
-    const baseEquivalent = Number((amount * rate).toFixed(2));
-    const txDate = date || new Date().toISOString().split('T')[0];
-
-    // Check available balance in the specified currency
-    const currentBalances = nativeBalances(target);
-    const currBal = currentBalances[curr] ?? 0;
-    if (!allowNegativeBalance && currBal < amount) {
-      return {
-        success: false,
-        message: `الرصيد المتوفر في (${target.name}) بعملة (${curr}) هو (${currBal.toLocaleString()} ${symbol})، ولا يكفي لسحب (${amount.toLocaleString()} ${symbol}).`
-      };
-    }
-
-    const voucherNumber = `WTH-${Date.now().toString().slice(-6)}`;
-    const entryNumber = `JV-WTH-${Date.now().toString().slice(-6)}`;
-
-    // Contra Account (default: 3102 Owner Drawings or 5205 General Expenses)
-    const contraCode = contraAccountCode || '3102';
-    const contraAcc = accounts.find(a => a.code === contraCode);
-    const contraName = contraAcc?.name || 'مسحوبات المالك / جاري الشركاء';
-
-    const opTitle = `سحب نقدي (${amount.toLocaleString()} ${symbol}) من (${target.name})`;
-    const fullDesc = `سحب نقدي من ${target.name} لصالح ${recipientName || contraName}${notes ? ` - ${notes}` : ''}`;
-
-    // 1. Post double-entry Journal Entry:
-    // Debit: Contra Account (Expense or Equity Drawings +)
-    // Credit: Treasury Account (Asset -)
-    const newJournal: JournalEntry = {
-      id: 'entry-wth-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
-      entryNumber,
-      date: txDate,
-      description: `${opTitle}${notes ? ` [${notes}]` : ''}`,
-      referenceType: 'payment',
-      referenceId: voucherNumber,
-      lines: [
-        {
-          accountCode: contraCode,
-          accountName: contraName,
-          debit: baseEquivalent,
-          credit: 0,
-          description: `سحب نقدي من ${target.name} (${amount.toLocaleString()} ${symbol})`
-        },
-        {
-          accountCode: target.accountCode,
-          accountName: target.name,
-          debit: 0,
-          credit: baseEquivalent,
-          description: `سحب نقدي صادر من ${target.name} (${amount.toLocaleString()} ${symbol})`
-        }
-      ],
-      createdAt: new Date().toISOString()
-    };
-    setJournalEntries(prev => [newJournal, ...prev]);
-    persistLocalRecord(localRecordRef( 'journals', newJournal.id), sanitizeLocalAccountingRecord(newJournal)).catch(() => {});
-
-    // 2. Update Accounts in Chart of Accounts
-    setAccounts(prev =>
-      prev.map(acc => {
-        if (acc.code === target.accountCode) {
-          // Asset: decreases by credit
-          return { ...acc, balance: Number((acc.balance - baseEquivalent).toFixed(2)) };
-        }
-        if (acc.code === contraCode) {
-          // If asset/expense: increases by debit (+baseEquivalent).
-          // If equity/liability/revenue: decreases by debit (-baseEquivalent).
-          const delta = (acc.type === 'asset' || acc.type === 'expense') ? baseEquivalent : -baseEquivalent;
-          return { ...acc, balance: Number((acc.balance + delta).toFixed(2)) };
-        }
-        return acc;
-      })
-    );
-
-    // 3. Update Treasury Balance & Currency Balances & Add TreasuryTransaction
-    const txId = 'tx-wth-' + Date.now();
-    setTreasuries(prev =>
-      prev.map(t => {
-        if (t.id === target.id) {
-          const curBal = nativeBalances(t);
-          if (curBal[curr] === undefined) {
-            curBal[curr] = 0;
-          }
-          const prevBal = curBal[curr];
-          const newCurrBal = Number((prevBal - amount).toFixed(2));
-          curBal[curr] = newCurrBal;
-
-          const totalEstimatedBase = Number((t.balance + (-baseEquivalent)).toFixed(2));
-
-          const tx: TreasuryTransaction = {
-            id: txId,
-            treasuryId: t.id,
-            treasuryName: t.name,
-            date: txDate,
-            type: 'withdrawal',
-            amount,
-            actualAmount: amount,
-            currency: curr,
-            actualCurrency: curr,
-            currencySymbol: symbol,
-            exchangeRate: rate,
-            baseCurrency: 'ILS',
-            baseAmount: -baseEquivalent,
-            balanceAfter: totalEstimatedBase,
-            balanceAfterCurrency: newCurrBal,
-            voucherNumber,
-            partyName: recipientName || contraName,
-            description: fullDesc,
-            referenceType: 'payment',
-            referenceId: voucherNumber,
-            contraAccountCode: contraCode,
-            contraAccountName: contraName
-          };
-
-          const updatedT = {
-            ...t,
-            balance: totalEstimatedBase,
-            currencyBalances: curBal,
-            transactions: [tx, ...(t.transactions || [])]
-          };
-          persistLocalRecord(localRecordRef( 'treasuries', t.id), sanitizeLocalAccountingRecord(updatedT)).catch(() => {});
-          return updatedT;
-        }
-        return t;
-      })
-    );
-
-    // 4. Create official PaymentVoucher (سند صرف)
-    const newVoucher: PaymentVoucher = {
-      id: 'vch-wth-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
-      voucherNumber,
-      type: 'payment',
-      date: txDate,
-      partyId: 'treasury-party',
-      partyName: recipientName || contraName,
-      amount,
-      paymentMethod: target.type === 'bank_account' || target.type === 'bank_app' ? 'bank_transfer' : 'cash',
-      accountCode: contraCode,
-      treasuryAccountCode: target.accountCode,
-      description: fullDesc,
-      currency: curr,
-      currencySymbol: symbol,
-      exchangeRate: rate,
-      baseAmount: baseEquivalent
-    };
-    setVouchers(prev => {
-      const next = [newVoucher, ...prev];
-      broadcastEntityChange('vouchers', next);
-      pushToServerSync('vouchers', newVoucher);
-      return next;
-    });
-    persistLocalRecord(localRecordRef( 'vouchers', newVoucher.id), sanitizeLocalAccountingRecord(newVoucher)).catch(() => {});
-
-    return {
-      success: true,
-      message: `تم سحب مبلغ (${amount.toLocaleString()} ${symbol}) من (${target.name}) بنجاح، وقيدت المحاسبة برقم ${entryNumber}، وسند الصرف برقم ${voucherNumber}.`,
-      voucherNumber,
-      entryNumber,
-      voucher: newVoucher
-    };
-  };
+  const depositIntoTreasury:AccountingContextType['depositIntoTreasury']=params=>postStandaloneTreasury('deposit',{...params,partyName:params.depositorName});
+  const withdrawFromTreasury:AccountingContextType['withdrawFromTreasury']=params=>postStandaloneTreasury('withdrawal',{...params,partyName:params.recipientName});
 
   // ==========================================
   // DEBT CLEARING OPERATIONS (المقاصة بين عميل ومورد)

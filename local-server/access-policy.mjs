@@ -322,6 +322,10 @@ export async function authorizeCommand(pool,workspace,access,command,options={})
     if(change.entity==='inventory'&&!atomicSale&&change.value?.productionCostVersions!==undefined&&!access.admin&&!sameProductionEvidence(change.value.productionCostVersions,previous?.productionCostVersions||[]))throw denied('PRODUCTION_CATALOG_ADMIN_REQUIRED');
     if(command.id?.startsWith('financial-opening-')&&!access.admin)throw denied('FINANCIAL_OPENING_ADMIN_REQUIRED');
     if(command.id?.startsWith('party-opening-')&&!access.admin)throw denied('PARTY_OPENING_ADMIN_REQUIRED');
+    if(command.id?.startsWith('treasury-standalone-')){
+     const request=command.changes.find(c=>c.entity==='journalEntries'&&c.value?.treasuryStandaloneVersion===1)?.value?.treasuryStandaloneRequest;
+     if(!request||!access.can('view_accounting')||!access.can('transfer_funds')||!access.can(request.operationType==='deposit'?'create_receipt':'create_payment'))throw denied('TREASURY_STANDALONE_PERMISSION_DENIED');
+    }
     if(command.id?.startsWith('treasury-transfer-')&&!access.can('transfer_funds'))throw denied('TREASURY_TRANSFER_PERMISSION_DENIED');
     if(!access.canChange(change.entity,change.value,previous)&&
        !authorizedAtomicOpeningStock(access,command,change,previous)&&

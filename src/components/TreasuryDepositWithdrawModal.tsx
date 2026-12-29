@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import {standaloneTreasuryContraAllowed} from '../sync-next/treasuryTransferPosting';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { DateInput } from '../components/common/DateInput';
 import { useAccounting } from '../context/AccountingContext';
 import { posSound } from '../utils/audio';
@@ -56,6 +57,8 @@ export const TreasuryDepositWithdrawModal: React.FC<TreasuryDepositWithdrawModal
   const [notes, setNotes] = useState<string>('');
 
   // Results / State
+  const savingRef=useRef(false);
+  const [saving,setSaving]=useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [completedVoucher, setCompletedVoucher] = useState<PaymentVoucher | null>(null);
   const [completedMessage, setCompletedMessage] = useState<string | null>(null);
@@ -79,7 +82,7 @@ export const TreasuryDepositWithdrawModal: React.FC<TreasuryDepositWithdrawModal
       setCompletedMessage(null);
       setCompletedEntryNumber(null);
     }
-  }, [isOpen, initialMode, initialTreasuryId, treasuries]);
+  }, [isOpen, initialMode, initialTreasuryId]);
 
   // When mode changes manually
   const handleModeChange = (newMode: 'deposit' | 'withdrawal') => {
@@ -130,8 +133,9 @@ export const TreasuryDepositWithdrawModal: React.FC<TreasuryDepositWithdrawModal
   }, [accounts, contraAccountCode]);
 
   // Handle Form Submit
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if(savingRef.current)return;
     setErrorMessage(null);
 
     if (!treasuryId) {
@@ -144,6 +148,8 @@ export const TreasuryDepositWithdrawModal: React.FC<TreasuryDepositWithdrawModal
       return;
     }
 
+    savingRef.current=true;setSaving(true);
+    try {
     if (mode === 'withdrawal') {
       if (isOverdraft) {
         setErrorMessage(
@@ -152,7 +158,7 @@ export const TreasuryDepositWithdrawModal: React.FC<TreasuryDepositWithdrawModal
         return;
       }
 
-      const res = withdrawFromTreasury({
+      const res = await withdrawFromTreasury({
         treasuryId,
         amount: numAmount,
         currencyCode,
@@ -174,7 +180,7 @@ export const TreasuryDepositWithdrawModal: React.FC<TreasuryDepositWithdrawModal
       }
     } else {
       // Deposit
-      const res = depositIntoTreasury({
+      const res = await depositIntoTreasury({
         treasuryId,
         amount: numAmount,
         currencyCode,
@@ -195,6 +201,7 @@ export const TreasuryDepositWithdrawModal: React.FC<TreasuryDepositWithdrawModal
         setErrorMessage(res.message || 'حدث خطأ أثناء تنفيذ الإيداع.');
       }
     }
+    } catch(error){setErrorMessage(String(error));} finally {savingRef.current=false;setSaving(false);}
   };
 
   const handlePrintVoucher = () => {
@@ -253,7 +260,7 @@ export const TreasuryDepositWithdrawModal: React.FC<TreasuryDepositWithdrawModal
           </div>
 
           <button
-            onClick={onClose}
+            onClick={()=>{if(!savingRef.current)onClose();}}
             className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors cursor-pointer"
             title="إغلاق النافذة"
           >
@@ -368,7 +375,7 @@ export const TreasuryDepositWithdrawModal: React.FC<TreasuryDepositWithdrawModal
 
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={()=>{if(!savingRef.current)onClose();}}
                   className="w-full sm:w-auto px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl font-bold transition-colors cursor-pointer"
                 >
                   إغلاق
@@ -548,9 +555,9 @@ export const TreasuryDepositWithdrawModal: React.FC<TreasuryDepositWithdrawModal
                         </optgroup>
                       </>
                     )}
-                    <optgroup label="كافة الحسابات الأخرى بدليل الحسابات">
+                    <optgroup label="حسابات الإيرادات والمصروفات وحقوق الملكية الأخرى">
                       {accounts
-                        .filter(a => !['3101', '3102', '3201', '4201', '4101', '5205', '1104', '5201', '5202', '5203'].includes(a.code))
+                        .filter(a => standaloneTreasuryContraAllowed(a,mode==='deposit'?'deposit':'withdrawal') && !['3101', '3102', '3201', '4201', '4101', '5205', '1104', '5201', '5202', '5203'].includes(a.code))
                         .map(a => (
                           <option key={a.code} value={a.code}>
                             {a.code} - {a.name}
@@ -661,7 +668,7 @@ export const TreasuryDepositWithdrawModal: React.FC<TreasuryDepositWithdrawModal
               <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={()=>{if(!savingRef.current)onClose();}}
                   className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold transition-colors cursor-pointer"
                 >
                   إلغاء
@@ -670,7 +677,7 @@ export const TreasuryDepositWithdrawModal: React.FC<TreasuryDepositWithdrawModal
                 <button
                   type="submit"
                   id="btn-confirm-treasury-op"
-                  disabled={isOverdraft}
+                  disabled={isOverdraft||saving}
                   className={`px-5 py-2 text-white rounded-xl font-bold flex items-center gap-1.5 shadow-sm transition-all cursor-pointer ${
                     isOverdraft
                       ? 'bg-slate-300 cursor-not-allowed opacity-60'

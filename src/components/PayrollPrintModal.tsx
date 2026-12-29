@@ -11,6 +11,7 @@ export const PayrollPrintModal: React.FC = () => {
   if (!selectedPayrollSheetForPrint) return null;
 
   const sheet = selectedPayrollSheetForPrint;
+  const statusLabel = sheet.status === 'approved' ? 'معتمد ومصروف' : sheet.status === 'reversed' ? 'معكوس — غير قابل للصرف' : 'مسودة غير معتمدة';
 
   const handlePrint = () => {
     window.print();
@@ -28,7 +29,7 @@ export const PayrollPrintModal: React.FC = () => {
             <span className={`text-[11px] px-2 py-0.5 rounded-full font-bold ${
               sheet.status === 'approved' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
             }`}>
-              {sheet.status === 'approved' ? 'معتمد ومصروف' : 'مسودة قيد المراجعة'}
+              {statusLabel}
             </span>
           </div>
 
@@ -60,7 +61,7 @@ export const PayrollPrintModal: React.FC = () => {
             subtitle="Monthly Payroll & Wages Statement"
             docNumber={sheet.sheetNumber}
             docDate={sheet.createdAt}
-            badge="مسير رواتب رسمي"
+            badge={statusLabel}
             extraMeta={
               sheet.disbursedAt ? (
                 <div className="text-emerald-700 font-bold">
@@ -87,12 +88,12 @@ export const PayrollPrintModal: React.FC = () => {
             </div>
             <div>
               <span className="text-slate-500 block">رقم سند الصرف المحاسبي:</span>
-              <span className="font-mono font-bold text-slate-900">{sheet.voucherNumber || 'قيد المسودة'}</span>
+              <span className="font-mono font-bold text-slate-900">{sheet.voucherNumber || 'قيد المسودة'}{sheet.reversalVoucherNumber ? ' / عكس: '+sheet.reversalVoucherNumber : ''}</span>
             </div>
           </div>
 
           {/* Employee Breakdown Table */}
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto print:overflow-visible">
             <table className="w-full text-xs text-right border-collapse border border-slate-300">
               <thead>
                 <tr className="bg-slate-100 text-slate-800 border-b border-slate-300 font-bold">
@@ -110,10 +111,10 @@ export const PayrollPrintModal: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {sheet.items.map((item, idx) => {
+                {sheet.items.filter(item => item.isIncluded !== false).map((item, idx) => {
                   const salaryLabel = item.salaryType === 'monthly' ? 'شهري' : item.salaryType === 'weekly' ? 'أسبوعي' : 'يومي';
                   return (
-                    <tr key={item.id} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}>
+                    <tr key={item.id} className={(idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/60') + ' print:break-inside-avoid'}>
                       <td className="p-2 border border-slate-300 text-center text-slate-500 font-mono">{idx + 1}</td>
                       <td className="p-2 border border-slate-300 font-bold text-slate-900">{item.employeeName}</td>
                       <td className="p-2 border border-slate-300 text-slate-600">{item.jobTitle}</td>
@@ -130,7 +131,7 @@ export const PayrollPrintModal: React.FC = () => {
                         {item.advancesDeducted > 0 ? `-${item.advancesDeducted.toLocaleString()}` : '0'}
                       </td>
                       <td className="p-2 border border-slate-300 text-center font-mono font-black text-slate-900 bg-slate-100 text-sm">
-                        {item.netSalary.toLocaleString()} ر.س
+                        {item.netSalary.toLocaleString()} ₪
                       </td>
                       <td className="p-2 border border-slate-300 text-center">
                         <div className="h-6 border-b border-dotted border-slate-400"></div>
@@ -139,7 +140,7 @@ export const PayrollPrintModal: React.FC = () => {
                   );
                 })}
               </tbody>
-              <tfoot>
+              <tfoot className="print:table-row-group">
                 <tr className="bg-slate-200 text-slate-900 font-black border-t-2 border-slate-400 text-xs">
                   <td colSpan={4} className="p-2.5 border border-slate-300 text-center">
                     المجموع الكلي ({sheet.employeesCount} موظف)
@@ -150,7 +151,7 @@ export const PayrollPrintModal: React.FC = () => {
                   <td className="p-2.5 border border-slate-300 text-center font-mono text-rose-700">-{sheet.totalDeductions.toLocaleString()}</td>
                   <td className="p-2.5 border border-slate-300 text-center font-mono text-amber-800">-{sheet.totalAdvances.toLocaleString()}</td>
                   <td className="p-2.5 border border-slate-300 text-center font-mono text-base font-black text-blue-900 bg-blue-100">
-                    {sheet.totalNet.toLocaleString()} ر.س
+                    {sheet.totalNet.toLocaleString()} ₪
                   </td>
                   <td className="p-2.5 border border-slate-300"></td>
                 </tr>
