@@ -68,7 +68,12 @@ export async function saveTaxPrintRecord(record:TaxPrintRecord,expectedUpdatedAt
   }catch(error){try{tx.abort();}catch{}await finished.catch(()=>{});throw error;}
  }finally{db.close();}
 }
-export type TaxPrintSummary=Omit<TaxPrintRecord,'renderedPng'|'stampData'|'data'>&{customer:string;date:string;currency?:TaxPrintCurrency};
+// Payment follow-up belongs exclusively to the archive summary; not TaxPrintData/Record.
+export type TaxPaymentStatus='paid'|'unpaid';
+export type TaxPaymentMethod='cash'|'bank'|'cheque'|'wallet'|'other'|'';
+export type TaxPaymentDraft={status:TaxPaymentStatus;date:string;method:TaxPaymentMethod;place:string;reference:string;notes:string};
+export type TaxPaymentTracking=TaxPaymentDraft&{revision:number;updatedAt:string;updatedBy:string};
+export type TaxPrintSummary=Omit<TaxPrintRecord,'renderedPng'|'stampData'|'data'>&{customer:string;date:string;currency?:TaxPrintCurrency;payment?:TaxPaymentTracking|null};
 export async function listTaxPrintRecords():Promise<TaxPrintSummary[]>{
  const db=await openTaxArchive();try{
   const tx=db.transaction(STORE,'readonly'),finished=done(tx),out:TaxPrintSummary[]=[];

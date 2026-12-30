@@ -3,10 +3,10 @@ import type {AuditLocalRow,AuditRef} from '../sync-next/documentAudit';
 import {authHeaders,getCurrentSessionActorId,getCurrentSessionToken,publicSyncApiUrl} from './secureAuth';
 import {fetchWithSyncDeadline} from '../sync-next/requestDeadline';
 import {durableWriteTransaction} from '../sync-next/durableWriteTransaction';
-import {openTaxArchive,req,done,cacheSharedTaxRecord,listTaxPrintRecords,readTaxPrintRecord,type TaxPrintRecord,type TaxPrintSummary} from './taxPrintArchive';
+import {openTaxArchive,req,done,cacheSharedTaxRecord,listTaxPrintRecords,readTaxPrintRecord,type TaxPrintRecord,type TaxPrintSummary,type TaxPaymentDraft,type TaxPaymentTracking} from './taxPrintArchive';
 type WireRecord=Omit<TaxPrintRecord,'renderedPng'|'shared'>&{renderedPng:string};
 export type TaxPending={requestId:string;actor:string;record:TaxPrintRecord;expectedUpdatedAt?:string;action:'save'|'pdf'|'pdf-original'|'print';status:'pending'|'done'|'conflict';error?:string;next?:string};
-type TaxSnapshot={records:TaxPrintSummary[];next:string;dataOnlyVersion?:'tax-v1'};
+type TaxSnapshot={records:TaxPrintSummary[];next:string;dataOnlyVersion?:'tax-v1';paymentTrackingVersion?:1};
 const accessFailure=(e:unknown)=>/^(TAX_LOGIN_REQUIRED|LOGIN_REQUIRED|UNAUTHORIZED|TAX_ARCHIVE_PERMISSION_DENIED|TAX_HTTP_401|TAX_HTTP_403|SESSION_LOGIN_REQUIRED|TAX_ACTOR_CHANGED)$/.test((e as Error)?.message);
 export function resolveTaxDraftSerial(current:string,next:string,sharedCount:number,online:boolean):string{
  if(next)return next;
@@ -16,12 +16,44 @@ export function resolveTaxDraftSerial(current:string,next:string,sharedCount:num
 const key=(actor:string)=>'pending:'+actor;
 const state='sharedState';
 async function get<T>(k:string):Promise<T|undefined>{const db=await openTaxArchive();try{return await req(db.transaction(state,'readonly').objectStore(state).get(k));}finally{db.close();}}
-async function write(k:string,value:unknown){const db=await openTaxArchive();try{const tx=durableWriteTransaction(db,state),finished=done(tx);tx.objectStore(state).put(value,k);await finished;}finally{db.close();}}
-async function api<T>(suffix='',body?:unknown):Promise<T>{
+// A stale archive refresh or an invoice edit must not erase a newer payment
+// tracking revision from the authenticated actor's cached archive summary.
+export function retainNewerTaxPayments(records:TaxPrintSummary[],previous:TaxPrintSummary[]){
+ const prior=new Map(previous.map(row=>[row.id,row]));
+ return records.map(row=>{
+  const payment=prior.get(row.id)?.payment;
+  return payment&&(payment.revision>(row.payment?.revision??0))?{...row,payment}:row;
+ });
+}
+async function updateSnapshot(actor:string,update:(prior:TaxSnapshot|undefined)=>TaxSnapshot|undefined){
+ const db=await openTaxArchive();
+ try{
+  const tx=durableWriteTransaction(db,state),finished=done(tx),store=tx.objectStore(state),k='snapshot:'+actor;
+  try{
+   const prior=await req(store.get(k)) as TaxSnapshot|undefined;
+   const value=update(prior);
+   if(value){value.records=retainNewerTaxPayments(value.records,prior?.records??[]);store.put(value,k);}
+   await finished;return value;
+  }catch(e){try{tx.abort();}catch{}await finished.catch(()=>{});throw e;}
+ }finally{db.close();}
+}
+async function api<T>(suffix='',body?:unknown,deadline=body?60000:15000):Promise<T>{
  const token=getCurrentSessionToken();if(!token)throw Error('TAX_LOGIN_REQUIRED');
- const base=publicSyncApiUrl(),response=await fetchWithSyncDeadline(base+'/api/v1/tax-print-archive'+suffix,{method:body?'POST':'GET',cache:'no-store',headers:{...authHeaders(base,token),Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})},body?60000:15000);
+ const base=publicSyncApiUrl(),response=await fetchWithSyncDeadline(base+'/api/v1/tax-print-archive'+suffix,{method:body?'POST':'GET',cache:'no-store',headers:{...authHeaders(base,token),Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})},deadline);
  if(!response.ok){const error=await response.json().catch(()=>null);throw Error(error?.code||'TAX_HTTP_'+response.status);}
  return await response.json() as T;
+}
+/** Update only confirmed administrative metadata. No invoice or financial outbox
+ * writes. Read-only offline; an uncertain response is safe to retry with the same ID. */
+export async function saveTaxPayment(id:string,payment:TaxPaymentDraft,expectedRevision:number,requestId:string):Promise<TaxPaymentTracking>{
+ const actor=getCurrentSessionActorId();if(!actor)throw Error('TAX_LOGIN_REQUIRED');
+ const reply=await api<{id:string;payment:TaxPaymentTracking}>('?payment=1',{id,payment,expectedRevision,requestId},15000);
+ if(actor!==getCurrentSessionActorId())throw Error('TAX_ACTOR_CHANGED');
+ if(reply.id!==id||reply.payment?.revision!==expectedRevision+1||reply.payment?.status!==payment.status)throw Error('TAX_PAYMENT_RECEIPT_MISMATCH');
+ // Once the server confirms, a cache failure may not turn confirmation into a failed write.
+ await updateSnapshot(actor,prior=>prior&&{...prior,records:prior.records.map(row=>row.id===id?{...row,payment:reply.payment}:row)}).catch(()=>{});
+ if(actor!==getCurrentSessionActorId())throw Error('TAX_ACTOR_CHANGED');
+ return reply.payment;
 }
 /** A read-only central check, independent of slow legacy uploads. */
 export async function readCentralTaxSnapshot():Promise<TaxSnapshot>{
@@ -95,18 +127,15 @@ export function flushTaxPending():Promise<TaxPending|undefined>{
   await cacheSharedTaxRecord(record).catch(()=>{});
   // Keep the authenticated offline index current without a second network request.
   try{
-   const snapshot=await get<TaxSnapshot>('snapshot:'+p.actor);
-   if(snapshot){
-    const summary:TaxPrintSummary={id:record.id,serial:record.serial,createdAt:record.createdAt,updatedAt:record.updatedAt,totalCents:record.totalCents,shared:true,customer:record.data.customer,date:record.data.date,currency:record.data.currency};
-    await write('snapshot:'+p.actor,{...snapshot,next:reply.next,records:[summary,...snapshot.records.filter(row=>row.id!==record.id)]});
-   }
+   const summary:TaxPrintSummary={id:record.id,serial:record.serial,createdAt:record.createdAt,updatedAt:record.updatedAt,totalCents:record.totalCents,shared:true,customer:record.data.customer,date:record.data.date,currency:record.data.currency};
+   await updateSnapshot(p.actor,snapshot=>snapshot&&({...snapshot,next:reply.next,records:[summary,...snapshot.records.filter(row=>row.id!==record.id)]}));
   }catch{}
   return complete;
  }catch(e){if(conflict(e)){const rejected:TaxPending={...p,status:'conflict',error:(e as Error).message};await updatePending(rejected);return rejected;}return p;}
  })().finally(()=>{flushing=undefined;flushingActor='';});
  return flushing;
 }
-let refreshing:Promise<{records:TaxPrintSummary[];next:string;online:boolean;warning:string;dataOnlyVersion?:'tax-v1'}>|undefined;
+let refreshing:Promise<{records:TaxPrintSummary[];next:string;online:boolean;warning:string;dataOnlyVersion?:'tax-v1';paymentTrackingVersion?:1}>|undefined;
 let refreshingActor='';
 export function refreshSharedTaxArchive(){
  const actor=getCurrentSessionActorId();
@@ -134,14 +163,14 @@ export function refreshSharedTaxArchive(){
   if(local.some(r=>!r.shared))snapshot=await api<TaxSnapshot>();
   if(actor!==getCurrentSessionActorId())throw Error('TAX_ACTOR_CHANGED');
   snapshot.records=snapshot.records.map(row=>({...row,shared:true}));
-  await write('snapshot:'+actor,snapshot);
+  snapshot=(await updateSnapshot(actor,()=>snapshot))??snapshot;
   const leftovers=(await listTaxPrintRecords()).filter(row=>!row.shared&&!snapshot.records.some(r=>r.id===row.id)).map(row=>({...row,shared:false}));
-  return {records:[...snapshot.records,...leftovers],next:snapshot.next,online:true,warning,dataOnlyVersion:snapshot.dataOnlyVersion};
+  return {records:[...snapshot.records,...leftovers],next:snapshot.next,online:true,warning,dataOnlyVersion:snapshot.dataOnlyVersion,paymentTrackingVersion:snapshot.paymentTrackingVersion};
  }catch(e){
   if(actor!==getCurrentSessionActorId()||accessFailure(e))throw e;
   const cached=await get<TaxSnapshot>('snapshot:'+actor);
   const records=cached?[...cached.records,...local.filter(row=>!row.shared&&!cached.records.some(r=>r.id===row.id))]:local.filter(row=>!row.shared);
-  return {records,next:cached?.next||'',online:false,dataOnlyVersion:cached?.dataOnlyVersion,warning:'الاتصال بالسجل المشترك غير متاح؛ الأرقام غير مؤكدة حتى عودة الاتصال.'};
+  return {records,next:cached?.next||'',online:false,dataOnlyVersion:cached?.dataOnlyVersion,paymentTrackingVersion:cached?.paymentTrackingVersion,warning:'الاتصال بالسجل المشترك غير متاح؛ الأرقام غير مؤكدة حتى عودة الاتصال.'};
  }
  })().finally(()=>{refreshing=undefined;refreshingActor='';});
  return refreshing;

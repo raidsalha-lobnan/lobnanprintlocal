@@ -119,3 +119,37 @@
 /* Four archive actions wrap inside their column instead of clipping at narrow widths. */
 .tax-archive-table :is(th,td):last-child{white-space:normal;overflow:hidden}
 .tax-archive-table td:last-child button{white-space:nowrap;margin:1px 0}
+
+
+/* Administrative follow-up, separate from the printed canvas and invoice data. */
+.tax-payment-filters{display:flex;align-items:center;gap:8px;font-size:11px;flex-wrap:wrap}
+.tax-payment-filters select,.tax-payment-filters button{font:inherit;border:1px solid #b9c6d4;border-radius:4px;background:#fff;padding:3px 6px;color:#1e293b}
+.tax-archive-table th:nth-child(1){width:10%}
+.tax-archive-table th:nth-child(2){width:13%}
+.tax-archive-table th:nth-child(3){width:22%}
+.tax-archive-table th:nth-child(4){width:12%}
+.tax-archive-table th:nth-child(5){width:15%}
+.tax-archive-table th:nth-child(6){width:28%}
+.tax-archive-table .tax-payment-status{font-weight:700!important;padding:3px 5px;white-space:normal;line-height:1.3}
+.tax-archive-table .tax-payment-status.is-paid{color:#047857;background:#ecfdf5;border-color:#a7f3d0}
+.tax-archive-table .tax-payment-status.is-unpaid{color:#92400e;background:#fffbeb;border-color:#fcd34d}
+.tax-payment-dialog{position:fixed;inset:0;margin:auto;width:min(510px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;border:1px solid #cbd5e1;border-radius:10px;padding:18px;color:#0f172a;background:#fff;box-shadow:0 12px 42px #0f172a40;font-size:13px}
+.tax-payment-dialog::backdrop{background:#0f172a66}
+.tax-payment-dialog form{display:flex;flex-direction:column;gap:12px}
+.tax-payment-dialog header,.tax-payment-dialog footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.tax-payment-dialog h3{margin:0;font-size:16px;font-weight:700;color:#1e3a5f}
+.tax-payment-dialog header p{margin:4px 0 0;color:#475569;font-size:12px;overflow-wrap:anywhere}
+.tax-payment-dialog button{border:1px solid #cbd5e1;border-radius:5px;padding:7px 12px;background:#fff;color:#1e293b}
+.tax-payment-dialog button.tax-payment-save{background:#047857;border-color:#047857;color:#fff;font-weight:700}
+.tax-payment-dialog .tax-payment-close{border:0;font-size:20px;padding:0 5px}
+.tax-payment-info{display:flex;flex-wrap:wrap;gap:4px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:5px}
+.tax-payment-info span{flex-basis:100%;color:#475569;font-size:11px}
+.tax-payment-dialog fieldset{border:0;padding:0;margin:0;min-width:0;display:flex;flex-direction:column;gap:10px}
+.tax-payment-dialog label{display:flex;flex-direction:column;gap:4px;min-width:0;font-weight:600}
+.tax-payment-dialog :is(input,select,textarea){border:1px solid #cbd5e1;border-radius:5px;padding:7px 9px;width:100%;min-width:0;font:inherit;font-weight:400;background:white;color:#0f172a}
+.tax-payment-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.tax-payment-notes{grid-column:1/-1}
+.tax-payment-muted{font-size:11px;color:#64748b}
+.tax-payment-error{color:#b91c1c;font-size:12px}
+.tax-payment-dialog footer{justify-content:flex-end}
+@media(max-width:440px){.tax-payment-fields{grid-template-columns:1fr}}
