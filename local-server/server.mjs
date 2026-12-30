@@ -47,7 +47,7 @@ import {RemoteBarcodeRelay} from './barcode-remote-relay.mjs';
 import {TrustedBarcodeDevices} from './trusted-barcode-devices.mjs';
 import {resolveAccess,filterSnapshot,filterEvents,authorizeCommand} from './access-policy.mjs';
 import {postAccountTransfer} from './account-transfer-posting.mjs';
-import {taxList,taxGet,taxSave} from './tax-print-archive.mjs';
+import {taxList,taxGet,taxSave,taxSavePayment} from './tax-print-archive.mjs';
 import {stripPrivateFields} from './legacy-snapshot.mjs';
 import {classifyApprovedCatalogError} from './approved-settings-guard.mjs';
 import {settingsVisibleToUser} from './workspace-settings-public.mjs';
@@ -1031,6 +1031,7 @@ const srv=http.createServer(async(req,res)=>{
       }
       if(req.method==='POST'){
         if(!access?.can('view_invoices')||!access.can('view'))throw new InputError('TAX_ARCHIVE_PERMISSION_DENIED',403);
+        if(url.searchParams.get('payment')==='1')return json(res,200,await taxSavePayment(pool,workspace,await parseBody(req,24000),user.id,access),cors);
         return json(res,200,await taxSave(pool,workspace,await parseBody(req,26_000_000),user.id,access),cors);
       }
     }

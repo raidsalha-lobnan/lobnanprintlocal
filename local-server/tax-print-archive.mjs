@@ -25,8 +25,8 @@ async function currentNext(client,workspace){
 }
 export async function taxList(pool,workspace,access){
  taxAccess(access);
- const rows=(await pool.query("SELECT id,serial,payload->>'createdAt' AS \"createdAt\",payload->>'updatedAt' AS \"updatedAt\",payload->'data'->>'customer' AS customer,payload->'data'->>'date' AS date,payload->'data'->>'currency' AS currency,(payload->>'totalCents')::bigint AS total FROM tax_print_archive WHERE workspace=$1 ORDER BY serial_num DESC",[workspace])).rows;
- return {records:rows.map(({total,currency,...r})=>({...r,totalCents:Number(total),...(currency?{currency}:{})})),next:nextSerial(rows[0]?.serial),dataOnlyVersion:'tax-v1'};
+ const rows=(await pool.query("SELECT id,serial,payload->>'createdAt' AS \"createdAt\",payload->>'updatedAt' AS \"updatedAt\",payload->'data'->>'customer' AS customer,payload->'data'->>'date' AS date,payload->'data'->>'currency' AS currency,(payload->>'totalCents')::bigint AS total,payment_tracking AS payment FROM tax_print_archive WHERE workspace=$1 ORDER BY serial_num DESC",[workspace])).rows;
+ return {records:rows.map(({total,currency,payment,...r})=>({...r,totalCents:Number(total),...(currency?{currency}:{}),payment:publicTaxPayment(payment)})),next:nextSerial(rows[0]?.serial),dataOnlyVersion:'tax-v1',paymentTrackingVersion:1};
 }
 export async function taxGet(pool,workspace,id,access,fieldsOnly=false){
  taxAccess(access);if(!idOk(id))fail('TAX_INVALID_ID');
@@ -77,5 +77,46 @@ export async function taxSave(pool,workspace,body,actor,access){
   await client.query('INSERT INTO tax_print_requests(workspace,request_id,actor_id,fingerprint) VALUES($1,$2,$3,$4)',[workspace,body.requestId,actor,fingerprint]);
   const next=await currentNext(client,workspace);
   await client.query('COMMIT');return taxSaveReply(r,next,body.compactReceipt===true);
+ }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
+
+// Administrative follow-up only. Never change the tax invoice payload, serial,
+// invoice revision, accounting records, financial events, or the tax save queue.
+const paymentMethods=new Set(['cash','bank','cheque','wallet','other']);
+export function validateTaxPayment(body){
+ if(!idOk(body?.id)||!idOk(body?.requestId)||!Number.isSafeInteger(body?.expectedRevision)||body.expectedRevision<0||body.expectedRevision>=Number.MAX_SAFE_INTEGER)fail('TAX_PAYMENT_INVALID');
+ const fields=body.payment;
+ if(!fields||!['paid','unpaid'].includes(fields.status))fail('TAX_PAYMENT_INVALID');
+ if(fields.status==='unpaid')return {status:'unpaid',date:'',method:'',place:'',reference:'',notes:''};
+ const date=fields.date;
+ if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date||!paymentMethods.has(fields.method))fail('TAX_PAYMENT_INVALID');
+ const text=(key,max)=>{
+  const v=fields[key]??'';
+  if(typeof v!=='string'||v.length>max)fail('TAX_PAYMENT_INVALID');
+  return v.trim();
+ };
+ return {status:'paid',date,method:fields.method,place:text('place',240),reference:text('reference',160),notes:text('notes',2000)};
+}
+function publicTaxPayment(value){
+ if(!value)return null;
+ const {requestId,...payment}=value;return payment;
+}
+export async function taxSavePayment(pool,workspace,body,actor,access){
+ taxAccess(access,'edit');if(!actor)fail('TAX_LOGIN_REQUIRED',401);
+ const payment=validateTaxPayment(body);
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const row=(await client.query('SELECT payment_tracking FROM tax_print_archive WHERE workspace=$1 AND id=$2 FOR UPDATE',[workspace,body.id])).rows[0];
+  if(!row)fail('TAX_NOT_FOUND',404);
+  const previous=row.payment_tracking;
+  if(previous?.requestId===body.requestId){
+   if(previous.updatedBy!==actor||previous.revision!==body.expectedRevision+1||Object.keys(payment).some(key=>previous[key]!==payment[key]))fail('TAX_PAYMENT_REQUEST_REUSED',409);
+   await client.query('COMMIT');return {id:body.id,payment:publicTaxPayment(previous)};
+  }
+  if((previous?.revision??0)!==body.expectedRevision)fail('TAX_PAYMENT_CHANGED',409);
+  const value={...payment,revision:body.expectedRevision+1,updatedBy:actor,updatedAt:new Date().toISOString(),requestId:body.requestId};
+  await client.query('UPDATE tax_print_archive SET payment_tracking=$3::jsonb WHERE workspace=$1 AND id=$2',[workspace,body.id,JSON.stringify(value)]);
+  await client.query('COMMIT');return {id:body.id,payment:publicTaxPayment(value)};
  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }

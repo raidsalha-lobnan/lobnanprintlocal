@@ -5,8 +5,8 @@ import {drawTaxCurrencyChecks,formatTaxSummary,taxWholeAmount,taxFractionAmount,
 import templateUrl from '../assets/tax-invoice/original-clean.png?url';
 import { useAccounting } from '../context/AccountingContext';
 import {resizeAndCompressImage} from '../utils/imageCompress';
-import {type TaxPrintData,type TaxInvoiceLine as Line,type TaxTextPlacement as Placement,type TaxTextPlacementMap as PlacementMap,type TaxPrintRecord,type TaxPrintSummary} from '../services/taxPrintArchive';
-import {refreshSharedTaxArchive,queueTaxSave,flushTaxPending,getTaxPending,acknowledgeTaxPending,restoreTaxConflict,archiveRejectedTaxPending,readCentralTaxSnapshot,readSharedTaxRecord,resolveTaxDraftSerial,type TaxPending} from '../services/sharedTaxArchive';
+import {type TaxPrintData,type TaxInvoiceLine as Line,type TaxTextPlacement as Placement,type TaxTextPlacementMap as PlacementMap,type TaxPrintRecord,type TaxPrintSummary,type TaxPaymentDraft,type TaxPaymentTracking} from '../services/taxPrintArchive';
+import {refreshSharedTaxArchive,queueTaxSave,flushTaxPending,getTaxPending,acknowledgeTaxPending,restoreTaxConflict,archiveRejectedTaxPending,readCentralTaxSnapshot,readSharedTaxRecord,resolveTaxDraftSerial,saveTaxPayment,retainNewerTaxPayments,type TaxPending} from '../services/sharedTaxArchive';
 import './TaxInvoicePrintView.css';
 
 const bounded=(v:number|undefined,limit:number)=>Number.isFinite(v)?Math.max(-limit,Math.min(limit,v!)):0;
@@ -253,6 +253,57 @@ async function downloadTaxPdf(record:TaxPrintRecord,format:'pdf'|'pdf-original'=
  else await saveTaxInvoiceTwoUpPdf(dataUrl,filename);
 }
 
+const taxPaymentMethods={cash:'نقدي',bank:'تحويل / إيداع بنكي',cheque:'شيك',wallet:'محفظة إلكترونية',other:'أخرى'};
+const emptyTaxPayment:TaxPaymentDraft={status:'unpaid',date:'',method:'',place:'',reference:'',notes:''};
+function TaxPaymentDialog({row,editable,onClose,onSaved}:{row:TaxPrintSummary;editable:boolean;onClose:()=>void;onSaved:(payment:TaxPaymentTracking)=>void}){
+ const dialog=useRef<HTMLDialogElement>(null);
+ const attempt=useRef<{key:string;id:string}|null>(null);
+ const saving=useRef(false);
+ const [draft,setDraft]=useState<TaxPaymentDraft>(()=>row.payment?.status==='paid'?{status:'paid',date:row.payment.date,method:row.payment.method,place:row.payment.place,reference:row.payment.reference,notes:row.payment.notes}:editable?{...emptyTaxPayment,status:'paid',date:todayTaxDate()}:emptyTaxPayment);
+ const [busy,setBusy]=useState(false);
+ const [error,setError]=useState('');
+ const [stale,setStale]=useState(false);
+ const patch=(value:Partial<TaxPaymentDraft>)=>setDraft(old=>({...old,...value}));
+ useEffect(()=>{const el=dialog.current;if(el&&!el.open)el.showModal();return()=>{if(el?.open)el.close();};},[]);
+ const submit=async(e:React.FormEvent)=>{
+  e.preventDefault();
+  if(!editable||saving.current||stale)return;
+  if(draft.status==='paid'&&(!draft.date||!draft.method))return;
+  if(draft.status==='unpaid'&&row.payment?.status==='paid'&&!window.confirm('إعادة الحالة إلى غير مسددة ستمسح بيانات السداد السابقة من سجل المتابعة فقط. هل تريد المتابعة؟'))return;
+  const payment=draft.status==='paid'?draft:emptyTaxPayment;
+  const key=JSON.stringify(payment);
+  if(attempt.current?.key!==key)attempt.current={key,id:crypto.randomUUID()};
+  saving.current=true;setBusy(true);setError('');
+  try{onSaved(await saveTaxPayment(row.id,payment,row.payment?.revision??0,attempt.current.id));}
+  catch(e){
+   const code=(e as Error).message;
+   if(['TAX_PAYMENT_CHANGED','TAX_PAYMENT_REQUEST_REUSED'].includes(code)){setStale(true);setError('غيّر جهاز آخر حالة السداد. أغلق النافذة وحدّث السجل ثم أعد فتحها للمراجعة.');}
+   else if(/PERMISSION_DENIED|401|403|ACTOR_CHANGED|LOGIN_REQUIRED/.test(code))setError('لا توجد صلاحية لتعديل السداد أو انتهت جلسة الدخول.');
+   else setError('تعذر تأكيد الحفظ. بقيت البيانات في هذه النافذة؛ أعد المحاولة عند عودة الاتصال.');
+  }finally{saving.current=false;setBusy(false);}
+ };
+ return <dialog ref={dialog} dir="rtl" className="tax-payment-dialog print:hidden" aria-labelledby="tax-payment-title" onCancel={e=>{e.preventDefault();if(!saving.current)onClose();}}>
+  <form onSubmit={submit}>
+   <header><div><h3 id="tax-payment-title">متابعة سداد الفاتورة الضريبية</h3><p>{row.serial} — {row.customer}</p></div><button type="button" className="tax-payment-close" aria-label="إغلاق" disabled={busy} onClick={onClose}>×</button></header>
+   <div className="tax-payment-info">الإجمالي: <strong><bdi>{formatTaxSummary(row.totalCents,row.currency)}</bdi></strong><span>متابعة إدارية فقط — لا قيد محاسبي ولا تظهر في الفاتورة أو PDF.</span></div>
+   <fieldset disabled={!editable||busy||stale}>
+    <label>حالة السداد<select value={draft.status} onChange={e=>patch({status:e.target.value==='paid'?'paid':'unpaid',date:draft.date||todayTaxDate()})}><option value="unpaid">غير مسددة</option><option value="paid">مسددة ✓</option></select></label>
+    {draft.status==='paid'&&<div className="tax-payment-fields">
+     <label>تاريخ السداد<input type="date" required value={draft.date} onChange={e=>patch({date:e.target.value})}/></label>
+     <label>طريقة السداد<select required value={draft.method} onChange={e=>patch({method:e.target.value as TaxPaymentDraft['method']})}><option value="">اختر طريقة السداد</option>{Object.entries(taxPaymentMethods).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+     <label>مكان السداد / البنك / المستلم<input maxLength={240} value={draft.place} onChange={e=>patch({place:e.target.value})} placeholder="مثال: بنك فلسطين / الفرع / اسم المستلم"/></label>
+     <label>رقم المرجع / الحوالة (اختياري)<input maxLength={160} value={draft.reference} onChange={e=>patch({reference:e.target.value})}/></label>
+     <label className="tax-payment-notes">ملاحظات السداد<textarea rows={3} maxLength={2000} value={draft.notes} onChange={e=>patch({notes:e.target.value})}/></label>
+    </div>}
+   </fieldset>
+   {!editable&&<p className="tax-payment-muted">عرض فقط — تعديل السداد يتطلب الاتصال بالسجل المشترك وصلاحية تعديل الفواتير.</p>}
+   {row.payment&&<p className="tax-payment-muted">آخر تحديث: {new Date(row.payment.updatedAt).toLocaleString('ar')}</p>}
+   {error&&<p role="alert" className="tax-payment-error">{error}</p>}
+   <footer><button type="button" disabled={busy} onClick={onClose}>{editable?'إلغاء':'إغلاق'}</button>{editable&&<button type="submit" className="tax-payment-save" disabled={busy||stale}>{busy?'جارٍ الحفظ…':'حفظ حالة السداد'}</button>}</footer>
+  </form>
+ </dialog>;
+}
+
 export const TaxInvoicePrintView: React.FC = () => {
   const template = templateUrl;
   const { settings,updateSettings,hasPermission } = useAccounting();
@@ -300,6 +351,9 @@ export const TaxInvoicePrintView: React.FC = () => {
   const [rowPage,setRowPage]=useState(0);
   const [archivePage,setArchivePage]=useState(0);
   const [archiveQuery,setArchiveQuery]=useState('');
+  const [paymentFilter,setPaymentFilter]=useState<'all'|'paid'|'unpaid'>('all');
+  const [paymentRow,setPaymentRow]=useState<TaxPrintSummary|null>(null);
+  const [paymentTrackingVersion,setPaymentTrackingVersion]=useState<1|undefined>();
   const [archive,setArchive]=useState<TaxPrintSummary[]>([]);
   const [archiveBusy,setArchiveBusy]=useState(false);
   const [pending,setPending]=useState<TaxPending|undefined>();
@@ -336,13 +390,13 @@ export const TaxInvoicePrintView: React.FC = () => {
   const refreshArchive=async()=>{
     try{
       const snapshot=await refreshSharedTaxArchive();
-      setDataOnlyVersion(snapshot.dataOnlyVersion);setArchive(snapshot.records);setNextSerial(snapshot.next);setCentralCount(snapshot.records.filter(row=>row.shared).length);setSharedOnline(snapshot.online);setArchiveError(snapshot.warning);setSequenceReady(snapshot.online||!!snapshot.next);
+      setDataOnlyVersion(snapshot.dataOnlyVersion);setPaymentTrackingVersion(snapshot.paymentTrackingVersion);setArchive(snapshot.records);setNextSerial(snapshot.next);setCentralCount(snapshot.records.filter(row=>row.shared).length);setSharedOnline(snapshot.online);setArchiveError(snapshot.warning);setSequenceReady(snapshot.online||!!snapshot.next);
       return snapshot;
-    }catch{setSharedOnline(false);setSequenceReady(false);setArchive([]);setNextSerial('');setCentralCount(0);setArchiveError('تعذر قراءة السجل المشترك. تحقق من صلاحية الدخول والاتصال.');return undefined;}
+    }catch{setSharedOnline(false);setPaymentTrackingVersion(undefined);setSequenceReady(false);setArchive([]);setNextSerial('');setCentralCount(0);setArchiveError('تعذر قراءة السجل المشترك. تحقق من صلاحية الدخول والاتصال.');return undefined;}
   };
   useEffect(()=>{if(sequenceReady&&!saved&&!pending&&!archiveBusy)setSerial(current=>resolveTaxDraftSerial(current,nextSerial,centralCount,sharedOnline));},[sequenceReady,saved,pending,nextSerial,centralCount,sharedOnline,archiveBusy]);
   useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(dirty||archiveLock.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty]);
-  const filteredArchive=archive.filter(r=>[r.serial,r.customer,r.date].join(' ').toLowerCase().includes(archiveQuery.trim().toLowerCase()));
+  const filteredArchive=archive.filter(r=>(paymentFilter==='all'||(r.payment?.status??'unpaid')===paymentFilter)&&[r.serial,r.customer,r.date,r.payment?.place,r.payment?.reference,r.payment?.notes].join(' ').toLowerCase().includes(archiveQuery.trim().toLowerCase()));
   const archivePageSize=availableHeight<460?3:compact?5:8;
   const archivePages=Math.max(1,Math.ceil(filteredArchive.length/archivePageSize));
   const currentArchivePage=Math.min(archivePage,archivePages-1);
@@ -443,7 +497,7 @@ export const TaxInvoicePrintView: React.FC = () => {
     }
     await acknowledgeTaxPending(p);setPending(undefined);
     const summary:TaxPrintSummary={id:record.id,serial:record.serial,createdAt:record.createdAt,updatedAt:record.updatedAt,totalCents:record.totalCents,shared:true,customer:record.data.customer,date:record.data.date,currency:record.data.currency};
-    setArchive(old=>[summary,...old.filter(row=>row.id!==record.id)].sort((a,b)=>Number(b.serial)-Number(a.serial)));
+    setArchive(old=>retainNewerTaxPayments([summary,...old.filter(row=>row.id!==record.id)],old).sort((a,b)=>Number(b.serial)-Number(a.serial)));
     if(!p.expectedUpdatedAt)setCentralCount(old=>old+1);
     setSharedOnline(true);setSequenceReady(true);
     // The periodic refresh reconciles other devices without blocking this save.
@@ -655,13 +709,16 @@ export const TaxInvoicePrintView: React.FC = () => {
     <div className="tax-print-grid">
       <div className="tax-print-editor bg-white border rounded-lg">
         {tab==='archive'?<div className="tax-archive">
-          <div className="tax-archive-heading"><strong>سجل الفواتير الضريبية المستقل</strong><input className={field} placeholder="بحث بالرقم أو العميل أو التاريخ" value={archiveQuery} onChange={e=>{setArchiveQuery(e.target.value);setArchivePage(0);}}/></div>
+          <div className="tax-archive-heading"><strong>سجل الفواتير الضريبية المستقل</strong><input className={field} placeholder="بحث بالرقم أو العميل أو السداد" value={archiveQuery} onChange={e=>{setArchiveQuery(e.target.value);setArchivePage(0);}}/></div>
+          <div className="tax-payment-filters"><label>حالة السداد <select aria-label="تصفية حسب حالة السداد" value={paymentFilter} onChange={e=>{setPaymentFilter(e.target.value as typeof paymentFilter);setArchivePage(0);}}><option value="all">الكل</option><option value="unpaid">غير مسددة</option><option value="paid">مسددة</option></select></label><button type="button" disabled={archiveBusy} onClick={()=>void refreshArchive()}>تحديث السجل</button></div>
           <p className="text-xs text-slate-500">{sharedOnline?'متصل بالسجل المشترك لجميع الأجهزة — دون قيود محاسبية.':'عرض النسخ المتوفرة محليًا؛ بعض المستندات تحتاج الاتصال لفتحها.'}</p>
           {archiveError&&<p role="alert" className="text-red-700">{archiveError}</p>}
-          <table className="tax-archive-table"><thead><tr><th>الرقم</th><th>التاريخ</th><th>العميل</th><th>الإجمالي</th><th>الإجراء</th></tr></thead><tbody>
-          {!filteredArchive.length&&<tr><td colSpan={5}>لا توجد فواتير محفوظة مطابقة.</td></tr>}
-          {filteredArchive.slice(currentArchivePage*archivePageSize,(currentArchivePage+1)*archivePageSize).map(r=><tr key={r.id}><td>{r.serial}{!r.shared&&<small className="block text-amber-700">محلي — غير معتمد مركزيًا</small>}</td><td>{r.date}</td><td title={r.customer}>{r.customer}</td><td><bdi>{formatTaxSummary(r.totalCents,r.currency)}</bdi></td><td><button type="button" disabled={archiveBusy||!r.shared} onClick={()=>void openInvoice(r.id)}>تعديل</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id,'print')}>طباعة</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id)}>PDF نسختان</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id,'pdf-original')}>PDF الأصل</button></td></tr>)}
+          {sharedOnline&&!paymentTrackingVersion&&<p className="text-xs text-amber-700">تحديث السيرفر مطلوب لتفعيل حفظ حالة السداد.</p>}
+          <table className="tax-archive-table"><thead><tr><th>الرقم</th><th>التاريخ</th><th>العميل</th><th>الإجمالي</th><th>حالة السداد</th><th>الإجراء</th></tr></thead><tbody>
+          {!filteredArchive.length&&<tr><td colSpan={6}>لا توجد فواتير محفوظة مطابقة.</td></tr>}
+          {filteredArchive.slice(currentArchivePage*archivePageSize,(currentArchivePage+1)*archivePageSize).map(r=><tr key={r.id}><td>{r.serial}{!r.shared&&<small className="block text-amber-700">محلي — غير معتمد مركزيًا</small>}</td><td>{r.date}</td><td title={r.customer}>{r.customer}</td><td><bdi>{formatTaxSummary(r.totalCents,r.currency)}</bdi></td><td><button type="button" className={'tax-payment-status '+(r.payment?.status==='paid'?'is-paid':'is-unpaid')} title={r.payment?.status==='paid'?[r.payment.date,r.payment.place,r.payment.notes].filter(Boolean).join(' — '):'لم تسجل حالة سداد'} disabled={archiveBusy||(!paymentTrackingVersion&&!r.payment)} onClick={()=>setPaymentRow(r)}>{r.payment?.status==='paid'?'✓ مسددة':'○ غير مسددة'}</button></td><td><button type="button" disabled={archiveBusy||!r.shared} onClick={()=>void openInvoice(r.id)}>تعديل</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id,'print')}>طباعة</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id)}>PDF نسختان</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id,'pdf-original')}>PDF الأصل</button></td></tr>)}
           </tbody></table>
+          {paymentRow&&<TaxPaymentDialog row={paymentRow} editable={!!paymentTrackingVersion&&sharedOnline&&!!paymentRow.shared&&hasPermission('edit')&&hasPermission('view_invoices')&&hasPermission('view')} onClose={()=>setPaymentRow(null)} onSaved={payment=>{setArchive(old=>old.map(row=>row.id===paymentRow.id?{...row,payment}:row));setPaymentRow(null);setMessage('تم حفظ حالة السداد في سجل المتابعة.');}}/>}
           <div className="tax-page-nav"><button disabled={currentArchivePage===0} onClick={()=>setArchivePage(currentArchivePage-1)}>السابق</button><span>{currentArchivePage+1} / {archivePages}</span><button disabled={currentArchivePage+1>=archivePages} onClick={()=>setArchivePage(currentArchivePage+1)}>التالي</button></div>
         </div>:<fieldset disabled={archiveBusy||stampUploading||!!pending||!pendingReady} className="tax-print-fields">
         <div className="tax-top-fields">

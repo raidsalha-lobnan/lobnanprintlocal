@@ -286,6 +286,8 @@ CREATE TABLE IF NOT EXISTS tax_print_archive (
  payload jsonb NOT NULL, actor_id text NOT NULL,
  PRIMARY KEY(workspace,id), UNIQUE(workspace,serial_num)
 );
+-- Independent, non-accounting payment follow-up. Old invoice clients never write it.
+ALTER TABLE tax_print_archive ADD COLUMN IF NOT EXISTS payment_tracking jsonb;
 CREATE TABLE IF NOT EXISTS tax_print_requests (
  workspace text NOT NULL, request_id text NOT NULL, actor_id text NOT NULL,
  fingerprint text NOT NULL, PRIMARY KEY(workspace,request_id)
