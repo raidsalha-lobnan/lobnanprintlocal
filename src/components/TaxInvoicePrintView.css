@@ -33,11 +33,21 @@
 .tax-style-pane{display:flex;flex-direction:column;gap:4px}
 .tax-style-pane .space-y-2> :not(:last-child){margin-bottom:2px!important}
 .tax-header-sizes{border:1px solid #dbe3ec;border-radius:4px;padding:4px}
-.tax-archive-heading{display:flex;align-items:center;gap:6px}
-.tax-archive-heading input{flex:1}
-.tax-archive-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:11px}
-.tax-archive-table th,.tax-archive-table td{padding:5px 3px;border-bottom:1px solid #dbe3ec;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tax-archive-table th:nth-child(3){width:34%}
+/* The archive fills the editor independently of its number of records. */
+.tax-archive{overflow:hidden}
+.tax-archive-heading{display:flex;align-items:center;gap:5px;flex-wrap:wrap;flex:none;font-size:11px;min-width:0}
+.tax-archive-heading strong{white-space:nowrap}
+.tax-archive-heading input{flex:1 1 135px;width:auto}
+.tax-archive-viewport{--tax-archive-row-height:30px;flex:1;min-height:0;min-width:0;overflow:auto;border:1px solid #b9c6d4;scrollbar-width:thin}
+.tax-archive-viewport:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}
+.tax-archive-table{width:100%;min-width:680px;table-layout:fixed;border-collapse:separate!important;border-spacing:0;font-size:11px;border:0!important}
+.tax-archive-table thead th{position:sticky;top:0;z-index:1;border-top:0!important;padding:3px 4px!important}
+.tax-archive-table tbody tr{height:var(--tax-archive-row-height)}
+.tax-archive-table th,.tax-archive-table td{padding:2px 3px!important;border-bottom:1px solid #dbe3ec;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tax-archive-table tbody td{font-size:12px;line-height:1.3}
+.tax-archive-table tbody td small{font-size:11px;white-space:normal;overflow-wrap:anywhere}
+.tax-archive-pagination{flex:none;justify-content:space-between;flex-wrap:wrap;margin-top:0;padding:2px 0}
+.tax-archive>p{flex:none;margin:0}
 @media(max-width:650px){.tax-print-grid{grid-template-columns:1fr;grid-template-rows:minmax(0,2fr) minmax(0,1fr)}.tax-print-tabs{justify-content:flex-start}.tax-lines th:nth-child(1){width:32%}.tax-lines th:nth-child(5){width:21%}.tax-archive-heading{flex-wrap:wrap}}
 
 .tax-page-nav button[aria-pressed=true]{background:#4338ca;color:#fff;border-color:#4338ca}
@@ -122,8 +132,9 @@
 
 
 /* Administrative follow-up, separate from the printed canvas and invoice data. */
-.tax-payment-filters{display:flex;align-items:center;gap:8px;font-size:11px;flex-wrap:wrap}
-.tax-payment-filters select,.tax-payment-filters button{font:inherit;border:1px solid #b9c6d4;border-radius:4px;background:#fff;padding:3px 6px;color:#1e293b}
+.tax-payment-filters{display:flex;align-items:center;gap:5px;font-size:11px;flex-wrap:wrap;flex:none}
+.tax-payment-filters label{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap}
+.tax-payment-filters select,.tax-payment-filters button{font:inherit;border:1px solid #b9c6d4;border-radius:4px;background:#fff;padding:3px 6px;color:#1e293b;height:27px;box-sizing:border-box;white-space:nowrap}
 .tax-archive-table th:nth-child(1){width:10%}
 .tax-archive-table th:nth-child(2){width:13%}
 .tax-archive-table th:nth-child(3){width:22%}

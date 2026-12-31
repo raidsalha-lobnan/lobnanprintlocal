@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {taxArchivePageCapacity} from '../src/utils/taxArchivePageCapacity';
+
+test('tax archive page size increases with measured available space and has no eight-row limit',()=>{
+  assert.equal(taxArchivePageCapacity(265,25,30),8);
+  assert.equal(taxArchivePageCapacity(625,25,30),20);
+  assert.equal(taxArchivePageCapacity(925,25,30),30);
+  assert.equal(taxArchivePageCapacity(52,25,30),1);
+  assert.equal(taxArchivePageCapacity(0,25,30),1);
+  assert.equal(taxArchivePageCapacity(625,25,0),1);
+  assert.equal(taxArchivePageCapacity(625,25,NaN),1);
+});
+test('archive layout retains payment tracking, search, warnings and all document actions',()=>{
+  const s=readFileSync(new URL('../src/components/TaxInvoicePrintView.tsx',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../src/components/TaxInvoicePrintView.css',import.meta.url),'utf8');
+  const archive=s.slice(s.indexOf("{tab==='archive'?<div"),s.indexOf('</div>:<fieldset'));
+  const toolbar=archive.slice(0,archive.indexOf('{archiveError'));
+  assert.match(toolbar,/tax-archive-heading/);
+  assert.match(toolbar,/archiveQuery/);
+  assert.match(toolbar,/paymentFilter/);
+  assert.match(toolbar,/refreshArchive/);
+  assert.doesNotMatch(archive,/متصل بالسجل المشترك لجميع الأجهزة/);
+  assert.match(archive,/archiveError/);
+  assert.match(archive,/تحديث السيرفر مطلوب/);
+  assert.match(archive,/ref=\{archiveViewport\}/);
+  assert.match(archive,/ref=\{archiveHeader\}/);
+  assert.match(s,/observer.observe\(viewport\);observer.observe\(header\)/);
+  assert.match(s,/taxArchivePageCapacity\(viewport.clientHeight,header.getBoundingClientRect\(\).height,rowHeight\)/);
+  assert.match(s,/Math.floor\(archiveOffset\/archivePageSize\)/);
+  assert.match(archive,/filteredArchive.slice\(currentArchivePage\*archivePageSize,\(currentArchivePage\+1\)\*archivePageSize\)/);
+  assert.match(archive,/setPaymentRow\(r\)/);
+  assert.match(archive,/openInvoice\(r.id\)/);
+  assert.match(archive,/archivedPdf\(r.id,'print'\)/);
+  assert.match(archive,/archivedPdf\(r.id\)/);
+  assert.match(archive,/archivedPdf\(r.id,'pdf-original'\)/);
+  assert.ok(archive.indexOf('</tbody></table>')<archive.indexOf('tax-archive-pagination'));
+  assert.match(css,/\.tax-archive-viewport\{[^}]*flex:1;min-height:0;min-width:0;overflow:auto/);
+  assert.match(css,/\.tax-archive-table thead th\{position:sticky;top:0/);
+  assert.match(css,/\.tax-archive-pagination\{flex:none/);
+});

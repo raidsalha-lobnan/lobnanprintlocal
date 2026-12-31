@@ -7,6 +7,7 @@ import { useAccounting } from '../context/AccountingContext';
 import {resizeAndCompressImage} from '../utils/imageCompress';
 import {type TaxPrintData,type TaxInvoiceLine as Line,type TaxTextPlacement as Placement,type TaxTextPlacementMap as PlacementMap,type TaxPrintRecord,type TaxPrintSummary,type TaxPaymentDraft,type TaxPaymentTracking} from '../services/taxPrintArchive';
 import {refreshSharedTaxArchive,queueTaxSave,flushTaxPending,getTaxPending,acknowledgeTaxPending,restoreTaxConflict,archiveRejectedTaxPending,readCentralTaxSnapshot,readSharedTaxRecord,resolveTaxDraftSerial,saveTaxPayment,retainNewerTaxPayments,type TaxPending} from '../services/sharedTaxArchive';
+import {taxArchivePageCapacity} from '../utils/taxArchivePageCapacity';
 import './TaxInvoicePrintView.css';
 
 const bounded=(v:number|undefined,limit:number)=>Number.isFinite(v)?Math.max(-limit,Math.min(limit,v!)):0;
@@ -349,7 +350,10 @@ export const TaxInvoicePrintView: React.FC = () => {
   const [tab,setTab]=useState<'edit'|'archive'>('edit');
   const [positions,setPositions]=useState<PlacementMap>({});
   const [rowPage,setRowPage]=useState(0);
-  const [archivePage,setArchivePage]=useState(0);
+  const [archiveOffset,setArchiveOffset]=useState(0);
+  const [archivePageSize,setArchivePageSize]=useState(8);
+  const archiveViewport=useRef<HTMLDivElement>(null);
+  const archiveHeader=useRef<HTMLTableSectionElement>(null);
   const [archiveQuery,setArchiveQuery]=useState('');
   const [paymentFilter,setPaymentFilter]=useState<'all'|'paid'|'unpaid'>('all');
   const [paymentRow,setPaymentRow]=useState<TaxPrintSummary|null>(null);
@@ -397,9 +401,34 @@ export const TaxInvoicePrintView: React.FC = () => {
   useEffect(()=>{if(sequenceReady&&!saved&&!pending&&!archiveBusy)setSerial(current=>resolveTaxDraftSerial(current,nextSerial,centralCount,sharedOnline));},[sequenceReady,saved,pending,nextSerial,centralCount,sharedOnline,archiveBusy]);
   useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(dirty||archiveLock.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty]);
   const filteredArchive=archive.filter(r=>(paymentFilter==='all'||(r.payment?.status??'unpaid')===paymentFilter)&&[r.serial,r.customer,r.date,r.payment?.place,r.payment?.reference,r.payment?.notes].join(' ').toLowerCase().includes(archiveQuery.trim().toLowerCase()));
-  const archivePageSize=availableHeight<460?3:compact?5:8;
   const archivePages=Math.max(1,Math.ceil(filteredArchive.length/archivePageSize));
-  const currentArchivePage=Math.min(archivePage,archivePages-1);
+  const currentArchivePage=Math.min(Math.floor(archiveOffset/archivePageSize),archivePages-1);
+  // Measure the actual list area, not the outer editor or a fixed screen breakpoint.
+  // The row-height CSS variable is shared with the table; unusual local rows may
+  // grow and remain reachable by scrolling, without resizing the navigation.
+  useEffect(()=>{
+    if(tab!=='archive')return;
+    const viewport=archiveViewport.current,header=archiveHeader.current;
+    if(!viewport||!header)return;
+    const measure=()=>{
+      if(!viewport.clientHeight)return;
+      const rowHeight=parseFloat(getComputedStyle(viewport).getPropertyValue('--tax-archive-row-height'));
+      const size=taxArchivePageCapacity(viewport.clientHeight,header.getBoundingClientRect().height,rowHeight);
+      setArchivePageSize(previous=>previous===size?previous:size);
+    };
+    measure();
+    const observer=new ResizeObserver(measure);
+    observer.observe(viewport);observer.observe(header);
+    return()=>observer.disconnect();
+  },[tab]);
+  useEffect(()=>{
+    // Clamp the anchor if filtering/refresh removes records. On resize keep
+    // the former first record within the newly sized page.
+    setArchiveOffset(previous=>Math.min(previous,Math.max(0,filteredArchive.length-1)));
+  },[filteredArchive.length]);
+  useEffect(()=>{
+    if(tab==='archive'&&archiveViewport.current)archiveViewport.current.scrollTop=0;
+  },[tab,currentArchivePage,archiveQuery,paymentFilter,archivePageSize]);
   const active = lines.filter(l => l.item.trim() || l.qty !== '' || l.price !== '');
   const customerWanted = headerSizes.customer ?? autoItemSize(customer,size);
   const addressWanted = headerSizes.address ?? headerSizes.customer ?? autoItemSize(address,size);
@@ -709,17 +738,24 @@ export const TaxInvoicePrintView: React.FC = () => {
     <div className="tax-print-grid">
       <div className="tax-print-editor bg-white border rounded-lg">
         {tab==='archive'?<div className="tax-archive">
-          <div className="tax-archive-heading"><strong>سجل الفواتير الضريبية المستقل</strong><input className={field} placeholder="بحث بالرقم أو العميل أو السداد" value={archiveQuery} onChange={e=>{setArchiveQuery(e.target.value);setArchivePage(0);}}/></div>
-          <div className="tax-payment-filters"><label>حالة السداد <select aria-label="تصفية حسب حالة السداد" value={paymentFilter} onChange={e=>{setPaymentFilter(e.target.value as typeof paymentFilter);setArchivePage(0);}}><option value="all">الكل</option><option value="unpaid">غير مسددة</option><option value="paid">مسددة</option></select></label><button type="button" disabled={archiveBusy} onClick={()=>void refreshArchive()}>تحديث السجل</button></div>
-          <p className="text-xs text-slate-500">{sharedOnline?'متصل بالسجل المشترك لجميع الأجهزة — دون قيود محاسبية.':'عرض النسخ المتوفرة محليًا؛ بعض المستندات تحتاج الاتصال لفتحها.'}</p>
+          <div className="tax-archive-heading">
+            <strong>سجل الفواتير الضريبية المستقل</strong>
+            <input className={field} aria-label="بحث سجل الفواتير الضريبية" placeholder="بحث بالرقم أو العميل أو السداد" value={archiveQuery} onChange={e=>{setArchiveQuery(e.target.value);setArchiveOffset(0);}}/>
+            <div className="tax-payment-filters"><label>حالة السداد <select aria-label="تصفية حسب حالة السداد" value={paymentFilter} onChange={e=>{setPaymentFilter(e.target.value as typeof paymentFilter);setArchiveOffset(0);}}><option value="all">الكل</option><option value="unpaid">غير مسددة</option><option value="paid">مسددة</option></select></label><button type="button" disabled={archiveBusy} onClick={()=>void refreshArchive()}>تحديث السجل</button></div>
+          </div>
           {archiveError&&<p role="alert" className="text-red-700">{archiveError}</p>}
-          {sharedOnline&&!paymentTrackingVersion&&<p className="text-xs text-amber-700">تحديث السيرفر مطلوب لتفعيل حفظ حالة السداد.</p>}
-          <table className="tax-archive-table"><thead><tr><th>الرقم</th><th>التاريخ</th><th>العميل</th><th>الإجمالي</th><th>حالة السداد</th><th>الإجراء</th></tr></thead><tbody>
+          {sharedOnline&&!paymentTrackingVersion&&<p role="alert" className="text-xs text-amber-700">تحديث السيرفر مطلوب لتفعيل حفظ حالة السداد.</p>}
+          <div className="tax-archive-viewport" ref={archiveViewport} role="region" aria-label="جدول سجل الفواتير الضريبية" tabIndex={0}>
+          <table className="tax-archive-table"><thead ref={archiveHeader}><tr><th>الرقم</th><th>التاريخ</th><th>العميل</th><th>الإجمالي</th><th>حالة السداد</th><th>الإجراء</th></tr></thead><tbody>
           {!filteredArchive.length&&<tr><td colSpan={6}>لا توجد فواتير محفوظة مطابقة.</td></tr>}
           {filteredArchive.slice(currentArchivePage*archivePageSize,(currentArchivePage+1)*archivePageSize).map(r=><tr key={r.id}><td>{r.serial}{!r.shared&&<small className="block text-amber-700">محلي — غير معتمد مركزيًا</small>}</td><td>{r.date}</td><td title={r.customer}>{r.customer}</td><td><bdi>{formatTaxSummary(r.totalCents,r.currency)}</bdi></td><td><button type="button" className={'tax-payment-status '+(r.payment?.status==='paid'?'is-paid':'is-unpaid')} title={r.payment?.status==='paid'?[r.payment.date,r.payment.place,r.payment.notes].filter(Boolean).join(' — '):'لم تسجل حالة سداد'} disabled={archiveBusy||(!paymentTrackingVersion&&!r.payment)} onClick={()=>setPaymentRow(r)}>{r.payment?.status==='paid'?'✓ مسددة':'○ غير مسددة'}</button></td><td><button type="button" disabled={archiveBusy||!r.shared} onClick={()=>void openInvoice(r.id)}>تعديل</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id,'print')}>طباعة</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id)}>PDF نسختان</button> <button type="button" disabled={archiveBusy} onClick={()=>void archivedPdf(r.id,'pdf-original')}>PDF الأصل</button></td></tr>)}
           </tbody></table>
+          </div>
           {paymentRow&&<TaxPaymentDialog row={paymentRow} editable={!!paymentTrackingVersion&&sharedOnline&&!!paymentRow.shared&&hasPermission('edit')&&hasPermission('view_invoices')&&hasPermission('view')} onClose={()=>setPaymentRow(null)} onSaved={payment=>{setArchive(old=>old.map(row=>row.id===paymentRow.id?{...row,payment}:row));setPaymentRow(null);setMessage('تم حفظ حالة السداد في سجل المتابعة.');}}/>}
-          <div className="tax-page-nav"><button disabled={currentArchivePage===0} onClick={()=>setArchivePage(currentArchivePage-1)}>السابق</button><span>{currentArchivePage+1} / {archivePages}</span><button disabled={currentArchivePage+1>=archivePages} onClick={()=>setArchivePage(currentArchivePage+1)}>التالي</button></div>
+          <nav className="tax-page-nav tax-archive-pagination" aria-label="صفحات سجل الفواتير">
+            <div className="tax-page-nav"><button type="button" disabled={currentArchivePage===0} onClick={()=>setArchiveOffset((currentArchivePage-1)*archivePageSize)}>السابق</button><span>{currentArchivePage+1} / {archivePages}</span><button type="button" disabled={currentArchivePage+1>=archivePages} onClick={()=>setArchiveOffset((currentArchivePage+1)*archivePageSize)}>التالي</button></div>
+            <span>عدد الفواتير: {filteredArchive.length}</span>
+          </nav>
         </div>:<fieldset disabled={archiveBusy||stampUploading||!!pending||!pendingReady} className="tax-print-fields">
         <div className="tax-top-fields">
           <label><span>رقم الفاتورة {headerControl('رقم الفاتورة','serial',34)}</span><input className={field} dir="ltr" inputMode="numeric" maxLength={12} value={serial} readOnly={!!saved||!!nextSerial||!sequenceReady||!sharedOnline||centralCount>0} onChange={e=>setSerial(e.target.value.replace(/[^0-9]/g,''))} placeholder={sharedOnline&&centralCount===0?"أدخل رقم البداية مرة واحدة":"بانتظار الرقم من السجل المركزي"}/></label>

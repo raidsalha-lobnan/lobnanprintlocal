@@ -20,6 +20,8 @@ on:
       - 'tests/update-webhook-readiness.test.mjs'
       - 'scripts/verify-telegram-offline-entry.mjs'
       - 'scripts/verify-clearing-preview-stability.mjs'
+      - 'scripts/verify-tax-archive-layout.mjs'
+      - 'tests/tax-archive-layout.test.ts'
       - 'package.json'
       - 'package-lock.json'
       - 'vite.config.ts'
@@ -77,5 +79,9 @@ jobs:
         env:
           CHROME_PATH: google-chrome
         run: node scripts/verify-clearing-preview-stability.mjs
+      - name: Verify actual responsive tax archive, sticky header and navigation
+        env:
+          CHROME_PATH: google-chrome
+        run: node scripts/verify-tax-archive-layout.mjs
       - name: Build shared Telegram report runtime from the same frontend
         run: node local-server/build-report-runtime.mjs
