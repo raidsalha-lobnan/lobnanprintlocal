@@ -24,6 +24,7 @@ import { ExcelOneDriveDraftsView } from './components/ExcelOneDriveDraftsView';
 import { DailyEntrySheetView } from './components/DailyEntrySheetView';
 import { SpecialInvoiceView } from './components/SpecialInvoiceView';
 import { TaxInvoicePrintView } from './components/TaxInvoicePrintView';
+import {startAccountTransferRecovery} from './services/accountTransferOutbox';
 import {flushTaxPending} from './services/sharedTaxArchive';
 import {flushInvoiceQrPending} from './services/invoiceQrPdfOutbox';
 import { InventoryView } from './components/InventoryView';
@@ -212,6 +213,12 @@ const MainLayout: React.FC = () => {
     retry();const timer=window.setInterval(retry,15000);window.addEventListener('online',retry);
     return()=>{window.clearInterval(timer);window.removeEventListener('online',retry);};
   },[currentUser?.id]);
+
+  // Durable clearing recovery is independent of the currently open screen.
+  React.useEffect(()=>{
+    if(!currentUser?.id||!secureLoginEnabled())return;
+    return startAccountTransferRecovery(currentUser.id,()=>unifiedRepository?.requestSync());
+  },[currentUser?.id,unifiedRepository]);
 
   // All Create buttons reach the ONE master-data form of their entity.
   React.useEffect(() => {

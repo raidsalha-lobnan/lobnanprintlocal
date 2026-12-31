@@ -10,14 +10,12 @@ test('browser persistence advisory only warns on close with unresolved sync work
  assert.doesNotMatch(s,/storageLow\|\|storageHealth\.persistent===false/);
 });
 test('transfer route missing keeps immutable recovery request and identifies server update requirement',()=>{
- const s=read('src/components/AccountTransferModal.tsx');
- assert.match(s,/response\.status===404&&result\.code==='NOT_FOUND'/);
+ const s=read('src/services/accountTransferOutbox.ts');
+ assert.match(s,/code==='NOT_FOUND'&&status===404/);
  assert.match(s,/ACCOUNT_TRANSFER_ROUTE_UNAVAILABLE/);
- assert.match(s,/يلزم تحديث خدمة الخادم/);
- assert.match(s,/const request:Request=pending\|\|/);
- const receipt=s.indexOf('ACCOUNT_TRANSFER_RECEIPT_MISMATCH');
- assert.ok(s.lastIndexOf('localStorage.removeItem(pendingKey)')>receipt);
- const rejection=s.slice(s.indexOf('if(!response.ok)'),receipt);
- assert.match(rejection,/!pending&&response.status===422/);
- assert.doesNotMatch(rejection,/ACCOUNT_TRANSFER_PERMISSION_DENIED/);
+ assert.match(s,/تحقق من تحديث السيرفر/);
+ assert.match(s,/await enqueueAccountTransfer\(actor,request,'save',true\)/);
+ assert.ok(s.indexOf('storage.removeItem(key)')>s.indexOf("await enqueueAccountTransfer(actor,request,'save',true)"));
+ assert.match(s,/body:JSON.stringify\(job.request\)/);
+ assert.match(s,/verifiedTransferReceipt\(job.request,value\)/);
 });
