@@ -247,3 +247,67 @@ test('isolated PostgreSQL: two independent clearing discounts, replay, replaceme
   assert.equal(fresh.record.transferVersion,2);assert.equal(fresh.record.clearingNumber,'CLR-00000002');
  }finally{await pool.query('DELETE FROM sync_workspaces WHERE id=$1',[w]).catch(()=>{});await pool.end();}
 });
+
+test('cash supplier: approve the screenshot amount exactly once; replacement, reversal, permissions and cash remain safe', {skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url}),w='cash-supplier-clearing-'+crypto.randomUUID(),svc=new SyncService(pool),date='2026-12-31';
+ const access={can:()=>true,canRead:()=>true,canChange:()=>true,profile:{fullName:'Admin'}};
+ const seed=(entity,id,value)=>pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[w,entity,id,value]);
+ const snapshot=async()=>(await svc.bootstrap(w)).records;
+ const get=async(entity,id)=>(await snapshot()).find(r=>r.entity===entity&&r.id===id)?.value;
+ const transfer=r=>postAccountTransfer(svc,w,r,'admin',access);
+ const customer='ministry',supplier='pt-cash-supplier';
+ const input={requestId:crypto.randomUUID(),date,source:{type:'customer',id:customer},target:{type:'supplier',id:supplier},amount:2353,balanceSide:'debit',reason:'تسوية',notes:''};
+ try{
+  await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+  await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[w]);
+  const cashSupplier={id:supplier,code:'SUPP-0001',name:'مورد نقدي',type:'supplier',balance:0,openingBalance:0};
+  await seed('parties',customer,{id:customer,code:'CUST-0020',name:'وزارة الأوقاف',type:'customer',balance:2378});
+  await seed('parties',supplier,cashSupplier);
+  await seed('parties','pt-cust-1',{id:'pt-cust-1',code:'CUST-0001',name:'زبون نقدي',type:'customer',balance:0,openingBalance:0});
+  for(const [code,type,balance] of [['1201','asset',2378],['2101','liability',0],['1101','asset',100]])
+   await seed('accounts','a'+code,{code,type,balance,name:code});
+  await seed('treasuries','cash',{id:'cash',name:'Cash',accountCode:'CASH-1101',type:'cash_box',status:'active',balance:100,currencyBalances:{ILS:100},transactions:[]});
+  const cash=await get('treasuries','cash');
+  const account=async code=>(await snapshot()).find(x=>x.entity==='accounts'&&x.value.code===code)?.value.balance;
+  const before=await snapshot();
+  await assert.rejects(svc.push(w,{id:'forged-cash-supplier-'+crypto.randomUUID(),workspaceId:w,changes:[
+   {entity:'parties',id:supplier,expectedVersion:1,value:{...cashSupplier,balance:2353}}]},'admin'),/CASH_SUPPLIER_IMMUTABLE/);
+  await assert.rejects(transfer({...input,requestId:crypto.randomUUID(),source:{type:'customer',id:'pt-cust-1'}}),/CASH_CUSTOMER_IMMUTABLE/);
+  await assert.rejects(postAccountTransfer(svc,w,{...input,requestId:crypto.randomUUID()},'denied',{...access,canChange:(entity)=>entity!=='parties'}),/PERMISSION_DENIED/);
+  assert.deepEqual(await snapshot(),before);
+  const [first,retry,retry2]=await Promise.all([transfer(input),transfer(input),transfer(input)]);
+  assert.deepEqual(retry,first);assert.deepEqual(retry2,first);
+  assert.equal((await get('parties',customer)).balance,25);
+  assert.deepEqual(await get('parties',supplier),{...cashSupplier,balance:2353});
+  assert.equal(await account('1201'),25);assert.equal(await account('2101'),-2353);
+  const journal=await get('journalEntries',first.record.journalEntryId);
+  assert.equal(journal.lines.find(l=>l.counterpartyId===supplier).debit,2353);
+  assert.equal(journal.lines.find(l=>l.counterpartyId===customer).credit,2353);
+  assert.equal((await snapshot()).filter(x=>x.entity==='debtClearings').length,1);
+  assert.equal((await snapshot()).filter(x=>x.entity==='journalEntries').length,1);
+  await assert.rejects(transfer({...input,amount:2354}),/REQUEST_REUSED/);
+  const edit={...input,requestId:crypto.randomUUID(),amount:2300,discountContract:1,sourceDiscount:25,targetDiscount:10,replacesId:first.record.id};
+  const corrected=await transfer(edit);assert.deepEqual(await transfer(edit),corrected);
+  assert.equal(corrected.record.clearingNumber,first.record.clearingNumber);
+  assert.equal((await get('parties',customer)).balance,53);
+  assert.deepEqual(await get('parties',supplier),{...cashSupplier,balance:2310});
+  assert.equal(await account('1201'),53);assert.equal(await account('2101'),-2310);
+  const reversal={requestId:crypto.randomUUID(),date,discountContract:1,reversesId:corrected.record.id,reason:'عكس',notes:''};
+  const undone=await transfer(reversal);assert.deepEqual(await transfer(reversal),undone);
+  assert.equal((await get('parties',customer)).balance,2378);assert.deepEqual(await get('parties',supplier),cashSupplier);
+  assert.equal(await account('1201'),2378);assert.equal(await account('2101'),0);
+  assert.equal(await account('5299'),0);assert.equal(await account('4299'),0);
+  // Telegram's queue uses the same trusted central path; credit the cash supplier.
+  const opposite={...input,requestId:crypto.randomUUID(),source:input.target,target:input.source,amount:100};
+  const mini=new TelegramMiniPos(pool,w,svc);mini.session=async()=>({telegramUserId:'123',user:{id:'admin'},access});
+  const queued=await mini.queuedCommit('signed',opposite.requestId,'clearing',opposite,'123:admin');
+  const credited=await transfer(opposite);assert.equal(queued.voucherId,credited.record.id);
+  assert.equal((await get('parties',customer)).balance,2478);assert.deepEqual(await get('parties',supplier),{...cashSupplier,balance:-100});
+  assert.equal(await account('1201'),2478);assert.equal(await account('2101'),100);
+  await transfer({requestId:crypto.randomUUID(),date,reversesId:credited.record.id,reason:'عكس',notes:''});
+  assert.equal((await get('parties',customer)).balance,2378);assert.deepEqual(await get('parties',supplier),cashSupplier);
+  assert.equal(await account('1201'),2378);assert.equal(await account('2101'),0);
+  assert.deepEqual(await get('treasuries','cash'),cash);assert.equal(await account('1101'),100);
+  assert.equal((await snapshot()).filter(x=>x.entity==='vouchers').length,0);
+ }finally{await pool.query('DELETE FROM sync_workspaces WHERE id=$1',[w]).catch(()=>{});await pool.end();}
+});

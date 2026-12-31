@@ -30,3 +30,31 @@ test('cash supplier purchase remains fully paid; a separate PAY needs explicit p
    partyType:'supplier',accountCode:'2101',paymentPurpose:'settle_existing_payable'});
  await assert.rejects(check('purchaseReturns','r',null,{supplierId:general.id,settlementType:'credit_balance'}),/CASH_REFUND/);
 });
+
+test('only a trusted balanced clearing can change the cash supplier balance, never its identity',async()=>{
+ const {buildAccountTransferPlan}=await import('../account-transfer-plan.mjs');
+ const id='clr-transfer-request-123456';
+ const ordinary={type:'customer',id:'cust-a',name:'Customer',code:'CUST-0020'};
+ const cash={type:'supplier',id:general.id,name:general.name,code:general.code};
+ for(const balanceSide of ['debit','credit']){
+  const plan=buildAccountTransferPlan({source:ordinary,target:cash,amount:2353,balanceSide,targetDiscount:10});
+  const balance=plan.effects.find(e=>e.id===general.id).signedLedgerDelta;
+  const next={...general,balance},change={entity:'parties',id:general.id,expectedVersion:1,value:next};
+  const record={id,transferVersion:3,journalEntryId:'entry-'+id,sourceId:ordinary.id,sourceType:'customer',
+   targetId:general.id,targetType:'supplier',amount:2353,targetDiscount:10,balanceSide};
+  const journal={id:'entry-'+id,referenceType:'clearance',referenceId:id,accountTransferVersion:3,lines:plan.lines};
+  const command={id:'account-transfer-request-123456',changes:[change,
+   {entity:'debtClearings',id,expectedVersion:0,value:record},
+   {entity:'journalEntries',id:journal.id,expectedVersion:0,value:journal}]};
+  const guarded=(val,auth=id,cmd=command,actor='admin')=>guardSupplierHierarchy(db,'w',change,general,val,actor,false,auth,cmd);
+  await guarded(next);
+  await assert.rejects(guarded(next,null),/CASH_SUPPLIER_IMMUTABLE/);
+  await assert.rejects(guarded(next,id,{...command,id:'forged'}),/CASH_SUPPLIER_IMMUTABLE/);
+  await assert.rejects(guarded({...next,balance:balance+1}),/CASH_SUPPLIER_IMMUTABLE/);
+  await assert.rejects(guarded({...next,name:'changed'}),/CASH_SUPPLIER_IMMUTABLE/);
+  await assert.rejects(guarded({...next,openingBalance:23}),/CASH_SUPPLIER_IMMUTABLE/);
+  await assert.rejects(guarded({...next,_deleted:true}),/CASH_SUPPLIER_IMMUTABLE/);
+  await assert.rejects(guarded(next,id,{...command,changes:command.changes.slice(0,2)}),/CASH_SUPPLIER_IMMUTABLE/);
+  await assert.rejects(guarded(next,id,command,null),/CASH_SUPPLIER_IMMUTABLE/);
+ }
+});

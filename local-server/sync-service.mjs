@@ -391,7 +391,7 @@ export class SyncService {
           throw new InputError('PURCHASE_INVENTORY_LEDGER_IMMUTABLE',409);
         if(change.entity==='purchases'&&!isTrustedDeletion(trustedInvoiceDeletion,change)&&old?.value?.invoiceNumber&&val?.invoiceNumber!==old.value.invoiceNumber)
           throw new InputError('OFFICIAL_PURCHASE_NUMBER_IMMUTABLE',409);
-        await guardSupplierHierarchy(client,workspace,change,old?.value,val,actorId,trustedCashPartySeed);
+        await guardSupplierHierarchy(client,workspace,change,old?.value,val,actorId,trustedCashPartySeed,authorizedAccountTransferId,command);
         guardCashCustomerCreation(change,old?.value,val,actorId,trustedCashPartySeed);
         if(expenseSerials.size&&val){
           if(change.entity==='vouchers'&&expenseSerials.has(change.id))val={...val,voucherNumber:expenseSerials.get(change.id)};
