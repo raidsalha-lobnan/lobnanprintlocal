@@ -1,5 +1,4 @@
 import {ExpensesView} from './ExpensesView';
-import type {ExpenseItem} from '../types';
 import React,{useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import './AccountTransferModal.css';
@@ -7,36 +6,29 @@ import {clearingLegAmounts} from '../utils/clearingDiscounts';
 import {clearingShortcut,type ClearingSaveAction} from '../utils/clearingActions';
 import {useAccounting} from '../context/AccountingContext';
 import type {AccountTransferPartyType,AccountTransferBalanceSide,DebtClearingRecord} from '../types';
-import {authHeaders,getCurrentSessionToken,publicSyncApiUrl} from '../services/secureAuth';
-import {fetchWithSyncDeadline} from '../sync-next/requestDeadline';
+import {getCurrentSessionActorId} from '../services/secureAuth';
+import {enqueueAccountTransfer,migrateLegacyTransfer,type TransferEndpoint as Endpoint,type TransferRequest as Request,type TransferJob} from '../services/accountTransferOutbox';
 import {AutocompleteCombobox} from './common/AutocompleteCombobox';
 import {subCustomerParentId,isInvoiceOnlySubCustomer} from '../utils/subCustomerIdentity';
 import {calculateEmployeeTrueBalance,calculatePartyTrueBalance} from '../utils/statementGenerator';
 
 export const transferTypeLabel=(type?:AccountTransferPartyType)=>type==='expense'?'مصروف':type==='employee'?'موظف':type==='supplier'?'مورد':'عميل';
-type Endpoint={type:AccountTransferPartyType;id:string;subCustomerId?:string};
-type Request={requestId:string;date:string;discountContract?:1;sourceDiscount?:number;targetDiscount?:number;source:Endpoint;target:Endpoint;amount:number;balanceSide:AccountTransferBalanceSide;reason:string;notes:string;replacesId?:string;newExpense?:Omit<ExpenseItem,'id'|'createdAt'>}|{requestId:string;date:string;discountContract?:1;reversesId:string;reason:string;notes:string};
 const dateToday=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
 const types:AccountTransferPartyType[]=['customer','supplier','employee'];
 const fmt=(n:number)=>n.toFixed(2);
-function readPending(key:string):Request|null{
- try{const value=JSON.parse(localStorage.getItem(key)||'null');return value?.requestId?value:null;}catch{return null;}
-}
-export function AccountTransferModal({onClose,onSaved,reverse,edit,defaultSource}:{key?:string;onClose:()=>void;onSaved:(r:DebtClearingRecord,action:ClearingSaveAction)=>void;reverse?:DebtClearingRecord;edit?:DebtClearingRecord;defaultSource?:Endpoint}){
- const {parties,employees,settings,currentUser,unifiedRepository,vouchers,employeeAdvances,
+export function AccountTransferModal({onClose,onQueued,reverse,edit,defaultSource}:{key?:string;onClose:()=>void;onQueued:(job:TransferJob)=>void;reverse?:DebtClearingRecord;edit?:DebtClearingRecord;defaultSource?:Endpoint}){
+ const {parties,employees,settings,currentUser,vouchers,employeeAdvances,
   employeeDeductions,employeeIncentives,invoices,purchases,purchaseReturns,salesReturns,payrollSheets,
   journalEntries,debtClearings,printOrders,expenses}=useAccounting();
- const pendingKey='lobnan_account_transfer_pending_v2:'+String(currentUser?.id||'none');
- const [pending,setPending]=useState<Request|null>(()=>readPending(pendingKey));
- const [source,setSource]=useState<Endpoint>(()=>pending&&'source' in pending?pending.source:edit?{type:edit.sourceType||'customer',id:edit.sourceId||edit.customerId,subCustomerId:edit.sourceSubCustomerId}:defaultSource||{type:'customer',id:''});
- const [target,setTarget]=useState<Endpoint>(()=>pending&&'target' in pending?pending.target:edit?{type:edit.targetType||'supplier',id:edit.targetId||edit.supplierId,subCustomerId:edit.targetSubCustomerId}:{type:'supplier',id:''});
- const [balanceSide,setBalanceSide]=useState<AccountTransferBalanceSide>(()=>pending&&'balanceSide' in pending?pending.balanceSide:edit?.balanceSide||'debit');
- const [amount,setAmount]=useState(()=>pending&&'amount' in pending?String(pending.amount):String(reverse?.expenseNativeAmount||edit?.expenseNativeAmount||reverse?.amount||edit?.amount||''));
- const [sourceDiscount,setSourceDiscount]=useState(()=>pending&&'source' in pending?String(pending.sourceDiscount??''):String(edit?.sourceDiscount??''));
- const [targetDiscount,setTargetDiscount]=useState(()=>pending&&'target' in pending?String(pending.targetDiscount??''):String(edit?.targetDiscount??''));
- const [date,setDate]=useState(pending?.date||edit?.date||dateToday());
- const [reason,setReason]=useState(pending?.reason||(reverse?'عكس سند '+reverse.clearingNumber:edit?.reason||''));
- const [notes,setNotes]=useState(pending?.notes||edit?.notes||'');
+ const [source,setSource]=useState<Endpoint>(()=>edit?{type:edit.sourceType||'customer',id:edit.sourceId||edit.customerId,subCustomerId:edit.sourceSubCustomerId}:defaultSource||{type:'customer',id:''});
+ const [target,setTarget]=useState<Endpoint>(()=>edit?{type:edit.targetType||'supplier',id:edit.targetId||edit.supplierId,subCustomerId:edit.targetSubCustomerId}:{type:'supplier',id:''});
+ const [balanceSide,setBalanceSide]=useState<AccountTransferBalanceSide>(()=>edit?.balanceSide||'debit');
+ const [amount,setAmount]=useState(()=>String(reverse?.expenseNativeAmount||edit?.expenseNativeAmount||reverse?.amount||edit?.amount||''));
+ const [sourceDiscount,setSourceDiscount]=useState(()=>String(edit?.sourceDiscount??''));
+ const [targetDiscount,setTargetDiscount]=useState(()=>String(edit?.targetDiscount??''));
+ const [date,setDate]=useState(edit?.date||dateToday());
+ const [reason,setReason]=useState((reverse?'عكس سند '+reverse.clearingNumber:edit?.reason||''));
+ const [notes,setNotes]=useState(edit?.notes||'');
  const [busy,setBusy]=useState(false);
  const [newDraft,setNewDraft]=useState<{request:Extract<Request,{source:Endpoint}>;action:ClearingSaveAction}|null>(null);
  const submitting=useRef(false);
@@ -80,7 +72,7 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit,defaultSource
  const validDiscount=(n:number)=>Number.isFinite(n)&&n>=0&&n<1e12&&Math.abs(n*100-Math.round(n*100))<0.00001&&(numeric+n<1e12);
  const discountSupported=(p:Endpoint)=>target.type!=='expense'&&(p.type==='customer'||p.type==='supplier');
  const same=(source.type==='employee')===(target.type==='employee')&&source.id===target.id&&!(source.type==='customer'&&target.type==='customer'&&String(source.subCustomerId||'')!==String(target.subCustomerId||''));
- const locked=!!pending||busy;
+ const locked=busy;
  const balanceText=(n:number|null)=>n===null?'—':fmt(Math.abs(n))+' '+settings.currency+' '+(n>0?'مدين':n<0?'دائن':'');
  const endpointControl=(p:Endpoint,set:(v:Endpoint)=>void,search:string,setSearch:(v:string)=>void,side:'source'|'target')=>{
   const discount=side==='source'?sourceDiscount:targetDiscount,setDiscount=side==='source'?setSourceDiscount:setTargetDiscount;
@@ -92,7 +84,7 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit,defaultSource
   // Current balances already include the edited clearing. Undo its OLD signed
   // effect for this exact account/allocation before previewing the replacement.
   const oldEffect=()=>{
-   if(!edit||pending)return 0;
+   if(!edit)return 0;
    const legs=clearingLegAmounts(edit),direction=edit.balanceSide==='credit'?1:-1;
    const matches=(type:AccountTransferPartyType|undefined,id:string|undefined,sub?:string)=>
     id===p.id&&(type==='employee')===(p.type==='employee')&&(type==='expense')===(p.type==='expense')&&(!p.subCustomerId||p.subCustomerId===sub);
@@ -127,7 +119,7 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit,defaultSource
    <div>الرصيد المتوقع: <b>{balanceText(balance===null||!validAmount||!validDiscount(n)?null:balance-oldEffect()+delta)}</b></div></div>
   </div>;
  };
- const reversal=!!reverse||!!(pending&&'reversesId' in pending);
+ const reversal=!!reverse;
  const submit=async(e:React.FormEvent)=>{
   e.preventDefault();
   if(submitting.current||busy)return;
@@ -136,7 +128,7 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit,defaultSource
   const action:ClearingSaveAction=reversal?'save':selected==='print'||selected==='pdf'||selected==='save'?selected:'save';
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){setError('يرجى تحديد تاريخ صحيح.');return;}
   if(!currentUser?.id){setError('يرجى تسجيل الدخول أولاً');return;}
-  if(!pending&&!reverse){
+  if(!reverse){
    if(!source.id){setError('يرجى اختيار حساب الطرف الأول.');return;}
    if(!target.id){setError('يرجى اختيار حساب الطرف الثاني.');return;}
    if(sourceSubSearch.trim()&&!source.subCustomerId){setError('يرجى اختيار العميل الفرعي للطرف الأول من القائمة أو إفراغ خانته.');return;}
@@ -148,48 +140,29 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit,defaultSource
    if(sourceDiscountNumber&&!discountSupported(source)||targetDiscountNumber&&!discountSupported(target)){setError('خصومات المقاصة متاحة لحسابات العملاء والموردين فقط، لا للمصروفات أو الموظفين.');return;}
    if(!reason.trim()){setError('البيان مطلوب: يرجى كتابة بيان التحويل قبل اعتماد المقاصة.');document.getElementById('account-transfer-reason')?.focus();return;}
   }
-  if(!pending&&!newExpenseTarget&&!window.confirm(edit?'سيتم عكس السند القديم واعتماد البديل معاً. هل تؤكد التعديل؟':reverse?'سيُنشأ قيد عكسي مستقل دون حذف القيد الأصلي. هل تريد المتابعة؟':'هل تؤكد اتجاه التحويل والمبلغ؟ سيُرحّل قيد متوازن دون حركة نقدية.'))return;
+  if(!newExpenseTarget&&!window.confirm(edit?'سيتم عكس السند القديم واعتماد البديل معاً. هل تؤكد التعديل؟':reverse?'سيُنشأ قيد عكسي مستقل دون حذف القيد الأصلي. هل تريد المتابعة؟':'هل تؤكد اتجاه التحويل والمبلغ؟ سيُرحّل قيد متوازن دون حركة نقدية.'))return;
   const discountContract: {discountContract?:1}=(sourceDiscountNumber>0||targetDiscountNumber>0||edit?.transferVersion===3||reverse?.transferVersion===3)?{discountContract:1}:{};
-  const request:Request=pending||(reverse?
+  const request:Request=(reverse?
    {requestId:crypto.randomUUID(),date,...discountContract,reversesId:reverse.id,reason,notes}:
    {requestId:crypto.randomUUID(),date,source,target,amount:numeric,balanceSide,reason,notes,...discountContract,...(sourceDiscountNumber||targetDiscountNumber?{sourceDiscount:sourceDiscountNumber,targetDiscount:targetDiscountNumber}:{}),...(edit?{replacesId:edit.id}:{})});
-  if(!pending&&newExpenseTarget&&'source' in request){setNewDraft({request,action});return;}
+  if(newExpenseTarget&&'source' in request){setNewDraft({request,action});return;}
   await sendRequest(request,action);
  };
  const sendRequest=async(request:Request,action:ClearingSaveAction)=>{
-  if(submitting.current)return;
+  if(submitting.current)return false;
+  submitting.current=true;setBusy(true);setError('');
   try{
-   // The immutable request is stored BEFORE transmission; a lost response
-   // is retried using the same key rather than creating a second journal.
-   localStorage.setItem(pendingKey,JSON.stringify(request));
-   if(localStorage.getItem(pendingKey)!==JSON.stringify(request))throw Error('LOCAL_REQUEST_NOT_PERSISTED');
-  }catch{setError('تعذر حفظ طلب الاسترداد محلياً؛ لم يتم الإرسال.');return;}
-  submitting.current=true;setPending(request);setBusy(true);setError('');
-  try{
-   const base=publicSyncApiUrl(),token=getCurrentSessionToken();
-   if(!token)throw Error('SESSION_LOGIN_REQUIRED');
-   const response=await fetchWithSyncDeadline(base+'/api/v1/account-transfers'+(request.discountContract===1?'/discounts-v1':''),{
-    method:'POST',headers:{...authHeaders(base,token),'Content-Type':'application/json'},
-    body:JSON.stringify(request),cache:'no-store'
-   },25000);
-   const result=await response.json().catch(()=>({code:'INVALID_SERVER_REPLY'}));
-   if(!response.ok){
-    if(!pending&&response.status===422&&'source' in request&&request.newExpense&&['EXPENSE_CLEARING_DRAFT_INVALID','EXPENSE_CLEARING_DRAFT_REQUIRED','EXPENSE_CLEARING_EXCEEDS_DUE','ACCOUNT_TRANSFER_INVALID_TEXT'].includes(result.code)){try{localStorage.removeItem(pendingKey);}catch{}setPending(null);setError('لم تُعتمد العملية؛ راجع بيانات المصروف والمقاصة. '+result.code);return;}
-    if(response.status===422&&['ACCOUNT_TRANSFER_DISCOUNT_INVALID','ACCOUNT_TRANSFER_DISCOUNT_PARTY_UNSUPPORTED','ACCOUNT_TRANSFER_DISCOUNT_CONTRACT_INVALID'].includes(result.code)){try{localStorage.removeItem(pendingKey);}catch{}setPending(null);setError('تم رفض الخصم قبل الترحيل، راجع القيم. '+result.code);return;}
-    if(response.status===404&&result.code==='NOT_FOUND')throw Error('ACCOUNT_TRANSFER_ROUTE_UNAVAILABLE');
-    throw Error(String(result.code||response.status));
-   }
-   const record=result.record as DebtClearingRecord;
-   if(result.commandId!=='account-transfer-'+request.requestId||record?.id!=='clr-transfer-'+request.requestId||
-      ![2,3].includes(record.transferVersion??0)||!record.journalEntryId||
-      ('source' in request&&((record.sourceDiscount??0)!==(request.sourceDiscount??0)||(record.targetDiscount??0)!==(request.targetDiscount??0))))throw Error('ACCOUNT_TRANSFER_RECEIPT_MISMATCH');
-   // A confirmed PostgreSQL response is the only success path.
-   try{localStorage.removeItem(pendingKey);}catch{}
-   setPending(null);unifiedRepository?.requestSync();onSaved(record,action);
-  }catch(err){
-   setError(String(err).includes('ACCOUNT_TRANSFER_ROUTE_UNAVAILABLE')
-    ?'خادم المزامنة لا يدعم مسار اعتماد المقاصة الحالي. يلزم تحديث خدمة الخادم، وليس تعديل المبلغ أو البيان. الطلب محفوظ محلياً؛ بعد تحديث الخادم اضغط إعادة محاولة الاعتماد بنفس الطلب.'
-    :'لم يتأكد اعتماد العملية. بقي الطلب محفوظاً على هذا الجهاز؛ أعد المحاولة بنفس الطلب بعد الاتصال. '+String(err));
+   const actor=currentUser?.id;
+   if(!actor||getCurrentSessionActorId()!==actor)throw Error('SESSION_LOGIN_REQUIRED');
+   await migrateLegacyTransfer(actor).catch(e=>{if(e.message!=='TRANSFER_LEGACY_REQUEST_UNREADABLE')throw e;});
+   if(getCurrentSessionActorId()!==actor)throw Error('SESSION_LOGIN_REQUIRED');
+   const job=await enqueueAccountTransfer(actor,request,action);
+   // Only report local persistence here. The background worker owns posting.
+   if(getCurrentSessionActorId()===actor)onQueued(job);
+   return true;
+  }catch(e){
+   setError(String(e).includes('TRANSFER_ORIGINAL_ALREADY_QUEUED')?'يوجد طلب تعديل أو إلغاء لهذا السند محفوظ سابقاً. راجع طابور المقاصات.': 'تعذر حفظ طلب المقاصة محلياً؛ لم يُرسل طلب جديد. '+String(e));
+   return false;
   }finally{submitting.current=false;setBusy(false);}
  };
  useEffect(()=>{
@@ -204,17 +177,13 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit,defaultSource
   window.addEventListener('keydown',handler,true);
   return ()=>window.removeEventListener('keydown',handler,true);
  },[busy,reversal,newDraft]);
- if(newDraft)return createPortal(<ExpensesView clearingDraft={{date:newDraft.request.date,amount:newDraft.request.amount,customerName:parties.find(p=>p.id===newDraft.request.source.id)?.name||sourceSearch,reason:newDraft.request.reason,notes:newDraft.request.notes,onCancel:()=>setNewDraft(null),onSubmit:async data=>{const draft=newDraft;setNewDraft(null);await sendRequest({...draft.request,newExpense:data},draft.action);}}}/>,document.body);
+ if(newDraft)return createPortal(<ExpensesView clearingDraft={{date:newDraft.request.date,amount:newDraft.request.amount,customerName:parties.find(p=>p.id===newDraft.request.source.id)?.name||sourceSearch,reason:newDraft.request.reason,notes:newDraft.request.notes,onCancel:()=>setNewDraft(null),onSubmit:async data=>{const draft=newDraft;if(!await sendRequest({...draft.request,newExpense:data},draft.action))throw Error('تعذر حفظ المقاصة محلياً؛ راجع البيانات وحاول مجدداً.');}}}/>,document.body);
  return createPortal(<div dir="rtl" className="account-transfer-overlay fixed inset-0 z-[100] bg-slate-900/60">
   <form ref={formRef} onSubmit={submit} role="dialog" aria-modal="true" aria-label="المقاصة والتحويل بين الحسابات" data-no-modal-expand className="account-transfer-form rounded-xl bg-white text-xs shadow-xl">
    <div className="transfer-header flex justify-between items-center"><h3 className="font-bold text-base">{edit?'تعديل سند '+edit.clearingNumber:reverse?'إلغاء سند مقاصة':'سند مقاصة وتحويل حسابات'}</h3><button type="button" onClick={onClose} disabled={busy}>إغلاق ✕</button></div>
    <div className="transfer-body">
-   {pending&&defaultSource&&'source' in pending&&
-     (pending.source.id!==defaultSource.id||pending.source.subCustomerId!==defaultSource.subCustomerId)&&
-     <p role="alert" className="transfer-notice rounded border border-rose-300 bg-rose-50">هناك مقاصة غير مكتملة لطرف مختلف محفوظة باسم هذا المستخدم. حفاظًا على القيد السابق ستُعرض المقاصة المعلقة أولاً، وليس العميل الذي طلبته. أكملها أو راجعها قبل فتح مقاصة جديدة.</p>}
-   {edit&&!pending&&<p className="transfer-notice rounded border border-amber-300 bg-amber-50">سيعكس النظام السند السابق ويرحّل البديل في معاملة واحدة. الرصيد المتوقع يأخذ عكس السند السابق بالحسبان.</p>}
-   {pending&&<p className="transfer-notice rounded border border-amber-300 bg-amber-50">يوجد طلب محفوظ لم يتأكد اعتماده بعد. إعادة المحاولة تستخدم المعرف نفسه؛ لن تنشئ قيداً ثانياً.</p>}
-   {!reverse&&!(pending&&'reversesId' in pending)&&<>
+   {edit&&<p className="transfer-notice rounded border border-amber-300 bg-amber-50">سيعكس النظام السند السابق ويرحّل البديل في معاملة واحدة. الرصيد المتوقع يأخذ عكس السند السابق بالحسبان.</p>}
+   {!reverse&&<>
     <div className="transfer-parties">{endpointControl(source,setSource,sourceSearch,setSourceSearch,'source')}{endpointControl(target,setTarget,targetSearch,setTargetSearch,'target')}</div>
     <p className="transfer-balance-hint text-slate-500">الخصم مستقل لكل طرف ويضاف إلى مبلغ تسويته؛ لا حركة نقدية. الأرصدة حسب بيانات الجهاز.</p>
     <div className="transfer-amount-row">
@@ -232,7 +201,7 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit,defaultSource
      <b>معاينة القيد:</b> مدين {transferTypeLabel((balanceSide==='debit'?target:source).type)} — {fmt(baseNumeric)} | دائن {transferTypeLabel((balanceSide==='debit'?source:target).type)} — {fmt(baseNumeric)}
     </div>}
    </>}
-   {(reverse||(pending&&'reversesId' in pending))&&<p className="rounded bg-amber-50 p-2">سيتم عكس السند {reverse?.clearingNumber||('reversesId' in (pending||{})?(pending as {reversesId:string}).reversesId:'')} بقيد مستقل.</p>}
+   {reverse&&<p className="rounded bg-amber-50 p-2">سيتم عكس السند {reverse.clearingNumber} بقيد مستقل.</p>}
 
    {reversal&&<label className="transfer-field">التاريخ<input type="date" required disabled={locked} value={date} onChange={e=>setDate(e.target.value)} className="block w-full rounded border p-2"/></label>}
    <div className="transfer-description-row">
@@ -240,10 +209,11 @@ export function AccountTransferModal({onClose,onSaved,reverse,edit,defaultSource
    <label className="transfer-field">ملاحظات<textarea rows={2} disabled={locked} value={notes} onChange={e=>setNotes(e.target.value)} className="block w-full rounded border p-2"/></label>
    </div>
    {reverse?.transferVersion===3&&<p className="transfer-notice text-slate-700">سيعكس الإلغاء مبلغ المقاصة وخصم الطرف الأول ({fmt(reverse.sourceDiscount??0)}) وخصم الطرف الثاني ({fmt(reverse.targetDiscount??0)}) دون حذف القيد الأصلي.</p>}
+   <p className="transfer-notice text-slate-600">يُحفظ الطلب محلياً ثم يُعتمد تلقائياً في الخلفية. الطباعة وPDF متاحان من طابور المقاصات بعد التأكيد.</p>
    {error&&<div role="alert" className="transfer-notice rounded bg-rose-50 text-rose-800">{error}</div>}
    </div>
    <div className="transfer-footer flex flex-wrap gap-2 justify-start items-center">
-    <button type="submit" data-clearing-action="save" title="Ctrl + S" disabled={busy} className="rounded bg-indigo-700 text-white px-3 py-2 font-bold disabled:opacity-50">{busy?'جاري التحقق من الاعتماد...':reversal?'تأكيد الإلغاء':pending?'إعادة محاولة الاعتماد والحفظ':'اعتماد وحفظ'} <kbd dir="ltr" className="text-[10px] opacity-80">Ctrl+S</kbd></button>
+    <button type="submit" data-clearing-action="save" title="Ctrl + S" disabled={busy} className="rounded bg-indigo-700 text-white px-3 py-2 font-bold disabled:opacity-50">{busy?'جارٍ الحفظ المحلي...':reversal?'تأكيد الإلغاء':'اعتماد وحفظ'} <kbd dir="ltr" className="text-[10px] opacity-80">Ctrl+S</kbd></button>
     {!reversal&&<>
      <button type="submit" data-clearing-action="print" title="Alt + S" disabled={busy} className="rounded bg-blue-700 text-white px-3 py-2 font-bold disabled:opacity-50">حفظ وطباعة <kbd dir="ltr" className="text-[10px] opacity-80">Alt+S</kbd></button>
      <button type="submit" data-clearing-action="pdf" title="Ctrl + Alt + S" disabled={busy} className="rounded bg-emerald-700 text-white px-3 py-2 font-bold disabled:opacity-50">حفظ وإنشاء PDF <kbd dir="ltr" className="text-[10px] opacity-80">Ctrl+Alt+S</kbd></button>

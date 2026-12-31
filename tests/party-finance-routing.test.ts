@@ -68,13 +68,14 @@ test('receipt and customer disbursement reuse authoritative vouchers and selecte
  assert.match(receiptModal,/createReceiptVoucherAtomic/);
 });
 
-test('official clearing preselects the customer as source, but pending recovery takes precedence',()=>{
+test('official clearing preselects the customer independently of pending recovery',()=>{
  const clearing=read('components/DebtClearingView.tsx');
  const form=read('components/AccountTransferModal.tsx');
  assert.match(clearing,/initialSourcePartyId\?'new':null/);
  assert.match(clearing,/defaultSource=\{mode==='new'&&initialSourcePartyId\?\{type:'customer',id:initialSourcePartyId,subCustomerId:initialSourceSubCustomerId\}:undefined\}/);
  assert.match(form,/defaultSource\|\|\{type:'customer',id:''\}/);
- assert.match(form,/pending&&'source' in pending\?pending\.source/);
- assert.match(form,/هناك مقاصة غير مكتملة لطرف مختلف/);
- assert.match(clearing,/outputRequest\.current=\{id:r\.id,action\}/);
+ assert.doesNotMatch(form,/pending&&'source' in pending/);
+ assert.match(form,/await enqueueAccountTransfer\(actor,request,action\)/);
+ assert.match(clearing,/job.state!=='confirmed'\|\|!job.record/);
+ assert.match(clearing,/outputRequest\.current=\{id:r\.id,action:job\.action\}/);
 });

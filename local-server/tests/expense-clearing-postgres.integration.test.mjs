@@ -209,11 +209,14 @@ test('isolated PostgreSQL: two independent clearing discounts, replay, replaceme
   const queued=await mini.queuedCommit('signed',input.requestId,'clearing',input,'123:admin');
   assert.equal(queued.voucherNumber,'CLR-00000001');
   assert.deepEqual(await mini.queuedCommit('signed',input.requestId,'clearing',input,'123:admin'),queued);
-  const original=await transfer(input);
+  const [original,concurrent,retry]=await Promise.all([transfer(input),transfer(input),transfer(input)]);
+  assert.deepEqual(concurrent,original);assert.deepEqual(retry,original);
   assert.equal(original.record.id,queued.voucherId);
   assert.equal(original.record.transferVersion,3);assert.equal(original.record.sourceDiscount,50);assert.equal(original.record.targetDiscount,20);
   assert.deepEqual(await transfer(input),original);
   const afterFirst=await snapshot();
+  assert.equal(afterFirst.filter(x=>x.entity==='debtClearings').length,1);
+  assert.equal(afterFirst.filter(x=>x.entity==='journalEntries').length,1);
   await assert.rejects(transfer({...input,sourceDiscount:51}),/ACCOUNT_TRANSFER_REQUEST_REUSED/);
   await assert.rejects(transfer({...input,requestId:crypto.randomUUID(),discountContract:undefined}),/DISCOUNT_CONTRACT_REQUIRED/);
   assert.deepEqual(await snapshot(),afterFirst);

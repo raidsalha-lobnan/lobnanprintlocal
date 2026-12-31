@@ -14,12 +14,15 @@ test('PDF filename follows selected source and target, not debit/credit order',(
  const r={sourceType:'employee',sourceName:'أحمد',targetType:'customer',targetName:'مؤسسة / غزة',targetSubCustomerName:'فرع',balanceSide:'credit',date:'2026-11-28',clearingNumber:'CLR-00000002'} as DebtClearingRecord;
  assert.equal(clearingPdfFilename(r),'مقاصة موظف أحمد إلى عميل مؤسسة - غزة - فرع - 28-11-2026 - CLR-00000002.pdf');
 });
-test('all save actions share a single authenticated posting and output runs only after the receipt',()=>{
+test('all save actions share a durable outbox and output runs only after confirmed receipt',()=>{
  const modal=readFileSync(new URL('../src/components/AccountTransferModal.tsx',import.meta.url),'utf8');
  const view=readFileSync(new URL('../src/components/DebtClearingView.tsx',import.meta.url),'utf8');
- assert.equal(modal.split("base+'/api/v1/account-transfers'").length,2);
- assert.ok(modal.indexOf('onSaved(record,action)')>modal.indexOf('ACCOUNT_TRANSFER_RECEIPT_MISMATCH'));
+ const recovery=readFileSync(new URL('../src/services/accountTransferOutbox.ts',import.meta.url),'utf8');
+ assert.equal(recovery.split("base+'/api/v1/account-transfers'").length,2);
+ assert.doesNotMatch(modal,/base\+'\/api\/v1\/account-transfers'/);
+ assert.ok(modal.indexOf('onQueued(job)')>modal.indexOf('await enqueueAccountTransfer'));
  assert.match(modal,/submitting\.current\|\|busy/);
+ assert.match(view,/job.state!=='confirmed'\|\|!job.record/);
  assert.match(view,/outputRequest\.current=null/);
  assert.match(view,/saveReportPdf\(root,\{filename:clearingPdfFilename\(preview\)/);
 });

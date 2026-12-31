@@ -1,10 +1,12 @@
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {clearingHasDiscounts,clearingLegAmounts} from '../utils/clearingDiscounts';
 import {attachClearingPreviewFit} from '../utils/clearingPreviewFit';
-import {clearingPdfFilename,type ClearingSaveAction} from '../utils/clearingActions';
+import {clearingPdfFilename} from '../utils/clearingActions';
 import {compareClearingNumbersDescending} from '../utils/clearingNumberOrder';
 import {useAccounting} from '../context/AccountingContext';
 import type {DebtClearingRecord} from '../types';
+import {listAccountTransfers,legacyTransferKey,retryAccountTransfer,dismissConfirmedTransfer,transferQueueEvent,transferQueueError,type TransferJob} from '../services/accountTransferOutbox';
+import {getCurrentSessionActorId} from '../services/secureAuth';
 import {AccountTransferModal,transferTypeLabel} from './AccountTransferModal';
 import {PrintHeader} from './common/PrintHeader';
 import {OfficialStamp} from './common/OfficialStamp';
@@ -19,7 +21,7 @@ export const DebtClearingView:React.FC<{
  initialSourceSubCustomerId?:string;
  onContextModalClose?:()=>void;
 }>=({initialSourcePartyId,initialSourceSubCustomerId,onContextModalClose})=>{
- const {debtClearings,settings,currentUser,unifiedRepository}=useAccounting();
+ const {debtClearings,settings,currentUser,unifiedRepository,parties,employees,expenses}=useAccounting();
  const [query,setQuery]=useState('');
  const [page,setPage]=useState(1);
  const [mode,setMode]=useState<'new'|'edit'|'delete'|null>(initialSourcePartyId?'new':null);
@@ -41,6 +43,40 @@ export const DebtClearingView:React.FC<{
  },[isPreviewOpen,preview?.id,register,fitPreview]);
  const [notice,setNotice]=useState('');
  const [showHistory,setShowHistory]=useState(false);
+ const [queue,setQueue]=useState<TransferJob[]>([]);
+ const [queueWarning,setQueueWarning]=useState('');
+ const actor=currentUser?.id;
+ useEffect(()=>{
+  setQueue([]);setQueueWarning('');
+  if(!actor)return;
+  let live=true;
+  const refresh=async()=>{
+   try{
+    const jobs=await listAccountTransfers(actor);
+    if(live&&getCurrentSessionActorId()===actor){
+     setQueue(jobs);setQueueWarning(localStorage.getItem(legacyTransferKey(actor))?'يوجد طلب قديم محفوظ بانتظار نقله إلى طابور الاسترداد. لا تحذفه أو تعِد إنشاءه.':'');
+    }
+   }catch{if(live)setQueueWarning('تعذرت قراءة طابور المقاصات المحلي. لا تحذف بيانات الجهاز.');}
+  };
+  void refresh();
+  const timer=window.setInterval(refresh,5000);
+  window.addEventListener(transferQueueEvent,refresh);
+  return ()=>{live=false;window.clearInterval(timer);window.removeEventListener(transferQueueEvent,refresh);};
+ },[actor]);
+ const visibleQueue=queue.filter(j=>j.actor===actor&&!j.dismissed);
+ const pendingCount=visibleQueue.filter(j=>j.state!=='confirmed').length;
+ const endpointName=(id:string)=>parties.find(p=>p.id===id)?.name||employees.find(e=>e.id===id)?.name||expenses.find(e=>e.id===id)?.beneficiary||(id==='new-expense'?'مصروف جديد':id);
+ const queueAction=async(job:TransferJob)=>{
+  if(!actor||actor!==getCurrentSessionActorId())return;
+  try{await retryAccountTransfer(actor,job.request.requestId);}catch{setNotice('تعذر طلب إعادة المحاولة؛ الطلب محفوظ.');}
+ };
+ const openConfirmed=(job:TransferJob)=>{
+  if(job.state!=='confirmed'||!job.record||job.actor!==getCurrentSessionActorId())return;
+  const r=debtClearings.find(x=>x.id===job.record!.id)||job.record;
+  if(job.action!=='save')outputRequest.current={id:r.id,action:job.action};
+  setRegister(false);setPreview({...r});
+ };
+
  useEffect(()=>{
   const job=outputRequest.current,root=paperRef.current;
   if(!job||!preview||preview.id!==job.id||!root)return;
@@ -81,6 +117,23 @@ export const DebtClearingView:React.FC<{
    <strong>عدد السندات: {active.length}</strong><span className="font-bold text-indigo-700">الإجمالي: {totals.map(([c,v])=>money(Number(v))+' '+c).join(' / ')||'0.00'}</span>
   </section>
   {notice&&<div className="flex justify-between rounded border border-amber-200 bg-amber-50 p-2">{notice}<button onClick={()=>setNotice('')}>✕</button></div>}
+  {(visibleQueue.length>0||queueWarning)&&<section className="rounded-lg border border-indigo-200 bg-white p-2">
+   <div className="flex justify-between items-center gap-2"><strong>طابور اعتماد المقاصات ({pendingCount} غير مؤكدة)</strong><span className="text-slate-500">يُعالج تلقائياً بالخلفية؛ لا تدخل الطلبات غير المعتمدة في الأرصدة.</span></div>
+   {queueWarning&&<p role="alert" className="text-amber-800 bg-amber-50 p-2">{queueWarning}</p>}
+   <div className="max-h-64 overflow-auto divide-y">
+    {visibleQueue.map(job=>{
+     const r=job.request,confirmed=job.state==='confirmed',sending=!!job.lease&&job.lease.until>Date.now();
+     return <div key={r.requestId} className="flex flex-wrap items-center gap-2 py-2">
+      <span className={'rounded px-2 py-1 font-bold '+(confirmed?'bg-emerald-100 text-emerald-800':job.state==='review'?'bg-rose-100 text-rose-800':'bg-amber-100 text-amber-800')}>{confirmed?'معتمدة في PostgreSQL':sending?'جارٍ التحقق':job.state==='review'?'تحتاج مراجعة':job.state==='retry'?'بانتظار إعادة المحاولة':'بانتظار الاعتماد'}</span>
+      <div className="flex-1 min-w-[160px]"><b>{job.record?.clearingNumber||('source' in r?endpointName(r.source.id)+' ← '+endpointName(r.target.id):'عكس سند')}</b> — {r.reason}
+       <div className="text-slate-500">{r.date}{'source' in r?' | '+money(r.amount)+' '+(r.newExpense?.currency||settings.currency):''} | المحاولات: {job.attempts}</div>
+       {!confirmed&&job.error&&<p className="text-amber-800">{transferQueueError(job.error)}</p>}
+      </div>
+      {confirmed?<><button onClick={()=>openConfirmed(job)} className="rounded border px-2 py-1 text-indigo-700">{job.action==='pdf'?'إنشاء PDF':job.action==='print'?'طباعة':'عرض السند'}</button><button onClick={()=>{if(actor===getCurrentSessionActorId())void dismissConfirmedTransfer(job.actor,r.requestId).catch(()=>setNotice('تعذر إخفاء الإشعار.'));}} className="rounded border px-2 py-1">إخفاء الإشعار</button></>:<button disabled={sending} onClick={()=>void queueAction(job)} className="rounded border px-2 py-1 disabled:opacity-50">إعادة المحاولة بنفس الطلب</button>}
+     </div>;
+    })}
+   </div>
+  </section>}
   <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1 border rounded bg-white">
    <span>نتائج البحث: {rows.length}</span><span className="text-slate-500">لا أثر على الصناديق والبنوك</span>
    <div className="flex gap-2 items-center"><button disabled={current<=1} onClick={()=>setPage(current-1)} className="border rounded px-2 disabled:opacity-40">السابق</button>{current} / {count}<button disabled={current>=count} onClick={()=>setPage(current+1)} className="border rounded px-2 disabled:opacity-40">التالي</button></div>
@@ -98,9 +151,8 @@ export const DebtClearingView:React.FC<{
    defaultSource={mode==='new'&&initialSourcePartyId?{type:'customer',id:initialSourcePartyId,subCustomerId:initialSourceSubCustomerId}:undefined}
    edit={mode==='edit'?chosen:undefined} reverse={mode==='delete'?chosen:undefined}
    onClose={()=>{setMode(null);onContextModalClose?.();}}
-   onSaved={(r,action:ClearingSaveAction)=>{
-     setMode(null);onContextModalClose?.();setNotice('تم اعتماد العملية محاسبياً');
-     if(action!=='save'){outputRequest.current={id:r.id,action};setRegister(false);setPreview(r);}
+   onQueued={job=>{
+     setMode(null);onContextModalClose?.();setNotice(job.state==='confirmed'?'الطلب معتمد مسبقاً؛ راجع طابور المقاصات.':'تم حفظ طلب المقاصة محلياً وسيُعتمد في الخلفية. تابع حالته من طابور اعتماد المقاصات.');
    }}/>}
   {(preview||register)&&<div className="clearing-print-modal fixed inset-0 z-[100] bg-slate-900/60">
    <div className="clearing-preview-dialog" role="dialog" aria-modal="true" aria-label={register?'معاينة سجل المقاصة':'معاينة سند المقاصة'} data-no-modal-expand>
