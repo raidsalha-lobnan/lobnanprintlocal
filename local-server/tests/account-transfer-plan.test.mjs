@@ -112,3 +112,22 @@ test('discount contract is explicit; old pending requests preserve original norm
  assert.equal(r.sourceDiscount,10);assert.equal(r.targetDiscount,0);
  assert.throws(()=>normalizeAccountTransferRequest({requestId:legacy.requestId,date:legacy.date,reversesId:'clr-1',discountContract:1,sourceDiscount:10}),/DISCOUNT_REVERSAL_IMMUTABLE/);
 });
+
+test('cash supplier clearing supports both sides without admitting the protected cash customer',()=>{
+ const customer={...endpoint('customer','ministry'),code:'CUST-0020'};
+ const cash={...endpoint('supplier','pt-cash-supplier'),code:'SUPP-0001'};
+ for(const side of ['debit','credit']){
+  for(const [source,target] of [[customer,cash],[cash,customer]]){
+   const plan=buildAccountTransferPlan({source,target,amount:2353,balanceSide:side});
+   const supplier=plan.effects.find(x=>x.id===cash.id);
+   const debit=source.id===cash.id?side==='credit':side==='debit';
+   assert.equal(supplier.signedLedgerDelta,debit?2353:-2353);
+   assert.equal(plan.accountDeltas['2101'],debit?-2353:2353);
+   assert.equal(plan.lines.reduce((n,l)=>n+l.debit,0),2353);
+   assert.equal(plan.lines.reduce((n,l)=>n+l.credit,0),2353);
+  }
+ }
+ assert.throws(()=>buildAccountTransferPlan({source:{...customer,id:'pt-cust-1'},target:cash,amount:10}),/CASH_CUSTOMER_IMMUTABLE/);
+ assert.throws(()=>buildAccountTransferPlan({source:{...customer,code:'CUST-0001'},target:cash,amount:10}),/CASH_CUSTOMER_IMMUTABLE/);
+ assert.throws(()=>buildAccountTransferPlan({source:{...cash,type:'customer'},target:customer,amount:10}),/ACCOUNT_TRANSFER_PARTY_INVALID/);
+});

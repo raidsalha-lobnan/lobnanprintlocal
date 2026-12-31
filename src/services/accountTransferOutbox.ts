@@ -1,6 +1,7 @@
 import type {AccountTransferPartyType,AccountTransferBalanceSide,DebtClearingRecord,ExpenseItem} from '../types';
 import type {ClearingSaveAction} from '../utils/clearingActions';
 import {authHeaders,getCurrentSessionActorId,getCurrentSessionToken,publicSyncApiUrl} from './secureAuth';
+import {CASH_SUPPLIER_ID} from '../utils/cashSupplier';
 import {durableWriteTransaction} from '../sync-next/durableWriteTransaction';
 
 export type TransferEndpoint={type:AccountTransferPartyType;id:string;subCustomerId?:string};
@@ -8,7 +9,7 @@ export type TransferRequest={requestId:string;date:string;discountContract?:1;so
 export type TransferJob={
  actor:string;request:TransferRequest;action:ClearingSaveAction;createdAt:number;
  state:'queued'|'retry'|'review'|'confirmed';attempts:number;nextAttemptAt:number;
- lease?:{id:string;until:number};error?:string;record?:DebtClearingRecord;confirmedAt?:number;dismissed?:boolean;
+ lease?:{id:string;until:number};error?:string;record?:DebtClearingRecord;confirmedAt?:number;dismissed?:boolean;cashSupplierRecoveryTried?:boolean;
 };
 export const transferQueueEvent='lobnan:account-transfer-outbox';
 const DB='lobnan-account-transfer-outbox-v1',STORE='requests';
@@ -124,6 +125,26 @@ export async function retryAccountTransfer(actor:string,id:string){
  });
  notify();
 }
+// V1.1.777 could misclassify this dedicated supplier as the protected cash
+// customer. Reopen only matching immutable requests, once, after the actual
+// server advertises the new narrow accounting contract. Other reviews stay put.
+const cashSupplierReview=(row:TransferJob)=>row.state==='review'&&!row.cashSupplierRecoveryTried&&
+ ['CASH_CUSTOMER_IMMUTABLE','CASH_SUPPLIER_IMMUTABLE'].includes(row.error||'')&&
+ 'source' in row.request&&[row.request.source,row.request.target].some(p=>p.type==='supplier'&&p.id===CASH_SUPPLIER_ID);
+export async function recoverCashSupplierReviews(actor:string,serverSupports:boolean){
+ if(!actor||!serverSupports)return 0;
+ const changed=await transact(true,async s=>{
+  let count=0;
+  for(const row of await rows(s,actor)){
+   if(!cashSupplierReview(row)||row.lease&&row.lease.until>Date.now())continue;
+   await req(s.put({...row,cashSupplierRecoveryTried:true,state:'queued',nextAttemptAt:0,lease:undefined,error:undefined}));
+   count++;
+  }
+  return count;
+ });
+ if(changed)notify();
+ return changed;
+}
 export async function dismissConfirmedTransfer(actor:string,id:string){
  await transact(true,async s=>{
   const row=await req(s.get([actor,id])) as TransferJob|undefined;
@@ -189,14 +210,27 @@ export async function drainAccountTransfers(actor:string,options:DrainOptions){
 }
 const active=new Map<string,Promise<void>>();
 export function startAccountTransferRecovery(actor:string,onConfirmed:()=>void){
- let stopped=false;
+ let stopped=false,nextCapabilityCheck=0;
  const canSend=()=>!stopped&&sessionMatches(actor)&&navigator.onLine!==false;
+ const recoverUpgradedCashSupplier=async()=>{
+  if(!canSend()||Date.now()<nextCapabilityCheck)return;
+  nextCapabilityCheck=Date.now()+30000;
+  if(!(await listAccountTransfers(actor)).some(cashSupplierReview))return;
+  const base=publicSyncApiUrl(),token=getCurrentSessionToken();
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),3500);
+  try{
+   const response=await fetch(base+'/api/v1/health',{headers:authHeaders(base,token),cache:'no-store',signal:controller.signal});
+   const value=response.ok?await response.json():null;
+   if(canSend()&&value?.features?.cashSupplierClearingV1===true)await recoverCashSupplierReviews(actor,true);
+  }finally{clearTimeout(timer);}
+ };
  const kick=()=>{
   if(stopped||active.has(actor)||getCurrentSessionActorId()!==actor)return;
   const run=(async()=>{
    // A malformed old record remains intact for manual inspection. It must
    // not block other already-durable requests from reaching PostgreSQL.
    await migrateLegacyTransfer(actor).catch(()=>{});
+   if(canSend())await recoverUpgradedCashSupplier().catch(()=>{});
    if(canSend())await drainAccountTransfers(actor,{canSend,send,onConfirmed:()=>{if(!stopped&&sessionMatches(actor))onConfirmed();}});
   })().catch(()=>{}).finally(()=>{active.delete(actor);});
   active.set(actor,run);
@@ -208,6 +242,7 @@ export function startAccountTransferRecovery(actor:string,onConfirmed:()=>void){
 }
 export function transferQueueError(code?:string){
  if(!code)return '';
+ if(code==='CASH_CUSTOMER_IMMUTABLE'||code==='CASH_SUPPLIER_IMMUTABLE')return 'حساب نقدي محمي؛ يبقى الطلب محفوظاً. المقاصات المطابقة للمورد النقدي تُعاد بعد التحقق من دعم السيرفر.';
  if(code==='ACCOUNT_TRANSFER_ROUTE_UNAVAILABLE')return 'مسار المقاصة غير متاح؛ تحقق من تحديث السيرفر.';
  if(code==='LOCAL_SYNC_HTTP_TIMEOUT'||code==='ACCOUNT_TRANSFER_RECEIPT_MISMATCH')return 'لم يصل تأكيد الاعتماد؛ ستتم إعادة المحاولة بنفس المعرّف.';
  if(code==='SESSION_LOGIN_REQUIRED'||/401|UNAUTHORIZED|SESSION/.test(code))return 'بانتظار جلسة دخول صالحة لصاحب الطلب.';

@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {enqueueAccountTransfer,listAccountTransfers,migrateLegacyTransfer,legacyTransferKey,claimAccountTransfer,finishAccountTransfer,drainAccountTransfers,retryAccountTransfer,dismissConfirmedTransfer,verifiedTransferReceipt,classifyTransferFailure,type TransferRequest} from '../src/services/accountTransferOutbox';
+import {enqueueAccountTransfer,listAccountTransfers,migrateLegacyTransfer,legacyTransferKey,claimAccountTransfer,finishAccountTransfer,drainAccountTransfers,retryAccountTransfer,recoverCashSupplierReviews,dismissConfirmedTransfer,verifiedTransferReceipt,classifyTransferFailure,type TransferRequest} from '../src/services/accountTransferOutbox';
 import type {DebtClearingRecord} from '../src/types';
 const actor=()=>crypto.randomUUID();
 const input=(amount=2353)=>({requestId:crypto.randomUUID(),date:'2026-12-31',source:{type:'customer' as const,id:'customer'},target:{type:'supplier' as const,id:'supplier'},amount,balanceSide:'debit' as const,reason:'تسوية',notes:''});
@@ -63,4 +63,38 @@ test('mismatched receipt stays pending instead of reporting a confirmed clearing
  assert.equal(verifiedTransferReceipt(r,{...reply,record:{...reply.record,targetId:'wrong'}}),undefined);
  await drainAccountTransfers(a,{canSend:()=>true,send:async()=>({state:'confirmed',record:{...reply.record,amount:1}})});
  assert.equal((await listAccountTransfers(a))[0].state,'retry');
+});
+
+
+test('previous cash supplier review never blocks a fresh clearing and reopens only after server upgrade',async()=>{
+ const a=actor(),r={...input(),target:{type:'supplier' as const,id:'pt-cash-supplier'}},other=input(25);
+ const genuineCustomer={...input(5),source:{type:'customer' as const,id:'pt-cust-1'}};
+ const unrelated=input(12);
+ await enqueueAccountTransfer(a,r,'pdf');
+ const send=async(job:Awaited<ReturnType<typeof enqueueAccountTransfer>>)=>job.request.requestId===other.requestId
+  ?{state:'confirmed' as const,record:receipt(other).record}
+  :classifyTransferFailure(422,job.request.requestId===unrelated.requestId?'ACCOUNT_TRANSFER_INVALID_BALANCE':'CASH_CUSTOMER_IMMUTABLE');
+ await drainAccountTransfers(a,{canSend:()=>true,send});
+ const old=(await listAccountTransfers(a))[0];assert.equal(old.state,'review');
+ // New form supplies a different intent. Neither its creation nor posting
+ // waits for the earlier review to complete.
+ await enqueueAccountTransfer(a,other,'save');
+ await enqueueAccountTransfer(a,genuineCustomer,'save');
+ await enqueueAccountTransfer(a,unrelated,'save');
+ await drainAccountTransfers(a,{canSend:()=>true,send});
+ assert.equal((await listAccountTransfers(a)).find(x=>x.request.requestId===other.requestId)?.state,'confirmed');
+ assert.equal(await recoverCashSupplierReviews(a,false),0);
+ assert.equal(await recoverCashSupplierReviews(actor(),true),0);
+ assert.equal(await recoverCashSupplierReviews(a,true),1);
+ const reopened=(await listAccountTransfers(a)).find(x=>x.request.requestId===r.requestId)!;
+ assert.deepEqual(reopened.request,r);assert.equal(reopened.action,'pdf');assert.equal(reopened.state,'queued');
+ assert.equal(await recoverCashSupplierReviews(a,true),0);
+ await drainAccountTransfers(a,{canSend:()=>true,send});
+ assert.equal(await recoverCashSupplierReviews(a,true),0); // if still rejected, never loop
+ await retryAccountTransfer(a,r.requestId);
+ await drainAccountTransfers(a,{canSend:()=>true,send:async()=>({state:'confirmed',record:receipt(r).record})});
+ const jobs=await listAccountTransfers(a);
+ assert.equal(jobs.find(x=>x.request.requestId===r.requestId)?.state,'confirmed');
+ assert.equal(jobs.find(x=>x.request.requestId===genuineCustomer.requestId)?.state,'review');
+ assert.equal(jobs.find(x=>x.request.requestId===unrelated.requestId)?.state,'review');
 });
