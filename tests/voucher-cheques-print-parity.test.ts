@@ -6,6 +6,7 @@ import Module from 'node:module';
 import path from 'node:path';
 import {build} from 'esbuild';
 import React from 'react';
+import {saveReportPdf} from '../src/utils/reportPdfEngine';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {
  queuePostedVoucherOutput,consumePostedVoucherOutput,clearPostedVoucherOutput
@@ -39,7 +40,7 @@ test('receipt screen has close/cancel, cheque with bank clearance, save, print a
  const Modal=await compileComponent('pos/ReceiptVoucherModal.tsx','ReceiptVoucherModal',fixture);
  assert.equal(renderToStaticMarkup(React.createElement(Modal,{isOpen:false,onClose:()=>{}})),'');
  const html=renderToStaticMarkup(React.createElement(Modal,{isOpen:true,onClose:()=>{}}));
- for(const word of ['إضافة سند قبض جديد','طريقة القبض','شيك محصّل','إلغاء','حفظ وطباعة','حفظ PDF','اسم العميل'])assert.ok(html.includes(word),word);
+ for(const word of ['إضافة سند قبض جديد','طريقة القبض','شيك محصّل','إلغاء','حفظ وطباعة','حفظ PDF نسخة واحدة','حفظ PDF نسختين','اسم العميل'])assert.ok(html.includes(word),word);
  assert.match(html,/aria-label="إغلاق"/);
  assert.match(html,/الاسم الفرعي/);
 });
@@ -61,13 +62,16 @@ test('receipt and payment print the SAME pair of A5 vouchers on one A4 sheet',as
  assert.match(html,/سند صرف/);
  assert.match(html,/رقم الإيصال/);
  assert.match(html,/CH-77/);
- assert.match(html,/حفظ PDF/);
+ assert.match(html,/حفظ PDF نسخة واحدة/);
+ assert.match(html,/حفظ PDF نسختين/);
  assert.equal((html.match(/data-receipt-print-copy=/g)||[]).length,2);
  const receipt=await compileComponent('VoucherPrintModal.tsx','VoucherPrintModal',{
    ...fixture,selectedVoucherForPrint:{...voucher,type:'receipt',voucherNumber:'RCT-2026-0001'},setSelectedVoucherForPrint:()=>{}
  });
  const receiptHtml=renderToStaticMarkup(React.createElement(receipt));
  assert.match(receiptHtml,/سند قبض/);
+ assert.match(receiptHtml,/حفظ PDF نسخة واحدة/);
+ assert.match(receiptHtml,/حفظ PDF نسختين/);
  assert.equal((receiptHtml.match(/data-receipt-print-copy=/g)||[]).length,2);
 });
 test('formal voucher print preserves all data and aligns real ink over the stamp word',async()=>{
@@ -103,6 +107,10 @@ test('after-save print/pdf requests are one-shot and cannot accidentally repost'
  assert.equal(consumePostedVoucherOutput('wrong-id'),null);
  assert.equal(consumePostedVoucherOutput('vch-verified-123'),'pdf');
  assert.equal(consumePostedVoucherOutput('vch-verified-123'),null);
+ queuePostedVoucherOutput('vch-single-1','pdf-single');
+ assert.equal(consumePostedVoucherOutput('wrong-id'),null);
+ assert.equal(consumePostedVoucherOutput('vch-single-1'),'pdf-single');
+ assert.equal(consumePostedVoucherOutput('vch-single-1'),null);
  queuePostedVoucherOutput('payment-legacy-1','print');
  assert.equal(consumePostedVoucherOutput('payment-legacy-1'),'print');
  assert.throws(()=>queuePostedVoucherOutput('unsafe id/file','pdf'),/VOUCHER_OUTPUT_ID_INVALID/);
@@ -117,4 +125,68 @@ test('after-save print/pdf requests are one-shot and cannot accidentally repost'
  assert.match(receipt,/if\(confirmed\)/);
  assert.match(receipt,/queuePostedVoucherOutput\(confirmed.id/);
  assert.match(receipt,/chequeDueDate>date\|\|!chequeClearedConfirmed/);
+});
+
+
+test('single-copy PDF keeps the original half-A4 page and suppresses only copy 2',()=>{
+ const css=readFileSync(new URL('../src/index.css',import.meta.url),'utf8');
+ assert.match(css,/@page receiptVoucherTwoUp\s*\{[^}]*size:\s*210mm 297mm/);
+ assert.match(css,/@page receiptVoucherSingle\s*\{[^}]*size:\s*210mm 148\.5mm/);
+ assert.match(css,/\.receipt-a5-sheet\[data-voucher-pdf-copies="1"\] > \.receipt-a5-copy\[data-receipt-print-copy="1"\]\s*\{\s*display: none !important;/);
+ for(const [file,fn] of [['pos/ReceiptVoucherModal.tsx','submit'],['purchases/PaymentVoucherModal.tsx','quickSubmit']]){
+  const source=readFileSync(new URL('../src/components/'+file,import.meta.url),'utf8');
+  for(const action of ['pdf','pdf-single']){
+   assert.equal(source.split(fn+"('"+action+"')").length-1,2,'desktop and quick form '+file+' '+action);
+  }
+ }
+});
+test('copy selection is scoped inside exclusive PDF rendering, restored on success and failure',async()=>{
+ const attributes=()=>{const attrs=new Map<string,string>();return {
+  getAttribute:(k:string)=>attrs.get(k)??null,
+  setAttribute:(k:string,v:string)=>attrs.set(k,v),
+  removeAttribute:(k:string)=>attrs.delete(k)
+ };};
+ const body={...attributes(),children:[] as any[]};
+ const doc={title:'original title',body,fonts:{ready:Promise.resolve()},
+  head:{appendChild:()=>{}},createElement:()=>({textContent:'',remove:()=>{}})};
+ const root={...attributes(),ownerDocument:doc,parentElement:body,isConnected:true,dataset:{},
+  closest:()=>null,matches:(selector:string)=>selector==='.voucher-print-sheets.receipt-a5-sheet',
+  querySelector:()=>null,querySelectorAll:()=>[]};
+ body.children=[root];
+ const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document');
+ const oldApi=Object.getOwnPropertyDescriptor(globalThis,'electronAPI');
+ const pdf=new TextEncoder().encode('%PDF-'+ '0'.repeat(100));
+ const seen:string[]=[];
+ try{
+  Object.defineProperty(globalThis,'document',{value:doc,configurable:true});
+  Object.defineProperty(globalThis,'electronAPI',{value:{
+   renderPrintPdf:async()=>{seen.push(root.getAttribute('data-voucher-pdf-copies')!);return pdf;},
+   savePdfDownload:async()=>'/saved.pdf'
+  },configurable:true});
+  await saveReportPdf(root as any,{filename:'single.pdf',voucherCopies:1});
+  assert.equal(root.getAttribute('data-voucher-pdf-copies'),null);
+  await saveReportPdf(root as any,{filename:'double.pdf',voucherCopies:2});
+  assert.deepEqual(seen,['1','2']);
+  assert.equal(root.getAttribute('data-voucher-pdf-copies'),null);
+  const failing=async()=>{assert.equal(root.getAttribute('data-voucher-pdf-copies'),'1');throw Error('render failed');};
+  Object.defineProperty(globalThis,'electronAPI',{value:{renderPrintPdf:failing},configurable:true});
+  await assert.rejects(saveReportPdf(root as any,{filename:'fail.pdf',voucherCopies:1}),/render failed/);
+  assert.equal(root.getAttribute('data-voucher-pdf-copies'),null);
+  assert.equal(doc.title,'original title');
+  assert.equal(body.getAttribute('data-lobnan-pdf-active'),null);
+ }finally{
+  if(oldDoc)Object.defineProperty(globalThis,'document',oldDoc);else Reflect.deleteProperty(globalThis,'document');
+  if(oldApi)Object.defineProperty(globalThis,'electronAPI',oldApi);else Reflect.deleteProperty(globalThis,'electronAPI');
+ }
+});
+
+test('payment form renders two PDF choices on desktop and compact Telegram entry',async()=>{
+ const Component=await compileComponent('purchases/PaymentVoucherModal.tsx','PaymentVoucherModal',{
+  ...fixture,expenses:[],parties:[...fixture.parties,{id:'vendor',name:'Vendor',code:'SUPP-0020',type:'supplier',balance:-10}]
+ });
+ for(const quickTelegram of [false,true]){
+  const html=renderToStaticMarkup(React.createElement(Component,{isOpen:true,onClose:()=>{},quickTelegram}));
+  assert.match(html,/حفظ PDF نسخة واحدة/);
+  assert.match(html,/حفظ PDF نسختين/);
+ }
 });

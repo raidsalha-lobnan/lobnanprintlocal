@@ -193,7 +193,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
   setTargetType(type);setPartyId('');setSubName('');setError('');
  };
 
- const submit=async(action:'save'|'print'|'pdf'='save')=>{
+ const submit=async(action:'save'|'print'|'pdf'|'pdf-single'='save')=>{
   if(saving||quickInFlight.current)return;
   setError('');
   // Printing an existing receipt is a READ-ONLY action. Re-running the
@@ -202,7 +202,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
   if(action!=='save'&&currentVoucher){
    const authoritativeReceipt=vouchers.find(v=>v.id===currentVoucher.id)||currentVoucher;
    try{
-    queuePostedVoucherOutput(authoritativeReceipt.id,action==='print'?'print':'pdf');
+    queuePostedVoucherOutput(authoritativeReceipt.id,action);
     setSelectedVoucherForPrint(authoritativeReceipt);
     onClose();
    }catch(error){
@@ -323,7 +323,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
    if(confirmed){
     setSavedVoucher(confirmed);
     if(action!=='save'){
-     queuePostedVoucherOutput(confirmed.id,action==='print'?'print':'pdf');
+     queuePostedVoucherOutput(confirmed.id,action);
      setSelectedVoucherForPrint(confirmed);
     }
    }
@@ -339,7 +339,8 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
  if(quickTelegram)return <QuickVoucherFrame kind="receipt" onClose={saving?()=>{}:onClose} onSwitch={saving?undefined:onSwitchVoucherType} footer={<>
   <button type="button" disabled={saving} onClick={onClose}>إلغاء</button>
   <button type="button" disabled={saving} onClick={()=>void submit('save')} className="qv-save">{saving?'جارٍ الحفظ…':'حفظ'}</button>
-  <button type="button" disabled={saving} onClick={()=>void submit('print')} className="qv-save">حفظ وطباعة</button><button type="button" disabled={saving} onClick={()=>void submit('pdf')} className="qv-pdf">حفظ PDF</button>
+  <button type="button" disabled={saving} onClick={()=>void submit('print')} className="qv-save">حفظ وطباعة</button><button type="button" disabled={saving} onClick={()=>void submit('pdf-single')} className="qv-pdf">حفظ PDF نسخة واحدة</button>
+     <button type="button" disabled={saving} onClick={()=>void submit('pdf')} className="qv-pdf">حفظ PDF نسختين</button>
  </>}>
   <Q label="التاريخ"><DateInput aria-label="تاريخ السند" value={date} onChange={e=>setDate(e.target.value)}/></Q>
   <Q label="العملة"><select aria-label="العملة" value={currency} onChange={e=>{setCurrency(e.target.value);setRate(String(currencies.find(c=>c.code===e.target.value)?.rateAgainstBase||1));setBankCode('')}}>{currencies.map(c=><option key={c.code} value={c.code}>{c.code}</option>)}</select></Q>
@@ -538,9 +539,9 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
      المبلغ المقبوض يدخل مرة واحدة، والخصم يُسوى مع ذمم العميل بقيد مستقل. النقدي للصندوق الرئيسي، والبنكي يتطلب اختيار الصندوق. قبض الموردين والموظفين محمي من الترحيل غير المكتمل.
     </div>
    </div>
-   <footer className="px-4 py-3 flex items-center justify-between bg-white border-t border-slate-200 gap-3">
+   <footer className="px-4 py-3 flex flex-wrap items-center justify-between bg-white border-t border-slate-200 gap-3">
     <button type="button" onClick={onClose} disabled={saving} className="rounded-md border border-slate-300 bg-white px-5 py-2.5 text-slate-700 font-bold disabled:opacity-50">إلغاء</button>
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
      <button disabled={saving} onClick={()=>void submit('print')} type="button"
       title={currentVoucher?'طباعة السند المحفوظ دون إعادة تسجيل أو حفظ أي تعديل غير معتمد':'اعتماد السند الجديد ثم فتح معاينة الطباعة'}
       className="flex items-center gap-2 bg-blue-100 text-blue-800 font-bold rounded-md px-5 py-2.5 disabled:opacity-50">
@@ -552,10 +553,15 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
       <Check size={16}/>{saving?'جارٍ الحفظ...':currentVoucher?'حفظ التعديل':'اعتماد سند القبض'}
       <kbd dir="ltr" className="text-[10px] font-normal opacity-90">Ctrl+S</kbd>
      </button>
+     <button disabled={saving} onClick={()=>void submit('pdf-single')} type="button"
+      title="حفظ السند رسميًا ثم تنزيل PDF مطابق للطباعة دون حفظ عملية ثانية"
+      className="flex items-center gap-2 bg-slate-900 text-white font-bold rounded-md px-5 py-2.5 disabled:opacity-50">
+      حفظ PDF نسخة واحدة
+     </button>
      <button disabled={saving} onClick={()=>void submit('pdf')} type="button"
       title="حفظ السند رسميًا ثم تنزيل PDF مطابق للطباعة دون حفظ عملية ثانية"
       className="flex items-center gap-2 bg-slate-900 text-white font-bold rounded-md px-5 py-2.5 disabled:opacity-50">
-      حفظ PDF
+      حفظ PDF نسختين
      </button>
     </div>
    </footer>
@@ -563,3 +569,4 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
  </div>
  );
 };
+

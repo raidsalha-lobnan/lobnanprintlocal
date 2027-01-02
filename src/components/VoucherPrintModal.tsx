@@ -38,14 +38,15 @@ export const VoucherPrintModal: React.FC = () => {
         throw Error('لم تكتمل صور المستند. يمكنك حفظ PDF من زر المعاينة.');
       await saveReportPdf(root,{
         filename:documentPdfFilename(confirmed.type==='payment'?'سند صرف':'سند قبض',
-          displayVoucherNumber(confirmed,vouchers),undefined,confirmed.date),
-        paper:'a4'
+          displayVoucherNumber(confirmed,vouchers),action==='pdf-single'?'نسخة واحدة':undefined,confirmed.date),
+        paper:action==='pdf-single'?'a5-landscape':'a4',
+        voucherCopies:action==='pdf-single'?1:2
       });
     };
     void renderOutput().catch(error=>{
       if(cancelled)return;
       console.error('Voucher already posted; output failed',error);
-      setOutputError('تم اعتماد السند محاسبيًا، لكن إخراج '+(action==='pdf'?'PDF':'الطباعة')+
+      setOutputError('تم اعتماد السند محاسبيًا، لكن إخراج '+(action==='print'?'الطباعة':'PDF')+
         ' لم يكتمل. استخدم زر الطباعة أو حفظ PDF هنا دون إعادة حفظ العملية.');
     });
     return()=>{cancelled=true;};
@@ -127,7 +128,7 @@ export const VoucherPrintModal: React.FC = () => {
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-300 w-full max-w-3xl overflow-hidden flex flex-col max-h-[95vh] print:max-h-none print:shadow-none print:border-none print:w-full print:rounded-none print:overflow-visible">
         
         {/* Top Control Bar (Hidden when printing) */}
-        <div className="bg-slate-900 text-white px-5 py-3 flex items-center justify-between print:hidden border-b border-slate-800">
+        <div className="bg-slate-900 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2 print:hidden border-b border-slate-800">
           <div className="flex items-center gap-2.5">
             <div className="p-1.5 bg-blue-600 text-white rounded-lg">
               <Receipt className="w-4 h-4" />
@@ -140,8 +141,9 @@ export const VoucherPrintModal: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <ReportPdfButton filename={documentPdfFilename(isPayment?'سند صرف':'سند قبض',displayVoucherNumber(voucher,vouchers),undefined,voucher.date)} selector=".voucher-print-sheets" scope=".print-modal-container" compact />
+          <div className="flex flex-wrap items-center gap-2">
+            <ReportPdfButton filename={documentPdfFilename(isPayment?'سند صرف':'سند قبض',displayVoucherNumber(voucher,vouchers),'نسخة واحدة',voucher.date)} selector=".voucher-print-sheets" scope=".print-modal-container" paper="a5-landscape" voucherCopies={1} label="حفظ PDF نسخة واحدة" compact />
+            <ReportPdfButton filename={documentPdfFilename(isPayment?'سند صرف':'سند قبض',displayVoucherNumber(voucher,vouchers),undefined,voucher.date)} selector=".voucher-print-sheets" scope=".print-modal-container" voucherCopies={2} label="حفظ PDF نسختين" compact />
             <button
               onClick={handlePrint}
               className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
@@ -263,3 +265,4 @@ export const VoucherPrintModal: React.FC = () => {
     </div>
   );
 };
+

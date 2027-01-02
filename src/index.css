@@ -4486,3 +4486,35 @@ div.a4-notes-box {
 .statement-compact-rows .statement-page-table-wrap .report-sub-table > :is(thead, tbody, tfoot) > tr > :is(th, td) {
   padding-block: 1.5px !important;
 }
+
+
+/* Single-copy voucher PDF: preserve the exact half-A4 original at its native
+   size. Only the PDF renderer sets this temporary attribute; ordinary print
+   and the two-copy PDF keep the existing named A4 page. */
+@page receiptVoucherSingle {
+  size: 210mm 148.5mm;
+  margin: 0;
+}
+@media print {
+  .print-modal-container:has(.receipt-a5-sheet[data-voucher-pdf-copies="1"]),
+  .print-modal-container:has(.receipt-a5-sheet[data-voucher-pdf-copies="1"]) > div {
+    height: 148.5mm !important;
+    min-height: 148.5mm !important;
+    max-height: 148.5mm !important;
+  }
+  .receipt-a5-sheet[data-voucher-pdf-copies="1"] {
+    page: receiptVoucherSingle !important;
+    height: 148.5mm !important;
+    min-height: 148.5mm !important;
+    max-height: 148.5mm !important;
+  }
+  .receipt-a5-sheet[data-voucher-pdf-copies="1"] > .receipt-a5-copy[data-receipt-print-copy="1"] {
+    display: none !important;
+  }
+}
+
+/* Keep both PDF choices readable in the compact Telegram voucher footer. */
+@media screen {
+  .qv-frame[data-telegram-quick-voucher] .qv-footer { flex-wrap: wrap; }
+  .qv-frame[data-telegram-quick-voucher] .qv-footer .qv-pdf { flex: 1 1 45%; white-space: normal; }
+}
