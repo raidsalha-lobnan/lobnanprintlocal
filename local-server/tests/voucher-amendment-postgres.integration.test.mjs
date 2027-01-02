@@ -89,3 +89,61 @@ for(const type of ['receipt','payment']){
   }finally{await pool.end();}
  });
 }
+
+for(const type of ['receipt','payment']){
+ test('REAL PostgreSQL: linked USD '+type+' amendment, subsequent settlement and exact reversal',{skip:!url},async()=>{
+  const pool=new pg.Pool({connectionString:url,max:4});
+  try{
+   await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+   const workspace='ci-vam-linked-'+type+'-'+crypto.randomUUID(),svc=new SyncService(pool);
+   const receipt=type==='receipt',partyType=receipt?'customer':'supplier',counter=receipt?'1201':'2101';
+   const docEntity=receipt?'invoices':'purchases',docId='source-linked',id='vch-linked-one',partyId='party1';
+   const date='2026-12-13';
+   const push=(key,changes)=>svc.push(workspace,{id:key,workspaceId:workspace,changes});
+   const seeded=[
+    record('parties',partyId,{id:partyId,code:receipt?'CUST-0002':'SUP-0002',name:'Client One',type:partyType,balance:0}),
+    record('treasuries','treasury-cash-main',{id:'treasury-cash-main',name:'Main cash',accountCode:'CASH-1101',type:'cash_box',isDefault:true,status:'active',balance:0,currency:'ILS',currencyBalances:{ILS:0},transactions:[]}),
+    record('accounts','cash-acc',{id:'cash-acc',code:'1101',name:'Cash',type:'asset',balance:0}),
+    record('accounts','counter-acc',{id:'counter-acc',code:counter,name:'Counterparty',type:receipt?'asset':'liability',balance:0}),
+    record('roles','role1',{id:'role1',code:'SYS_ADMIN',permissions:{view:true,view_accounting:true,view_pos:true,add:true,edit:true,soft_delete:true,create_receipt:true,create_payment:true}})
+   ];
+   await push('seed',seeded);
+   // Simulate a verified legacy source document already in the server. Only
+   // isolated test data uses raw SQL; settlement/amendment/reversal use the real services.
+   const insert=(entity,recordId,value)=>pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[workspace,entity,recordId,value]);
+   const line=(accountCode,debit,credit,pid)=>({accountCode,accountName:accountCode,debit,credit,...(pid?{counterpartyId:pid,counterpartyType:partyType}:{})});
+   const doc={id:docId,invoiceNumber:receipt?'INV-0001':'PUR-0001',date:'2026-12-01',
+    isOfficial:true,isAccountingPosted:true,postedAt:'2026-12-01T00:00:00Z',currency:'USD',exchangeRate:3.5,
+    totalAmount:200,baseTotalAmount:700,paidAmount:0,basePaidAmount:0,status:'unpaid',paymentMethod:'credit',
+    ...(receipt?{customerId:partyId,customerName:'Client One',counterpartyType:'customer',counterpartyId:partyId,remainingAmount:200,baseRemainingAmount:700,receiptVoucherTotalBase:0,cashPaidAmount:0,bankPaidAmount:0}:{supplierId:partyId,supplierName:'Client One',counterpartyType:'supplier',counterpartyId:partyId,paymentVoucherTotalBase:0})};
+   await insert(docEntity,docId,doc);
+   await insert('journalEntries','je-source',{id:'je-source',entryNumber:'JE-SOURCE',date:doc.date,referenceId:docId,referenceType:receipt?'pos_invoice':'purchase',
+    lines:receipt?[line('1201',700,0,partyId),line('4101',0,700)]:[line('1301',700,0),line('2101',0,700,partyId)]});
+   await pool.query("UPDATE sync_records SET value=jsonb_set(value,'{balance}',to_jsonb($2::numeric)) WHERE workspace=$1 AND entity='parties'",[workspace,receipt?700:-700]);
+   await pool.query("UPDATE sync_records SET value=jsonb_set(value,'{balance}','700'::jsonb) WHERE workspace=$1 AND entity='accounts' AND record_id='counter-acc'",[workspace]);
+   if(!receipt){
+    await pool.query("UPDATE sync_records SET value=value || $2::jsonb WHERE workspace=$1 AND entity='treasuries' AND record_id='treasury-cash-main'",[workspace,JSON.stringify({balance:900,currencyBalances:{ILS:0,USD:300},transactions:[{id:'fx-opening',referenceId:'opening',type:'deposit',currency:'USD',amount:300,baseAmount:900,exchangeRate:3}]})]);
+    await pool.query("UPDATE sync_records SET value=jsonb_set(value,'{balance}','900'::jsonb) WHERE workspace=$1 AND entity='accounts' AND record_id='cash-acc'",[workspace]);
+   }
+   const makeVoucher=(key,amount,rate)=>({id:key,voucherNumber:receipt?'AUTO-RECEIPT':'AUTO-PAYMENT',type,date,partyId,partyName:'Client One',partyType,amount,baseAmount:Math.round(amount*rate*100)/100,currency:'USD',exchangeRate:rate,paymentMethod:'cash',treasuryAccountCode:'CASH-1101',accountCode:counter,description:'Linked FX',
+    ...(receipt?{referenceInvoiceId:docId,fxLinkedReceiptVersion:1}:{relatedDocId:docId,relatedDocType:'purchase_settlement',fxLinkedPaymentVersion:1})});
+   const created=await push('create',[record('vouchers',id,makeVoucher(id,100,4))]);
+   const version=created.changes.find(c=>c.entity==='vouchers').version;
+   const access=await resolveAccess(pool,workspace,{id:'u1',status:'active',roleId:'role1',allowedBranchIds:['*']});
+   const req={voucherId:id,expectedVersion:version,commandId:'vam-linked-first',patch:{amount:120,exchangeRate:3.8}};
+   const amended=await amendPostedVoucher(svc,workspace,req,'u1',access);
+   assert.deepEqual(await amendPostedVoucher(svc,workspace,req,'u1',access),JSON.parse(JSON.stringify(amended)));
+   const updated=amended.changes.find(c=>c.entity===docEntity).value;
+   assert.equal(updated.paidAmount,120);assert.equal(updated.basePaidAmount,420);
+   const nextId='vch-linked-second';
+   await push('second-settlement',[record('vouchers',nextId,makeVoucher(nextId,20,3.7))]);
+   const canceled=await reverseStandaloneVoucher(svc,workspace,{voucherId:id,expectedVersion:version+1,confirmed:true,reason:'verified cancellation after correction'},'u1',access);
+   const final=canceled.changes.find(c=>c.entity===docEntity).value;
+   assert.equal(final.paidAmount,20);assert.equal(final.basePaidAmount,70);
+   const treasury=canceled.changes.find(c=>c.entity==='treasuries').value;
+   assert.equal(treasury.currencyBalances.USD,receipt?20:280);
+   assert.equal(treasury.balance,receipt?74:840);
+   assert.equal(canceled.changes.find(c=>c.entity==='parties').value.balance,receipt?630:-630);
+  }finally{await pool.end();}
+ });
+}

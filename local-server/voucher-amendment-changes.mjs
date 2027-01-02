@@ -40,17 +40,18 @@ export function buildVoucherAmendmentChanges(input,workspace){
   const fresh=movements.filter(x=>x.treasuryId===id);
   if(!fresh.length||new Set(fresh.map(t=>t.id)).size!==fresh.length||
      fresh.some(t=>(v.transactions||[]).some(old=>old.id===t.id)))fail('MOVEMENT_ID_ALREADY_USED');
-  let balance=v.balance,native=held.ILS??0;
+  let balance=v.balance;const native={...held};
   const appended=[];
   // All events are committed together. Record deposits before withdrawals
   // so a date-only change cannot create a transient negative running balance.
   for(const t of [...fresh].sort((a,b)=>b.baseAmount-a.baseAmount)){
-   balance=add(balance,t.baseAmount);native=add(native,t.baseAmount);
-   if(balance<0||native<0)fail('INSUFFICIENT_TREASURY_BALANCE');
-   appended.unshift({...t,balanceAfter:balance,balanceAfterCurrency:native});
+   const c=t.currency||'ILS',sign=t.type==='deposit'?1:-1;
+   balance=add(balance,t.baseAmount);native[c]=add(native[c]??0,sign*t.amount);
+   if(balance<0||native[c]<0)fail('INSUFFICIENT_TREASURY_BALANCE');
+   appended.unshift({...t,balanceAfter:balance,balanceAfterCurrency:native[c]});
   }
-  if(balance!==add(v.balance,delta)||native!==add(held.ILS??0,delta))fail('TREASURY_DELTA_MISMATCH');
-  const value={...v,balance,currencyBalances:{...held,ILS:native},transactions:[...appended,...(v.transactions||[])]};
+  if(balance!==add(v.balance,delta)||Object.entries(plan.nativeDeltas[id]).some(([c,n])=>native[c]!==add(held[c]??0,n)))fail('TREASURY_DELTA_MISMATCH');
+  const value={...v,balance,currencyBalances:native,transactions:[...appended,...(v.transactions||[])]};
   verifyVoucherTreasuryBook(value);
   changes.push(versioned('treasuries',row,value));
  }
@@ -61,9 +62,10 @@ export function buildVoucherAmendmentChanges(input,workspace){
  }
  for(const [code,delta] of Object.entries(plan.accountDeltas)){
   if(!delta)continue;
-  const row=one(accountRows,r=>r.value.code===code);
+  const row=one([...accountRows,...plan.newAccounts],r=>r.value.code===code);
   changes.push(versioned('accounts',row,{...row.value,balance:add(row.value.balance,delta)}));
  }
+ if(plan.linkedChange)changes.push(plan.linkedChange);
  // Strip undefined fields before fingerprinting; same JSON is sent to SQL.
  const command=JSON.parse(JSON.stringify({id:request.commandId,workspaceId:workspace,changes}));
  validateCommand(command,workspace);

@@ -245,7 +245,7 @@ export function assessFinancialChains(data){
      const rev=reversals[0],m=rev.movement,j=val(reversalJournal[0]),original=proof.original.value;
      const expected=original.lines.map(l=>({accountCode:l.accountCode,debit:cents(l.credit),credit:cents(l.debit),counterpartyId:l.counterpartyId,counterpartyType:l.counterpartyType}));
      const actual=lines(reversalJournal[0]).map(l=>({accountCode:l.accountCode,debit:cents(l.debit),credit:cents(l.credit),counterpartyId:l.counterpartyId,counterpartyType:l.counterpartyType}));
-     if(m.originalTransactionId!==proof.current.tx.id||id(rev.treasury)!==proof.current.row.record_id||cents(m.baseAmount)!==-cents(proof.current.tx.baseAmount)||cents(m.amount)!==cents(v.amount)||m.currency!=='ILS'||j.reversesJournalId!==proof.original.record_id||JSON.stringify(actual)!==JSON.stringify(expected))throw Error('REVERSAL_EVIDENCE');
+     if(m.originalTransactionId!==proof.current.tx.id||id(rev.treasury)!==proof.current.row.record_id||cents(m.baseAmount)!==-cents(proof.current.tx.baseAmount)||cents(m.amount)!==cents(v.amount)||m.currency!==(v.currency||'ILS')||j.reversesJournalId!==proof.original.record_id||JSON.stringify(actual)!==JSON.stringify(expected))throw Error('REVERSAL_EVIDENCE');
     }
     matched=[proof.original];routeJournals=matched;
     movements=[{treasury:proof.current.row,movement:proof.current.tx}];

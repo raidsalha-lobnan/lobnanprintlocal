@@ -1,3 +1,5 @@
+import {voucherMoney,linkedId} from './voucher-amendment-money.mjs';
+import {loadLinkedAmendmentContext,planLinkedAmendment} from './voucher-amendment-linked.mjs';
 import {InputError,validateJournal,validId} from './sync-domain.mjs';
 import {proveVoucherTreasuryRoute,verifyVoucherTreasuryBook} from './voucher-treasury-revision.mjs';
 import {proveAmendmentHistory} from './voucher-amendment-plan.mjs';
@@ -31,7 +33,7 @@ export function voucherReversalCommandId(voucherId){
 /** Reverse the final effective immutable post, not the original amount/date.
  * An amended voucher remains one document; the earlier compensation chain
  * is retained intact and the ordinary reversal only cancels its last post. */
-function planAmendedVoucherReversal({voucherRow,journalRows,treasuryRows,partyRow,accountRows,actorId,reason,now,expectedVersion}){
+function planAmendedVoucherReversal({voucherRow,journalRows,treasuryRows,partyRow,accountRows,actorId,reason,now,expectedVersion,linkedContext}){
  const v=voucherRow.value,proof=proveAmendmentHistory(v,journalRows,treasuryRows);
  const active=proof.original.value,source=proof.current,treasury=source.row.value;
  const type=v.type,partyType=v.partyType??'customer',partyCode=partyType==='supplier'?'2101':'1201';
@@ -39,9 +41,9 @@ function planAmendedVoucherReversal({voucherRow,journalRows,treasuryRows,partyRo
   fail('VOUCHER_REVERSAL_PARTY_NOT_PROVEN');
  if((partyRow.value.balanceReconciliations||[]).some(r=>r.id==='receipt-proven-baseline-'+v.id))fail('VOUCHER_REVERSAL_HISTORICAL_BALANCE_REVIEW');
  if(treasury.status!=='active')fail('VOUCHER_REVERSAL_TREASURY_INVALID');
- const amount=cents(v.amount),discount=cents(v.discountAmount??0),sign=type==='receipt'?-1:1,delta=sign*amount;
+ const m=voucherMoney(v),amount=m.native,discount=m.discountBase,sign=type==='receipt'?-1:1,delta=sign*m.book;
  if(amount<=0||discount<0||!Number.isSafeInteger(amount+discount))fail('VOUCHER_REVERSAL_SETTLEMENT_AMOUNT_INVALID');
- const held=verifyVoucherTreasuryBook(treasury),balance=cents(treasury.balance)+delta,native=cents(held.ILS??0)+delta;
+ const held=verifyVoucherTreasuryBook(treasury),balance=cents(treasury.balance)+delta,native=cents(held[m.currency]??0)+sign*amount;
  if(balance<0||native<0)fail('VOUCHER_REVERSAL_TREASURY_FUNDS_REVIEW');
  if(!Number.isSafeInteger(balance)||!Number.isSafeInteger(native))fail('VOUCHER_REVERSAL_MONEY_INVALID');
  const date=new Date(now).toISOString().slice(0,10),commandId=voucherReversalCommandId(v.id);
@@ -50,11 +52,11 @@ function planAmendedVoucherReversal({voucherRow,journalRows,treasuryRows,partyRo
   description:'عكس سند '+v.voucherNumber+' — '+reason.trim(),lines:active.lines.map(l=>({...l,debit:l.credit,credit:l.debit,...(l.debitMinor!==undefined||l.creditMinor!==undefined?{debitMinor:l.creditMinor??cents(l.credit),creditMinor:l.debitMinor??cents(l.debit)}:{})}))};
  validateJournal(journal);
  const movement={id:'tx-voucher-reversal-'+v.id,treasuryId:source.row.record_id,treasuryName:treasury.name,date,
-  type:delta>0?'deposit':'withdrawal',amount:money(amount),actualAmount:money(amount),currency:'ILS',currencySymbol:'₪',exchangeRate:1,baseCurrency:'ILS',baseAmount:money(delta),actualBaseAmount:money(delta),
+  type:delta>0?'deposit':'withdrawal',amount:money(amount),actualAmount:money(amount),currency:m.currency,currencySymbol:v.currencySymbol??m.currency,exchangeRate:m.rate,baseCurrency:'ILS',baseAmount:money(delta),actualBaseAmount:money(sign*m.base),
   balanceAfter:money(balance),balanceAfterCurrency:money(native),originalTransactionId:source.tx.id,
   referenceType:'voucher_reversal',referenceId:v.id,voucherNumber:v.voucherNumber,partyName:v.partyName,description:'عكس '+v.voucherNumber+' — '+reason.trim(),paymentMethod:v.paymentMethod};
  if(treasury.transactions.some(t=>t.id===movement.id||t.originalTransactionId===source.tx.id))fail('VOUCHER_REVERSAL_ALREADY_RECORDED');
- const accountKinds={'1101':'asset','1102':'asset','1201':'asset','2101':'liability','5299':'expense','4299':'income'};
+ const accountKinds={'1101':'asset','1102':'asset','1201':'asset','2101':'liability','5299':'expense','4299':'income','4198':'income','5298':'expense'};
  const accountChanges=journal.lines.map(l=>{
   const row=exact(accountRows,l.accountCode),kind=accountKinds[l.accountCode];
   if(!kind||row.value.type!==kind&&!(kind==='income'&&row.value.type==='revenue'))fail('VOUCHER_REVERSAL_ACCOUNT_TYPE_MISMATCH');
@@ -62,11 +64,14 @@ function planAmendedVoucherReversal({voucherRow,journalRows,treasuryRows,partyRo
   if(!Number.isSafeInteger(next))fail('VOUCHER_REVERSAL_MONEY_INVALID');
   return versioned(row,'accounts',{...row.value,balance:money(next)});
  });
- const partyBalance=cents(partyRow.value.balance)-sign*(amount+discount);
+ const treasuryValue={...treasury,balance:money(balance),currencyBalances:{...held,[m.currency]:money(native)},transactions:[movement,...treasury.transactions]};
+ verifyVoucherTreasuryBook(treasuryValue);
+ const partyBalance=cents(partyRow.value.balance)-sign*(m.relief+discount);
  if(!Number.isSafeInteger(partyBalance))fail('VOUCHER_REVERSAL_MONEY_INVALID');
  return {id:commandId,changes:[versioned(voucherRow,'vouchers',{...v,status:'reversed',reversedAt:now,reversedBy:actorId,reversalCommandId:commandId,reversalExpectedVersion:expectedVersion,reversalReason:reason.trim()}),
   {entity:'journalEntries',id:journal.id,expectedVersion:0,value:journal},versioned(partyRow,'parties',{...partyRow.value,balance:money(partyBalance)}),
-  versioned(source.row,'treasuries',{...treasury,balance:money(balance),currencyBalances:{...held,ILS:money(native)},transactions:[movement,...treasury.transactions]}),...accountChanges]};
+  versioned(source.row,'treasuries',treasuryValue),...accountChanges,
+  ...(linkedId(v)?[planLinkedAmendment(v,v,linkedContext,{cancel:true}).change]:[])]};
 }
 
 /**
@@ -80,7 +85,7 @@ function planAmendedVoucherReversal({voucherRow,journalRows,treasuryRows,partyRo
  */
 export function planStandaloneVoucherReversal({
  voucherRow,journalRows,treasuryRows,partyRow,accountRows,
- invoiceRow=null,linkedReceiptRows=[],
+ invoiceRow=null,linkedReceiptRows=[],linkedContext=null,
  actorId,reason,now,expectedVersion,verifiedWorkshopAdvance=false
 }){
  const voucher=voucherRow?.value;
@@ -93,8 +98,9 @@ export function planStandaloneVoucherReversal({
  if(voucher.reversalCommandId||voucher.status==='reversed'||voucher.reversedAt)
    fail('VOUCHER_ALREADY_REVERSED');
  if(voucher.voucherRevisionHistory){
+  if(voucher.paymentMethod==='cheque')fail('VOUCHER_REVERSAL_CHEQUE_LIFECYCLE_REVIEW');
   if(typeof reason!=='string'||reason.trim().length<6||reason.trim().length>500||!actorId||!Number.isFinite(Date.parse(now)))fail('VOUCHER_REVERSAL_AUDIT_REQUIRED',422);
-  return planAmendedVoucherReversal({voucherRow,journalRows,treasuryRows,partyRow,accountRows,actorId,reason,now,expectedVersion});
+  return planAmendedVoucherReversal({voucherRow,journalRows,treasuryRows,partyRow,accountRows,actorId,reason,now,expectedVersion,linkedContext});
  }
  if(!['ILS',undefined].includes(voucher.currency)||
     Number(voucher.exchangeRate??1)!==1 ||
@@ -309,7 +315,7 @@ export async function reverseStandaloneVoucher(service,workspace,request,actorId
    const liquid=voucher.paymentMethod==='cash'?'1101':'1102';
    const accountRows=(await client.query(
      "SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='accounts' AND value->>'code'=ANY($2::text[]) FOR UPDATE",
-     [workspace,voucher.voucherRevisionHistory?['1101','1102','1201','2101','5299','4299']:[liquid,counterparty]])).rows;
+     [workspace,voucher.voucherRevisionHistory?['1101','1102','1201','2101','5299','4299','4198','5298']:[liquid,counterparty]])).rows;
    // A permitted voucher action must not cross a branch boundary into a
    // hidden customer, treasury or GL card. Fail before planning/writing.
    for(const [entity,rows] of [
@@ -319,7 +325,8 @@ export async function reverseStandaloneVoucher(service,workspace,request,actorId
        fail('VOUCHER_REVERSAL_LINKED_RECORD_PERMISSION_DENIED',403);
    }
    let invoiceRow=null,linkedReceiptRows=[];
-   if(voucher.referenceInvoiceId){
+   const linkedContext=voucher.voucherRevisionHistory?await loadLinkedAmendmentContext(client,workspace,voucher,access):null;
+   if(voucher.referenceInvoiceId&&!linkedContext){
      if(voucher.type!=='receipt')
        fail('LINKED_RECEIPT_REVERSAL_SPECIAL_SETTLEMENT_REVIEW');
      const invoiceRows=(await client.query(
@@ -360,7 +367,7 @@ export async function reverseStandaloneVoucher(service,workspace,request,actorId
    }
    const plan=planStandaloneVoucherReversal({
      voucherRow,journalRows,treasuryRows,
-     invoiceRow,linkedReceiptRows,
+     invoiceRow,linkedReceiptRows,linkedContext,
      partyRow:partyRows.length===1?partyRows[0]:null,
      accountRows,actorId,reason,now:new Date().toISOString(),
      expectedVersion,verifiedWorkshopAdvance
@@ -368,7 +375,8 @@ export async function reverseStandaloneVoucher(service,workspace,request,actorId
    const command={id:plan.id,workspaceId:workspace,changes:plan.changes};
    const receipt=await service.pushInTx(workspace,command,actorId,client,
      null,false,null,null,null,false,false,null,id,
-     voucher.referenceInvoiceId||null);
+     voucher.referenceInvoiceId||null,null,null,null,
+     voucher.voucherRevisionHistory?{voucherId:id,commandId:command.id,changes:command.changes}:null);
    const acknowledged=receipt.changes?.find(c=>
      c.entity==='vouchers'&&c.id===id)?.value;
    if(receipt.commandId!==commandId||

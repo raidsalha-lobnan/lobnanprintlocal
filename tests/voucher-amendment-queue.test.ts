@@ -49,12 +49,22 @@ test('durable local intent preserves confirmed voucher, prevents generic acknowl
   assert.equal((await local.listVisibleByKeys([{entity:'vouchers',id:old.id}]))[key]?.value?.amount,125);
  }finally{await local.close();if(originalStorage)Object.defineProperty(globalThis,'sessionStorage',originalStorage);else Reflect.deleteProperty(globalThis,'sessionStorage');}
 });
-test('unsupported linked and foreign vouchers cannot be offered generic amendment; recovery requires review',()=>{
+test('specialized settlement and cheque gating remains conservative; recovery requires review',()=>{
  const v=old as unknown as PaymentVoucher;
  assert.equal(supportsStandaloneVoucherAmendment(v),true);
- for(const alternative of [{currency:'USD'},{relatedDocId:'invoice'},{subCustomerName:'child'},{paymentMethod:'cheque'},{status:'reversed'}])
+ assert.equal(supportsStandaloneVoucherAmendment({...v,currency:'USD',exchangeRate:3.5} as PaymentVoucher),true);
+ assert.equal(supportsStandaloneVoucherAmendment({...v,referenceInvoiceId:'invoice'} as PaymentVoucher),true);
+ for(const alternative of [{currency:'USD',exchangeRate:0},{relatedDocId:'invoice'},{subCustomerName:'child'},{paymentMethod:'cheque'},{status:'reversed'}])
   assert.equal(supportsStandaloneVoucherAmendment({...v,...alternative} as PaymentVoucher),false);
  const cmd={id,workspaceId:'w',actorId:'actor',changes:[{...change,expectedVersion:2}],createdAt:1,attempts:0,retryAt:0,status:'conflict'} as SyncCommand;
  assert.equal(recoveryKind({command:cmd,document:cmd.changes[0],restorable:true}),'review');
  assert.equal(voucherAmendmentRequest({...cmd,changes:[{...cmd.changes[0],value:{...value,_voucherAmendmentIntentV1:{balance:5}} as JsonObject}]}),null);
+});
+
+test('linked amendment acknowledgement additionally requires the committed source document',async()=>{
+ const linked={...value,referenceInvoiceId:'invoice-1'};
+ const cmd={id,workspaceId:'w',actorId:'actor',changes:[{...change,value:linked,expectedVersion:2}],createdAt:1,attempts:0,retryAt:0,status:'pending'} as SyncCommand;
+ const proof=await receipt(cmd);
+ assert.equal(await completeVoucherAmendmentReceipt(cmd,proof),false);
+ assert.equal(await completeVoucherAmendmentReceipt(cmd,[...proof,{entity:'invoices',id:'invoice-1',version:4,value:{id:'invoice-1',paidAmount:125}}]),true);
 });

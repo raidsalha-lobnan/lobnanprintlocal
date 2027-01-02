@@ -72,7 +72,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
   useEffect(()=>{
     if(!isOpen)return;
     setQuickError(initialNotice||'');
-    setPurchaseId('');
+    setPurchaseId(voucherToEdit?.relatedDocType==='purchase_settlement'?(voucherToEdit.relatedDocId||''):'');
     setSubPartyId('');
     if(voucherToEdit){
       setPaymentTarget(voucherToEdit.partyType==='customer'?'customer':'supplier');
@@ -163,14 +163,16 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
   const linkedOptions=paymentTarget==='supplier' ? purchases.filter(p=>
     (p.counterpartyType||'supplier')==='supplier'&&(p.counterpartyId||p.supplierId)===(effectiveSupplier?.id||recipientId)&&
     p.currency&&p.currency!=='ILS'&&p.totalAmount-p.paidAmount>.005) : [];
-  const linkedPurchase=linkedOptions.find(p=>p.id===purchaseId);
+  const linkedPurchase=purchases.find(p=>p.id===purchaseId);
+  const linkedEdit=!!voucherToEdit&&voucherToEdit.relatedDocType==='purchase_settlement'&&!!voucherToEdit.relatedDocId;
+  const chequeEdit=voucherToEdit?.paymentMethod==='cheque';
   const canFinancialAmend=voucherAmendmentUiEnabled()&&!!voucherToEdit&&voucherToEdit.type==='payment'&&supportsStandaloneVoucherAmendment(voucherToEdit)&&
     !!parties.find(p=>p.id===voucherToEdit.partyId&&!subCustomerParentId(p)&&!isCashCustomerParty(p)&&!isCashSupplier(p));
   const oldPaymentEffect=canFinancialAmend&&voucherToEdit&&effectiveParty?.id===voucherToEdit.partyId?
-    voucherToEdit.amount+(voucherToEdit.discountAmount??0):0;
+    (voucherToEdit.payableReliefBase??voucherToEdit.baseAmount)+(voucherToEdit.baseDiscountAmount??0):0;
   const balanceAfter=paymentTarget==='expense'&&selectedExpense?
     Math.max(0,Number(selectedExpense.remainingAmount)-amount):
-    paymentTarget==='supplier'&&effectiveSupplier&&!linkedPurchase&&
+    paymentTarget==='supplier'&&effectiveSupplier&&!linkedPurchase&&!linkedEdit&&
     Number.isFinite(effectiveSupplier.balance)?
       Math.round((effectiveSupplier.balance-oldPaymentEffect+(amount+discount)*exchangeRate)*100)/100:
     paymentTarget==='customer'&&selectedCustomer&&!subPartyId&&Number.isFinite(selectedCustomer.balance)?
@@ -188,9 +190,9 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
   const notesChanged=!!voucherToEdit&&(description.trim()!==(voucherToEdit.description||'').trim()||
     paymentNote.trim()!==(voucherToEdit.paymentNotes||'').trim());
   const routeChanged=!!voucherToEdit&&!!treasuryCode&&treasuryCode!==voucherToEdit.treasuryAccountCode;
-  const financialChanged=!!voucherToEdit&&(routeChanged||amount!==voucherToEdit.amount||
+  const financialChanged=!!voucherToEdit&&(routeChanged||currencyCode!==(voucherToEdit.currency||'ILS')||exchangeRate!==Number(voucherToEdit.exchangeRate??1)||amount!==voucherToEdit.amount||
     discount!==(voucherToEdit.discountAmount??0)||voucherDate!==voucherToEdit.date||effectiveParty?.id!==voucherToEdit.partyId);
-  const routeLocked=saving||!!voucherToEdit&&!canCorrectTreasury&&!canFinancialAmend;
+  const routeLocked=saving||chequeEdit||!!voucherToEdit&&!canCorrectTreasury&&!canFinancialAmend;
   const eligibleTreasuries=treasuries.filter(t=>t.status==='active'&&
     (paymentMethod==='cash'
       ?t.accountCode===MAIN_CASH_TREASURY_CODE&&t.type==='cash_box'
@@ -217,7 +219,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     setQuickError('');
   };
   const handleRecipientChange=(id:string)=>{
-    if(saving||voucherToEdit&&!canFinancialAmend)return;
+    if(saving||linkedEdit||chequeEdit||voucherToEdit&&!canFinancialAmend)return;
     const option=options.find(o=>o.id===id);
     if(option?.disabled){setQuickError(option.subText||'الحساب محمي؛ لا يمكن صرف سند عليه.');return;}
     setRecipientId(id);
@@ -273,7 +275,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     {linkedOptions.map(p=><option key={p.id} value={p.id}>{p.invoiceNumber} - {(p.totalAmount-p.paidAmount).toFixed(2)} {p.currency}</option>)}
   </select>;
   const handleCurrencyChange=(code:string)=>{
-    if(paymentTarget!=='supplier'||linkedPurchase)return;
+    if(paymentTarget!=='supplier'||linkedPurchase||linkedEdit||chequeEdit)return;
     setCurrencyCode(code);
     setExchangeRate(currencies.find(c=>c.code===code)?.rateAgainstBase||1);
     if(paymentMethod!=='cash')setTreasuryCode('');
@@ -298,12 +300,19 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
              !Number.isFinite(discount)||discount<0||(paymentTarget!=='supplier'&&discount!==0)){
             setQuickError('تحقق من التاريخ والمبلغ والخصم والمستفيد والصندوق المعتمد.');return;
           }
+          let chequeCorrectionReference:string|undefined;
+          if(chequeEdit){
+            if(!chequeClearedConfirmed||chequeNumber!==voucherToEdit.chequeNumber||chequeBank!==voucherToEdit.chequeBank||chequeDueDate!==voucherToEdit.chequeDueDate){
+              setQuickError('ثبّت هوية الشيك وأكد الخصم البنكي قبل التصحيح.');return;}
+            chequeCorrectionReference=window.prompt('أدخل مرجع كشف البنك الذي يثبت التصحيح المالي:')?.trim();
+            if(!chequeCorrectionReference||chequeCorrectionReference.length<4){setQuickError('مرجع تصحيح البنك مطلوب.');return;}
+          }
           if(!window.confirm('سيُحفظ طلب تعديل السند دون تغيير الأرصدة حتى اعتماد الخادم لجميع القيود المرتبطة. هل تريد المتابعة؟'))return;
           quickBusy.current=true;setSaving(true);
           try{
             const result=await queueVoucherAmendment(voucherToEdit,{amount,discountAmount:discount,date:voucherDate,
               partyId:effectiveParty.id,treasuryAccountCode:treasuryCode,description,paymentNotes:paymentNote,
-              currency:'ILS',exchangeRate:1});
+              currency:currencyCode,exchangeRate,...(chequeCorrectionReference?{chequeCorrectionReference}:{})});
             if(!result.success){setQuickError(result.message||'لم يتم حفظ طلب التعديل.');return;}
             window.alert('تم حفظ طلب التعديل في طابور المزامنة، وبقي السند المعتمد وأرصدته دون تغيير حتى اعتماد الخادم.');
             onClose();
@@ -493,7 +502,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     }}
     onSelect={item=>handleRecipientChange(item.id)}
     allowQuickAdd={false} showAllOnOpen
-    disabled={!!voucherToEdit&&!canFinancialAmend||saving}
+    disabled={!!voucherToEdit&&(!canFinancialAmend||linkedEdit||chequeEdit)||saving}
     required placeholder={'ابحث عن '+recipientLabel+' بالاسم أو الرقم'}
     className="flex-1" inputClassName="p-2 font-bold" />;
   const handleSubmit=(e:React.FormEvent)=>{
@@ -532,9 +541,9 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
    {paymentMethod!=='cash'&&<Q wide label="الصندوق"><select aria-label="الصندوق" value={treasuryCode} onChange={e=>setTreasuryCode(e.target.value)}><option value="">اختر الصندوق</option>{eligibleTreasuries.map(t=><option key={t.id} value={t.accountCode}>{t.name}</option>)}</select></Q>}
    {paymentMethod==='bank_transfer'&&<Q wide label="المرجع"><input aria-label="رقم الحوالة" value={transferReference} onChange={e=>setTransferReference(e.target.value)} placeholder="اختياري"/></Q>}
    {supportsCheque&&paymentMethod==='cheque'&&<>
-    <Q label="الشيك"><input aria-label="رقم الشيك" value={chequeNumber} onChange={e=>setChequeNumber(e.target.value)}/></Q>
-    <Q label="استحقاق"><DateInput aria-label="تاريخ الاستحقاق" value={chequeDueDate} onChange={e=>setChequeDueDate(e.target.value)}/></Q>
-    <Q wide label="البنك"><input aria-label="البنك" value={chequeBank} onChange={e=>setChequeBank(e.target.value)}/></Q>
+    <Q label="الشيك"><input aria-label="رقم الشيك" value={chequeNumber} disabled={!!voucherToEdit||saving} onChange={e=>setChequeNumber(e.target.value)}/></Q>
+    <Q label="استحقاق"><DateInput aria-label="تاريخ الاستحقاق" value={chequeDueDate} disabled={!!voucherToEdit||saving} onChange={e=>setChequeDueDate(e.target.value)}/></Q>
+    <Q wide label="البنك"><input aria-label="البنك" value={chequeBank} disabled={!!voucherToEdit||saving} onChange={e=>setChequeBank(e.target.value)}/></Q>
     <Q wide label="إشعار خصم البنك"><input value={receiptNumber} onChange={e=>setReceiptNumber(e.target.value)} placeholder="رقم مرجع الخصم المؤكد"/></Q>
     <Q wide label="تأكيد الخصم"><label className="flex items-center gap-2">
       <input type="checkbox" checked={chequeClearedConfirmed} onChange={e=>setChequeClearedConfirmed(e.target.checked)}/>
@@ -610,13 +619,13 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
      <div className="grid grid-cols-2 md:grid-cols-[1fr_1fr_1fr_1fr_1.4fr] gap-2 items-end">
       <div><label className={field}>العملة</label>
        <select className={box} value={currencyCode}
-        disabled={paymentTarget!=='supplier'||!!linkedPurchase||saving||!!voucherToEdit}
+        disabled={paymentTarget!=='supplier'||!!linkedPurchase||linkedEdit||chequeEdit||saving||!!voucherToEdit&&!canFinancialAmend}
         onChange={e=>handleCurrencyChange(e.target.value)}>
         {currencies.map(c=><option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}
        </select></div>
       <div><label className={field}>سعر الصرف</label>
        <input className={box+' font-mono'} type="number" min="0.0001" step="any"
-        disabled={paymentTarget!=='supplier'||!!linkedPurchase||saving||!!voucherToEdit} value={exchangeRate}
+        disabled={paymentTarget!=='supplier'||saving||!!voucherToEdit&&!canFinancialAmend} value={exchangeRate}
         onChange={e=>setExchangeRate(Number(e.target.value)||1)}/></div>
       <div><label className={field}>المبلغ</label>
        <input aria-label="مبلغ الصرف" className={box+' font-mono text-blue-800 font-bold text-base'}
@@ -625,7 +634,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
       <div><label className={field}>خصم</label>
        <input aria-label="خصم تسوية" className={box+' font-mono'}
         type="number" min="0" step="0.01"
-        disabled={paymentTarget!=='supplier'||!!linkedPurchase||saving||!!voucherToEdit&&!canFinancialAmend}
+        disabled={paymentTarget!=='supplier'||!!linkedPurchase||linkedEdit||chequeEdit||saving||!!voucherToEdit&&!canFinancialAmend}
         value={paymentTarget==='supplier'?discount:0} onChange={e=>setDiscount(Number(e.target.value)||0)}/></div>
       <div className="rounded-md bg-blue-50 border border-blue-200 px-3 py-2">
        <span className="block text-[11px] text-blue-800 font-semibold">باقي الرصيد المتوقع بعد الصرف</span>
@@ -674,13 +683,13 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
       {supportsCheque&&paymentMethod==='cheque'&&
        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3 rounded-md border border-amber-200 bg-amber-50 p-3">
         <div><label className={field}>رقم الشيك *</label>
-         <input className={box} value={chequeNumber} required
+         <input className={box} value={chequeNumber} disabled={!!voucherToEdit||saving} required
           onChange={e=>setChequeNumber(e.target.value)} placeholder="رقم الشيك الصادر"/></div>
         <div><label className={field}>البنك المسحوب عليه *</label>
-         <input className={box} value={chequeBank} required
+         <input className={box} value={chequeBank} disabled={!!voucherToEdit||saving} required
           onChange={e=>setChequeBank(e.target.value)}/></div>
         <div><label className={field}>تاريخ الاستحقاق *</label>
-         <DateInput className={box} value={chequeDueDate} required onChange={e=>setChequeDueDate(e.target.value)}/></div>
+         <DateInput className={box} value={chequeDueDate} disabled={!!voucherToEdit||saving} required onChange={e=>setChequeDueDate(e.target.value)}/></div>
         <label className="md:col-span-3 flex gap-2 items-center text-[11px] text-amber-900 font-semibold">
          <input type="checkbox" checked={chequeClearedConfirmed} onChange={e=>setChequeClearedConfirmed(e.target.checked)}/>
          أؤكد أن البنك خصم قيمة الشيك فعلًا، وليس شيكًا صادرًا مؤجلًا

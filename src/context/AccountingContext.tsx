@@ -8572,17 +8572,21 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const metadata=receiptAdministrativePatch(baseline,updates);
       if(metadata)return await amendVoucherAdministration(baseline,metadata);
       if(voucherAmendmentUiEnabled()&&supportsStandaloneVoucherAmendment(baseline)){
-        if(id!==baseline.id||updates.currency!=='ILS'||updates.exchangeRate!==1||updates.subCustomerName?.trim()||updates.paymentMethod==='cheque')
+        const linked=!!baseline.referenceInvoiceId,cheque=baseline.paymentMethod==='cheque';
+        if(id!==baseline.id||updates.subCustomerName?.trim()||updates.paymentMethod==='cheque'&&!cheque||cheque&&updates.paymentMethod!=='cheque'||
+           (linked||cheque)&&(updates.partyId!==baseline.partyId||updates.currency!==(baseline.currency||'ILS'))||
+           linked&&(updates.discountAmount??0)!==0||cheque&&updates.treasuryAccountCode!==baseline.treasuryAccountCode)
           throw Error('يتطلب هذا التغيير مسار تسوية محاسبي مستقل.');
         const financialChanged=updates.amount!==baseline.amount||updates.date!==baseline.date||
           updates.partyId!==baseline.partyId||updates.treasuryAccountCode!==baseline.treasuryAccountCode||
-          (updates.discountAmount??0)!==(baseline.discountAmount??0);
+          (updates.discountAmount??0)!==(baseline.discountAmount??0)||updates.currency!==(baseline.currency||'ILS')||updates.exchangeRate!==Number(baseline.exchangeRate??1);
         if(financialChanged){
           return await queueVoucherAmendment(baseline,{
             amount:updates.amount,discountAmount:updates.discountAmount??0,date:updates.date,
             partyId:updates.partyId,partyType:'customer',treasuryAccountCode:updates.treasuryAccountCode,
             description:updates.description,paymentNotes:updates.transferReference??'',
-            transferReference:updates.transferReference??'',currency:'ILS',exchangeRate:1
+            ...(cheque&&updates.chequeCorrectionReference?{chequeCorrectionReference:updates.chequeCorrectionReference}:{}),
+            currency:updates.currency,exchangeRate:updates.exchangeRate
           });
         }
         // Preserve the historical external bank reference for metadata-only edits.
@@ -8628,6 +8632,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             // paid/outstanding amounts. Only apply the server-committed row.
             const updated=change.value as unknown as Invoice;
             setInvoices(prev=>prev.map(inv=>inv.id===change.id?updated:inv));
+          }else if(change.entity==='purchases'){
+            const updated=change.value as unknown as PurchaseInvoice;
+            setPurchases(prev=>prev.map(p=>p.id===change.id?updated:p));
           }else if(change.entity==='parties'){
             const updated=change.value as unknown as Party;
             setParties(prev=>prev.map(p=>p.id===change.id?updated:p));

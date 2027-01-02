@@ -1,3 +1,4 @@
+import {loadLinkedAmendmentContext} from './voucher-amendment-linked.mjs';
 import {InputError,validId} from './sync-domain.mjs';
 import {buildVoucherAmendmentChanges,amendmentRequestFingerprint} from './voucher-amendment-changes.mjs';
 
@@ -37,10 +38,18 @@ export async function amendPostedVoucher(service,workspace,request,actor,access)
   const treasuryRows=(await client.query("SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='treasuries' AND value IS NOT NULL AND (value->>'accountCode'=ANY($2::text[]) OR value->'transactions' @> jsonb_build_array(jsonb_build_object('referenceId',$3::text))) FOR UPDATE",[workspace,[v.treasuryAccountCode,request.patch.treasuryAccountCode??v.treasuryAccountCode],id])).rows;
   const journalRows=(await client.query("SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=$2 FOR UPDATE",[workspace,id])).rows;
   const partyRows=(await client.query("SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='parties' AND record_id=ANY($2::text[]) FOR UPDATE",[workspace,[v.partyId,request.patch.partyId??v.partyId]])).rows;
-  const accountRows=(await client.query("SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='accounts' AND value->>'code'=ANY($2::text[]) FOR UPDATE",[workspace,['1101','1102','1201','2101','5299','4299']])).rows;
+  const accountRows=(await client.query("SELECT record_id,version,value FROM sync_records WHERE workspace=$1 AND entity='accounts' AND value->>'code'=ANY($2::text[]) FOR UPDATE",[workspace,['1101','1102','1201','2101','5299','4299','4198','5298']])).rows;
   for(const [entity,records] of Object.entries({treasuries:treasuryRows,journalEntries:journalRows,parties:partyRows,accounts:accountRows}))
    if(records.some(r=>!r.value||!access.canRead(entity,r.value,r.record_id)))fail('PERMISSION_DENIED',403);
-  const command=buildVoucherAmendmentChanges({voucherRow:voucher,treasuryRows,journalRows,partyRows,accountRows,request,actor,now:new Date().toISOString()},workspace);
+  let chequeContext=null;
+  if(v.paymentMethod==='cheque'){
+   // A directly cleared legacy voucher is NOT a cheque lifecycle record.
+   // Conservatively reject any duplicate number, even across banks.
+   const checks=(await client.query("SELECT entity,record_id FROM sync_records WHERE workspace=$1 AND value IS NOT NULL AND entity IN ('cheques','vouchers') AND lower(trim(value->>'chequeNumber'))=lower(trim($2::text)) FOR UPDATE",[workspace,v.chequeNumber??''])).rows;
+   chequeContext={registerMatches:checks.filter(r=>r.entity==='cheques').length,voucherMatches:checks.filter(r=>r.entity==='vouchers').length};
+  }
+  const linkedContext=await loadLinkedAmendmentContext(client,workspace,v,access);
+  const command=buildVoucherAmendmentChanges({voucherRow:voucher,treasuryRows,journalRows,partyRows,accountRows,linkedContext,chequeContext,request,actor,now:new Date().toISOString()},workspace);
   return service.pushInTx(workspace,command,actor,client,null,false,null,null,null,false,false,null,null,null,null,null,
    {voucherId:id,commandId:command.id,changes:command.changes});
  });

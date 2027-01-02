@@ -1,4 +1,4 @@
-import {voucherAmendmentUiEnabled} from '../../sync-next/voucherAmendmentIntent';
+import {supportsStandaloneVoucherAmendment,voucherAmendmentUiEnabled} from '../../sync-next/voucherAmendmentIntent';
 import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../../utils/voucherDate';
 import {displayVoucherNumber} from '../../utils/voucherNumbering';
 import {queuePostedVoucherOutput} from '../../utils/voucherOutputAfterSave';
@@ -265,8 +265,15 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
   const method:PaymentVoucher['paymentMethod']=paymentRoute==='cheque'?'cheque':
    typeCode===MAIN_CASH_TREASURY_CODE?'cash':treasury.type==='digital_wallet'?'e_wallet':'bank_transfer';
   const current=currentVoucher;
-  if(current&&paymentRoute==='cheque'){
-   setError('تعديل شيك محصّل يتطلب تسوية موثقة في سجل الشيكات ولا يمكن تعديل القيود من هذا النموذج.');return;
+  let chequeCorrectionReference:string|undefined;
+  if(current&&(paymentRoute==='cheque'||current.paymentMethod==='cheque')){
+   if(!voucherAmendmentUiEnabled()||!supportsStandaloneVoucherAmendment(current)||current.paymentMethod!=='cheque'||paymentRoute!=='cheque'||
+     chequeNumber!==current.chequeNumber||chequeBank!==current.chequeBank||chequeDueDate!==current.chequeDueDate||
+     typeCode!==current.treasuryAccountCode||currency!==(current.currency||'ILS')||partyId!==current.partyId){
+    setError('لا يمكن تغيير هوية الشيك أو البنك أو الصندوق أو العميل أو العملة. استخدم دورة الشيكات المعتمدة.');return;
+   }
+   chequeCorrectionReference=window.prompt('أدخل المرجع الجديد من كشف البنك الذي يثبت التصحيح المالي للشيك المحصّل:')?.trim();
+   if(!chequeCorrectionReference||chequeCorrectionReference.length<4){setError('مرجع إثبات تصحيح البنك مطلوب.');return;}
   }
   if(current&&targetType!==(
    current.partyType||(
@@ -303,7 +310,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
      partyId,date,description:newVoucher.description,amount:entered,currency,
      exchangeRate:appliedRate,discountAmount:rebate,paymentMethod:method,
      treasuryAccountCode:typeCode,subCustomerName:subName,
-     transferReference:paymentNote
+     transferReference:paymentNote,chequeCorrectionReference
     });
     if(!result.success)throw Error(result.message||'تعذّر تعديل سند القبض.');
     if(result.pending)window.alert('تم حفظ طلب التعديل محليًا في طابور المزامنة. لا تتغير الأرصدة أو النسخة المعتمدة حتى يؤكد الخادم التعديل.');

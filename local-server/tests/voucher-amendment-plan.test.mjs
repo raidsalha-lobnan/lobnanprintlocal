@@ -102,10 +102,10 @@ test('wrong party journal attribution and insufficient funds rejected',()=>{
  assert.throws(()=>plan(f,{amount:101}),/ORIGINAL_LEDGER_NOT_PROVEN/);
  assert.throws(()=>plan(fixture('payment'),{amount:99999}),/INSUFFICIENT_TREASURY_BALANCE/);
 });
-test('linked, reversed, FX and cheque documents require domain specific engines',()=>{
- for(const edit of [{referenceInvoiceId:'inv-1'},{status:'reversed'},{currency:'USD'},{paymentMethod:'cheque'}]){
+test('unproven linked and foreign baselines, reversed and cheque documents fail closed',()=>{
+ for(const [edit,message] of [[{referenceInvoiceId:'inv-1'},/LINKED_SETTLEMENT_BASELINE_REVIEW/],[{status:'reversed'},/DOMAIN_REVISION_REQUIRED/],[{currency:'USD'},/TARGET_INVALID/],[{paymentMethod:'cheque'},/CHEQUE_CLEARANCE_REVIEW_REQUIRED/]]){
   const f=fixture();Object.assign(f.voucherRow.value,edit);
-  assert.throws(()=>plan(f,{amount:101}),/DOMAIN_REVISION_REQUIRED/);
+  assert.throws(()=>plan(f,{amount:101}),message);
  }
 });
 test('unrecognized patch cannot overwrite identity or computed balance',()=>{
@@ -176,8 +176,12 @@ function commitFixture(f,patch){
   if(c.entity==='vouchers')f.voucherRow=row(value,c.expectedVersion+1);
   if(c.entity==='journalEntries')f.journalRows.push(row(value,1));
   const key={treasuries:'treasuryRows',parties:'partyRows',accounts:'accountRows'}[c.entity];
-  if(key)f[key]=f[key].map(r=>r.record_id===c.id?row(value,c.expectedVersion+1):r);
+  if(key){if(c.expectedVersion===0)f[key].push({record_id:c.id,version:1,value});
+   else f[key]=f[key].map(r=>r.record_id===c.id?row(value,c.expectedVersion+1):r);}
+  if(f.linkedContext&&['invoices','purchases'].includes(c.entity))f.linkedContext.documentRow=row(value,c.expectedVersion+1);
  }
+ if(f.linkedContext){f.linkedContext.voucherRows=f.linkedContext.voucherRows.map(r=>r.record_id===f.voucherRow.record_id?f.voucherRow:r);
+  f.linkedContext.journalRows=[...f.linkedContext.journalRows.filter(r=>r.value.referenceId!==id),...f.journalRows];}
  f.request.expectedVersion=f.voucherRow.version;
  f.request.commandId+='-next';
  return command;
@@ -290,3 +294,88 @@ for(const type of ['receipt','payment']){
   assert.throws(()=>planStandaloneVoucherReversal(broken),/HISTORY_JOURNAL_MISSING/);
  });
 }
+
+function linkedFXFixture(type='receipt',currency='USD'){
+ const f=fixture(type),receipt=type==='receipt',fx=currency!=='ILS',rate=fx?4:1,historical=fx?3.5:1;
+ const v=f.voucherRow.value,t=f.treasuryRows[0].value,j=f.journalRows[0].value,tx=t.transactions[0],sourceId='doc-linked';
+ const base=100*rate,relief=100*historical,book=receipt?base:fx?300:100,gain=receipt?book-relief:relief-book;
+ Object.assign(v,{currency,exchangeRate:rate,baseAmount:base,...(receipt?{referenceInvoiceId:sourceId,...(fx?{receivableReliefBase:relief,fxRealizedAmount:gain,fxLinkedReceiptVersion:1}:{})}:{relatedDocId:sourceId,relatedDocType:'purchase_settlement',fxLinkedPaymentVersion:1,cashBookAmount:book,payableReliefBase:relief,fxRealizedAmount:gain})});
+ Object.assign(tx,{currency,exchangeRate:rate,baseAmount:(receipt?1:-1)*book});
+ j.lines=receipt?[line('1102',book,0),line('1201',0,relief,'pt-1')]:[line('1102',0,book),line('2101',relief,0,'pt-1')];
+ if(gain)j.lines.push(line('4198',0,gain));
+ if(fx){t.currency=currency;t.currencyBalances={ILS:0,USD:receipt?100:100};t.balance=book;
+  if(!receipt)t.transactions.push({id:'fx-opening',type:'deposit',currency,amount:200,baseAmount:600,exchangeRate:3,referenceId:'opening'});
+ }
+ const d={id:sourceId,isOfficial:true,isAccountingPosted:true,postedAt:now,date:'2026-12-01',currency,exchangeRate:historical,
+  ...(receipt?{customerId:'pt-1',remainingAmount:100,baseRemainingAmount:100*historical,receiptVoucherTotalBase:relief,cashPaidAmount:0,bankPaidAmount:0}:{supplierId:'pt-1',paymentVoucherTotalBase:relief}),
+  totalAmount:200,baseTotalAmount:200*historical,paidAmount:100,basePaidAmount:relief,status:'partial',paymentMethod:'credit'};
+ const src={id:'je-doc',entryNumber:'J-DOC',referenceId:sourceId,referenceType:receipt?'pos_invoice':'purchase',date:d.date,
+  lines:receipt?[line('1201',200*historical,0,'pt-1'),line('4101',0,200*historical)]:[line('1301',200*historical,0),line('2101',0,200*historical,'pt-1')]};
+ f.linkedContext={documentRow:row(d),voucherRows:[f.voucherRow],journalRows:[row(src),...f.journalRows],hasReturns:false};
+ if(gain)f.accountRows.push(row({id:'fx-gain',code:'4198',name:'أرباح فروق العملة',type:'revenue',balance:gain}));
+ return f;
+}
+test('linked ILS receipt: invoice settlement amount, treasury and AR move together',()=>{
+ const f=linkedFXFixture('receipt','ILS'),cmd=commitFixture(f,{amount:130,treasuryAccountCode:'CASH-1101'});
+ const invoice=cmd.changes.find(c=>c.entity==='invoices').value;
+ assert.equal(invoice.paidAmount,130);assert.equal(invoice.remainingAmount,70);
+ assert.equal(invoice.receiptVoucherTotalBase,130);assert.equal(invoice.paymentStatus,'partially_paid_cash');
+ assert.equal(f.partyRows[0].value.balance,970);assert.equal(f.treasuryRows[0].value.balance,9900);assert.equal(f.treasuryRows[1].value.balance,10130);
+});
+test('linked USD receipt: spot proceeds, historical AR and realized FX remain distinct across repeat and cancellation',()=>{
+ const f=linkedFXFixture(),first=commitFixture(f,{amount:120,exchangeRate:3.8});
+ assert.equal(f.voucherRow.value.baseAmount,456);assert.equal(f.voucherRow.value.receivableReliefBase,420);assert.equal(f.voucherRow.value.fxRealizedAmount,36);
+ assert.equal(f.treasuryRows[0].value.balance,456);assert.equal(f.treasuryRows[0].value.currencyBalances.USD,120);
+ assert.equal(f.linkedContext.documentRow.value.baseRemainingAmount,280);
+ const second=commitFixture(f,{amount:80,exchangeRate:3.5});
+ assert.equal(f.voucherRow.value.fxRealizedAmount,0);assert.equal(f.linkedContext.documentRow.value.baseRemainingAmount,420);
+ assert.equal(f.voucherRow.value.voucherRevisionHistory.length,2);
+ const rev=planStandaloneVoucherReversal({...f,partyRow:f.partyRows[0],actorId:actor,reason:'verified cancellation',expectedVersion:f.voucherRow.version});
+ assert.equal(rev.changes.find(c=>c.entity==='invoices').value.paidAmount,0);
+ assert.equal(rev.changes.find(c=>c.entity==='treasuries').value.currencyBalances.USD,0);
+ assert.equal(rev.changes.find(c=>c.entity==='treasuries').value.balance,0);
+});
+test('linked USD supplier payment: restored issue uses weighted carrying cost, not current spot',()=>{
+ const f=linkedFXFixture('payment');
+ const cmd=commitFixture(f,{amount:120,exchangeRate:3.7});
+ assert.equal(f.voucherRow.value.baseAmount,444);assert.equal(f.voucherRow.value.cashBookAmount,360);
+ assert.equal(f.voucherRow.value.payableReliefBase,420);assert.equal(f.voucherRow.value.fxRealizedAmount,60);
+ assert.equal(f.treasuryRows[0].value.balance,240);assert.equal(f.treasuryRows[0].value.currencyBalances.USD,80);
+ assert.equal(cmd.changes.find(c=>c.entity==='purchases').value.basePaidAmount,420);
+ const rev=planStandaloneVoucherReversal({...f,partyRow:f.partyRows[0],actorId:actor,reason:'verified cancellation',expectedVersion:f.voucherRow.version});
+ assert.equal(rev.changes.find(c=>c.entity==='purchases').value.basePaidAmount,0);
+ assert.equal(rev.changes.find(c=>c.entity==='treasuries').value.balance,600);
+});
+test('linked settlement rejects unverifiable balances, returns, party/currency changes and excess allocation',()=>{
+ const f=linkedFXFixture();
+ for(const patch of [{amount:201},{partyId:'pt-2'},{currency:'ILS',exchangeRate:1,treasuryAccountCode:'CASH-1101'},{date:'2026-11-01'}])assert.throws(()=>plan(f,patch),/LINKED_SETTLEMENT_BASELINE_REVIEW/);
+ for(const mutate of [x=>x.linkedContext.hasReturns=true,x=>x.linkedContext.documentRow.value.receiptVoucherTotalBase=999,x=>x.linkedContext.journalRows[0].value.lines[0].debit=600]){
+  const copy=structuredClone(f);mutate(copy);assert.throws(()=>plan(copy,{amount:120}));
+ }
+});
+test('standalone USD receipt conversion to native ILS retains exactly compensated currency history',()=>{
+ const f=linkedFXFixture(),v=f.voucherRow.value;
+ delete v.referenceInvoiceId;delete v.fxLinkedReceiptVersion;delete v.receivableReliefBase;delete v.fxRealizedAmount;f.linkedContext=null;
+ f.journalRows[0].value.lines=[line('1102',400,0),line('1201',0,400,'pt-1')];
+ const cmd=commitFixture(f,{amount:380,currency:'ILS',exchangeRate:1,treasuryAccountCode:'CASH-1101'});
+ assert.equal(f.treasuryRows[0].value.balance,0);assert.equal(f.treasuryRows[0].value.currencyBalances.USD,0);
+ assert.equal(f.treasuryRows[1].value.balance,10380);assert.equal(f.voucherRow.value.baseAmount,380);
+ assert.equal(cmd.changes.find(c=>c.entity==='parties').value.balance,1020);
+});
+
+test('direct cleared cheque correction requires unique proof and preserves cheque identity and route',()=>{
+ const f=fixture();
+ Object.assign(f.voucherRow.value,{paymentMethod:'cheque',chequeNumber:'C-42',chequeBank:'Bank',chequeDueDate:'2026-12-09',paymentNotes:'bank settlement original'});
+ const patch={amount:125,chequeCorrectionReference:'bank ledger correction 473'};
+ assert.throws(()=>plan(f,patch),/CHEQUE_CLEARANCE_REVIEW_REQUIRED/);
+ f.chequeContext={registerMatches:1,voucherMatches:1};
+ assert.throws(()=>plan(f,patch),/CHEQUE_CLEARANCE_REVIEW_REQUIRED/);
+ f.chequeContext={registerMatches:0,voucherMatches:1};
+ f.treasuryRows[0].value.transactions[0].paymentMethod='cheque';
+ const cmd=commitFixture(f,patch);
+ const v=cmd.changes.find(c=>c.entity==='vouchers').value;
+ assert.equal(v.chequeNumber,'C-42');assert.equal(v.chequeBank,'Bank');assert.equal(v.paymentMethod,'cheque');
+ assert.equal(v.chequeCorrectionReference,'bank ledger correction 473');
+ assert.throws(()=>plan(f,{...patch,amount:130}),/CHEQUE_CLEARANCE_REVIEW_REQUIRED/);
+ assert.throws(()=>plan(f,{...patch,chequeCorrectionReference:'new confirmation',treasuryAccountCode:'CASH-1101'}),/CHEQUE_IDENTITY_IMMUTABLE/);
+});
