@@ -193,7 +193,10 @@ test('REAL PostgreSQL: direct cleared cheque correction requires new bank refere
   assert.equal(await svc.head(workspace),before+1);
   // Simulate pre-existing legacy register overlap to check the SQL lookup,
   // without using any production document or generating another bank movement.
+  await assert.rejects(push('register-duplicate',[record('chequeActions','register-duplicate',{id:'register-duplicate',chequeId:'new-registry-cheque',expectedChequeVersion:0,kind:'receive',date:'2026-12-13',dueDate:'2026-12-12',branchId:'b1',chequeNumber:'CHQ-42',bankName:'Bank',drawerName:'Client One',customerId:'party1',currency:'ILS',amount:125})]),/CHEQUE_DIRECT_VOUCHER_ALREADY_EXISTS/);
   await pool.query("INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,'cheques','overlap',1,$2)",[workspace,{id:'overlap',chequeNumber:'CHQ-42'}]);
+  await assert.rejects(push('second-direct-cheque',[record('vouchers','duplicate-cleared-voucher',{id:'duplicate-cleared-voucher',type:'receipt',voucherNumber:'AUTO-RECEIPT',date:'2026-12-13',partyId:'party1',partyName:'Client One',partyType:'customer',amount:125,baseAmount:125,currency:'ILS',exchangeRate:1,paymentMethod:'cheque',treasuryAccountCode:'CASH-1102',accountCode:'1201',description:'Duplicate',chequeNumber:'CHQ-42',chequeBank:'Bank',chequeDueDate:'2026-12-12',paymentNotes:'duplicate'})]),/CHEQUE_ALREADY_ACCOUNTED/);
+
   await assert.rejects(amend({...req,commandId:'vam-overlap',expectedVersion:version+1,patch:{amount:130,chequeCorrectionReference:'new statement'}}),/CHEQUE_CLEARANCE_REVIEW_REQUIRED/);
   assert.equal(await svc.head(workspace),before+1);
  }finally{await pool.end();}

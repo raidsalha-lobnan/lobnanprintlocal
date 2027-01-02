@@ -43,6 +43,11 @@ export function buildSupplierPaymentEffects({voucher,party,treasury,liquid,payab
 }
 export async function postNewSupplierPayment(client,workspace,voucher,applied){
  if(voucher.voucherNumber!=='AUTO-PAYMENT'||voucher.type!=='payment')fail('PAYMENT_ATOMIC_MARKER_REQUIRED');
+ if(voucher.paymentMethod==='cheque'&&typeof voucher.chequeNumber==='string'&&voucher.chequeNumber.trim()){
+  const conflicts=(await client.query("SELECT record_id FROM sync_records WHERE workspace=$1 AND value IS NOT NULL AND value->>'chequeNumber'=$2 AND (entity='cheques' OR (entity='vouchers' AND record_id<>$3 AND value->>'paymentMethod'='cheque' AND COALESCE(value->>'status','')<>'reversed')) LIMIT 1",[workspace,voucher.chequeNumber.trim(),voucher.id])).rows;
+  if(conflicts.length)throw new InputError('CHEQUE_ALREADY_ACCOUNTED',409);
+ }
+
  if(!isValidVoucherDate(voucher.date))fail('PAYMENT_DATE_INVALID');
  const voucherNumber=await allocateVoucherNumber(client,workspace,'PAY');
  if(voucher.payableReliefBase!==undefined||voucher.cashBookAmount!==undefined||voucher.fxRealizedAmount!==undefined)fail('PAYMENT_SERVER_FIELDS_FORBIDDEN');

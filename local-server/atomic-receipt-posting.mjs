@@ -39,6 +39,11 @@ const validSub=(r,parent)=>r?.value&&!r.value._deleted&&!r.value.deletedAt&&r.va
  */
 export async function postNewCustomerReceipt(client,workspace,voucher,applied){
  if(!voucher||voucher.type!=='receipt')return;
+ if(voucher.paymentMethod==='cheque'&&typeof voucher.chequeNumber==='string'&&voucher.chequeNumber.trim()){
+  const conflicts=(await client.query("SELECT record_id FROM sync_records WHERE workspace=$1 AND value IS NOT NULL AND value->>'chequeNumber'=$2 AND (entity='cheques' OR (entity='vouchers' AND record_id<>$3 AND value->>'paymentMethod'='cheque' AND COALESCE(value->>'status','')<>'reversed')) LIMIT 1",[workspace,voucher.chequeNumber.trim(),voucher.id])).rows;
+  if(conflicts.length)throw new InputError('CHEQUE_ALREADY_ACCOUNTED',409);
+ }
+
  if(voucher.receivableReliefBase!==undefined||voucher.fxRealizedAmount!==undefined)throw new InputError('RECEIPT_SERVER_FIELDS_FORBIDDEN',422);
  const amountMinor=cents(voucher.amount,'AMOUNT');
  const baseMinor=cents(voucher.baseAmount,'BASE_AMOUNT');

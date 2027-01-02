@@ -206,7 +206,7 @@ export function planChequeTransition(previous,action,{serial,actorId,now,bankBoo
     bank(previous.bankTreasuryCode,-asMinor(original.bankDelta),-asMinor(original.bankUnitsDelta));
    }else if(clearanceMovement)failure('CHEQUE_CLEARANCE_BANK_MOVEMENT_REVIEW_REQUIRED');
    for(const line of j.lines)lines.push({...line,debit:line.credit,credit:line.debit});
-   fxGainMinor=-asMinor(original.fxGain);
+   fxGainMinor=-(asMinor(original.fxGain))||0;
    reversalEvidence={actionId:prior.id,journalId:j.id,movementId:clearanceMovement?.id,
     exchangeRate:previous.clearingExchangeRate??originalRate,actualBaseAmount:previous.clearingBaseAmount};
    event.reversesActionId=prior.id;event.fxRealizedAmount=moneyFromMinor(fxGainMinor);
