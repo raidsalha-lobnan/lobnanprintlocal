@@ -276,7 +276,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     setTreasuryCode(method==='cash'?MAIN_CASH_TREASURY_CODE:'');
   };
 
-  const quickSubmit=async(action:'save'|'print'|'pdf')=>{
+  const quickSubmit=async(action:'save'|'print'|'pdf'|'pdf-single')=>{
     if(quickBusy.current)return;
     setQuickError('');
     // Existing official vouchers can be printed/exported without a new posting.
@@ -305,7 +305,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
         return;
       }
       try{
-        queuePostedVoucherOutput(voucherToEdit.id,action==='print'?'print':'pdf');
+        queuePostedVoucherOutput(voucherToEdit.id,action);
         setSelectedVoucherForPrint(voucherToEdit);
         onClose();
       }catch(error){
@@ -434,7 +434,7 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
     }
     try{
       if(postedVoucher&&action!=='save'){
-        queuePostedVoucherOutput(postedVoucher.id,action==='print'?'print':'pdf');
+        queuePostedVoucherOutput(postedVoucher.id,action);
         setSelectedVoucherForPrint(postedVoucher);
       }
       onClose();
@@ -480,7 +480,8 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
    <button type="button" disabled={saving} onClick={onClose}>إلغاء</button>
    <button type="button" className="qv-save" disabled={saving} onClick={()=>void quickSubmit('save')}>حفظ</button>
    {hasOfficialPaymentVoucher&&<button type="button" className="qv-save" disabled={saving} onClick={()=>void quickSubmit('print')}>حفظ وطباعة</button>}
-   {hasOfficialPaymentVoucher&&<button type="button" className="qv-pdf" disabled={saving} onClick={()=>void quickSubmit('pdf')}>حفظ PDF</button>}
+   {hasOfficialPaymentVoucher&&<button type="button" className="qv-pdf" disabled={saving} onClick={()=>void quickSubmit('pdf-single')}>حفظ PDF نسخة واحدة</button>}
+   {hasOfficialPaymentVoucher&&<button type="button" className="qv-pdf" disabled={saving} onClick={()=>void quickSubmit('pdf')}>حفظ PDF نسختين</button>}
   </>}>
    {!voucherToEdit&&<Q wide label="نوع المستفيد">{targetPicker}</Q>}
    <Q label="التاريخ"><DateInput aria-label="تاريخ السند" value={voucherDate} onChange={e=>setVoucherDate(e.target.value)}/></Q>
@@ -690,12 +691,18 @@ export const PaymentVoucherModal:React.FC<PaymentVoucherModalProps>=({
        حفظ وطباعة</button>
       <button type="button" disabled={saving||(!hasOfficialPaymentVoucher&&!voucherToEdit)}
        title={!hasOfficialPaymentVoucher?'حفظ PDF الرسمي غير متاح لمسار السلفة أو المصروفات':''}
+       onClick={()=>void quickSubmit('pdf-single')}
+       className="px-5 py-2.5 rounded-md bg-slate-900 text-white font-bold disabled:opacity-50">
+       حفظ PDF نسخة واحدة</button>
+     <button type="button" disabled={saving||(!hasOfficialPaymentVoucher&&!voucherToEdit)}
+       title={!hasOfficialPaymentVoucher?'حفظ PDF الرسمي غير متاح لمسار السلفة أو المصروفات':''}
        onClick={()=>void quickSubmit('pdf')}
        className="px-5 py-2.5 rounded-md bg-slate-900 text-white font-bold disabled:opacity-50">
-       حفظ PDF</button>
+       حفظ PDF نسختين</button>
      </div>
     </footer>
    </section>
   </div>
   );
 };
+

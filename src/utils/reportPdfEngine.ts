@@ -5,7 +5,7 @@ import {paginateGenericA4Report} from './paginateGenericA4Report';
 /** Save the original print document; HTML/CSS are the source of truth.
  * This module never recalculates totals, retypesets or rasterizes pages. */
 export type PdfPaper='a4'|'a4-landscape'|'a5'|'a5-landscape'|'thermal';
-export type ReportPdfOptions={filename:string;paper?:PdfPaper;compact?:boolean;numberPages?:boolean;includeFormValues?:boolean};
+export type ReportPdfOptions={filename:string;paper?:PdfPaper;compact?:boolean;numberPages?:boolean;includeFormValues?:boolean;voucherCopies?:1|2};
 /** Filename only: do not modify invoice numbering or financial data.
  * A main / sub customer separator is not a valid Windows filename character. */
 export function invoicePdfFilename(number:unknown,partyName:unknown,fallbackParty='زبون نقدي'):string{
@@ -127,13 +127,22 @@ async function renderScopedPdf(doc:Document):Promise<Uint8Array>{
  return renderBrowserPrintPdf(doc);
 }
 // Single PDF export lifecycle for download, preview consumers and Telegram relay.
-async function renderOriginalReportBytes(root:HTMLElement,title?:string):Promise<Uint8Array>{
+async function renderOriginalReportBytes(root:HTMLElement,title?:string,voucherCopies?:1|2):Promise<Uint8Array>{
  if(savingPrintDocument)throw Error('PRINT_DOCUMENT_BUSY');
  if(!root.isConnected)throw Error('PRINT_DOCUMENT_NOT_MOUNTED');
  savingPrintDocument=true;
  let scoped:ReturnType<typeof scopeOriginalPrint>|undefined;
  let statementShell:HTMLElement|undefined;
+ let restoreVoucherCopies:(()=>void)|undefined;
  try{
+  // Select the copy count only while the renderer holds its global print lock.
+  // The original DOM and default physical two-up printing remain unchanged.
+  if(voucherCopies!==undefined){
+   if(!root.matches('.voucher-print-sheets.receipt-a5-sheet'))throw Error('VOUCHER_PDF_SURFACE_INVALID');
+   const previous=root.getAttribute('data-voucher-pdf-copies');
+   restoreVoucherCopies=()=>previous===null?root.removeAttribute('data-voucher-pdf-copies'):root.setAttribute('data-voucher-pdf-copies',previous);
+   root.setAttribute('data-voucher-pdf-copies',String(voucherCopies));
+  }
   let printable=root;
   const party=!!root.querySelector('table.report-table[data-statement-opening-balance]');
   const employee=!!root.querySelector('table.report-table[data-employee-statement]');
@@ -165,7 +174,7 @@ async function renderOriginalReportBytes(root:HTMLElement,title?:string):Promise
   const bytes=await renderScopedPdf(scoped.doc);
   if(bytes.length<100||new TextDecoder().decode(bytes.subarray(0,5))!=='%PDF-')throw Error('PRINT_PDF_INVALID');
   return bytes;
- }finally{scoped?.restore();statementShell?.remove();savingPrintDocument=false;}
+ }finally{scoped?.restore();statementShell?.remove();restoreVoucherCopies?.();savingPrintDocument=false;}
 }
 /** Same original-print PDF bytes for non-download consumers such as Telegram. */
 export async function renderReportSurfacePdf(root:HTMLElement):Promise<Blob>{
@@ -174,7 +183,7 @@ export async function renderReportSurfacePdf(root:HTMLElement):Promise<Blob>{
 }
 export async function saveReportPdf(root:HTMLElement,options:ReportPdfOptions):Promise<void>{
  const name=pdfDownloadName(options.filename);
- const bytes=await renderOriginalReportBytes(root,name.replace(/\.pdf$/i,''));
+ const bytes=await renderOriginalReportBytes(root,name.replace(/\.pdf$/i,''),options.voucherCopies);
  await downloadOriginalPdf(bytes,name);
 }
 export function requirePdfRoot(selector:string,scope:ParentNode=document):HTMLElement{
@@ -183,3 +192,4 @@ export function requirePdfRoot(selector:string,scope:ParentNode=document):HTMLEl
  if(!root)throw Error('لا يوجد تقرير أو مستند مفتوح للحفظ.');
  return root;
 }
+
