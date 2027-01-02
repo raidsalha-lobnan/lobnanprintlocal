@@ -1,4 +1,4 @@
-import {linkedSettlementJournals} from './voucher-amendment-linked.mjs';
+import {linkedSettlementJournals,purchaseSourceJournals} from './voucher-amendment-linked.mjs';
 import {isValidVoucherDate} from './settlement-date.mjs';
 import {allocateVoucherNumber} from './voucher-numbering.mjs';
 import {FX_GAIN_CODE,FX_LOSS_CODE,FX_GAIN_NAME,FX_LOSS_NAME} from './linked-receipt-fx.mjs';
@@ -60,8 +60,8 @@ export async function postNewSupplierPayment(client,workspace,voucher,applied){
   if(refs.some(x=>x.entity==='purchaseReturns'||x.value.type!=='payment'||!['purchase','purchase_settlement'].includes(x.value.relatedDocType)))fail('PAYMENT_LINKED_PURCHASE_BASELINE_REVIEW');
   const prior=refs.filter(x=>x.value.relatedDocType==='purchase_settlement').map(x=>x.value);
   const js=(await client.query("SELECT value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=ANY($2::text[])",[workspace,[p.id,...prior.map(x=>x.id)]])).rows.map(x=>x.value);
-  const orig=js.filter(j=>j.referenceId===p.id&&j.referenceType==='purchase'),settled=linkedSettlementJournals(prior,js,'2101',-1,v.partyId);
-  if(orig.length!==1)fail('PAYMENT_LINKED_PURCHASE_BASELINE_REVIEW');
+  const orig=purchaseSourceJournals(js,p.id),settled=linkedSettlementJournals(prior,js,'2101',-1,v.partyId);
+  if(!orig.length)fail('PAYMENT_LINKED_PURCHASE_BASELINE_REVIEW');
   let ap=0;
   for(const j of [...orig,...settled]){
    const lines=j.lines||[];if(!lines.length||lines.reduce((n,l)=>n+cents(l.debit)-cents(l.credit),0)!==0)fail('PAYMENT_LINKED_PURCHASE_BASELINE_REVIEW');

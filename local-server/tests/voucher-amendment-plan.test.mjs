@@ -380,3 +380,51 @@ test('direct cleared cheque correction requires unique proof and preserves chequ
  assert.throws(()=>plan(f,{...patch,chequeCorrectionReference:'bank settlement original',amount:130}),/CHEQUE_CLEARANCE_REVIEW_REQUIRED/);
  assert.throws(()=>plan(f,{...patch,chequeCorrectionReference:'new confirmation',treasuryAccountCode:'CASH-1101'}),/CHEQUE_IDENTITY_IMMUTABLE/);
 });
+
+import {partitionSourceSettlement,sourceSaleProposal,reattachSourceSettlement,purchaseSourceJournals} from '../voucher-amendment-linked.mjs';
+test('source invoice financial correction partitions independent FX receipts without reposting their money',()=>{
+ const f=linkedFXFixture(),part=partitionSourceSettlement(f.linkedContext);
+ assert.equal(part.direct.paidAmount,0);assert.equal(part.direct.basePaidAmount,0);
+ const proposed={...part.document,totalAmount:250,baseTotalAmount:875};
+ const direct=sourceSaleProposal(part,proposed);
+ assert.equal(direct.paidAmount,0);
+ const final=reattachSourceSettlement(part,direct);
+ assert.equal(final.paidAmount,100);assert.equal(final.basePaidAmount,350);
+ assert.equal(final.baseRemainingAmount,525);assert.equal(final.receiptVoucherTotalBase,350);
+ const withCash=sourceSaleProposal(part,{...proposed,cashPaidAmount:20,cashBaseAmount:70,paidAmount:120,basePaidAmount:420});
+ assert.equal(reattachSourceSettlement(part,withCash).paidAmount,120);
+ for(const patch of [{totalAmount:99,baseTotalAmount:346.5},{exchangeRate:3.6},{date:'2026-12-31'},{customerId:'different'}]){
+  assert.throws(()=>sourceSaleProposal(part,{...proposed,...patch}),/LINKED_SETTLEMENT_BASELINE_REVIEW/);
+ }
+ assert.equal(f.linkedContext.documentRow.value.totalAmount,200);
+});
+test('source purchase journal proof retains original and verifies every revision pair',()=>{
+ const f=linkedFXFixture('payment'),part=partitionSourceSettlement(f.linkedContext);
+ assert.equal(part.direct.paidAmount,0);
+ const final=reattachSourceSettlement(part,{...part.direct,totalAmount:300,baseTotalAmount:1050});
+ assert.equal(final.paidAmount,100);assert.equal(final.paymentVoucherTotalBase,350);
+ const initial=f.linkedContext.journalRows[0].value;
+ const rev={...initial,id:'reverse',referenceType:'purchase_correction',cashierRevisionId:'r1',approvedRevision:true,lines:initial.lines.map(l=>({...l,debit:l.credit,credit:l.debit}))};
+ const next={...initial,id:'next',cashierRevisionId:'r1',approvedRevision:true};
+ assert.equal(purchaseSourceJournals([initial,rev,next],initial.referenceId).length,3);
+ assert.throws(()=>purchaseSourceJournals([initial,rev],initial.referenceId),/LINKED_SETTLEMENT_BASELINE_REVIEW/);
+});
+
+import {planChequeTransition} from '../cheque-domain.mjs';
+test('foreign cheque bank reversal cancels its own original rate, bank book and realized gain',()=>{
+ const date='2027-01-02',a=(kind,id,extra={})=>({kind,id,chequeId:'chq',date,expectedChequeVersion:1,...extra});
+ const held=planChequeTransition(null,a('receive','a1',{expectedChequeVersion:0,branchId:'b1',customerId:'c1',amount:100,currency:'USD',exchangeRate:3.5,drawerName:'Drawer',bankName:'Bank',chequeNumber:'42',dueDate:date}),{serial:'CHQ-IN-1'}).next;
+ const deposited=planChequeTransition(held,a('deposit','a2',{bankTreasuryCode:'CASH-1102'})).next;
+ const cleared=planChequeTransition(deposited,a('clear_incoming','a3',{exchangeRate:4,bankReference:'original'}));
+ const journal={id:'je-cheque-a3',referenceType:'cheque',referenceId:'chq',chequeActionId:'a3',date,lines:cleared.lines};
+ const movement={id:'tx-cheque-a3',referenceType:'cheque',referenceId:'chq',date,currency:'USD',treasuryAccountCode:'CASH-1102',amount:100,baseAmount:400,type:'deposit'};
+ const req=a('reverse_clearance','a4',{notes:'actual bank reversal',bankReference:'new proof'}),ctx={clearanceJournal:journal,clearanceMovement:movement};
+ const reversed=planChequeTransition(cleared.next,req,ctx);
+ assert.equal(reversed.next.status,'deposited');assert.equal(reversed.fxGain,-50);assert.equal(reversed.bankDelta,-400);assert.equal(reversed.bankUnitsDelta,-100);
+ assert.equal(reversed.next.history.at(-1).reversesActionId,'a3');
+ assert.equal(reversed.next.clearingBaseAmount,undefined);assert.equal(reversed.reversalEvidence.movementId,movement.id);
+ assert.deepEqual(reversed.lines,journal.lines.map(l=>({...l,debit:l.credit,credit:l.debit})));
+ assert.throws(()=>planChequeTransition(cleared.next,req,{...ctx,clearanceMovement:{...movement,baseAmount:401}}),/CHEQUE_CLEARANCE_BANK_MOVEMENT_REVIEW_REQUIRED/);
+ assert.throws(()=>planChequeTransition(cleared.next,{...req,bankReference:'original'},ctx),/CHEQUE_CLEARANCE_REVERSAL_NEW_PROOF_REQUIRED/);
+ assert.throws(()=>planChequeTransition(reversed.next,req,ctx),/CHEQUE_CLEARANCE_REVERSAL_INVALID_STATE/);
+});

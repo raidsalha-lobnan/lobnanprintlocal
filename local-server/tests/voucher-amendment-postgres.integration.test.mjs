@@ -7,6 +7,7 @@ import {SyncService} from '../sync-service.mjs';
 import {resolveAccess} from '../access-policy.mjs';
 import {approvedReceiptTelegramText} from '../telegram-receipt-format.mjs';
 import {reverseStandaloneVoucher} from '../standalone-voucher-reversal.mjs';
+import {revisePostedInvoice} from '../invoice-revision-service.mjs';
 import {amendPostedVoucher} from '../voucher-amendment-transaction.mjs';
 const url=process.env.TEST_DATABASE_URL;
 const record=(entity,id,value,expectedVersion=0)=>({entity,id,value,expectedVersion});
@@ -116,6 +117,10 @@ for(const type of ['receipt','payment']){
     isOfficial:true,isAccountingPosted:true,postedAt:'2026-12-01T00:00:00Z',currency:'USD',exchangeRate:3.5,
     totalAmount:200,baseTotalAmount:700,paidAmount:0,basePaidAmount:0,status:'unpaid',paymentMethod:'credit',
     ...(receipt?{customerId:partyId,customerName:'Client One',counterpartyType:'customer',counterpartyId:partyId,remainingAmount:200,baseRemainingAmount:700,receiptVoucherTotalBase:0,cashPaidAmount:0,bankPaidAmount:0}:{supplierId:partyId,supplierName:'Client One',counterpartyType:'supplier',counterpartyId:partyId,paymentVoucherTotalBase:0})};
+   if(receipt){
+    Object.assign(doc,{warehouse:'Main',workflowStatus:'delivered',subtotal:200,discountTotal:0,taxAmount:0,taxRate:0,additionalCharges:0,items:[{itemId:'service1',itemName:'Print service',category:'services',quantity:1,unitPrice:200,discount:0,tax:0,total:200}]});
+    await insert('accounts','revenue-acc',{id:'revenue-acc',code:'4101',name:'Revenue',type:'revenue',balance:700});
+   }
    await insert(docEntity,docId,doc);
    await insert('journalEntries','je-source',{id:'je-source',entryNumber:'JE-SOURCE',date:doc.date,referenceId:docId,referenceType:receipt?'pos_invoice':'purchase',
     lines:receipt?[line('1201',700,0,partyId),line('4101',0,700)]:[line('1301',700,0),line('2101',0,700,partyId)]});
@@ -135,6 +140,18 @@ for(const type of ['receipt','payment']){
    assert.deepEqual(await amendPostedVoucher(svc,workspace,req,'u1',access),JSON.parse(JSON.stringify(amended)));
    const updated=amended.changes.find(c=>c.entity===docEntity).value;
    assert.equal(updated.paidAmount,120);assert.equal(updated.basePaidAmount,420);
+   if(receipt){
+    const source=amended.changes.find(c=>c.entity===docEntity);
+    const proposed={...source.value,totalAmount:250,baseTotalAmount:875,subtotal:250,remainingAmount:130,baseRemainingAmount:455,items:[{...doc.items[0],unitPrice:250,total:250}]};
+    const before=await svc.bootstrap(workspace);
+    const revision=await revisePostedInvoice(svc,workspace,{invoiceId:docId,commandId:'source-after-receipt',expectedVersion:source.version,proposed},'u1',access);
+    const newInvoice=revision.changes.find(c=>c.entity==='invoices').value;
+    assert.equal(newInvoice.paidAmount,120);assert.equal(newInvoice.basePaidAmount,420);assert.equal(newInvoice.baseRemainingAmount,455);
+    assert.equal(newInvoice.receiptVoucherTotalBase,420);
+    assert.equal(revision.changes.filter(c=>['vouchers','treasuries'].includes(c.entity)).length,0);
+    const after=await svc.bootstrap(workspace);
+    assert.deepEqual(after.records.filter(r=>['vouchers','treasuries'].includes(r.entity)),before.records.filter(r=>['vouchers','treasuries'].includes(r.entity)));
+   }
    const nextId='vch-linked-second';
    await push('second-settlement',[record('vouchers',nextId,makeVoucher(nextId,20,3.7))]);
    const canceled=await reverseStandaloneVoucher(svc,workspace,{voucherId:id,expectedVersion:version+1,confirmed:true,reason:'verified cancellation after correction'},'u1',access);
@@ -143,7 +160,7 @@ for(const type of ['receipt','payment']){
    const treasury=canceled.changes.find(c=>c.entity==='treasuries').value;
    assert.equal(treasury.currencyBalances.USD,receipt?20:280);
    assert.equal(treasury.balance,receipt?74:840);
-   assert.equal(canceled.changes.find(c=>c.entity==='parties').value.balance,receipt?630:-630);
+   assert.equal(canceled.changes.find(c=>c.entity==='parties').value.balance,receipt?805:-630);
   }finally{await pool.end();}
  });
 }

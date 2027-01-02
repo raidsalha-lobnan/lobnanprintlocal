@@ -142,3 +142,34 @@ test('Telegram uses linked actor, confirmed total, version, same document number
  assert.equal((await f.get('inventory','paper')).stockQuantity,11);
  }finally{await pool.end();}
 });
+
+test('PostgreSQL source purchase price correction preserves later settlement and its immutable evidence',{skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url});try{
+  const f=await fixture(pool),id='pur-linked-source';
+  await f.postPurchase(id,2,100,0);
+  // A verified pre-existing legacy ILS supplier settlement. Its journal and
+  // bank movement are historically distinct from the purchase's initial tender.
+  const v={id:'later-linked',type:'payment',voucherNumber:'PAY-LATER',date:'2026-12-02',partyId:'supplier',partyType:'supplier',partyName:'Vendor',relatedDocType:'purchase_settlement',relatedDocId:id,currency:'ILS',exchangeRate:1,amount:60,baseAmount:60,paymentMethod:'bank_transfer',treasuryAccountCode:'CASH-1102',accountCode:'2101',status:'active'};
+  const j={id:'je-later-linked',referenceId:v.id,referenceType:'payment',date:v.date,lines:[{accountCode:'2101',debit:60,credit:0,counterpartyId:'supplier'},{accountCode:'1102',debit:0,credit:60}]};
+  const insert=(entity,value)=>pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[f.workspace,entity,value.id,value]);
+  await insert('vouchers',v);await insert('journalEntries',j);
+  const patch=(entity,key,p)=>pool.query('UPDATE sync_records SET value=value || $4::jsonb,version=version+1 WHERE workspace=$1 AND entity=$2 AND record_id=$3',[f.workspace,entity,key,JSON.stringify(p)]);
+  await patch('purchases',id,{paidAmount:60,basePaidAmount:60,paymentVoucherTotalBase:60,status:'partial'});
+  await patch('parties','supplier',{balance:-140});
+  await patch('accounts','a-2101',{balance:140});await patch('accounts','a-1102',{balance:440});
+  const tx={id:'tx-later-linked',referenceId:v.id,referenceType:'payment',date:v.date,type:'withdrawal',currency:'ILS',amount:60,baseAmount:-60,exchangeRate:1,voucherNumber:v.voucherNumber};
+  await patch('treasuries','bank',{balance:440,currencyBalances:{ILS:440},transactions:[tx]});
+  const bank=await f.get('treasuries','bank');
+  const req={entity:'purchases',documentId:id,commandId:'rev-linked-source',expectedVersion:2,confirmed:true,proposed:purProposal(3,100,0)};
+  const result=await f.revise(req);
+  const out=result.changes.find(c=>c.entity==='purchases').value;
+  assert.equal(out.totalAmount,300);assert.equal(out.paidAmount,60);assert.equal(out.basePaidAmount,60);assert.equal(out.paymentVoucherTotalBase,60);
+  assert.equal((await f.get('parties','supplier')).balance,-240);
+  assert.deepEqual(await f.get('vouchers',v.id),v);assert.deepEqual(await f.get('journalEntries',j.id),j);assert.deepEqual(await f.get('treasuries','bank'),bank);
+  assert.equal((await f.get('accounts','a-2101')).balance,240);
+  await assert.rejects(f.revise({...req,commandId:'rev-below-settlement',expectedVersion:3,proposed:purProposal(1,50,0)}),/LINKED_SETTLEMENT_BASELINE_REVIEW/);
+  const again=await f.revise({...req,commandId:'rev-linked-source-again',expectedVersion:3,proposed:purProposal(4,100,0)});
+  assert.equal(again.changes.find(c=>c.entity==='purchases').value.paidAmount,60);
+  assert.deepEqual(await f.get('treasuries','bank'),bank);
+ }finally{await pool.end();}
+});
