@@ -1,3 +1,4 @@
+import {isRecoverablePartyOpening,completePartyOpeningReceipt} from './partyOpeningRecovery';
 import {queuedSettlement,completeSettlementReceipt} from './queuedSettlement';
 import { LocalSyncDb } from './localDb';
 import type {ManualJournalLedgerReadinessReport} from './manualJournalLedgerReadiness';
@@ -50,6 +51,7 @@ export interface SyncTransport {
   checkAtomicPosReceipts?(proofs:SettingsReceiptProof[]):Promise<Array<{commandId:string;changes:AppliedChange[]}>>;
   /** True only when the authenticated SQL server advertises the tested rebase. */
   supportsAtomicPosRebase?():Promise<boolean>;
+  supportsPartyOpeningRebase?():Promise<boolean>;
 
   watchLatest(
     onChanged: () => void,
@@ -425,6 +427,7 @@ export class SyncCoordinator {
           await this.confirmCommittedSettingsReceipts();
           await this.confirmCommittedAtomicPosReceipts();
           await this.recoverLegacyQueue();
+          await this.recoverPartyOpeningConflicts();
           await this.reconcileConflicts();
           await this.pushPending();
         }else{
@@ -616,6 +619,19 @@ export class SyncCoordinator {
         this.report({lastError:'LEGACY_QUEUE_RECOVERY: '+String(error)});
       }
     }
+  }
+
+  private async recoverPartyOpeningConflicts():Promise<void>{
+    if(!this.remote.supportsPartyOpeningRebase)return;
+    const candidates=(await this.local.pending()).filter(cmd=>isRecoverablePartyOpening(cmd)&&
+      (!secureLoginEnabled()||!!cmd.actorId)&&
+      mayProcessForCurrentActor(cmd,getCurrentSessionActorId(),secureLoginEnabled()));
+    if(!candidates.length)return;
+    let supported=false;
+    try{supported=await this.remote.supportsPartyOpeningRebase();}catch{return;}
+    if(!supported)return;
+    for(const cmd of candidates)
+      await this.local.scheduleVerifiedPartyOpeningRecovery(cmd.id,String(cmd.error||''));
   }
 
   private async reconcileConflicts():Promise<void>{
@@ -844,6 +860,7 @@ export class SyncCoordinator {
 
         // A response for a different operation must never clear that operation.
         if(receipt.commandId!==cmd.id)throw new PermanentSyncError('SYNC_RECEIPT_COMMAND_MISMATCH');
+        if(!completePartyOpeningReceipt(cmd,receipt.changes))throw new PermanentSyncError('PARTY_OPENING_RECEIPT_INCOMPLETE');
         const settlement=queuedSettlement(cmd);
         if(settlement&&!completeSettlementReceipt(settlement,receipt.changes))
           throw new PermanentSyncError('INCOMPLETE_VOUCHER_RECEIPT_REVIEW_REQUIRED');

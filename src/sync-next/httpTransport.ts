@@ -170,6 +170,10 @@ export class LocalHttpSyncTransport implements SyncTransport {
     const state=await this.request<{ok?:boolean;features?:{legacyInvoiceDeleteRecoveryV1?:boolean}}>('health');
     return state.ok===true && state.features?.legacyInvoiceDeleteRecoveryV1===true;
   }
+  async supportsPartyOpeningRebase():Promise<boolean>{
+    const state=await this.request<{ok?:boolean;features?:{partyOpeningRebaseV1?:boolean}}>('health');
+    return state.ok===true&&state.features?.partyOpeningRebaseV1===true;
+  }
   async supportsAtomicPosRebase():Promise<boolean>{
     const state=await this.request<{ok?:boolean;features?:{atomicPosRebaseV1?:boolean}}>('health');
     return state.ok===true && state.features?.atomicPosRebaseV1===true;

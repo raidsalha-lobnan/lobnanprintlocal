@@ -149,3 +149,40 @@ test('user manually enters FIRST customer opening from Save: PostgreSQL atomical
   ),/PARTY_OPENING_LEDGER_BASELINE_REVIEW|PARTY_OPENING_RECONCILE_FIRST|PARTY_OPENING_NOTHING_TO_POST/);
  }finally{await pool.end()}
 });
+
+test('stale opening correction is rebuilt in the locked SQL transaction; original fingerprint and journal remain immutable',{skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url}),svc=new SyncService(pool),w='ci-opening-rebase-'+crypto.randomUUID();
+ const seed=(entity,value,version)=>pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,$4,$5)',[w,entity,value.id,version,value]);
+ try{
+  await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+  await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[w]);
+  await seed('accounts',a('ar','1201','asset',9818.5),1638);
+  await seed('accounts',a('ap','2101','liability',0),1);
+  await seed('parties',p('target','customer',0,9818.5,'debit'),62);
+  const request={kind:'correct',id:'stale-opening-test',date,now:at,partyId:'target',
+    correction:{amount:46874,side:'debit',sourceDate:'2026-10-04',reason:'Verified historic amount'}};
+  const snapshot=async()=>(await svc.bootstrap(w)).records;
+  const rows={};for(const x of await snapshot())(rows[x.entity]??=[]).push(x);
+  const built=buildPartyOpeningPosting(rows,request);
+  const cmd={id:partyOpeningCommandId(request),workspaceId:w,changes:built.changes.map(c=>({...c,expectedVersion:rows[c.entity]?.find(x=>x.id===c.id)?.version??0}))};
+  // A separate verified sale changes the party/AR before the offline command arrives.
+  await pool.query("UPDATE sync_records SET version=version+1,value=jsonb_set(value,'{balance}',to_jsonb(9943.5::numeric)) WHERE workspace=$1 AND ((entity='parties' AND record_id='target') OR (entity='accounts' AND record_id='ar'))",[w]);
+  await seed('journalEntries',{id:'concurrent-sale',referenceType:'pos_invoice',referenceId:'sale',lines:[{accountCode:'1201',debit:125,credit:0,counterpartyId:'target'},{accountCode:'4101',debit:0,credit:125}]},1);
+  const original=structuredClone(cmd),committed=await svc.push(w,cmd);
+  assert.deepEqual(cmd,original);
+  assert.deepEqual(await svc.push(w,cmd),committed);
+  const after=await snapshot(),get=(e,id)=>after.find(x=>x.entity===e&&x.id===id);
+  assert.equal(get('parties','target').value.balance,56817.5);
+  assert.equal(get('accounts','ar').value.balance,56817.5);
+  assert.equal(get('accounts','account-opening-equity-3190').value.balance,46874);
+  const openings=after.filter(x=>x.entity==='journalEntries'&&x.value.referenceType==='party_opening');
+  assert.equal(openings.length,1);
+  assert.equal(openings[0].value.openingSources[0].beforeMinor,0);
+  assert.equal(openings[0].value.openingSources[0].afterMinor,4687400);
+  assert.equal(openings[0].value.lines.reduce((n,l)=>n+l.debit-l.credit,0),0);
+  assert.deepEqual(get('journalEntries','concurrent-sale').value.lines,[{accountCode:'1201',debit:125,credit:0,counterpartyId:'target'},{accountCode:'4101',debit:0,credit:125}]);
+  await assert.rejects(svc.push(w,{id:'delete-opening-journal',workspaceId:w,changes:[{entity:'journalEntries',id:openings[0].id,expectedVersion:openings[0].version,value:null}]}),/FINANCIAL_RECORD_REQUIRES_REVERSAL/);
+  await assert.rejects(svc.push(w,{id:'rewrite-opening-journal',workspaceId:w,changes:[{entity:'journalEntries',id:openings[0].id,expectedVersion:openings[0].version,value:{...openings[0].value,referenceType:'manual_journal'}}]}),/PARTY_OPENING_JOURNAL_IMMUTABLE/);
+  assert.deepEqual(await snapshot(),after);
+ }finally{await pool.end();}
+});

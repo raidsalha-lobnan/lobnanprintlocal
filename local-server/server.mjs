@@ -358,7 +358,7 @@ const srv=http.createServer(async(req,res)=>{
       }catch(error){console.warn('SYNC_HEALTH_DATABASE_UNAVAILABLE',String(error));}
       return json(res,200,{ok:true,workspace,database,authMode:STRICT_AUTH?'users':'legacy',
         telegramTransport:telegramHub.cloudWebhookActive?'cloud-webhook-configured':'polling',
-        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,documentRecoveryV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,pushChunksV2:true,gzipPushV1:GZIP_PUSH_ENABLED,recordManifestV1:true,accountBootstrapPagesV1:STRICT_AUTH,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashSupplierClearingV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true,backgroundDevicePostingV1:STRICT_AUTH}},cors);
+        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,partyOpeningRebaseV1:true,documentRecoveryV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,pushChunksV2:true,gzipPushV1:GZIP_PUSH_ENABLED,recordManifestV1:true,accountBootstrapPagesV1:STRICT_AUTH,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashSupplierClearingV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true,backgroundDevicePostingV1:STRICT_AUTH}},cors);
     }
     if(STRICT_AUTH&&req.method==='POST'&&url.pathname===TELEGRAM_CLOUD_RELAY_PATH){
       // A dedicated bot-update capability, never reusable as accounting auth.

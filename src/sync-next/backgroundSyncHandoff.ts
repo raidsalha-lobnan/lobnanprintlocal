@@ -1,3 +1,4 @@
+import {isRecoverablePartyOpening,completePartyOpeningReceipt} from './partyOpeningRecovery';
 import type {LocalSyncDb} from './localDb';
 import type {CommitReceipt,SyncCommand} from './types';
 import type {Invoice} from '../types';
@@ -28,6 +29,7 @@ export function validBackgroundReceipt(cmd:SyncCommand,receipt:CommitReceipt|nul
   if(!receipt||receipt.commandId!==cmd.id||!Array.isArray(receipt.changes)||!receipt.changes.length||
     !receipt.changes.every(c=>c&&typeof c.entity==='string'&&typeof c.id==='string'&&Number.isSafeInteger(c.version)&&c.version>0&&
       (c.value===null||typeof c.value==='object'&&!Array.isArray(c.value))))return false;
+  if(!completePartyOpeningReceipt(cmd,receipt.changes))return false;
   const settlement=queuedSettlement(cmd);
   if(settlement&&!completeSettlementReceipt(settlement,receipt.changes))return false;
   if(cmd.documentRecovery&&!cmd.invoiceRevision){
@@ -66,7 +68,7 @@ export async function holdBackgroundActor(){
     const exact=new Map(outcomes.map(outcome=>[outcome.commandId+'|'+outcome.fingerprint,outcome]));
     for(const cmd of await local.pending()){
       if(released||actor!==getCurrentSessionActorId()||token!==getCurrentSessionToken())return;
-      if(cmd.actorId!==actor||cmd.status!=='pending')continue;
+      if(cmd.actorId!==actor||(cmd.status!=='pending'&&!isRecoverablePartyOpening(cmd)))continue;
       const outcome=exact.get(cmd.id+'|'+await backgroundFingerprint(cmd));
       if(!outcome||released||actor!==getCurrentSessionActorId()||token!==getCurrentSessionToken())continue;
       if(outcome.status==='committed'){

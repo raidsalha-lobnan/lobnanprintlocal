@@ -16,6 +16,16 @@ function validCommand(cmd,actor){
   c.id.length>0&&Number.isSafeInteger(c.expectedVersion)&&c.expectedVersion>=0&&
   (c.value===null||typeof c.value==='object'&&!Array.isArray(c.value)));
 }
+function openingRecoveryCandidate(cmd,error){
+ if((cmd.autoRecoveryAttempts??0)>0||String(error||'').startsWith('PARTY_OPENING_RECOVERY_REVIEW:')||!/\b(?:VERSION_CONFLICT|PARTY_OPENING_EFFECT_MISMATCH)\b/.test(error||'')||
+  !cmd.id.startsWith('party-opening-')||cmd.atomicInvoiceId||cmd.invoiceRevision||cmd.documentRecovery||cmd.settlementDateCorrection)return false;
+ const journals=cmd.changes.filter(c=>c.entity==='journalEntries'),root=journals[0]?.value,r=root?.partyOpeningRequest;
+ return journals.length===1&&journals[0].expectedVersion===0&&root?.referenceType==='party_opening'&&
+  root.partyOpeningVersion===2&&r?.kind==='correct'&&cmd.id==='party-opening-'+r.id&&journals[0].id==='je-party-opening-'+r.id&&
+  cmd.changes.filter(c=>c.entity==='parties').length===1&&
+  cmd.changes.some(c=>c.entity==='parties'&&c.id===r.partyId&&c.expectedVersion>0)&&
+  cmd.changes.every(c=>c.value!==null&&['parties','accounts','inventory','journalEntries'].includes(c.entity));
+}
 function queueActor(queue){
  const meta=new Map((Array.isArray(queue.meta)?queue.meta:[]).filter(row=>row&&typeof row==='object').map(row=>[row.key,row.value]));
  const actor=meta.get('accountScopedBootstrapV1')?.actorId,cursor=meta.get('serverCursor');
@@ -87,10 +97,18 @@ function createPostingTransport(origin,token,signal,fetchImpl=fetch){
  }
  return send;
 }
+const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
+function completeOpeningReceipt(cmd,changes){
+ return !cmd.id.startsWith('party-opening-')||cmd.changes.every(c=>{
+  const matches=changes.filter(x=>x.entity===c.entity&&x.id===c.id);
+  return matches.length===1&&matches[0].value&&matches[0].version>c.expectedVersion&&
+   (c.entity!=='journalEntries'||JSON.stringify(canonical(matches[0].value))===JSON.stringify(canonical(c.value)));
+ });
+}
 function validReceipt(cmd,receipt){
  return receipt?.commandId===cmd.id&&Array.isArray(receipt.changes)&&receipt.changes.length>0&&
   receipt.changes.every(c=>c&&typeof c.entity==='string'&&typeof c.id==='string'&&Number.isSafeInteger(c.version)&&c.version>=1&&
-   (c.value===null||c.value&&typeof c.value==='object'&&!Array.isArray(c.value)));
+   (c.value===null||c.value&&typeof c.value==='object'&&!Array.isArray(c.value)))&&completeOpeningReceipt(cmd,receipt.changes);
 }
 function createBackgroundEngine({store,origin,fetchImpl=fetch,now=Date.now,notify=()=>{}}){
  const grants=new Map(),leases=new Map(),backoff=new Map();
@@ -125,6 +143,17 @@ function createBackgroundEngine({store,origin,fetchImpl=fetch,now=Date.now,notif
   }
   commands.sort((a,b)=>(Number(a.cmd?.createdAt)||0)-(Number(b.cmd?.createdAt)||0)||String(a.cmd?.id).localeCompare(String(b.cmd?.id)));
   const blocked=new Set();
+  let supportsOpeningRecovery;
+  async function openingSupported(){
+   if(supportsOpeningRecovery===undefined){
+    try{
+     const reply=await fetchImpl(origin+'/api/v1/health?workspace='+WORKSPACE,{method:'GET',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
+     const health=reply.ok?await reply.json():null;
+     supportsOpeningRecovery=health?.ok===true&&health.features?.partyOpeningRebaseV1===true;
+    }catch{supportsOpeningRecovery=false;}
+   }
+   return supportsOpeningRecovery;
+  }
   const block=cmd=>keys(cmd).forEach(key=>blocked.add(key));
   for(const {actor,name,cmd} of commands){
    if(stopped)break;
@@ -132,10 +161,9 @@ function createBackgroundEngine({store,origin,fetchImpl=fetch,now=Date.now,notif
    const digest=fingerprint(cmd);
    const result=store.backgroundOutcome(name,cmd.id,digest);
    if(result?.status==='committed'){stats.committed++;continue;}
-   if(cmd.status!=='pending'||
-      (result&&result.status!=='committed'&&cmd.attempts<=result.attempts)){
-    stats.review++;block(cmd);continue;
-   }
+   const heldForReview=cmd.status!=='pending'||(result&&result.status!=='committed'&&cmd.attempts<=result.attempts);
+   const recoverOpening=heldForReview&&openingRecoveryCandidate(cmd,result?.error||cmd.error);
+   if(heldForReview&&!recoverOpening){stats.review++;block(cmd);continue;}
    const grant=grants.get(actor);
    if(!grant||grant.expiresAt<=now()){stats.authorizationRequired++;block(cmd);continue;}
    if(held(actor)||cmd.changes.some(c=>blocked.has(c.entity+'\u001f'+c.id))||
@@ -143,6 +171,10 @@ function createBackgroundEngine({store,origin,fetchImpl=fetch,now=Date.now,notif
       (backoff.get(actor)||0)>now()){
     stats.pending++;block(cmd);continue;
    }
+   if(recoverOpening&&!await openingSupported()){stats.review++;block(cmd);continue;}
+   // Recheck after the asynchronous capability probe: the UI may have acquired
+   // the actor lease while we were waiting.
+   if(stopped||held(actor)){stats.pending++;block(cmd);continue;}
    // Only one original command at a time, across users. A lease interrupts the
    // current request; a lost response never clears the existing durable queue.
    const controller=new AbortController();
@@ -158,7 +190,8 @@ function createBackgroundEngine({store,origin,fetchImpl=fetch,now=Date.now,notif
     block(cmd);
     if(controller.signal.aborted){stats.pending++;continue;}
     if(error.authoritative&&[400,403,409,422].includes(error.status)){
-     store.storeBackgroundOutcome(name,cmd.id,digest,error.status===409?'conflict':'rejected',cmd.attempts,error.code||'BACKGROUND_REVIEW_REQUIRED',null);
+     store.storeBackgroundOutcome(name,cmd.id,digest,error.status===409?'conflict':'rejected',cmd.attempts,
+      (recoverOpening?'PARTY_OPENING_RECOVERY_REVIEW: ':'')+(error.code||'BACKGROUND_REVIEW_REQUIRED'),null);
      stats.review++;
     }else if(error.authoritative&&error.status===401){
      // Revoke/expiry is not a rejected financial command. Preserve and wait

@@ -161,10 +161,11 @@ function buildPartyOpeningPosting(rows, r, newParty) {
   const equity = equityRows[0] || { id: "account-opening-equity-3190", value: { code: OPENING_EQUITY_CODE, name: OPENING_EQUITY_NAME, type: "equity", balance: 0, isSystem: true } };
   const jid = "je-party-opening-" + r.id;
   if ((rows.journalEntries || []).some((x) => x.id === jid)) fail("PARTY_OPENING_ALREADY_POSTED");
+  const legacyOpeningEvidence = (partyId) => journals.some((j) => j.referenceType !== "party_opening" && (j.referenceId === partyId || j.lines?.some((l) => l.counterpartyId === partyId || l.partyId === partyId)) && (/open|initial|migration/i.test(j.referenceType || "") || j.lines?.some((l) => l.accountCode === OPENING_EQUITY_CODE) || /opening balance|initial balance|رصيد افتتاح|الأرصدة الافتتاحية/i.test(j.description || "")));
   const previouslyPosted = /* @__PURE__ */ new Map(), initialPosted = /* @__PURE__ */ new Set();
   for (const j of journals) {
     if (j.referenceType !== "party_opening") continue;
-    if (![1, 2].includes(j.partyOpeningVersion) || !Array.isArray(j.openingSources) || !j.openingSources.length) fail("PARTY_OPENING_LEGACY_EVIDENCE_REVIEW");
+    if (![1, 2].includes(j.partyOpeningVersion) || !Array.isArray(j.openingSources) || !j.openingSources.length || !Array.isArray(j.lines)) fail("PARTY_OPENING_LEGACY_EVIDENCE_REVIEW");
     const seen = /* @__PURE__ */ new Set();
     for (const s of j.openingSources) {
       const expectedCode = s.type === "customer" ? "1201" : s.type === "supplier" ? "2101" : "";
@@ -178,11 +179,15 @@ function buildPartyOpeningPosting(rows, r, newParty) {
       if (!Number.isSafeInteger(cumulative)) fail("PARTY_OPENING_LEGACY_EVIDENCE_REVIEW");
       previouslyPosted.set(s.partyId, cumulative);
     }
+    const sourceTotal = j.openingSources.reduce((n, s) => n + s.signedMinor, 0);
+    const equityNet = j.lines.filter((l) => l.accountCode === OPENING_EQUITY_CODE).reduce((n, l) => n + cents(l.debit ?? 0) - cents(l.credit ?? 0), 0);
+    if (!Number.isSafeInteger(sourceTotal) || equityNet !== -sourceTotal || j.lines.some((l) => l.accountCode !== OPENING_EQUITY_CODE && !j.openingSources.some((s) => l.counterpartyId === s.partyId && l.accountCode === (s.type === "customer" ? "1201" : "2101"))))
+      fail("PARTY_OPENING_LEGACY_EVIDENCE_REVIEW");
   }
   const candidate = r.kind === "correct" ? ps.find((x) => x.id === r.partyId) : void 0;
   const candidateCorrection = r.kind === "correct" ? r.correction : void 0;
   const firstManualCustomerOpening = Boolean(
-    candidate?.value.type === "customer" && candidateCorrection?.side === "debit" && typeof candidateCorrection.amount === "number" && cents(candidateCorrection.amount) > 0 && signedPartyOpening(candidate.value) === 0 && cents(candidate.value.initialBalance ?? 0) === 0 && (previouslyPosted.get(candidate.id) || 0) === 0 && !journals.some((j) => j.referenceType !== "party_opening" && /open|initial|migration/i.test(j.referenceType || "") && (j.referenceId === candidate.id || j.lines?.some((l) => l.counterpartyId === candidate.id || l.partyId === candidate.id)))
+    candidate?.value.type === "customer" && candidateCorrection?.side === "debit" && typeof candidateCorrection.amount === "number" && cents(candidateCorrection.amount) > 0 && signedPartyOpening(candidate.value) === 0 && cents(candidate.value.initialBalance ?? 0) === 0 && (previouslyPosted.get(candidate.id) || 0) === 0 && !legacyOpeningEvidence(candidate.id)
   );
   if (priorLedgerMismatch && !firstManualCustomerOpening) fail("PARTY_OPENING_LEDGER_BASELINE_REVIEW");
   const sources = [];
@@ -205,7 +210,7 @@ function buildPartyOpeningPosting(rows, r, newParty) {
       }
       if (!amount) continue;
       if (v.openingBalanceDate > r.date) fail("PARTY_OPENING_REQUEST_INVALID");
-      if (journals.some((j) => j.referenceType !== "party_opening" && /open|initial|migration/i.test(j.referenceType || "") && (j.referenceId === p.id || j.lines?.some((l) => l.counterpartyId === p.id || l.partyId === p.id)))) fail("PARTY_OPENING_LEGACY_EVIDENCE_REVIEW");
+      if (legacyOpeningEvidence(p.id)) fail("PARTY_OPENING_LEGACY_EVIDENCE_REVIEW");
       sources.push({ partyId: p.id, type: v.type, sourceDate: v.openingBalanceDate, signedMinor: amount, name: v.name });
     }
     const customerTotal = ps.filter((x) => x.value.type === "customer").reduce((n, x) => n + cents(x.value.balance), 0);
@@ -225,7 +230,9 @@ function buildPartyOpeningPosting(rows, r, newParty) {
       const supplierTotal = ps.filter((x) => x.value.type === "supplier").reduce((n, x) => n + cents(x.value.balance), 0);
       if (customerTotal !== cents(ar.value.balance) || supplierTotal !== -cents(ap.value.balance)) fail("PARTY_OPENING_CONTROL_GAP_NOT_EXACT");
     }
-    const before = signedPartyOpening(p.value), amount = cents(c.amount);
+    if (legacyOpeningEvidence(p.id)) fail("PARTY_OPENING_LEGACY_EVIDENCE_REVIEW");
+    const before = previouslyPosted.get(p.id) || 0, amount = cents(c.amount);
+    if (signedPartyOpening(p.value) !== before) fail("PARTY_OPENING_RECONCILE_FIRST");
     if (amount < 0 || before !== 0 && c.sourceDate !== p.value.openingBalanceDate) fail("PARTY_OPENING_CORRECTION_DATE_OR_AMOUNT_INVALID");
     const after = c.side === "credit" ? -amount : amount, delta2 = after - before;
     if (!delta2) fail("PARTY_OPENING_NOTHING_TO_POST");
