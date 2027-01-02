@@ -568,7 +568,7 @@ export const PosBottomPaymentConsole: React.FC<PosBottomPaymentConsoleProps> = (
           {/* الصندوق / الحساب البنكي */}
           <div className="flex-1 min-w-[90px] flex items-center gap-1">
             <select
-              value={selectedBankTreasuryObj?.id || bankTreasuryOptions[0]?.id || ''}
+              value={selectedBankTreasuryObj?.id || ''}
               disabled={bankTreasuryOptions.length===0}
               onChange={e => {
                 const selectedId = e.target.value;
@@ -578,6 +578,7 @@ export const PosBottomPaymentConsole: React.FC<PosBottomPaymentConsoleProps> = (
               className="w-full bg-white text-slate-900 font-bold px-1.5 py-0.5 rounded text-[11px] border border-slate-300 cursor-pointer shadow-2xs truncate"
               title="الحساب البنكي أو نقطة البيع / الشبكة"
             >
+              <option value="">اختر صندوق الدفع</option>
               {bankTreasuryOptions.map(t => (
                 <option key={t.id} value={t.id}>
                   {t.name}

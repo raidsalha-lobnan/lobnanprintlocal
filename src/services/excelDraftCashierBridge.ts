@@ -76,6 +76,8 @@ export type ExcelCashierDraftFields={
   counterpartyType:'customer'|'supplier'|'employee';
   subCustomerId?:string;subCustomerName?:string;subCustomerPhone?:string;
   paymentMethod:PaymentMethod;notes:string;paymentNotes:string;
+  autoPaymentLeg?:'cash'|'bank';
+  matchedTreasuryStatus?:MultiItemDraftInvoice['matchedTreasuryStatus'];
   lines:ReadonlyArray<PosTableLine>;totalAmount:number;
   overallDiscount:number;discountType:'amount'|'percent';
   additionalCharges:number;taxRate:number;taxEnabled:boolean;
@@ -146,6 +148,8 @@ export async function saveExcelCashierDraft(
     paymentMethod:data.paymentMethod,
     notes:data.notes,
     paymentNotes:data.paymentNotes,
+    autoPaymentLeg:'autoPaymentLeg' in data?data.autoPaymentLeg:original.autoPaymentLeg,
+    matchedTreasuryStatus:'matchedTreasuryStatus' in data?data.matchedTreasuryStatus:original.matchedTreasuryStatus,
     items,
     totalAmount:Number(data.totalAmount),
     discount:data.overallDiscount,

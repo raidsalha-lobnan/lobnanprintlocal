@@ -54,6 +54,7 @@ import {
   parseClipboardText,
   convertSingleRowsToMultiDrafts,
   autoMatchDraftEntities,
+  syncExcelAutoPayment,
   normalizeArabicText
 } from '../../services/liveSheetService';
 import { LineAttachmentsModal } from './LineAttachmentsModal';
@@ -504,7 +505,10 @@ export const DraftInvoicesQueueModal: React.FC<DraftInvoicesQueueModalProps> = (
           totalAmount: it.totalAmount,
           paymentMethod: d.paymentMethod,
           notes: it.notes,
-          paymentNotes: d.notes,
+          invoiceNotes: d.notes,
+          paymentNotes: d.paymentNotes,
+          paymentTreasury: d.paymentTreasury||d.bankTreasuryCode||d.cashTreasuryCode,
+          sourcePaymentMethod:d.sourcePaymentMethod,
           imageThumbnail: it.imageThumbnail || '',
           isApproved: false,
           selected: true,
@@ -566,6 +570,11 @@ export const DraftInvoicesQueueModal: React.FC<DraftInvoicesQueueModalProps> = (
       prev.map(d => {
         if (d.id !== draftId) return d;
         const updated = { ...d, ...updates };
+        if (('cashAmount' in updates || 'bankAmount' in updates) && !('autoPaymentLeg' in updates)) updated.autoPaymentLeg=undefined;
+        if(updates.paymentMethod==='cash'||updates.paymentMethod==='credit')updated.matchedTreasuryStatus=undefined;
+        if(updates.bankTreasuryCode&&updated.matchedTreasuryStatus==='review'&&treasuries.some(t=>t.accountCode===updates.bankTreasuryCode&&t.status==='active'&&t.type!=='cash_box')){
+          updated.matchedTreasuryStatus='matched';updated.paymentMethod='bank_transfer';updated.autoPaymentLeg='bank';
+        }
 
         // Re-evaluate item prices if customerId changed
         if (updates.customerId && updates.customerId !== d.customerId) {
@@ -600,7 +609,7 @@ export const DraftInvoicesQueueModal: React.FC<DraftInvoicesQueueModalProps> = (
         }
         updated.totalAmount = Math.max(0, Number((subtotal - discountVal).toFixed(2)));
 
-        return updated;
+        return syncExcelAutoPayment(updated);
       })
     );
   };
@@ -641,11 +650,11 @@ export const DraftInvoicesQueueModal: React.FC<DraftInvoicesQueueModalProps> = (
             discountVal = Math.min(subtotal, d.discount);
           }
         }
-        return {
+        return syncExcelAutoPayment({
           ...d,
           items: updatedItems,
           totalAmount: Math.max(0, Number((subtotal - discountVal).toFixed(2)))
-        };
+        });
       })
     );
     posSound.playSuccessBeep();
@@ -669,11 +678,11 @@ export const DraftInvoicesQueueModal: React.FC<DraftInvoicesQueueModalProps> = (
         };
         const updatedItems = [...d.items, newItem];
         const subtotal = updatedItems.reduce((sum, it) => sum + (Number(it.totalAmount) || 0), 0);
-        return {
+        return syncExcelAutoPayment({
           ...d,
           items: updatedItems,
-          totalAmount: subtotal
-        };
+          totalAmount: Math.max(0,Number((subtotal-(d.discountType==='percent'?subtotal*(d.discount||0)/100:Math.min(subtotal,d.discount||0))).toFixed(2)))
+        });
       })
     );
     posSound.playSuccessBeep();
@@ -690,11 +699,11 @@ export const DraftInvoicesQueueModal: React.FC<DraftInvoicesQueueModalProps> = (
         }
         const updatedItems = d.items.filter(it => it.id !== itemId);
         const subtotal = updatedItems.reduce((sum, it) => sum + (Number(it.totalAmount) || 0), 0);
-        return {
+        return syncExcelAutoPayment({
           ...d,
           items: updatedItems,
-          totalAmount: subtotal
-        };
+          totalAmount: Math.max(0,Number((subtotal-(d.discountType==='percent'?subtotal*(d.discount||0)/100:Math.min(subtotal,d.discount||0))).toFixed(2)))
+        });
       })
     );
   };
@@ -775,11 +784,11 @@ export const DraftInvoicesQueueModal: React.FC<DraftInvoicesQueueModalProps> = (
         }
         const finalTotal = Math.max(0, Number((subtotal - discountVal).toFixed(2)));
 
-        return {
+        return syncExcelAutoPayment({
           ...d,
           items: updatedItems,
           totalAmount: finalTotal
-        };
+        });
       })
     );
   };
@@ -816,6 +825,7 @@ export const DraftInvoicesQueueModal: React.FC<DraftInvoicesQueueModalProps> = (
       return;
     }
 
+    if(draft.matchedTreasuryStatus==='review'){alert('راجع صندوق الدفع المستورد واختر الحساب الصحيح قبل الحفظ.');return;}
     const nextInvNumber = getNextInvoiceNumber();
 
     // Prepare Items for createPosSale
@@ -880,18 +890,20 @@ export const DraftInvoicesQueueModal: React.FC<DraftInvoicesQueueModalProps> = (
 
     let cBase = rawCashNum * cRate;
     let bBase = rawBankNum * bRate;
-    // توجيه سداد كامل الفاتورة في حال اختيار طريقة دفع نقدي كامل أو بنكي كامل
-    if (draft.paymentMethod === 'cash') {
+    // Imported full payment has been computed in the selected payment currency.
+    // Explicit manual amounts (including zero) must never be overwritten.
+    if (draft.cashAmount===undefined&&draft.bankAmount===undefined&&draft.paymentMethod === 'cash') {
       cBase = netTotal;
       bBase = 0;
-    } else if (draft.paymentMethod === 'bank_transfer' || draft.paymentMethod === 'card') {
+    } else if (draft.cashAmount===undefined&&draft.bankAmount===undefined&&(draft.paymentMethod === 'bank_transfer' || draft.paymentMethod === 'card')) {
       bBase = netTotal;
       cBase = 0;
-    } else if (draft.paymentMethod === 'credit') {
+    } else if (draft.paymentMethod === 'credit'&&draft.cashAmount===undefined&&draft.bankAmount===undefined) {
       cBase = 0;
       bBase = 0;
     }
 
+    if(bBase>0&&!treasuries.some(t=>t.accountCode===draft.bankTreasuryCode&&t.type!=='cash_box'&&t.status==='active')){alert('اختر الصندوق البنكي الصحيح.');return;}
     const tPaidBase = cBase + bBase;
     const isCredit = draft.paymentMethod === 'credit' || (tPaidBase < netTotal && tPaidBase === 0);
 
@@ -943,6 +955,7 @@ export const DraftInvoicesQueueModal: React.FC<DraftInvoicesQueueModalProps> = (
         bankCurrency: draft.bankCurrency || 'ILS',
         bankExchangeRate: bRate,
         bankTreasuryCode: draft.bankTreasuryCode || '',
+        paymentNotes: draft.paymentNotes,
         branchId: activeBranchId || (branches[0] && branches[0].id)
       }
     );
@@ -1701,7 +1714,8 @@ export const DraftInvoicesQueueModal: React.FC<DraftInvoicesQueueModalProps> = (
                       type="button"
                       onClick={() => {
                         handleUpdateDraft(currentDraft.id, {
-                          paymentMethod: 'cash',
+                          autoPaymentLeg: 'cash',
+                  paymentMethod: 'cash',
                           cashAmount: currentDraft.totalAmount.toString(),
                           bankAmount: '0'
                         });
@@ -1716,7 +1730,8 @@ export const DraftInvoicesQueueModal: React.FC<DraftInvoicesQueueModalProps> = (
                       type="button"
                       onClick={() => {
                         handleUpdateDraft(currentDraft.id, {
-                          paymentMethod: 'bank_transfer',
+                          autoPaymentLeg: 'bank',
+                  paymentMethod: 'bank_transfer',
                           bankAmount: currentDraft.totalAmount.toString(),
                           cashAmount: '0'
                         });
@@ -1839,6 +1854,9 @@ export const DraftInvoicesQueueModal: React.FC<DraftInvoicesQueueModalProps> = (
                   </div>
                 </div>
 
+                <label className="block text-xs font-bold">ملاحظات الدفع</label>
+                <input className="w-full p-1.5 bg-white border border-slate-300 rounded-lg text-xs" value={currentDraft.paymentNotes||''} onChange={e=>handleUpdateDraft(currentDraft.id,{paymentNotes:e.target.value})}/>
+                {currentDraft.matchedTreasuryStatus==='review'&&<p className="text-xs text-amber-700">راجع صندوق الدفع: {currentDraft.paymentTreasury||currentDraft.sourcePaymentMethod||currentDraft.paymentNotes}</p>}
                 {/* 2. Split Payments: Cash & Bank Sections */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                   {/* Cash Payment Box */}
@@ -1973,16 +1991,17 @@ export const DraftInvoicesQueueModal: React.FC<DraftInvoicesQueueModalProps> = (
                           onChange={e => handleUpdateDraft(currentDraft.id, { bankTreasuryCode: e.target.value })}
                           className="w-full p-1.5 bg-white border border-blue-300 rounded-lg text-xs outline-none cursor-pointer"
                         >
+                          <option value="">اختر صندوق الدفع</option>
                           {treasuries.length > 0 ? (
                             treasuries
-                              .filter(t => t.type !== 'cash_box')
+                              .filter(t => t.type !== 'cash_box'&&t.status==='active'&&/^CASH-\d{4,}$/.test(t.accountCode))
                               .map(t => (
                                 <option key={t.id} value={t.accountCode || t.id}>
                                   {t.name}
                                 </option>
                               ))
                           ) : (
-                            <option value="1102">حساب بنك فلسطين / التحويلات</option>
+                            null
                           )}
                         </select>
                       </div>
