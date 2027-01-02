@@ -539,6 +539,9 @@ export function parseClipboardText(text: string): SheetInvoiceRow[] {
 export function resolveExcelPaymentTreasury(
   draft:MultiItemDraftInvoice, treasuries:TreasuryAccount[]
 ):Partial<MultiItemDraftInvoice>{
+  // Once the operator has entered an amount, re-running catalog matching
+  // cannot reactivate automatic full settlement or replace a selected treasury.
+  if(draft.cashAmount!==undefined||draft.bankAmount!==undefined)return {};
   const norm=(v:string='')=>normalizeArabicText(v).replace(/[^\p{L}\p{N} ]/gu,' ').replace(/\s+/g,' ').trim();
   const explicit=norm(draft.paymentTreasury);
   const method=norm(draft.sourcePaymentMethod);

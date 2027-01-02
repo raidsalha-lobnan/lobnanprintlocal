@@ -77,3 +77,10 @@ test('a unique long-name typo can be matched but a numeric account typo cannot',
   const [review]=convertSingleRowsToMultiDrafts(rows('CASH-1105'),false,[],[],[cash,bank,other]);
   assert.equal(review.matchedTreasuryStatus,'review');
 });
+
+test('rematching a manually edited payment does not re-enable automatic full settlement',()=>{
+  const [draft]=convertSingleRowsToMultiDrafts(rows('فلسطين'),false,[],[],[cash,bank,other]);
+  const manual={...draft,autoPaymentLeg:undefined,bankAmount:'25',bankTreasuryCode:'CASH-1103'};
+  assert.deepEqual(resolveExcelPaymentTreasury(manual,[cash,bank,other]),{});
+  assert.equal(syncExcelAutoPayment({...manual,totalAmount:500}).bankAmount,'25');
+});
