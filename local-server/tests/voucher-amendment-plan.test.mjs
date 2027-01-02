@@ -137,3 +137,32 @@ test('discount-only independent ILS correction preserves treasury amount',()=>{
  assert.deepEqual(p.accountDeltas,{'1102':0,'1201':-25,'5299':25});
  checkJournals(p);
 });
+
+test('per-date journal reversal cancels every original line, not just closing balance',()=>{
+ const f=fixture();
+ const rev=planVoucherTreasuryRevision({...f,request:{voucherId:id,expectedVersion:3,commandId:'vtr-period',treasuryAccountCode:'CASH-1101'},actor,now});
+ for(const ch of rev){
+  if(ch.entity==='vouchers')f.voucherRow=row(ch.value,4);
+  if(ch.entity==='journalEntries')f.journalRows.push(row(ch.value,1));
+  if(ch.entity==='treasuries')f.treasuryRows=f.treasuryRows.map(r=>r.record_id===ch.id?row(ch.value,4):r);
+  if(ch.entity==='accounts')f.accountRows=f.accountRows.map(r=>r.record_id===ch.id?row(ch.value,4):r);
+ }
+ f.request.expectedVersion=4;
+ const before=structuredClone(f);
+ const p=plan(f,{date:'2026-12-01',amount:125,partyId:'pt-2'});
+ const net=new Map();
+ for(const journal of [...f.journalRows.map(r=>r.value),...p.journalReversals]){
+  for(const line of journal.lines){
+   const key=[journal.date,line.accountCode,line.counterpartyId||''].join('|');
+   net.set(key,(net.get(key)||0)+Math.round((line.debit-line.credit)*100));
+  }
+ }
+ assert.ok([...net.values()].every(n=>n===0));
+ const treasuryNet=new Map();
+ for(const tx of [...f.treasuryRows.flatMap(r=>r.value.transactions),...p.treasuryReversals]){
+  const key=tx.treasuryId+'|'+tx.date;
+  treasuryNet.set(key,(treasuryNet.get(key)||0)+Math.round(tx.baseAmount*100));
+ }
+ assert.ok([...treasuryNet.values()].every(n=>n===0));
+ assert.deepEqual(f,before);
+});
