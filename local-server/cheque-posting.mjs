@@ -1,5 +1,6 @@
 import {InputError,validateJournal} from './sync-domain.mjs';
 import {CHEQUE_ACCOUNTS,planChequeTransition} from './cheque-domain.mjs';
+import {verifyVoucherTreasuryBook} from './voucher-treasury-revision.mjs';
 import {applyExpenseClearing} from './expense-clearing.mjs';
 import {nativeBalances,verifiedCurrencyIssueMinor} from './treasury-currency-book.compiled.mjs';
 import {FX_GAIN_CODE,FX_LOSS_CODE,FX_GAIN_NAME,FX_LOSS_NAME} from './linked-receipt-fx.mjs';
@@ -79,6 +80,9 @@ export async function postChequeAction(client,workspace,action,actorId,applied){
       ?r.value.direction==='outgoing'&&r.value.bankTreasuryCode===action.bankTreasuryCode
       :r.value.direction==='incoming'&&canonical(r.value.drawerName)===canonical(action.drawerName))))
       fail('CHEQUE_DUPLICATE_BANK_DRAWER_NUMBER');
+  const direct=(await client.query("SELECT record_id FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND value->>'paymentMethod'='cheque' AND value->>'chequeNumber'=$2 AND COALESCE(value->>'status','')<>'reversed' LIMIT 1",[workspace,String(action.chequeNumber||'').trim()])).rows;
+  if(direct.length)fail('CHEQUE_DIRECT_VOUCHER_ALREADY_EXISTS');
+
  }
  // For foreign outgoing cheques the bank must be debited at its proven
  // historical currency carrying amount, NOT the current market spot rate.
@@ -88,6 +92,20 @@ export async function postChequeAction(client,workspace,action,actorId,applied){
   const bank=await getBank(client,workspace,old.bankTreasuryCode,old.currency);
   try{bankBookAmount=verifiedCurrencyIssueMinor(bank.value,old.currency,old.amount)/100}
   catch{fail('CHEQUE_FOREIGN_BANK_BOOK_BASELINE_REVIEW_REQUIRED')}
+ }
+ let clearanceJournal,clearanceMovement;
+ if(action.kind==='reverse_clearance'&&old){
+  const prior=old.history?.at(-1);
+  if(!prior||!['clear_incoming','clear_outgoing','clear_endorsed'].includes(prior.kind))fail('CHEQUE_CLEARANCE_REVERSAL_INVALID_STATE');
+  clearanceJournal=(await getRow(client,workspace,'journalEntries','je-cheque-'+prior.id)).value;
+  if(prior.kind!=='clear_endorsed'){
+   const treasury=await getBank(client,workspace,old.bankTreasuryCode,old.currency);
+   const matches=(treasury.value.transactions||[]).filter(tx=>tx.id==='tx-cheque-'+prior.id);
+   if(matches.length!==1||(treasury.value.transactions||[]).some(tx=>tx.originalTransactionId===matches[0].id))
+    fail('CHEQUE_CLEARANCE_BANK_MOVEMENT_REVIEW_REQUIRED');
+   clearanceMovement=matches[0];
+   verifyVoucherTreasuryBook(treasury.value);
+  }
  }
  let expenseEffect,expenseRow;
  const directExpense=action.kind==='receive_transfer'&&
@@ -115,7 +133,7 @@ export async function postChequeAction(client,workspace,action,actorId,applied){
   });
  }
  const plan=planChequeTransition(old,action,{
-  serial,actorId,now:new Date().toISOString(),bankBookAmount,
+  serial,actorId,now:new Date().toISOString(),bankBookAmount,clearanceJournal,clearanceMovement,
   targetExpenseBaseAmount:expenseEffect?.baseAmount,
   targetExpenseRate:expenseRow?.value?.exchangeRate||(expenseRow?.value?.currency==='ILS'?1:undefined)
  });
@@ -207,23 +225,25 @@ export async function postChequeAction(client,workspace,action,actorId,applied){
    fail('CHEQUE_BANK_NATIVE_BALANCE_INSUFFICIENT');
   const newNative=cash(before+nativeChange);
   const newBalance=cash(oldBalance+cents(plan.bankDelta));
+  if(plan.reversalEvidence&&newBalance<0)fail('CHEQUE_BANK_BASE_BALANCE_INSUFFICIENT');
   const tx={id:'tx-cheque-'+action.id,referenceType:'cheque',
     referenceId:next.id,chequeSerial:next.serial,chequeNumber:next.chequeNumber,
     treasuryId:treasury.record_id,treasuryName:t.name,treasuryAccountCode:t.accountCode,
     date:action.date,type:plan.bankUnitsDelta>0?'deposit':'withdrawal',
     currency:next.currency,currencySymbol:next.currency==='ILS'?'₪':next.currency,
     amount:Math.abs(plan.bankUnitsDelta),
-    baseCurrency:'ILS',exchangeRate:next.clearingExchangeRate??next.exchangeRate,
+    baseCurrency:'ILS',exchangeRate:plan.reversalEvidence?.exchangeRate??next.clearingExchangeRate??next.exchangeRate,
     baseAmount:plan.bankDelta,
     ...(next.currency!=='ILS'?{
-      actualBaseAmount:Math.sign(plan.bankUnitsDelta)*next.clearingBaseAmount
+      actualBaseAmount:Math.sign(plan.bankUnitsDelta)*(plan.reversalEvidence?.actualBaseAmount??next.clearingBaseAmount)
     }:{}),
     balanceAfter:newBalance,balanceAfterCurrency:newNative,
+    ...(plan.reversalEvidence?{originalTransactionId:plan.reversalEvidence.movementId}:{}),
     description:'تسوية شيك '+next.serial+' — '+action.kind};
-  patches.set('treasuries:'+treasury.record_id,{row:treasury,value:{
-    ...t,balance:newBalance,currencyBalances:{...held,[next.currency]:newNative},
-    transactions:[tx,...(Array.isArray(t.transactions)?t.transactions:[])]
-  }});
+  const nextTreasury={...t,balance:newBalance,currencyBalances:{...held,[next.currency]:newNative},
+    transactions:[tx,...(Array.isArray(t.transactions)?t.transactions:[])]};
+  if(plan.reversalEvidence)verifyVoucherTreasuryBook(nextTreasury);
+  patches.set('treasuries:'+treasury.record_id,{row:treasury,value:nextTreasury});
  }
  const uniqueCodes=[...new Set(plan.lines.map(l=>l.accountCode))];
  for(const code of uniqueCodes){
@@ -253,6 +273,7 @@ export async function postChequeAction(client,workspace,action,actorId,applied){
     String(next.history.length).padStart(2,'0'),date:action.date,
     createdAt:new Date().toISOString(),referenceType:'cheque',referenceId:next.id,
     chequeActionId:action.id,chequeNumber:next.chequeNumber,
+    ...(plan.reversalEvidence?{reversesJournalId:plan.reversalEvidence.journalId}:{}),
     currency:next.currency,amount:next.amount,exchangeRate:next.exchangeRate,
     baseAmount:next.baseAmount,
     ...(next.endorsementExchangeRate?{endorsementExchangeRate:next.endorsementExchangeRate}:{}),

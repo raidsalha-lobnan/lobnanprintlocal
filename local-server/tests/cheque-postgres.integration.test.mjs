@@ -73,6 +73,16 @@ test('REAL isolated PostgreSQL cheque lifecycle, cross-device version guards, no
   assert.equal(await acc('1102'),8000);
   assert.deepEqual(await service.push(workspace,clearedIn.command,'accountant-one'),clearedIn.receipt,
    'replayed command returns original receipt and cannot transfer money twice');
+  await assert.rejects(push('reverse_clearance','in-1',3,{date:cleared,bankReference:'bank-deposit-cleared',notes:'actual reversal'}),/CHEQUE_CLEARANCE_REVERSAL_NEW_PROOF_REQUIRED/);
+  const undone=await push('reverse_clearance','in-1',3,{date:cleared,bankReference:'bank-reversal-41',notes:'bank statement proves actual reversal'});
+  assert.equal((await record('cheques','in-1')).value.status,'deposited');
+  assert.equal(await bank(),5000);assert.equal(await acc('1136'),3000);
+  assert.equal(await pt('customer-one'),5000);
+  assert.equal((await record('journalEntries','je-cheque-'+undone.action.id)).value.reversesJournalId,'je-cheque-'+clearedIn.action.id);
+  assert.deepEqual(await service.push(workspace,undone.command,'accountant-one'),undone.receipt);
+  await push('clear_incoming','in-1',4,{bankReference:'new-cleared-42'});
+  assert.equal(await bank(),8000);assert.equal(await acc('1136'),0);
+
   await assert.rejects(push('clear_incoming','in-1',2,{bankReference:'another'}),/CHEQUE_VERSION_CONFLICT/);
   assert.equal(await bank(),8000);
 
@@ -92,6 +102,12 @@ test('REAL isolated PostgreSQL cheque lifecycle, cross-device version guards, no
   assert.equal(await bank(),6000);
   assert.equal(await acc('1102'),6000);
   assert.equal((await record('cheques','out-1')).value.status,'paid');
+  await push('reverse_clearance','out-1',3,{date:cleared,bankReference:'bank-debit-reversal-124',notes:'actual bank refund'});
+  assert.equal(await bank(),8000);assert.equal(await acc('2185'),2000);
+  assert.equal(await pt('supplier-one'),-5000);
+  await push('clear_outgoing','out-1',4,{bankReference:'bank-debit-125'});
+  assert.equal(await bank(),6000);assert.equal(await acc('2185'),0);
+
 
   await receive('in-2',2000,'BANK-IN-222');
   const endorsed=await push('endorse','in-2',1,{supplierId:'supplier-one',notes:'مستند تسليم موقع'});
@@ -109,6 +125,11 @@ test('REAL isolated PostgreSQL cheque lifecycle, cross-device version guards, no
   assert.equal(await acc('2186'),0);
   assert.equal(await bank(),6000);
   await assert.rejects(push('endorse','in-2',3,{date:cleared,supplierId:'supplier-one'}),/CHEQUE_ENDORSE_INVALID_STATE/);
+  await push('reverse_clearance','in-2',3,{date:cleared,bankReference:'supplier-clearing-reversed',notes:'verified supplier bank return'});
+  assert.equal(await acc('1137'),2000);assert.equal(await acc('2186'),2000);assert.equal(await bank(),6000);
+  await push('clear_endorsed','in-2',4,{bankReference:'supplier-collection-proof-new'});
+  assert.equal(await acc('1137'),0);assert.equal(await acc('2186'),0);assert.equal(await bank(),6000);
+
 
   await receive('in-3',500,'BANK-IN-333');
   await push('endorse','in-3',1,{supplierId:'supplier-one',notes:'مستند تسليم موقع'});
@@ -131,7 +152,7 @@ test('REAL isolated PostgreSQL cheque lifecycle, cross-device version guards, no
   await assert.rejects(receive('in-duplicate',100,'BANK-IN-333'),/CHEQUE_DUPLICATE_BANK_DRAWER_NUMBER/);
   const rows=(await pool.query("SELECT value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceType'='cheque'",
    [workspace])).rows;
-  assert.equal(rows.length,12,'each financial lifecycle event has one independently linked journal');
+  assert.equal(rows.length,18,'each financial lifecycle event has one independently linked journal');
   for(const {value:j} of rows){
    assert.equal(j.lines.reduce((s,l)=>s+Math.round(l.debit*100)-Math.round(l.credit*100),0),0);
    assert.match(j.referenceId,/^(in-|out-)/);
@@ -155,7 +176,7 @@ test('REAL isolated PostgreSQL cheque lifecycle, cross-device version guards, no
      ...bankBefore.value,transactions:bankBefore.value.transactions.filter(t=>t.referenceType!=='cheque')
     }}]},'accountant-one'),/CHEQUE_BANK_EVIDENCE_SERVER_ONLY/);
   const directCheat={id:'cheat',workspaceId:workspace,changes:[
-   {entity:'cheques',id:'in-1',expectedVersion:3,value:{id:'in-1',status:'paid'}}]};
+   {entity:'cheques',id:'in-1',expectedVersion:5,value:{id:'in-1',status:'paid'}}]};
   await assert.rejects(service.push(workspace,directCheat,'accountant-one'),/CHEQUE_SNAPSHOT_SERVER_ONLY/);
   assert.ok((await pool.query(
    "SELECT count(*)::int AS n FROM sync_events WHERE workspace=$1",[workspace])).rows[0].n>10);

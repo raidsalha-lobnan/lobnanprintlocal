@@ -1,4 +1,6 @@
-import {expenseCategories,normalizeExpenseDetails,expenseDetailsTotal,expenseInvoiceTotals} from '../utils/expenseForm';
+import {expenseCategoryDefinition,isCustomExpenseCategoryId,workspaceExpenseRegistry} from '../utils/expenseCategoryRegistry';
+export {expenseCategoryDefinition,expenseCategoryOptions,expenseCategoryRegistry,isExpenseCategoryId,isCustomExpenseCategoryId,validateExpenseCategoryRegistry,isOperatingExpenseCode} from '../utils/expenseCategoryRegistry';
+import {normalizeExpenseDetails,expenseDetailsTotal,expenseInvoiceTotals} from '../utils/expenseForm';
 import {verifiedCurrencyIssueMinor,nativeBalances,fxJournalEffect,FX_GAIN_CODE,FX_LOSS_CODE,FX_GAIN_NAME,FX_LOSS_NAME} from '../utils/treasuryCurrencyBook';
 import type {Account,ExpenseItem,ExpenseSettlement,Treasury} from '../types';
 import {requiredTreasury,ledgerAccountForTreasury,supportsTreasuryCurrency} from '../utils/treasuryCodes';
@@ -23,6 +25,7 @@ const dateValid=(x:string,now:string)=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(x)||!Numb
 export const expenseCommandId=(op:ExpenseOperation)=>'expense-posting-'+op.kind+'-'+(op.kind==='create'?op.id:op.requestId);
 export function buildExpensePosting(rows:ExpenseRows,op:ExpenseOperation,now:string):ProposedChange[]{
  if(!validId(op.id)||!Number.isFinite(Date.parse(now))||(op.kind!=='create'&&!validId(op.requestId)))fail('EXPENSE_REQUEST_INVALID');
+ const registry=workspaceExpenseRegistry(rows.settings);
  const changes=new Map<string,ProposedChange>();
  const get=(e:string,id:string)=>changes.get(e+'|'+id)?.value??rows[e]?.find(x=>x.id===id)?.value;
  const put=(entity:ProposedChange['entity'],id:string,value:object)=>changes.set(entity+'|'+id,{entity,id,value:JSON.parse(JSON.stringify(value))});
@@ -106,12 +109,13 @@ export function buildExpensePosting(rows:ExpenseRows,op:ExpenseOperation,now:str
  if(op.kind==='create'){
   fresh('expenses',op.id);
   const d=op.data,n=pos(d.amount),date=dateValid(d.date,now),curr=d.currency||'ILS',rate=d.exchangeRate??1;
-  if(!/^[A-Z]{3}$/.test(curr)||!Number.isFinite(rate)||rate<=0||curr==='ILS'&&rate!==1||!String(d.beneficiary||'').trim()||!['maintenance','rent','utilities','marketing','hospitality','supplies','other'].includes(d.category))fail('EXPENSE_FIELDS_INVALID');
+  const category=expenseCategoryDefinition(registry,d.category);
+  if(!category?.active||category.custom&&d.expenseFormVersion!==2||!/^[A-Z]{3}$/.test(curr)||!Number.isFinite(rate)||rate<=0||curr==='ILS'&&rate!==1||!String(d.beneficiary||'').trim())fail('EXPENSE_FIELDS_INVALID');
   const details=d.expenseFormVersion===1||d.expenseFormVersion===2?normalizeExpenseDetails(d.expenseDetails||[]):undefined;
   const totals=d.expenseFormVersion===2?expenseInvoiceTotals(details||[],d.overallDiscountAmount??0):undefined;
   if(totals&&(!details?.length||totals.net!==d.amount||totals.subtotal!==d.subtotal))fail('EXPENSE_INVOICE_TOTAL_MISMATCH');
   if(d.expenseFormVersion===1&&details?.some(l=>l.discount!==undefined))fail('EXPENSE_DISCOUNT_REQUIRES_VERSION_2');
-  if((d.expenseFormVersion===1||d.expenseFormVersion===2)&&(d.expenseAccountCode!==expenseCategories[d.category].code||d.categoryName!==expenseCategories[d.category].label||d.expenseFormVersion===1&&details?.length&&expenseDetailsTotal(details)!==d.amount))fail('EXPENSE_CATEGORY_OR_DETAILS_MISMATCH');
+  if((d.expenseFormVersion===1||d.expenseFormVersion===2)&&(d.expenseAccountCode!==category.code||d.categoryName!==category.label||d.expenseFormVersion===1&&details?.length&&expenseDetailsTotal(details)!==d.amount))fail('EXPENSE_CATEGORY_OR_DETAILS_MISMATCH');
   const a=ledger(d.expenseAccountCode,'expense');if(!a.value.code.startsWith('52')||['5201','5298','5299'].includes(a.value.code))fail('EXPENSE_OPERATING_ACCOUNT_REQUIRED');
   const base=Math.round(n*rate);if(base<=0)fail('EXPENSE_ZERO_BASE');
   const e:ExpenseItem={id:op.id,date,...(d.expenseFormVersion===1||d.expenseFormVersion===2?{expenseFormVersion:d.expenseFormVersion,expenseDetails:details}:{}),...(totals?{subtotal:totals.subtotal,overallDiscountAmount:totals.discount,paymentReceiptNote:d.paymentReceiptNote||''}:{}),expenseAccountCode:a.value.code,expenseAccountName:a.value.name,category:d.category,categoryName:d.categoryName,beneficiary:d.beneficiary,notes:d.notes||'',taxInvoiceNumber:d.taxInvoiceNumber,amount:m(n),totalAmount:m(n),paidAmount:0,remainingAmount:m(n),baseAmount:m(base),basePaidAmount:0,baseRemainingAmount:m(base),currency:curr,currencySymbol:d.currencySymbol||curr,exchangeRate:rate,paymentMethod:'credit',treasuryAccountCode:'',treasuryName:'',createdAt:now,journalEntryId:'je-'+op.id,expensePostingVersion:1,settlements:[],status:'unpaid'};
@@ -124,15 +128,16 @@ export function buildExpensePosting(rows:ExpenseRows,op:ExpenseOperation,now:str
   if(date<e.date||e.settlements!.some(s=>s.date>date))fail('EXPENSE_DATE_BEFORE_EXISTING_EVENT');
   if(op.kind==='revise'){
    const d=op.data;
-   if(e.documentType==='purchase_invoice'||!expenseCategories[d.category]||!String(d.beneficiary||'').trim())fail('EXPENSE_REVISION_FIELDS_INVALID');
+   const category=expenseCategoryDefinition(registry,d.category),same=d.category===e.category;
+   if(e.documentType==='purchase_invoice'||(!same&&!category?.active)||same&&!category&&!isCustomExpenseCategoryId(d.category)||!String(d.beneficiary||'').trim())fail('EXPENSE_REVISION_FIELDS_INVALID');
    const details=normalizeExpenseDetails(d.expenseDetails||[]);if(!details.length)fail('EXPENSE_DETAILS_REQUIRED');
    const totals=expenseInvoiceTotals(details,d.overallDiscountAmount??0),n=pos(totals.net),paid=cents(e.paidAmount),basePaid=cents(e.basePaidAmount),base=Math.round(n*(e.exchangeRate||1)),oldBase=pos(e.baseAmount);
    if(n<paid||base<basePaid||(n===paid)!==(base===basePaid))fail('EXPENSE_REVISION_BELOW_SETTLED_AMOUNT');
-   const a=ledger(d.category===e.category?e.expenseAccountCode:expenseCategories[d.category].code,'expense');
+   const a=ledger(same?e.expenseAccountCode:category!.code,'expense');
    const delta=base-oldBase,oldCode=e.expenseAccountCode,newCode=a.value.code;
    const entries=oldCode===newCode?[cost(newCode,Math.max(delta,0),Math.max(-delta,0))]:[cost(oldCode,0,oldBase),cost(newCode,base,0)];
    if(delta||oldCode!==newCode)journal('je-'+op.requestId,e.id,'expense',e.date,'تصحيح مصروف '+(e.invoiceNumber||e.id),[...entries,payable(Math.max(-delta,0),Math.max(delta,0))]);
-   put('expenses',e.id,{...e,...marker,expenseFormVersion:2,expenseDetails:details,subtotal:totals.subtotal,overallDiscountAmount:totals.discount,amount:m(n),totalAmount:m(n),baseAmount:m(base),remainingAmount:m(n-paid),baseRemainingAmount:m(base-basePaid),status:n===paid?'paid':paid?'partial':'unpaid',category:d.category,categoryName:expenseCategories[d.category].label,expenseAccountCode:newCode,expenseAccountName:a.value.name,beneficiary:d.beneficiary.trim(),notes:d.notes||'',taxInvoiceNumber:d.taxInvoiceNumber});
+   put('expenses',e.id,{...e,...marker,expenseFormVersion:2,expenseDetails:details,subtotal:totals.subtotal,overallDiscountAmount:totals.discount,amount:m(n),totalAmount:m(n),baseAmount:m(base),remainingAmount:m(n-paid),baseRemainingAmount:m(base-basePaid),status:n===paid?'paid':paid?'partial':'unpaid',category:d.category,categoryName:same&&isCustomExpenseCategoryId(d.category)?e.categoryName:category!.label,expenseAccountCode:newCode,expenseAccountName:a.value.name,beneficiary:d.beneficiary.trim(),notes:d.notes||'',taxInvoiceNumber:d.taxInvoiceNumber});
   }else if(op.kind==='settle')put('expenses',e.id,{...applyPayment(e,op.payment,date,op.requestId),...marker});
   else if(op.kind==='reclassify'){
    const a=ledger(op.expenseAccountCode,'expense');

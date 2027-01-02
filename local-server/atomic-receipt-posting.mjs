@@ -1,3 +1,4 @@
+import {linkedSettlementJournals} from './voucher-amendment-linked.mjs';
 import {isValidVoucherDate} from './settlement-date.mjs';
 import {allocateVoucherNumber} from './voucher-numbering.mjs';
 import {linkedReceiptAllocation} from './linked-receipt-fx.mjs';
@@ -38,6 +39,11 @@ const validSub=(r,parent)=>r?.value&&!r.value._deleted&&!r.value.deletedAt&&r.va
  */
 export async function postNewCustomerReceipt(client,workspace,voucher,applied){
  if(!voucher||voucher.type!=='receipt')return;
+ if(voucher.paymentMethod==='cheque'&&typeof voucher.chequeNumber==='string'&&voucher.chequeNumber.trim()){
+  const conflicts=(await client.query("SELECT record_id FROM sync_records WHERE workspace=$1 AND value IS NOT NULL AND value->>'chequeNumber'=$2 AND (entity='cheques' OR (entity='vouchers' AND record_id<>$3 AND value->>'paymentMethod'='cheque' AND COALESCE(value->>'status','')<>'reversed')) LIMIT 1",[workspace,voucher.chequeNumber.trim(),voucher.id])).rows;
+  if(conflicts.length)throw new InputError('CHEQUE_ALREADY_ACCOUNTED',409);
+ }
+
  if(voucher.receivableReliefBase!==undefined||voucher.fxRealizedAmount!==undefined)throw new InputError('RECEIPT_SERVER_FIELDS_FORBIDDEN',422);
  const amountMinor=cents(voucher.amount,'AMOUNT');
  const baseMinor=cents(voucher.baseAmount,'BASE_AMOUNT');
@@ -168,10 +174,10 @@ export async function postNewCustomerReceipt(client,workspace,voucher,applied){
    const refs=[inv.id,...prior.map(v=>v.id)];
    const js=(await client.query("SELECT value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=ANY($2::text[])",[workspace,refs])).rows.map(r=>r.value);
    const baseJ=js.filter(j=>j.referenceId===inv.id&&['pos_invoice','invoice_correction'].includes(j.referenceType));
-   const linkedJ=prior.map(v=>js.filter(j=>j.referenceId===v.id&&j.referenceType==='receipt'));
-   if(!baseJ.some(j=>j.referenceType==='pos_invoice')||linkedJ.some(x=>x.length!==1))throw new InputError('RECEIPT_LINKED_FX_BASELINE_REVIEW_REQUIRED',409);
+   const linkedJ=linkedSettlementJournals(prior,js,'1201',1,inv.customerId);
+   if(baseJ.filter(j=>j.referenceType==='pos_invoice').length!==1)throw new InputError('RECEIPT_LINKED_FX_BASELINE_REVIEW_REQUIRED',409);
    let ar=0;
-   for(const j of [...baseJ,...linkedJ.flat()]){
+   for(const j of [...baseJ,...linkedJ]){
     const ls=j.lines||[];
     if(!ls.length||ls.some(l=>!Number.isFinite(l.debit)||!Number.isFinite(l.credit))||Math.round(ls.reduce((n,l)=>n+l.debit-l.credit,0)*100)!==0)throw new InputError('RECEIPT_LINKED_FX_BASELINE_REVIEW_REQUIRED',409);
     ar+=Math.round(ls.filter(l=>l.accountCode==='1201').reduce((n,l)=>n+l.debit-l.credit,0)*100);

@@ -1,3 +1,4 @@
+import {partitionSourceSettlement,reattachSourceSettlement} from './voucher-amendment-linked.mjs';
 import crypto from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {InputError,validId,validateJournal} from './sync-domain.mjs';
@@ -164,7 +165,7 @@ function virtualRows(rows,reverse){
  return [...values.values()];
 }
 export async function buildCashierRevisionPlan({row,rows,proposed,effectivePosting,commandId,now,access}){
- const entity=row.entity,doc=row.value,kind=kinds[entity],id=doc.id;
+ const entity=row.entity,kind=kinds[entity],id=row.value.id;let doc=row.value;
  if(!dateValid(proposed.date||doc.date))fail('DATE_INVALID',422);
  if(!kind||!validId(id)||!numberOf(doc)||String(numberOf(doc)).startsWith('TEMP-'))fail('NOT_OFFICIAL');
  if(doc.isOfficial!==true&&(entity==='purchases'||doc.postingVersion!==2))fail('NOT_OFFICIAL');
@@ -179,7 +180,21 @@ export async function buildCashierRevisionPlan({row,rows,proposed,effectivePosti
   if(entity!=='purchases'&&(proposed.paymentNotes!==undefined||proposed.supplierInvoiceNumber!==undefined))fail('NOTES_FIELDS_INVALID',422);
   return {changes:[change(row,next)],document:next,voucherIds:[]};
  }
- if(Number(doc.paymentVoucherTotalBase||0)>0)fail('LINKED_SETTLEMENT_REVIEW_REQUIRED');
+ let sourceSettlement=null;
+ if(Number(doc.paymentVoucherTotalBase||0)>0){
+  if(entity!=='purchases')fail('LINKED_SETTLEMENT_REVIEW_REQUIRED');
+  const wrap=r=>({record_id:r.id,version:r.version,value:r.value});
+  const related=rows.filter(r=>r.entity==='vouchers'&&(r.value.relatedDocId===id||r.value.referenceInvoiceId===id));
+  const journals=rows.filter(r=>r.entity==='journalEntries'&&[id,...related.map(v=>v.id)].includes(r.value.referenceId));
+  if(related.some(r=>!access.canRead('vouchers',r.value,r.id))||journals.some(r=>!access.canRead('journalEntries',r.value,r.id)))fail('LINKED_SETTLEMENT_PERMISSION_DENIED',403);
+  sourceSettlement=partitionSourceSettlement({documentRow:wrap(row),voucherRows:related.map(wrap),journalRows:journals.map(wrap),
+   hasReturns:rows.some(r=>r.entity==='purchaseReturns'&&[r.value.purchaseInvoiceId,r.value.originalPurchaseId,r.value.sourcePurchaseId].includes(id))});
+  doc=sourceSettlement.direct;row={...row,value:doc};
+  // The existing purchase engine must never treat an independent later
+  // payment as its original embedded voucher or reverse/delete it.
+  rows=rows.filter(r=>!(r.entity==='vouchers'&&sourceSettlement.allIds.includes(r.id))&&
+   !(r.entity==='journalEntries'&&sourceSettlement.allIds.includes(r.value.referenceId)));
+ }
  if(rows.some(r=>['debtClearings','treasuryTransactions','printOrders'].includes(r.entity)&&[r.value.referenceInvoiceId,r.value.invoiceId,r.value.purchaseInvoiceId,r.value.relatedDocId,r.value.referenceId,r.value.sourcePurchaseId].includes(id)))fail('LINKED_DOCUMENTS_EXIST');
  if(entity==='purchases'&&rows.some(r=>r.entity==='purchaseReturns'&&r.value.purchaseInvoiceId===id))fail('LINKED_RETURNS_EXIST');
  const source=entity==='purchases'?null:rows.find(r=>r.entity===(entity==='salesReturns'?'invoices':'purchases')&&r.id===(entity==='salesReturns'?doc.invoiceId:doc.purchaseInvoiceId))?.value;
@@ -196,6 +211,7 @@ export async function buildCashierRevisionPlan({row,rows,proposed,effectivePosti
  });
  const virtual=virtualRows(rows,reverse);
  const next=entity==='purchases'?newPurchase(doc,proposed,virtual,now,access):await newReturn(entity,doc,proposed,virtual,now);
+ const restoredDocument=sourceSettlement?reattachSourceSettlement(sourceSettlement,next.document):null;
  if(proposed.expectedTotal!==undefined&&(!Number.isFinite(proposed.expectedTotal)||minor(proposed.expectedTotal)!==minor(next.document.totalAmount)))fail('TOTAL_CHANGED');
  if(!access.canRead(entity,next.document,id))fail('DOCUMENT_PERMISSION_DENIED',403);
  const newJournal=next.effects.filter(c=>c.entity==='journalEntries');
@@ -206,7 +222,7 @@ export async function buildCashierRevisionPlan({row,rows,proposed,effectivePosti
  const sameFinancial=mapEqual(accountMap(evidence.journals),accountMap(newJournal))&&eq(stockSignature(evidence.movements),stockSignature(newMoves))&&samePayment&&partyOf(doc)===partyOf(next.document)&&(doc.counterpartyType||'supplier')===(next.document.counterpartyType||'supplier')&&doc.date===next.document.date&&(doc.currency||'ILS')===(next.document.currency||'ILS')&&Number(doc.exchangeRate||1)===Number(next.document.exchangeRate||1);
  if(sameFinancial){
   if(entity==='purchases'&&!Number(proposed.overallDiscount||0)&&eq(doc.items.map(i=>[i.itemId,i.quantity,i.unitPrice,i.discount||0]),next.document.items.map(i=>[i.itemId,i.quantity,i.unitPrice,i.discount||0]))){next.document.overallDiscountAmount=doc.overallDiscountAmount;next.document.overallDiscountPercent=doc.overallDiscountPercent;}
-  next.document=clean(next.document);return {changes:[change(row,next.document)],document:next.document,voucherIds:[]};
+  next.document=clean(sourceSettlement?reattachSourceSettlement(sourceSettlement,next.document):next.document);return {changes:[change(row,next.document)],document:next.document,voucherIds:[]};
  }
  if(!samePayment&&(evidence.transactions.length||newPayments.length)){
   if(!access.can(entity==='purchaseReturns'?'create_receipt':'create_payment'))fail('SETTLEMENT_PERMISSION_DENIED',403);
@@ -252,6 +268,7 @@ export async function buildCashierRevisionPlan({row,rows,proposed,effectivePosti
  }
  if(samePayment){nextPosting.transactionIds=evidence.transactions.map(t=>t.tx.id);nextPosting.voucherIds=evidence.vouchers.map(v=>v.id);}
  if(!nextPosting.journalId||!nextPosting.movementIds.length)fail('NEW_EFFECTIVE_POSTING_MISSING');
+ if(restoredDocument)next.document=restoredDocument;
  const changes=[change(row,next.document),...merged.values(),...forward.values()].map(clean);
  if(changes.length>80)fail('TOO_MANY_AFFECTED_RECORDS');
  return {changes,document:next.document,voucherIds:samePayment?[]:reversed.voucherIds,effectivePosting:nextPosting};

@@ -1,5 +1,6 @@
 // Evidence-based, read-only audit across the accounting document lifecycle.
 // Invoices, stock, AR, receipts, GL cards, suppliers and payroll. No write path.
+import {proveAmendmentHistory} from './voucher-amendment-plan.mjs';
 import {proveVoucherTreasuryRoute} from './voucher-treasury-revision.mjs';
 import {verifiedEmployeeReclassification,verifiedZeroCostSnapshot} from './invoice-historical-review.mjs';
 const val=r=>r?.value??r??{};
@@ -228,10 +229,30 @@ export function assessFinancialChains(data){
  }
  for(const vrow of vouchers){
   const v=val(vrow),voucherId=id(vrow),related=journalsByReference.get(voucherId)||[];
-  const matched=related.filter(j=>val(j).referenceType===v.type);
+  let matched=related.filter(j=>val(j).referenceType===v.type);
   let movements=treasuryMovements.get(voucherId)||[];
   let routeJournals=matched;
-  if(Array.isArray(v.treasuryRevisionHistory)&&v.treasuryRevisionHistory.length){
+  if(v.voucherRevisionHistory){
+   try{
+    const wrapped=r=>({record_id:id(r),value:val(r),version:r.version});
+    const reversalJournal=related.filter(r=>val(r).referenceType==='voucher_reversal');
+    const reversals=movements.filter(m=>m.movement.referenceType==='voucher_reversal');
+    const reversed=v.status==='reversed';
+    if((reversed?1:0)!==reversalJournal.length||(reversed?1:0)!==reversals.length)throw Error('REVERSAL_CARDINALITY');
+    const sourceRows=[...new Map(movements.map(m=>[id(m.treasury),m.treasury])).values()].map(wrapped).map(r=>({...r,value:{...r.value,transactions:(r.value.transactions||[]).filter(t=>!(t.referenceId===voucherId&&t.referenceType==='voucher_reversal'))}}));
+    const proof=proveAmendmentHistory(v,related.filter(r=>val(r).referenceType!=='voucher_reversal').map(wrapped),sourceRows);
+    if(reversed){
+     const rev=reversals[0],m=rev.movement,j=val(reversalJournal[0]),original=proof.original.value;
+     const expected=original.lines.map(l=>({accountCode:l.accountCode,debit:cents(l.credit),credit:cents(l.debit),counterpartyId:l.counterpartyId,counterpartyType:l.counterpartyType}));
+     const actual=lines(reversalJournal[0]).map(l=>({accountCode:l.accountCode,debit:cents(l.debit),credit:cents(l.credit),counterpartyId:l.counterpartyId,counterpartyType:l.counterpartyType}));
+     if(m.originalTransactionId!==proof.current.tx.id||id(rev.treasury)!==proof.current.row.record_id||cents(m.baseAmount)!==-cents(proof.current.tx.baseAmount)||cents(m.amount)!==cents(v.amount)||m.currency!==(v.currency||'ILS')||j.reversesJournalId!==proof.original.record_id||JSON.stringify(actual)!==JSON.stringify(expected))throw Error('REVERSAL_EVIDENCE');
+    }
+    matched=[proof.original];routeJournals=matched;
+    movements=[{treasury:proof.current.row,movement:proof.current.tx}];
+   }catch(e){report('VOUCHER_AMENDMENT_CHAIN_INVALID','vouchers',voucherId,{voucher:v.voucherNumber,reason:e.message},'high');
+     // Do not allow an invalid chain to masquerade as a valid original posting.
+     matched=[];routeJournals=[];}
+  }else if(Array.isArray(v.treasuryRevisionHistory)&&v.treasuryRevisionHistory.length){
    try{
     // Validate the complete original/correction graph, not a last-movement
     // heuristic. A reversed voucher is kept for historical audit.
@@ -488,3 +509,4 @@ export function assessFinancialChains(data){
   employees:employees.length,payrolls:payrolls.length,purchases:purchases.length,
   expenses:expenses.length},verifiedEmbeddedPurchaseVouchers,issueCount:problems.length,byType,byLevel,problems};
 }
+

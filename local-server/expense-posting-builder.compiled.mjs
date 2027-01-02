@@ -28,6 +28,38 @@ function expenseInvoiceTotals(lines, discount) {
   return { subtotal, lineDiscount: Math.round((subtotal - afterLines) * 100) / 100, discount, net: Math.round((afterLines - discount) * 100) / 100 };
 }
 
+// src/utils/expenseCategoryRegistry.ts
+var isCustomExpenseCategoryId = (id) => typeof id === "string" && /^expense-type-[a-zA-Z0-9-]{1,64}$/.test(id);
+var isExpenseCategoryId = (id) => typeof id === "string" && (Object.hasOwn(expenseCategories, id) || isCustomExpenseCategoryId(id));
+var isOperatingExpenseCode = (code) => typeof code === "string" && /^52\d{2,8}$/.test(code) && !["5201", "5298", "5299"].includes(code);
+var key = (s) => s.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+function validateExpenseCategoryRegistry(value) {
+  if (!Array.isArray(value) || value.length > 200) return false;
+  const ids = /* @__PURE__ */ new Set(), labels = new Set(Object.values(expenseCategories).map((t) => key(t.label)));
+  for (const t of value) {
+    if (!t || typeof t !== "object" || Array.isArray(t) || Object.keys(t).sort().join(",") !== "active,code,id,label" || !isCustomExpenseCategoryId(t.id) || ids.has(t.id) || typeof t.label !== "string" || !t.label.trim() || t.label.trim() !== t.label || t.label.length > 100 || labels.has(key(t.label)) || !isOperatingExpenseCode(t.code) || typeof t.active !== "boolean") return false;
+    ids.add(t.id);
+    labels.add(key(t.label));
+  }
+  return true;
+}
+function expenseCategoryRegistry(value) {
+  return validateExpenseCategoryRegistry(value) ? value : [];
+}
+function expenseCategoryOptions(value) {
+  return [
+    ...Object.entries(expenseCategories).map(([id, c]) => ({ id, ...c, active: true, custom: false })),
+    ...expenseCategoryRegistry(value).map((c) => ({ ...c, custom: true }))
+  ];
+}
+function expenseCategoryDefinition(value, id) {
+  return expenseCategoryOptions(value).find((c) => c.id === id);
+}
+function workspaceExpenseRegistry(rows) {
+  const active = rows?.find((r) => r.id === "global" && r.value) || rows?.find((r) => r.id === "workspace-settings" && r.value);
+  return active?.value?.expenseCategoryRegistry;
+}
+
 // src/utils/treasuryCurrencyBook.ts
 function nativeBalances(t) {
   if (t.currencyBalances && Object.keys(t.currencyBalances).length) {
@@ -109,14 +141,14 @@ function validateChanges(changes) {
   const seen = /* @__PURE__ */ new Set();
   for (const c of changes) {
     if (!c || !c.entity || !c.id || /[/\u001f]/.test(c.id)) throw new Error("Invalid entity/id");
-    const key = recordKey(c.entity, c.id);
-    if (seen.has(key)) throw new Error(`Duplicate change within operation: ${key}`);
-    seen.add(key);
+    const key2 = recordKey(c.entity, c.id);
+    if (seen.has(key2)) throw new Error(`Duplicate change within operation: ${key2}`);
+    seen.add(key2);
     if (c.value !== null && (typeof c.value !== "object" || Array.isArray(c.value))) {
       throw new Error("Record must be a plain object or null tombstone");
     }
     if (c.value && c.value.id != null && c.value.id !== c.id) {
-      throw new Error(`Record ID mismatch: ${key}`);
+      throw new Error(`Record ID mismatch: ${key2}`);
     }
   }
 }
@@ -148,6 +180,7 @@ var dateValid = (x, now) => {
 var expenseCommandId = (op) => "expense-posting-" + op.kind + "-" + (op.kind === "create" ? op.id : op.requestId);
 function buildExpensePosting(rows, op, now) {
   if (!validId(op.id) || !Number.isFinite(Date.parse(now)) || op.kind !== "create" && !validId(op.requestId)) fail("EXPENSE_REQUEST_INVALID");
+  const registry = workspaceExpenseRegistry(rows.settings);
   const changes = /* @__PURE__ */ new Map();
   const get = (e, id) => changes.get(e + "|" + id)?.value ?? rows[e]?.find((x) => x.id === id)?.value;
   const put = (entity, id, value) => changes.set(entity + "|" + id, { entity, id, value: JSON.parse(JSON.stringify(value)) });
@@ -231,12 +264,13 @@ function buildExpensePosting(rows, op, now) {
   if (op.kind === "create") {
     fresh("expenses", op.id);
     const d = op.data, n = pos(d.amount), date = dateValid(d.date, now), curr = d.currency || "ILS", rate = d.exchangeRate ?? 1;
-    if (!/^[A-Z]{3}$/.test(curr) || !Number.isFinite(rate) || rate <= 0 || curr === "ILS" && rate !== 1 || !String(d.beneficiary || "").trim() || !["maintenance", "rent", "utilities", "marketing", "hospitality", "supplies", "other"].includes(d.category)) fail("EXPENSE_FIELDS_INVALID");
+    const category = expenseCategoryDefinition(registry, d.category);
+    if (!category?.active || category.custom && d.expenseFormVersion !== 2 || !/^[A-Z]{3}$/.test(curr) || !Number.isFinite(rate) || rate <= 0 || curr === "ILS" && rate !== 1 || !String(d.beneficiary || "").trim()) fail("EXPENSE_FIELDS_INVALID");
     const details = d.expenseFormVersion === 1 || d.expenseFormVersion === 2 ? normalizeExpenseDetails(d.expenseDetails || []) : void 0;
     const totals = d.expenseFormVersion === 2 ? expenseInvoiceTotals(details || [], d.overallDiscountAmount ?? 0) : void 0;
     if (totals && (!details?.length || totals.net !== d.amount || totals.subtotal !== d.subtotal)) fail("EXPENSE_INVOICE_TOTAL_MISMATCH");
     if (d.expenseFormVersion === 1 && details?.some((l) => l.discount !== void 0)) fail("EXPENSE_DISCOUNT_REQUIRES_VERSION_2");
-    if ((d.expenseFormVersion === 1 || d.expenseFormVersion === 2) && (d.expenseAccountCode !== expenseCategories[d.category].code || d.categoryName !== expenseCategories[d.category].label || d.expenseFormVersion === 1 && details?.length && expenseDetailsTotal(details) !== d.amount)) fail("EXPENSE_CATEGORY_OR_DETAILS_MISMATCH");
+    if ((d.expenseFormVersion === 1 || d.expenseFormVersion === 2) && (d.expenseAccountCode !== category.code || d.categoryName !== category.label || d.expenseFormVersion === 1 && details?.length && expenseDetailsTotal(details) !== d.amount)) fail("EXPENSE_CATEGORY_OR_DETAILS_MISMATCH");
     const a = ledger(d.expenseAccountCode, "expense");
     if (!a.value.code.startsWith("52") || ["5201", "5298", "5299"].includes(a.value.code)) fail("EXPENSE_OPERATING_ACCOUNT_REQUIRED");
     const base = Math.round(n * rate);
@@ -251,16 +285,17 @@ function buildExpensePosting(rows, op, now) {
     if (date < e.date || e.settlements.some((s) => s.date > date)) fail("EXPENSE_DATE_BEFORE_EXISTING_EVENT");
     if (op.kind === "revise") {
       const d = op.data;
-      if (e.documentType === "purchase_invoice" || !expenseCategories[d.category] || !String(d.beneficiary || "").trim()) fail("EXPENSE_REVISION_FIELDS_INVALID");
+      const category = expenseCategoryDefinition(registry, d.category), same = d.category === e.category;
+      if (e.documentType === "purchase_invoice" || !same && !category?.active || same && !category && !isCustomExpenseCategoryId(d.category) || !String(d.beneficiary || "").trim()) fail("EXPENSE_REVISION_FIELDS_INVALID");
       const details = normalizeExpenseDetails(d.expenseDetails || []);
       if (!details.length) fail("EXPENSE_DETAILS_REQUIRED");
       const totals = expenseInvoiceTotals(details, d.overallDiscountAmount ?? 0), n = pos(totals.net), paid = cents(e.paidAmount), basePaid = cents(e.basePaidAmount), base = Math.round(n * (e.exchangeRate || 1)), oldBase = pos(e.baseAmount);
       if (n < paid || base < basePaid || n === paid !== (base === basePaid)) fail("EXPENSE_REVISION_BELOW_SETTLED_AMOUNT");
-      const a = ledger(d.category === e.category ? e.expenseAccountCode : expenseCategories[d.category].code, "expense");
+      const a = ledger(same ? e.expenseAccountCode : category.code, "expense");
       const delta = base - oldBase, oldCode = e.expenseAccountCode, newCode = a.value.code;
       const entries = oldCode === newCode ? [cost(newCode, Math.max(delta, 0), Math.max(-delta, 0))] : [cost(oldCode, 0, oldBase), cost(newCode, base, 0)];
       if (delta || oldCode !== newCode) journal("je-" + op.requestId, e.id, "expense", e.date, "\u062A\u0635\u062D\u064A\u062D \u0645\u0635\u0631\u0648\u0641 " + (e.invoiceNumber || e.id), [...entries, payable(Math.max(-delta, 0), Math.max(delta, 0))]);
-      put("expenses", e.id, { ...e, ...marker, expenseFormVersion: 2, expenseDetails: details, subtotal: totals.subtotal, overallDiscountAmount: totals.discount, amount: m(n), totalAmount: m(n), baseAmount: m(base), remainingAmount: m(n - paid), baseRemainingAmount: m(base - basePaid), status: n === paid ? "paid" : paid ? "partial" : "unpaid", category: d.category, categoryName: expenseCategories[d.category].label, expenseAccountCode: newCode, expenseAccountName: a.value.name, beneficiary: d.beneficiary.trim(), notes: d.notes || "", taxInvoiceNumber: d.taxInvoiceNumber });
+      put("expenses", e.id, { ...e, ...marker, expenseFormVersion: 2, expenseDetails: details, subtotal: totals.subtotal, overallDiscountAmount: totals.discount, amount: m(n), totalAmount: m(n), baseAmount: m(base), remainingAmount: m(n - paid), baseRemainingAmount: m(base - basePaid), status: n === paid ? "paid" : paid ? "partial" : "unpaid", category: d.category, categoryName: same && isCustomExpenseCategoryId(d.category) ? e.categoryName : category.label, expenseAccountCode: newCode, expenseAccountName: a.value.name, beneficiary: d.beneficiary.trim(), notes: d.notes || "", taxInvoiceNumber: d.taxInvoiceNumber });
     } else if (op.kind === "settle") put("expenses", e.id, { ...applyPayment(e, op.payment, date, op.requestId), ...marker });
     else if (op.kind === "reclassify") {
       const a = ledger(op.expenseAccountCode, "expense");
@@ -287,5 +322,12 @@ export {
   EXPENSE_PAYABLE_CODE,
   EXPENSE_PAYABLE_NAME,
   buildExpensePosting,
-  expenseCommandId
+  expenseCategoryDefinition,
+  expenseCategoryOptions,
+  expenseCategoryRegistry,
+  expenseCommandId,
+  isCustomExpenseCategoryId,
+  isExpenseCategoryId,
+  isOperatingExpenseCode,
+  validateExpenseCategoryRegistry
 };

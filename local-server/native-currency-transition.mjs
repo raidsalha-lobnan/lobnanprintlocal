@@ -6,7 +6,7 @@ const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Obje
 const eq=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 const foreign=x=>x?.currency&&x.currency!=='ILS';
 const active=t=>Object.entries(t?.currencyBalances||{}).some(([c,n])=>c!=='ILS'&&Number(n)!==0);
-export function validateNativeTreasuryTransition(before,after,command,verifiedVoucherCorrection=null){
+export function validateNativeTreasuryTransition(before,after,command,verifiedVoucherCorrection=null,verifiedAmendment=null,verifiedReversal=null){
  const prev=(before?.transactions||[]).filter(foreign),next=(after?.transactions||[]).filter(foreign);
  if(!active(before)&&!active(after)&&!prev.length&&!next.length&&!(before?.currency&&before.currency!=='ILS'&&before.balance)&&!(after?.currency&&after.currency!=='ILS'&&after.balance))return;
  if(!after||after._deleted)fail('FX_TREASURY_DELETE_REQUIRES_REVIEW');
@@ -32,7 +32,15 @@ export function validateNativeTreasuryTransition(before,after,command,verifiedVo
     original?.referenceType==='receipt'&&original.referenceId===t.referenceId&&
     original.currency===t.currency&&original.type==='deposit'&&
     minor(original.amount)===minor(t.amount)&&minor(original.baseAmount)===-b;
-  if(sign<0&&!exactCorrection&&verifiedCurrencyIssueMinor(simulated,t.currency,t.amount)!==-b)fail('FX_CARRYING_COST_POSTING_REQUIRED');
+  // This is an already proven immutable compensation/replacement from the locked
+  // server amendment planner. The public sync endpoint cannot supply this trust.
+  const exactAmendment=!!verifiedAmendment&&t.amendmentId===verifiedAmendment.commandId&&t.referenceId===verifiedAmendment.voucherId&&
+   verifiedAmendment.changes?.some(c=>c.entity==='treasuries'&&c.value?.transactions?.some(x=>x.id===t.id&&eq(x,t)));
+  const exactReversal=!!verifiedReversal&&t.referenceType==='voucher_reversal'&&t.referenceId===verifiedReversal.voucherId&&
+   verifiedReversal.changes?.some(c=>c.entity==='treasuries'&&c.value?.transactions?.some(x=>x.id===t.id&&eq(x,t)))&&
+   original?.referenceId===t.referenceId&&original.currency===t.currency&&
+   minor(original.amount)===minor(t.amount)&&minor(original.baseAmount)===-b;
+  if(sign<0&&!exactCorrection&&!exactAmendment&&!exactReversal&&verifiedCurrencyIssueMinor(simulated,t.currency,t.amount)!==-b)fail('FX_CARRYING_COST_POSTING_REQUIRED');
   const amount=minor(simulated.currencyBalances[t.currency]??0)+sign*minor(t.amount);
   if(amount<0)fail('FX_INSUFFICIENT_NATIVE_BALANCE');
   simulated={...simulated,balance:(minor(simulated.balance)+b)/100,currencyBalances:{...simulated.currencyBalances,[t.currency]:amount/100},transactions:[t,...simulated.transactions]};

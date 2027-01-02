@@ -1,3 +1,4 @@
+import {isVoucherAmendmentIntent} from './voucherAmendmentIntent';
 import {recordKey,type StoredRecord,type SyncCommand} from './types';
 function equal(a:unknown,b:unknown):boolean{
  if(a===b)return true;
@@ -14,7 +15,7 @@ export function isLegacyInvoiceDelete(cmd:SyncCommand,actor:string):boolean{
  /ENTITY_PERMISSION_DENIED|FINANCIAL_RECORD_REQUIRES_REVERSAL|OFFICIAL_INVOICE_REQUIRES_FINANCIAL_REVISION/i.test(cmd.error||'')&&!String(cmd.error).startsWith('LEGACY_DELETE_RECOVERY_REVIEW:');
 }
 export function planExactReceiptReplay(cmd:SyncCommand,rows:readonly StoredRecord[],actor:string,dependent:boolean):StoredRecord[]|null{
- if(!actor||cmd.actorId!==actor||dependent||cmd.status!=='pending'||!cmd.error||cmd.invoiceRevision||cmd.atomicInvoiceId||!cmd.changes.length||cmd.changes.length!==rows.length)return null;
+ if(isVoucherAmendmentIntent(cmd)||!actor||cmd.actorId!==actor||dependent||cmd.status!=='pending'||!cmd.error||cmd.invoiceRevision||cmd.atomicInvoiceId||!cmd.changes.length||cmd.changes.length!==rows.length)return null;
  const map=new Map(rows.map(r=>[r.key,r]));
  if(map.size!==rows.length)return null;
  const result:StoredRecord[]=[];

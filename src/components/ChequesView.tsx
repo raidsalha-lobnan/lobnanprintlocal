@@ -10,17 +10,18 @@ import type {JsonObject,LocalView} from '../sync-next/types';
 
 type Mode='receive'|'issue';
 type ActionKind='deposit'|'endorse'|'clear_incoming'|'clear_endorsed'|'return_incoming'|'reaccept'|
-  'deliver'|'clear_outgoing'|'return_outgoing'|'cancel_draft';
+  'deliver'|'clear_outgoing'|'return_outgoing'|'cancel_draft'|'reverse_clearance';
 const actionByState:Record<ChequeStatus,ActionKind[]>={
  held:['deposit','endorse','return_incoming'],
  deposited:['clear_incoming','return_incoming'],
  endorsed:['clear_endorsed','return_incoming'],
- collected:[],endorsed_collected:[],
+ collected:['reverse_clearance'],endorsed_collected:['reverse_clearance'],
  draft:['deliver','cancel_draft'],
  delivered:['clear_outgoing','return_outgoing'],
- paid:[],returned:['reaccept'],cancelled:[]
+ paid:['reverse_clearance'],returned:['reaccept'],cancelled:[]
 };
 const actionTitle:Record<ActionKind,string>={
+ reverse_clearance:'عكس التحصيل البنكي المثبت',
  reaccept:'إعادة استلام الشيك المرتجع إلى الخزنة',
  deposit:'إيداع الشيك في البنك برسم التحصيل',
  endorse:'تظهير وتسليم الشيك إلى مورد',
@@ -251,8 +252,8 @@ export const ChequesView:React.FC=()=>{
   if(!cheque||!selectedAction||!selected||selected.pending)return;
   const requiresBank=selectedAction==='deposit';
   const requiresSupplier=selectedAction==='endorse';
-  const proof=['clear_incoming','clear_outgoing','clear_endorsed','return_incoming','return_outgoing'].includes(selectedAction);
-  const custodyProof=['endorse','deliver','reaccept'].includes(selectedAction);
+  const proof=['clear_incoming','clear_outgoing','clear_endorsed','return_incoming','return_outgoing','reverse_clearance'].includes(selectedAction);
+  const custodyProof=['endorse','deliver','reaccept','reverse_clearance'].includes(selectedAction);
   const settlementRateRequired=['endorse','clear_incoming','clear_outgoing'].includes(selectedAction);
   const rate=Number(actionRate);
   if(requiresBank&&(!bankCode||!availableBanks(cheque.currency).some(b=>b.accountCode===bankCode))||
@@ -574,7 +575,7 @@ export const ChequesView:React.FC=()=>{
        <EntitySelect entityType="supplier" className={style} value={supplierId} onChange={e=>setSupplierId(e.target.value)}>
         <option value="">اختر المورد</option>{suppliers.map(p=><option key={p.id} value={p.id}>{p.code} — {p.name}</option>)}
        </EntitySelect></div>}
-      {['clear_incoming','clear_outgoing','clear_endorsed','return_incoming','return_outgoing'].includes(selectedAction)&&
+      {['clear_incoming','clear_outgoing','clear_endorsed','return_incoming','return_outgoing','reverse_clearance'].includes(selectedAction)&&
        <div><label className={label}>رقم إشعار البنك / إثبات المرتجع *</label>
         <input className={style} value={bankReference} onChange={e=>setBankReference(e.target.value)}
          placeholder="مرجع بنكي/مستند رسمي"/></div>}
@@ -584,7 +585,7 @@ export const ChequesView:React.FC=()=>{
          disabled={cheque.currency==='ILS'} value={actionRate} onChange={e=>setActionRate(e.target.value)}/>
         <p className="text-[11px] text-blue-900 mt-1">المعادل بسعر الحركة: {fmt(basePreview(cheque.amount,Number(actionRate)))} ₪</p>
        </div>}
-      <div><label className={label}>{['endorse','deliver','reaccept'].includes(selectedAction)?'مرجع تسليم/استلام أصل الشيك *':'ملاحظات الحركة'}</label>
+      <div><label className={label}>{['endorse','deliver','reaccept','reverse_clearance'].includes(selectedAction)?'مرجع تسليم/استلام أصل الشيك *':'ملاحظات الحركة'}</label>
        <input className={style} value={actionNotes} onChange={e=>setActionNotes(e.target.value)}/></div>
      </div>
      <p className="text-[11px] text-slate-500">لا يُضاف المبلغ للبنك أو يُخصم منه إلا عند إثبات التحصيل أو الخصم. تسجل العملات الأجنبية بوحداتها الأصلية، والقيود بالشيكل، وتُحسب فروق الصرف دون تغيير السعر التاريخي. خصم الشيك الصادر من حساب عملة أجنبية يتطلب إثبات قيمة البنك الدفترية.</p>

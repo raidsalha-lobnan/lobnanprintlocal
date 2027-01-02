@@ -8,6 +8,7 @@ import {invoiceVoucherOrigin,isInvoicePaymentEvidence} from './invoice-payment-e
 import {validateFinancialOpeningCommand} from './financial-opening-validation.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {validatePartyOpeningCommand} from './party-opening-validation.mjs';
+import {linkedId,isLinkedReceipt} from './voucher-amendment-money.mjs';
 import {validateNativeTreasuryTransition} from './native-currency-transition.mjs';
 import {validateExpensePostingCommand} from './expense-posting-validation.mjs';
 import {validateTreasuryTransferCommand} from './treasury-transfer-validation.mjs';
@@ -31,7 +32,7 @@ import {assertAppendOnlyAccountingEvidence} from './append-only-financial-eviden
 import {normalizeSingleWarehouseInventory} from './single-warehouse-inventory.mjs';
 import {preserveWorkspaceSettingsCredentials} from './workspace-settings-public.mjs';
 import {APPROVED_CATALOG_MIGRATION_ID,preserveApprovedCatalogSettings} from './approved-settings-guard.mjs';
-import {applySettingsFieldPatch,isSettingsFieldPatch} from './settings-field-patch.mjs';
+import {applySettingsFieldPatch,isSettingsFieldPatch,preserveExpenseItemTemplatesOnLegacySettings} from './settings-field-patch.mjs';
 import {assertTreasuryCodeIdentity,assertUniqueTreasuryCode} from './treasury-code-guard.mjs';
 import {validateNewFinancialTreasuries} from './treasury-routing-guard.mjs';
 import {postNewCustomerReceipt} from './atomic-receipt-posting.mjs';
@@ -159,7 +160,7 @@ export class SyncService {
   }
   // Internal only: must be called inside an open PostgreSQL transaction.
   async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null,trustedCashierRevision=null,trustedMiniSale=false,trustedCashPartySeed=false,authorizedInitialPostingId=null,authorizedVoucherReversalId=null,
-    authorizedVoucherReversalInvoiceId=null,authorizedWorkshopAllocation=null,trustedVoucherTreasuryRevision=null) {
+    authorizedVoucherReversalInvoiceId=null,authorizedWorkshopAllocation=null,trustedVoucherTreasuryRevision=null,trustedVoucherAmendment=null,trustedAmendedReversal=null) {
     validateCommand(command,workspace,trustedInvoiceDeletion);
     // A treasury correction is never a generic snapshot edit. Only the
     // server planner can pass the exact locked changes through this gateway.
@@ -171,6 +172,32 @@ export class SyncService {
       command.changes.some(c=>!['vouchers','journalEntries','treasuries','accounts'].includes(c.entity))))
       throw new InputError('VOUCHER_TREASURY_REVISION_TRUST_SCOPE_INVALID',403);
 
+    const amendmentVoucher=trustedVoucherAmendment&&command.changes.find(c=>c.entity==='vouchers'&&c.id===trustedVoucherAmendment.voucherId)?.value;
+    const amendmentLinkedId=amendmentVoucher&&linkedId(amendmentVoucher);
+    const amendmentLinkedEntity=amendmentLinkedId?(isLinkedReceipt(amendmentVoucher)?'invoices':'purchases'):null;
+    const amendmentLinkedChange=c=>!!trustedVoucherAmendment&&!!amendmentLinkedId&&c.entity===amendmentLinkedEntity&&c.id===amendmentLinkedId&&c.expectedVersion>0;
+    // General financial amendment is a reserved server-only intent.
+    if(command.id.startsWith('vam-')!==!!trustedVoucherAmendment||
+       trustedVoucherAmendment&&(
+        trustedVoucherAmendment.commandId!==command.id||
+        !isDeepStrictEqual(trustedVoucherAmendment.changes,command.changes)||
+        command.changes.filter(c=>c.entity==='vouchers').length!==1||
+        !command.changes.some(c=>c.entity==='vouchers'&&c.id===trustedVoucherAmendment.voucherId&&c.expectedVersion>0)||
+        command.changes.some(c=>!['vouchers','journalEntries','treasuries','accounts','parties'].includes(c.entity)&&!amendmentLinkedChange(c))||
+        (amendmentLinkedId&&command.changes.filter(amendmentLinkedChange).length!==1)))
+      throw new InputError('VOUCHER_AMENDMENT_SERVER_ONLY',403);
+    const reversedVoucher=trustedAmendedReversal&&command.changes.find(c=>c.entity==='vouchers'&&c.id===authorizedVoucherReversalId)?.value;
+    const reversalLinkedId=reversedVoucher&&linkedId(reversedVoucher);
+    const reversalLinkedEntity=reversalLinkedId?(isLinkedReceipt(reversedVoucher)?'invoices':'purchases'):null;
+    const reversalLinkedChange=c=>!!trustedAmendedReversal&&!!reversalLinkedId&&c.entity===reversalLinkedEntity&&c.id===reversalLinkedId&&c.expectedVersion>0;
+    if(trustedAmendedReversal&&(
+       trustedAmendedReversal.voucherId!==authorizedVoucherReversalId||trustedAmendedReversal.commandId!==command.id||
+       !isDeepStrictEqual(trustedAmendedReversal.changes,command.changes)||!reversedVoucher?.voucherRevisionHistory||
+       reversedVoucher.status!=='reversed'||reversedVoucher.reversalCommandId!==command.id||
+       command.changes.filter(c=>c.entity==='vouchers').length!==1||
+       command.changes.some(c=>!['vouchers','journalEntries','treasuries','accounts','parties'].includes(c.entity)&&!reversalLinkedChange(c))||
+       reversalLinkedId&&command.changes.filter(reversalLinkedChange).length!==1))
+      throw new InputError('VOUCHER_AMENDMENT_REVERSAL_TRUST_INVALID',403);
     if(authorizedInitialPostingId!==null &&
        (authorizedRevisionInvoiceId!==authorizedInitialPostingId||
         command.atomicInvoiceId!==authorizedInitialPostingId))
@@ -259,6 +286,17 @@ export class SyncService {
         authorizedInitialPostingId===command.atomicInvoiceId)||(trustedMiniSale===true&&command.miniSaleSettlement===true&&command.changes.some(c=>c.entity==='invoices'&&c.value?.financialContract===2)))&&warehouses.length>1
         ?warehouses.map(w=>({id:w.id,name:w.name,
           branchId:w.branch_id,status:w.status})):null;
+      // The workspace row is locked for the full command. Cache the indexed
+      // voucher lookup across new journal and treasury movements referencing
+      // the same document, reusing the ordinary record lookup contract.
+      const amendmentHistoryCache=new Map();
+      const hasAmendedVoucher=async id=>{
+        if(!amendmentHistoryCache.has(id)){
+          const row=(await client.query('SELECT version,value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',[workspace,'vouchers',id])).rows[0];
+          amendmentHistoryCache.set(id,Array.isArray(row?.value?.voucherRevisionHistory));
+        }
+        return amendmentHistoryCache.get(id);
+      };
       for(const change of command.changes) {
         const previous=await client.query('SELECT version,value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',[workspace,change.entity,change.id]);
         const old=previous.rows[0]; const actual=old?Number(old.version):0;
@@ -267,8 +305,30 @@ export class SyncService {
           authorizedWorkshopAllocation);
         if(authorizedWorkshopAllocation&&!verifiedWorkshopAllocation)
           throw new InputError('WORKSHOP_ALLOCATION_UNVERIFIED_CHANGE',403);
-        const voucherTreasuryEdit=!!trustedVoucherTreasuryRevision&&change.entity==='vouchers'&&change.id===trustedVoucherTreasuryRevision.voucherId;
+        const voucherAmendmentEdit=!!trustedVoucherAmendment&&change.entity==='vouchers'&&change.id===trustedVoucherAmendment.voucherId;
+        const voucherTreasuryEdit=voucherAmendmentEdit||!!trustedVoucherTreasuryRevision&&change.entity==='vouchers'&&change.id===trustedVoucherTreasuryRevision.voucherId;
         const voucherAdministrativeEdit=isVoucherAdministrativeUpdate(command,change,old?.value);
+        if(change.entity==='vouchers'&&(old?.value?.voucherRevisionHistory||change.value?.voucherRevisionHistory||
+           change.value?._voucherAmendmentIntentV1)&&!voucherAmendmentEdit&&
+           !(voucherAdministrativeEdit&&isDeepStrictEqual(old?.value?.voucherRevisionHistory,change.value?.voucherRevisionHistory))&&
+           !(authorizedVoucherReversalId===change.id&&isDeepStrictEqual(old?.value?.voucherRevisionHistory,change.value?.voucherRevisionHistory))&&
+           !isDeepStrictEqual(old?.value,change.value))
+          throw new InputError('VOUCHER_AMENDMENT_HISTORY_SERVER_ONLY',403);
+        if(change.entity==='journalEntries'&&(old?.value?.referenceType==='voucher_amendment'||old?.value?.amendmentId)&&!isDeepStrictEqual(old.value,change.value))
+          throw new InputError('VOUCHER_AMENDMENT_JOURNAL_IMMUTABLE',409);
+        if(['journalEntries','treasuryTransactions'].includes(change.entity)&&
+           (change.value?.referenceType==='voucher_amendment'||change.value?.amendmentId)&&
+           (!trustedVoucherAmendment||actual!==0||change.entity!=='journalEntries'||
+            change.value.referenceId!==trustedVoucherAmendment.voucherId||change.value.amendmentId!==command.id))
+          throw new InputError('VOUCHER_AMENDMENT_EVIDENCE_SERVER_ONLY',403);
+        // An unmarked extra journal for an amended voucher would poison
+        // the immutable evidence graph just as surely as editing its source.
+        if(change.entity==='journalEntries'&&change.value?.referenceId&&
+           !isDeepStrictEqual(old?.value,change.value)&&
+           trustedVoucherAmendment?.voucherId!==change.value.referenceId&&
+           !(authorizedVoucherReversalId===change.value.referenceId&&change.value.referenceType==='voucher_reversal')){
+          if(await hasAmendedVoucher(change.value.referenceId))throw new InputError('VOUCHER_AMENDMENT_JOURNAL_IMMUTABLE',409);
+        }
         if(voucherAdministrativeEdit)administrativeVoucherOnly=true;
         if(command.id.startsWith('voucher-admin-')&&!voucherAdministrativeEdit)
           throw new InputError('VOUCHER_ADMINISTRATIVE_FIELDS_ONLY',409);
@@ -276,7 +336,7 @@ export class SyncService {
         // a correction chain; only read an extra row on an actual journal edit.
         if(change.entity==='journalEntries'&&['receipt','payment'].includes(old?.value?.referenceType)&&
            !isDeepStrictEqual(old.value,change.value)){
-          const corrected=await client.query("SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND record_id=$2 AND jsonb_typeof(value->'treasuryRevisionHistory')='array' AND jsonb_array_length(value->'treasuryRevisionHistory')>0 LIMIT 1",[workspace,old.value.referenceId]);
+          const corrected=await client.query("SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND record_id=$2 AND (jsonb_typeof(value->'treasuryRevisionHistory')='array' OR jsonb_typeof(value->'voucherRevisionHistory')='array') LIMIT 1",[workspace,old.value.referenceId]);
           if(corrected.rows.length)throw new InputError('VOUCHER_TREASURY_ORIGINAL_JOURNAL_IMMUTABLE',409);
         }
         if(change.entity==='journalEntries'&&(old?.value?.referenceType==='voucher_treasury_correction'||old?.value?.voucherTreasuryRevisionId)&&!isDeepStrictEqual(old.value,change.value))
@@ -390,8 +450,8 @@ export class SyncService {
           ? applySettingsFieldPatch(old?.value,change.value,actual,change.expectedVersion)
           : change.value;
         const cashierRevisionDoc=trustedCashierRevision?.entity===change.entity&&trustedCashierRevision?.id===change.id;
-        if(change.entity==='purchases'&&old?.value?.isOfficial===true&&val!=null&&!cashierRevisionDoc&&!isDeepStrictEqual(old.value,val))throw new InputError('POSTED_PURCHASE_REQUIRES_SERVER_REVISION',409);
-        if(change.entity==='purchases'&&old?.value&&Number(old.value.paymentVoucherTotalBase||0)>0&&!cashierRevisionDoc&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_PURCHASE_LINKED_SETTLEMENT_REVIEW_REQUIRED',409);
+        if(change.entity==='purchases'&&old?.value?.isOfficial===true&&val!=null&&!cashierRevisionDoc&&!amendmentLinkedChange(change)&&!reversalLinkedChange(change)&&!isDeepStrictEqual(old.value,val))throw new InputError('POSTED_PURCHASE_REQUIRES_SERVER_REVISION',409);
+        if(change.entity==='purchases'&&old?.value&&Number(old.value.paymentVoucherTotalBase||0)>0&&!cashierRevisionDoc&&!amendmentLinkedChange(change)&&!reversalLinkedChange(change)&&JSON.stringify(old.value)!==JSON.stringify(val))throw new InputError('POSTED_PURCHASE_LINKED_SETTLEMENT_REVIEW_REQUIRED',409);
         if(change.entity==='purchases'&&!isTrustedDeletion(trustedInvoiceDeletion,change)&&old?.value&&val?.inventoryLedgerAccountCode!==old.value.inventoryLedgerAccountCode)
           throw new InputError('PURCHASE_INVENTORY_LEDGER_IMMUTABLE',409);
         if(change.entity==='purchases'&&!isTrustedDeletion(trustedInvoiceDeletion,change)&&old?.value?.invoiceNumber&&val?.invoiceNumber!==old.value.invoiceNumber)
@@ -428,6 +488,22 @@ export class SyncService {
                !oldTx.some(x=>x.id===t.id)&&(!trustedVoucherTreasuryRevision||
                 t.referenceId!==trustedVoucherTreasuryRevision.voucherId||t.voucherTreasuryRevisionId!==command.id)))
              throw new InputError('VOUCHER_TREASURY_HISTORY_IMMUTABLE',409);
+          const amendmentIds=new Set(oldTx.filter(t=>t.amendmentId||t.referenceType==='voucher_amendment')
+            .flatMap(t=>[t.id,t.originalTransactionId].filter(Boolean)));
+          if(oldTx.some(t=>amendmentIds.has(t.id)&&newTx.filter(x=>x.id===t.id&&isDeepStrictEqual(x,t)).length!==1)||
+             newTx.some(t=>(t.amendmentId||t.referenceType==='voucher_amendment')&&
+               !oldTx.some(x=>x.id===t.id)&&(!trustedVoucherAmendment||
+                t.referenceId!==trustedVoucherAmendment.voucherId||t.amendmentId!==command.id)))
+             throw new InputError('VOUCHER_AMENDMENT_TREASURY_HISTORY_IMMUTABLE',409);
+          // Also prevent an unmarked transaction from being appended or
+          // reassigned to an amended voucher in a different treasury.
+          const knownTx=new Map(oldTx.map(t=>[t.id,t]));
+          const newVoucherRefs=[...new Set(newTx.filter(t=>t.referenceId&&
+            !isDeepStrictEqual(knownTx.get(t.id),t)&&
+            trustedVoucherAmendment?.voucherId!==t.referenceId&&
+            !(authorizedVoucherReversalId===t.referenceId&&t.referenceType==='voucher_reversal')).map(t=>t.referenceId))];
+          for(const ref of newVoucherRefs)if(await hasAmendedVoucher(ref))
+            throw new InputError('VOUCHER_AMENDMENT_TREASURY_HISTORY_IMMUTABLE',409);
           const priorChequeTransactions=(old?.value?.transactions||[]).filter(t=>t.referenceType==='cheque');
           const proposedChequeTransactions=(val?.transactions||[]).filter(t=>t.referenceType==='cheque');
           if(priorChequeTransactions.some(t=>!proposedChequeTransactions.some(x=>x.id===t.id&&isDeepStrictEqual(x,t)))||
@@ -496,6 +572,16 @@ export class SyncService {
           // Do not erase private server-side Telegram credentials when the
           // authenticated client's sanitized bootstrap omits them.
           val=preserveWorkspaceSettingsCredentials(old?.value,val);
+          // Only explicit validated field patches may update this registry.
+          // Old full settings snapshots must not erase or replace the shared names.
+          if(!isFieldPatch)val=preserveExpenseItemTemplatesOnLegacySettings(old?.value,val);
+          if(isFieldPatch&&Object.hasOwn(change.value.changes,'expenseCategoryRegistry')){
+            const codes=[...new Set(val.expenseCategoryRegistry.filter(c=>c.active).map(c=>c.code))];
+            if(codes.length){
+              const accounts=(await client.query("SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='accounts' AND value->>'code'=ANY($2::text[]) AND value IS NOT NULL",[workspace,codes])).rows.filter(x=>!x.value._deleted);
+              if(codes.some(code=>accounts.filter(r=>r.value.code===code).length!==1||accounts.find(r=>r.value.code===code)?.value.type!=='expense'))throw new InputError('EXPENSE_CATEGORY_ACCOUNT_INVALID',422);
+            }
+          }
           // A previously approved catalog migration locks category identities.
           // Old browser settings snapshots still contain retired categories;
           // retain the SQL-authoritative three definitions while accepting
@@ -662,7 +748,7 @@ export class SyncService {
             // Enforce immutable posted fields in the commit transaction too:
             // even trusted/internal writers cannot bypass the access-policy check.
             if((authorizedRevisionInvoiceId===change.id||
-                authorizedVoucherReversalInvoiceId===change.id||
+                authorizedVoucherReversalInvoiceId===change.id||amendmentLinkedChange(change)||
                 (verifiedWorkshopAllocation&&change.entity==='invoices')) &&
               old?.value?.id===change.id &&
               val?.invoiceNumber===old.value.invoiceNumber) {
@@ -690,7 +776,7 @@ export class SyncService {
         // regardless of device/browser version. Cash is always CASH-1101;
         // noncash must identify an existing noncash treasury explicitly.
         assertStandaloneEvidence(change.entity,old?.value,val,standaloneTreasury);
-        if(change.entity==='treasuries')validateNativeTreasuryTransition(old?.value,val,command,trustedVoucherTreasuryRevision);
+        if(change.entity==='treasuries')validateNativeTreasuryTransition(old?.value,val,command,trustedVoucherTreasuryRevision,trustedVoucherAmendment,trustedAmendedReversal);
         if(actual===0&&val)
           val=await validateNewFinancialTreasuries(client,workspace,change.entity,val);
         if(actual===0) await client.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,$4,$5)',[workspace,change.entity,change.id,1,val]);
@@ -730,3 +816,4 @@ export class SyncService {
       return receipt;
   }
 }
+

@@ -26,12 +26,12 @@ const ln=(code,cents,side,partyType,partyId)=>({
 });
 export const CHEQUE_ACTIONS=new Set([
  'receive','receive_transfer','issue','deposit','endorse','clear_incoming','clear_endorsed','return_incoming','reaccept',
- 'deliver','clear_outgoing','return_outgoing','cancel_draft'
+ 'deliver','clear_outgoing','return_outgoing','cancel_draft','reverse_clearance'
 ]);
 /** Base ILS is the GL valuation currency. Foreign cheque face units never
  * enter the ILS general ledger or customer/supplier base balances directly.
  * Bank native units are booked only on evidenced clearance. */
-export function planChequeTransition(previous,action,{serial,actorId,now,bankBookAmount,targetExpenseBaseAmount,targetExpenseRate}={}){
+export function planChequeTransition(previous,action,{serial,actorId,now,bankBookAmount,targetExpenseBaseAmount,targetExpenseRate,clearanceJournal,clearanceMovement}={}){
  if(action?.kind==='receive_transfer'){
   if(previous)failure('CHEQUE_STATE_CONFLICT');
   return planChequeDirectTransfer(action,{serial,actorId,now,targetExpenseBaseAmount,targetExpenseRate});
@@ -82,6 +82,7 @@ export function planChequeTransition(previous,action,{serial,actorId,now,bankBoo
   ...(text(action.bankReference,160)?{bankReference:text(action.bankReference,160)}:{})
  };
  let next;
+ let reversalEvidence;
  if(kind==='receive'){
   if(!validId(action.customerId)||action.customerId===action.chequeId)
    failure('CHEQUE_CUSTOMER_REQUIRED');
@@ -174,6 +175,43 @@ export function planChequeTransition(previous,action,{serial,actorId,now,bankBoo
    add(CHEQUE_ACCOUNTS.endorsedAsset.code,'credit',originalBase);
    appendFx(settled-originalBase);
    event.fxRealizedAmount=moneyFromMinor(fxGainMinor);
+  }else if(kind==='reverse_clearance'){
+   const prior=previous.history.at(-1);
+   const state={collected:['clear_incoming','deposited','bank_collection'],
+    paid:['clear_outgoing','delivered','supplier'],
+    endorsed_collected:['clear_endorsed','endorsed','endorsed_to_supplier']}[next.status];
+   if(!state||prior?.kind!==state[0])failure('CHEQUE_CLEARANCE_REVERSAL_INVALID_STATE');
+   bankProof();
+   if(!text(action.notes,400)||text(action.bankReference,160)===previous.bankReference||
+      previous.history.some(h=>h.bankReference===text(action.bankReference,160)))
+    failure('CHEQUE_CLEARANCE_REVERSAL_NEW_PROOF_REQUIRED');
+   const priorState={...previous,status:state[1],location:state[2],history:previous.history.slice(0,-1)};
+   const original=planChequeTransition(priorState,{id:prior.id,kind:prior.kind,chequeId:previous.id,
+    date:prior.date,expectedChequeVersion:1,bankReference:prior.bankReference,exchangeRate:prior.exchangeRate??originalRate},
+    {bankBookAmount:previous.bankBookAmount,actorId:prior.actorId,now:prior.at});
+   const key=l=>[l.accountCode,asMinor(l.debit),asMinor(l.credit),l.counterpartyType||'',l.counterpartyId||''].join(':');
+   const j=clearanceJournal;
+   if(!j||j.id!=='je-cheque-'+prior.id||j.referenceType!=='cheque'||j.referenceId!==previous.id||
+      j.chequeActionId!==prior.id||j.date!==prior.date||
+      JSON.stringify((j.lines||[]).map(key).sort())!==JSON.stringify(original.lines.map(key).sort()))
+    failure('CHEQUE_CLEARANCE_JOURNAL_REVIEW_REQUIRED');
+   validateJournal(j);
+   if(original.bankUnitsDelta){
+    const tx=clearanceMovement;
+    if(!tx||tx.id!=='tx-cheque-'+prior.id||tx.referenceId!==previous.id||tx.referenceType!=='cheque'||
+      tx.date!==prior.date||tx.currency!==currency||tx.treasuryAccountCode!==previous.bankTreasuryCode||
+      asMinor(tx.amount)!==units||asMinor(tx.baseAmount)!==asMinor(original.bankDelta)||
+      tx.type!==(original.bankUnitsDelta>0?'deposit':'withdrawal'))
+     failure('CHEQUE_CLEARANCE_BANK_MOVEMENT_REVIEW_REQUIRED');
+    bank(previous.bankTreasuryCode,-asMinor(original.bankDelta),-asMinor(original.bankUnitsDelta));
+   }else if(clearanceMovement)failure('CHEQUE_CLEARANCE_BANK_MOVEMENT_REVIEW_REQUIRED');
+   for(const line of j.lines)lines.push({...line,debit:line.credit,credit:line.debit});
+   fxGainMinor=-(asMinor(original.fxGain))||0;
+   reversalEvidence={actionId:prior.id,journalId:j.id,movementId:clearanceMovement?.id,
+    exchangeRate:previous.clearingExchangeRate??originalRate,actualBaseAmount:previous.clearingBaseAmount};
+   event.reversesActionId=prior.id;event.fxRealizedAmount=moneyFromMinor(fxGainMinor);
+   next={...next,status:state[1],location:state[2]};
+   for(const field of ['clearedAt','bankReference','clearingExchangeRate','clearingBaseAmount','bankBookAmount'])delete next[field];
   }else if(kind==='return_incoming'){
    if(next.direction!=='incoming'||!['held','deposited','endorsed'].includes(next.status))
     failure('CHEQUE_RETURN_INVALID_STATE');
@@ -245,7 +283,7 @@ export function planChequeTransition(previous,action,{serial,actorId,now,bankBoo
    lastActionId:action.id,lastUpdatedAt:event.at},
   lines,partyDeltas,bankDelta:moneyFromMinor(bankDeltaMinor),
   bankUnitsDelta:moneyFromMinor(bankUnitsDeltaMinor),
-  bankTreasuryCode,event,fxGain:moneyFromMinor(fxGainMinor),
+  bankTreasuryCode,event,reversalEvidence,fxGain:moneyFromMinor(fxGainMinor),
   affectsLedger:lines.length>0
  };
 }

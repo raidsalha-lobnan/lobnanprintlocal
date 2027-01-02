@@ -14,7 +14,7 @@ export async function validateExpensePostingCommand(client,workspace,command,{tr
  }
  const roots=command.changes.filter(c=>c.entity==='expenses'&&c.value?.expensePostingVersion===1&&c.value?.expenseOperation&&expenseCommandId(c.value.expenseOperation)===command.id);
  if(roots.length!==1)fail('EXPENSE_REQUEST_INVALID');
- const root=roots[0].value,entities=['expenses','accounts','treasuries','journalEntries','vouchers'];
+ const root=roots[0].value,entities=['expenses','accounts','treasuries','journalEntries','vouchers','settings'];
  const db=(await client.query("SELECT entity,record_id,version,value FROM sync_records WHERE workspace=$1 AND entity=ANY($2::text[]) AND value IS NOT NULL",[workspace,entities])).rows;
  const rows=Object.fromEntries(entities.map(e=>[e,[]]));
  for(const v of db)if(v.value?._deleted!==true)rows[v.entity].push({id:v.record_id,value:v.value,version:Number(v.version)});

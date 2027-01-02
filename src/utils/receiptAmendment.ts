@@ -25,7 +25,7 @@ export type EditableReceipt={
  partyId:string;date:string;description:string;amount:number;currency:string;
  exchangeRate:number;discountAmount?:number;paymentMethod:PaymentVoucher['paymentMethod'];
  treasuryAccountCode:string;subCustomerName?:string;transferReference?:string;
- chequeNumber?:string;chequeBank?:string;chequeDueDate?:string;
+ chequeNumber?:string;chequeBank?:string;chequeDueDate?:string;chequeCorrectionReference?:string;
 };
 const methodFor=(treasury:Treasury,selected:EditableReceipt['paymentMethod']):PaymentVoucher['paymentMethod']=>{
  if(treasury.accountCode===MAIN_CASH_TREASURY_CODE)return 'cash';

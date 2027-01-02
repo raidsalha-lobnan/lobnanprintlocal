@@ -1,4 +1,4 @@
-import type {ExpenseItem} from '../types';
+import type {BuiltInExpenseCategory} from '../types';
 export const expenseCategories={
  maintenance:{label:'صيانة وقطع غيار',code:'5203'},
  rent:{label:'إيجارات ومقرات',code:'5202'},
@@ -7,7 +7,7 @@ export const expenseCategories={
  hospitality:{label:'ضيافة وبوفيه',code:'5205'},
  supplies:{label:'أدوات ومهمات مكتبية',code:'5205'},
  other:{label:'مصروفات متنوعة',code:'5205'}
-} as const satisfies Record<ExpenseItem['category'],{label:string;code:string}>;
+} as const satisfies Record<BuiltInExpenseCategory,{label:string;code:string}>;
 export type ExpenseDetail={description:string;quantity:number;unitPrice:number;total:number;notes?:string;discount?:number;gross?:number};
 export function normalizeExpenseDetails(lines:readonly {description:string;quantity:number;unitPrice:number;notes?:string;discount?:number}[]):ExpenseDetail[]{
  if(!Array.isArray(lines)||lines.length>200)throw Error('EXPENSE_DETAILS_INVALID');

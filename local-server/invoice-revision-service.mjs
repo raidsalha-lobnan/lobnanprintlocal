@@ -1,3 +1,4 @@
+import {loadLinkedAmendmentContext,partitionSourceSettlement,sourceSaleProposal,reattachSourceSettlement} from './voucher-amendment-linked.mjs';
 import {preserveProductionRevisionBasis,activeProductionVersion} from './atomic-pos-builder.compiled.mjs';
 import crypto from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
@@ -229,6 +230,16 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
     invoice={...invoice,warehouse:authoritativeName};
     proposed={...proposed,warehouse:authoritativeName};
   }
+  let sourceSettlement=null;
+  if(!deleteConfirmed&&Number(invoice.receiptVoucherTotalBase||0)>0){
+   // Use the authoritative later receipt only to locate the locked graph; its
+   // entire allocation is verified before altering any source invoice tender.
+   const linked=(await client.query("SELECT value FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND value->>'referenceInvoiceId'=$2 AND value IS NOT NULL AND COALESCE(value->>'status','')<>'reversed' LIMIT 1",[workspace,invoice.id])).rows[0]?.value;
+   if(!linked)throw new InputError('INVOICE_LINKED_SETTLEMENT_BASELINE_REVIEW',409);
+   sourceSettlement=partitionSourceSettlement(await loadLinkedAmendmentContext(client,workspace,linked,access));
+   invoice={...sourceSettlement.direct,warehouse:invoice.warehouse};proposed=sourceSaleProposal(sourceSettlement,proposed);
+   proposed=normalizeInvoicePaymentStatus(proposed);
+  }
   // Corrective changes keep the immutable original journal and stock audit.
   // Ordinary invoice reports read the latest stored date and warehouse.
   const currency=v=>(v==='₪'||!v)?'ILS':String(v);
@@ -283,7 +294,7 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
   try{
    plan=verifyInvoiceRevisionBaseline({invoice,proposed,journals:journalRows,movements:movementRows,allowEmptyProposed:deleteConfirmed});
   }catch(error){
-   if(deleteConfirmed||invoice.productionCostBasis)throw new InputError('INVOICE_DELETE_BASELINE_REVIEW_REQUIRED',409,{reason:String(error.message)});
+   if(deleteConfirmed||invoice.productionCostBasis||sourceSettlement)throw new InputError('INVOICE_DELETE_BASELINE_REVIEW_REQUIRED',409,{reason:String(error.message)});
    // Recover only fully evidenced failed historical edits. A recent customer
    // balance event must prove that the old-to-new debit was ALREADY applied.
    // Otherwise the legacy duplicate remains quarantined for accounting review.
@@ -521,6 +532,7 @@ export async function revisePostedInvoice(service,workspace,request,actorId,acce
     ...legacyRecovery.repairAudit,approvedAt:new Date().toISOString()
    };
   }
+  if(sourceSettlement)command.changes[0].value=reattachSourceSettlement(sourceSettlement,command.changes[0].value);
   command.workspaceId=workspace;
   if(deleteConfirmed){
    command.changes[0].value=null;

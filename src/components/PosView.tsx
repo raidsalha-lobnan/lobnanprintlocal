@@ -366,6 +366,9 @@ type ExcelCashierOrigin={
   matchedPartyStatus?:string;
   sourceDescription?:string;
   committedInvoiceId?:string;
+  autoPaymentLeg?:'cash'|'bank';
+  matchedTreasuryStatus?:'matched'|'default'|'review';
+  sourcePaymentTreasury?:string;
 };
 interface PosFullDraftData {
   excelCashierOrigin?:ExcelCashierOrigin|null;
@@ -899,10 +902,10 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       if (cashTreasuryCode !== 'CASH-1101') setCashTreasuryCode('CASH-1101');
       const nonCash=treasuries.filter(t=>t.type!=='cash_box'&&t.status!=='inactive'&&
         t.accountCode!=='CASH-1101'&&/^CASH-\d{4,}$/.test(t.accountCode||''));
-      if (!nonCash.some(t => t.accountCode === bankTreasuryCode))
+      if (!excelCashierOrigin && !nonCash.some(t => t.accountCode === bankTreasuryCode))
         setBankTreasuryCode(nonCash[0]?.accountCode||'');
     }
-  }, [treasuries, bankTreasuryCode, cashTreasuryCode]);
+  }, [treasuries, bankTreasuryCode, cashTreasuryCode,excelCashierOrigin?.draftId]);
 
   // Handle invoice exchange rate updates
   const handleExchangeRateChange = (newRate: number) => {
@@ -1958,6 +1961,14 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   const invoiceRate = selectedCurrencyCode === 'ILS' ? 1 : (customExchangeRate > 0 ? customExchangeRate : 1);
   const calculatedTotalBase = Number((calculatedTotalAmount * invoiceRate).toFixed(2));
+  // A uniquely matched imported full payment follows the native sale calculator.
+  useEffect(()=>{
+    if(!excelCashierOrigin?.autoPaymentLeg||excelCashierOrigin.committedInvoiceId)return;
+    const cash=excelCashierOrigin.autoPaymentLeg==='cash';
+    const amount=String(Number((Math.max(0,calculatedTotalBase)/(cash?numCashRate:numBankRate)).toFixed(2)));
+    setCashAmountInput(cash?amount:'0');setBankAmountInput(cash?'0':amount);
+  },[excelCashierOrigin?.draftId,excelCashierOrigin?.autoPaymentLeg,excelCashierOrigin?.committedInvoiceId,calculatedTotalBase,numCashRate,numBankRate]);
+  const releaseExcelAutoPayment=(reviewResolved=false)=>setExcelCashierOrigin(origin=>origin?{...origin,autoPaymentLeg:undefined,matchedTreasuryStatus:reviewResolved?undefined:origin.matchedTreasuryStatus}:origin);
   const parsedPaidBase = Number((cashPaidBase + bankPaidBase).toFixed(2));
   const parsedPaidAmount = Number((parsedPaidBase / invoiceRate).toFixed(2));
   const calculatedRemaining = Math.max(0, Number((calculatedTotalAmount - parsedPaidAmount).toFixed(2)));
@@ -1974,6 +1985,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
   // Quick Action Helpers - زر كامل يضع قيمة المتبقي مع الاحتفاظ بأي قيمة دفع أخرى موجودة
   const handleQuickFullCash = () => {
+    releaseExcelAutoPayment(true);
     // 1. حساب المبلغ المدفوع بالبنك حالياً بالعملة الأساسية (الشيكل)
     const currentBankAmount = parseFloat(bankAmountInput) || 0;
     const bRate = numBankRate;
@@ -1988,6 +2000,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
     // 4. تعيين المتبقي في خانة الدفع النقدي مع الاحتفاظ بالدفع البنكي كما هو دون تصفيره
     setCashAmountInput(String(reqCash));
+    if(excelCashierOrigin&&currentBankAmount===0)setExcelCashierOrigin(o=>o?{...o,autoPaymentLeg:'cash',matchedTreasuryStatus:undefined}:o);
 
     // 5. تحديد طريقة الدفع المناسبة
     if (currentBankAmount > 0 && reqCash > 0) {
@@ -2002,6 +2015,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   };
 
   const handleQuickFullBank = () => {
+    releaseExcelAutoPayment(Boolean(bankTreasuryCode));
     // 1. حساب المبلغ المدفوع نقداً حالياً بالعملة الأساسية (الشيكل)
     const currentCashAmount = parseFloat(cashAmountInput) || 0;
     const cRate = numCashRate;
@@ -2016,6 +2030,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
 
     // 4. تعيين المتبقي في خانة الدفع البنكي مع الاحتفاظ بالدفع النقدي كما هو دون تصفيره
     setBankAmountInput(String(reqBank));
+    if(excelCashierOrigin&&currentCashAmount===0&&bankTreasuryCode)setExcelCashierOrigin(o=>o?{...o,autoPaymentLeg:'bank',matchedTreasuryStatus:'matched'}:o);
 
     // 5. تحديد طريقة الدفع المناسبة
     if (currentCashAmount > 0 && reqBank > 0) {
@@ -2030,6 +2045,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
   };
 
   const handleQuickCredit = () => {
+    releaseExcelAutoPayment(true);
     setCashAmountInput('0');
     setBankAmountInput('0');
     setPaymentMethod('credit');
@@ -2936,12 +2952,13 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
         counterpartyType:posTargetType,
         subCustomerId,subCustomerName,subCustomerPhone,
         paymentMethod,notes:invoiceNotes,paymentNotes,
+        autoPaymentLeg:excelCashierOrigin.autoPaymentLeg,matchedTreasuryStatus:excelCashierOrigin.matchedTreasuryStatus,
         lines:tableLines,totalAmount:calculatedTotalAmount,
         overallDiscount,discountType,additionalCharges,taxRate,taxEnabled,
         pricingTier,useLastCustomerPrice,
         currency:selectedCurrencyCode,exchangeRate:customExchangeRate,
-        cashAmount:cashAmountInput,cashCurrency:cashCurrencyCode,
-        cashExchangeRate,bankAmount:bankAmountInput,
+        cashAmount:excelCashierOrigin.autoPaymentLeg?String(excelCashierOrigin.autoPaymentLeg==='cash'?Number((calculatedTotalBase/numCashRate).toFixed(2)):0):cashAmountInput,cashCurrency:cashCurrencyCode,
+        cashExchangeRate,bankAmount:excelCashierOrigin.autoPaymentLeg?String(excelCashierOrigin.autoPaymentLeg==='bank'?Number((calculatedTotalBase/numBankRate).toFixed(2)):0):bankAmountInput,
         bankCurrency:bankCurrencyCode,bankExchangeRate,bankTreasuryCode
       });
       setSaveNotice('تم حفظ المسودة محلياً — لم تُنشأ فاتورة أو قيود محاسبية');
@@ -3107,12 +3124,13 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       };
     });
 
+    if(excelCashierOrigin?.matchedTreasuryStatus==='review'&&!forcedPayment){alert('راجع صندوق الدفع المستورد واختر الصندوق الصحيح أو حدّد الدفع النقدي أو الآجل صراحة.');return;}
     const cashVal = forcedPayment && forcedPayment.cashAmount !== undefined
       ? forcedPayment.cashAmount
-      : (parseFloat(cashAmountInput) || 0);
+      : excelCashierOrigin?.autoPaymentLeg ? (excelCashierOrigin.autoPaymentLeg==='cash'?Number((calculatedTotalBase/numCashRate).toFixed(2)):0) : (parseFloat(cashAmountInput) || 0);
     const bankVal = forcedPayment && forcedPayment.bankAmount !== undefined
       ? forcedPayment.bankAmount
-      : (parseFloat(bankAmountInput) || 0);
+      : excelCashierOrigin?.autoPaymentLeg ? (excelCashierOrigin.autoPaymentLeg==='bank'?Number((calculatedTotalBase/numBankRate).toFixed(2)):0) : (parseFloat(bankAmountInput) || 0);
     const cBase = Number((cashVal * numCashRate).toFixed(2));
     const bBase = Number((bankVal * numBankRate).toFixed(2));
     const tPaidBase = Number((cBase + bBase).toFixed(2));
@@ -4682,7 +4700,9 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
       sourceAmount:draft.sourceTotalAmount,
       sourceDescription:draft.sourceDescription,
       originalCustomerName:draft.originalCustomerName||draft.customerName,
-      matchedPartyStatus:draft.matchedPartyStatus
+      matchedPartyStatus:draft.matchedPartyStatus,
+      autoPaymentLeg:draft.autoPaymentLeg,matchedTreasuryStatus:draft.matchedTreasuryStatus,
+      sourcePaymentTreasury:draft.paymentTreasury||draft.sourcePaymentMethod||draft.paymentNotes
     });
     setTableLines(lines);
     setActiveRowId(lines[0]?.id||null);
@@ -4782,6 +4802,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
             <span className="font-bold text-amber-950">
               وضع مسودة Excel داخل الكاشير نفسه — {excelCashierOrigin.index+1} من {excelCashierOrigin.total}.
               زر حفظ الكاشير ينشئ فاتورة مبيعات فعلية بقيودها وحركة مخزونها. للاحتفاظ دون اعتماد استخدم «حفظ مسودة والتالي».
+              {excelCashierOrigin.matchedTreasuryStatus==='review'&&<span className="text-amber-700"> — اختر صندوق الدفع الصحيح: {excelCashierOrigin.sourcePaymentTreasury}</span>}
               {excelCashierOrigin.committedInvoiceId&&' تم اعتماد الفاتورة، لكن إيصال المسودة يحتاج مراجعة؛ لا تكرر الاعتماد.'}
             </span>
             {excelCashierOrigin.sourceDescription&&(
@@ -7062,7 +7083,7 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
             onChangeInvoiceExchangeRate={handleExchangeRateChange}
             activeInvoiceCurrency={activeCurrency}
             cashAmount={cashAmountInput}
-            onChangeCashAmount={setCashAmountInput}
+            onChangeCashAmount={v=>{releaseExcelAutoPayment();setCashAmountInput(v);}}
             cashCurrencyCode={cashCurrencyCode}
             onChangeCashCurrency={setCashCurrencyCode}
             cashExchangeRate={cashExchangeRate}
@@ -7070,13 +7091,19 @@ const getInitialPosDraft = (ownerId?:string): PosFullDraftData => {
             cashTreasuryCode={cashTreasuryCode}
             onChangeCashTreasury={setCashTreasuryCode}
             bankAmount={bankAmountInput}
-            onChangeBankAmount={setBankAmountInput}
+            onChangeBankAmount={v=>{releaseExcelAutoPayment();setBankAmountInput(v);}}
             bankCurrencyCode={bankCurrencyCode}
             onChangeBankCurrency={setBankCurrencyCode}
             bankExchangeRate={bankExchangeRate}
             onChangeBankExchangeRate={setBankExchangeRate}
             bankTreasuryCode={bankTreasuryCode}
-            onChangeBankTreasury={setBankTreasuryCode}
+            onChangeBankTreasury={code=>{
+              setBankTreasuryCode(code);
+              if(code&&excelCashierOrigin?.matchedTreasuryStatus==='review'){
+                setExcelCashierOrigin(o=>o?{...o,matchedTreasuryStatus:'matched',autoPaymentLeg:'bank'}:o);
+                setPaymentMethod('bank_transfer');
+              }
+            }}
             treasuries={treasuries}
             paymentNotes={paymentNotes}
             onChangePaymentNotes={setPaymentNotes}

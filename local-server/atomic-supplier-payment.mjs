@@ -1,3 +1,4 @@
+import {linkedSettlementJournals,purchaseSourceJournals} from './voucher-amendment-linked.mjs';
 import {isValidVoucherDate} from './settlement-date.mjs';
 import {allocateVoucherNumber} from './voucher-numbering.mjs';
 import {FX_GAIN_CODE,FX_LOSS_CODE,FX_GAIN_NAME,FX_LOSS_NAME} from './linked-receipt-fx.mjs';
@@ -42,6 +43,11 @@ export function buildSupplierPaymentEffects({voucher,party,treasury,liquid,payab
 }
 export async function postNewSupplierPayment(client,workspace,voucher,applied){
  if(voucher.voucherNumber!=='AUTO-PAYMENT'||voucher.type!=='payment')fail('PAYMENT_ATOMIC_MARKER_REQUIRED');
+ if(voucher.paymentMethod==='cheque'&&typeof voucher.chequeNumber==='string'&&voucher.chequeNumber.trim()){
+  const conflicts=(await client.query("SELECT record_id FROM sync_records WHERE workspace=$1 AND value IS NOT NULL AND value->>'chequeNumber'=$2 AND (entity='cheques' OR (entity='vouchers' AND record_id<>$3 AND value->>'paymentMethod'='cheque' AND COALESCE(value->>'status','')<>'reversed')) LIMIT 1",[workspace,voucher.chequeNumber.trim(),voucher.id])).rows;
+  if(conflicts.length)throw new InputError('CHEQUE_ALREADY_ACCOUNTED',409);
+ }
+
  if(!isValidVoucherDate(voucher.date))fail('PAYMENT_DATE_INVALID');
  const voucherNumber=await allocateVoucherNumber(client,workspace,'PAY');
  if(voucher.payableReliefBase!==undefined||voucher.cashBookAmount!==undefined||voucher.fxRealizedAmount!==undefined)fail('PAYMENT_SERVER_FIELDS_FORBIDDEN');
@@ -59,10 +65,10 @@ export async function postNewSupplierPayment(client,workspace,voucher,applied){
   if(refs.some(x=>x.entity==='purchaseReturns'||x.value.type!=='payment'||!['purchase','purchase_settlement'].includes(x.value.relatedDocType)))fail('PAYMENT_LINKED_PURCHASE_BASELINE_REVIEW');
   const prior=refs.filter(x=>x.value.relatedDocType==='purchase_settlement').map(x=>x.value);
   const js=(await client.query("SELECT value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceId'=ANY($2::text[])",[workspace,[p.id,...prior.map(x=>x.id)]])).rows.map(x=>x.value);
-  const orig=js.filter(j=>j.referenceId===p.id&&j.referenceType==='purchase'),settled=prior.map(x=>js.filter(j=>j.referenceId===x.id&&j.referenceType==='payment'));
-  if(orig.length!==1||settled.some(x=>x.length!==1))fail('PAYMENT_LINKED_PURCHASE_BASELINE_REVIEW');
+  const orig=purchaseSourceJournals(js,p.id),settled=linkedSettlementJournals(prior,js,'2101',-1,v.partyId);
+  if(!orig.length)fail('PAYMENT_LINKED_PURCHASE_BASELINE_REVIEW');
   let ap=0;
-  for(const j of [...orig,...settled.flat()]){
+  for(const j of [...orig,...settled]){
    const lines=j.lines||[];if(!lines.length||lines.reduce((n,l)=>n+cents(l.debit)-cents(l.credit),0)!==0)fail('PAYMENT_LINKED_PURCHASE_BASELINE_REVIEW');
    ap+=lines.filter(l=>l.accountCode==='2101').reduce((n,l)=>n+cents(l.credit)-cents(l.debit),0);
   }

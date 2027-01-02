@@ -1,3 +1,4 @@
+import {isVoucherAmendmentIntent} from './voucherAmendmentIntent';
 import type {JsonObject,StoredRecord,SyncCommand,VersionedChange} from './types';
 import {isRedundantRejectedInvoiceResubmit} from './invoiceEdits';
 const editableNonfinancialFields:Record<string,Set<string>>={
@@ -32,6 +33,7 @@ export type ConflictPlan=
  * and ONLY with the exact local pre-edit base recorded at enqueue time.
  */
 export function planConflictResolution(cmd:SyncCommand,server:StoredRecord|null,hasDependentCommand=false):ConflictPlan {
+ if(isVoucherAmendmentIntent(cmd))return {kind:'manual',reason:'VOUCHER_AMENDMENT_REQUIRES_EXACT_SERVER_RECEIPT'};
  if(cmd.changes.length!==1||hasDependentCommand)
    return {kind:'manual',reason:'DEPENDENT_OR_MULTIRECORD_TRANSACTION'};
  const change=cmd.changes[0];
@@ -76,7 +78,7 @@ export function planConflictResolution(cmd:SyncCommand,server:StoredRecord|null,
 export function planAtomicCommandAlreadyConfirmed(
   cmd:SyncCommand,index:Map<string,StoredRecord>,dependent=false
 ):StoredRecord[]|null{
- if(dependent||!cmd.changes.length)return null;
+ if(isVoucherAmendmentIntent(cmd)||dependent||!cmd.changes.length)return null;
  const confirmed:StoredRecord[]=[];
  for(const change of cmd.changes){
   const row=index.get(change.entity+'\u001f'+change.id);

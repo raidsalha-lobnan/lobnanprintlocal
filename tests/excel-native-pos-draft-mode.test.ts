@@ -205,3 +205,17 @@ test('unconfirmed Excel area measurements remain unsafe in native POS',()=>{
   assert.match(pos,/if\(unconfirmedArea\)\{/);
   assert.match(pos,/المقاس المساحي للبند/);
 });
+
+test('native draft keeps payment note separate and preserves the automatic treasury allocation across saves',async()=>{
+  const state=createVault();
+  const data={...fields(),notes:'ملاحظة فاتورة',paymentNotes:'ملاحظة دفع',
+    paymentMethod:'bank_transfer' as const,autoPaymentLeg:'bank' as const,
+    matchedTreasuryStatus:'matched' as const,bankTreasuryCode:'CASH-1102',bankAmount:'37',cashAmount:'0'};
+  const result=await saveExcelCashierDraft(source.id,data,state.vault);
+  assert.equal(result.saved.notes,'ملاحظة فاتورة');
+  assert.equal(result.saved.paymentNotes,'ملاحظة دفع');
+  assert.equal(result.saved.autoPaymentLeg,'bank');
+  assert.equal(result.saved.bankTreasuryCode,'CASH-1102');
+  assert.equal(result.saved.bankAmount,'37');
+  assert.equal(state.snapshot.ledger.rows['od:1111111111111111'].stage,'draft');
+});

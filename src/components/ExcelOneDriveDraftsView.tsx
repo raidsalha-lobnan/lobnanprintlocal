@@ -69,6 +69,7 @@ import {
   convertSingleRowsToMultiDrafts,
   refreshExcelDraftQueueMatches,
   priceExcelDraftFromCatalog,
+  syncExcelAutoPayment,
   isCatalogPricedDraftItem,
   normalizeArabicText,
   parseAnyDate
@@ -1043,6 +1044,11 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       prev.map(d => {
         if (d.id !== draftId) return d;
         let updated = { ...d, ...updates };
+        if (('cashAmount' in updates || 'bankAmount' in updates) && !('autoPaymentLeg' in updates)) updated.autoPaymentLeg=undefined;
+        if(updates.paymentMethod==='credit'||updates.paymentMethod==='cash')updated.matchedTreasuryStatus=undefined;
+        if(updates.bankTreasuryCode && updated.matchedTreasuryStatus==='review' && treasuries.some(t=>t.accountCode===updates.bankTreasuryCode&&t.status==='active'&&t.type!=='cash_box')){
+          updated.matchedTreasuryStatus='matched'; updated.paymentMethod='bank_transfer'; updated.autoPaymentLeg='bank';
+        }
 
         // Exactly like cashier: changing a registered customer reapplies that
         // customer's special price to AUTO-priced lines only. Explicit Excel
@@ -1062,7 +1068,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         }
         updated.totalAmount = Math.max(0, Number((subtotal - discountVal).toFixed(2)));
 
-        return updated;
+        return syncExcelAutoPayment(updated);
       })
     );
   };
@@ -1085,11 +1091,11 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         };
         const updatedItems = [...d.items, newItem];
         const subtotal = updatedItems.reduce((sum, it) => sum + (Number(it.totalAmount) || 0), 0);
-        return {
+        return syncExcelAutoPayment({
           ...d,
           items: updatedItems,
-          totalAmount: subtotal
-        };
+          totalAmount: Math.max(0,Number((subtotal-(d.discountType==='percent'?subtotal*(d.discount||0)/100:Math.min(subtotal,d.discount||0))).toFixed(2)))
+        });
       })
     );
     posSound.playSuccessBeep();
@@ -1116,11 +1122,11 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         };
         const updatedItems = [...d.items, deliveryItem];
         const subtotal = updatedItems.reduce((sum, it) => sum + (Number(it.totalAmount) || 0), 0);
-        return {
+        return syncExcelAutoPayment({
           ...d,
           items: updatedItems,
-          totalAmount: subtotal
-        };
+          totalAmount: Math.max(0,Number((subtotal-(d.discountType==='percent'?subtotal*(d.discount||0)/100:Math.min(subtotal,d.discount||0))).toFixed(2)))
+        });
       })
     );
     posSound.playSuccessBeep();
@@ -1137,11 +1143,11 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         }
         const updatedItems = d.items.filter(it => it.id !== itemId);
         const subtotal = updatedItems.reduce((sum, it) => sum + (Number(it.totalAmount) || 0), 0);
-        return {
+        return syncExcelAutoPayment({
           ...d,
           items: updatedItems,
-          totalAmount: subtotal
-        };
+          totalAmount: Math.max(0,Number((subtotal-(d.discountType==='percent'?subtotal*(d.discount||0)/100:Math.min(subtotal,d.discount||0))).toFixed(2)))
+        });
       })
     );
   };
@@ -1278,11 +1284,11 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         }
         const totalAmount = Math.max(0, Number((subtotal - discountVal).toFixed(2)));
 
-        return {
+        return syncExcelAutoPayment({
           ...d,
           items: updatedItems,
           totalAmount
-        };
+        });
       })
     );
   };
@@ -1403,6 +1409,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
     }
     postingDraftsRef.current.add(draft.id);
     try {
+      if(draft.matchedTreasuryStatus==='review')throw Error('لم تتم مطابقة صندوق الدفع المستورد: '+(draft.paymentTreasury||draft.sourcePaymentMethod||draft.paymentNotes||'')+'؛ اختر الحساب الصحيح أو حدّد أن الفاتورة آجلة.');
       const safeItems = Array.isArray(draft.items) ? draft.items : [];
       if (safeItems.length === 0) {
         setStatusMessage({ type: 'error', text: 'لا يمكن اعتماد فاتورة فارغة لا تحتوي على أي بنود أو أصناف.' });
@@ -1455,22 +1462,23 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
       }
       const netTotal = Math.max(0, Number((subtotal - discountVal).toFixed(2)));
 
-      // Payment calculations
-      const cRate = draft.cashExchangeRate && draft.cashExchangeRate > 0 ? draft.cashExchangeRate : 1.0;
-      const bRate = draft.bankExchangeRate && draft.bankExchangeRate > 0 ? draft.bankExchangeRate : 1.0;
+      // The same net total displayed in this editor supplies the imported full payment.
+      draft=syncExcelAutoPayment({...draft,totalAmount:netTotal});
+      const invoiceRate=draft.currency==='ILS'||!draft.currency?1:(draft.exchangeRate||1);
+      const cRate = draft.cashCurrency==='ILS'||!draft.cashCurrency?1:draft.cashExchangeRate && draft.cashExchangeRate > 0 ? draft.cashExchangeRate : 1.0;
+      const bRate = draft.bankCurrency==='ILS'||!draft.bankCurrency?1:draft.bankExchangeRate && draft.bankExchangeRate > 0 ? draft.bankExchangeRate : 1.0;
       const rawCash = parseFloat(draft.cashAmount || '') || 0;
       const rawBank = parseFloat(draft.bankAmount || '') || 0;
       const cashPaidBase = Number((rawCash * cRate).toFixed(2));
       const bankPaidBase = Number((rawBank * bRate).toFixed(2));
+      if(rawBank>0&&!treasuries.some(t=>t.accountCode===draft.bankTreasuryCode&&t.type!=='cash_box'&&t.status==='active'))throw Error('اختر صندوق الدفع البنكي الصحيح قبل الاعتماد.');
       const totalPaid = Number((cashPaidBase + bankPaidBase).toFixed(2));
 
       // في حال لم يدخل مبلغ في النقدي أو البنكي تحفظ الفاتورة كأجل (دين على الزبون)
       const isZeroPayment = rawCash <= 0 && rawBank <= 0;
       const effectivePaymentMethod: PaymentMethod = isZeroPayment
         ? 'credit'
-        : (draft.paymentMethod && draft.paymentMethod !== 'cash'
-            ? draft.paymentMethod
-            : (rawCash > 0 ? 'cash' : 'bank_transfer'));
+        : (rawCash > 0 ? 'cash' : 'bank_transfer');
 
       // Build PosSaleItems
       const posItems = safeItems.map((it, idx) => {
@@ -1532,7 +1540,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
         {
           date: finalInvoiceDate,
           overallDiscount: discountVal,
-          paidAmount: isZeroPayment ? 0 : totalPaid,
+          paidAmount: isZeroPayment ? 0 : Number((totalPaid/invoiceRate).toFixed(2)),
           subCustomerId: draft.subCustomerId,
           subCustomerName: (draft.subCustomerName || '').trim() || undefined,
           subCustomerPhone: draft.subCustomerPhone,
@@ -2415,6 +2423,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
 
           {/* CARD 3: POS Payment Console at Bottom */}
           <div className="pt-2">
+            {currentDraft.matchedTreasuryStatus==='review'&&<p className="text-amber-700 text-xs font-bold">راجع صندوق الدفع المستورد: {currentDraft.paymentTreasury||currentDraft.sourcePaymentMethod||currentDraft.paymentNotes}</p>}
             <PosBottomPaymentConsole
               currencies={currencies}
               invoiceCurrencyCode={currentDraft.currency || 'ILS'}
@@ -2445,6 +2454,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
               bankTreasuryCode={currentDraft.bankTreasuryCode || ''}
               onChangeBankTreasury={code => handleUpdateDraft(currentDraft.id, { bankTreasuryCode: code })}
               treasuries={treasuries}
+              paymentNotes={currentDraft.paymentNotes || ''}
+              onChangePaymentNotes={notes => handleUpdateDraft(currentDraft.id,{paymentNotes:notes})}
               invoiceNotes={currentDraft.notes || ''}
               onChangeInvoiceNotes={notes => handleUpdateDraft(currentDraft.id, { notes })}
               overallDiscount={currentDraft.discount || 0}
@@ -2454,6 +2465,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
               calculatedTotalAmount={currentDraft.totalAmount}
               onQuickFullCash={() =>
                 handleUpdateDraft(currentDraft.id, {
+                  autoPaymentLeg: 'cash',
                   paymentMethod: 'cash',
                   cashAmount: currentDraft.totalAmount.toString(),
                   bankAmount: '0'
@@ -2461,6 +2473,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
               }
               onQuickFullBank={() =>
                 handleUpdateDraft(currentDraft.id, {
+                  autoPaymentLeg: 'bank',
                   paymentMethod: 'bank_transfer',
                   bankAmount: currentDraft.totalAmount.toString(),
                   cashAmount: '0'
@@ -3324,6 +3337,7 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
 
                         {/* Full POS Payment Console inside every draft card */}
                         <div className="p-3 bg-slate-100/80 border-t border-slate-200">
+                          {draft.matchedTreasuryStatus==='review'&&<p className="text-amber-700 text-xs font-bold">راجع صندوق الدفع المستورد: {draft.paymentTreasury||draft.sourcePaymentMethod||draft.paymentNotes}</p>}
                           <PosBottomPaymentConsole
                             currencies={currencies}
                             invoiceCurrencyCode={draft.currency || 'ILS'}
@@ -3354,6 +3368,8 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                             bankTreasuryCode={draft.bankTreasuryCode || ''}
                             onChangeBankTreasury={code => handleUpdateDraft(draft.id, { bankTreasuryCode: code })}
                             treasuries={treasuries}
+                            paymentNotes={draft.paymentNotes || ''}
+                            onChangePaymentNotes={notes => handleUpdateDraft(draft.id,{paymentNotes:notes})}
                             invoiceNotes={draft.notes || ''}
                             onChangeInvoiceNotes={notes => handleUpdateDraft(draft.id, { notes })}
                             overallDiscount={draft.discount || 0}
@@ -3363,14 +3379,16 @@ export const ExcelOneDriveDraftsView: React.FC = () => {
                             calculatedTotalAmount={draft.totalAmount}
                             onQuickFullCash={() =>
                               handleUpdateDraft(draft.id, {
-                                paymentMethod: 'cash',
+                                autoPaymentLeg: 'cash',
+                  paymentMethod: 'cash',
                                 cashAmount: draft.totalAmount.toString(),
                                 bankAmount: '0'
                               })
                             }
                             onQuickFullBank={() =>
                               handleUpdateDraft(draft.id, {
-                                paymentMethod: 'bank_transfer',
+                                autoPaymentLeg: 'bank',
+                  paymentMethod: 'bank_transfer',
                                 bankAmount: draft.totalAmount.toString(),
                                 cashAmount: '0'
                               })

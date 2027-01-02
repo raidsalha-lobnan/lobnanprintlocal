@@ -110,7 +110,7 @@ export async function resolveAccess(pool,workspace,profile,initialAdminId=''){
         ?can('create_receipt')
         :['issue','deliver','endorse'].includes(value.kind)
         ?can('create_payment')
-        :can('transfer_funds'))
+        :value.kind==='reverse_clearance'?can('transfer_funds')&&can('edit'):can('transfer_funds'))
     ))return false;
     if(value===null && FINANCIAL_ENTITIES.has(entity))return false;
     // Official invoices allow descriptive amendments only; money and posted

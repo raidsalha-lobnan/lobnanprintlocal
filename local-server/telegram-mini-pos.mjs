@@ -15,6 +15,7 @@ import {InputError} from './sync-domain.mjs';
 import {resolveAccess,authorizeCommand} from './access-policy.mjs';
 import {validateAtomicInvoicePosting} from './atomic-invoice-posting.mjs';
 import {buildNewAtomicPosSale,activeProductionVersion} from './atomic-pos-builder.compiled.mjs';
+import {expenseCategoryRegistry,isCustomExpenseCategoryId} from './expense-posting-builder.compiled.mjs';
 import {miniFinancialChanges,MINI_EXPENSE_CATEGORIES} from './telegram-mini-purchase-posting.mjs';
 import {miniSaleReceiptChanges} from './telegram-mini-sale-settlement.mjs';
 
@@ -112,7 +113,7 @@ export function normalizeMiniSaleBody(body){
   counterpartyKind:['customer','supplier','employee'].includes(body.counterpartyKind)
    ?body.counterpartyKind:(['sale','print'].includes(documentType)?'customer':'supplier'),
   supplierInvoiceNumber:text(body.supplierInvoiceNumber,100),
-  expenseCategory:Object.hasOwn(MINI_EXPENSE_CATEGORIES,body.expenseCategory)?body.expenseCategory:'other',
+  expenseCategory:Object.hasOwn(MINI_EXPENSE_CATEGORIES,body.expenseCategory)||isCustomExpenseCategoryId(body.expenseCategory)?body.expenseCategory:'other',
   expenseAccountCode:uid(body.expenseAccountCode)?body.expenseAccountCode:'',
   ...financial
  };
@@ -284,10 +285,11 @@ export class TelegramMiniPos {
   const warehouses=rows.rows.filter(r=>r.entity==='warehouses'&&
     r.value&&r.value._deleted!==true&&(!r.value.status||r.value.status==='active')&&auth.access.canRead('warehouses',r.value,r.record_id))
    .map(r=>({id:r.record_id,name:r.value.name||'الرئيسي',branchId:r.value.branchId}));
-  const settings=rows.rows.find(r=>r.entity==='settings'&&['global','workspace-settings'].includes(r.record_id))?.value||{};
+  const settings=rows.rows.find(r=>r.entity==='settings'&&r.record_id==='global')?.value||rows.rows.find(r=>r.entity==='settings'&&r.record_id==='workspace-settings')?.value||{};
+  const expenseTypeOptions=expenseCategoryRegistry(settings.expenseCategoryRegistry).filter(c=>c.active&&expenseAccounts.some(a=>a.code===c.code));
 
   return {ok:true,linked:true,linkExpires:false,appUserId:auth.user.id,telegramUserId:auth.telegramUserId,displayName:auth.user.name||auth.name,
-   parties,subCustomers,suppliers,employees,expenseAccounts,treasuries,warehouses,currencies:miniCurrencies(settings),
+   parties,subCustomers,suppliers,employees,expenseAccounts,expenseTypeOptions,treasuries,warehouses,currencies:miniCurrencies(settings),
    revisionKinds:miniRevisionCapabilities(auth.access),
    financeCapabilities:miniFinanceCapabilities(auth.access),
    standaloneTreasuryAccounts:standaloneTreasuryAccountOptions(financialRows.rows,auth.access),
@@ -716,7 +718,7 @@ export class TelegramMiniPos {
    stockRows:inventoryRows,accountRows,treasuryRows,
    warehouseId:selectedWarehouse?.record_id,
    warehouseName:selectedWarehouse?.value?.name||'الرئيسي',
-   vatRate,actor,currencies,warehouses:warehouses.map(r=>({...r.value,id:r.record_id,status:r.value.status||'active'}))
+   vatRate,actor,currencies,expenseCategoryRegistry:settings.expenseCategoryRegistry,warehouses:warehouses.map(r=>({...r.value,id:r.record_id,status:r.value.status||'active'}))
   });
   await authorizeCommand(this.pool,this.workspace,auth.access,output.command);
   const receipt=await this.syncService.pushInTx(

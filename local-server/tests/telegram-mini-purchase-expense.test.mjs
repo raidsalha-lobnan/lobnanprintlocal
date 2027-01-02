@@ -182,3 +182,16 @@ test('first receipt into one of multiple warehouses persists explicit zero parti
  assert.deepEqual(item.warehouseStock,{main:0,second:4});
  assert.deepEqual(item.warehouseStocks,{main:0,second:4});
 });
+
+
+test('custom Telegram expense type is not silently converted to other and is bound to its configured operating account',()=>{
+ const type={id:'expense-type-delivery',label:'مواصلات ونقل',code:'5206',active:true};
+ const fields={documentType:'expense',expenseCategory:type.id,expenseAccountCode:'5206'};
+ const opts={expenseCategoryRegistry:[type],accountRows:[...accounts,acc('5206','expense')]};
+ const out=run(fields,opts),exp=change(out,'expenses')[0].value;
+ assert.equal(exp.category,type.id);assert.equal(exp.categoryName,type.label);assert.equal(exp.expenseAccountCode,'5206');
+ assert.equal(change(out,'journalEntries')[0].value.lines[0].accountCode,'5206');
+ assert.throws(()=>run({...fields,expenseAccountCode:'5105'},opts),/MINI_FINANCIAL_EXPENSE_CATEGORY_ACCOUNT_MISMATCH/);
+ assert.throws(()=>run(fields,{...opts,expenseCategoryRegistry:[{...type,active:false}]}),/MINI_FINANCIAL_EXPENSE_CATEGORY_INVALID/);
+ assert.throws(()=>run(fields,{...opts,expenseCategoryRegistry:[]}),/MINI_FINANCIAL_EXPENSE_CATEGORY_INVALID/);
+});

@@ -83,7 +83,10 @@ export interface MultiItemDraftInvoice {
   sourceOneDriveFileId?:string;
   sourceOneDriveEtag?:string;
   sourceOneDriveRowStable?:boolean;
-  matchedTreasuryStatus?: 'matched' | 'default';
+  matchedTreasuryStatus?: 'matched' | 'default' | 'review';
+  paymentTreasury?: string;
+  sourcePaymentMethod?: string;
+  autoPaymentLeg?: 'cash' | 'bank';
 
   // Payment Console Fields
   discount?: number;
@@ -116,6 +119,9 @@ export interface SheetInvoiceRow {
   paymentMethod: PaymentMethod;
   notes?: string;
   paymentNotes?: string;
+  invoiceNotes?: string;
+  paymentTreasury?: string;
+  sourcePaymentMethod?: string;
   imageThumbnail?: string;
   attachments?: any[];
   hasDimensions?: boolean;
@@ -247,6 +253,19 @@ export function identifyColumns(headers: string[]): Record<string, number> {
     if (!h) return;
     const clean = String(h).trim().toLowerCase().replace(/[\s_\-\/\\]+/g, '');
 
+    // Payment fields precede generic name/amount/notes detection.
+    if (/صندوقالدفع|صندوقالتحصيل|^treasury$|paymenttreasury|cashbox/.test(clean)) {
+      if (mapping.paymentTreasury === undefined) mapping.paymentTreasury = idx;
+      return;
+    }
+    if (/ملاحظ.*فاتور|invoicenotes?|invoiceremarks/.test(clean)) {
+      if (mapping.invoiceNotes === undefined) mapping.invoiceNotes = idx;
+      return;
+    }
+    if (/ملاحظ.*(?:دفع|تحصيل)|paymentnotes?|paymentremarks/.test(clean)) {
+      if (mapping.paymentNotes === undefined) mapping.paymentNotes = idx;
+      return;
+    }
     // Date fallback (فقط إذا لم يتم إيجاد عمود "تاريخ" صريح)
     if (mapping.date === undefined && (clean === 'dt' || clean === 'اليوم' || clean === 'يوم')) {
       mapping.date = idx;
@@ -365,8 +384,10 @@ export function parseRawTableToDraftRows(rawMatrix: any[][]): SheetInvoiceRow[] 
     
     // عند الاستيراد الملاحظات الموجودة في صندوق الدفع هي ملاحظة الدفع في الجدول المستورد وتكتب فقط هذه الملاحظة لا شيء أخر
     // وحال كانت ملاحظة الدفع في الإكسل لم يدفع لا تكتب في الملاحظات وتضل فارغة
-    const rawNotesCol = (colMap.notes !== undefined ? String(row[colMap.notes] || '') : '').trim();
-    const itemNotes = rawNotesCol === 'لم يدفع' ? '' : rawNotesCol;
+    const read = (key:string) => colMap[key] === undefined ? '' : String(row[colMap[key]] ?? '').trim();
+    const rawNotesCol = read('paymentNotes') || read('notes');
+    const unpaidNote = /^(?:لم يدفع|غير مدفوع|لم يتم الدفع)$/;
+    const paymentNotes = unpaidNote.test(rawNotesCol) ? '' : rawNotesCol;
 
     // Keep the full work description separate from payment notes; parse it later
     // into suggested items without altering the Excel row or accounting data.
@@ -410,9 +431,9 @@ export function parseRawTableToDraftRows(rawMatrix: any[][]): SheetInvoiceRow[] 
     // indication of an unpaid sale. Never present "لم يدفع" as paid cash.
     if (/^(?:لم يدفع|غير مدفوع|لم يتم الدفع)$/.test(rawNotesCol.trim())) {
       paymentMethod = 'credit';
-    } else if (rawPayment.includes('آجل') || rawPayment.includes('اجل') || rawPayment.includes('ذمم') || rawPayment.toLowerCase().includes('credit')) {
+    } else if (unpaidNote.test(rawPayment) || rawPayment.includes('آجل') || rawPayment.includes('اجل') || rawPayment.includes('ذمم') || rawPayment.toLowerCase().includes('credit')) {
       paymentMethod = 'credit';
-    } else if (rawPayment.includes('بنك') || rawPayment.includes('تحويل') || rawPayment.includes('شيك') || rawPayment.toLowerCase().includes('bank')) {
+    } else if (rawPayment.includes('بنك') || rawPayment.includes('تحويل') || rawPayment.includes('شيك') || rawPayment.includes('فيزا') || rawPayment.includes('بطاقة') || /bank|card/.test(rawPayment.toLowerCase())) {
       paymentMethod = 'bank_transfer';
     }
 
@@ -430,7 +451,10 @@ export function parseRawTableToDraftRows(rawMatrix: any[][]): SheetInvoiceRow[] 
       unitPrice: unitPrice >= 0 ? unitPrice : 0,
       totalAmount: totalAmount >= 0 ? totalAmount : Number((unitPrice * quantity).toFixed(2)),
       paymentMethod,
-      notes: itemNotes || undefined,
+      paymentNotes: paymentNotes || undefined,
+      invoiceNotes: read('invoiceNotes') || undefined,
+      paymentTreasury: read('paymentTreasury') || undefined,
+      sourcePaymentMethod: rawPayment || undefined,
       isApproved: false,
       selected: true,
       rawRowIndex: r,
@@ -508,6 +532,90 @@ export function parseClipboardText(text: string): SheetInvoiceRow[] {
   });
 
   return parseRawTableToDraftRows(rows);
+}
+
+/** Resolve only registered, active treasury aliases. The POS cash leg currently
+ * supports the single main cash box; other cash boxes must be reviewed. */
+export function resolveExcelPaymentTreasury(
+  draft:MultiItemDraftInvoice, treasuries:TreasuryAccount[]
+):Partial<MultiItemDraftInvoice>{
+  // Once the operator has entered an amount, re-running catalog matching
+  // cannot reactivate automatic full settlement or replace a selected treasury.
+  if(draft.cashAmount!==undefined||draft.bankAmount!==undefined)return {};
+  const norm=(v:string='')=>normalizeArabicText(v).replace(/[^\p{L}\p{N} ]/gu,' ').replace(/\s+/g,' ').trim();
+  const explicit=norm(draft.paymentTreasury);
+  const method=norm(draft.sourcePaymentMethod);
+  const note=norm(draft.paymentNotes);
+  if(draft.paymentMethod==='credit'){
+    return explicit ? {matchedTreasuryStatus:'review',autoPaymentLeg:undefined} : {};
+  }
+  // Match identifier/name exactly, or a unique meaningful bank-name phrase.
+  // A generic "بنك" or a shared bank name cannot choose an account.
+  const aliases=(t:TreasuryAccount)=>{
+    const base=[t.accountCode,t.id,t.name,t.bankName].filter(Boolean).map(x=>norm(x));
+    const short=base.map(a=>a.replace(/^(?:بنك|البنك|حساب|صندوق|الصندوق) /,'')).filter(a=>a.length>=4);
+    return [...base,...short];
+  };
+  const active=treasuries.filter(t=>t.status==='active'&&
+    (t.type==='cash_box'?t.accountCode==='CASH-1101':/^CASH-\d{4,}$/.test(t.accountCode)));
+  const exact=(input:string)=>active.filter(t=>aliases(t).includes(input));
+  const generic=/^(?:بنك|البنك|صندوق|الصندوق|نقدي|نقدا|كاش|cash|bank|تحويل|بطاقه|شيك)$/;
+  const phrase=(input:string)=>active.filter(t=>aliases(t).some(a=>
+    a.length>=4&&!generic.test(a)&&!/^\d+$/.test(a)&&(' '+input+' ').includes(' '+a+' ')));
+  const input=explicit||method||note;
+  let candidates=input?exact(input):[];
+  if(!candidates.length&&input)candidates=phrase(input);
+  // On an explicit treasury column only, accept a unique one-character typo
+  // in a sufficiently long registered name; never approximate account codes.
+  if(explicit&&!candidates.length&&explicit.length>=6&&!/\d/.test(explicit)){
+    const oneEdit=(a:string,b:string)=>{
+      if(Math.abs(a.length-b.length)>1)return false;
+      let i=0,j=0,diff=0;
+      while(i<a.length&&j<b.length){
+        if(a[i]===b[j]){i++;j++;continue;}
+        if(++diff>1)return false;
+        if(a.length>=b.length)i++;
+        if(b.length>=a.length)j++;
+      }
+      return diff+(a.length-i)+(b.length-j)<=1;
+    };
+    candidates=active.filter(t=>aliases(t).some(a=>a.length>=6&&!/\d/.test(a)&&oneEdit(a,explicit)));
+  }
+  if(!explicit&&!candidates.length&&note&&note!==input){
+    candidates=exact(note);
+    if(!candidates.length)candidates=phrase(note);
+  }
+  const mainCash=active.filter(t=>t.type==='cash_box');
+  if(!candidates.length&&/^(?:نقدي|نقدا|كاش|cash|الصندوق الرئيسي|صندوق نقدي)$/.test(input))
+    candidates=mainCash;
+  if(candidates.length===1){
+    const treasury=candidates[0];
+    const cash=treasury.type==='cash_box';
+    return {
+      matchedTreasuryStatus:'matched',
+      autoPaymentLeg:cash?'cash':'bank',
+      paymentMethod:cash?'cash':'bank_transfer',
+      cashTreasuryCode:cash?treasury.accountCode:undefined,
+      bankTreasuryCode:cash?undefined:treasury.accountCode
+    };
+  }
+  if(explicit||candidates.length>1||/(?:بنك|تحويل|شيك|فيزا|bank)/.test(note)||draft.paymentMethod==='bank_transfer'||draft.paymentMethod==='card')
+    return {matchedTreasuryStatus:'review',autoPaymentLeg:undefined,bankTreasuryCode:undefined};
+  return {};
+}
+
+/** Full imported payments follow the calculated amount until the operator
+ * explicitly enters a manual amount or chooses credit. No ledger is written. */
+export function syncExcelAutoPayment(draft:MultiItemDraftInvoice):MultiItemDraftInvoice {
+  if(!draft.autoPaymentLeg)return draft;
+  const rate=(currency:string|undefined,value:number|undefined)=>currency==='ILS'?1:
+    Number.isFinite(value)&&Number(value)>0?Number(value):1;
+  const base=Number((Math.max(0,Number(draft.totalAmount)||0)*rate(draft.currency||'ILS',draft.exchangeRate)).toFixed(2));
+  const cash=draft.autoPaymentLeg==='cash';
+  const legRate=cash?rate(draft.cashCurrency||'ILS',draft.cashExchangeRate):rate(draft.bankCurrency||'ILS',draft.bankExchangeRate);
+  const value=String(Number((base/legRate).toFixed(2)));
+  const cashAmount=cash?value:'0',bankAmount=cash?'0':value;
+  return draft.cashAmount===cashAmount&&draft.bankAmount===bankAmount?draft:{...draft,cashAmount,bankAmount};
 }
 
 /**
@@ -703,39 +811,10 @@ export function autoMatchDraftEntities(
 
   updated.items = expandedItems;
 
-  // 3. مطابقة البنك وطريقة الدفع (Payment & Bank Matching)
-  const allNotes = `${draft.notes || ''} ${draft.paymentMethod || ''} ${draft.customerName || ''}`.toLowerCase();
-  
-  if (
-    allNotes.includes('بنك') ||
-    allNotes.includes('تحويل') ||
-    allNotes.includes('شيك') ||
-    allNotes.includes('فيزا') ||
-    allNotes.includes('فلسطين') ||
-    allNotes.includes('اسلامي') ||
-    draft.paymentMethod === 'bank_transfer'
-  ) {
-    updated.paymentMethod = 'bank_transfer';
-    // Match specific bank treasury
-    const bankTreasury =
-      treasuries.find(t => (t.type === 'bank_account' || t.type === 'bank_app' || t.type === 'pos_terminal' || t.type === 'digital_wallet') && (allNotes.includes(t.name.toLowerCase()) || allNotes.includes(t.accountCode))) ||
-      treasuries.find(t => t.type === 'bank_account' || t.type === 'bank_app' || t.type === 'pos_terminal' || t.type === 'digital_wallet');
-
-    if (bankTreasury) {
-      updated.bankTreasuryCode = bankTreasury.accountCode || bankTreasury.id;
-      updated.matchedTreasuryStatus = 'matched';
-    }
-  } else if (allNotes.includes('آجل') || allNotes.includes('اجل') || allNotes.includes('ذمم') || draft.paymentMethod === 'credit') {
-    updated.paymentMethod = 'credit';
-  } else {
-    updated.paymentMethod = 'cash';
-    const cashTreasury = treasuries.find(t => t.type === 'cash_box' || t.accountCode === '1101');
-    if (cashTreasury) {
-      updated.cashTreasuryCode = cashTreasury.accountCode || cashTreasury.id;
-    }
-  }
-
-  return updated;
+  // Never infer a bank from the customer or the invoice's description.
+  const resolution = resolveExcelPaymentTreasury(updated, treasuries);
+  Object.assign(updated, resolution);
+  return syncExcelAutoPayment(updated);
 }
 
 /**
@@ -847,7 +926,7 @@ export function priceExcelDraftFromCatalog(
   if(Number(draft.additionalCharges||0)!==0||
     (draft.taxEnabled&&Number(draft.taxRate||0)>0)||
     draft.items.some(it=>Number(it.discount||0)!==0||Number(it.tax||0)!==0))
-    return draft;
+    return syncExcelAutoPayment(draft);
   let changed=false;
   const customerId=(!draft.counterpartyType||draft.counterpartyType==='customer')
     ?draft.customerId:undefined;
@@ -864,13 +943,13 @@ export function priceExcelDraftFromCatalog(
     changed=true;
     return {...item,unitPrice:price,totalAmount:total,priceOrigin:'catalog' as const};
   });
-  if(!changed)return draft;
+  if(!changed)return syncExcelAutoPayment(draft);
   const subtotal=items.reduce((sum,it)=>sum+(Number(it.totalAmount)||0),0);
   const discount=Number(draft.discount)||0;
   const discountAmount=draft.discountType==='percent'
     ?subtotal*discount/100:Math.min(subtotal,discount);
-  return {...draft,items,totalAmount:Math.max(0,
-    Number((subtotal-discountAmount).toFixed(2)))};
+  return syncExcelAutoPayment({...draft,items,totalAmount:Math.max(0,
+    Number((subtotal-discountAmount).toFixed(2)))});
 }
 
 /** Re-check saved drafts automatically as the accounting catalog hydrates. */
@@ -938,7 +1017,10 @@ export function convertSingleRowsToMultiDrafts(
       date: r.date,
       customerName: r.customerName,
       paymentMethod: r.paymentMethod,
-      notes: r.notes,
+      notes: r.invoiceNotes,
+      paymentNotes: r.paymentNotes,
+      paymentTreasury: r.paymentTreasury,
+      sourcePaymentMethod: r.sourcePaymentMethod,
       sourceDescription:r.sourceDescription,
       sourceTotalAmount:r.sourceDescription?r.totalAmount:undefined,
       totalAmount: rowTotal(r,rowItems(r)),
@@ -955,7 +1037,7 @@ export function convertSingleRowsToMultiDrafts(
 
     rows.forEach((r, idx) => {
       const rowDate = parseAnyDate(r.date);
-      const key = `${(r.customerName || '').trim().toLowerCase()}_${rowDate}_${r.paymentMethod}`;
+      const key = `${(r.customerName || '').trim().toLowerCase()}_${rowDate}_${r.paymentMethod}_${normalizeArabicText(r.paymentTreasury||r.sourcePaymentMethod||r.paymentNotes||'')}`;
       const parsedItems=rowItems(r);
       const parsedTotal=rowTotal(r,parsedItems);
 
@@ -965,7 +1047,10 @@ export function convertSingleRowsToMultiDrafts(
           date: rowDate,
           customerName: r.customerName,
           paymentMethod: r.paymentMethod,
-          notes: r.notes,
+          notes: r.invoiceNotes,
+          paymentNotes: r.paymentNotes,
+          paymentTreasury: r.paymentTreasury,
+          sourcePaymentMethod: r.sourcePaymentMethod,
           totalAmount: parsedTotal,
           sourceTotalAmount:r.sourceDescription?r.totalAmount:undefined,
           sourceDescription:r.sourceDescription,
@@ -988,8 +1073,11 @@ export function convertSingleRowsToMultiDrafts(
         if (r.rawCells && existing.rawRowCells) {
           existing.rawRowCells.push(r.rawCells);
         }
-        if (r.notes && !existing.notes?.includes(r.notes)) {
-          existing.notes = existing.notes ? `${existing.notes} | ${r.notes}` : r.notes;
+        if (r.invoiceNotes && !existing.notes?.includes(r.invoiceNotes)) {
+          existing.notes = existing.notes ? `${existing.notes} | ${r.invoiceNotes}` : r.invoiceNotes;
+        }
+        if (r.paymentNotes && !existing.paymentNotes?.includes(r.paymentNotes)) {
+          existing.paymentNotes = existing.paymentNotes ? `${existing.paymentNotes} | ${r.paymentNotes}` : r.paymentNotes;
         }
       }
     });
@@ -1000,6 +1088,8 @@ export function convertSingleRowsToMultiDrafts(
   // Apply automatic matching if context entities provided
   if (parties.length > 0 || inventory.length > 0 || treasuries.length > 0) {
     results = results.map(d => autoMatchDraftEntities(d, parties, inventory, treasuries));
+  } else {
+    results = results.map(d=>syncExcelAutoPayment({...d,...resolveExcelPaymentTreasury(d,treasuries)}));
   }
 
   return results;
@@ -1071,7 +1161,8 @@ export function convertDraftRowToInvoice(
     paidAmount,
     remainingAmount,
     paymentMethod: draft.paymentMethod || 'cash',
-    notes: draft.notes,
+    notes: draft.invoiceNotes,
+    paymentNotes: draft.paymentNotes,
     status: isCredit ? 'unpaid' : 'paid',
     paymentStatus: isCredit ? 'unpaid' : draft.paymentMethod === 'bank_transfer' ? 'paid_bank' : 'paid_cash',
     workflowStatus: 'new',
@@ -1209,6 +1300,7 @@ export function convertMultiDraftToInvoice(
     exchangeRate: draft.exchangeRate || 1.0,
     paymentMethod,
     notes: draft.notes,
+    paymentNotes: draft.paymentNotes,
     status: isFullyPaid ? 'paid' : totalPaid > 0 ? 'partial' : 'unpaid',
     paymentStatus,
     workflowStatus: 'new',

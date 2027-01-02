@@ -813,6 +813,8 @@ export interface BusinessSettings {
   invoiceFooterNote: string;
   logoText: string;
   currencies?: CurrencyInfo[];
+  expenseItemTemplates?: import('../utils/expenseItemTemplates').ExpenseItemTemplate[];
+  expenseCategoryRegistry?: import('../utils/expenseCategoryRegistry').CustomExpenseCategory[];
   unitsOfMeasure?: UnitOfMeasure[]; // وحدات القياس المعتمدة وخصائصها
   sqlServerConfig?: SqlServerConfig;
   defaultPosLayout?: any; // تخطيط وتنسيق شاشة الكاشير الافتراضي للنظام
@@ -1054,6 +1056,8 @@ export interface ExpenseSettlement {
   actualRate?:number;actualBaseAmount?:number;cashBookAmount?:number;
   id:string;date:string;amount:number;baseAmount:number;treasuryAccountCode:string;treasuryName:string;paymentMethod:'cash'|'bank_transfer';voucherNumber:string;
 }
+export type BuiltInExpenseCategory='maintenance'|'rent'|'utilities'|'marketing'|'hospitality'|'supplies'|'other';
+export type ExpenseCategoryId=BuiltInExpenseCategory|`expense-type-${string}`;
 export interface ExpenseItem {
   expenseFormVersion?:1|2;
   expenseDetails?: import("../utils/expenseForm").ExpenseDetail[];
@@ -1071,7 +1075,7 @@ export interface ExpenseItem {
   date: string;
   expenseAccountCode: string;
   expenseAccountName: string;
-  category: 'maintenance' | 'rent' | 'utilities' | 'marketing' | 'hospitality' | 'supplies' | 'other';
+  category: ExpenseCategoryId;
   categoryName: string;
   amount: number;
   paymentMethod: 'cash' | 'bank_transfer' | PaymentMethod;

@@ -1,3 +1,4 @@
+import {isVoucherAmendmentIntent,validVoucherAmendmentPatch,completeVoucherAmendmentReceipt} from './voucherAmendmentIntent';
 import {isRecoverablePartyOpening} from './partyOpeningRecovery';
 import {recoveryTargets,recoveryKind,assertRecoveryDependencies,type RecoveryTarget,type RecoveryInspection} from './documentRecovery';
 import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../utils/voucherDate';
@@ -262,6 +263,8 @@ export class LocalSyncDb {
         : toJsonObject(c.value)
     }));
 
+    const amendment=isVoucherAmendmentIntent({id:commandId,changes:safeChanges as SyncCommand['changes']});
+    if(amendment&&(!/^vam-[a-zA-Z0-9-]{1,100}$/.test(commandId)||safeChanges.length!==1||safeChanges[0].entity!=='vouchers'||!safeChanges[0].value||!validVoucherAmendmentPatch(safeChanges[0].value._voucherAmendmentIntentV1)||atomicInvoiceId||revisionVersion!==undefined||!actorId))throw Error('INVALID_VOUCHER_AMENDMENT_INTENT');
     // Validate the unnumbered settlement at the durable boundary too, not
     // only in the editor. No extra storage transaction or network request.
     if(commandId.startsWith('receipt-post-')&&safeChanges.some(c=>c.entity==='vouchers'&&
@@ -366,6 +369,12 @@ export class LocalSyncDb {
         const key = recordKey(c.entity, c.id);
         const row=rows.get(key);
         const matching=byKey.get(key)??[];
+        if(c.entity==='vouchers'&&(amendment||matching.some(isVoucherAmendmentIntent))){
+          if(matching.length)throw Error('VOUCHER_HAS_PENDING_LOCAL_CHANGES_REVIEW_FIRST');
+          if(!row?.value||row.version<1||!amendment)throw Error('VOUCHER_AMENDMENT_BASELINE_REQUIRED');
+          const {_voucherAmendmentIntentV1,...baseline}=c.value!;
+          if(JSON.stringify(baseline)!==JSON.stringify(row.value))throw Error('VOUCHER_CONCURRENT_MODIFICATION_REOPEN');
+        }
         // A financial invoice revision has a separate authoritative
         // PostgreSQL contract. Its pending/rejected command must not be
         // followed by a generic invoice snapshot write, which could
@@ -1033,7 +1042,7 @@ export class LocalSyncDb {
         ) as SyncCommand | undefined;
 
         const settlement=owned&&queuedSettlement(owned);
-        const canAcknowledge=!owned?.documentRecovery&&!owned?.invoiceRevision&&
+        const canAcknowledge=!owned?.documentRecovery&&!owned?.invoiceRevision&&(!owned||!isVoucherAmendmentIntent(owned))&&
           (!settlement||completeSettlementReceipt(settlement,event.changes));
         if (canAcknowledge) tx.objectStore(OUTBOX).delete(event.commandId);
 
@@ -1080,6 +1089,9 @@ export class LocalSyncDb {
     changes: AppliedChange[],
     verifiedOriginal?: SyncCommand
   ): Promise<void> {
+    // Hash verification must run before the IndexedDB transaction opens.
+    if(verifiedOriginal&&isVoucherAmendmentIntent(verifiedOriginal)&&!await completeVoucherAmendmentReceipt(verifiedOriginal,changes))
+      throw Error('VOUCHER_AMENDMENT_RECEIPT_INCOMPLETE');
     const db = await this.getDb();
 
     const tx = durableWriteTransaction(db,[RECORDS, OUTBOX, RECEIPTS]);
@@ -1087,6 +1099,9 @@ export class LocalSyncDb {
 
     try {
       const records = tx.objectStore(RECORDS);
+      const pending=await request(tx.objectStore(OUTBOX).get(commandId)) as SyncCommand|undefined;
+      if(pending&&isVoucherAmendmentIntent(pending)&&(!verifiedOriginal||!isVoucherAmendmentIntent(verifiedOriginal)))
+        throw Error('VOUCHER_AMENDMENT_REQUIRES_EXACT_SERVER_RECEIPT');
       if(verifiedOriginal){
         const saved=await request(tx.objectStore(OUTBOX).get(commandId)) as SyncCommand|undefined;
         if(!saved || saved.id!==verifiedOriginal.id ||
@@ -1423,7 +1438,7 @@ export class LocalSyncDb {
       const outbox=tx.objectStore(OUTBOX);
       const cmd=await request(outbox.get(commandId)) as SyncCommand|undefined;
       const exactPending=reason==='EXACT_PENDING_VOUCHER_STATE_VERIFIED';
-      if(!cmd || (exactPending?!planExactReceiptReplay(cmd,authoritative,getCurrentSessionActorId(),false):!['conflict','rejected'].includes(cmd.status))){
+      if(!cmd || isVoucherAmendmentIntent(cmd) || (exactPending?!planExactReceiptReplay(cmd,authoritative,getCurrentSessionActorId(),false):!['conflict','rejected'].includes(cmd.status))){
         await done;return false;
       }
       const other=await request(outbox.getAll()) as SyncCommand[];

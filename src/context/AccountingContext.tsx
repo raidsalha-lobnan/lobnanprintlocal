@@ -3,6 +3,7 @@ import {createDeferredCompatibilityMirror} from '../utils/deferredCompatibilityM
 import {sortInventoryForDisplay,sortInventoryForSales} from '../utils/inventoryDisplayOrder';
 import {approvedCatalogCategories} from '../utils/approvedCatalogOptions';
 import {salesFrequency,salesDateWindow} from '../../local-server/inventory-sales-frequency.mjs';
+import {supportsStandaloneVoucherAmendment,voucherAmendmentUiEnabled,type VoucherAmendmentPatch} from '../sync-next/voucherAmendmentIntent';
 import {receiptAdministrativePatch,type VoucherAdministrativePatch} from '../utils/voucherAdministration';
 import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../utils/voucherDate';
 import {patchVisibleRows} from '../sync-next/patchVisibleRows';
@@ -516,7 +517,8 @@ interface AccountingContextType {
   updatePaymentVoucher: (id: string, updates: Partial<PaymentVoucher>) => void;
   amendVoucherAdministration: (baseline:PaymentVoucher,patch:VoucherAdministrativePatch)=>Promise<{success:boolean;message?:string}>;
   reviseVoucherTreasury: (baseline:PaymentVoucher,code:string)=>Promise<{success:boolean;message?:string}>;
-  amendReceiptVoucher: (id: string, baseline: PaymentVoucher, updates: EditableReceipt) => Promise<{success:boolean;message?:string}>;
+  amendReceiptVoucher: (id: string, baseline: PaymentVoucher, updates: EditableReceipt) => Promise<{success:boolean;pending?:boolean;message?:string}>;
+  queueVoucherAmendment: (baseline:PaymentVoucher,patch:VoucherAmendmentPatch)=>Promise<{success:boolean;pending?:boolean;message?:string}>;
   deletePaymentVoucher: (id: string) => void;
 
   // Multi-Currency Support (تعدد العملات والعملة الأساسية: الشيكل الفلسطيني)
@@ -4649,7 +4651,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     expensePostingInFlight.current=true;
     try{
       const repo=unifiedRepoRef.current;if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
-      const rows=await repo.getLocalDb().listVisibleGrouped(['expenses','accounts','treasuries','journalEntries','vouchers']);
+      const rows=await repo.getLocalDb().listVisibleGrouped(['expenses','accounts','treasuries','journalEntries','vouchers','settings']);
       const changes=buildExpensePosting(rows,op,new Date().toISOString());
       const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
       await queueCanonicalChanges(changes,expenseCommandId(op),undefined,expected);
@@ -8554,13 +8556,42 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return {success:true};
     }catch(error){return {success:false,message:error instanceof Error?error.message:'تعذر حفظ التعديل الإداري محليًا.'};}
   };
+  const queueVoucherAmendment=async(baseline:PaymentVoucher,patch:VoucherAmendmentPatch):Promise<{success:boolean;pending?:boolean;message?:string}>=>{
+    try{
+      const operations=operationsRef.current;
+      if(!operations)throw Error('CENTRAL_OPERATIONS_NOT_READY');
+      await operations.queueVoucherAmendment(baseline,patch);
+      return {success:true,pending:true};
+    }catch(error){return {success:false,message:error instanceof Error?error.message:'تعذر حفظ طلب التعديل محليًا.'};}
+  };
   /** PostgreSQL-authoritative grouped receipt amendment (one transaction). */
-  const amendReceiptVoucher = async (id:string,baseline:PaymentVoucher,updates:EditableReceipt):Promise<{success:boolean;message?:string}> => {
+  const amendReceiptVoucher = async (id:string,baseline:PaymentVoucher,updates:EditableReceipt):Promise<{success:boolean;pending?:boolean;message?:string}> => {
     try {
       const operations=operationsRef.current;
       if(!operations)throw Error('CENTRAL_OPERATIONS_NOT_READY');
       const metadata=receiptAdministrativePatch(baseline,updates);
       if(metadata)return await amendVoucherAdministration(baseline,metadata);
+      if(voucherAmendmentUiEnabled()&&supportsStandaloneVoucherAmendment(baseline)){
+        const linked=!!baseline.referenceInvoiceId,cheque=baseline.paymentMethod==='cheque';
+        if(id!==baseline.id||updates.subCustomerName?.trim()||updates.paymentMethod==='cheque'&&!cheque||cheque&&updates.paymentMethod!=='cheque'||
+           (linked||cheque)&&(updates.partyId!==baseline.partyId||updates.currency!==(baseline.currency||'ILS'))||
+           linked&&(updates.discountAmount??0)!==0||cheque&&updates.treasuryAccountCode!==baseline.treasuryAccountCode)
+          throw Error('يتطلب هذا التغيير مسار تسوية محاسبي مستقل.');
+        const financialChanged=updates.amount!==baseline.amount||updates.date!==baseline.date||
+          updates.partyId!==baseline.partyId||updates.treasuryAccountCode!==baseline.treasuryAccountCode||
+          (updates.discountAmount??0)!==(baseline.discountAmount??0)||updates.currency!==(baseline.currency||'ILS')||updates.exchangeRate!==Number(baseline.exchangeRate??1);
+        if(financialChanged){
+          return await queueVoucherAmendment(baseline,{
+            amount:updates.amount,discountAmount:updates.discountAmount??0,date:updates.date,
+            partyId:updates.partyId,partyType:'customer',treasuryAccountCode:updates.treasuryAccountCode,
+            description:updates.description,paymentNotes:updates.transferReference??'',
+            ...(cheque&&updates.chequeCorrectionReference?{chequeCorrectionReference:updates.chequeCorrectionReference}:{}),
+            currency:updates.currency,exchangeRate:updates.exchangeRate
+          });
+        }
+        // Preserve the historical external bank reference for metadata-only edits.
+        return await amendVoucherAdministration(baseline,{description:updates.description,paymentNotes:updates.transferReference??''});
+      }
       const receipt=await operations.amendReceiptAtomic(
         id,baseline,updates,'receipt-amend-'+crypto.randomUUID());
       if(!Array.isArray(receipt.changes)||!receipt.changes.some(row=>row.entity==='vouchers'&&row.id===id))
@@ -8601,6 +8632,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             // paid/outstanding amounts. Only apply the server-committed row.
             const updated=change.value as unknown as Invoice;
             setInvoices(prev=>prev.map(inv=>inv.id===change.id?updated:inv));
+          }else if(change.entity==='purchases'){
+            const updated=change.value as unknown as PurchaseInvoice;
+            setPurchases(prev=>prev.map(p=>p.id===change.id?updated:p));
           }else if(change.entity==='parties'){
             const updated=change.value as unknown as Party;
             setParties(prev=>prev.map(p=>p.id===change.id?updated:p));
@@ -10271,6 +10305,7 @@ return (
         createCounterpartyPaymentAtomic,
         updatePaymentVoucher,
         amendReceiptVoucher,
+        queueVoucherAmendment,
         amendVoucherAdministration,
         reviseVoucherTreasury,
         deletePaymentVoucher,

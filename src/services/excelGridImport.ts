@@ -7,7 +7,9 @@ export const GRID_FIELDS = [
   {value:'customer', label:'العميل', header:'اسم العميل'},
   {value:'item', label:'البيان / الصنف', header:'البيان'},
   {value:'totalAmount', label:'إجمالي المبلغ', header:'المبلغ'},
-  {value:'notes', label:'ملاحظات الدفع', header:'ملاحظات'},
+  {value:'notes', label:'ملاحظات الدفع', header:'ملاحظات الدفع'},
+  {value:'invoiceNotes', label:'ملاحظات الفاتورة', header:'ملاحظات الفاتورة'},
+  {value:'paymentTreasury', label:'صندوق الدفع', header:'صندوق الدفع'},
   {value:'paymentMethod', label:'طريقة الدفع', header:'طريقة الدفع'},
   {value:'unitPrice', label:'سعر الوحدة', header:'سعر'},
   {value:'quantity', label:'الكمية', header:'كمية'},
@@ -50,7 +52,9 @@ function headerRole(v:string):GridField{
   if(/عميل|زبون|customer|client|اسمالمشتري/.test(s))return 'customer';
   if(/صنف|بيان|تفصيل|شرح|وصف|description|^item$|^product$/.test(s))return 'item';
   if(/اجمالي|إجمالي|مبلغ|صافي|total|amount/.test(s))return 'totalAmount';
-  if(/ملاحظ|notes?|remarks|صندوقالدفع/.test(s))return 'notes';
+  if(/صندوقالدفع|صندوقالتحصيل|^treasury$|paymenttreasury|cashbox/.test(s))return 'paymentTreasury';
+  if(/ملاحظ.*فاتور|invoicenotes?|invoiceremarks/.test(s))return 'invoiceNotes';
+  if(/ملاحظ|notes?|remarks/.test(s))return 'notes';
   if(/طريقةالدفع|payment|نوعالدفع/.test(s))return 'paymentMethod';
   if(/سعر|price/.test(s))return 'unitPrice';
   if(/كمية|مساحة|quantity/.test(s))return 'quantity';

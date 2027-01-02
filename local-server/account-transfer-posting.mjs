@@ -1,4 +1,4 @@
-import {buildExpensePosting,expenseCommandId} from './expense-posting-builder.compiled.mjs';
+import {buildExpensePosting,expenseCommandId,isExpenseCategoryId} from './expense-posting-builder.compiled.mjs';
 import {applyExpenseClearing} from './expense-clearing.mjs';
 import {createHash} from 'node:crypto';
 import {InputError,validId} from './sync-domain.mjs';
@@ -21,7 +21,7 @@ const partyInput=p=>{
 // the expense with zero cash paid; the clearing itself relieves the liability.
 const expenseDraft=d=>{
  if(!d||typeof d!=='object'||!Array.isArray(d.expenseDetails)||d.expenseDetails.length<1||d.expenseDetails.length>200)fail('EXPENSE_CLEARING_DRAFT_INVALID');
- if(d.expenseFormVersion!==2||!['maintenance','rent','utilities','marketing','hospitality','supplies','other'].includes(d.category)||!/^([A-Z]{3})$/.test(d.currency||'')||!Number.isFinite(d.exchangeRate)||d.exchangeRate<=0||d.currency==='ILS'&&d.exchangeRate!==1)fail('EXPENSE_CLEARING_DRAFT_INVALID');
+ if(d.expenseFormVersion!==2||!isExpenseCategoryId(d.category)||!/^([A-Z]{3})$/.test(d.currency||'')||!Number.isFinite(d.exchangeRate)||d.exchangeRate<=0||d.currency==='ILS'&&d.exchangeRate!==1)fail('EXPENSE_CLEARING_DRAFT_INVALID');
  return {expenseFormVersion:2,expenseAccountCode:clean(d.expenseAccountCode,10),category:d.category,categoryName:clean(d.categoryName,100),beneficiary:clean(d.beneficiary,300),notes:clean(d.notes||'',2000),taxInvoiceNumber:clean(d.taxInvoiceNumber||'',100),currency:d.currency,currencySymbol:clean(d.currencySymbol||d.currency,12),exchangeRate:d.exchangeRate,amount:money(d.amount),subtotal:money(d.subtotal),overallDiscountAmount:money(d.overallDiscountAmount??0),expenseDetails:d.expenseDetails.map(l=>({description:clean(l.description,300),quantity:l.quantity,unitPrice:l.unitPrice,discount:l.discount??0,notes:clean(l.notes||'',2000)}))};
 };
 export function normalizeAccountTransferRequest(input){
@@ -167,7 +167,7 @@ async function postSingleAccountTransfer(service,workspace,r,actorId,access){
   const a=await resolve(source);
   if(r.newExpense){
    const expenseId='exp-clr-'+fingerprint.slice(0,40);
-   const entities=['expenses','accounts','treasuries','journalEntries','vouchers'];
+   const entities=['expenses','accounts','treasuries','journalEntries','vouchers','settings'];
    const rows=Object.fromEntries(entities.map(e=>[e,[]]));
    const db=(await client.query("SELECT entity,record_id,version,value FROM sync_records WHERE workspace=$1 AND entity=ANY($2::text[]) AND value IS NOT NULL",[workspace,entities])).rows;
    for(const x of db)if(!x.value?._deleted)rows[x.entity].push({id:x.record_id,value:x.value,version:Number(x.version)});
