@@ -268,6 +268,17 @@ export class SyncService {
         authorizedInitialPostingId===command.atomicInvoiceId)||(trustedMiniSale===true&&command.miniSaleSettlement===true&&command.changes.some(c=>c.entity==='invoices'&&c.value?.financialContract===2)))&&warehouses.length>1
         ?warehouses.map(w=>({id:w.id,name:w.name,
           branchId:w.branch_id,status:w.status})):null;
+      // The workspace row is locked for the full command. Cache the indexed
+      // voucher lookup across new journal and treasury movements referencing
+      // the same document, reusing the ordinary record lookup contract.
+      const amendmentHistoryCache=new Map();
+      const hasAmendedVoucher=async id=>{
+        if(!amendmentHistoryCache.has(id)){
+          const row=(await client.query('SELECT version,value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',[workspace,'vouchers',id])).rows[0];
+          amendmentHistoryCache.set(id,Array.isArray(row?.value?.voucherRevisionHistory));
+        }
+        return amendmentHistoryCache.get(id);
+      };
       for(const change of command.changes) {
         const previous=await client.query('SELECT version,value FROM sync_records WHERE workspace=$1 AND entity=$2 AND record_id=$3',[workspace,change.entity,change.id]);
         const old=previous.rows[0]; const actual=old?Number(old.version):0;
@@ -298,8 +309,7 @@ export class SyncService {
            !isDeepStrictEqual(old?.value,change.value)&&
            trustedVoucherAmendment?.voucherId!==change.value.referenceId&&
            !(authorizedVoucherReversalId===change.value.referenceId&&change.value.referenceType==='voucher_reversal')){
-          const amended=await client.query("SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND record_id=$2 AND jsonb_typeof(value->'voucherRevisionHistory')='array' LIMIT 1",[workspace,change.value.referenceId]);
-          if(amended.rows.length)throw new InputError('VOUCHER_AMENDMENT_JOURNAL_IMMUTABLE',409);
+          if(await hasAmendedVoucher(change.value.referenceId))throw new InputError('VOUCHER_AMENDMENT_JOURNAL_IMMUTABLE',409);
         }
         if(voucherAdministrativeEdit)administrativeVoucherOnly=true;
         if(command.id.startsWith('voucher-admin-')&&!voucherAdministrativeEdit)
@@ -474,10 +484,8 @@ export class SyncService {
             !isDeepStrictEqual(knownTx.get(t.id),t)&&
             trustedVoucherAmendment?.voucherId!==t.referenceId&&
             !(authorizedVoucherReversalId===t.referenceId&&t.referenceType==='voucher_reversal')).map(t=>t.referenceId))];
-          if(newVoucherRefs.length){
-            const amended=await client.query("SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND record_id=ANY($2::text[]) AND jsonb_typeof(value->'voucherRevisionHistory')='array' LIMIT 1",[workspace,newVoucherRefs]);
-            if(amended.rows.length)throw new InputError('VOUCHER_AMENDMENT_TREASURY_HISTORY_IMMUTABLE',409);
-          }
+          for(const ref of newVoucherRefs)if(await hasAmendedVoucher(ref))
+            throw new InputError('VOUCHER_AMENDMENT_TREASURY_HISTORY_IMMUTABLE',409);
           const priorChequeTransactions=(old?.value?.transactions||[]).filter(t=>t.referenceType==='cheque');
           const proposedChequeTransactions=(val?.transactions||[]).filter(t=>t.referenceType==='cheque');
           if(priorChequeTransactions.some(t=>!proposedChequeTransactions.some(x=>x.id===t.id&&isDeepStrictEqual(x,t)))||
