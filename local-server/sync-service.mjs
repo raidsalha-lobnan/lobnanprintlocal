@@ -159,7 +159,7 @@ export class SyncService {
   }
   // Internal only: must be called inside an open PostgreSQL transaction.
   async pushInTx(workspace,command,actorId,client,authorizedRevisionInvoiceId=null,authorizedMiniPurchase=false,authorizedAccountTransferId=null,trustedInvoiceDeletion=null,trustedCashierRevision=null,trustedMiniSale=false,trustedCashPartySeed=false,authorizedInitialPostingId=null,authorizedVoucherReversalId=null,
-    authorizedVoucherReversalInvoiceId=null,authorizedWorkshopAllocation=null,trustedVoucherTreasuryRevision=null) {
+    authorizedVoucherReversalInvoiceId=null,authorizedWorkshopAllocation=null,trustedVoucherTreasuryRevision=null,trustedVoucherAmendment=null) {
     validateCommand(command,workspace,trustedInvoiceDeletion);
     // A treasury correction is never a generic snapshot edit. Only the
     // server planner can pass the exact locked changes through this gateway.
@@ -171,6 +171,15 @@ export class SyncService {
       command.changes.some(c=>!['vouchers','journalEntries','treasuries','accounts'].includes(c.entity))))
       throw new InputError('VOUCHER_TREASURY_REVISION_TRUST_SCOPE_INVALID',403);
 
+    // General financial amendment is a reserved server-only intent.
+    if(command.id.startsWith('vam-')!==!!trustedVoucherAmendment||
+       trustedVoucherAmendment&&(
+        trustedVoucherAmendment.commandId!==command.id||
+        !isDeepStrictEqual(trustedVoucherAmendment.changes,command.changes)||
+        command.changes.filter(c=>c.entity==='vouchers').length!==1||
+        !command.changes.some(c=>c.entity==='vouchers'&&c.id===trustedVoucherAmendment.voucherId&&c.expectedVersion>0)||
+        command.changes.some(c=>!['vouchers','journalEntries','treasuries','accounts','parties'].includes(c.entity))))
+      throw new InputError('VOUCHER_AMENDMENT_SERVER_ONLY',403);
     if(authorizedInitialPostingId!==null &&
        (authorizedRevisionInvoiceId!==authorizedInitialPostingId||
         command.atomicInvoiceId!==authorizedInitialPostingId))
@@ -267,8 +276,19 @@ export class SyncService {
           authorizedWorkshopAllocation);
         if(authorizedWorkshopAllocation&&!verifiedWorkshopAllocation)
           throw new InputError('WORKSHOP_ALLOCATION_UNVERIFIED_CHANGE',403);
-        const voucherTreasuryEdit=!!trustedVoucherTreasuryRevision&&change.entity==='vouchers'&&change.id===trustedVoucherTreasuryRevision.voucherId;
+        const voucherAmendmentEdit=!!trustedVoucherAmendment&&change.entity==='vouchers'&&change.id===trustedVoucherAmendment.voucherId;
+        const voucherTreasuryEdit=voucherAmendmentEdit||!!trustedVoucherTreasuryRevision&&change.entity==='vouchers'&&change.id===trustedVoucherTreasuryRevision.voucherId;
         const voucherAdministrativeEdit=isVoucherAdministrativeUpdate(command,change,old?.value);
+        if(change.entity==='vouchers'&&(old?.value?.voucherRevisionHistory||change.value?.voucherRevisionHistory||
+           change.value?._voucherAmendmentIntentV1)&&!voucherAmendmentEdit&&
+           !(voucherAdministrativeEdit&&isDeepStrictEqual(old?.value?.voucherRevisionHistory,change.value?.voucherRevisionHistory))&&
+           !isDeepStrictEqual(old?.value,change.value))
+          throw new InputError('VOUCHER_AMENDMENT_HISTORY_SERVER_ONLY',403);
+        if(['journalEntries','treasuryTransactions'].includes(change.entity)&&
+           (change.value?.referenceType==='voucher_amendment'||change.value?.amendmentId)&&
+           (!trustedVoucherAmendment||actual!==0||change.entity!=='journalEntries'||
+            change.value.referenceId!==trustedVoucherAmendment.voucherId||change.value.amendmentId!==command.id))
+          throw new InputError('VOUCHER_AMENDMENT_EVIDENCE_SERVER_ONLY',403);
         if(voucherAdministrativeEdit)administrativeVoucherOnly=true;
         if(command.id.startsWith('voucher-admin-')&&!voucherAdministrativeEdit)
           throw new InputError('VOUCHER_ADMINISTRATIVE_FIELDS_ONLY',409);
@@ -428,6 +448,13 @@ export class SyncService {
                !oldTx.some(x=>x.id===t.id)&&(!trustedVoucherTreasuryRevision||
                 t.referenceId!==trustedVoucherTreasuryRevision.voucherId||t.voucherTreasuryRevisionId!==command.id)))
              throw new InputError('VOUCHER_TREASURY_HISTORY_IMMUTABLE',409);
+          const amendmentIds=new Set(oldTx.filter(t=>t.amendmentId||t.referenceType==='voucher_amendment')
+            .flatMap(t=>[t.id,t.originalTransactionId].filter(Boolean)));
+          if(oldTx.some(t=>amendmentIds.has(t.id)&&newTx.filter(x=>x.id===t.id&&isDeepStrictEqual(x,t)).length!==1)||
+             newTx.some(t=>(t.amendmentId||t.referenceType==='voucher_amendment')&&
+               !oldTx.some(x=>x.id===t.id)&&(!trustedVoucherAmendment||
+                t.referenceId!==trustedVoucherAmendment.voucherId||t.amendmentId!==command.id)))
+             throw new InputError('VOUCHER_AMENDMENT_TREASURY_HISTORY_IMMUTABLE',409);
           const priorChequeTransactions=(old?.value?.transactions||[]).filter(t=>t.referenceType==='cheque');
           const proposedChequeTransactions=(val?.transactions||[]).filter(t=>t.referenceType==='cheque');
           if(priorChequeTransactions.some(t=>!proposedChequeTransactions.some(x=>x.id===t.id&&isDeepStrictEqual(x,t)))||
@@ -730,3 +757,4 @@ export class SyncService {
       return receipt;
   }
 }
+

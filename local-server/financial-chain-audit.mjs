@@ -1,5 +1,6 @@
 // Evidence-based, read-only audit across the accounting document lifecycle.
 // Invoices, stock, AR, receipts, GL cards, suppliers and payroll. No write path.
+import {proveAmendmentHistory} from './voucher-amendment-plan.mjs';
 import {proveVoucherTreasuryRoute} from './voucher-treasury-revision.mjs';
 import {verifiedEmployeeReclassification,verifiedZeroCostSnapshot} from './invoice-historical-review.mjs';
 const val=r=>r?.value??r??{};
@@ -228,10 +229,20 @@ export function assessFinancialChains(data){
  }
  for(const vrow of vouchers){
   const v=val(vrow),voucherId=id(vrow),related=journalsByReference.get(voucherId)||[];
-  const matched=related.filter(j=>val(j).referenceType===v.type);
+  let matched=related.filter(j=>val(j).referenceType===v.type);
   let movements=treasuryMovements.get(voucherId)||[];
   let routeJournals=matched;
-  if(Array.isArray(v.treasuryRevisionHistory)&&v.treasuryRevisionHistory.length){
+  if(v.voucherRevisionHistory){
+   try{
+    const wrapped=r=>({record_id:id(r),value:val(r),version:r.version});
+    const sourceRows=[...new Map(movements.map(m=>[id(m.treasury),m.treasury])).values()].map(wrapped);
+    const proof=proveAmendmentHistory(v,related.map(wrapped),sourceRows);
+    matched=[proof.original];routeJournals=matched;
+    movements=[{treasury:proof.current.row,movement:proof.current.tx}];
+   }catch(e){report('VOUCHER_AMENDMENT_CHAIN_INVALID','vouchers',voucherId,{voucher:v.voucherNumber,reason:e.message},'high');
+     // Do not allow an invalid chain to masquerade as a valid original posting.
+     matched=[];routeJournals=[];}
+  }else if(Array.isArray(v.treasuryRevisionHistory)&&v.treasuryRevisionHistory.length){
    try{
     // Validate the complete original/correction graph, not a last-movement
     // heuristic. A reversed voucher is kept for historical audit.
@@ -488,3 +499,4 @@ export function assessFinancialChains(data){
   employees:employees.length,payrolls:payrolls.length,purchases:purchases.length,
   expenses:expenses.length},verifiedEmbeddedPurchaseVouchers,issueCount:problems.length,byType,byLevel,problems};
 }
+
