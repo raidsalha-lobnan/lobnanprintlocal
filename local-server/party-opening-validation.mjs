@@ -27,7 +27,38 @@ export async function validatePartyOpeningCommand(client,workspace,command){
  const expected=result.changes;
  // Rebuild only the validated profile fields and their price mirrors in the same opening command; no unrelated writes.
  if(expected.length!==command.changes.length)fail('PARTY_OPENING_EFFECT_COUNT');
- for(const c of expected){const actual=command.changes.find(x=>x.entity===c.entity&&x.id===c.id),version=rows[c.entity].find(x=>x.id===c.id)?.version||0;
-  if(!actual||actual.expectedVersion!==version||!eq(actual.value,c.value))fail('PARTY_OPENING_EFFECT_MISMATCH',{entity:c.entity,id:c.id});
+ // The original immutable request is the idempotency identity. Rebuild only
+ // a correction with precisely the same proven opening transition and journal.
+ // Never replace current server snapshots with stale client snapshots.
+ const rebuiltJournal=expected.find(c=>c.entity==='journalEntries');
+ const sameJournal=rebuiltJournal?.id===journals[0].id&&eq(rebuiltJournal.value,root);
+ const rebased=[];
+ for(const c of expected){
+  const actual=command.changes.find(x=>x.entity===c.entity&&x.id===c.id);
+  const row=rows[c.entity].find(x=>x.id===c.id),version=row?.version||0;
+  const detail={entity:c.entity,id:c.id,expectedVersion:actual?.expectedVersion,actualVersion:version};
+  if(!actual||!actual.value||actual.expectedVersion>version)fail('PARTY_OPENING_EFFECT_MISMATCH',detail);
+  if(actual.expectedVersion===version){
+   if(!eq(actual.value,c.value))fail('PARTY_OPENING_EFFECT_MISMATCH',detail);
+  }else{
+   if(r.kind!=='correct'||!sameJournal||!row||row.value?._deleted)
+    fail('PARTY_OPENING_REBASE_REVIEW',detail);
+   if(c.entity==='accounts'){
+    // An equity card can have been created by an independent first opening.
+    // Its identity/type must still match; the server computes the new balance.
+    if(actual.value.code!==row.value.code||actual.value.type!==row.value.type)
+     fail('PARTY_OPENING_REBASE_REVIEW',detail);
+   }else if(c.entity==='parties'){
+    // Concurrent profile edits are not safely inferable from a legacy snapshot.
+    // Keep them intact; permit a changed card only when requested profile is
+    // already identical to the authoritative profile.
+    if(actual.expectedVersion<1||actual.id!==r.partyId||actual.value.type!==row.value.type||
+       Object.entries(r.correction?.profile||{}).some(([k,v])=>!eq(row.value[k],v)))
+     fail('PARTY_OPENING_REBASE_REVIEW',detail);
+   }else fail('PARTY_OPENING_REBASE_REVIEW',detail);
+  }
+  rebased.push({...c,expectedVersion:version});
  }
+ // Keep request order so event/receipt consumers retain deterministic ordering.
+ return command.changes.map(c=>rebased.find(x=>x.entity===c.entity&&x.id===c.id));
 }

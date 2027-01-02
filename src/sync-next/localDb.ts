@@ -1,3 +1,4 @@
+import {isRecoverablePartyOpening} from './partyOpeningRecovery';
 import {recoveryTargets,recoveryKind,assertRecoveryDependencies,type RecoveryTarget,type RecoveryInspection} from './documentRecovery';
 import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../utils/voucherDate';
 import {prepareSettlementDateCorrection,rejectedSettlementWithInvalidDate,assertNoSettlementCorrectionDependencies} from './settlementDateCorrection';
@@ -2086,6 +2087,22 @@ export class LocalSyncDb {
    * formerly rejected NEW POS bundle. The original id/payload stay durable.
    * A later rejection retains autoRecoveryAttempts=1 and stays quarantined.
    */
+  async scheduleVerifiedPartyOpeningRecovery(commandId:string,originalError:string):Promise<boolean>{
+    const db=await this.getDb();
+    const tx=durableWriteTransaction(db,[OUTBOX]);
+    const done=completed(tx);
+    try{
+      const store=tx.objectStore(OUTBOX);
+      const command=await request(store.get(commandId)) as SyncCommand|undefined;
+      if(!command||command.error!==originalError||!isRecoverablePartyOpening(command)){
+        await done;return false;
+      }
+      store.put({...command,status:'pending',retryAt:0,autoRecoveryAttempts:1,
+        autoRecoveryOriginalError:originalError,error:'PARTY_OPENING_AUTOMATIC_RECOVERY_RETRY'});
+      await done;this.changed(false);return true;
+    }catch(error){try{tx.abort()}catch{}await done.catch(()=>{});throw error;}
+  }
+
   async scheduleVerifiedAtomicRecovery(commandId:string,originalError:string):Promise<boolean>{
     const db=await this.getDb();
     const tx=db.transaction(OUTBOX,'readwrite');

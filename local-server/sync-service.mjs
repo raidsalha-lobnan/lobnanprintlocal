@@ -227,7 +227,10 @@ export class SyncService {
       const expenseFinancial=await validateExpensePostingCommand(client,workspace,command,{trustedMiniPurchase:trustedMiniExpense,authorizedAccountTransferId});
       await validateTreasuryTransferCommand(client,workspace,command);
       const standaloneTreasury=await validateStandaloneTreasuryCommand(client,workspace,command);
-      await validatePartyOpeningCommand(client,workspace,command);
+      const partyOpeningChanges=await validatePartyOpeningCommand(client,workspace,command);
+      // Under the workspace lock, with the original request fingerprint already
+      // captured above. The ledger and event receive only authoritative effects.
+      if(partyOpeningChanges)command={...command,changes:partyOpeningChanges};
       await validateFinancialOpeningCommand(client,workspace,command);
       const employeeFinancial=await validateEmployeeFinancialCommand(client,workspace,command);
       if(!expenseFinancial&&!employeeFinancial&&!standaloneTreasury&&command.changes.some(c=>c.entity==='vouchers'&&c.expectedVersion===0&&c.value?.type==='receipt'&&!internalReceipt(c)) && command.changes.length!==1)
@@ -285,6 +288,8 @@ export class SyncService {
         if(change.entity==='vouchers'&&(old?.value?.treasuryRevisionHistory||change.value?.treasuryRevisionHistory)&&
           !voucherTreasuryEdit&&!voucherAdministrativeEdit&&!(authorizedVoucherReversalId===change.id&&isDeepStrictEqual(old?.value?.treasuryRevisionHistory,change.value?.treasuryRevisionHistory))&&!isDeepStrictEqual(old?.value,change.value))
           throw new InputError('VOUCHER_TREASURY_HISTORY_SERVER_ONLY',409);
+        if(change.entity==='journalEntries'&&old?.value?.referenceType==='party_opening'&&!isDeepStrictEqual(old.value,change.value))
+          throw new InputError('PARTY_OPENING_JOURNAL_IMMUTABLE',409);
         if(change.entity==='journalEntries'&&old?.value?.referenceType==='cheque')
           throw new InputError('CHEQUE_JOURNAL_SERVER_ONLY',403);
         if(change.entity==='journalEntries'&&change.value?.referenceType==='voucher_reversal'&&
