@@ -45,7 +45,7 @@ export async function amendPostedVoucher(service,workspace,request,actor,access)
   if(v.paymentMethod==='cheque'){
    // A directly cleared legacy voucher is NOT a cheque lifecycle record.
    // Conservatively reject any duplicate number, even across banks.
-   const checks=(await client.query("SELECT entity,record_id FROM sync_records WHERE workspace=$1 AND value IS NOT NULL AND entity IN ('cheques','vouchers') AND lower(trim(value->>'chequeNumber'))=lower(trim($2::text)) FOR UPDATE",[workspace,v.chequeNumber??''])).rows;
+   const checks=(await client.query("SELECT entity,record_id FROM sync_records WHERE workspace=$1 AND value IS NOT NULL AND entity IN ('cheques','vouchers') AND (lower(trim(value->>'chequeNumber'))=lower(trim($2::text)) OR entity='cheques' AND (value->>'sourceDocumentId'=$3 OR value->>'voucherId'=$3)) FOR UPDATE",[workspace,v.chequeNumber??'',id])).rows;
    chequeContext={registerMatches:checks.filter(r=>r.entity==='cheques').length,voucherMatches:checks.filter(r=>r.entity==='vouchers').length};
   }
   const linkedContext=await loadLinkedAmendmentContext(client,workspace,v,access);

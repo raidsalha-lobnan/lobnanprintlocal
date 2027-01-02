@@ -377,5 +377,6 @@ test('direct cleared cheque correction requires unique proof and preserves chequ
  assert.equal(v.chequeNumber,'C-42');assert.equal(v.chequeBank,'Bank');assert.equal(v.paymentMethod,'cheque');
  assert.equal(v.chequeCorrectionReference,'bank ledger correction 473');
  assert.throws(()=>plan(f,{...patch,amount:130}),/CHEQUE_CLEARANCE_REVIEW_REQUIRED/);
+ assert.throws(()=>plan(f,{...patch,chequeCorrectionReference:'bank settlement original',amount:130}),/CHEQUE_CLEARANCE_REVIEW_REQUIRED/);
  assert.throws(()=>plan(f,{...patch,chequeCorrectionReference:'new confirmation',treasuryAccountCode:'CASH-1101'}),/CHEQUE_IDENTITY_IMMUTABLE/);
 });

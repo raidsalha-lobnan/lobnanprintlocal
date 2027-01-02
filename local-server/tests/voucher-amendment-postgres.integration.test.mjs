@@ -147,3 +147,37 @@ for(const type of ['receipt','payment']){
   }finally{await pool.end();}
  });
 }
+
+test('REAL PostgreSQL: direct cleared cheque correction requires new bank reference and refuses cheque register overlap',{skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url,max:4});
+ try{
+  await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+  const workspace='ci-vam-cheque-'+crypto.randomUUID(),svc=new SyncService(pool),id='vch-cleared-cheque';
+  const push=(key,changes)=>svc.push(workspace,{id:key,workspaceId:workspace,changes});
+  await push('seed',[
+   record('parties','party1',{id:'party1',code:'CUST-0002',name:'Client One',type:'customer',balance:0}),
+   record('treasuries','bank1',{id:'bank1',name:'Bank',accountCode:'CASH-1102',type:'bank_account',status:'active',balance:0,currency:'ILS',currencyBalances:{ILS:0},transactions:[]}),
+   record('accounts','bank-acc',{id:'bank-acc',code:'1102',name:'Bank',type:'asset',balance:0}),
+   record('accounts','counter-acc',{id:'counter-acc',code:'1201',name:'Receivables',type:'asset',balance:0}),
+   record('roles','role1',{id:'role1',code:'SYS_ADMIN',permissions:{view:true,view_accounting:true,view_pos:true,add:true,edit:true,soft_delete:true,create_receipt:true,create_payment:true}})
+  ]);
+  const created=await push('create',[record('vouchers',id,{id,type:'receipt',voucherNumber:'AUTO-RECEIPT',date:'2026-12-13',
+   partyId:'party1',partyName:'Client One',partyType:'customer',amount:100,baseAmount:100,currency:'ILS',exchangeRate:1,paymentMethod:'cheque',
+   treasuryAccountCode:'CASH-1102',accountCode:'1201',description:'Cleared cheque',chequeNumber:'CHQ-42',chequeBank:'Bank',chequeDueDate:'2026-12-12',paymentNotes:'statement 41'})]);
+  const version=created.changes.find(c=>c.entity==='vouchers').version;
+  const access=await resolveAccess(pool,workspace,{id:'u1',status:'active',roleId:'role1',allowedBranchIds:['*']});
+  const req={voucherId:id,expectedVersion:version,commandId:'vam-cleared',patch:{amount:125}};
+  const amend=r=>amendPostedVoucher(svc,workspace,r,'u1',access);
+  const before=await svc.head(workspace);
+  await assert.rejects(amend(req),/CHEQUE_CLEARANCE_REVIEW_REQUIRED/);
+  const corrected=await amend({...req,patch:{...req.patch,chequeCorrectionReference:'statement correction 42'}});
+  assert.equal(corrected.changes.find(c=>c.entity==='treasuries').value.balance,125);
+  assert.equal(corrected.changes.find(c=>c.entity==='vouchers').value.chequeNumber,'CHQ-42');
+  assert.equal(await svc.head(workspace),before+1);
+  // Simulate pre-existing legacy register overlap to check the SQL lookup,
+  // without using any production document or generating another bank movement.
+  await pool.query("INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,'cheques','overlap',1,$2)",[workspace,{id:'overlap',chequeNumber:'CHQ-42'}]);
+  await assert.rejects(amend({...req,commandId:'vam-overlap',expectedVersion:version+1,patch:{amount:130,chequeCorrectionReference:'new statement'}}),/CHEQUE_CLEARANCE_REVIEW_REQUIRED/);
+  assert.equal(await svc.head(workspace),before+1);
+ }finally{await pool.end();}
+});

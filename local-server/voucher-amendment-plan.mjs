@@ -173,7 +173,8 @@ export function planVoucherAmendment({voucherRow,journalRows,treasuryRows,partyR
  if(cheque&&(!chequeContext||chequeContext.registerMatches!==0||chequeContext.voucherMatches!==1||
   typeof v.chequeNumber!=='string'||!v.chequeNumber.trim()||typeof v.chequeBank!=='string'||!v.chequeBank.trim()||!v.chequeDueDate||v.chequeDueDate>v.date||
   typeof (v.transferReference||v.receiptNumber||v.paymentNotes)!=='string'||!(v.transferReference||v.receiptNumber||v.paymentNotes).trim()||typeof patch.chequeCorrectionReference!=='string'||!patch.chequeCorrectionReference.trim()||
-  patch.chequeCorrectionReference.trim().length<4||patch.chequeCorrectionReference.trim()===v.chequeCorrectionReference))
+  patch.chequeCorrectionReference.trim().length<4||
+  [v.chequeCorrectionReference,v.transferReference,v.receiptNumber,v.paymentNotes,...(Array.isArray(v.voucherRevisionHistory)?v.voucherRevisionHistory.map(h=>h.after?.chequeCorrectionReference):[])].some(r=>typeof r==='string'&&r.trim()===patch.chequeCorrectionReference.trim())))
    fail('CHEQUE_CLEARANCE_REVIEW_REQUIRED');
  const old=voucherMoney(v),oldAmount=old.native,oldDiscount=old.discount;
  const amount=minor(patch.amount??v.amount),discount=minor(patch.discountAmount??v.discountAmount??0);
