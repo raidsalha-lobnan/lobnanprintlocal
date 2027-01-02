@@ -1,3 +1,4 @@
+import {isVoucherAmendmentIntent,completeVoucherAmendmentReceipt} from './voucherAmendmentIntent';
 import {isRecoverablePartyOpening,completePartyOpeningReceipt} from './partyOpeningRecovery';
 import {queuedSettlement,completeSettlementReceipt} from './queuedSettlement';
 import { LocalSyncDb } from './localDb';
@@ -588,7 +589,7 @@ export class SyncCoordinator {
     const queued=await this.local.pending();
     let legacySupported:boolean|undefined;
     for(const cmd of queued){
-      if(!this.started||cmd.documentRecovery||cmd.actorId!==actor)continue;
+      if(!this.started||cmd.documentRecovery||isVoucherAmendmentIntent(cmd)||cmd.actorId!==actor)continue;
       const dependent=queued.some(other=>other.id!==cmd.id&&other.changes.some(c=>cmd.changes.some(x=>x.entity===c.entity&&x.id===c.id)));
       if(dependent)continue;
       try{
@@ -636,7 +637,7 @@ export class SyncCoordinator {
 
   private async reconcileConflicts():Promise<void>{
     const queued=await this.local.pending();
-    const unresolved=queued.filter(c=>!c.documentRecovery && !c.invoiceRevision && !queuedSettlement(c) && (c.status==='conflict'||c.status==='rejected'));
+    const unresolved=queued.filter(c=>!isVoucherAmendmentIntent(c) && !c.documentRecovery && !c.invoiceRevision && !queuedSettlement(c) && (c.status==='conflict'||c.status==='rejected'));
     const pulledKeys=this.recentlyPulledKeys;
     this.recentlyPulledKeys=new Set<string>();
     if(!unresolved.length||
@@ -864,11 +865,12 @@ export class SyncCoordinator {
         const settlement=queuedSettlement(cmd);
         if(settlement&&!completeSettlementReceipt(settlement,receipt.changes))
           throw new PermanentSyncError('INCOMPLETE_VOUCHER_RECEIPT_REVIEW_REQUIRED');
+        if(isVoucherAmendmentIntent(cmd)&&!await completeVoucherAmendmentReceipt(cmd,receipt.changes))throw new PermanentSyncError('VOUCHER_AMENDMENT_RECEIPT_INCOMPLETE');
         // ACK means a confirmed cloud transaction.
         await this.local.ack(
           receipt.commandId,
           receipt.changes,
-          cmd.documentRecovery?cmd:undefined
+          cmd.documentRecovery||isVoucherAmendmentIntent(cmd)?cmd:undefined
         );
         this.emitApplied(receipt.changes);
       } catch (error) {

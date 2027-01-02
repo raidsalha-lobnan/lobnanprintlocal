@@ -1,5 +1,6 @@
 import {listMiniFinance,previewMiniPayroll} from './telegram-mini-finance.mjs';
 import {readDocumentAudit} from './document-audit.mjs';
+import {amendPostedVoucher} from './voucher-amendment-transaction.mjs';
 import {reviseVoucherTreasury} from './voucher-treasury-revision.mjs';
 import {inspectDocumentRecovery,recoverDocument} from './document-recovery.mjs';
 import {recoverSettlementDate} from './settlement-date-recovery.mjs';
@@ -358,7 +359,7 @@ const srv=http.createServer(async(req,res)=>{
       }catch(error){console.warn('SYNC_HEALTH_DATABASE_UNAVAILABLE',String(error));}
       return json(res,200,{ok:true,workspace,database,authMode:STRICT_AUTH?'users':'legacy',
         telegramTransport:telegramHub.cloudWebhookActive?'cloud-webhook-configured':'polling',
-        features:{invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,partyOpeningRebaseV1:true,documentRecoveryV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,pushChunksV2:true,gzipPushV1:GZIP_PUSH_ENABLED,recordManifestV1:true,accountBootstrapPagesV1:STRICT_AUTH,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashSupplierClearingV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true,backgroundDevicePostingV1:STRICT_AUTH}},cors);
+        features:{voucherAmendmentsV1:STRICT_AUTH&&process.env.SYNC_ENABLE_VOUCHER_AMENDMENTS==='1'&&process.env.SYNC_ENABLE_INVOICE_REVISIONS!=='0',invoiceDriveDirectQrV1:true,atomicPosRebaseV1:true,partyOpeningRebaseV1:true,documentRecoveryV1:true,pdfDisplayOptionsV1:true,pdfSnapshotGzipV1:true,pdfSnapshotImageDictionaryV1:true,receiptDiscountV1:true,pushChunksV1:true,pushChunksV2:true,gzipPushV1:GZIP_PUSH_ENABLED,recordManifestV1:true,accountBootstrapPagesV1:STRICT_AUTH,invoiceDeletionV1:true,legacyInvoiceDeleteRecoveryV1:true,cashSupplierHierarchyV1:true,cashSupplierClearingV1:true,cashierDocumentRevisionV1:true,telegramCashierRevisionV1:true,invoiceCounterpartyPaymentRevisionV1:true,invoiceTreasuryLedgerRoutingV1:true,backgroundDevicePostingV1:STRICT_AUTH}},cors);
     }
     if(STRICT_AUTH&&req.method==='POST'&&url.pathname===TELEGRAM_CLOUD_RELAY_PATH){
       // A dedicated bot-update capability, never reusable as accounting auth.
@@ -1080,6 +1081,12 @@ const srv=http.createServer(async(req,res)=>{
       if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
       const request=await parseBody(req,16000);
       const receipt=await revisePostedInvoice(service,workspace,request,user.id,access,{deleteConfirmed:true});
+      return json(res,200,{commandId:receipt.commandId,changes:safeEvent(filterEvents([{changes:receipt.changes}],access)[0],access).changes},cors);
+    }
+    if(req.method==='POST' && url.pathname==='/api/v1/vouchers/amend'){
+      if(!STRICT_AUTH)throw new InputError('SESSION_LOGIN_REQUIRED',401);
+      if(process.env.SYNC_ENABLE_VOUCHER_AMENDMENTS!=='1'||process.env.SYNC_ENABLE_INVOICE_REVISIONS==='0')throw new InputError('VOUCHER_AMENDMENT_MAINTENANCE_MODE',503);
+      const receipt=await amendPostedVoucher(service,workspace,await parseBody(req,16000),user.id,access);
       return json(res,200,{commandId:receipt.commandId,changes:safeEvent(filterEvents([{changes:receipt.changes}],access)[0],access).changes},cors);
     }
     if(req.method==='POST' && url.pathname==='/api/v1/vouchers/revise-treasury'){

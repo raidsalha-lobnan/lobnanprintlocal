@@ -282,13 +282,25 @@ export class SyncService {
         if(change.entity==='vouchers'&&(old?.value?.voucherRevisionHistory||change.value?.voucherRevisionHistory||
            change.value?._voucherAmendmentIntentV1)&&!voucherAmendmentEdit&&
            !(voucherAdministrativeEdit&&isDeepStrictEqual(old?.value?.voucherRevisionHistory,change.value?.voucherRevisionHistory))&&
+           !(authorizedVoucherReversalId===change.id&&isDeepStrictEqual(old?.value?.voucherRevisionHistory,change.value?.voucherRevisionHistory))&&
            !isDeepStrictEqual(old?.value,change.value))
           throw new InputError('VOUCHER_AMENDMENT_HISTORY_SERVER_ONLY',403);
+        if(change.entity==='journalEntries'&&(old?.value?.referenceType==='voucher_amendment'||old?.value?.amendmentId)&&!isDeepStrictEqual(old.value,change.value))
+          throw new InputError('VOUCHER_AMENDMENT_JOURNAL_IMMUTABLE',409);
         if(['journalEntries','treasuryTransactions'].includes(change.entity)&&
            (change.value?.referenceType==='voucher_amendment'||change.value?.amendmentId)&&
            (!trustedVoucherAmendment||actual!==0||change.entity!=='journalEntries'||
             change.value.referenceId!==trustedVoucherAmendment.voucherId||change.value.amendmentId!==command.id))
           throw new InputError('VOUCHER_AMENDMENT_EVIDENCE_SERVER_ONLY',403);
+        // An unmarked extra journal for an amended voucher would poison
+        // the immutable evidence graph just as surely as editing its source.
+        if(change.entity==='journalEntries'&&change.value?.referenceId&&
+           !isDeepStrictEqual(old?.value,change.value)&&
+           trustedVoucherAmendment?.voucherId!==change.value.referenceId&&
+           !(authorizedVoucherReversalId===change.value.referenceId&&change.value.referenceType==='voucher_reversal')){
+          const amended=await client.query("SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND record_id=$2 AND jsonb_typeof(value->'voucherRevisionHistory')='array' LIMIT 1",[workspace,change.value.referenceId]);
+          if(amended.rows.length)throw new InputError('VOUCHER_AMENDMENT_JOURNAL_IMMUTABLE',409);
+        }
         if(voucherAdministrativeEdit)administrativeVoucherOnly=true;
         if(command.id.startsWith('voucher-admin-')&&!voucherAdministrativeEdit)
           throw new InputError('VOUCHER_ADMINISTRATIVE_FIELDS_ONLY',409);
@@ -296,7 +308,7 @@ export class SyncService {
         // a correction chain; only read an extra row on an actual journal edit.
         if(change.entity==='journalEntries'&&['receipt','payment'].includes(old?.value?.referenceType)&&
            !isDeepStrictEqual(old.value,change.value)){
-          const corrected=await client.query("SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND record_id=$2 AND jsonb_typeof(value->'treasuryRevisionHistory')='array' AND jsonb_array_length(value->'treasuryRevisionHistory')>0 LIMIT 1",[workspace,old.value.referenceId]);
+          const corrected=await client.query("SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND record_id=$2 AND (jsonb_typeof(value->'treasuryRevisionHistory')='array' OR jsonb_typeof(value->'voucherRevisionHistory')='array') LIMIT 1",[workspace,old.value.referenceId]);
           if(corrected.rows.length)throw new InputError('VOUCHER_TREASURY_ORIGINAL_JOURNAL_IMMUTABLE',409);
         }
         if(change.entity==='journalEntries'&&(old?.value?.referenceType==='voucher_treasury_correction'||old?.value?.voucherTreasuryRevisionId)&&!isDeepStrictEqual(old.value,change.value))
@@ -455,6 +467,17 @@ export class SyncService {
                !oldTx.some(x=>x.id===t.id)&&(!trustedVoucherAmendment||
                 t.referenceId!==trustedVoucherAmendment.voucherId||t.amendmentId!==command.id)))
              throw new InputError('VOUCHER_AMENDMENT_TREASURY_HISTORY_IMMUTABLE',409);
+          // Also prevent an unmarked transaction from being appended or
+          // reassigned to an amended voucher in a different treasury.
+          const knownTx=new Map(oldTx.map(t=>[t.id,t]));
+          const newVoucherRefs=[...new Set(newTx.filter(t=>t.referenceId&&
+            !isDeepStrictEqual(knownTx.get(t.id),t)&&
+            trustedVoucherAmendment?.voucherId!==t.referenceId&&
+            !(authorizedVoucherReversalId===t.referenceId&&t.referenceType==='voucher_reversal')).map(t=>t.referenceId))];
+          if(newVoucherRefs.length){
+            const amended=await client.query("SELECT 1 FROM sync_records WHERE workspace=$1 AND entity='vouchers' AND record_id=ANY($2::text[]) AND jsonb_typeof(value->'voucherRevisionHistory')='array' LIMIT 1",[workspace,newVoucherRefs]);
+            if(amended.rows.length)throw new InputError('VOUCHER_AMENDMENT_TREASURY_HISTORY_IMMUTABLE',409);
+          }
           const priorChequeTransactions=(old?.value?.transactions||[]).filter(t=>t.referenceType==='cheque');
           const proposedChequeTransactions=(val?.transactions||[]).filter(t=>t.referenceType==='cheque');
           if(priorChequeTransactions.some(t=>!proposedChequeTransactions.some(x=>x.id===t.id&&isDeepStrictEqual(x,t)))||

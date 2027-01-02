@@ -267,3 +267,26 @@ test('discount cannot exceed verifiable supplier debt after old disbursement is 
  const f=fixture('payment');f.partyRows[0].value.balance=-10;
  assert.throws(()=>plan(f,{amount:110,discountAmount:1}),/DISCOUNT_EXCEEDS_PAYABLE/);
 });
+
+import {planStandaloneVoucherReversal} from '../standalone-voucher-reversal.mjs';
+for(const type of ['receipt','payment']){
+ test('amended '+type+' reversal cancels last amount and discount only, after two treasury changes',()=>{
+  const f=fixture(type);
+  commitFixture(f,{amount:160,discountAmount:10,partyId:'pt-2',treasuryAccountCode:'CASH-1101'});
+  commitFixture(f,{amount:120,discountAmount:5,partyId:'pt-1',treasuryAccountCode:'CASH-1102'});
+  const before=structuredClone(f),input={...f,partyRow:f.partyRows[0],actorId:actor,reason:'verified cancellation',expectedVersion:f.voucherRow.version};
+  const plan=planStandaloneVoucherReversal(input);
+  const v=plan.changes.find(c=>c.entity==='vouchers').value;
+  assert.equal(v.status,'reversed');assert.deepEqual(v.voucherRevisionHistory,f.voucherRow.value.voucherRevisionHistory);
+  const treasury=plan.changes.find(c=>c.entity==='treasuries').value;
+  assert.equal(treasury.balance,type==='receipt'?9900:10100);
+  assert.equal(treasury.transactions[0].originalTransactionId,'tx-vam-post-vam-test-1-next');
+  assert.equal(plan.changes.find(c=>c.entity==='parties').value.balance,type==='receipt'?1100:-1100);
+  assert.equal(plan.changes.find(c=>c.entity==='accounts'&&c.value.code===(type==='receipt'?'5299':'4299')).value.balance,50000);
+  const reversal=plan.changes.find(c=>c.entity==='journalEntries').value;
+  assert.equal(reversal.reversesJournalId,'je-vam-post-vam-test-1-next');
+  validateJournal(reversal);assert.deepEqual(f,before);
+  const broken=structuredClone(input);broken.journalRows.pop();
+  assert.throws(()=>planStandaloneVoucherReversal(broken),/HISTORY_JOURNAL_MISSING/);
+ });
+}

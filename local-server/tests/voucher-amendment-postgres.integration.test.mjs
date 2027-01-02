@@ -6,6 +6,7 @@ import pg from 'pg';
 import {SyncService} from '../sync-service.mjs';
 import {resolveAccess} from '../access-policy.mjs';
 import {approvedReceiptTelegramText} from '../telegram-receipt-format.mjs';
+import {reverseStandaloneVoucher} from '../standalone-voucher-reversal.mjs';
 import {amendPostedVoucher} from '../voucher-amendment-transaction.mjs';
 const url=process.env.TEST_DATABASE_URL;
 const record=(entity,id,value,expectedVersion=0)=>({entity,id,value,expectedVersion});
@@ -65,6 +66,24 @@ for(const type of ['receipt','payment']){
    await assert.rejects(push('remove-evidence',[record('treasuries',t.id,{...t.value,transactions:t.value.transactions.slice(1)},t.version)]),/VOUCHER_AMENDMENT_TREASURY_HISTORY_IMMUTABLE/);
    await assert.rejects(push('vam-forged',[record('vouchers',id,voucher.value,voucher.version+2)]),/VOUCHER_AMENDMENT_SERVER_ONLY/);
    assert.equal(await svc.head(workspace),head+2);
+   // The original and every later immutable compensation journal cannot be
+   // erased by a generic push after an amendment has been approved.
+   const finalJ=rows.find(r=>r.entity==='journalEntries'&&r.value.amendmentId==='vam-second'&&r.id.startsWith('je-vam-post'));
+   await assert.rejects(push('remove-original',[record('journalEntries',originalJ.id,null,originalJ.version)]),/IMMUTABLE/);
+   await assert.rejects(push('remove-amendment',[record('journalEntries',finalJ.id,null,finalJ.version)]),/IMMUTABLE/);
+   await assert.rejects(push('forge-extra-journal',[record('journalEntries','je-extra',{...originalJ.value,id:'je-extra',entryNumber:'JE-EXTRA'})]),/VOUCHER_AMENDMENT_JOURNAL_IMMUTABLE/);
+   const {amendmentId:_,...latestMovement}=t.value.transactions.find(x=>x.id==='tx-vam-post-vam-second');
+   await assert.rejects(push('forge-extra-treasury',[record('treasuries',t.id,{...t.value,transactions:[{...latestMovement,id:'tx-extra'},...t.value.transactions]},t.version)]),/VOUCHER_AMENDMENT_TREASURY_HISTORY_IMMUTABLE/);
+   const reversal={voucherId:id,expectedVersion:voucher.version+2,confirmed:true,reason:'verified correction cancellation'};
+   const canceled=await reverseStandaloneVoucher(svc,workspace,reversal,'u1',access);
+   assert.deepEqual(await reverseStandaloneVoucher(svc,workspace,reversal,'u1',access),JSON.parse(JSON.stringify(canceled)));
+   const after=(await svc.bootstrap(workspace)).records;
+   assert.equal(after.find(r=>r.entity==='vouchers'&&r.id===id).value.status,'reversed');
+   assert.equal(after.find(r=>r.entity==='treasuries').value.balance,type==='receipt'?0:100);
+   assert.equal(after.find(r=>r.entity==='parties').value.balance,type==='receipt'?0:-100);
+   assert.equal(after.find(r=>r.entity==='journalEntries'&&r.value.referenceType==='voucher_reversal').value.reversesJournalId,finalJ.id);
+   assert.deepEqual(after.find(r=>r.entity==='journalEntries'&&r.id===originalJ.id),originalJ);
+   assert.equal(await svc.head(workspace),head+3);
   }finally{await pool.end();}
  });
 }

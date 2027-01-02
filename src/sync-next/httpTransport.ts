@@ -1,3 +1,4 @@
+import {isVoucherAmendmentIntent,voucherAmendmentRequest,completeVoucherAmendmentReceipt} from './voucherAmendmentIntent';
 import {downloadVerifiedAccountSnapshot,type AccountBootstrapProgress,type BootstrapManifest,type BootstrapPage} from './accountBootstrapPages';
 import {validateAuditReply,type AuditEntity,type AuditRef,type AuditReply} from './documentAudit';
 import {matchesCommittedAtomicPosReceipt} from './atomicReceiptProof';
@@ -284,6 +285,16 @@ export class LocalHttpSyncTransport implements SyncTransport {
         throw Error('SESSION_LOGIN_REQUIRED');
     };
     assertOwner();
+    if(isVoucherAmendmentIntent(cmd)){
+      const request=voucherAmendmentRequest(cmd);
+      if(!request||!cmd.actorId||!secureLoginEnabled()||cmd.documentRecovery||cmd.invoiceRevision||cmd.atomicInvoiceId||cmd.settlementDateCorrection)throw new PermanentSyncError('INVALID_VOUCHER_AMENDMENT_INTENT');
+      const state=await this.request<{features?:{voucherAmendmentsV1?:boolean}}>('health');
+      if(!state.features?.voucherAmendmentsV1)throw Error('VOUCHER_AMENDMENT_SERVER_UPDATE_REQUIRED: بقي التصحيح محفوظًا محليًا دون تغيير الأرصدة.');
+      assertOwner();
+      const receipt=await this.request<CommitReceipt>('vouchers/amend?workspace='+encodeURIComponent(this.workspaceId),{method:'POST',body:JSON.stringify(request)});
+      if(receipt.commandId!==cmd.id||!await completeVoucherAmendmentReceipt(cmd,receipt.changes))throw new PermanentSyncError('VOUCHER_AMENDMENT_RECEIPT_INCOMPLETE');
+      return receipt;
+    }
     if(cmd.documentRecovery){
       // Never downgrade a corrected request into unguarded ordinary push.
       const state=await this.request<{features?:{documentRecoveryV1?:boolean}}>('health');

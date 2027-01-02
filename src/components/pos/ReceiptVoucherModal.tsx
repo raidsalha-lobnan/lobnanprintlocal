@@ -1,3 +1,4 @@
+import {voucherAmendmentUiEnabled} from '../../sync-next/voucherAmendmentIntent';
 import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../../utils/voucherDate';
 import {displayVoucherNumber} from '../../utils/voucherNumbering';
 import {queuePostedVoucherOutput} from '../../utils/voucherOutputAfterSave';
@@ -148,7 +149,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
   setRate(String(existing?.exchangeRate||1));
   setDiscount(String(existing?.discountAmount??0));
   setBankCode(!wasCash?(existing?.treasuryAccountCode||existing?.accountCode||''):'');
-  setPaymentNote(existing?.transferReference||existing?.paymentNotes||'');
+  setPaymentNote(voucherAmendmentUiEnabled()?(existing?.paymentNotes??existing?.transferReference??''):(existing?.transferReference||existing?.paymentNotes||''));
  };
  useEffect(()=>{
   if(isOpen)showVoucher(editingVoucher);
@@ -218,7 +219,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
       date===v.date&&entered===v.amount&&rebate===Number(v.discountAmount||0)&&
       currency===(v.currency||settings.baseCurrencyCode||'ILS')&&Number(rate)===Number(v.exchangeRate||1)&&
       subName.trim()===(v.subCustomerName||'').trim()&&paymentRoute===originalRoute&&
-      (paymentRoute==='cash'||bankCode===code)&&paymentNote.trim()===(v.transferReference||v.paymentNotes||'').trim()&&
+      (paymentRoute==='cash'||bankCode===code)&&paymentNote.trim()===(voucherAmendmentUiEnabled()?(v.paymentNotes??v.transferReference??''):(v.transferReference||v.paymentNotes||'')).trim()&&
       (paymentRoute!=='cheque'||chequeNumber===(v.chequeNumber||'')&&chequeBank===(v.chequeBank||'')&&chequeDueDate===(v.chequeDueDate||today()))){
     quickInFlight.current=true;setSaving(true);
     try{
@@ -305,6 +306,7 @@ export const ReceiptVoucherModal:React.FC<ReceiptVoucherModalProps>=({
      transferReference:paymentNote
     });
     if(!result.success)throw Error(result.message||'تعذّر تعديل سند القبض.');
+    if(result.pending)window.alert('تم حفظ طلب التعديل محليًا في طابور المزامنة. لا تتغير الأرصدة أو النسخة المعتمدة حتى يؤكد الخادم التعديل.');
    }else{
     if(action==='save')await queueSettlementVoucher(newVoucher,'receipt');
     else confirmed=await createReceiptVoucherAtomic(newVoucher);

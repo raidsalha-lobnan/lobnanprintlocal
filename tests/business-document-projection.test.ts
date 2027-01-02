@@ -55,3 +55,22 @@ test('stock cancellation exact pair and corrected return preserve net and curren
  assert.equal(businessStockRunningBalance(data,10)[0].balanceBefore,7);
  assert.equal(raw.length,5);
 });
+
+test('amended voucher register shows only the final effective treasury movement; cancellation retains no false receipt',()=>{
+ const tx=(id:string,type:string,amount:number,referenceType:string,originalTransactionId?:string)=>({
+  id,treasuryId:'t',treasuryName:'Cash',date:'2026-12-02',type,amount,currency:'ILS',baseAmount:type==='deposit'?amount:-amount,exchangeRate:1,balanceAfter:0,
+  referenceType,referenceId:'voucher-A',description:id,originalTransactionId});
+ const original=tx('initial','deposit',100,'receipt');
+ const rev1=tx('inv-1','withdrawal',100,'voucher_amendment','initial');
+ const replacement1=tx('post-1','deposit',160,'receipt');
+ const rev2=tx('inv-2','withdrawal',160,'voucher_amendment','post-1');
+ const replacement2=tx('post-2','deposit',120,'receipt');
+ const rows=[replacement2,rev2,replacement1,rev1,original];
+ const t={id:'t',balance:1120,transactions:rows} as unknown as Treasury;
+ const before=JSON.stringify(t);
+ assert.deepEqual(projectBusinessTreasury(t).map(x=>x.id),['post-2']);
+ assert.equal(projectBusinessTreasury(t)[0].balanceAfter,1120);
+ assert.equal(JSON.stringify(t),before);
+ const reversed={...t,balance:1000,transactions:[tx('cancel','withdrawal',120,'voucher_reversal','post-2'),...rows]} as unknown as Treasury;
+ assert.deepEqual(projectBusinessTreasury(reversed),[]);
+});

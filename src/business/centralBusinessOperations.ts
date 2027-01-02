@@ -1,3 +1,4 @@
+import {supportsStandaloneVoucherAmendment,validVoucherAmendmentPatch,voucherAmendmentUiEnabled,type VoucherAmendmentPatch} from '../sync-next/voucherAmendmentIntent';
 import {canonicalJson} from '../sync-next/settingsPatch';
 import {applyVoucherAdministrativePatch,receiptAdministrativePatch,type VoucherAdministrativePatch} from '../utils/voucherAdministration';
 import type {LocalHttpSyncTransport} from '../sync-next/httpTransport';
@@ -145,6 +146,17 @@ export class CentralBusinessOperations {
     // The same immutable command ID is sent to the existing server. No
     // client-side journal, cash, party or serial allocation occurs here.
     return this.remote.push(command);
+  }
+
+  async queueVoucherAmendment(baseline:PaymentVoucher,patch:VoucherAmendmentPatch):Promise<string>{
+    if(!voucherAmendmentUiEnabled()||!supportsStandaloneVoucherAmendment(baseline)||!validVoucherAmendmentPatch(patch))
+      throw Error('هذا السند يحتاج إلى مسار تسوية محاسبي معتمد.');
+    const id=baseline.id,key=recordKey('vouchers',id);
+    const row=(await this.repository.getVisibleByIds([{entity:'vouchers',id}]))[key];
+    if(!row?.value||row.version<1||row.pending||canonicalJson(row.value)!==canonicalJson(baseline))
+      throw Error('السند غير متاح أو تغير أو له تعديل معلق؛ راجع مركز المعالجة وأعد فتحه.');
+    return this.repository.commit([{entity:'vouchers',id,value:{...row.value,_voucherAmendmentIntentV1:patch} as JsonObject}],
+      'vam-'+crypto.randomUUID(),undefined,new Map([[key,row.value]]));
   }
 
   async queueVoucherAdministration(baseline:PaymentVoucher,patch:VoucherAdministrativePatch):Promise<PaymentVoucher>{

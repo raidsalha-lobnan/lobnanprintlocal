@@ -3,6 +3,7 @@ import {createDeferredCompatibilityMirror} from '../utils/deferredCompatibilityM
 import {sortInventoryForDisplay,sortInventoryForSales} from '../utils/inventoryDisplayOrder';
 import {approvedCatalogCategories} from '../utils/approvedCatalogOptions';
 import {salesFrequency,salesDateWindow} from '../../local-server/inventory-sales-frequency.mjs';
+import {supportsStandaloneVoucherAmendment,voucherAmendmentUiEnabled,type VoucherAmendmentPatch} from '../sync-next/voucherAmendmentIntent';
 import {receiptAdministrativePatch,type VoucherAdministrativePatch} from '../utils/voucherAdministration';
 import {isValidVoucherDate,INVALID_VOUCHER_DATE_MESSAGE} from '../utils/voucherDate';
 import {patchVisibleRows} from '../sync-next/patchVisibleRows';
@@ -516,7 +517,8 @@ interface AccountingContextType {
   updatePaymentVoucher: (id: string, updates: Partial<PaymentVoucher>) => void;
   amendVoucherAdministration: (baseline:PaymentVoucher,patch:VoucherAdministrativePatch)=>Promise<{success:boolean;message?:string}>;
   reviseVoucherTreasury: (baseline:PaymentVoucher,code:string)=>Promise<{success:boolean;message?:string}>;
-  amendReceiptVoucher: (id: string, baseline: PaymentVoucher, updates: EditableReceipt) => Promise<{success:boolean;message?:string}>;
+  amendReceiptVoucher: (id: string, baseline: PaymentVoucher, updates: EditableReceipt) => Promise<{success:boolean;pending?:boolean;message?:string}>;
+  queueVoucherAmendment: (baseline:PaymentVoucher,patch:VoucherAmendmentPatch)=>Promise<{success:boolean;pending?:boolean;message?:string}>;
   deletePaymentVoucher: (id: string) => void;
 
   // Multi-Currency Support (تعدد العملات والعملة الأساسية: الشيكل الفلسطيني)
@@ -8554,13 +8556,38 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return {success:true};
     }catch(error){return {success:false,message:error instanceof Error?error.message:'تعذر حفظ التعديل الإداري محليًا.'};}
   };
+  const queueVoucherAmendment=async(baseline:PaymentVoucher,patch:VoucherAmendmentPatch):Promise<{success:boolean;pending?:boolean;message?:string}>=>{
+    try{
+      const operations=operationsRef.current;
+      if(!operations)throw Error('CENTRAL_OPERATIONS_NOT_READY');
+      await operations.queueVoucherAmendment(baseline,patch);
+      return {success:true,pending:true};
+    }catch(error){return {success:false,message:error instanceof Error?error.message:'تعذر حفظ طلب التعديل محليًا.'};}
+  };
   /** PostgreSQL-authoritative grouped receipt amendment (one transaction). */
-  const amendReceiptVoucher = async (id:string,baseline:PaymentVoucher,updates:EditableReceipt):Promise<{success:boolean;message?:string}> => {
+  const amendReceiptVoucher = async (id:string,baseline:PaymentVoucher,updates:EditableReceipt):Promise<{success:boolean;pending?:boolean;message?:string}> => {
     try {
       const operations=operationsRef.current;
       if(!operations)throw Error('CENTRAL_OPERATIONS_NOT_READY');
       const metadata=receiptAdministrativePatch(baseline,updates);
       if(metadata)return await amendVoucherAdministration(baseline,metadata);
+      if(voucherAmendmentUiEnabled()&&supportsStandaloneVoucherAmendment(baseline)){
+        if(id!==baseline.id||updates.currency!=='ILS'||updates.exchangeRate!==1||updates.subCustomerName?.trim()||updates.paymentMethod==='cheque')
+          throw Error('يتطلب هذا التغيير مسار تسوية محاسبي مستقل.');
+        const financialChanged=updates.amount!==baseline.amount||updates.date!==baseline.date||
+          updates.partyId!==baseline.partyId||updates.treasuryAccountCode!==baseline.treasuryAccountCode||
+          (updates.discountAmount??0)!==(baseline.discountAmount??0);
+        if(financialChanged){
+          return await queueVoucherAmendment(baseline,{
+            amount:updates.amount,discountAmount:updates.discountAmount??0,date:updates.date,
+            partyId:updates.partyId,partyType:'customer',treasuryAccountCode:updates.treasuryAccountCode,
+            description:updates.description,paymentNotes:updates.transferReference??'',
+            transferReference:updates.transferReference??'',currency:'ILS',exchangeRate:1
+          });
+        }
+        // Preserve the historical external bank reference for metadata-only edits.
+        return await amendVoucherAdministration(baseline,{description:updates.description,paymentNotes:updates.transferReference??''});
+      }
       const receipt=await operations.amendReceiptAtomic(
         id,baseline,updates,'receipt-amend-'+crypto.randomUUID());
       if(!Array.isArray(receipt.changes)||!receipt.changes.some(row=>row.entity==='vouchers'&&row.id===id))
@@ -10271,6 +10298,7 @@ return (
         createCounterpartyPaymentAtomic,
         updatePaymentVoucher,
         amendReceiptVoucher,
+        queueVoucherAmendment,
         amendVoucherAdministration,
         reviseVoucherTreasury,
         deletePaymentVoucher,
