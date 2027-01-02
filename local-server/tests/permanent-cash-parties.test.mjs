@@ -95,3 +95,43 @@ test('commercial new workspace with only two defaults needs no migration',()=>{
  assert.equal(plan.alreadyApplied,true);
  assert.equal(plan.changes.length,0);
 });
+
+const posted=(id,amount,side='debit')=>({record_id:id,value:{
+ id,referenceType:'clearance',lines:[
+  {accountCode:'2101',counterpartyId:'pt-cash-supplier',counterpartyType:'supplier',
+   debit:side==='debit'?amount:0,credit:side==='credit'?amount:0},
+  {accountCode:'1201',debit:side==='credit'?amount:0,credit:side==='debit'?amount:0}
+ ]}});
+test('existing supplier with nonzero proven balance is retained without writes on server restart',async()=>{
+ const supplier=row('pt-cash-supplier','SUPP-0001','مورد نقدي','supplier',250);
+ const journals=[posted('one',300),posted('two',50,'credit')];
+ const rows=[cashCustomer,supplier];
+ const before=structuredClone(rows);
+ const service={
+  withTx:fn=>fn({query:async(sql)=>({rows:sql.includes("entity='parties'")?rows:sql.includes("entity='journalEntries'")?journals:[]})}),
+  pushInTx:()=>{throw Error('MUST_NOT_WRITE')}
+ };
+ const result=await ensurePermanentCashParties(service,'workspace');
+ assert.equal(result.createdSupplier,false);
+ assert.equal(result.createdCustomer,false);
+ assert.deepEqual(rows,before);
+ assert.equal(supplier.value.balance,250);
+});
+test('nonzero balance without exact balanced evidence remains blocked; no silent reset',()=>{
+ const supplier=row('pt-cash-supplier','SUPP-0001','مورد نقدي','supplier',250);
+ const rows=[cashCustomer,supplier];
+ for(const evidence of [[],[posted('wrong',249)],[posted('wrong-sign',250,'credit')],
+  [posted('duplicate',125),posted('duplicate',125)],
+  [{...posted('deleted',250),value:{...posted('deleted',250).value,_deleted:true}}]]){
+  assert.throws(()=>planCashPartyProvision(rows,evidence),/BALANCE_EVIDENCE_REVIEW_REQUIRED/);
+ }
+ const bad=posted('unbalanced',250);bad.value.lines[1].credit=1;
+ assert.throws(()=>planCashPartyProvision(rows,[bad]),/BALANCE_EVIDENCE_REVIEW_REQUIRED/);
+ assert.throws(()=>planCashPartyProvision([cashCustomer,{...supplier,value:{...supplier.value,name:'Different name'}}],[posted('valid',250)]),/IDENTITY_REVIEW_REQUIRED/);
+});
+test('credit balance and settlement payment may be proven by posted AP journals',()=>{
+ const supplier=row('pt-cash-supplier','SUPP-0001','مورد نقدي','supplier',-200);
+ const payment=posted('payment',50);payment.value.referenceType='payment';
+ const result=planCashPartyProvision([cashCustomer,supplier],[posted('credit',250,'credit'),payment]);
+ assert.equal(result.newSupplier,false);
+});
