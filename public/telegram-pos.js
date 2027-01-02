@@ -64,7 +64,7 @@ const todayLocal=()=>{
 const setInvoiceDate=value=>{el('invoiceDate').value=value;syncInvoiceDate();};
  const syncInvoiceDate=()=>{const value=el('invoiceDate').value;el('invoiceDateText').textContent=/^\d{4}-\d{2}-\d{2}$/.test(value)?value.split('-').reverse().join('/'):'اختر التاريخ';};
  const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const state={people:[],partyType:'customer',customers:[],suppliers:[],employees:[],expenseAccounts:[],warehouses:[],
+const state={people:[],partyType:'customer',customers:[],suppliers:[],employees:[],expenseAccounts:[],expenseTypeOptions:[],warehouses:[],
   subCustomers:[],treasuries:[],vatRate:0,lines:[],draftId:crypto.randomUUID(),
   busy:false,saved:false,lastReceipt:null,quickDone:false,kind:'sale',subOpen:false,
   canPrint:false,canPurchases:false,canExpenses:false,canSalesReturns:false,canPurchaseReturns:false};
@@ -549,6 +549,10 @@ const formBody=()=>{
   throw Error('اختر حساب عميل فعليًا وليس حساب الكاشير النقدي العام.');
  if(state.kind==='expense'&&!el('expenseAccount').value)
   throw Error('اختر حساب المصروف المعتمد.');
+ if(state.kind==='expense'&&customExpenseType(el('expenseCategory').value)){
+  const selected=state.expenseTypeOptions.find(c=>c.id===el('expenseCategory').value);
+  if(!selected||selected.code!==el('expenseAccount').value)throw Error('نوع المصروف أو حسابه تغير. أعد اختيار النوع المعتمد؛ المسودة محفوظة.');
+ }
  const subChoice=state.subOpen&&state.partyType==='customer'&&['sale','print'].includes(state.kind)?el('subCustomer').value:'';
  const sub=state.subCustomers.find(x=>x.id===subChoice&&x.parentPartyId===person.id);
  if(subChoice&&subChoice!=='__new__'&&!sub)throw Error('العميل الفرعي لا يتبع العميل الرئيسي');
@@ -655,6 +659,23 @@ const initQuick=async()=>{
   renderLines();msg('تم تجهيز الفاتورة السريعة. راجع التفاصيل واضغط حفظ واعتماد.','success');
  }catch(error){el('itemSearch').value=match[1];if(offline.isUnavailable(error)){serverConnected=false;await searchItems(match[1]);}}
 };
+const customExpenseType=id=>String(id||'').startsWith('expense-type-');
+function syncExpenseTypeAccount(){
+ const id=el('expenseCategory').value,selected=state.expenseTypeOptions.find(c=>c.id===id);
+ if(selected)el('expenseAccount').value=selected.code;
+ el('expenseAccount').disabled=!!selected;
+}
+function restoreExpenseType(id){
+ const select=el('expenseCategory');
+ if(customExpenseType(id)&&!Array.from(select.options).some(o=>o.value===id)){
+  const option=new Option('نوع مصروف غير متاح — اختر نوعًا معتمدًا',id);option.dataset.unavailable='true';select.appendChild(option);
+ }
+ select.value=id||'other';
+ // Preserve the saved account in a draft when a type was renamed or reconfigured.
+ // A mismatch is explicitly rejected at submission rather than silently rewritten.
+ el('expenseAccount').disabled=false;
+}
+el('expenseCategory').addEventListener('change',syncExpenseTypeAccount);
 const bootstrap=async()=>{
  try{
   const result=await prepareSession();
@@ -666,6 +687,7 @@ const bootstrap=async()=>{
   state.suppliers=result.suppliers||[];
   state.employees=result.employees||[];
   state.expenseAccounts=result.expenseAccounts||[];
+  state.expenseTypeOptions=(result.expenseTypeOptions||[]).filter(c=>c.active===true&&customExpenseType(c.id)&&state.expenseAccounts.some(a=>a.code===c.code));
   state.warehouses=result.warehouses||[];
   el('entryWarehouse').replaceChildren(new Option('اختر المستودع',''),...state.warehouses.map(w=>new Option(w.name,w.id)));
   restoreEntryFinance();
@@ -683,6 +705,10 @@ const bootstrap=async()=>{
   for(const account of state.expenseAccounts)
    expenseSelect.appendChild(new Option(account.code+' - '+account.name,account.code));
   if(state.expenseAccounts.length===1)expenseSelect.value=state.expenseAccounts[0].code;
+  const typeSelect=el('expenseCategory');
+  for(const o of [...typeSelect.options])if(customExpenseType(o.value))o.remove();
+  for(const c of state.expenseTypeOptions)typeSelect.appendChild(new Option(c.label,c.id));
+  if(!typeSelect.value)typeSelect.value='other';syncExpenseTypeAccount();
   customerOptions('');
   const sel=el('customer');
   sel.value=offline.cashCustomerId(state.people);
@@ -718,7 +744,7 @@ const bootstrap=async()=>{
     applyPartyType(b.counterpartyKind);
    el('supplierInvoiceNumber').value=b.supplierInvoiceNumber||'';
    if(b.expenseAccountCode)el('expenseAccount').value=b.expenseAccountCode;
-   if(b.expenseCategory)el('expenseCategory').value=b.expenseCategory;
+   if(b.expenseCategory)restoreExpenseType(b.expenseCategory);
    if(b.customerId)sel.value=b.customerId;
    syncPartyText();
    state.subOpen=!!(b.subCustomerId||b.subCustomerName);
@@ -1250,7 +1276,7 @@ async function restoreInvoiceDraft(id,b){
   el('customer').value=b.customerId;syncPartyText();state.subOpen=!!(b.subCustomerId||b.subCustomerName);updateSubVisibility();renderSubCustomers(b.subCustomerId||(b.subCustomerName?'__new__':''),b.subCustomerName||'');
   setInvoiceDate(b.date);el('discount').value=b.overallDiscount||0;el('notes').value=b.notes||'';el('paymentNotes').value=b.paymentNotes||'';
   el('cashPaid').value=b.cashPaidAmount||'';el('bankPaid').value=b.bankPaidAmount||'';el('bankTreasury').value=b.bankTreasuryCode||'';
-  el('supplierInvoiceNumber').value=b.supplierInvoiceNumber||'';el('expenseAccount').value=b.expenseAccountCode||'';el('expenseCategory').value=b.expenseCategory||'other';
+  el('supplierInvoiceNumber').value=b.supplierInvoiceNumber||'';el('expenseAccount').value=b.expenseAccountCode||'';restoreExpenseType(b.expenseCategory||'other');
   state.lines=items;
   renderLines();show('cashier');msg('تم استكمال المسودة المحلية.');
  }catch(error){msg('المسودة ما زالت محفوظة؛ تعذر استكمال العرض: '+error.message,'error');}

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import {InputError} from './sync-domain.mjs';
+import {isExpenseCategoryId,expenseCategoryDefinition,validateExpenseCategoryRegistry} from './expense-posting-builder.compiled.mjs';
 
 export const SETTINGS_PATCH_MARKER='_settingsPatchV1';
 const APPROVED_KEYS=new Set([
@@ -9,18 +10,17 @@ const APPROVED_KEYS=new Set([
  'reportPaperOrientation','reportPaperOrientationOverrides','printMargins',
  'addresses','phones','name','description',
  'invoiceFooter','currency','baseCurrencyCode','vatRate','invoiceFooterNote',
- 'logoText','currencies','expenseItemTemplates','unitsOfMeasure','defaultPosLayout','defaultPosButtons',
+ 'logoText','currencies','expenseItemTemplates','expenseCategoryRegistry','unitsOfMeasure','defaultPosLayout','defaultPosButtons',
  'defaultPosColumnWidths','userScreenConfigs','homeShortcuts','categories',
  'telegramConfig',
 ]);
-const EXPENSE_TEMPLATE_CATEGORIES=new Set(['maintenance','rent','utilities','marketing','hospitality','supplies','other']);
 export function validateExpenseItemTemplates(value){
  if(!Array.isArray(value)||value.length>500)return false;
  const ids=new Set(),names=new Set();
  for(const t of value){
   if(!t||typeof t!=='object'||Array.isArray(t)||Object.keys(t).sort().join(',')!=='active,category,id,name'||
    typeof t.id!=='string'||!/^[-a-zA-Z0-9]{1,80}$/.test(t.id)||ids.has(t.id)||
-   !EXPENSE_TEMPLATE_CATEGORIES.has(t.category)||typeof t.name!=='string'||!t.name.trim()||t.name.length>300||
+   !isExpenseCategoryId(t.category)||typeof t.name!=='string'||!t.name.trim()||t.name.length>300||
    t.name!==t.name.trim()||typeof t.active!=='boolean')return false;
   const key=t.category+'|'+t.name.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
   if(names.has(key))return false;
@@ -31,8 +31,9 @@ export function validateExpenseItemTemplates(value){
 /** Old clients send full settings snapshots; the new registry is field-patch only. */
 export function preserveExpenseItemTemplatesOnLegacySettings(oldValue,nextValue){
  const next={...nextValue};
- if(Object.hasOwn(oldValue||{},'expenseItemTemplates'))next.expenseItemTemplates=oldValue.expenseItemTemplates;
- else delete next.expenseItemTemplates;
+ for(const field of ['expenseItemTemplates','expenseCategoryRegistry']){
+  if(Object.hasOwn(oldValue||{},field))next[field]=oldValue[field];else delete next[field];
+ }
  return next;
 }
 export const isSettingsFieldPatch=value=>value?._settingsPatchV1===true;
@@ -54,6 +55,13 @@ export function applySettingsFieldPatch(oldValue,patch,actualVersion,expectedVer
   const keys=Object.keys(patch.changes);
   if(!keys.length||keys.length>APPROVED_KEYS.size||keys.some(k=>!APPROVED_KEYS.has(k)))
     throw new InputError('SETTINGS_FIELD_NOT_ALLOWED',422);
+  if(Object.hasOwn(patch.changes,'expenseCategoryRegistry')){
+    const registry=patch.changes.expenseCategoryRegistry;
+    if(!validateExpenseCategoryRegistry(registry))throw new InputError('EXPENSE_CATEGORY_REGISTRY_INVALID',422);
+    const previous=oldValue?.expenseCategoryRegistry;
+    if(Array.isArray(previous)&&previous.some(old=>!registry.some(c=>c.id===old.id)))
+      throw new InputError('EXPENSE_CATEGORY_REMOVAL_FORBIDDEN',409);
+  }
   if(Object.hasOwn(patch.changes,'expenseItemTemplates')){
     const items=patch.changes.expenseItemTemplates;
     if(!validateExpenseItemTemplates(items))throw new InputError('EXPENSE_ITEM_TEMPLATES_INVALID',422);
@@ -80,6 +88,9 @@ export function applySettingsFieldPatch(oldValue,patch,actualVersion,expectedVer
   if(conflicting.length)throw new InputError(
     'SETTINGS_FIELD_CONFLICT',409,{fields:conflicting}
   );
+  if((Object.hasOwn(patch.changes,'expenseItemTemplates')||Object.hasOwn(patch.changes,'expenseCategoryRegistry'))&&
+    Array.isArray(next.expenseItemTemplates)&&next.expenseItemTemplates.some(t=>!expenseCategoryDefinition(next.expenseCategoryRegistry,t.category)))
+    throw new InputError('EXPENSE_ITEM_CATEGORY_NOT_FOUND',422);
   return next;
 }
 export async function findVerifiedSettingsReceipts(pool,workspace,actorId,proofs){

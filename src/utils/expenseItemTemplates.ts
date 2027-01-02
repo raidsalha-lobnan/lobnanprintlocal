@@ -1,5 +1,5 @@
 import type {ExpenseItem} from '../types';
-import {expenseCategories} from './expenseForm';
+import {isExpenseCategoryId} from './expenseCategoryRegistry';
 
 export interface ExpenseItemTemplate {
  id:string; category:ExpenseItem['category']; name:string; active:boolean;
@@ -12,7 +12,7 @@ export function validateExpenseItemTemplates(value:unknown):value is ExpenseItem
  for(const t of value){
   if(!t||typeof t!=='object'||Array.isArray(t)||Object.keys(t).sort().join(',')!=='active,category,id,name'||
    typeof t.id!=='string'||!/^[-a-zA-Z0-9]{1,80}$/.test(t.id)||ids.has(t.id)||
-   typeof t.category!=='string'||!Object.hasOwn(expenseCategories,t.category)||
+   !isExpenseCategoryId(t.category)||
    typeof t.name!=='string'||!t.name.trim()||t.name.length>300||t.name!==t.name.trim()||
    typeof t.active!=='boolean')return false;
   const key=t.category+'|'+normalized(t.name);

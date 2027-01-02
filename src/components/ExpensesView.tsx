@@ -1,5 +1,6 @@
 import {expensesForReport} from '../utils/operationalReportData';
-import {expenseCategories,normalizeExpenseDetails,expenseDetailsTotal,type ExpenseDetail} from '../utils/expenseForm';
+import {expenseCategoryOptions,expenseCategoryReportOptions,expenseCategoryDefinition} from '../utils/expenseCategoryRegistry';
+import {normalizeExpenseDetails,expenseDetailsTotal,type ExpenseDetail} from '../utils/expenseForm';
 import {expenseItemNames} from '../utils/expenseItemTemplates';
 import {expenseTreasuryOptions} from '../utils/expenseTreasuryOptions';
 import {ExpenseItemTemplateSettings} from './settings/ExpenseItemTemplateSettings';
@@ -117,7 +118,9 @@ export const ExpensesView: React.FC<{clearingDraft?:ClearingExpenseDraft}> = ({c
   const [modalNotes, setModalNotes] = useState(clearingDraft?.notes||'');
 
   // Categories dictionary
-  const categoriesMap=Object.fromEntries(Object.entries(expenseCategories).map(([k,v])=>[k,v.label]));
+  const categoryOptions=expenseCategoryOptions(settings.expenseCategoryRegistry);
+  const reportCategories=expenseCategoryReportOptions(settings.expenseCategoryRegistry,expenses);
+  const categoriesMap=Object.fromEntries(reportCategories.map(c=>[c.id,c.label]));
   const lineGross=(r:Omit<ExpenseDetail,'total'>)=>Math.round((r.quantity||0)*(r.unitPrice||0)*100)/100;
   const grossTotal=detailRows.reduce((n,r)=>n+Math.round(lineGross(r)*100),0)/100;
   const detailTotal=detailRows.reduce((n,r)=>n+Math.round((lineGross(r)-(r.discount||0))*100),0)/100;
@@ -152,7 +155,10 @@ export const ExpensesView: React.FC<{clearingDraft?:ClearingExpenseDraft}> = ({c
 
     let details:ExpenseDetail[]=[];
     try{details=normalizeExpenseDetails(detailRows);}catch{alert('تحقق من اسم كل بند والكمية وسعر الوحدة.');return;}
-    const selectedAcc=expenseAccounts.find(a=>a.code===expenseCategories[modalCategory].code);
+    const selectedCategory=expenseCategoryDefinition(settings.expenseCategoryRegistry,modalCategory);
+    const same=editingExpense?.category===modalCategory;
+    if(!same&&!selectedCategory?.active){alert('اختر نوع مصروف نشطًا.');return;}
+    const selectedAcc=expenseAccounts.find(a=>a.code===(same?editingExpense?.expenseAccountCode:selectedCategory?.code));
     if(!selectedAcc){alert('حساب نوع المصروف غير موجود في دليل الحسابات.');return;}
     const selectedTreasury=availableTreasuries(modalMethod,modalCurrency).find(t=>t.accountCode===modalTreasuryCode);
     if(!clearingDraft&&!editId&&paymentState!=='unpaid'&&!selectedTreasury){alert('اختر الصندوق المصروف منه والمناسب للعملة.');return;}
@@ -164,7 +170,7 @@ export const ExpensesView: React.FC<{clearingDraft?:ClearingExpenseDraft}> = ({c
       expenseAccountCode: selectedAcc.code,
       expenseAccountName: selectedAcc.name,
       category: modalCategory,
-      categoryName: categoriesMap[modalCategory] || 'مصروفات عامة',
+      categoryName: selectedCategory?.label||categoriesMap[modalCategory]||'مصروفات عامة',
       amount: expenseAmount,
       expenseFormVersion:2,expenseDetails:details,subtotal:grossTotal,overallDiscountAmount:invoiceDiscount,paymentReceiptNote:paymentNote,
       currency:modalCurrency,
@@ -209,7 +215,7 @@ export const ExpensesView: React.FC<{clearingDraft?:ClearingExpenseDraft}> = ({c
         </div>
         <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5">
           <input aria-label="بحث" placeholder="بحث بالرقم أو المستفيد أو البند" value={searchQuery} onChange={e=>setSearchQuery(e.target.value)} className="h-8 border rounded px-2 flex-1 min-w-[160px]"/>
-          <select aria-label="نوع المصروف" value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)} className="h-8 border rounded px-1.5 max-w-[200px]"><option value="all">كل الأنواع</option>{Object.entries(expenseCategories).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select>
+          <select aria-label="نوع المصروف" value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)} className="h-8 border rounded px-1.5 max-w-[200px]"><option value="all">كل الأنواع</option>{reportCategories.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select>
           <label className="flex gap-1 items-center">من<DateInput value={fromDate} onChange={e=>setFromDate(e.target.value)} className="h-8 w-[120px] border rounded px-1"/></label>
           <label className="flex gap-1 items-center">إلى<DateInput value={toDate} onChange={e=>setToDate(e.target.value)} className="h-8 w-[120px] border rounded px-1"/></label>
           <button type="button" onClick={()=>{setSearchQuery('');setCategoryFilter('all');setFromDate('');setToDate('');}} className="h-8 px-2 text-amber-700">إلغاء الفلاتر</button>
@@ -300,7 +306,7 @@ export const ExpensesView: React.FC<{clearingDraft?:ClearingExpenseDraft}> = ({c
          <div className="flex flex-wrap gap-2 items-end">
           <label className="w-[143px] font-bold">رقم المصروف<input disabled value={editingExpense?.invoiceNumber||"تلقائي بعد الحفظ"} className="block w-full h-8 px-2 border rounded bg-slate-100 text-slate-600"/></label>
           <label className="w-[125px] font-bold">التاريخ<DateInput disabled={!!editId||!!clearingDraft} required value={modalDate} onChange={e=>setModalDate(e.target.value)} className="block w-full h-8 border rounded px-1"/></label>
-          <label className="w-[200px] font-bold">نوع المصروف<select required value={modalCategory} onChange={e=>setModalCategory(e.target.value as ExpenseItem['category'])} className="block w-full h-8 border rounded px-1">{Object.entries(expenseCategories).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></label>
+          <label className="w-[200px] font-bold">نوع المصروف<select required value={modalCategory} onChange={e=>setModalCategory(e.target.value as ExpenseItem['category'])} className="block w-full h-8 border rounded px-1">{categoryOptions.filter(c=>c.active||c.id===editingExpense?.category).map(c=><option key={c.id} value={c.id}>{c.label}{c.active?'':' (متوقف)'}</option>)}{editingExpense&&!categoryOptions.some(c=>c.id===editingExpense.category)&&<option value={editingExpense.category}>{editingExpense.categoryName} (قديم)</option>}</select></label>
           <label className="w-[205px] font-bold">المستفيد<input required value={modalBeneficiary} onChange={e=>setModalBeneficiary(e.target.value)} placeholder="مثال: سوبر ماركت" className="block w-full h-8 border rounded px-2"/></label>
           <label className="w-[145px] font-bold">رقم فاتورة المستفيد<input value={modalTaxInvoiceNumber} onChange={e=>setModalTaxInvoiceNumber(e.target.value)} placeholder="مثال: 100" className="block w-full h-8 border rounded px-2"/></label>
          </div>

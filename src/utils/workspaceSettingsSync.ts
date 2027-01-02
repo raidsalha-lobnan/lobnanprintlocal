@@ -19,7 +19,7 @@ const SAFE_SHARED_KEYS = new Set([
  'reportHeaderHeightMm','reportHeaderGapMm','reportPaperOrientation','printMargins','reportPaperOrientationOverrides',
  'headerImageUrl','stampUrl','taxStampUrl','signatureUrl','addresses','phones','name','description',
  'invoiceFooter','currency','baseCurrencyCode','vatRate','invoiceFooterNote',
- 'logoText','currencies','expenseItemTemplates','unitsOfMeasure','defaultPosLayout','defaultPosButtons',
+ 'logoText','currencies','expenseItemTemplates','expenseCategoryRegistry','unitsOfMeasure','defaultPosLayout','defaultPosButtons',
  'defaultPosColumnWidths','userScreenConfigs','homeShortcuts','categories',
  'telegramConfig',
 ]);
@@ -62,6 +62,7 @@ export function applyWorkspaceSettings(
   for(const key of ['reportHeaderHeightMm','reportHeaderGapMm','reportPaperOrientation','printMargins','reportPaperOrientationOverrides'] as const){
     if(!Object.prototype.hasOwnProperty.call(values,key))delete merged[key];
   }
+  if(!Object.prototype.hasOwnProperty.call(values,'expenseCategoryRegistry'))delete merged.expenseCategoryRegistry;
   if(!Object.prototype.hasOwnProperty.call(values,'expenseItemTemplates'))delete merged.expenseItemTemplates;
   if(!Object.prototype.hasOwnProperty.call(values,'telegramConfig'))
     delete merged.telegramConfig;

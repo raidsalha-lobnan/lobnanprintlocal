@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import pg from 'pg';
+import {createHash} from 'node:crypto';
+import {stableJson} from '../settings-field-patch.mjs';
 import {SyncService} from '../sync-service.mjs';
 import {TelegramMiniPos} from '../telegram-mini-pos.mjs';
 import {miniFinancialChanges} from '../telegram-mini-purchase-posting.mjs';
@@ -242,4 +244,44 @@ test('Telegram employee credit and named customer expense commit and replay agai
   assert.equal((await mini.queuedCommit('signed',voucherDraft,'voucher',vbody,'123:admin')).alreadyPosted,true);
   assert.deepEqual(await snapshot(),snap);
  }finally{await pool.query('DELETE FROM sync_workspaces WHERE id=$1',[w]).catch(()=>{});await pool.end();}
+});
+
+test('PostgreSQL custom expense types are versioned, reject missing accounts and preserve the historical mapping', {skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url}),w='ci-expense-types-'+crypto.randomUUID(),svc=new SyncService(pool);
+ const snapshot=async()=>(await svc.bootstrap(w)).records;
+ const get=async(entity,id)=>(await snapshot()).find(r=>r.entity===entity&&r.id===id)?.value;
+ const type={id:'expense-type-custom',label:'Custom operating cost',code:'5203',active:true};
+ const patch=async(registry,old,version)=>{
+  const command={id:crypto.randomUUID(),workspaceId:w,changes:[{entity:'settings',id:'global',expectedVersion:version,value:{
+    id:'global',_settingsPatchV1:true,before:{expenseCategoryRegistry:createHash('sha256').update(stableJson(old)).digest('hex')},changes:{expenseCategoryRegistry:registry}
+  }}]};
+  return svc.push(w,command);
+ };
+ const post=async(op)=>{const grouped={};for(const r of await snapshot())(grouped[r.entity]??=[]).push(r);
+  const cmd={id:expenseCommandId(op),workspaceId:w,changes:buildExpensePosting(grouped,op,at).map(c=>({...c,expectedVersion:grouped[c.entity]?.find(r=>r.id===c.id)?.version??0}))};
+  const result=await svc.push(w,cmd);assert.deepEqual(await svc.push(w,cmd),result);return result;
+ };
+ try{
+  await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+  await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[w]);
+  for(const [entity,rs] of Object.entries(rows))for(const r of rs)await pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[w,entity,r.id,r.value]);
+  await pool.query("INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,'settings','global',1,$2)",[w,{id:'global',phone:'123'}]);
+  await assert.rejects(patch([{...type,code:'5207'}],undefined,1),/EXPENSE_CATEGORY_ACCOUNT_INVALID/);
+  assert.equal((await get('settings','global')).expenseCategoryRegistry,undefined);
+  await patch([type],undefined,1);
+  assert.deepEqual((await get('settings','global')).expenseCategoryRegistry,[type]);
+  assert.equal((await get('settings','global')).phone,'123');
+  const op={kind:'create',id:'exp-custom-type',data:{...create.data,date,currency:'ILS',exchangeRate:1,currencySymbol:'₪',amount:20,expenseFormVersion:2,
+   expenseDetails:[{description:'Permanent line',quantity:2,unitPrice:10,total:20}],subtotal:20,overallDiscountAmount:0,category:type.id,categoryName:type.label,
+   expenseAccountCode:type.code,expenseAccountName:type.code,paymentMethod:'credit',treasuryAccountCode:'',treasuryName:''}};
+  await post(op);
+  assert.equal((await get('expenses',op.id)).categoryName,type.label);
+  assert.equal((await get('accounts','a5203')).balance,20);
+  await patch([{...type,active:false,label:'Archived',code:'5202'}],[type],2);
+  await post({kind:'revise',id:op.id,requestId:'custom-note',date,data:{category:type.id,beneficiary:'New description',notes:'updated',expenseDetails:op.data.expenseDetails,overallDiscountAmount:0}});
+  assert.equal((await get('expenses',op.id)).categoryName,type.label);
+  assert.equal((await get('expenses',op.id)).expenseAccountCode,type.code);
+  assert.equal((await get('accounts','a5203')).balance,20);
+  await assert.rejects(post({...op,id:'exp-inactive-custom'}),/EXPENSE_FIELDS_INVALID/);
+ }finally{await pool.end()}
 });

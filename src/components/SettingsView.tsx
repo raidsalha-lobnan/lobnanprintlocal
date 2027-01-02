@@ -135,7 +135,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
   const settingsSections: Array<{id: SettingsSection;label: string;icon: React.ComponentType<{className?:string}>}> = [
     {id:'general',label:'بيانات المنشأة والطباعة',icon:Building},
     {id:'currency',label:'العملات وأسعار الصرف',icon:Coins},
-    {id:'expenseItems',label:'بنود المصروفات الدائمة',icon:Wallet},
+    {id:'expenseItems',label:'أنواع وبنود المصروفات',icon:Wallet},
     {id:'shortcuts',label:'اختصارات الشاشة الرئيسية',icon:SlidersHorizontal},
     {id:'telegram',label:'تكامل Telegram',icon:Cloud},
     {id:'sql',label:'حالة الاتصال والمزامنة',icon:Server},

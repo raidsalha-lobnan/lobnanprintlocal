@@ -526,6 +526,13 @@ export class SyncService {
           // Only explicit validated field patches may update this registry.
           // Old full settings snapshots must not erase or replace the shared names.
           if(!isFieldPatch)val=preserveExpenseItemTemplatesOnLegacySettings(old?.value,val);
+          if(isFieldPatch&&Object.hasOwn(change.value.changes,'expenseCategoryRegistry')){
+            const codes=[...new Set(val.expenseCategoryRegistry.filter(c=>c.active).map(c=>c.code))];
+            if(codes.length){
+              const accounts=(await client.query("SELECT record_id,value FROM sync_records WHERE workspace=$1 AND entity='accounts' AND value->>'code'=ANY($2::text[]) AND value IS NOT NULL",[workspace,codes])).rows.filter(x=>!x.value._deleted);
+              if(codes.some(code=>accounts.filter(r=>r.value.code===code).length!==1||accounts.find(r=>r.value.code===code)?.value.type!=='expense'))throw new InputError('EXPENSE_CATEGORY_ACCOUNT_INVALID',422);
+            }
+          }
           // A previously approved catalog migration locks category identities.
           // Old browser settings snapshots still contain retired categories;
           // retain the SQL-authoritative three definitions while accepting

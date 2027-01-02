@@ -4649,7 +4649,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     expensePostingInFlight.current=true;
     try{
       const repo=unifiedRepoRef.current;if(!repo)throw Error('LOCAL_REPOSITORY_NOT_INITIALIZED');
-      const rows=await repo.getLocalDb().listVisibleGrouped(['expenses','accounts','treasuries','journalEntries','vouchers']);
+      const rows=await repo.getLocalDb().listVisibleGrouped(['expenses','accounts','treasuries','journalEntries','vouchers','settings']);
       const changes=buildExpensePosting(rows,op,new Date().toISOString());
       const expected=new Map(changes.map(c=>[recordKey(c.entity,c.id),rows[c.entity]?.find(x=>x.id===c.id)?.value??null]));
       await queueCanonicalChanges(changes,expenseCommandId(op),undefined,expected);

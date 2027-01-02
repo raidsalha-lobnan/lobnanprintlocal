@@ -1,6 +1,7 @@
 import {buildPurchasePostingChanges} from './purchase-revision-core.compiled.mjs';
 import {TRANSFER_ACCOUNTS} from './account-transfer-plan.mjs';
 import {CASH_SUPPLIER_ID} from './cash-supplier.mjs';
+import {expenseCategoryDefinition,isCustomExpenseCategoryId} from './expense-posting-builder.compiled.mjs';
 import {nativeBalances} from './treasury-currency-book.compiled.mjs';
 // Server-only Telegram mini purchase/expense posting. All values are computed
 // from authoritative SQL records and become one atomic sync command.
@@ -76,7 +77,7 @@ export function miniPurchaseAmounts(body,stockById,vatRate){
 
 export function miniFinancialChanges(input){
  const {body,draftId,createdAt,documentNumber,supplierRow,stockRows,treasuryRows,
-  accountRows,warehouseId,warehouseName,vatRate,actor,employeeRow,currencies=[],warehouses=[]}=input;
+  accountRows,warehouseId,warehouseName,vatRate,actor,employeeRow,currencies=[],warehouses=[],expenseCategoryRegistry}=input;
  const type=body.documentType;
  if(!['purchase','expense'].includes(type))fail('MINI_FINANCIAL_TYPE_INVALID');
  const id=(type==='purchase'?'pur-mini-':'exp-mini-')+draftId;
@@ -105,8 +106,10 @@ export function miniFinancialChanges(input){
  if(type==='expense'&&(!expAccount||!['expense'].includes(expAccount.value.type)||
    !String(expAccount.value.code).startsWith('5')))
   fail('MINI_FINANCIAL_EXPENSE_ACCOUNT_INVALID');
- if(type==='expense'&&!Object.hasOwn(MINI_EXPENSE_CATEGORIES,body.expenseCategory))
+ const customCategory=type==='expense'&&isCustomExpenseCategoryId(body.expenseCategory)?expenseCategoryDefinition(expenseCategoryRegistry,body.expenseCategory):null;
+ if(type==='expense'&&!Object.hasOwn(MINI_EXPENSE_CATEGORIES,body.expenseCategory)&&!customCategory?.active)
   fail('MINI_FINANCIAL_EXPENSE_CATEGORY_INVALID');
+ if(customCategory&&(!customCategory.active||expAccount.value.code!==customCategory.code))fail('MINI_FINANCIAL_EXPENSE_CATEGORY_ACCOUNT_MISMATCH');
  if(type==='purchase'&&!warehouseId)fail('MINI_FINANCIAL_WAREHOUSE_MISSING');
  const legConfigs=[
   {kind:'cash',amount:body.cashPaidAmount||0,code:body.cashTreasuryCode},
@@ -199,7 +202,7 @@ export function miniFinancialChanges(input){
    expenseAccountCode:expAccount.value.code,
    expenseAccountName:expAccount.value.name,
    category:body.expenseCategory,
-   categoryName:MINI_EXPENSE_CATEGORIES[body.expenseCategory],
+   categoryName:customCategory?.label||MINI_EXPENSE_CATEGORIES[body.expenseCategory],
    amount:amount.totalAmount,
    treasuryAccountCode:legs.length===1?legs[0].code:'',
    treasuryName:legs.map(l=>l.row.value.name).join(' + ')||'آجل',
