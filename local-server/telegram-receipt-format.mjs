@@ -46,13 +46,16 @@ export async function receiptTelegramOutboxChanges(client,workspace,changes){
  if(!revisions.length)return changes;
  if(revisions.length!==1)throw Error('TELEGRAM_RECEIPT_MULTIPLE_DOCUMENTS');
  const {id,value:voucher}=revisions[0];
+ const amendment=voucher.voucherRevisionHistory?.at(-1);
  const [parties,journals,treasuries]=await Promise.all([
   client.query(
    "SELECT value FROM sync_records WHERE workspace=$1 AND entity='parties' AND record_id=$2",
    [workspace,voucher.partyId]),
   client.query(
-   "SELECT value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceType'='receipt' AND value->>'referenceId'=$2",
-   [workspace,id]),
+   amendment?
+    "SELECT value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceType'='voucher_amendment' AND value->>'referenceId'=$2 AND record_id=$3":
+    "SELECT value FROM sync_records WHERE workspace=$1 AND entity='journalEntries' AND value->>'referenceType'='receipt' AND value->>'referenceId'=$2",
+   amendment?[workspace,id,'je-vam-post-'+amendment.commandId]:[workspace,id]),
   client.query(
    "SELECT value FROM sync_records WHERE workspace=$1 AND entity='treasuries' AND value->>'accountCode'=$2",
    [workspace,voucher.treasuryAccountCode])
@@ -64,18 +67,20 @@ export async function receiptTelegramOutboxChanges(client,workspace,changes){
  const treasury=treasuries.rows[0].value;
  const transactions=(Array.isArray(treasury.transactions)?treasury.transactions:[])
   .filter(tx=>tx.referenceType==='receipt'&&tx.referenceId===id&&
-   (!voucher.treasuryRevisionHistory?.length||tx.id==='tx-vtr-post-'+voucher.treasuryRevisionHistory.at(-1).commandId));
+   (amendment?tx.id==='tx-vam-post-'+amendment.commandId&&tx.amendmentId===amendment.commandId:
+    (!voucher.treasuryRevisionHistory?.length||tx.id==='tx-vtr-post-'+voucher.treasuryRevisionHistory.at(-1).commandId)));
  if(!['customer','both'].includes(party?.type)||
-  transactions.length!==1||!Number.isFinite(Number(party.balance)))
+  transactions.length!==1||!Number.isFinite(Number(party.balance))||
+  amendment&&(journal.amendmentId!==amendment.commandId||journal.referenceType!=='voucher_amendment'||journal.date!==voucher.date||transactions[0].date!==voucher.date||Number(transactions[0].baseAmount)!==Number(voucher.baseAmount)))
   throw Error('TELEGRAM_RECEIPT_AMENDMENT_POSTING_PROOF_MISSING');
  const tx=transactions[0];
  return [...changes,{entity:'telegramReceiptSnapshot',id,version:1,value:{
   party:{type:party.type,name:party.name,balance:party.balance},
   journal:{referenceType:journal.referenceType,referenceId:journal.referenceId,
-   lines:journal.lines},
+   lines:journal.lines,...(amendment?{amendmentId:journal.amendmentId}: {})},
   treasury:{name:treasury.name,accountCode:treasury.accountCode,
    transaction:{referenceType:tx.referenceType,referenceId:tx.referenceId,
-    baseAmount:tx.baseAmount,baseCurrency:tx.baseCurrency}}
+    baseAmount:tx.baseAmount,baseCurrency:tx.baseCurrency,...(amendment?{amendmentId:tx.amendmentId}:{})}}
  }}];
 }
 
@@ -104,7 +109,11 @@ export function approvedReceiptTelegramText(row){
   x.value?.accountCode===voucher.treasuryAccountCode&&x.value);
  const tx=treasury?.value?.transactions?.find(x=>
   x.referenceType==='receipt'&&x.referenceId===id);
- if(!customer?.value||journal?.value?.referenceType!=='receipt'||
+ const amendment=voucher.voucherRevisionHistory?.at(-1);
+ const verifiedJournal=amendment?isAmendment&&journal?.value?.referenceType==='voucher_amendment'&&
+  journal.value.amendmentId===amendment.commandId&&tx?.amendmentId===amendment.commandId:
+  journal?.value?.referenceType==='receipt';
+ if(!customer?.value||!verifiedJournal||
   journal.value.referenceId!==id||!tx||
   treasury?.value?.accountCode!==voucher.treasuryAccountCode||
   !['customer','both'].includes(customer.value?.type))
@@ -167,3 +176,4 @@ export function approvedReceiptTelegramText(row){
  if(voucher.receivableReliefBase!==undefined)lines.push('\u0627\u0644\u0645\u0633\u062f\u062f \u0645\u0646 \u0627\u0644\u0630\u0645\u0629: '+money(relief)+' '+baseCurrency);
  return lines.join('\n');
 }
+

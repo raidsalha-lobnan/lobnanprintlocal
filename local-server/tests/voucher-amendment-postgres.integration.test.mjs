@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import pg from 'pg';
 import {SyncService} from '../sync-service.mjs';
 import {resolveAccess} from '../access-policy.mjs';
+import {approvedReceiptTelegramText} from '../telegram-receipt-format.mjs';
 import {amendPostedVoucher} from '../voucher-amendment-transaction.mjs';
 const url=process.env.TEST_DATABASE_URL;
 const record=(entity,id,value,expectedVersion=0)=>({entity,id,value,expectedVersion});
@@ -44,6 +45,14 @@ for(const type of ['receipt','payment']){
    await assert.rejects(amend({...req,patch:{amount:34}}),/IDEMPOTENCY_KEY_REUSED/);
    const second=await amend({...req,commandId:'vam-second',expectedVersion:voucher.version+1,patch:{amount:30}});
    assert.equal(await svc.head(workspace),head+2);
+   if(type==='receipt'){
+    const outbox=await pool.query('SELECT changes FROM sync_telegram_outbox WHERE workspace=$1 AND command_id=$2',[workspace,'vam-second']);
+    assert.equal(outbox.rows.length,1);
+    const message=approvedReceiptTelegramText({changes:outbox.rows[0].changes,committed_at:new Date().toISOString()});
+    assert.match(message,/30\.00/);
+    assert.match(message,/01\/12\/2026/);
+    assert.equal(outbox.rows[0].changes.find(c=>c.entity==='telegramReceiptSnapshot').value.journal.amendmentId,'vam-second');
+   }
    assert.deepEqual(await amend(req),JSON.parse(JSON.stringify(first)));
    const rows=(await svc.bootstrap(workspace)).records;
    assert.deepEqual(rows.find(r=>r.entity==='journalEntries'&&r.id===originalJ.id),originalJ);

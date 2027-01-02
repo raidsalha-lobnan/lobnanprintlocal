@@ -211,3 +211,38 @@ test('approved receipt Telegram includes the posted discount and rejects unposte
  assert.match(message,/المبلغ المقبوض: 860\.00 شيكل/);
  assert.match(message,/رصيد الزبون بعد الاعتماد[^:]*: 131\.00 شيكل/);
 });
+
+
+test('general receipt amendment uses effective journal and movement, never the historical original',async()=>{
+ const row=amendedRow();
+ const revision=row.changes[0],voucher=revision.value,commandId='vam-new';
+ voucher.date='2026-12-01';
+ voucher.voucherRevisionHistory=[{commandId}];
+ const journal={referenceType:'voucher_amendment',referenceId:voucher.id,amendmentId:commandId,date:voucher.date,
+  lines:[{accountCode:'1101',debit:150,credit:0},{accountCode:'1201',debit:0,credit:150}]};
+ const effective={id:'tx-vam-post-'+commandId,referenceType:'receipt',referenceId:voucher.id,
+  amendmentId:commandId,date:voucher.date,baseAmount:150};
+ const data={
+  parties:[{value:{type:'customer',name:'Committed',balance:275}}],
+  journalEntries:[{value:journal}],
+  treasuries:[{value:{name:'Main cash',accountCode:'CASH-1101',transactions:[
+   {id:'tx-old',referenceType:'receipt',referenceId:voucher.id,baseAmount:10},
+   effective
+  ]}}]
+ };
+ const client={query:async(sql,params)=>{
+  const entity=Object.keys(data).find(e=>sql.includes("entity='"+e+"'"));
+  if(entity==='journalEntries')assert.equal(params[2],'je-vam-post-'+commandId);
+  return {rows:data[entity]};
+ }};
+ const changes=await receiptTelegramOutboxChanges(client,'test',[revision]);
+ const message=approvedReceiptTelegramText({...row,changes});
+ assert.match(message,/01\/12\/2026/);
+ assert.match(message,/275\.00/);
+ assert.match(message,/150\.00/);
+ assert.equal(changes[1].value.journal.amendmentId,commandId);
+ changes[1].value.journal.amendmentId='wrong';
+ assert.throws(()=>approvedReceiptTelegramText({...row,changes}),/POSTING_PROOF_MISSING/);
+ effective.baseAmount=1;
+ await assert.rejects(receiptTelegramOutboxChanges(client,'test',[revision]),/POSTING_PROOF_MISSING/);
+});
