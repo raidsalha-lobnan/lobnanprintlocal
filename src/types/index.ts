@@ -813,6 +813,7 @@ export interface BusinessSettings {
   invoiceFooterNote: string;
   logoText: string;
   currencies?: CurrencyInfo[];
+  expenseItemTemplates?: import('../utils/expenseItemTemplates').ExpenseItemTemplate[];
   unitsOfMeasure?: UnitOfMeasure[]; // وحدات القياس المعتمدة وخصائصها
   sqlServerConfig?: SqlServerConfig;
   defaultPosLayout?: any; // تخطيط وتنسيق شاشة الكاشير الافتراضي للنظام

@@ -9,7 +9,7 @@ export const PUBLIC_WORKSPACE_SETTINGS = new Set([
   'logoUrl','headerImageUrl','stampUrl','taxStampUrl','signatureUrl','logoText',
    'reportHeaderHeightMm','reportHeaderGapMm','reportPaperOrientation','printMargins',
   'invoiceFooter','invoiceFooterNote','currency','baseCurrencyCode',
-  'vatRate','currencies','unitsOfMeasure','categories',
+  'vatRate','currencies','unitsOfMeasure','categories','expenseItemTemplates',
   'defaultPosLayout','defaultPosButtons','defaultPosColumnWidths',
   'userScreenConfigs','homeShortcuts',
 ]);

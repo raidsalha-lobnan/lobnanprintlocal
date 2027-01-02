@@ -10,6 +10,7 @@ import React, { useState } from 'react';
 import { useAccounting } from '../context/AccountingContext';
 import {HOME_SHORTCUTS,ALL_HOME_SHORTCUT_IDS,DEFAULT_HOME_SHORTCUT_IDS,resolveHomeShortcutIds,toggleHomeShortcut,moveHomeShortcut} from '../utils/homeShortcutCatalog';
 import {HOME_SHORTCUT_ICONS} from './homeShortcutIcons';
+import { ExpenseItemTemplateSettings } from './settings/ExpenseItemTemplateSettings';
 import { CurrencySettings } from './settings/CurrencySettings';
 import { OfflineSqlSettings } from './settings/OfflineSqlSettings';
 import { TelegramSettings } from './settings/TelegramSettings';
@@ -96,7 +97,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
     return !role || role.code === 'SYS_ADMIN' || role.code === 'GEN_MGR';
   }, [currentUser, roles]);
 
-  type SettingsSection = 'general' | 'shortcuts' | 'currency' | 'sql' | 'backup' | 'telegram';
+  type SettingsSection = 'general' | 'shortcuts' | 'currency' | 'sql' | 'backup' | 'telegram' | 'expenseItems';
   // An explicit section selected from the main menu always wins over an
   // earlier locally remembered section (for example backup vs currency).
   const [activeTab, setActiveTabState] = useState<SettingsSection>(initialTab);
@@ -134,6 +135,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
   const settingsSections: Array<{id: SettingsSection;label: string;icon: React.ComponentType<{className?:string}>}> = [
     {id:'general',label:'بيانات المنشأة والطباعة',icon:Building},
     {id:'currency',label:'العملات وأسعار الصرف',icon:Coins},
+    {id:'expenseItems',label:'بنود المصروفات الدائمة',icon:Wallet},
     {id:'shortcuts',label:'اختصارات الشاشة الرئيسية',icon:SlidersHorizontal},
     {id:'telegram',label:'تكامل Telegram',icon:Cloud},
     {id:'sql',label:'حالة الاتصال والمزامنة',icon:Server},
@@ -955,6 +957,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialTab = 'genera
 
       {/* Tab 2: Multi-Currency & Live Rates */}
       {activeTab === 'currency' && <CurrencySettings />}
+      {activeTab === 'expenseItems' && <ExpenseItemTemplateSettings />}
 
       {/* Tab 3: Offline-First & SQL Server Integration */}
       {activeTab === 'sql' && <OfflineSqlSettings />}

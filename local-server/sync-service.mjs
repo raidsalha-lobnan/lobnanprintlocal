@@ -31,7 +31,7 @@ import {assertAppendOnlyAccountingEvidence} from './append-only-financial-eviden
 import {normalizeSingleWarehouseInventory} from './single-warehouse-inventory.mjs';
 import {preserveWorkspaceSettingsCredentials} from './workspace-settings-public.mjs';
 import {APPROVED_CATALOG_MIGRATION_ID,preserveApprovedCatalogSettings} from './approved-settings-guard.mjs';
-import {applySettingsFieldPatch,isSettingsFieldPatch} from './settings-field-patch.mjs';
+import {applySettingsFieldPatch,isSettingsFieldPatch,preserveExpenseItemTemplatesOnLegacySettings} from './settings-field-patch.mjs';
 import {assertTreasuryCodeIdentity,assertUniqueTreasuryCode} from './treasury-code-guard.mjs';
 import {validateNewFinancialTreasuries} from './treasury-routing-guard.mjs';
 import {postNewCustomerReceipt} from './atomic-receipt-posting.mjs';
@@ -523,6 +523,9 @@ export class SyncService {
           // Do not erase private server-side Telegram credentials when the
           // authenticated client's sanitized bootstrap omits them.
           val=preserveWorkspaceSettingsCredentials(old?.value,val);
+          // Only explicit validated field patches may update this registry.
+          // Old full settings snapshots must not erase or replace the shared names.
+          if(!isFieldPatch)val=preserveExpenseItemTemplatesOnLegacySettings(old?.value,val);
           // A previously approved catalog migration locks category identities.
           // Old browser settings snapshots still contain retired categories;
           // retain the SQL-authoritative three definitions while accepting

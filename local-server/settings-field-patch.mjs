@@ -9,10 +9,32 @@ const APPROVED_KEYS=new Set([
  'reportPaperOrientation','reportPaperOrientationOverrides','printMargins',
  'addresses','phones','name','description',
  'invoiceFooter','currency','baseCurrencyCode','vatRate','invoiceFooterNote',
- 'logoText','currencies','unitsOfMeasure','defaultPosLayout','defaultPosButtons',
+ 'logoText','currencies','expenseItemTemplates','unitsOfMeasure','defaultPosLayout','defaultPosButtons',
  'defaultPosColumnWidths','userScreenConfigs','homeShortcuts','categories',
  'telegramConfig',
 ]);
+const EXPENSE_TEMPLATE_CATEGORIES=new Set(['maintenance','rent','utilities','marketing','hospitality','supplies','other']);
+export function validateExpenseItemTemplates(value){
+ if(!Array.isArray(value)||value.length>500)return false;
+ const ids=new Set(),names=new Set();
+ for(const t of value){
+  if(!t||typeof t!=='object'||Array.isArray(t)||Object.keys(t).sort().join(',')!=='active,category,id,name'||
+   typeof t.id!=='string'||!/^[-a-zA-Z0-9]{1,80}$/.test(t.id)||ids.has(t.id)||
+   !EXPENSE_TEMPLATE_CATEGORIES.has(t.category)||typeof t.name!=='string'||!t.name.trim()||t.name.length>300||
+   t.name!==t.name.trim()||typeof t.active!=='boolean')return false;
+  const key=t.category+'|'+t.name.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+  if(names.has(key))return false;
+  ids.add(t.id);names.add(key);
+ }
+ return true;
+}
+/** Old clients send full settings snapshots; the new registry is field-patch only. */
+export function preserveExpenseItemTemplatesOnLegacySettings(oldValue,nextValue){
+ const next={...nextValue};
+ if(Object.hasOwn(oldValue||{},'expenseItemTemplates'))next.expenseItemTemplates=oldValue.expenseItemTemplates;
+ else delete next.expenseItemTemplates;
+ return next;
+}
 export const isSettingsFieldPatch=value=>value?._settingsPatchV1===true;
 export function stableJson(value){
   if(value===undefined)return '__undefined__';
@@ -32,6 +54,13 @@ export function applySettingsFieldPatch(oldValue,patch,actualVersion,expectedVer
   const keys=Object.keys(patch.changes);
   if(!keys.length||keys.length>APPROVED_KEYS.size||keys.some(k=>!APPROVED_KEYS.has(k)))
     throw new InputError('SETTINGS_FIELD_NOT_ALLOWED',422);
+  if(Object.hasOwn(patch.changes,'expenseItemTemplates')){
+    const items=patch.changes.expenseItemTemplates;
+    if(!validateExpenseItemTemplates(items))throw new InputError('EXPENSE_ITEM_TEMPLATES_INVALID',422);
+    const previous=oldValue?.expenseItemTemplates;
+    if(Array.isArray(previous)&&previous.some(old=>!items.some(t=>t.id===old.id&&t.category===old.category)))
+      throw new InputError('EXPENSE_ITEM_TEMPLATE_REMOVAL_FORBIDDEN',409);
+  }
   const next={...(oldValue||{}),id:patch.id};
   const conflicting=[];
   for(const key of keys){
