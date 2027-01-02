@@ -263,6 +263,7 @@ test('PostgreSQL custom expense types are versioned, reject missing accounts and
  };
  try{
   await pool.query(await fs.readFile(new URL('../schema.sql',import.meta.url),'utf8'));
+  await pool.query(await fs.readFile(new URL('../catalog-registry-v2.sql',import.meta.url),'utf8'));
   await pool.query('INSERT INTO sync_workspaces(id) VALUES($1)',[w]);
   for(const [entity,rs] of Object.entries(rows))for(const r of rs)await pool.query('INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,$2,$3,1,$4)',[w,entity,r.id,r.value]);
   await pool.query("INSERT INTO sync_records(workspace,entity,record_id,version,value) VALUES($1,'settings','global',1,$2)",[w,{id:'global',phone:'123'}]);
