@@ -31,8 +31,12 @@ test('outbox persists creator before sync, and coordinator filters both retry an
  const coord=readFileSync(new URL('../src/sync-next/coordinator.ts',import.meta.url),'utf8');
  assert.match(local,/actorId:getCurrentSessionActorId\(\)/);
  const appearances=(coord.match(/mayProcessForCurrentActor\(/g)||[]).length;
- // Push, legacy conflict recovery and cryptographically verified receipt recovery.
- assert.equal(appearances,3);
+ // Push, legacy conflict recovery, cryptographically verified receipt recovery,
+ // and capability-gated party opening conflict recovery must all enforce the original actor.
+ assert.equal(appearances,4);
+ const openingRecovery=coord.slice(coord.indexOf('private async recoverPartyOpeningConflicts'),coord.indexOf('private async reconcileConflicts'));
+ assert.match(openingRecovery,/mayProcessForCurrentActor\(cmd,getCurrentSessionActorId\(\),secureLoginEnabled\(\)\)/);
+ assert.match(openingRecovery,/!secureLoginEnabled\(\)\|\|!!cmd\.actorId/);
 });
 
 test('old cross-user rejection clearly identifies the owner rather than an accounting duplicate',()=>{
